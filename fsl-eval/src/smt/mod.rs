@@ -18,6 +18,12 @@
 //!   (FR-315 "Refinement queries"), whose assertions `normal` rewrites into
 //!   their normal form.
 
+use filament_exact::Value;
+use ix_trace_rs::implements;
+
+use crate::context::EvalContext;
+use crate::simulation::model::{ModelSimState, ModelSystem, SymbolicObject, SymbolicSubject};
+
 pub mod exact_domain;
 mod exact_model;
 mod exact_tuple;
@@ -54,29 +60,60 @@ pub use refinement::{encode_refinement_query, RefinementCertificateRequest, Refi
 pub use refusal::{ExpressionLocus, LifecycleLocus, Measure, Refusal, SmtEncodingRefusal};
 pub use relation_query::encode_relation_tuple;
 
-/// Match a decoded model's copy zero to one initial state of the existing
-/// FR-315 symbolic subject. This identifies a candidate for native replay.
-pub fn model_initial_index<'m>(
-    system: &crate::simulation::model::ModelSystem<'_>,
-    lookup: impl Fn(&str) -> Option<&'m filament_exact::Value>,
-    ctx: &crate::context::EvalContext<'_>,
-) -> Result<Option<usize>, SmtEncodingRefusal> {
-    let subject = system.symbolic(ctx)?;
-    let layout = self::layout::StateLayout::of(&subject, ctx.bounds(), ctx.builder())?;
-    Ok(layout.model_initial_index(&subject, lookup, ctx.bounds())?)
+/// One checked projection for comparing scalar FR-315 model constants
+/// against the admitted initial states and native replay successors.
+pub struct ScalarModelWitness<'a> {
+    subject: SymbolicSubject<'a>,
+    layout: self::layout::StateLayout,
 }
 
-/// Rebuild one scalar state copy from an FR-315 solver model, using the
-/// selected native initial state as the population and object-shape source.
-///
-/// The returned state is a native model state and can be keyed by the same
-/// `ModelSystem`. A missing or unsupported field value returns `None`.
-pub fn model_state_copy<'m>(
-    system: &crate::simulation::model::ModelSystem<'_>,
-    initial_index: usize,
-    position: usize,
-    lookup: impl Fn(&str) -> Option<&'m filament_exact::Value>,
-    ctx: &mut crate::context::EvalContext<'_>,
-) -> Result<Option<crate::simulation::model::ModelSimState>, SmtEncodingRefusal> {
-    system.model_state_copy(initial_index, position, lookup, ctx)
+impl<'a> ScalarModelWitness<'a> {
+    /// Bind the checked receiver and field layout once for this candidate.
+    ///
+    /// # Errors
+    /// Propagate an unsupported checked field or a stopped projection.
+    pub fn prepare(
+        system: &ModelSystem<'a>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, SmtEncodingRefusal> {
+        let subject = system.symbolic(ctx)?;
+        let layout = self::layout::StateLayout::of(&subject, ctx.bounds(), ctx.builder())?;
+        Ok(Self { subject, layout })
+    }
+
+    /// Borrow the checked receiver and operation declarations in query order.
+    pub fn objects(&self) -> &[SymbolicObject<'a>] {
+        &self.subject.objects
+    }
+
+    /// Match copy zero to the first corresponding admitted initial state.
+    ///
+    /// # Errors
+    /// Propagate a stop while visiting the initial domain.
+    pub fn initial_index<'m>(
+        &self,
+        lookup: impl Fn(&str) -> Option<&'m Value>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<usize>, SmtEncodingRefusal> {
+        Ok(self
+            .layout
+            .model_initial_index(&self.subject, lookup, ctx.bounds())?)
+    }
+
+    /// Compare the bound field constants with a concrete successor. Missing
+    /// or inconsistent values cannot propose a step.
+    ///
+    /// # Errors
+    /// Propagate a stop while reading the checked successor.
+    #[implements("FR-950-AC-6")]
+    pub fn matches_successor<'m>(
+        &self,
+        state: &ModelSimState,
+        lookup: impl Fn(&str) -> Option<&'m Value>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, SmtEncodingRefusal> {
+        Ok(self
+            .layout
+            .matches_scalar_successor(&self.subject, state, lookup, ctx.bounds())?)
+    }
 }

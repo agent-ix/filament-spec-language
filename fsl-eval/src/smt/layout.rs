@@ -30,7 +30,7 @@
 //! exhaustive for every admitted shape, including nested option/product/union
 //! and bounded collection/map members.
 
-use crate::simulation::model::SymbolicSubject;
+use crate::simulation::model::{ModelSimState, SymbolicSubject};
 use crate::smt::exact_model::ExactModelFootprint;
 use crate::smt::exact_tuple::{decimal_term, rational_term};
 use crate::smt::expression::ExactKind;
@@ -2757,27 +2757,8 @@ impl StateLayout {
             for (object, values) in self.objects.iter().zip(state) {
                 for (field, value) in object.fields.iter().zip(values) {
                     bounds.poll()?;
-                    if field.optional {
-                        let present = Self::constant_name(&copy, object, field, ".present");
-                        same &= matches!(lookup(&present), Some(Value::Boolean(found)) if *found == value.is_some());
-                    }
-                    let Some(value) = value else {
-                        same &= field.optional;
-                        continue;
-                    };
-                    let name = Self::constant_name(&copy, object, field, "");
-                    same &= match (value, lookup(&name)) {
-                        (Value::Boolean(expected), Some(Value::Boolean(found))) => {
-                            expected == found
-                        }
-                        (Value::Integer(expected), Some(Value::Integer(found))) => {
-                            expected == found
-                        }
-                        (Value::Enum(expected), Some(Value::Integer(found))) => {
-                            found == &Integer::from(i64::from(expected.rank()))
-                        }
-                        _ => false,
-                    };
+                    same &=
+                        Self::matches_scalar_field(&copy, object, field, value.as_ref(), &lookup);
                 }
             }
             if same {
@@ -2785,6 +2766,66 @@ impl StateLayout {
             }
         }
         Ok(None)
+    }
+
+    pub(crate) fn matches_scalar_successor<'m>(
+        &self,
+        subject: &SymbolicSubject<'_>,
+        state: &ModelSimState,
+        lookup: impl Fn(&str) -> Option<&'m Value>,
+        bounds: &Bounds,
+    ) -> Result<bool, Stop> {
+        let copy = StateCopy::at(1);
+        for (object, checked) in self.objects.iter().zip(&subject.objects) {
+            bounds.poll()?;
+            let Some(held) = state
+                .state()
+                .populations
+                .get(&checked.population)
+                .and_then(|objects| objects.get(checked.key.as_str()))
+            else {
+                return Ok(false);
+            };
+            if held.type_identity != checked.type_key {
+                return Ok(false);
+            }
+            for (field, checked_field) in object.fields.iter().zip(&checked.fields) {
+                bounds.poll()?;
+                let observed = held.fields.get(&checked_field.key).map(|value| &**value);
+                if !Self::matches_scalar_field(&copy, object, field, observed, &lookup) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn matches_scalar_field<'m>(
+        copy: &StateCopy,
+        object: &ObjectLayout,
+        field: &FieldLayout,
+        value: Option<&Value>,
+        lookup: &impl Fn(&str) -> Option<&'m Value>,
+    ) -> bool {
+        if field.optional {
+            let present = Self::constant_name(copy, object, field, ".present");
+            if !matches!(lookup(&present), Some(Value::Boolean(found)) if *found == value.is_some())
+            {
+                return false;
+            }
+        }
+        let Some(value) = value else {
+            return field.optional;
+        };
+        let name = Self::constant_name(copy, object, field, "");
+        match (value, lookup(&name)) {
+            (Value::Boolean(expected), Some(Value::Boolean(found))) => expected == found,
+            (Value::Integer(expected), Some(Value::Integer(found))) => expected == found,
+            (Value::Enum(expected), Some(Value::Integer(found))) => {
+                found == &Integer::from(i64::from(expected.rank()))
+            }
+            _ => false,
+        }
     }
 
     fn constant(

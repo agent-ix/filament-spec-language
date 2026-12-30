@@ -408,7 +408,8 @@ pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservatio
 pub use predicate::DirectRowPredicate;
 pub use state_predicate::PredicateReading;
 pub use symbolic::{
-    CheckedPossibleRelation, ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject,
+    CheckedPossibleRelation, ParameterValues, ResultValues, SymbolicObject, SymbolicOperation,
+    SymbolicSubject,
 };
 pub use task_automaton::{
     delay_valuation, AutomatonClock, AutomatonDiagonal, BoundedSubtraction, CertificationRefusal,
@@ -4368,63 +4369,6 @@ impl<'a> ModelSystem<'a> {
         Ok((key.as_bytes().to_vec(), key.clone()))
     }
 
-    /// Materialize one scalar FR-315 state copy over the selected native
-    /// initial state's population and object shape.
-    ///
-    /// `position` selects the `s<position>.<object>.<field>` model constants.
-    /// Optional fields also require their `.present` Boolean. Missing or
-    /// unsupported model values return `None`; storage stops are returned.
-    #[implements("FR-950-AC-6")]
-    pub fn model_state_copy<'m>(
-        &self,
-        initial_index: usize,
-        position: usize,
-        lookup: impl Fn(&str) -> Option<&'m Value>,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<ModelSimState>, crate::smt::SmtEncodingRefusal> {
-        let Some(mut state) = self.initial_base.get(initial_index).cloned() else {
-            return Ok(None);
-        };
-        let symbolic = self.symbolic(ctx)?;
-        for object in &symbolic.objects {
-            for field in &object.fields {
-                let name = format!("s{position}.{}.{}", object.key, field.name);
-                let present = if field.optional {
-                    match lookup(&format!("{name}.present")) {
-                        Some(Value::Boolean(present)) => *present,
-                        _ => return Ok(None),
-                    }
-                } else {
-                    true
-                };
-                let value = if present {
-                    let Some(value) = lookup(&name) else {
-                        return Ok(None);
-                    };
-                    match (&field.value_type, value) {
-                        (ValueType::Boolean, Value::Boolean(value)) => Some(Value::Boolean(*value)),
-                        (ValueType::Integer | ValueType::Int(_), Value::Integer(value)) => Some(
-                            Value::Integer(value.checked_copy(ctx.bounds())?),
-                        ),
-                        _ => return Ok(None),
-                    }
-                } else {
-                    None
-                };
-                let value = value
-                    .map(|value| StorageBox::admitted(value, ctx.bounds(), ctx.builder()))
-                    .transpose()?;
-                if state
-                    .write_field(&object.population, &object.key, &field.key, value)
-                    .is_none()
-                {
-                    return Ok(None);
-                }
-            }
-        }
-        Ok(Some(state))
-    }
-
     /// The immutable layout derived from this system's checked populations
     /// and effective field types, when every state component has a finite
     /// scalar representation.
@@ -4528,9 +4472,7 @@ impl<'a> ModelSystem<'a> {
                 match triomphe::Arc::try_new(layout) {
                     Ok(layout) => Some(layout),
                     Err(_) if strict => {
-                        return Err(ExpansionFailure::allocation(std::mem::size_of::<
-                            PackedLayout,
-                        >()));
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()));
                     }
                     Err(_) => return Ok(None),
                 }

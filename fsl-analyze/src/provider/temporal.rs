@@ -643,44 +643,47 @@ impl BoundSmtProofRequest<'_> {
         let [instance] = instances.as_slice() else {
             return Ok(None);
         };
-        let initial_state = fsl_eval::smt::model_initial_index(
-            &system,
-            |name| values.get(model_symbol(name)),
-            exec,
-        )
-        .map_err(TemporalSmtFailure::Encoding)?;
-        let prefix = match (live_first_step(&end_markers, has_post_copy), initial_state) {
-            (Some(false), Some(_)) => Vec::new(),
-            (Some(true), Some(initial_state)) => {
-                one_step_model_prefix(&system, initial_state, &values, exec)?
-                    .into_iter()
-                    .collect()
-            }
-            _ => return Ok(None),
+        let witness = fsl_eval::smt::ScalarModelWitness::prepare(&system, exec)
+            .map_err(TemporalSmtFailure::Encoding)?;
+        let Some(initial_state) = witness
+            .initial_index(|name| values.get(model_symbol(name)), exec)
+            .map_err(TemporalSmtFailure::Encoding)?
+        else {
+            return Ok(None);
         };
-        Ok(initial_state.map(|initial_state| {
-            Box::new(TemporalCounterexample {
-                initial_state,
-                prefix,
-                over_binding: Some(instance.clone()),
-                fairness: Vec::new(),
-                kind: fsl_replay::CounterexampleKind::Formula,
-                lasso: None,
-                blocked: Vec::new(),
-                refinement: None,
-                final_delay: None,
-                closure_stutters: Vec::new(),
-            })
-        }))
+        let prefix = match live_first_step(&end_markers, has_post_copy) {
+            Some(false) => Vec::new(),
+            Some(true) => {
+                let Some(step) =
+                    one_step_model_prefix(&system, &witness, initial_state, &values, exec)?
+                else {
+                    return Ok(None);
+                };
+                vec![step]
+            }
+            None => return Ok(None),
+        };
+        Ok(Some(Box::new(TemporalCounterexample {
+            initial_state,
+            prefix,
+            over_binding: Some(instance.clone()),
+            fairness: Vec::new(),
+            kind: fsl_replay::CounterexampleKind::Formula,
+            lasso: None,
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        })))
     }
 }
 
-/// Recover one uniquely identified native step from a one-step scalar SMT
-/// model. The transition's operation arguments come from FR-315's operation
-/// tuple, and its post-state comes from the native expansion of that exact
-/// transition. Ambiguous or unsupported models remain undecoded.
+/// Recover a native step whose successor agrees with the scalar SMT model.
+/// The operation arguments come from FR-315's checked operation tuple.
+/// The post-state is the result of applying that operation to the native root.
 fn one_step_model_prefix(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    witness: &fsl_eval::smt::ScalarModelWitness<'_>,
     initial_index: usize,
     values: &std::collections::BTreeMap<String, filament_exact::Value>,
     exec: &mut EvalContext<'_>,
@@ -694,27 +697,7 @@ fn one_step_model_prefix(
     else {
         return Ok(None);
     };
-    let symbolic = system
-        .symbolic(exec)
-        .map_err(TemporalSmtFailure::Encoding)?;
-    let post = fsl_eval::smt::model_state_copy(
-        system,
-        initial_index,
-        1,
-        |name| values.get(model_symbol(name)),
-        exec,
-    )
-    .map_err(TemporalSmtFailure::Encoding)?;
-    let Some(post) = post else { return Ok(None) };
-    let (_, post_state) = system
-        .state_key(&post, system.identity_limits(), exec)
-        .map_err(|error| {
-            TemporalSmtFailure::Subject(PolicyStateError::from(
-                fsl_eval::simulation::model::ModelKeyError::from(error),
-            ))
-        })?;
-
-    for (receiver_index, object) in symbolic.objects.iter().enumerate() {
+    for (receiver_index, object) in witness.objects().iter().enumerate() {
         for (operation_index, operation) in object.operations.iter().enumerate() {
             let mut candidates = Vec::new();
             candidates.try_reserve_exact(1).map_err(|_| {
@@ -790,20 +773,28 @@ fn one_step_model_prefix(
                     .map_err(TemporalSmtFailure::NativeReplay)?;
                 let Some(cases) = cases else { continue };
                 for applied in cases.steps {
-                    let (_, key) = system
+                    if !witness
+                        .matches_successor(
+                            &applied.post,
+                            |name| values.get(model_symbol(name)),
+                            exec,
+                        )
+                        .map_err(TemporalSmtFailure::Encoding)?
+                    {
+                        continue;
+                    }
+                    let (_, post_state) = system
                         .state_key(&applied.post, system.identity_limits(), exec)
                         .map_err(|error| {
                             TemporalSmtFailure::Subject(PolicyStateError::from(
                                 fsl_eval::simulation::model::ModelKeyError::from(error),
                             ))
                         })?;
-                    if key == post_state {
-                        return Ok(Some(fsl_replay::ModelStep {
-                            transition: applied.transition,
-                            post_state,
-                            delay: None,
-                        }));
-                    }
+                    return Ok(Some(fsl_replay::ModelStep {
+                        transition: applied.transition,
+                        post_state,
+                        delay: None,
+                    }));
                 }
             }
         }

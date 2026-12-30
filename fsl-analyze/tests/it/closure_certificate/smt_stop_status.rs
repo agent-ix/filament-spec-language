@@ -662,6 +662,20 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
         "the decoded native post-state key retains the SMT model's Boolean state"
     );
 
+    for invalid in [
+        b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s0.a0.o0.p0 () Int 70000))\n"
+            .as_slice(),
+        b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool false)\n (define-fun s0.a0.o0.p0 () Int 70000))\n",
+    ] {
+        assert!(
+            bound
+                .initial_model_counterexample(invalid, &mut exec)
+                .expect("the decoded values are well typed")
+                .is_none(),
+            "a reported live step needs a complete post-state reachable by its checked operation",
+        );
+    }
+
     let padded_model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool true)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
     let padded = bound
         .initial_model_counterexample(padded_model, &mut exec)
