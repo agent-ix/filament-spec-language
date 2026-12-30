@@ -525,6 +525,18 @@ fn linked_temporal_model_refutation_requires_native_replay() {
     );
     assert!(foreign_state.counterexamples.is_empty());
 
+    let partial_step = linked_temporal_result(
+        "always[0,3] holds(c.value < 0)",
+        LinkedTemporal::Model(
+            b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Int 0))\n",
+        ),
+    );
+    assert!(matches!(
+        partial_step.records[0].value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
+    ));
+    assert!(partial_step.counterexamples.is_empty());
+
     // The genuine initial state gives a prefix too short to refute the
     // holding bounded property. The native replay owner refuses that prefix.
     let short_prefix = linked_temporal_result(
