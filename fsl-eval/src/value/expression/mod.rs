@@ -1742,7 +1742,7 @@ fn holds_bindings(
     captures: &[Value],
     ctx: &EvalContext<'_>,
 ) -> Result<Vec<Value>, Stop> {
-    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let bounds = ctx.bounds();
     let trigger = match clause.clause().trigger() {
         Some(_) => Some(over.checked_copy(bounds)?),
         None => None,

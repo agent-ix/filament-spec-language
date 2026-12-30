@@ -1133,7 +1133,7 @@ impl Instance {
     fn retained_bytes(
         &self,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<usize, Stop> {
         let trigger = match &self.trigger {
             Some(trigger) => bound_retained_bytes(trigger, bounds)?,

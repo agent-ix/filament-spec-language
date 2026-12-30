@@ -2182,7 +2182,7 @@ impl MemoryModel for Ra {
         &self,
         component: &RaComponent,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<usize, Stop> {
         let encoded = filament_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
             .map_or(0, |bytes| bytes.len());

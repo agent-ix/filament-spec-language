@@ -312,7 +312,7 @@ pub(crate) fn parameter_ranges(
 fn argument_vectors(
     operation: &SymbolicOperation<'_>,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<Vec<Vec<ApplicationArgument>>, Stop> {
     let mut vectors: Vec<Vec<ApplicationArgument>> = vec![Vec::new()];
     for domain in &operation.domains {
@@ -1353,7 +1353,7 @@ pub(crate) fn writes(
 /// The stop of a copy.
 pub(crate) fn result_values(
     operation: &SymbolicOperation<'_>,
-    (bounds, storage): (&Bounds, &StorageBudget),
+    (bounds, _): (&Bounds, &StorageBudget),
 ) -> Result<Vec<Option<Value>>, Stop> {
     match &operation.result {
         ResultValues::Declared(ParameterValues::Values(values)) => values
