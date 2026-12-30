@@ -130,7 +130,7 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
             .iter()
             .any(|entry| !entry.invariant && entry.operation.is_none())
         && !input.independent_evidence_requested()
-        && system.native_singleton_preflight()
+        && system.native_fixed_population_preflight()
         // This only chooses the checked compiler. Direct packed discovery
         // additionally requires ModelSystem::native_scalar_plan to succeed.
         && matches!(&request.item, ModelCheckItem::Invariant { clause }
@@ -226,7 +226,7 @@ fn supports_narrow_safety_profile(
     system: &ModelSystem<'_>,
     retained: &fsl_foundation::budget::Budget,
 ) -> bool {
-    if ir.layout.objects.len() != 1 {
+    if !ir.homogeneous_scalar_receivers() {
         return false;
     }
     let object = &ir.layout.objects[0];
@@ -252,6 +252,9 @@ fn supports_narrow_safety_profile(
         return false;
     };
     // Constant presence and variant bits do not enter the membership key.
+    let Some(key_bits) = key_bits.checked_mul(ir.layout.objects.len()) else {
+        return false;
+    };
     let Ok(key_bits) = u32::try_from(key_bits) else {
         return false;
     };
@@ -366,6 +369,17 @@ fn supports_narrow_safety_profile(
             else {
                 return false;
             };
+            if ir.layout.objects.len() > 1
+                && matches!(
+                    action,
+                    NativeFrameAction::WriteField {
+                        object: NativeFrameObject::Fixed(_),
+                        ..
+                    }
+                )
+            {
+                return false;
+            }
             if written_fields.contains(field) {
                 return false;
             }
