@@ -4,7 +4,7 @@
 use super::settle::record::{model_record_from_parts, ModelCheckRecord};
 use super::settle::{row_proof, RuntimeSettlement};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{FiniteInductionObservation, ModelSystem};
+use fsl_eval::simulation::model::FiniteInductionObservation;
 use fsl_foundation::evidence::EvidenceMode;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::item::ModelCheckItem;
@@ -50,18 +50,17 @@ impl<'a> FiniteInductionSettlement<'a> {
     #[implements("FR-951-AC-6")]
     pub fn bind(
         &self,
-        system: &ModelSystem<'_>,
         subject: &'a ModelSubject<'a>,
         claim: ModelCheckItem<'a>,
-        observation: FiniteInductionObservation,
+        observation: FiniteInductionObservation<'a>,
     ) -> Result<BoundFiniteInductionOutcome<'a>, FiniteInductionSettlementError> {
         let ModelCheckItem::Invariant { clause } = claim else {
             return Err(FiniteInductionSettlementError::WrongClaim);
         };
-        if clause.node != observation.invariant() {
+        if (clause.name, clause.node, clause.claim) != observation.checked_claim() {
             return Err(FiniteInductionSettlementError::WrongClaim);
         }
-        if !observation.belongs_to(system) {
+        if !observation.belongs_to(subject) {
             return Err(FiniteInductionSettlementError::WrongOwner);
         }
         Ok(BoundFiniteInductionOutcome {
@@ -132,8 +131,8 @@ pub enum FiniteInductionSettlementError {
     /// Only the original checked invariant may bind an induction observation.
     #[error("finite induction observation does not match its checked invariant")]
     WrongClaim,
-    /// The observation was produced by a different admitted model system.
-    #[error("finite induction observation belongs to a different model system")]
+    /// The observation was produced for a different request subject.
+    #[error("finite induction observation belongs to a different model subject")]
     WrongOwner,
     /// Independently checked or persisted results use their own routes.
     #[error("ordinary finite induction does not provide requested verification evidence")]

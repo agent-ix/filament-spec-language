@@ -7,7 +7,8 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::node::{Connective, NodeId, NodeKind, OrderedKind};
 use filament_exact::{
-    EffectiveId, IntegerInterval, NodeKey, OrderingOperator, Stop, StorageLease, Value, ValueType,
+    EffectiveId, IntegerInterval, NodeKey, OrderingOperator, Origin, Stop, StorageLease, Value,
+    ValueType,
 };
 use filament_semantic_value::declaration::{EqualityOperator, EqualitySchedule};
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -16,7 +17,10 @@ use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
-use super::{check_model_bounds, Application, EvalContext, ModelSystem, StateClauseEntry};
+use super::{
+    check_model_bounds, AdmissionFailure, Application, EvalContext, ModelSystem, StateClauseEntry,
+};
+use crate::model_subject::ModelSubject;
 use crate::simulation::{ExpansionFailure, NotSimulated};
 
 type Mask = u64;
@@ -147,9 +151,10 @@ impl<T> DerefMut for Buffer<T> {
 }
 
 /// Observations of the completed finite induction, separate from search counts.
-#[derive(Debug)]
-pub struct FiniteInductionObservation {
-    owner: std::sync::Arc<()>,
+pub struct FiniteInductionObservation<'a> {
+    subject: &'a ModelSubject<'a>,
+    claim_name: String,
+    claim_occurrence: Origin,
     /// Checked invariant node this observation establishes.
     invariant: NodeKey,
     /// Discriminator index in checked field order.
@@ -169,16 +174,21 @@ pub struct FiniteInductionObservation {
     cells: Buffer<Cell>,
 }
 
-impl FiniteInductionObservation {
-    /// Whether this observation was admitted by the exact model system.
-    pub fn belongs_to(&self, system: &ModelSystem<'_>) -> bool {
-        std::sync::Arc::ptr_eq(&self.owner, &system.observation_owner)
+impl<'a> FiniteInductionObservation<'a> {
+    /// Whether the proof used this exact original request subject.
+    pub fn belongs_to(&self, subject: &ModelSubject<'a>) -> bool {
+        std::ptr::eq(self.subject, subject)
     }
 
     /// The checked invariant node this observation establishes.
     #[implements("FR-951-AC-6")]
     pub fn invariant(&self) -> &NodeKey {
         &self.invariant
+    }
+
+    /// Exact checked claim name and occurrence carried by this proof.
+    pub fn checked_claim(&self) -> (&str, &NodeKey, &Origin) {
+        (&self.claim_name, &self.invariant, &self.claim_occurrence)
     }
 
     /// Verified masks in checked field order, grouped by discriminator value.
@@ -189,29 +199,60 @@ impl FiniteInductionObservation {
     }
 }
 
-impl ModelSystem<'_> {
+/// An admitted model system tied to the subject it was built from.
+pub struct FiniteInductionSubject<'a> {
+    subject: &'a ModelSubject<'a>,
+    system: ModelSystem<'a>,
+}
+
+impl<'a> FiniteInductionSubject<'a> {
+    /// Admit a system from the original subject's simulation request.
+    ///
+    /// # Errors
+    /// Returns the original refusal or stop from model admission.
+    pub fn new(
+        subject: &'a ModelSubject<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let system = ModelSystem::new(subject.simulation.clone(), ctx)?;
+        Ok(Self { subject, system })
+    }
+
     /// Establish the selected invariant by finite induction over the original
     /// source subject. An unavailable proof delegates the request to exploration.
     ///
     /// # Errors
     /// Preserves any value, storage or cancellation stop reached by induction.
+    #[implements("FR-951-AC-6")]
     pub fn proves_finite_induction(
         &self,
+        claim_name: &str,
         invariant: &NodeKey,
+        claim_occurrence: &Origin,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<FiniteInductionObservation>, ExpansionFailure> {
-        match self.finite_induction(invariant, ctx) {
+    ) -> Result<Option<FiniteInductionObservation<'a>>, ExpansionFailure> {
+        if !self.subject.proof_bounds.is_empty() {
+            return Ok(None);
+        }
+        match self.system.finite_induction(
+            self.subject,
+            (claim_name, invariant, claim_occurrence),
+            ctx,
+        ) {
             Ok(proof) => Ok(Some(proof)),
             Err(InductionRefusal::Unsupported) => Ok(None),
             Err(InductionRefusal::Interrupted(failure)) => Err(failure),
         }
     }
+}
 
+impl<'a> ModelSystem<'a> {
     fn finite_induction(
         &self,
-        invariant: &NodeKey,
+        subject: &'a ModelSubject<'a>,
+        claim: (&str, &NodeKey, &Origin),
         ctx: &EvalContext<'_>,
-    ) -> Attempt<FiniteInductionObservation> {
+    ) -> Attempt<FiniteInductionObservation<'a>> {
         use InductionRefusal::Unsupported;
         ctx.bounds().poll()?;
         let value = ctx.bounds().limits();
@@ -270,11 +311,12 @@ impl ModelSystem<'_> {
             || records
                 .iter()
                 .any(|record| matches!(record, DomainPackageRecord::Relationship(_)))
-            || !self
-                .input
-                .state_clauses
-                .iter()
-                .any(|clause| clause.invariant && &clause.identity == invariant)
+            || !self.input.state_clauses.iter().any(|clause| {
+                clause.invariant
+                    && clause.operation.is_none()
+                    && clause.observation == Observation::Current
+                    && (clause.name.as_str(), &clause.identity, &clause.claim) == claim
+            })
         {
             return Err(Unsupported);
         }
@@ -365,10 +407,10 @@ impl ModelSystem<'_> {
             if let Some(proof) = verify(
                 discriminator,
                 rounds,
-                invariant,
                 cells,
                 &roots,
                 (&checked, &domain),
+                (subject, claim),
                 ctx,
             )? {
                 return Ok(proof);
@@ -900,15 +942,18 @@ fn infer(
 
 /// Check the inferred cells against fresh projections of the checked
 /// source. This pass reads fixed-point masks without growing or repairing them.
-fn verify(
+fn verify<'a>(
     discriminator: usize,
     rounds: u64,
-    invariant: &NodeKey,
     cells: Buffer<Cell>,
     roots: &[Cell],
     (checked, domain): (&CheckedRelation<'_, '_>, &Cell),
+    (subject, (claim_name, invariant, claim_occurrence)): (
+        &'a ModelSubject<'a>,
+        (&str, &NodeKey, &Origin),
+    ),
     ctx: &EvalContext<'_>,
-) -> Attempt<Option<FiniteInductionObservation>> {
+) -> Attempt<Option<FiniteInductionObservation<'a>>> {
     let includes = |outer: &Cell, inner: &Cell| {
         outer.len() == inner.len()
             && outer
@@ -990,7 +1035,9 @@ fn verify(
         total.checked_add(count)
     });
     Ok(Some(FiniteInductionObservation {
-        owner: checked.system.observation_owner.clone(),
+        subject,
+        claim_name: claim_name.to_owned(),
+        claim_occurrence: claim_occurrence.clone(),
         invariant: invariant.clone(),
         discriminator,
         rounds,

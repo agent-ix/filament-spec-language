@@ -46,7 +46,7 @@ pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 pub use domain::{finite_record_domain, FiniteRecordDomain};
 mod finite_induction;
-pub use finite_induction::FiniteInductionObservation;
+pub use finite_induction::{FiniteInductionObservation, FiniteInductionSubject};
 pub(crate) mod encode;
 pub use encode::bounded::{NativeKeyProjection, NativePostKeyOutcome};
 #[cfg(test)]

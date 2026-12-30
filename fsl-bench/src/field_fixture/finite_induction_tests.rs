@@ -109,7 +109,7 @@ fn assert_induction(item: &Value) {
 #[trace("FR-951-AC-6", "FSpec-FR-520-AC-28")]
 fn public_commit_finite_induction_measurement_cases() {
     use crate::{route, world::World};
-    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::model::{FiniteInductionSubject, ModelSystem};
 
     for size in [12, 14] {
         let fixture = fixture(Family::TwoPhaseCommit, size, Variant::Split);
@@ -131,14 +131,18 @@ fn public_commit_finite_induction_measurement_cases() {
             .iter()
             .find(|invariant| invariant.name == "TypeSafety")
             .unwrap();
-        let proof = system
-            .proves_finite_induction(&invariant.identity, &ctx)
+        let clause = world
+            .package
+            .checked()
+            .state_clause(&invariant.name)
+            .unwrap();
+        let subject = world.subject();
+        let admitted = FiniteInductionSubject::new(&subject, &mut ctx).unwrap();
+        let proof = admitted
+            .proves_finite_induction(clause.name(), clause.identity(), clause.claim(), &ctx)
             .unwrap()
             .unwrap();
         assert_eq!(proof.invariant(), &invariant.identity);
-        let other_system = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
-        assert!(proof.belongs_to(&system));
-        assert!(!proof.belongs_to(&other_system));
         let cells: Vec<_> = proof.cells().collect();
         assert_eq!(cells.len(), 4);
         for ((cell, masks), expected) in cells.iter().copied().zip([1, 3, 6, 11]) {
@@ -175,6 +179,60 @@ fn public_commit_finite_induction_measurement_cases() {
                 "covered_valuations": proof.covered_valuations.and_then(|count| u64::try_from(count).ok()),
             })
         );
+    }
+}
+
+#[test]
+#[trace("FR-951-AC-6")]
+fn public_commit_finite_induction_refuses_substituted_subject_and_claim() {
+    use crate::{route, world::World};
+    use fsl_eval::simulation::model::FiniteInductionSubject;
+    use fsl_replay::{FiniteInductionSettlement, InvariantClause, ModelCheckItem};
+
+    let fixture = fixture(Family::TwoPhaseCommit, 3, Variant::Split);
+    let world = World::build_with_context(&fixture, &Default::default()).unwrap();
+    let checked = world.package.checked();
+    let clause = InvariantClause::of(checked.state_clause("TypeSafety").unwrap());
+    let other_occurrence = checked
+        .state_clauses()
+        .iter()
+        .map(|clause| clause.claim())
+        .find(|claim| *claim != clause.claim)
+        .expect("the model has other state clause occurrences");
+    let subject = world.subject();
+    let mut other_subject = world.subject();
+    other_subject.simulation.initial.clear();
+    let bounds = route::bounds(fsl_foundation::setting::default_value_limits());
+    let mut ctx = route::root(&bounds);
+    let admitted = FiniteInductionSubject::new(&subject, &mut ctx).unwrap();
+    let limits = Default::default();
+    let settlement = FiniteInductionSettlement::from(&limits);
+    let prove = |clause: InvariantClause<'_>| {
+        admitted.proves_finite_induction(clause.name, clause.node, clause.claim, &ctx)
+    };
+    let proof = || prove(clause).unwrap().expect("original claim is proved");
+    let item = ModelCheckItem::Invariant { clause };
+
+    assert!(settlement.bind(&subject, item, proof()).is_ok());
+    assert!(settlement.bind(&other_subject, item, proof()).is_err());
+    for substitute in [
+        InvariantClause {
+            name: "Renamed",
+            ..clause
+        },
+        InvariantClause {
+            claim: other_occurrence,
+            ..clause
+        },
+    ] {
+        assert!(prove(substitute).unwrap().is_none());
+        assert!(settlement
+            .bind(
+                &subject,
+                ModelCheckItem::Invariant { clause: substitute },
+                proof()
+            )
+            .is_err());
     }
 }
 
@@ -295,7 +353,7 @@ fn public_commit_finite_induction_and_fallback_controls() {
 fn public_commit_finite_induction_refuses_undefined_contract() {
     use crate::{route, world::World};
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-    use fsl_eval::{simulation::model::ModelSystem, temporal::UndefinedCause};
+    use fsl_eval::{simulation::model::FiniteInductionSubject, temporal::UndefinedCause};
     use fsl_replay::{CounterexampleKind, InvariantClause, ModelCheckItem, ModelCheckOutcome};
 
     let mut model = fixture(Family::TwoPhaseCommit, 3, Variant::Split);
@@ -316,9 +374,10 @@ fn public_commit_finite_induction_refuses_undefined_contract() {
         .unwrap();
     let bounds = route::bounds(fsl_foundation::setting::default_value_limits());
     let mut ctx = route::root(&bounds);
-    let system = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
-    assert!(system
-        .proves_finite_induction(invariant.node, &ctx)
+    let subject = world.subject();
+    let admitted = FiniteInductionSubject::new(&subject, &mut ctx).unwrap();
+    assert!(admitted
+        .proves_finite_induction(invariant.name, invariant.node, invariant.claim, &ctx)
         .unwrap()
         .is_none());
     let outcome = check_model(

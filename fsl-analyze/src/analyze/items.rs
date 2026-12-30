@@ -11,7 +11,9 @@ use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, DEFAULT_MAX_CLOCKS};
+use fsl_eval::simulation::model::{
+    ClauseOutcome, FiniteInductionSubject, ModelSystem, DEFAULT_MAX_CLOCKS,
+};
 use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal, ProtocolTransition};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
@@ -210,29 +212,29 @@ pub(super) fn run_model_item_with_finite_induction(
                 if let ModelCheckItem::Invariant { clause } = &item.request.item {
                     let root = super::RouteRoot::new(item.value, cancel);
                     let mut exec = root.exec();
-                    let system = match ModelSystem::new(
-                        item.request.subject.simulation.clone(),
-                        &mut exec,
+                    let admitted =
+                        match FiniteInductionSubject::new(&item.request.subject, &mut exec) {
+                            Ok(admitted) => admitted,
+                            Err(failure) => {
+                                return Ok(EngineReport::Refused(model_refusal(
+                                    ModelCheckRefusal::Admission(Box::new(failure)),
+                                    &exec,
+                                )));
+                            }
+                        };
+                    let proof = match admitted.proves_finite_induction(
+                        clause.name,
+                        clause.node,
+                        clause.claim,
+                        &exec,
                     ) {
-                        Ok(system) => system,
-                        Err(failure) => {
-                            return Ok(EngineReport::Refused(model_refusal(
-                                ModelCheckRefusal::Admission(Box::new(failure)),
-                                &exec,
-                            )));
-                        }
-                    };
-                    let proof = match system.proves_finite_induction(clause.node, &exec) {
                         Ok(proof) => proof,
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(native_construction(stop)))
-                        }
+                        Err(stop) => return Ok(EngineReport::Refused(native_construction(stop))),
                     };
                     if let Some(proof) = proof {
                         use fsl_replay::{FiniteInductionSettlement, RuntimeSettlement};
                         let mut settlement = FiniteInductionSettlement::from(&item.request.limits);
                         let bound = match settlement.bind(
-                            &system,
                             &item.request.subject,
                             item.request.item,
                             proof,
