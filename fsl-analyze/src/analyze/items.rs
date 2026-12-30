@@ -10,7 +10,7 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, DEFAULT_MAX_CLOCKS};
 use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal, ProtocolTransition};
 use fsl_foundation::budget::OutputAdmission;
@@ -26,6 +26,7 @@ use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProtocolCertificateRequest,
     SubjectIdentity, SubjectPackage,
 };
+use fsl_replay_base::model_check::outcome::{BoundRuntimeOutcome, IndependentWork, RuntimeOutcome};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
 use fsl_route::Mode;
@@ -136,6 +137,260 @@ pub struct ModelItem<'a> {
     pub value: filament_exact::ValueLimits,
 }
 
+/// The EN-1 result and the exact model subject and claim that produced it.
+struct BoundModelOutcome<'a> {
+    subject: ModelSubject<'a>,
+    claim: Option<fsl_replay::CheckItem<'a>>,
+    outcome: RuntimeOutcome,
+    confirm_finding: bool,
+}
+
+impl<'a> BoundRuntimeOutcome for BoundModelOutcome<'a> {
+    type Subject = ModelSubject<'a>;
+    type Claim = Option<fsl_replay::CheckItem<'a>>;
+
+    fn subject(&self) -> &Self::Subject {
+        &self.subject
+    }
+
+    fn claim(&self) -> &Self::Claim {
+        &self.claim
+    }
+
+    fn outcome(&self) -> &RuntimeOutcome {
+        &self.outcome
+    }
+}
+
+struct ModelRuntimeSettlement<'a, 'run, 'ctx> {
+    clocks: fsl_replay::SettlementClockSelection,
+    stutter_closure: bool,
+    certificate: Option<CertificateRequest<'a>>,
+    replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
+    limits: ModelCheckLimits,
+    owner: &'run mut OutputAdmission,
+    exec: &'run mut EvalContext<'ctx>,
+    phases: Option<super::AnalyzePhaseObserver<'run>>,
+}
+
+fn ordinary_settlement_selected(
+    mode: fsl_foundation::evidence::EvidenceMode,
+    work: IndependentWork,
+    confirm_finding: bool,
+) -> bool {
+    !confirm_finding
+        && (!mode.is_checked()
+            || matches!(
+            work,
+            IndependentWork::Disabled | IndependentWork::Inapplicable | IndependentWork::Unavailable
+        ))
+}
+
+impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
+    fn settle_outcome(
+        &mut self,
+        subject: Option<ModelSubject<'a>>,
+        claim: Option<fsl_replay::CheckItem<'a>>,
+        outcome: RuntimeOutcome,
+        mode: fsl_foundation::evidence::EvidenceMode,
+        confirm_finding: bool,
+    ) -> Result<fsl_replay::ModelCheckRecord, fsl_replay::ModelCheckSettlementError> {
+        let work = outcome.independent_work(mode);
+        let outcome = match outcome {
+            RuntimeOutcome::Exploration(outcome) => outcome,
+            RuntimeOutcome::Exhaustive { stats } => ModelCheckOutcome::HoldsUnchecked { stats },
+            RuntimeOutcome::FiniteInduction { depth } => {
+                return Ok(fsl_replay::settle_model_check_induction(depth, &self.limits));
+            }
+        };
+
+        let outcome = match (confirm_finding, outcome) {
+            (
+                true,
+                ModelCheckOutcome::ViolatedUnchecked {
+                    counterexample,
+                    stats,
+                },
+            ) => ModelCheckOutcome::Violated {
+                counterexample,
+                stats,
+            },
+            (_, outcome) => outcome,
+        };
+        if ordinary_settlement_selected(mode, work, confirm_finding) {
+            if !mode.is_checked() && matches!(&outcome, ModelCheckOutcome::Violated { .. }) {
+                return fsl_replay::settle_model_check_ordinary(
+                    outcome,
+                    &self.limits,
+                    self.owner,
+                    self.exec,
+                );
+            }
+            return fsl_replay::settle_model_check_unchecked(
+                outcome,
+                &self.limits,
+                self.owner,
+                self.exec,
+            );
+        }
+
+        let Some(mut certificate) = self.certificate.take() else {
+            return Err(bound_outcome_fault(
+                "checked-result-missing-certificate-request",
+            ));
+        };
+        if claim != Some(certificate.item) {
+            return Err(bound_outcome_fault("checked-result-claim-mismatch"));
+        }
+        let Some(replay) = self.replay.take() else {
+            return Err(bound_outcome_fault("checked-result-missing-replay-request"));
+        };
+        let Some(subject) = subject else {
+            return Err(bound_outcome_fault("checked-result-missing-bound-subject"));
+        };
+        let universe_selectors = std::mem::take(&mut certificate.subject.binding.universe_selectors);
+        let Some(mut subject) = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds)
+        else {
+            return Err(bound_outcome_fault("checked-result-subject-binding-failed"));
+        };
+        subject.binding.universe_selectors = universe_selectors;
+        certificate.subject = subject;
+
+        let settlement = fsl_replay::ModelSettlementRequest {
+            clocks: self.clocks.clone(),
+            reading: None,
+            certificate: &certificate,
+            limits: &self.limits,
+            replay,
+        };
+        if self.stutter_closure {
+            fsl_replay::settle_model_check_over_stutter_closure(
+                outcome, settlement, self.owner, self.exec,
+            )
+        } else {
+            let observe = |elapsed| {
+                if let Some(phases) = self.phases {
+                    phases(super::AnalyzePhaseObservation {
+                        phase: super::AnalyzePhase::IndependentChecking,
+                        elapsed,
+                    });
+                }
+            };
+            fsl_replay::settle_model_check_observing(
+                outcome,
+                settlement,
+                self.owner,
+                self.exec,
+                self.phases
+                    .map(|_| &observe as &dyn Fn(std::time::Duration)),
+            )
+        }
+    }
+}
+
+impl<'a, 'run, 'ctx> fsl_replay::RuntimeSettlement for ModelRuntimeSettlement<'a, 'run, 'ctx> {
+    type BoundOutcome = BoundModelOutcome<'a>;
+    type Record = fsl_replay::ModelCheckRecord;
+    type Error = fsl_replay::ModelCheckSettlementError;
+
+    #[implements("FR-127-AC-22")]
+    fn settle(
+        &mut self,
+        bound: Self::BoundOutcome,
+        mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> Result<Self::Record, Self::Error> {
+        let BoundModelOutcome {
+            subject,
+            claim,
+            outcome,
+            confirm_finding,
+        } = bound;
+        self.settle_outcome(Some(subject), claim, outcome, mode, confirm_finding)
+    }
+}
+
+#[cfg(test)]
+mod runtime_settlement_tests {
+    use super::*;
+    use fsl_foundation::evidence::EvidenceMode;
+    use ix_trace_rs::trace;
+
+    fn settle_outcome(
+        outcome: RuntimeOutcome,
+        mode: EvidenceMode,
+    ) -> fsl_replay::ModelCheckRecord {
+        let cancel = Cancel::new();
+        let root = super::super::RouteRoot::new(
+            fsl_replay_base::test_support::scalar_limits(),
+            &cancel,
+        );
+        let mut exec = root.exec();
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: u64::MAX,
+        });
+        let mut settlement = ModelRuntimeSettlement {
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            stutter_closure: false,
+            certificate: None,
+            replay: None,
+            limits: ModelCheckLimits::default(),
+            owner: &mut owner,
+            exec: &mut exec,
+            phases: None,
+        };
+        settlement
+            .settle_outcome(None, None, outcome, mode, false)
+            .expect("the C6 result settles")
+    }
+
+    #[test]
+    #[trace("FR-127-AC-22")]
+    fn check_and_write_unavailable_keeps_exact_closure_and_uncertified_status() {
+        let record = settle_outcome(
+            RuntimeOutcome::Exhaustive {
+                stats: fsl_replay::RunStats::default(),
+            },
+            EvidenceMode::Checked,
+        );
+        assert!(matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::Exhaustive,
+                certification: fsl_replay::Certification::Uncertified,
+            }
+        ));
+        assert_eq!(record.basis(), fsl_replay::SettlementBasis::ClosedScope);
+        assert_eq!(record.exploration(), Some(fsl_replay::RunStats::default()));
+        assert!(!record.evidence_checked());
+    }
+
+    #[test]
+    #[trace("FR-127-AC-21", "FR-127-AC-22")]
+    fn finite_induction_settles_without_search_counts() {
+        let record = settle_outcome(
+            RuntimeOutcome::FiniteInduction {
+                depth: std::num::NonZeroU64::MIN,
+            },
+            EvidenceMode::Off,
+        );
+        assert!(matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::Inductive { depth: 1 },
+                certification: fsl_replay::Certification::Uncertified,
+            }
+        ));
+        assert_eq!(record.exploration(), None);
+        assert!(!record.evidence_checked());
+    }
+}
+
+fn bound_outcome_fault(cause: &'static str) -> fsl_replay::ModelCheckSettlementError {
+    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(ReplayRefusal::Fault(
+        InternalFault::new("model-check-settlement", cause),
+    )))
+}
+
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
 /// by `settle_model_check` (FR-127). It is `Supported(EN-1)` until the
 /// caller's negotiation says otherwise ([`AnalyzeItem::disposed`]).
@@ -196,7 +451,7 @@ pub(super) fn run_model_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel, engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(index, item, engine, owner, cancel, Some(claim), phases)
+            settle_model_item_inner(index, item, engine, owner, cancel, Some(claim), true, phases)
         },
     )
 }
@@ -297,9 +552,10 @@ pub(super) fn settle_model_item(
     engine: &super::Engine,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
+    claim_context: Option<Option<&OccurrenceKey>>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(index, item, engine, owner, cancel, None, phases)
+    settle_model_item_inner(index, item, engine, owner, cancel, claim_context, false, phases)
 }
 
 #[implements("FR-940-AC-61")]
@@ -314,6 +570,7 @@ fn settle_model_item_inner(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
+    project_clause: bool,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
@@ -333,6 +590,7 @@ fn settle_model_item_inner(
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
     let limits = request.limits;
+    let fingerprinted = request.fingerprint.is_some();
     let constraint = request
         .reductions
         .constraint
@@ -346,11 +604,28 @@ fn settle_model_item_inner(
         || fsl_replay::EXPLICIT_STATE.to_owned(),
         |constraint| format!("{} (constraint: {constraint})", fsl_replay::EXPLICIT_STATE),
     );
+    let bound_subject = match request
+        .subject
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(proof_bounds) => ModelSubject {
+            simulation: request.subject.simulation.clone(),
+            proof_bounds,
+        },
+        Err(stop) => {
+            return Ok(EngineReport::Refused(Refusal::Incomplete(
+                crate::analyze::kernel_incomplete(stop),
+            )));
+        }
+    };
+    let bound_claim = ModelCheckRequest::check_item(&request.item, claim_context.flatten());
     let clause = match &request.item {
         ModelCheckItem::Clause { clause, .. } => Some(*clause),
         _ => None,
     };
-    let fingerprinted = request.fingerprint.is_some();
     let checked = if claim_context.is_some() {
         check_model_retaining_system_with_accounting(
             request,
@@ -386,62 +661,24 @@ fn settle_model_item_inner(
                         ),
                     outcome => (outcome, false),
                 };
-                let record = if !evidence_mode.is_checked() && !confirm_finding {
-                    fsl_replay::settle_model_check_unchecked(
-                        outcome,
-                        &limits,
-                        owner,
-                        &mut exec,
-                    )
-                } else if stutter_closure {
-                    let Some(certificate) = certificate.as_ref() else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                    };
-                    let Some(replay) = replay else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                    };
-                    let settlement = fsl_replay::ModelSettlementRequest {
-                        clocks,
-                        reading: None,
-                        certificate: &certificate,
-                        limits: &limits,
-                        replay,
-                    };
-                    fsl_replay::settle_model_check_over_stutter_closure(
-                        outcome, settlement, owner, &mut exec,
-                    )
-                } else {
-                    let Some(certificate) = certificate.as_ref() else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                    };
-                    let Some(replay) = replay else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                    };
-                    let settlement = fsl_replay::ModelSettlementRequest {
-                        clocks,
-                        reading: None,
-                        certificate: &certificate,
-                        limits: &limits,
-                        replay,
-                    };
-                    let observe = |elapsed| {
-                        if let Some(observe) = phases {
-                            observe(super::AnalyzePhaseObservation {
-                                phase: super::AnalyzePhase::IndependentChecking,
-                                elapsed,
-                            });
-                        }
-                    };
-                    fsl_replay::settle_model_check_observing(
-                        outcome,
-                        settlement,
-                        owner,
-                        &mut exec,
-                        phases
-                            .filter(|_| evidence_mode.is_checked())
-                            .map(|_| &observe as &dyn Fn(std::time::Duration)),
-                    )
+                let bound = BoundModelOutcome {
+                    subject: bound_subject,
+                    claim: bound_claim,
+                    outcome: RuntimeOutcome::Exploration(outcome),
+                    confirm_finding,
                 };
+                let mut settlement = ModelRuntimeSettlement {
+                    clocks,
+                    stutter_closure,
+                    certificate,
+                    replay,
+                    limits,
+                    owner,
+                    exec: &mut exec,
+                    phases,
+                };
+                let record =
+                    fsl_replay::RuntimeSettlement::settle(&mut settlement, bound, evidence_mode);
                 let record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
@@ -458,10 +695,12 @@ fn settle_model_item_inner(
                     }
                     Ok(())
                 });
-                let Some(claim) = claim_context else {
-                    return Ok(EngineReport::Model(Box::new(record)));
-                };
-                clause_report(record, system.as_ref(), clause, claim, &exec)
+                if project_clause {
+                    let claim = claim_context.unwrap_or(None);
+                    clause_report(record, system.as_ref(), clause, claim, &exec)
+                } else {
+                    EngineReport::Model(Box::new(record))
+                }
             }
             Err(refusal) => EngineReport::Refused(model_refusal(refusal, &exec)),
         })

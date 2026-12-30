@@ -8070,6 +8070,11 @@ fn write_run(
         if !disposed && detail.as_ref().is_some_and(|detail| detail.engine_finding) {
             axes.settlement = Some(fsl_replay::SettlementBasis::EngineFinding);
         }
+        if !disposed {
+            if let Some(settlement) = detail.as_ref().and_then(|detail| detail.model_settlement) {
+                axes.settlement = Some(settlement);
+            }
+        }
         // FR-622: a natively settled composition states the basis FSpec FR-489
         // gives its label, not the table's `closed-scope` for a proof.
         if let Some(settlement) = native.get(&index).and_then(|native| native.settlement) {

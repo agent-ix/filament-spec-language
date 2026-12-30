@@ -2371,6 +2371,8 @@ pub struct ItemDetail {
     pub checking: &'static str,
     /// The native engine settled a concrete finding without independent replay.
     pub(crate) engine_finding: bool,
+    /// The terminal settlement basis of the model checker, when EN-1 ran.
+    pub(crate) model_settlement: Option<fsl_replay::SettlementBasis>,
     /// Whether the item's concrete counterexample replay actually completed.
     /// An unchecked native finding is still a counterexample, but has no replay.
     pub(crate) replay_completed: bool,
@@ -2493,6 +2495,7 @@ impl ItemDetail {
             || record.replayed_steps.is_some();
         Self {
             checking: if checked { "checked" } else { "not-checked" },
+            model_settlement: model.map(|record| record.basis()),
             engine_finding: model.is_some_and(|record| record.basis() == EngineFinding)
                 || protocol.is_some_and(|record| record.basis() == EngineFinding)
                 || refinement.is_some_and(|record| record.basis() == EngineFinding)

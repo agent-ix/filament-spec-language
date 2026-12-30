@@ -826,6 +826,29 @@ pub(crate) fn native_with_search_checkpoint(
     negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
     checkpoint: fsl_analyze::analyze::ItemCheckpoint<'_>,
 ) -> Value {
+    native_with_search_checkpoint_evidence(
+        ws,
+        path,
+        fingerprint,
+        spill,
+        cancel,
+        negotiate,
+        checkpoint,
+        fsl_foundation::evidence::EvidenceMode::Checked,
+    )
+}
+
+/// Run native intake with explicit search controls and evidence mode.
+pub(crate) fn native_with_search_checkpoint_evidence(
+    ws: &Workspace,
+    path: &Path,
+    fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
+    spill: Option<u64>,
+    cancel: &filament_exact::Cancel,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
+    checkpoint: fsl_analyze::analyze::ItemCheckpoint<'_>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+) -> Value {
     use fsl_analyze::analyze::document::{resolve_items, AnalyzeRun};
     use fsl_analyze::analyze::Engines;
     let input = fsl_command::command::prepare_analyze(path, Default::default())
@@ -869,7 +892,7 @@ pub(crate) fn native_with_search_checkpoint(
             engines: &engines,
             limits,
             certification: Default::default(),
-            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+            evidence_mode,
             invocation: input.invocation,
             selections: &selections,
         },

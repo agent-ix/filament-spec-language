@@ -904,6 +904,74 @@ pub fn settle_model_check_unchecked(
     settle_without_checker(outcome, limits, output_owner, ctx)
 }
 
+/// Settle an ordinary exact refutation from its concrete counterexample.
+///
+/// The witness is retained as the decisive result without opening an
+/// independent replay route. Other outcomes use the ordinary unchecked
+/// settlement path.
+#[implements("FR-127-AC-21")]
+pub fn settle_model_check_ordinary(
+    outcome: ModelCheckOutcome,
+    limits: &ModelCheckLimits,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    match outcome {
+        ModelCheckOutcome::Violated {
+            counterexample,
+            stats,
+        } => {
+            let mut record = settle_without_checker(
+                ModelCheckOutcome::ViolatedUnchecked {
+                    counterexample,
+                    stats,
+                },
+                limits,
+                output_owner,
+                ctx,
+            )?;
+            record.basis = SettlementBasis::DecisiveCounterexample;
+            record.counterexample = record.finding.take();
+            Ok(record)
+        }
+        outcome => settle_without_checker(outcome, limits, output_owner, ctx),
+    }
+}
+
+/// Settle finite induction without adding exploration counts or running a
+/// checker that the method did not provide.
+#[implements("FR-127-AC-21", "FR-127-AC-22")]
+pub fn settle_model_check_induction(
+    depth: std::num::NonZeroU64,
+    limits: &ModelCheckLimits,
+) -> ModelCheckRecord {
+    model_record_from_parts(
+        None,
+        None,
+        TerminalValue::Proved {
+            basis: fsl_replay_base::proof_result::ProofBasis::finite_induction(depth),
+            certification: Certification::Uncertified,
+        },
+        ResultLabel::Proved,
+        SettlementBasis::ClosedScope,
+        Execution::Completed,
+        Truth::Satisfied,
+        EXPLICIT_STATE.to_owned(),
+        Some(depth.get()),
+        limits.used(),
+        None,
+        Vec::new(),
+        Vec::new().into(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
 fn settle_without_checker<T: SubjectTransition>(
     outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -3431,6 +3499,47 @@ mod retained_terminal_tests {
         assert!(explicit_no_evidence.finding().is_some());
         assert!(explicit_no_evidence.counterexample().is_none());
         assert!(!explicit_no_evidence.evidence_checked());
+    }
+
+    #[test]
+    #[trace("FR-127-AC-21")]
+    fn ordinary_exact_refutation_keeps_its_decisive_counterexample_without_replay() {
+        use fsl_replay_base::model_check::counterexample::CounterexampleKind;
+
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture_bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        let counterexample = Box::new(TemporalCounterexample {
+            initial_state: 0,
+            prefix: Vec::new(),
+            fairness: Vec::new(),
+            kind: CounterexampleKind::Deadlock,
+            over_binding: None,
+            lasso: None,
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        });
+        let record = settle_model_check_ordinary(
+            ModelCheckOutcome::Violated {
+                counterexample,
+                stats: RunStats::default(),
+            },
+            &ModelCheckLimits::default(),
+            &mut unlimited_test_output_owner(),
+            &mut context,
+        )
+        .expect("ordinary exact refutation settles without replay");
+        assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+        assert_eq!(record.counterexample().unwrap().kind, CounterexampleKind::Deadlock);
+        assert!(record.finding().is_none());
+        assert!(!record.evidence_checked());
     }
 
     #[test]
