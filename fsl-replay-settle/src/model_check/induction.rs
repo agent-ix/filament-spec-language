@@ -18,7 +18,6 @@ pub const FINITE_INDUCTION: &str = "finite-induction";
 /// Settles finite induction bound to its original checked subject and claim.
 pub struct FiniteInductionSettlement<'a> {
     limits: &'a ModelCheckLimits,
-    _subject: std::marker::PhantomData<&'a ModelSubject<'a>>,
 }
 
 /// Original checked invariant, subject, and method result at C6 settlement.
@@ -76,7 +75,6 @@ impl<'a> From<&'a ModelCheckLimits> for FiniteInductionSettlement<'a> {
     fn from(limits: &'a ModelCheckLimits) -> Self {
         Self {
             limits,
-            _subject: std::marker::PhantomData,
         }
     }
 }
