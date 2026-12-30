@@ -52,6 +52,18 @@ pub enum ModelRowError {
     NonCanonicalPadding,
     /// A field or product component belongs to another schema.
     WrongSchema,
+    /// The checked row layout does not admit this value family.
+    UnsupportedDomain,
+    /// The caller's checked bounds stopped the row operation.
+    Stopped,
+    /// A selected field is absent from the checked schema.
+    UnknownField,
+    /// A selected object or target is absent from the checked schema.
+    UnknownTarget,
+    /// Two updates select the same semantic target.
+    DuplicateTarget,
+    /// A nested value selector is invalid for the checked value.
+    InvalidPath,
 }
 
 /// Storage of canonical variable-size values. The segment owner checks each
@@ -529,7 +541,6 @@ impl ModelRowArena {
 /// An ordered product of model rows under one owning arena.
 #[derive(Debug)]
 pub struct ProductKey {
-    owner: u64,
     schema: Vec<u8>,
     rows: Vec<ModelRowId>,
 }
@@ -537,25 +548,24 @@ pub struct ProductKey {
 impl ProductKey {
     /// Build an ordered product key from rows owned by `arena`.
     #[implements("FR-1097-AC-7")]
-    pub fn new(arena: &ModelRowArena, rows: Vec<ModelRowId>) -> Result<Self, ModelRowError> {
+    pub fn new<R: SchemaRows>(arena: &R, rows: Vec<ModelRowId>) -> Result<Self, ModelRowError> {
         Self::new_scoped(arena, rows, Vec::new())
     }
 
     /// Build an ordered product key with an exact checked-layout identity.
     #[implements("FR-1097-AC-7")]
-    pub fn new_scoped(
-        arena: &ModelRowArena,
+    pub fn new_scoped<R: SchemaRows>(
+        arena: &R,
         rows: Vec<ModelRowId>,
         schema: Vec<u8>,
     ) -> Result<Self, ModelRowError> {
-        if rows.iter().any(|row| !arena.owns(*row)) {
-            return Err(ModelRowError::WrongOwner);
+        for row in &rows {
+            let row_schema = arena.with_row_view(row, RowRef::schema)?;
+            if row_schema != arena.schema() {
+                return Err(ModelRowError::WrongSchema);
+            }
         }
-        Ok(Self {
-            owner: arena.owner,
-            schema,
-            rows,
-        })
+        Ok(Self { schema, rows })
     }
 
     /// The ordered row IDs in this product key.
@@ -567,20 +577,17 @@ impl ProductKey {
 
     /// Compare product keys across owners by exact component rows.
     #[implements("FR-1097-AC-7")]
-    pub fn structurally_eq(
+    pub fn structurally_eq<R: SchemaRows>(
         &self,
-        left_arena: &ModelRowArena,
+        left_arena: &R,
         other: &Self,
-        right_arena: &ModelRowArena,
+        right_arena: &R,
     ) -> Result<bool, ModelRowError> {
-        if self.owner != left_arena.owner || other.owner != right_arena.owner {
-            return Err(ModelRowError::WrongOwner);
-        }
         if self.schema != other.schema || self.rows.len() != other.rows.len() {
             return Ok(false);
         }
         for (left, right) in self.rows.iter().zip(&other.rows) {
-            if !left_arena.structurally_eq(left, right_arena, right)? {
+            if !left_arena.equivalent(left, right_arena, right)? {
                 return Ok(false);
             }
         }
@@ -655,10 +662,10 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn schema_rows_validate_each_owner_before_borrowing() {
-        let schema = schema(1, 1);
-        let mut left = InlineRows(ModelRowArena::new(), schema);
-        let mut right = InlineRows(ModelRowArena::new(), schema);
-        let row = checked_row(&[1], schema);
+        let owned_schema = schema(1, 1);
+        let mut left = InlineRows(ModelRowArena::new(), owned_schema);
+        let mut right = InlineRows(ModelRowArena::new(), owned_schema);
+        let row = checked_row(&[1], owned_schema);
         let a = left.intern_row(row).unwrap();
         let b = right.intern_row(row).unwrap();
         assert!(left.equivalent(&a, &right, &b).unwrap());
@@ -666,7 +673,8 @@ mod tests {
             left.with_row_view(&b, |_| ()),
             Err(ModelRowError::WrongOwner)
         );
-        let alien = checked_row(&[1], schema(1, 1));
+        let foreign_schema = schema(1, 1);
+        let alien = checked_row(&[1], foreign_schema);
         assert_eq!(left.intern_row(alien), Err(ModelRowError::WrongSchema));
     }
 
@@ -830,12 +838,12 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     fn product_keys_preserve_order_and_compare_rows_across_owners() {
         let schema = schema(1, 8);
-        let mut left = ModelRowArena::new();
-        let mut right = ModelRowArena::new();
-        let left_a = left.intern(checked_row(b"a", schema)).unwrap();
-        let left_b = left.intern(checked_row(b"b", schema)).unwrap();
-        let right_a = right.intern(checked_row(b"a", schema)).unwrap();
-        let right_b = right.intern(checked_row(b"b", schema)).unwrap();
+        let mut left = InlineRows(ModelRowArena::new(), schema);
+        let mut right = InlineRows(ModelRowArena::new(), schema);
+        let left_a = left.intern_row(checked_row(b"a", schema)).unwrap();
+        let left_b = left.intern_row(checked_row(b"b", schema)).unwrap();
+        let right_a = right.intern_row(checked_row(b"a", schema)).unwrap();
+        let right_b = right.intern_row(checked_row(b"b", schema)).unwrap();
         let left_key = ProductKey::new(&left, vec![left_a, left_b]).unwrap();
         let right_key = ProductKey::new(&right, vec![right_a, right_b]).unwrap();
         let reversed = ProductKey::new(&right, vec![right_b, right_a]).unwrap();
