@@ -3011,7 +3011,7 @@ fn action_sum(
         let next = values
             .get(&edge.target)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let next = if let Some(reward) = reward {
+        let weighted = if let Some(reward) = reward {
             let cost = reward
                 .costs
                 .get(key)
@@ -3019,28 +3019,32 @@ fn action_sum(
                 .and_then(|costs| costs.get(edge_index))
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             check_scalar(cost, limits)?;
-            arithmetic(
+            let adjusted = arithmetic(
                 filament_exact::RationalArithmetic::Add(cost, next),
+                meter,
+                cancel,
+            )?;
+            check_scalar(&adjusted, limits)?;
+            arithmetic(
+                filament_exact::RationalArithmetic::Multiply(&edge.probability, &adjusted),
                 meter,
                 cancel,
             )?
         } else {
-            meter.copy(next)?
+            arithmetic(
+                filament_exact::RationalArithmetic::Multiply(&edge.probability, next),
+                meter,
+                cancel,
+            )?
         };
-        check_scalar(&next, limits)?;
-        let product = arithmetic(
-            filament_exact::RationalArithmetic::Multiply(&edge.probability, &next),
-            meter,
-            cancel,
-        )?;
-        check_scalar(&product, limits)?;
+        check_scalar(&weighted, limits)?;
         mass = arithmetic(
             filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
             meter,
             cancel,
         )?;
         sum = arithmetic(
-            filament_exact::RationalArithmetic::Add(&sum, &product),
+            filament_exact::RationalArithmetic::Add(&sum, &weighted),
             meter,
             cancel,
         )?;
@@ -4372,7 +4376,7 @@ mod tests {
 
     #[trace("FR-201-AC-11")]
     #[test]
-    fn bellman_arithmetic_charges_shared_work_and_result_storage() {
+    fn bellman_arithmetic_borrows_successors_and_limits_result_storage() {
         let root = fixture_key(0);
         let target = fixture_key(1);
         let graph = CheckerGraph {
@@ -4430,6 +4434,17 @@ mod tests {
             check(&graph, limits(), &values, &named).unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
+        let mut no_result_storage = limits();
+        no_result_storage.storage_bytes = 0;
+        assert!(
+            matches!(
+                check(&graph, no_result_storage, &values, &named),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.setting == Some("exact_prob.storage_bytes")
+                        && record.bound == Some(0)
+            ),
+            "retaining a completed result still uses the check's storage owner"
+        );
         let mut work = limits();
         work.state_edge_visits = 0;
         assert!(
@@ -4464,9 +4479,8 @@ mod tests {
             ),
             "a terminal state is counted"
         );
-        // A successor value beyond the inline integer range: copying it takes
-        // bytes from the check's storage owner. Only the root is named, so the
-        // copy is the first thing the pass does with that value.
+        // A successor value beyond the inline integer range. The root is
+        // named, but the transient successor read must not reserve storage.
         let large = filament_exact::Rational::from_parts(
             &fsl_replay_base::test_support::fixture_integer(
                 "1606938044258990275541962092341162602522202993782792835301376",
@@ -4477,17 +4491,17 @@ mod tests {
         .expect("fixture rational is admissible");
         let large_values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), large)]);
         let mut storage = limits();
-        // Wide enough for the 201-bit value, so storage is what stops it.
+        // The 201-bit value fits the semantic bound. With no result copy or
+        // retained value involved, the exact sum reaches its inequality check.
         storage.scalar_bits = 256;
         storage.storage_bytes = 0;
         assert!(
             matches!(
                 check(&graph, storage, &large_values, &BTreeSet::from([root.clone()])),
-                Err(ProbabilityDocumentError::Stopped(record))
-                    if record.setting == Some("exact_prob.storage_bytes")
-                        && record.bound == Some(0)
+                Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                    if rejection.rule == ProbabilityCertificateRule::InequalityFails
             ),
-            "the check's storage owner must stop"
+            "a transient wide successor must be checked without a storage reservation"
         );
     }
 
