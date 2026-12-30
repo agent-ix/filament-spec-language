@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 fn exhausted() -> AdmissionFailure {
     AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
         catalog: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-        fields: BTreeMap::new(),
+        fields: BTreeMap::new().into(),
         path: Vec::new(),
         kernel: None,
     }))
