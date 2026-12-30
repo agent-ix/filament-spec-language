@@ -67,12 +67,12 @@ impl<'a> FiniteInductionSettlement<'a> {
             subject,
             claim,
             outcome: RuntimeOutcome::FiniteInduction {
-                rounds: observation.rounds,
+                rounds: observation.rounds(),
                 final_obligations: u64::try_from(
                     observation
-                        .initial_checks
-                        .checked_add(observation.preservation_checks)
-                        .and_then(|checks| checks.checked_add(observation.invariant_checks))
+                        .initial_checks()
+                        .checked_add(observation.preservation_checks())
+                        .and_then(|checks| checks.checked_add(observation.invariant_checks()))
                         .ok_or(FiniteInductionSettlementError::CountOverflow)?,
                 )
                 .map_err(|_| FiniteInductionSettlementError::CountOverflow)?,

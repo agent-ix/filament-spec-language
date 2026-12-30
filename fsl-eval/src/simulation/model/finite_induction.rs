@@ -158,19 +158,19 @@ pub struct FiniteInductionObservation<'a> {
     /// Checked invariant node this observation establishes.
     invariant: NodeKey,
     /// Discriminator index in checked field order.
-    pub discriminator: usize,
+    discriminator: usize,
     /// Complete propagation rounds, including the last unchanged round.
-    pub rounds: u64,
+    rounds: u64,
     /// Number of original roots verified against the final cells.
-    pub initial_checks: usize,
+    initial_checks: usize,
     /// Number of nonempty cell and operation pairs verified.
-    pub preservation_checks: usize,
+    preservation_checks: usize,
     /// Number of nonempty cell and invariant pairs verified.
-    pub invariant_checks: usize,
+    invariant_checks: usize,
     /// Number of preservation checks for operations with the original empty frame.
-    pub identity_checks: usize,
+    identity_checks: usize,
     /// Number of valuations covered by the cells if it fits in `u128`.
-    pub covered_valuations: Option<u128>,
+    covered_valuations: Option<u128>,
     cells: Buffer<Cell>,
 }
 
@@ -189,6 +189,41 @@ impl<'a> FiniteInductionObservation<'a> {
     /// Exact checked claim name and occurrence carried by this proof.
     pub fn checked_claim(&self) -> (&str, &NodeKey, &Origin) {
         (&self.claim_name, &self.invariant, &self.claim_occurrence)
+    }
+
+    /// Discriminator index in the checked field order.
+    pub fn discriminator(&self) -> usize {
+        self.discriminator
+    }
+
+    /// Actual fixed-point propagation rounds, including the final unchanged round.
+    pub fn rounds(&self) -> u64 {
+        self.rounds
+    }
+
+    /// Number of original roots checked against the final cells.
+    pub fn initial_checks(&self) -> usize {
+        self.initial_checks
+    }
+
+    /// Number of nonempty cell and operation pairs checked.
+    pub fn preservation_checks(&self) -> usize {
+        self.preservation_checks
+    }
+
+    /// Number of nonempty cell and invariant pairs checked.
+    pub fn invariant_checks(&self) -> usize {
+        self.invariant_checks
+    }
+
+    /// Number of preservation checks for original identity effects.
+    pub fn identity_checks(&self) -> usize {
+        self.identity_checks
+    }
+
+    /// Number of represented valuations, when it fits in `u128`.
+    pub fn covered_valuations(&self) -> Option<u128> {
+        self.covered_valuations
     }
 
     /// Verified masks in checked field order, grouped by discriminator value.

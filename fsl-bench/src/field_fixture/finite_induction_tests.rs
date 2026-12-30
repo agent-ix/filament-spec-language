@@ -153,44 +153,44 @@ fn public_commit_finite_induction_measurement_cases() {
         let cells: Vec<_> = proof.cells().collect();
         assert_eq!(cells.len(), 4);
         for ((cell, masks), expected) in cells.iter().copied().zip([1, 3, 6, 11]) {
-            assert_eq!(masks[proof.discriminator], 1 << cell);
+            assert_eq!(masks[proof.discriminator()], 1 << cell);
             for (field, mask) in masks.iter().enumerate() {
-                if field != proof.discriminator {
+                if field != proof.discriminator() {
                     assert_eq!(*mask, expected);
                 }
             }
         }
-        assert_eq!(proof.initial_checks, 1);
-        assert_eq!(proof.identity_checks, 4);
-        assert_eq!(proof.invariant_checks, 4);
-        assert_eq!(proof.preservation_checks, 4 * ir.operations.len());
+        assert_eq!(proof.initial_checks(), 1);
+        assert_eq!(proof.identity_checks(), 4);
+        assert_eq!(proof.invariant_checks(), 4);
+        assert_eq!(proof.preservation_checks(), 4 * ir.operations.len());
         let final_obligations =
-            proof.initial_checks + proof.preservation_checks + proof.invariant_checks;
-        assert_eq!(item["record"]["basis"]["rounds"], proof.rounds, "{item}");
+            proof.initial_checks() + proof.preservation_checks() + proof.invariant_checks();
+        assert_eq!(item["record"]["basis"]["rounds"], proof.rounds(), "{item}");
         assert_eq!(
             item["record"]["basis"]["obligations"], final_obligations,
             "{item}"
         );
         if size == 14 {
-            assert_eq!(proof.preservation_checks, 184);
-            assert_eq!(proof.covered_valuations, Some(4_815_738));
+            assert_eq!(proof.preservation_checks(), 184);
+            assert_eq!(proof.covered_valuations(), Some(4_815_738));
         }
         println!(
             "{}",
             json!({
                 "size": size,
                 "invariant": format!("{:?}", invariant.identity),
-                "discriminator": proof.discriminator,
+                "discriminator": proof.discriminator(),
                 "basis": "finite-induction",
                 "masks": cells,
-                "rounds": proof.rounds,
+                "rounds": proof.rounds(),
                 "final_obligations": final_obligations,
                 "admitted_actions": ir.operations.len(),
-                "initial_checks": proof.initial_checks,
-                "preservation_checks": proof.preservation_checks,
-                "identity_checks": proof.identity_checks,
-                "invariant_checks": proof.invariant_checks,
-                "covered_valuations": proof.covered_valuations.and_then(|count| u64::try_from(count).ok()),
+                "initial_checks": proof.initial_checks(),
+                "preservation_checks": proof.preservation_checks(),
+                "identity_checks": proof.identity_checks(),
+                "invariant_checks": proof.invariant_checks(),
+                "covered_valuations": proof.covered_valuations().and_then(|count| u64::try_from(count).ok()),
             })
         );
     }
