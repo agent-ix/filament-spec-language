@@ -698,6 +698,40 @@ mod result_order_tests {
         }
     }
 
+    #[trace("FSpec-FR-804-AC-6")]
+    #[test]
+    fn integer_key_inline_conversion_preserves_signed_and_safe_range_boundaries() {
+        use filament_exact::Integer;
+
+        let values = [
+            Value::Integer(Integer::from(u64::MAX)),
+            Value::Integer(Integer::from(1_i128 << 53)),
+            Value::Integer(Integer::from(i128::MIN)),
+            Value::Integer(Integer::from(-1_i64)),
+            Value::Integer(Integer::from((1_i128 << 53) + 1)),
+            Value::Integer(Integer::from(0_i64)),
+        ];
+        let bounds = test_context::bounds();
+        let ctx = test_context::root(&bounds);
+        let ordered = order_result_candidates(values, Typing::none(), &ctx)
+            .expect("inline and projected integer keys share canonical ordering");
+        let expected = [
+            i128::MIN,
+            -1,
+            0,
+            1_i128 << 53,
+            (1_i128 << 53) + 1,
+            i128::from(u64::MAX),
+        ];
+        for (at, expected) in expected.into_iter().enumerate() {
+            assert_eq!(
+                ordered.get(at),
+                Some(&Value::Integer(Integer::from(expected))),
+                "integer order at index {at}"
+            );
+        }
+    }
+
     #[trace("FSpec-FR-804-AC-9", "FR-255-AC-77")]
     #[test]
     fn a_large_result_key_stops_at_the_builder_storage_limit() {
