@@ -851,7 +851,7 @@ mod tests {
             .expect("the independently admitted model has the same row layout");
             assert!(matches!(
                 range.start_next_parent(&mut second_ctx, 0, 0),
-                Err(NativeStoredParentStartError::OriginCustodyMismatch {
+                Err(NativeStoredParentStartError::ModelMismatch {
                     parent: NativeParentOrdinal(3)
                 })
             ));

@@ -12,7 +12,9 @@ use filament_exact::{
     IntegerArithmetic, MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop,
     StorageBox, StorageBudget, Value, ValueType,
 };
-use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, RowTiles};
+#[cfg(test)]
+use fsl_eval_kernel::model_rows::ModelRowArena;
+use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
 use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowRef, RowSchema};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
@@ -21,15 +23,17 @@ use triomphe::Arc as SharedArc;
 use super::sim_state::PackedStateMetadata;
 use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 
+/// Typed refusal from encoding a checked state into its canonical row.
+pub type PackedLayoutEncodeError = super::super::runtime_contract::RowLayoutError;
+
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
 /// Populations whose key universe is not finite, types with values this layout
 /// cannot encode, and states containing relationship extents use canonical
 /// key bytes as their fallback representation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PackedLayout {
     schema: SharedArc<PackedSchema>,
-    rows: ModelRowArena,
     pub(super) probe: Option<std::sync::Weak<dyn super::NativeExecutionProbe>>,
 }
 
@@ -46,7 +50,7 @@ impl Drop for ClearRowBufferOnDrop<'_> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct PackedSchema {
     populations: Vec<PackedPopulation>,
     population_references: BTreeMap<DeclarationKey, Vec<ObjectReference>>,
@@ -58,6 +62,7 @@ struct PackedSchema {
         filament_semantic_value::declaration::CompositeShape,
     )>,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
+    enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     composite_record_fields: Vec<(filament_exact::NodeKey, usize)>,
     row: RowSchema,
     bit_len: usize,
@@ -99,7 +104,7 @@ impl PackedObjectIdentity {
         }
         Some(Self {
             population: population.clone(),
-            object: reference.object().to_owned(),
+            object: reference.object().as_str().to_owned(),
             object_type: reference.object_type().clone(),
             universe_package: universe.package().to_owned(),
             universe_root: root.to_owned(),
@@ -129,6 +134,7 @@ struct PackedFieldDescriptor {
     object: usize,
     variant: usize,
     field: usize,
+    object_bit_offset: usize,
     bit_offset: usize,
     bit_len: usize,
 }
@@ -142,13 +148,13 @@ impl PartialEq for PackedSchema {
             && self.field_lookup == other.field_lookup
             && self.composites == other.composites
             && self.composite_node_bytes == other.composite_node_bytes
+            && self.enum_family_bytes == other.enum_family_bytes
             && self.composite_record_fields == other.composite_record_fields
             && self.row.byte_len() == other.row.byte_len()
             && self.row.bit_len() == other.row.bit_len()
             && self.bit_len == other.bit_len
             && self.has_reference_fields == other.has_reference_fields
             && self.semantic_row == other.semantic_row
-            && (!self.semantic_row || Arc::ptr_eq(&self.model_owner, &other.model_owner))
     }
 }
 
@@ -165,8 +171,7 @@ impl Eq for PackedLayout {}
 /// A model state stored as a canonical little-endian packed row.
 #[derive(Clone, Debug)]
 pub struct PackedModelState {
-    _rows: ModelRowArena,
-    id: ModelRowId,
+    _bytes: Vec<u8>,
     schema: SharedArc<PackedSchema>,
 }
 
@@ -174,7 +179,7 @@ impl PackedModelState {
     /// Borrow the exact encoded row while its owner and lease remain live.
     #[implements("FR-101-AC-21")]
     pub fn with_row_bytes<R>(&self, use_row: impl FnOnce(&[u8]) -> R) -> Result<R, ModelRowError> {
-        self._rows.with_row(&self.id, use_row)
+        Ok(use_row(&self._bytes))
     }
 
     /// Borrow this state through its schema-checked row view for one call.
@@ -182,25 +187,21 @@ impl PackedModelState {
         &self,
         visit: impl FnOnce(RowRef<'_>) -> R,
     ) -> Result<R, ModelRowError> {
-        self._rows.with_row(&self.id, |bytes| {
-            let row =
-                RowRef::try_from_bytes(bytes, self.schema.row).map_err(|error| match error {
-                    fsl_eval_kernel::row_view::RowReadError::InvalidSchema => {
-                        ModelRowError::InvalidSchema
-                    }
-                    fsl_eval_kernel::row_view::RowReadError::InvalidLength
-                    | fsl_eval_kernel::row_view::RowReadError::OutOfBounds => {
-                        ModelRowError::InvalidLength
-                    }
-                    fsl_eval_kernel::row_view::RowReadError::NonCanonicalPadding => {
-                        ModelRowError::NonCanonicalPadding
-                    }
-                    fsl_eval_kernel::row_view::RowReadError::WrongSchema => {
-                        ModelRowError::WrongSchema
-                    }
-                })?;
-            Ok(visit(row))
-        })?
+        let row =
+            RowRef::try_from_bytes(&self._bytes, self.schema.row).map_err(|error| match error {
+                fsl_eval_kernel::row_view::RowReadError::InvalidSchema => {
+                    ModelRowError::InvalidSchema
+                }
+                fsl_eval_kernel::row_view::RowReadError::InvalidLength
+                | fsl_eval_kernel::row_view::RowReadError::OutOfBounds => {
+                    ModelRowError::InvalidLength
+                }
+                fsl_eval_kernel::row_view::RowReadError::NonCanonicalPadding => {
+                    ModelRowError::NonCanonicalPadding
+                }
+                fsl_eval_kernel::row_view::RowReadError::WrongSchema => ModelRowError::WrongSchema,
+            })?;
+        Ok(visit(row))
     }
 
     /// Borrow the packed row as bounded, contiguous, no-copy tiles.
@@ -210,17 +211,14 @@ impl PackedModelState {
         tile_bytes: usize,
         use_tiles: impl FnOnce(RowTiles<'_>) -> R,
     ) -> Result<R, ModelRowError> {
-        self._rows.with_row_tiles(&self.id, tile_bytes, use_tiles)
+        let tiles = RowTiles::new(&self._bytes, tile_bytes)?;
+        Ok(use_tiles(tiles))
     }
 }
 
 impl PartialEq for PackedModelState {
     fn eq(&self, other: &Self) -> bool {
-        self.schema == other.schema
-            && self
-                ._rows
-                .structurally_eq(&self.id, &other._rows, &other.id)
-                .unwrap_or(false)
+        self.schema == other.schema && self._bytes == other._bytes
     }
 }
 
@@ -552,7 +550,7 @@ enum PackedValueType {
     Binary64,
     /// A typed value retained in a RowBuffer payload when it has no finite
     /// native bit representation. The same row schema owns this payload slot.
-    Dynamic(ValueType),
+    Dynamic(StorageBox<ValueType>),
     Integer {
         lower: StorageBox<Integer>,
         upper: StorageBox<Integer>,
@@ -592,6 +590,22 @@ enum PackedValueType {
 }
 
 impl PackedValueType {
+    fn dynamic<E>(
+        value_type: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, PackedLayoutBuildError<E>> {
+        meter().map_err(PackedLayoutBuildError::Meter)?;
+        let value_type = value_type
+            .checked_copy(bounds, storage)
+            .map_err(PackedLayoutBuildError::Model)?;
+        Ok(Self::Dynamic(
+            StorageBox::admitted(value_type, bounds, storage)
+                .map_err(PackedLayoutBuildError::Model)?,
+        ))
+    }
+
     fn requires_payload(&self) -> bool {
         match self {
             Self::Dynamic(_) => true,
@@ -640,7 +654,13 @@ impl PackedValueType {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
                 }
-                let Some(offset) = value.difference_u64(lower) else {
+                let (Some(value), Some(lower)) = (value.to_i128(), lower.to_i128()) else {
+                    return Ok(None);
+                };
+                let Some(offset) = value
+                    .checked_sub(lower)
+                    .and_then(|offset| u64::try_from(offset).ok())
+                else {
                     return Ok(None);
                 };
                 writer.write(offset, *bits);
@@ -844,7 +864,10 @@ fn checked_type_has_references(
                 if visited.contains(key) {
                     continue;
                 }
-                let Some(declaration) = types.composite(key.clone()) else {
+                let Some(declaration) = types
+                    .composites()
+                    .find(|declaration| declaration.key() == **key)
+                else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
                 let count = match declaration.shape() {
@@ -929,7 +952,7 @@ impl PackedLayout {
                             ValueType::Float(float) if float.width() == IeeeWidth::Binary64 => {
                                 PackedValueType::Binary64
                             }
-                            value_type => PackedValueType::Dynamic(value_type.clone()),
+                            _ => PackedValueType::Dynamic(field.value_type.clone()),
                         };
                         let packed = PackedField {
                             key: field.key.clone(),
@@ -1051,6 +1074,7 @@ impl PackedLayout {
                             object: object_index,
                             variant: variant_index,
                             field: field_index,
+                            object_bit_offset,
                             bit_offset: field_bit_offset,
                             bit_len,
                         });
@@ -1107,6 +1131,26 @@ impl PackedLayout {
                 Self::node_identity_bytes(declaration, bounds)?,
             ));
         }
+        let mut enum_declarations = Vec::new();
+        for population in &populations {
+            for object in &population.objects {
+                for variant in &object.variants {
+                    for field in &variant.fields {
+                        Self::collect_enum_declarations(&field.value, &mut enum_declarations)?;
+                    }
+                }
+            }
+        }
+        let mut enum_family_bytes = Vec::new();
+        enum_family_bytes
+            .try_reserve_exact(enum_declarations.len())
+            .map_err(|_| allocation())?;
+        for declaration in enum_declarations {
+            enum_family_bytes.push((
+                declaration.clone(),
+                Self::node_identity_bytes(&declaration, bounds)?,
+            ));
+        }
         let schema = SharedArc::try_new(PackedSchema {
             populations,
             population_references: BTreeMap::new(),
@@ -1115,6 +1159,7 @@ impl PackedLayout {
             field_lookup,
             composites,
             composite_node_bytes,
+            enum_family_bytes,
             composite_record_fields,
             row,
             bit_len,
@@ -1123,10 +1168,8 @@ impl PackedLayout {
             model_owner: Arc::clone(&system.observation_owner),
         })
         .map_err(|_| allocation())?;
-        let rows = ModelRowArena::try_new().map_err(|_| allocation())?;
         Ok(Self {
             schema,
-            rows,
             probe: None,
         })
     }
@@ -1152,50 +1195,104 @@ impl PackedLayout {
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-
-        fn append(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
-            bytes
-                .try_reserve(value.len())
-                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            bytes.extend_from_slice(value);
-            Ok(())
-        }
-
-        fn sized(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
-            let length = u64::try_from(value.len())
-                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-            append(bytes, &length.to_le_bytes())?;
-            append(bytes, value)
-        }
-
-        fn view(
-            bytes: &mut Vec<u8>,
-            key: filament_exact::NodeKeyView<'_>,
-            bounds: &Bounds,
-        ) -> Result<(), RowLayoutError> {
-            sized(bytes, key.package().as_bytes())?;
-            append(bytes, &key.ordinal().to_le_bytes())?;
-            for segment in key.path() {
+        let fail = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        let mut pending = Vec::new();
+        pending
+            .try_reserve(1)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        pending.push(key.view());
+        let mut max_bytes = 0_u64;
+        while let Some(view) = pending.pop() {
+            bounds
+                .poll()
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+            max_bytes = max_bytes
+                .checked_add(128)
+                .and_then(|size| {
+                    size.checked_add(u64::try_from(view.package().len()).ok()?.checked_mul(6)?)
+                })
+                .ok_or_else(fail)?;
+            for segment in view.path() {
                 bounds
                     .poll()
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-                match segment {
-                    filament_exact::PathSegmentView::Text(text) => {
-                        append(bytes, &[0])?;
-                        sized(bytes, text.as_bytes())?;
-                    }
-                    filament_exact::PathSegmentView::Node(child) => {
-                        append(bytes, &[1])?;
-                        view(bytes, child, bounds)?;
-                    }
+                max_bytes = max_bytes.checked_add(8).ok_or_else(fail)?;
+                if let filament_exact::PathSegmentView::Text(text) = segment {
+                    max_bytes = max_bytes
+                        .checked_add(
+                            u64::try_from(text.len())
+                                .ok()
+                                .and_then(|size| size.checked_mul(6))
+                                .ok_or_else(fail)?,
+                        )
+                        .ok_or_else(fail)?;
+                } else if let filament_exact::PathSegmentView::Node(child) = segment {
+                    pending
+                        .try_reserve(1)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    pending.push(child);
                 }
             }
-            append(bytes, &[255])
         }
-
         let mut bytes = Vec::new();
-        view(&mut bytes, key.view(), bounds)?;
+        let mut writer =
+            filament_canonical::Writer::new(&mut bytes, filament_canonical::Limits::new(max_bytes));
+        fsl_foundation::node_wire::encode_node_key(key, &mut writer).map_err(
+            |error| match error {
+                filament_canonical::Error::Allocation { .. } => {
+                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                }
+                _ => fail(),
+            },
+        )?;
+        writer.finish().map_err(|error| match error {
+            filament_canonical::Error::Allocation { .. } => {
+                RowLayoutError::new(RowLayoutErrorCode::Allocation)
+            }
+            _ => fail(),
+        })?;
         Ok(bytes)
+    }
+
+    fn collect_enum_declarations(
+        value: &PackedValueType,
+        declarations: &mut Vec<filament_exact::NodeKey>,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        match value {
+            PackedValueType::Enum { declaration, .. } => {
+                if !declarations.iter().any(|known| known == declaration) {
+                    declarations
+                        .try_reserve(1)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    declarations.push(declaration.clone());
+                }
+            }
+            PackedValueType::Option { payload, .. } => {
+                Self::collect_enum_declarations(payload, declarations)?;
+            }
+            PackedValueType::Collection { element, .. } => {
+                Self::collect_enum_declarations(element, declarations)?;
+            }
+            PackedValueType::Map { key, value, .. } => {
+                Self::collect_enum_declarations(key, declarations)?;
+                Self::collect_enum_declarations(value, declarations)?;
+            }
+            PackedValueType::Boolean
+            | PackedValueType::Binary64
+            | PackedValueType::Dynamic(_)
+            | PackedValueType::Integer { .. }
+            | PackedValueType::Reference { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn enum_family_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
+        self.schema
+            .enum_family_bytes
+            .iter()
+            .find(|(candidate, _)| candidate == key)
+            .map(|(_, bytes)| bytes.as_slice())
     }
 
     fn composite_node_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
@@ -1251,6 +1348,13 @@ impl PackedLayout {
             append(bytes, &[value])
         }
 
+        fn node_identity_bytes(
+            key: &filament_exact::NodeKey,
+            bounds: &Bounds,
+        ) -> Result<Vec<u8>, RowLayoutError> {
+            PackedLayout::node_identity_bytes(key, bounds)
+        }
+
         fn integer(
             bytes: &mut Vec<u8>,
             value: &Integer,
@@ -1267,29 +1371,13 @@ impl PackedLayout {
             sized(bytes, spelling.as_bytes())
         }
 
-        fn node(bytes: &mut Vec<u8>, key: &filament_exact::NodeKey) -> Result<(), RowLayoutError> {
-            fn view(
-                bytes: &mut Vec<u8>,
-                key: filament_exact::NodeKeyView<'_>,
-            ) -> Result<(), RowLayoutError> {
-                sized(bytes, key.package().as_bytes())?;
-                append(bytes, &key.ordinal().to_le_bytes())?;
-                for segment in key.path() {
-                    match segment {
-                        filament_exact::PathSegmentView::Text(text) => {
-                            append(bytes, &[0])?;
-                            sized(bytes, text.as_bytes())?;
-                        }
-                        filament_exact::PathSegmentView::Node(child) => {
-                            append(bytes, &[1])?;
-                            view(bytes, child)?;
-                        }
-                    }
-                }
-                append(bytes, &[255])?;
-                Ok(())
-            }
-            view(bytes, key.view())
+        fn node(
+            bytes: &mut Vec<u8>,
+            key: &filament_exact::NodeKey,
+            bounds: &Bounds,
+        ) -> Result<(), RowLayoutError> {
+            let identity = node_identity_bytes(key, bounds)?;
+            sized(bytes, &identity)
         }
 
         let mut bytes = Vec::new();
@@ -1335,7 +1423,7 @@ impl PackedLayout {
                 match value.unit().declared_key() {
                     Some(unit) => {
                         byte(&mut bytes, 0)?;
-                        node(&mut bytes, unit)?;
+                        node(&mut bytes, unit, bounds)?;
                     }
                     None => {
                         byte(&mut bytes, 1)?;
@@ -1346,7 +1434,7 @@ impl PackedLayout {
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                         append(&mut bytes, &count.to_le_bytes())?;
                         for (unit, exponent) in terms {
-                            node(&mut bytes, unit)?;
+                            node(&mut bytes, unit, bounds)?;
                             integer(&mut bytes, exponent, bounds)?;
                         }
                     }
@@ -1370,7 +1458,7 @@ impl PackedLayout {
             }
             Value::ClockReference(value) => {
                 byte(&mut bytes, 20)?;
-                node(&mut bytes, value.universe().root_type())?;
+                node(&mut bytes, value.universe().root_type(), bounds)?;
                 sized(&mut bytes, value.text().as_bytes())?;
             }
             Value::Uuid(value) => {
@@ -1384,13 +1472,15 @@ impl PackedLayout {
             Value::Enum(value) => {
                 byte(&mut bytes, 11)?;
                 append(&mut bytes, &value.rank().to_le_bytes())?;
-                node(&mut bytes, value.variant().owner())?;
-                sized(&mut bytes, value.variant().case().as_bytes())?;
+                let family = self
+                    .enum_family_bytes(value.variant().owner())
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                sized(&mut bytes, &family)?;
             }
             Value::Reference(value) => {
                 byte(&mut bytes, 12)?;
                 sized(&mut bytes, value.object().as_bytes())?;
-                node(&mut bytes, &value.universe().root_type())?;
+                node(&mut bytes, &value.universe().root_type(), bounds)?;
                 let object_type = value.object_type();
                 let original = object_type.original();
                 sized(&mut bytes, original.package().as_bytes())?;
@@ -1428,15 +1518,14 @@ impl PackedLayout {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                         }
                         for (field, slot) in fields.iter().zip(value.slots()) {
-                            if field.presence()
-                                == filament_semantic_value::declaration::Presence::Required
+                            if field.presence() == filament_exact::Presence::Required
                                 && !matches!(slot, FieldValue::Present(_))
                             {
                                 return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                             }
                         }
                         byte(&mut bytes, 14)?;
-                        node(&mut bytes, value.declaration())?;
+                        node(&mut bytes, value.declaration(), bounds)?;
                         let count = u64::try_from(value.slots().len())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                         append(&mut bytes, &count.to_le_bytes())?;
@@ -1463,7 +1552,7 @@ impl PackedLayout {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                         }
                         byte(&mut bytes, 17)?;
-                        node(&mut bytes, value.declaration())?;
+                        node(&mut bytes, value.declaration(), bounds)?;
                         let count = u64::try_from(value.slots().len())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                         append(&mut bytes, &count.to_le_bytes())?;
@@ -1490,7 +1579,7 @@ impl PackedLayout {
             }
             Value::Union(value) => {
                 byte(&mut bytes, 15)?;
-                node(&mut bytes, value.declaration())?;
+                node(&mut bytes, value.declaration(), bounds)?;
                 let shape = self
                     .schema
                     .composites
@@ -1615,25 +1704,8 @@ impl PackedLayout {
 
     fn node_end(bytes: &[u8], start: usize) -> Option<usize> {
         let mut cursor = start;
-        let _package = Self::read_sized(bytes, &mut cursor)?;
-        cursor = cursor.checked_add(8)?;
-        if bytes.get(cursor..).is_none() {
-            return None;
-        }
-        loop {
-            match *bytes.get(cursor)? {
-                0 => {
-                    cursor = cursor.checked_add(1)?;
-                    let _text = Self::read_sized(bytes, &mut cursor)?;
-                }
-                1 => {
-                    cursor = cursor.checked_add(1)?;
-                    cursor = Self::node_end(bytes, cursor)?;
-                }
-                255 => return cursor.checked_add(1),
-                _ => return None,
-            }
-        }
+        let _identity = Self::read_sized(bytes, &mut cursor)?;
+        Some(cursor)
     }
 
     fn composite_shape(
@@ -1801,15 +1873,13 @@ impl PackedLayout {
                     .ok_or_else(fail)?
                     .try_into()
                     .map_err(|_| fail())?;
-                let family_start = 4usize;
-                let case_start = Self::node_end(body, family_start).ok_or_else(fail)?;
-                let mut cursor = case_start;
-                let _case = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let mut cursor = 4usize;
+                let family = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
                 if cursor != body.len() {
                     return Err(fail());
                 }
                 Ok(ValueRef::Enumeration {
-                    family: body.get(family_start..).ok_or_else(fail)?,
+                    family,
                     ordinal: u128::from(u32::from_le_bytes(ordinal)),
                 })
             }
@@ -1824,7 +1894,7 @@ impl PackedLayout {
                         .map_err(|_| fail())?;
                     let length = usize::try_from(u64::from_le_bytes(length)).map_err(|_| fail())?;
                     let nested = body
-                        .get(9..9.checked_add(length).ok_or_else(fail)?)
+                        .get(9..9usize.checked_add(length).ok_or_else(fail)?)
                         .ok_or_else(fail)?;
                     if 9usize.checked_add(length).ok_or_else(fail)? != body.len() {
                         return Err(fail());
@@ -1967,9 +2037,7 @@ impl PackedLayout {
                     let state = *bytes.get(cursor).ok_or_else(invalid)?;
                     cursor = cursor.checked_add(1).ok_or_else(invalid)?;
                     let child = match state {
-                        0 if field.presence()
-                            == filament_semantic_value::declaration::Presence::Optional =>
-                        {
+                        0 if field.presence() == filament_exact::Presence::Optional => {
                             ValueRef::Absent
                         }
                         1 if matches!(field.value_type(), ValueType::Option(_)) => {
@@ -2237,6 +2305,79 @@ impl PackedLayout {
         }
     }
 
+    fn payload_child_type<'a>(
+        &'a self,
+        parent: fsl_eval_kernel::row_view::ValueRef<'_>,
+        expected: &'a ValueType,
+        selector: fsl_eval_kernel::row_view::ValueSelector,
+    ) -> Option<&'a ValueType> {
+        use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
+        match (parent, expected, selector) {
+            (ValueRef::Optional(_), ValueType::Option(option), ValueSelector::Payload) => {
+                Some(option.payload())
+            }
+            (ValueRef::Record(_), ValueType::Composite(key), ValueSelector::Field(field)) => {
+                let filament_semantic_value::declaration::CompositeShape::Record(fields) =
+                    self.composite_shape(key)?
+                else {
+                    return None;
+                };
+                let base = self.schema.field_descriptors.len();
+                let index = usize::try_from(field.ordinal()).ok()?.checked_sub(base)?;
+                let (owner, field_index) = self.schema.composite_record_fields.get(index)?;
+                if owner != key {
+                    return None;
+                }
+                fields.get(*field_index).map(|field| field.value_type())
+            }
+            (ValueRef::Tuple(_), ValueType::Composite(key), ValueSelector::Element(index)) => {
+                let filament_semantic_value::declaration::CompositeShape::Tuple(fields) =
+                    self.composite_shape(key)?
+                else {
+                    return None;
+                };
+                fields.get(usize::try_from(index).ok()?)
+            }
+            (
+                ValueRef::Union { member, .. },
+                ValueType::Composite(key),
+                ValueSelector::Element(index),
+            ) => {
+                let filament_semantic_value::declaration::CompositeShape::Union(members) =
+                    self.composite_shape(key)?
+                else {
+                    return None;
+                };
+                members
+                    .get(usize::try_from(member).ok()?)?
+                    .positions()
+                    .get(usize::try_from(index).ok()?)
+            }
+            (
+                ValueRef::Sequence(_) | ValueRef::Set(_) | ValueRef::Bag(_),
+                ValueType::Collection(collection),
+                ValueSelector::Element(_),
+            ) => Some(collection.element()),
+            (ValueRef::Map(_), ValueType::Map(map), ValueSelector::Key(_)) => Some(map.key()),
+            (ValueRef::Map(_), ValueType::Map(map), ValueSelector::Mapped(_)) => Some(map.values()),
+            _ => None,
+        }
+    }
+
+    fn validate_payload_tree(
+        &self,
+        value: fsl_eval_kernel::row_view::ValueRef<'_>,
+        expected: &ValueType,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        self.visit_payload_children(value, expected, &[], &mut |child| {
+            let child_type = self
+                .payload_child_type(value, expected, child.selector)
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+            self.validate_payload_tree(child.value, child_type)
+        })
+    }
+
     /// Return this layout's fixed canonical row schema.
     #[must_use]
     pub fn row_schema(&self) -> RowSchema {
@@ -2272,6 +2413,111 @@ impl PackedLayout {
             .fields
             .get(descriptor.field)?;
         Some((*descriptor, packed_field))
+    }
+
+    fn canonicalize_pending_payloads(
+        &self,
+        source: RowRef<'_>,
+        bounds: &Bounds,
+    ) -> Result<RowBuffer, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let mut fixed = Vec::new();
+        fixed
+            .try_reserve_exact(source.bytes().len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        fixed.extend_from_slice(source.bytes());
+        let mut canonical = RowBuffer::new();
+        let mut object_offset = 0usize;
+        for population in &self.schema.populations {
+            for object in &population.objects {
+                bounds
+                    .poll()
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                if read_row_bit(&fixed, object_offset)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+                {
+                    let variant_offset = object_offset
+                        .checked_add(1)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let variant_index = usize::try_from(
+                        read_row_bits(&fixed, variant_offset, object.type_bits).ok_or_else(
+                            || RowLayoutError::new(RowLayoutErrorCode::InvalidLength),
+                        )?,
+                    )
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let variant = object
+                        .variants
+                        .get(variant_index)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let mut field_offset = variant_offset
+                        .checked_add(usize::from(object.type_bits))
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    for field in &variant.fields {
+                        let mut value_offset = field_offset;
+                        let present = if field.optional {
+                            let present = read_row_bit(&fixed, field_offset).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                            value_offset = value_offset.checked_add(1).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                            present
+                        } else {
+                            true
+                        };
+                        if present {
+                            if let PackedValueType::Dynamic(value_type) = &field.value {
+                                let old_ordinal = usize::try_from(
+                                    read_row_bits(&fixed, value_offset, 64).ok_or_else(|| {
+                                        RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                    })?,
+                                )
+                                .map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let payload =
+                                    source.payload_at(old_ordinal).map_err(Self::row_error)?;
+                                let value = self.payload_value(payload, value_type)?;
+                                self.validate_payload_tree(value, value_type)?;
+                                let location =
+                                    canonical.try_push_payload(payload).map_err(|_| {
+                                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                    })?;
+                                set_row_bits(
+                                    &mut fixed,
+                                    value_offset,
+                                    64,
+                                    location.segment.index(),
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
+                        }
+                        field_offset = field_offset
+                            .checked_add(field.bit_len().ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                            })?)
+                            .ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                    }
+                }
+                object_offset = object_offset
+                    .checked_add(1)
+                    .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                    .and_then(|offset| offset.checked_add(object.payload_bits))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            }
+        }
+        canonical
+            .try_extend_from_slice(&fixed)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        canonical
+            .try_row(self.schema.row)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        Ok(canonical)
     }
 
     fn object_slot(
@@ -2457,7 +2703,12 @@ impl PackedLayout {
                                 })?;
                                 let payload =
                                     parent.payload_at(ordinal).map_err(Self::row_error)?;
-                                self.payload_value(payload, value_type).is_ok()
+                                match self.payload_value(payload, value_type) {
+                                    Ok(value) => {
+                                        self.validate_payload_tree(value, value_type).is_ok()
+                                    }
+                                    Err(_) => false,
+                                }
                             }
                             _ => field
                                 .value
@@ -2592,10 +2843,9 @@ impl PackedLayout {
                                         value: FieldValue::Null,
                                         ..
                                     })
-                                        && matches!(
-                                            &field.value,
-                                            PackedValueType::Option { .. }
-                                        )
+                                        && (matches!(&field.value, PackedValueType::Option { .. })
+                                            || matches!(&field.value, PackedValueType::Dynamic(value_type)
+                                                if matches!(&**value_type, ValueType::Option(_))))
                                         && matches!(target, Target::Field(population, object, key, variant)
                                             if *population == *population_index
                                                 && *object == *object_index
@@ -2807,33 +3057,69 @@ impl PackedLayout {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
                     }
                     FieldValue::Null => {
-                        let PackedValueType::Option { payload, .. } = &field.value else {
-                            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
-                        };
                         if field.optional {
                             set_row_bits(&mut bytes, field_offset, 1, 1).ok_or_else(|| {
                                 RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
                             })?;
                         }
-                        set_row_bits(&mut bytes, payload_offset, 1, 0).ok_or_else(|| {
-                            RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
-                        })?;
-                        zero_row_bits(
-                            &mut bytes,
-                            payload_offset + 1,
-                            payload.bit_len().ok_or_else(|| {
-                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                            })?,
-                        )
-                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                        match &field.value {
+                            PackedValueType::Option { payload, .. } => {
+                                set_row_bits(&mut bytes, payload_offset, 1, 0).ok_or_else(
+                                    || RowLayoutError::new(RowLayoutErrorCode::InvalidLength),
+                                )?;
+                                zero_row_bits(
+                                    &mut bytes,
+                                    payload_offset + 1,
+                                    payload.bit_len().ok_or_else(|| {
+                                        RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                    })?,
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
+                            PackedValueType::Dynamic(value_type)
+                                if matches!(&**value_type, ValueType::Option(_)) =>
+                            {
+                                let ordinal = u32::try_from(field_index).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let mut payload = Vec::new();
+                                payload.try_reserve_exact(6).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                })?;
+                                payload.extend_from_slice(&ordinal.to_le_bytes());
+                                payload.extend_from_slice(&[13, 0]);
+                                let location = out.try_push_payload(&payload).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                })?;
+                                set_row_bits(
+                                    &mut bytes,
+                                    payload_offset,
+                                    64,
+                                    location.segment.index(),
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
+                            _ => {
+                                return Err(RowLayoutError::new(
+                                    RowLayoutErrorCode::UnsupportedDomain,
+                                ));
+                            }
+                        }
                     }
                 }
             }
 
             out.try_extend_from_slice(&bytes)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            out.try_row(self.schema.row)
+            let source = out
+                .try_row(self.schema.row)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+            let canonical = self.canonicalize_pending_payloads(source, bounds)?;
+            *out = canonical;
             Ok(())
         })();
         if result.is_err() {
@@ -2848,14 +3134,56 @@ impl PackedLayout {
         self.schema.bit_len.div_ceil(8)
     }
 
-    /// Admit canonical native-layout bytes into this layout's owner-checked
-    /// row arena. The native view omits the arena's zero-padded final words;
-    /// those bytes are restored here before ordinary `unpack` is used.
+    /// Compare two rows from independently prepared compatible layouts by
+    /// their complete fixed and resolved payload contents.
+    pub fn equivalent_rows(
+        &self,
+        left: RowRef<'_>,
+        other: &Self,
+        right: RowRef<'_>,
+    ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::WrongSchema);
+        if !self.schema.semantic_row
+            || !other.schema.semantic_row
+            || left.schema() != self.schema.row
+            || right.schema() != other.schema.row
+        {
+            return Err(invalid());
+        }
+        let compatible = self.schema.bit_len == other.schema.bit_len
+            && self.schema.has_reference_fields == other.schema.has_reference_fields
+            && self.schema.populations == other.schema.populations
+            && self.schema.population_references == other.schema.population_references
+            && self.schema.object_slots == other.schema.object_slots
+            && self.schema.field_descriptors == other.schema.field_descriptors
+            && self.schema.field_lookup == other.schema.field_lookup
+            && self.schema.composites == other.schema.composites
+            && self.schema.composite_node_bytes == other.schema.composite_node_bytes
+            && self.schema.composite_record_fields == other.schema.composite_record_fields;
+        if !compatible || left.bytes() != right.bytes() {
+            return Ok(false);
+        }
+        if left.payload_count() != right.payload_count() {
+            return Ok(false);
+        }
+        for ordinal in 0..left.payload_count() {
+            if left.payload_at(ordinal).map_err(Self::row_error)?
+                != right.payload_at(ordinal).map_err(Self::row_error)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Restore the padded native fixed-width representation into transient
+    /// snapshot bytes. Shared row identity is owned by the request row store.
     pub(crate) fn admit_native_bytes(
         &self,
         bytes: &[u8],
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<Option<PackedModelState>, Stop> {
         let logical_bytes = self.schema.bit_len.div_ceil(8);
         let tail_bits = self.schema.bit_len % 8;
@@ -2870,12 +3198,6 @@ impl PackedLayout {
             return Ok(None);
         };
         bounds.poll()?;
-        let lease_bytes = ModelRowArena::one_row_storage_bytes(row_bytes);
-        let lease = match storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX)) {
-            Ok(lease) => lease,
-            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-            Err(_) => return Ok(None),
-        };
         let mut row = Vec::new();
         row.try_reserve_exact(row_bytes).map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {
@@ -2884,25 +3206,8 @@ impl PackedLayout {
         })?;
         row.extend_from_slice(bytes);
         row.resize(row_bytes, 0);
-        let id = match self.rows.intern_owned_leased(row, lease) {
-            Ok(id) => id,
-            Err(ModelRowError::Allocation) => return Ok(None),
-            Err(
-                ModelRowError::OffsetOverflow
-                | ModelRowError::ReferenceOverflow
-                | ModelRowError::WrongOwner
-                | ModelRowError::UnknownRow
-                | ModelRowError::EmptyTile
-                | ModelRowError::InsufficientLease
-                | ModelRowError::InvalidSchema
-                | ModelRowError::InvalidLength
-                | ModelRowError::NonCanonicalPadding
-                | ModelRowError::WrongSchema,
-            ) => return Ok(None),
-        };
         Ok(Some(PackedModelState {
-            _rows: self.rows.clone(),
-            id,
+            _bytes: row,
             schema: SharedArc::clone(&self.schema),
         }))
     }
@@ -2914,13 +3219,6 @@ impl PackedLayout {
     #[implements("FR-101-AC-22")]
     pub fn estimated_descriptor_bytes(&self) -> usize {
         self.schema.estimated_resident_bytes()
-    }
-
-    /// Estimate retained row-arena bytes from the actual arena capacities.
-    #[must_use]
-    #[implements("FR-101-AC-22")]
-    pub fn estimated_row_storage_bytes(&self) -> usize {
-        self.rows.estimated_resident_bytes()
     }
 
     /// Estimate one snapshot's shell and the backing retained by its handles.
@@ -3378,6 +3676,7 @@ impl PackedLayout {
                                 object: object_index,
                                 variant: variant_index,
                                 field: field_index,
+                                object_bit_offset,
                                 bit_offset: field_bit_offset,
                                 bit_len,
                             });
@@ -3420,6 +3719,7 @@ impl PackedLayout {
             field_lookup,
             composites: Vec::new(),
             composite_node_bytes: Vec::new(),
+            enum_family_bytes: Vec::new(),
             composite_record_fields: Vec::new(),
             row,
             bit_len,
@@ -3432,14 +3732,8 @@ impl PackedLayout {
                 requested_bytes: std::mem::size_of::<PackedSchema>(),
             })
         })?;
-        let rows = ModelRowArena::try_new().map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: ModelRowArena::one_row_storage_bytes(0),
-            })
-        })?;
         Ok(Some(Self {
             schema,
-            rows,
             probe: None,
         }))
     }
@@ -3505,54 +3799,12 @@ impl PackedLayout {
         if !state.extents.is_empty() || state.populations.len() != self.schema.populations.len() {
             return Ok(None);
         }
-        let byte_len = packed_word_count(self.schema.bit_len)
-            .and_then(|words| words.checked_mul(8))
-            .ok_or_else(|| {
-                Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: usize::MAX,
-                })
-            })?;
         bounds.poll()?;
-        let reserve_row = |bytes: usize| storage.reserve(u64::try_from(bytes).unwrap_or(u64::MAX));
-        let lease_bytes = ModelRowArena::one_row_storage_bytes(byte_len);
-        let lease = match reserve_row(lease_bytes) {
-            Ok(lease) => lease,
-            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-            Err(stop) if strict => return Err(stop),
-            Err(_) => match reserve_row(byte_len) {
-                Ok(lease) => lease,
-                Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-                Err(stop) if strict => return Err(stop),
-                Err(_) => return Ok(None),
-            },
-        };
         let Some(writer) = self.encode_row(state, bounds, storage, strict)? else {
             return Ok(None);
         };
-        let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
-            Ok(id) => id,
-            Err(ModelRowError::Allocation) if strict => {
-                return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: byte_len,
-                }))
-            }
-            Err(ModelRowError::Allocation) => return Ok(None),
-            Err(
-                ModelRowError::OffsetOverflow
-                | ModelRowError::ReferenceOverflow
-                | ModelRowError::WrongOwner
-                | ModelRowError::UnknownRow
-                | ModelRowError::EmptyTile
-                | ModelRowError::InsufficientLease
-                | ModelRowError::InvalidSchema
-                | ModelRowError::InvalidLength
-                | ModelRowError::NonCanonicalPadding
-                | ModelRowError::WrongSchema,
-            ) => return Ok(None),
-        };
         Ok(Some(PackedModelState {
-            _rows: self.rows.clone(),
-            id,
+            _bytes: writer.bytes,
             schema: SharedArc::clone(&self.schema),
         }))
     }
@@ -3702,12 +3954,7 @@ impl PackedLayout {
         if self.schema != packed.schema {
             return Ok(None);
         }
-        match packed._rows.with_row(&packed.id, |bytes| {
-            self.unpack_bytes(bytes, bounds, storage)
-        }) {
-            Ok(restored) => restored,
-            Err(_) => Ok(None),
-        }
+        self.unpack_bytes(&packed._bytes, bounds, storage)
     }
 
     pub(super) fn unpack_bytes(
@@ -3830,6 +4077,11 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         let out = &mut *pending_output.buffer;
         if !self.schema.semantic_row {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        if !state.state().extents.is_empty() {
+            // Relationship extents remain on the canonical key fallback until
+            // their complete encode-and-restore shape is part of this layout.
+            return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
         }
         let mut writer = BitWriter::with_capacity(self.schema.bit_len)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
@@ -3962,10 +4214,8 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
     fn field(
         &self,
         field: FieldId,
-    ) -> Result<
-        super::super::runtime_contract::RowField,
-        super::super::runtime_contract::RowLayoutError,
-    > {
+    ) -> Result<fsl_eval_kernel::row_view::RowField, super::super::runtime_contract::RowLayoutError>
+    {
         use super::super::runtime_contract::{row_field, RowLayoutError, RowLayoutErrorCode};
         if !self.schema.semantic_row {
             return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
@@ -4002,6 +4252,30 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         let Some((descriptor, packed_field)) = self.field_slot(field) else {
             return Err(fail(RowLayoutErrorCode::UnknownField));
         };
+        let object = self
+            .schema
+            .populations
+            .get(descriptor.population)
+            .and_then(|population| population.objects.get(descriptor.object))
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+        if !read_row_bit(row.bytes(), descriptor.object_bit_offset)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
+        {
+            return Err(fail(RowLayoutErrorCode::UnknownTarget));
+        }
+        let variant_offset = descriptor
+            .object_bit_offset
+            .checked_add(1)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+        let selected_variant = usize::try_from(
+            read_row_bits(row.bytes(), variant_offset, object.type_bits)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+        )
+        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+        if selected_variant != descriptor.variant || object.variants.get(selected_variant).is_none()
+        {
+            return Err(fail(RowLayoutErrorCode::UnknownTarget));
+        }
         let mut offset = descriptor.bit_offset;
         if packed_field.optional {
             let present = read_row_bit(row.bytes(), offset)
@@ -4047,7 +4321,9 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 {
                     return Err(fail(RowLayoutErrorCode::InvalidSchema));
                 }
-                self.payload_value(payload, value_type)
+                let value = self.payload_value(payload, value_type)?;
+                self.validate_payload_tree(value, value_type)?;
+                Ok(value)
             }
             _ => Err(fail(RowLayoutErrorCode::UnsupportedDomain)),
         }
@@ -4444,7 +4720,7 @@ impl PackedValueType {
     ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
         meter().map_err(PackedLayoutBuildError::Meter)?;
         if depth > 16 {
-            return Ok(Some(Self::Dynamic(value_type.clone())));
+            return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
         }
         Ok(match value_type {
             ValueType::Boolean => Some(Self::Boolean),
@@ -4464,7 +4740,7 @@ impl PackedValueType {
                     .and_then(|distance| distance.checked_add(1))
                     .and_then(bits_for_u64)
                 else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Integer {
@@ -4502,33 +4778,36 @@ impl PackedValueType {
                 }
                 let ordered = shape.is_ordered();
                 let declaration = variants.first().map(|variant| variant.owner().clone());
-                bits_for_count(variants.len())
-                    .and_then(|bits| {
-                        declaration.map(|declaration| Self::Enum {
-                            bits,
-                            variants,
-                            ordered,
-                            declaration,
-                        })
+                if let (Some(bits), Some(declaration)) =
+                    (bits_for_count(variants.len()), declaration)
+                {
+                    Some(Self::Enum {
+                        bits,
+                        variants,
+                        ordered,
+                        declaration,
                     })
-                    .or_else(|| Some(Self::Dynamic(value_type.clone())))
+                } else {
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                }
             }
             ValueType::Reference(target) => {
                 let Some(source) = references.get(target) else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 let mut copied = fallible_vec(source.len())?;
                 for reference in source {
                     meter().map_err(PackedLayoutBuildError::Meter)?;
                     copied.push(reference.clone());
                 }
-                bits_for_count(copied.len())
-                    .map(|bits| Self::Reference {
-                        bits,
-                        target: target.clone(),
-                        references: copied,
-                    })
-                    .or_else(|| Some(Self::Dynamic(value_type.clone())))
+                let Some(bits) = bits_for_count(copied.len()) else {
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                };
+                Some(Self::Reference {
+                    bits,
+                    target: target.clone(),
+                    references: copied,
+                })
             }
             ValueType::Option(payload) => {
                 let Some(inner) = Self::new_metered(
@@ -4541,10 +4820,10 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 if inner.requires_payload() {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 }
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Option {
@@ -4561,11 +4840,11 @@ impl PackedValueType {
             }
             ValueType::Collection(collection) => {
                 let Some(bound) = collection.bound() else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 let (minimum, maximum) = (bound.minimum(), bound.maximum());
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 let Some(element) = Self::new_metered(
                     collection.element(),
@@ -4577,10 +4856,10 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 if element.requires_payload() {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 }
                 Some(Self::Collection {
                     kind: collection.kind(),
@@ -4597,11 +4876,11 @@ impl PackedValueType {
             }
             ValueType::Map(map) => {
                 let Some(bound) = map.bound() else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 let (minimum, maximum) = (bound.minimum(), bound.maximum());
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 let Some(key) = Self::new_metered(
                     map.key(),
@@ -4613,10 +4892,10 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 if key.requires_payload() {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 }
                 let Some(value) = Self::new_metered(
                     map.values(),
@@ -4628,10 +4907,10 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 };
                 if value.requires_payload() {
-                    return Ok(Some(Self::Dynamic(value_type.clone())));
+                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
                 }
                 Some(Self::Map {
                     minimum,
@@ -4646,7 +4925,7 @@ impl PackedValueType {
                     )?,
                 })
             }
-            _ => Some(Self::Dynamic(value_type.clone())),
+            _ => Some(Self::dynamic(value_type, bounds, storage, meter)?),
         })
     }
 
@@ -4695,7 +4974,10 @@ impl PackedValueType {
                     return Ok(None);
                 };
                 upper
-                    .difference_u64(lower)
+                    .to_i128()
+                    .zip(lower.to_i128())
+                    .and_then(|(upper, lower)| upper.checked_sub(lower))
+                    .and_then(|difference| u64::try_from(difference).ok())
                     .filter(|maximum| offset <= *maximum)
                     .map(|_| ())
             }
@@ -5737,6 +6019,7 @@ impl<'a> BitReader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::runtime_contract::RowLayout;
     use super::super::super::runtime_contract::RowLayoutErrorCode;
     use super::super::native_ir::NativeFiniteCode;
     use super::super::RowUpdate;
@@ -5909,6 +6192,84 @@ mod tests {
                 EnumMember::construct(variant, rank, bounds, storage).expect("roomy bounds"),
             )
         })
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn enum_payload_family_is_the_owner_identity_only() {
+        roomy(|bounds, storage| {
+            let family = crate::test_ids::node_key(b"enum-family");
+            let first = filament_exact::VariantId::construct(
+                family.clone(),
+                "first".to_owned(),
+                bounds,
+                storage,
+            )
+            .expect("first checked member");
+            let second =
+                filament_exact::VariantId::construct(family, "second".to_owned(), bounds, storage)
+                    .expect("second checked member");
+            let other = crate::test_ids::variant_id(b"other-enum");
+            let family = first.owner().clone();
+            let other_family = other.owner().clone();
+            let first_variant = first.clone();
+            let second_variant = second.clone();
+            let layout = semantic_dynamic_layout_with_composites(
+                Vec::new(),
+                vec![family, other_family],
+                bounds,
+            );
+            let first_value = enum_value(first, 0);
+            let second_value = enum_value(second, 1);
+            let other_value = enum_value(other, 0);
+            let enum_type = ValueType::Enum(
+                filament_exact::EnumShape::construct(
+                    true,
+                    vec![first_variant, second_variant],
+                    bounds,
+                    storage,
+                )
+                .expect("checked enum domain"),
+            );
+            let first_bytes = layout
+                .payload_for_value(&first_value, 0, bounds)
+                .expect("first enum payload");
+            let second_bytes = layout
+                .payload_for_value(&second_value, 0, bounds)
+                .expect("second enum payload");
+            let other_bytes = layout
+                .payload_for_value(&other_value, 0, bounds)
+                .expect("other enum payload");
+            let first = layout
+                .payload_value(&first_bytes, &enum_type)
+                .expect("first typed enum view");
+            let second = layout
+                .payload_value(&second_bytes, &enum_type)
+                .expect("second typed enum view");
+            let other = layout
+                .payload_value(&other_bytes, &enum_type)
+                .expect("other typed enum view");
+            let (
+                fsl_eval_kernel::row_view::ValueRef::Enumeration {
+                    family: first_family,
+                    ordinal: first_ordinal,
+                },
+                fsl_eval_kernel::row_view::ValueRef::Enumeration {
+                    family: second_family,
+                    ordinal: second_ordinal,
+                },
+                fsl_eval_kernel::row_view::ValueRef::Enumeration {
+                    family: other_family,
+                    ..
+                },
+            ) = (first, second, other)
+            else {
+                panic!("enum payloads retain typed enumeration references");
+            };
+            assert_eq!(first_family, second_family);
+            assert_ne!(first_ordinal, second_ordinal);
+            assert_ne!(first_family, other_family);
+        });
     }
     fn pack(layout: &PackedLayout, state: &ModelState) -> Option<PackedModelState> {
         roomy(|bounds, storage| layout.pack(state, bounds, storage).expect("roomy bounds"))
@@ -6913,11 +7274,10 @@ mod tests {
                 .checked_div(64)
                 .unwrap_or(usize::MAX)
                 .saturating_mul(8);
-            let row_lease = ModelRowArena::one_row_storage_bytes(row_bytes);
             let order_lease = 2 * std::mem::size_of::<usize>();
             let bounded = StorageBudget::new(
                 filament_exact::StorageClass::Workspace,
-                u64::try_from(row_lease + order_lease - 1).expect("fixture size fits"),
+                u64::try_from(order_lease - 1).expect("fixture size fits"),
             );
             assert!(map_layout
                 .pack(&reversed_state, bounds, &bounded)
@@ -7211,7 +7571,7 @@ mod tests {
     }
 
     fn semantic_dynamic_layout(bounds: &Bounds) -> PackedLayout {
-        semantic_dynamic_layout_with_composites(Vec::new(), bounds)
+        semantic_dynamic_layout_with_composites(Vec::new(), Vec::new(), bounds)
     }
 
     fn semantic_dynamic_layout_with_composites(
@@ -7219,13 +7579,21 @@ mod tests {
             filament_exact::NodeKey,
             filament_semantic_value::declaration::CompositeShape,
         )>,
+        enum_families: Vec<filament_exact::NodeKey>,
         bounds: &Bounds,
     ) -> PackedLayout {
         let row = RowSchema::try_new(16, 65).expect("dynamic test schema");
         let field = PackedField {
             key: declaration("field"),
             optional: false,
-            value: PackedValueType::Dynamic(ValueType::Boolean),
+            value: PackedValueType::Dynamic(
+                StorageBox::admitted(
+                    ValueType::Boolean,
+                    bounds,
+                    &StorageBudget::new(filament_exact::StorageClass::Workspace, 1024),
+                )
+                .expect("test dynamic type is retained"),
+            ),
         };
         let object = PackedObject {
             key: "member".to_owned(),
@@ -7257,6 +7625,16 @@ mod tests {
                 )
             })
             .collect();
+        let enum_family_bytes = enum_families
+            .iter()
+            .map(|key| {
+                (
+                    key.clone(),
+                    PackedLayout::node_identity_bytes(key, bounds)
+                        .expect("test enum identity encodes"),
+                )
+            })
+            .collect();
         let schema = PackedSchema {
             populations: vec![PackedPopulation {
                 key: declaration("population"),
@@ -7269,12 +7647,14 @@ mod tests {
                 object: 0,
                 variant: 0,
                 field: 0,
+                object_bit_offset: 0,
                 bit_offset: 1,
                 bit_len: 64,
             }],
             field_lookup: HashMap::new(),
             composites,
             composite_node_bytes,
+            enum_family_bytes,
             composite_record_fields,
             row,
             bit_len: 65,
@@ -7284,7 +7664,6 @@ mod tests {
         };
         PackedLayout {
             schema: Arc::new(schema),
-            rows: ModelRowArena::new(),
             probe: None,
         }
     }
@@ -7431,13 +7810,8 @@ mod tests {
             writer.write_bit(true);
             writer.write(3, 2);
             writer.write_zeroes(bounded.schema.bit_len - writer.bit_len);
-            let id = bounded
-                .rows
-                .intern_owned(writer.bytes)
-                .expect("the malformed fixture row is stored");
             let malformed = PackedModelState {
-                _rows: bounded.rows.clone(),
-                id,
+                _bytes: writer.bytes,
                 schema: SharedArc::clone(&bounded.schema),
             };
             assert!(bounded
@@ -7792,6 +8166,20 @@ mod tests {
             let layout = semantic_dynamic_layout(bounds);
             let sibling = semantic_dynamic_layout(bounds);
             let field = layout.schema().field_id(0);
+            let mut absent = RowBuffer::new();
+            absent
+                .try_extend_from_slice(&[0; 16])
+                .expect("fixed header reserve");
+            let absent = absent
+                .try_row(layout.schema())
+                .expect("absent row validates");
+            assert_eq!(
+                layout.read(absent, field),
+                Err(super::super::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::UnknownTarget,
+                )),
+                "a field read cannot project an absent object",
+            );
             let mut valid = RowBuffer::new();
             let mut header = [0; 16];
             header[0] = 1; // object present; payload locator is row-local index zero
@@ -7913,6 +8301,45 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
+    fn compatible_packed_layouts_compare_rows_by_semantic_contents() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let left = semantic_dynamic_layout(bounds);
+            let right = semantic_dynamic_layout(bounds);
+            let make_row = |payload_value| {
+                let mut pending = RowBuffer::new();
+                let mut header = [0; 16];
+                header[0] = 1;
+                pending
+                    .try_extend_from_slice(&header)
+                    .expect("fixed row reserve");
+                pending
+                    .try_push_payload(&[0, 0, 0, 0, 1, payload_value])
+                    .expect("payload reserve");
+                pending
+            };
+            let left_row = make_row(1)
+                .try_row(left.schema())
+                .expect("left row validates");
+            let right_row = make_row(1)
+                .try_row(right.schema())
+                .expect("right row validates");
+            assert!(left
+                .equivalent_rows(left_row, &right, right_row)
+                .expect("compatible rows compare"));
+
+            let different_row = make_row(0)
+                .try_row(right.schema())
+                .expect("different row validates");
+            assert!(!left
+                .equivalent_rows(left_row, &right, different_row)
+                .expect("unequal rows compare"));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
     fn row_payload_collection_cardinality_refuses_before_child_callbacks() {
         let layout = layout(ValueType::Boolean);
         roomy(|bounds, storage| {
@@ -8027,8 +8454,9 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn row_payload_round_trips_record_tuple_and_union_identity_and_children() {
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::{
-            CompositeShape, FieldDeclaration, Presence, UnionMemberDeclaration,
+            CompositeShape, FieldDeclaration, UnionMemberDeclaration,
         };
         use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
 
@@ -8068,8 +8496,11 @@ mod tests {
                 (union_key, union_shape, union_value, 2, true),
             ] {
                 let expected = ValueType::Composite(key.clone());
-                let layout =
-                    semantic_dynamic_layout_with_composites(vec![(key.clone(), shape)], bounds);
+                let layout = semantic_dynamic_layout_with_composites(
+                    vec![(key.clone(), shape)],
+                    Vec::new(),
+                    bounds,
+                );
                 let selector = match shape_kind {
                     0 => ValueSelector::Field(layout.schema().field_id(1)),
                     _ => ValueSelector::Element(0),
@@ -8115,6 +8546,7 @@ mod tests {
                     (encoded_key.clone(), shape()),
                     (expected_key.clone(), shape()),
                 ],
+                Vec::new(),
                 bounds,
             );
             let value = filament_exact::from_admitted_slots(
