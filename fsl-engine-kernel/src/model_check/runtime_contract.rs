@@ -4,6 +4,8 @@
 use std::borrow::Borrow;
 use std::hash::Hash;
 
+use super::store::ExactKeyFingerprint;
+
 use fsl_eval::simulation::model::native_ir::NativeRank;
 use fsl_eval::simulation::model::{ModelRowId, NativeCandidateOriginDelta};
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, StepRef};
@@ -191,7 +193,7 @@ pub trait StateStore<K> {
     fn lookup<Q>(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
     where
         K: Borrow<Q>,
-        Q: Eq + Hash + ?Sized;
+        Q: Eq + Hash + ExactKeyFingerprint + ?Sized;
 
     /// Publish a new state and first predecessor, or retain the existing one.
     #[implements("FR-1097-AC-8")]
@@ -345,7 +347,7 @@ mod compile_controls {
         fn lookup<Q>(&self, _key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
         where
             K: Borrow<Q>,
-            Q: Eq + Hash + ?Sized,
+            Q: Eq + Hash + ExactKeyFingerprint + ?Sized,
         {
             Ok(None)
         }
