@@ -209,7 +209,7 @@ owner. Owner checks SHALL occur at each boundary that can exchange such data.
 | --- | --- |
 | C1 | `RowRef`, field and nested-field handles, variable-value locations, model references, and schema-compatible row comparisons. |
 | C2 | Product-state IDs, root ordinals, predecessor parents, candidate occurrences, permutations, retained edges, and store visits. |
-| C3 | A producer-issued step occurrence and all of its post-state, operation, receiver, arguments, choice, result, effects, and origin custody. |
+| C3 | An admitted root loan with its own anchor and deferred findings, plus a producer-issued step occurrence and all of its post-state, operation, receiver, arguments, choice, result, effects, and origin custody. |
 | C4 | Current and pre-state rows, operation bindings, receiver instances, related rows, history, clocks, and predicate occurrences. |
 | C5 | Ordered model-row tuples, property-machine state, edge labels, and product-owned witness or acceptance data. |
 | C6 | A concrete witness endpoint, its discovery history, originating subject and claim, and the paired evidence mode. |
@@ -364,6 +364,40 @@ does. Preserve undefined, refusal, findings and provider failure separately.
 Enforce actual candidate and search limits. Never invent a semantic finding
 from a provider fault.
 
+#### Original admitted roots
+
+One prepared relation SHALL lend each original admitted initial state through
+the following operation, independently of compiler selection.
+
+```rust
+fn with_admitted_root<R>(
+    &self,
+    initial: &ModelSimState,
+    ctx: &EvalContext<'_>,
+    publish: impl for<'loan> FnOnce(AdmittedRoot<'loan>) -> Result<R, ExpansionFailure>,
+) -> Result<R, ModelKeyExpansionError>;
+```
+
+C2 SHALL consume the original initial stream once in order, including its
+empty case and typed intake failures. Preparation on the first root SHALL
+neither lose nor duplicate it. The same relation SHALL serve every root
+and successor. C3 SHALL verify the supplying model, initial-state provenance,
+schema, complete payload directory and original request limits before
+invoking the publisher exactly once. A failed admission SHALL invoke no
+publisher and preserve the typed error.
+
+Only C3 SHALL construct an `AdmittedRoot`. Its `discovery_key()` identifies
+the issuing relation. Its `row()` lends the complete C1 row for this call.
+C2 owns root ordinals, duplicate probes, retention and first predecessors.
+It MAY skip findings for a duplicate. On a new root, `visit_findings` consumes
+the loan and reports findings in their original order with that root's own
+anchor. The alternative `first_finding(invariant)` consumes the same loan and
+preserves the first matching violation or undetermined reading. A visitor or
+publisher failure SHALL propagate without retry or admission of a later root.
+Neither the row nor the deferred visitor may escape the callback.
+
+#### Selected step operations
+
 The producer SHALL also support these consumer operations without repeating
 candidate enumeration:
 
@@ -487,7 +521,7 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, value-size refusals and search-bound stops for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
 | FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-8 | Forced collisions keep distinct keys. IDs and predecessor parents from another store are rejected. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order; key and predecessor visitors are fallible and borrowed. A failed insertion publishes nothing and does not materialize an existing candidate. | Interface inspection, owner-mismatch tests, and Rust compile controls |
-| FR-1097-AC-9 | Interpreter and compiler emit the same ordered borrowed duplicate occurrences and parent findings from a common prepared-relation owner. A step assembled from another candidate, disabled action, self-loop, undefined/refused result, or provider fault has a distinct typed disposition. Choice execution uses the existing draw source and does not draw for exhaustive or single-choice execution. | Interface inspection, owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Interpreter and compiler emit the same ordered borrowed duplicate occurrences and parent findings from a common prepared-relation owner. A step assembled from another candidate, disabled action, self-loop, undefined/refused result, or provider fault has a distinct typed disposition. Choice execution uses the existing draw source and does not draw for exhaustive or single-choice execution. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-10 | Each predicate route accepts an owner-validated complete observation with current rows, pre-state, binding, history, clocks, result and choice, and distinguishes all four readings from execution failure. Changing an owner, relevant binding, occurrence, or phase prevents reuse. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 
