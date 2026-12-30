@@ -1193,7 +1193,7 @@ fn drive(
             // Open or resume uses the route's original cancellation handle.
             let session = start(cancel, &mut context).map_err(cause_of)?;
             deadline.poll();
-            deadline.finish_window();
+            deadline.finish_window_for_stream();
             super::poll_cancel(cancel)?;
             let exec = intake.exec();
             stream(
@@ -1266,7 +1266,7 @@ fn stream(
             break;
         };
         let line = line?;
-        let keep_reading = root.next_window().run(|window| -> Result<bool> {
+        let keep_reading = root.run_stream_window(|window| -> Result<bool> {
             if let Some(cause) = cancel.cause() {
                 stopped = Some(cause);
                 return Ok(false);
@@ -1405,8 +1405,7 @@ fn stream(
     // admitted records and settlements instead of reporting the prefix.
     let mut counts = session.counts();
     let (outcome, terminal_stop, finished) = root
-        .next_window()
-        .run(|window| {
+        .run_stream_window(|window| {
             if let Some(cause) = stopped {
                 session
                     .cancelled(cause)
