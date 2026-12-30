@@ -87,7 +87,6 @@ pub use native_prepare::{
 /// Exercise the engine's borrowed checkpoint preparation with explicit limits.
 #[cfg(all(feature = "test-support", feature = "engine-probe"))]
 #[doc(hidden)]
-#[ix_trace_rs::implements("FR-1070-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
 pub fn prepare_borrowed_relation_for_test(
     relation: &mut fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
     limits: NativePreparationLimits,
