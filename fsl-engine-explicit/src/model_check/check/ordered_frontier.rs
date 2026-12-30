@@ -199,6 +199,11 @@ impl<K: Borrow<[u8]> + Eq + Hash> OrderedFrontier<K> {
     pub(super) fn store(&self) -> &ExactStateStore<K> {
         &self.store
     }
+
+    /// Transfer retained history without keeping the pending queue alive.
+    pub(super) fn into_store(self) -> ExactStateStore<K> {
+        self.store
+    }
 }
 
 #[cfg(test)]

@@ -172,10 +172,9 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
 mod lanes;
+mod ordered_discovery;
 mod ordered_frontier;
 mod ordered_witness;
-#[cfg(feature = "engine-probe")]
-mod borrowed_checkpoint;
 mod product;
 pub(super) mod scalar_seen;
 use super::ample::{Atoms, Por};
@@ -1581,12 +1580,12 @@ fn check_safety<'a>(
             let cap: usize = cap.parse().map_err(|_| fault("borrowed-checkpoint-cap"))?;
             let mut probe_limits = limits;
             probe_limits.limits.max_states = probe_limits.limits.max_states.min(cap);
-            return borrowed_checkpoint::measure(&system, name, probe_limits, compilation, ctx)
+            return ordered_discovery::measure(&system, name, probe_limits, compilation, ctx)
                 .map_err(|error| {
                     eprintln!("QSL-5107 checkpoint stopped: {error}");
                     match error {
-                        borrowed_checkpoint::CheckpointError::Refusal(refusal) => refusal,
-                        borrowed_checkpoint::CheckpointError::Diagnostic(_) => {
+                        ordered_discovery::CheckpointError::Refusal(refusal) => refusal,
+                        ordered_discovery::CheckpointError::Diagnostic(_) => {
                             fault("borrowed-checkpoint-incomplete")
                         }
                     }

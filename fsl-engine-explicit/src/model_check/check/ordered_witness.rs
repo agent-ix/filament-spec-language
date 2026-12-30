@@ -3,11 +3,8 @@
 //! concrete witness, only after the search has selected an end state.
 
 use fsl_engine_kernel::model_check::runtime_contract::{
-    RootOrdinal, StateStore, StoreError, StoreProductStateId,
+    PredecessorStep, RootOrdinal, StateStore, StoreError, StoreProductStateId,
 };
-use fsl_eval::simulation::model::{native_ir::NativeRank, NativeCandidateOriginDelta};
-use fsl_eval::simulation::runtime_contract::ActionOccurrence;
-use fsl_eval::simulation::Permutation;
 use ix_trace_rs::implements;
 use std::error::Error;
 
@@ -59,11 +56,7 @@ pub(super) fn fold<K, Step, E>(
         StoreProductStateId,
         RootOrdinal,
         StoreProductStateId,
-        StoreProductStateId,
-        ActionOccurrence,
-        NativeRank,
-        Option<&NativeCandidateOriginDelta>,
-        Option<&Permutation>,
+        PredecessorStep<'_>,
     ) -> Result<Step, E>,
 ) -> Result<(StoreProductStateId, RootOrdinal, Vec<Step>), OrderedWitnessError<E>>
 where
@@ -112,17 +105,7 @@ where
                 .step()
                 .filter(|step| step.parent == expected_parent)
                 .ok_or(OrderedWitnessError::BrokenLink { child })?;
-            resolve_step(
-                root_id,
-                root_ordinal,
-                step.parent,
-                child,
-                step.occurrence,
-                step.choice,
-                step.origin_delta,
-                step.permutation,
-            )
-            .map_err(OrderedWitnessError::Lift)
+            resolve_step(root_id, root_ordinal, child, step).map_err(OrderedWitnessError::Lift)
         })??;
         steps.push(step);
         expected_parent = child;
@@ -148,12 +131,9 @@ mod tests {
         else {
             panic!("root did not publish");
         };
-        let mut resolve =
-            |_, _, _, _, _, _, _: Option<&NativeCandidateOriginDelta>, _: Option<&Permutation>| {
-                panic!("a root has no edge to resolve");
-                #[allow(unreachable_code)]
-                Ok::<(), std::io::Error>(())
-            };
+        let mut resolve = |_, _, _, _: PredecessorStep<'_>| -> Result<(), std::io::Error> {
+            panic!("a root has no edge to resolve");
+        };
         assert_eq!(
             fold(&store, root, 0, &mut resolve).unwrap(),
             (root, RootOrdinal(0), vec![]),
