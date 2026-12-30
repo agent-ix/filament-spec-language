@@ -1,0 +1,27 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Jugs {
+  big: Int[0, 5];
+  small: Int[0, 3];
+  population states;
+  operation fillBig() modifies self.big;
+  operation fillSmall() modifies self.small;
+  operation emptyBig() modifies self.big;
+  operation emptySmall() modifies self.small;
+  operation pourBigToSmall() modifies self.big, self.small;
+  operation pourSmallToBig() modifies self.big, self.small;
+}
+invariant TypeOK using v on Jugs at current { self.big >= 0 and self.big <= 5 and self.small >= 0 and self.small <= 3 }
+invariant GoalNotReached using v on Jugs at current { self.big != 4 }
+post FillBig using v on Jugs::fillBig { self.big = 5 }
+post FillSmall using v on Jugs::fillSmall { self.small = 3 }
+post EmptyBig using v on Jugs::emptyBig { self.big = 0 }
+post EmptySmall using v on Jugs::emptySmall { self.small = 0 }
+post PourBigToSmall using v on Jugs::pourBigToSmall {
+  self.small = if pre(self.big) + pre(self.small) < 3 then pre(self.big) + pre(self.small) else 3
+  and self.big = pre(self.big) - (self.small - pre(self.small))
+}
+post PourSmallToBig using v on Jugs::pourSmallToBig {
+  self.big = if pre(self.big) + pre(self.small) < 5 then pre(self.big) + pre(self.small) else 5
+  and self.small = pre(self.small) - (self.big - pre(self.big))
+}

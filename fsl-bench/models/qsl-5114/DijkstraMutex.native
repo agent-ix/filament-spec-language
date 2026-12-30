@@ -1,0 +1,14 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Mutex {
+  b1: Boolean;
+  b2: Boolean;
+  c1: Boolean;
+  c2: Boolean;
+  k: Int[1, 2];
+  pc1: Int[0, 12];
+  pc2: Int[0, 12];
+  population systems;
+  operation step(p: Int[1, 2]) modifies self.b1, self.b2, self.c1, self.c2, self.k, self.pc1, self.pc2;
+}
+invariant MutualExclusion using v on Mutex at current { not (self.pc1 = 5 and self.pc2 = 5) }

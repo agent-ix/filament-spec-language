@@ -1,0 +1,13 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Raft {
+  term1: Int[1, 2];
+  term2: Int[1, 2];
+  state1: Int[0, 2];
+  state2: Int[0, 2];
+  log1: Sequence<Int[0, 1]>[0, 0];
+  log2: Sequence<Int[0, 1]>[0, 0];
+  population systems;
+  operation next() modifies self.term1, self.term2, self.state1, self.state2, self.log1, self.log2;
+}
+invariant ServerStateTypeOK using v on Raft at current { self.state1 >= 0 and self.state1 <= 2 and self.state2 >= 0 and self.state2 <= 2 }

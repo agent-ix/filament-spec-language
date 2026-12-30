@@ -1,0 +1,12 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object PaxosCommit {
+  rm1: Int[0, 3];
+  rm2: Int[0, 3];
+  a1m: Int[-1, 1];
+  a2m: Int[-1, 1];
+  a3m: Int[-1, 1];
+  population instances;
+  operation next() modifies self.rm1, self.rm2, self.a1m, self.a2m, self.a3m;
+}
+invariant TypeOK using v on PaxosCommit at current { self.rm1 <= 3 and self.rm2 <= 3 and self.a1m >= -1 and self.a1m <= 1 and self.a2m >= -1 and self.a2m <= 1 and self.a3m >= -1 and self.a3m <= 1 }

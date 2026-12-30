@@ -1,0 +1,12 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Ring {
+  c0: Int[0, 2];
+  c1: Int[0, 2];
+  c2: Int[0, 2];
+  population rings;
+  operation createToken() modifies self.c0;
+  operation passToken1() modifies self.c1;
+  operation passToken2() modifies self.c2;
+}
+invariant TypeOK using v on Ring at current { self.c0 <= 2 and self.c1 <= 2 and self.c2 <= 2 }

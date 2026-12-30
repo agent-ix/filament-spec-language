@@ -1,0 +1,12 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object GermanCache {
+  state1: Int[0, 4];
+  state2: Int[0, 4];
+  data1: Int[0, 2];
+  data2: Int[0, 2];
+  directory: Int[0, 2];
+  population caches;
+  operation step() modifies self.state1, self.state2, self.data1, self.data2, self.directory;
+}
+invariant TypeOK using v on GermanCache at current { self.state1 <= 4 and self.state2 <= 4 and self.data1 <= 2 and self.data2 <= 2 and self.directory <= 2 }

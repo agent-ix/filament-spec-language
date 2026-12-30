@@ -1,0 +1,10 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Allocator {
+  held1: Int[0, 1];
+  held2: Int[0, 1];
+  population states;
+  operation allocate(client: Int[1, 2]) modifies self.held1, self.held2;
+  operation release(client: Int[1, 2]) modifies self.held1, self.held2;
+}
+invariant ResourceMutex using v on Allocator at current { self.held1 = 0 or self.held2 = 0 }

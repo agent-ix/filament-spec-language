@@ -1,0 +1,22 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Hanoi {
+  disk0: Int[0, 2];
+  disk1: Int[0, 2];
+  disk2: Int[0, 2];
+  population towers;
+  operation move0(destination: Int[0, 2]) modifies self.disk0;
+  operation move1(destination: Int[0, 2]) modifies self.disk1;
+  operation move2(destination: Int[0, 2]) modifies self.disk2;
+}
+pre Move0Guard using v on Hanoi::move0 { self.disk0 != destination }
+pre Move1Guard using v on Hanoi::move1 {
+  self.disk1 != destination and self.disk0 != self.disk1 and self.disk0 != destination
+}
+pre Move2Guard using v on Hanoi::move2 {
+  self.disk2 != destination and self.disk0 != self.disk2 and self.disk0 != destination
+    and self.disk1 != self.disk2 and self.disk1 != destination
+}
+post Move0 using v on Hanoi::move0 { self.disk0 = destination }
+post Move1 using v on Hanoi::move1 { self.disk1 = destination }
+post Move2 using v on Hanoi::move2 { self.disk2 = destination }

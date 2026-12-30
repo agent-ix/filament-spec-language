@@ -1,0 +1,10 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Paxos {
+  maxBal: Int[-1, 1];
+  maxVBal: Int[-1, 1];
+  maxVal: Int[0, 1];
+  population systems;
+  operation next() modifies self.maxBal, self.maxVBal, self.maxVal;
+}
+invariant BallotRanges using v on Paxos at current { self.maxBal >= -1 and self.maxBal <= 1 and self.maxVBal >= -1 and self.maxVBal <= 1 }

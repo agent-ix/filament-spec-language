@@ -1,0 +1,10 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Queue {
+  buffer: Sequence<Int[1, 2]>[0, 1];
+  waiting: Set<Int[1, 4]>[0, 4];
+  population queues;
+  operation put(thread: Int[1, 2], data: Int[1, 2]) modifies self.buffer, self.waiting;
+  operation get(thread: Int[3, 4]) modifies self.buffer, self.waiting;
+}
+invariant TypeOK using v on Queue at current { size(self.buffer) <= 1 and size(self.waiting) <= 4 }
