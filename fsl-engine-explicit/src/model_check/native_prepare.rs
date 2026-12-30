@@ -78,12 +78,14 @@ pub fn prepare_native_model(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     limits: NativePreparationLimits,
+    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     prepare(
         request,
         system,
         &mut PreparationMeter::new(limits, ctx.bounds()),
+        retained,
         ctx,
     )
 }
@@ -125,6 +127,7 @@ pub(super) fn prepare(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
+    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     let Some(probe) = system.input().native_probe() else {
@@ -167,7 +170,7 @@ fn select(
         return Ok(NativePreparationRoute::Reference);
     }
     match system.prepare_native_successors_with_profile(ctx, meter, |ir| {
-        supports_narrow_safety_profile(ir, request, system, ctx.builder())
+        supports_narrow_safety_profile(ir, request, system, retained)
     }) {
         Ok(true) => Ok(NativePreparationRoute::Native),
         Ok(false) => Ok(NativePreparationRoute::Reference),
@@ -206,7 +209,7 @@ fn supports_narrow_safety_profile(
     ir: &NativeModelIr,
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
-    storage: &filament_exact::StorageBudget,
+    retained: &fsl_foundation::budget::Budget,
 ) -> bool {
     if ir.layout.objects.len() != 1 {
         return false;
@@ -235,12 +238,19 @@ fn supports_narrow_safety_profile(
     let Some(key_bits) = u32::try_from(key_bits).ok().filter(|bits| *bits <= 32) else {
         return false;
     };
-    let Some(dense_bytes) = 1u64.checked_shl(key_bits).map(|bits| bits / 8) else {
+    let Some(dense_bytes) = 1u64
+        .checked_shl(key_bits)
+        .and_then(|bits| bits.checked_add(7))
+        .map(|bits| bits / 8)
+    else {
         return false;
     };
-    if variant.fields.iter().any(|field| field.bit_width == 0)
-        || dense_bytes > storage.bound().saturating_sub(storage.live())
-    {
+    let retained_setting = Setting::AnalysisRetainedBytes;
+    let available_retained = retained
+        .bound(retained_setting)
+        .unwrap_or(0)
+        .saturating_sub(retained.consumed(retained_setting).unwrap_or(0));
+    if variant.fields.iter().any(|field| field.bit_width == 0) || dense_bytes > available_retained {
         return false;
     }
 
@@ -497,22 +507,18 @@ fn post_assignment_field(
         _ => None,
     };
     let copy_or_literal = |index: usize, layout: &NativeFieldLayout| {
-        clause.nodes.get(index).is_some_and(|node| {
-            node.domain == layout.domain
-                && (matches!(
-                    &node.expression,
-                    NativeExpression::Literal(
-                        NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)
-                    )
-                ) || matches!(
-                    &node.expression,
-                    NativeExpression::Field {
-                        object,
-                        observation: NativeObservation::Pre,
-                        ..
-                    } if receiver_object(*object)
-                ))
-        })
+        clause
+            .nodes
+            .get(index)
+            .is_some_and(|node| match &node.expression {
+                NativeExpression::Literal(NativeLiteral::Boolean(_)) => {
+                    matches!(layout.domain, NativeValueDomain::Boolean)
+                }
+                NativeExpression::Literal(NativeLiteral::Integer(value)) => {
+                    integer_literal_in_domain(*value, &layout.domain)
+                }
+                _ => pre_field_domain(clause, index, receiver_object) == Some(&layout.domain),
+            })
     };
     for (target, value) in [(*left, *right), (*right, *left)] {
         let Some(field) = post_field(target) else {
@@ -526,9 +532,47 @@ fn post_assignment_field(
     None
 }
 
+fn integer_literal_in_domain(value: u64, domain: &NativeValueDomain) -> bool {
+    let NativeValueDomain::Integer {
+        lower_value,
+        upper_value,
+        ..
+    } = domain
+    else {
+        return false;
+    };
+    let value = filament_exact::Integer::from(value);
+    lower_value.as_ref() <= &value && &value <= upper_value.as_ref()
+}
+
+fn pre_field_domain<'a>(
+    clause: &'a NativeClause,
+    index: usize,
+    receiver_object: impl Fn(Option<usize>) -> bool,
+) -> Option<&'a NativeValueDomain> {
+    let node = clause.nodes.get(index)?;
+    match &node.expression {
+        NativeExpression::Field {
+            object,
+            observation: NativeObservation::Pre,
+            ..
+        } if receiver_object(*object) => Some(&node.domain),
+        NativeExpression::Pre(child) => {
+            let node = clause.nodes.get(*child)?;
+            match &node.expression {
+                NativeExpression::Field { object, .. } if receiver_object(*object) => {
+                    Some(&node.domain)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn subtree_reads_post(clause: &NativeClause, root: usize) -> bool {
-    let mut pending = vec![root];
-    while let Some(index) = pending.pop() {
+    let mut pending = vec![(root, false)];
+    while let Some((index, under_pre)) = pending.pop() {
         let Some(node) = clause.nodes.get(index) else {
             return true;
         };
@@ -536,18 +580,18 @@ fn subtree_reads_post(clause: &NativeClause, root: usize) -> bool {
             NativeExpression::Field {
                 observation: NativeObservation::Post,
                 ..
-            } => return true,
+            } if !under_pre => return true,
             NativeExpression::Field {
                 object: Some(object),
                 ..
-            } => pending.push(*object),
+            } => pending.push((*object, under_pre)),
             NativeExpression::Present(value)
             | NativeExpression::Unwrap(value)
-            | NativeExpression::Pre(value)
             | NativeExpression::Some(value)
             | NativeExpression::IntegerIdentity(value)
-            | NativeExpression::Not(value) => pending.push(*value),
-            NativeExpression::Coerce { value, .. } => pending.push(*value),
+            | NativeExpression::Not(value) => pending.push((*value, under_pre)),
+            NativeExpression::Pre(value) => pending.push((*value, true)),
+            NativeExpression::Coerce { value, .. } => pending.push((*value, under_pre)),
             NativeExpression::And(left, right)
             | NativeExpression::Or(left, right)
             | NativeExpression::Implies(left, right)
@@ -558,8 +602,8 @@ fn subtree_reads_post(clause: &NativeClause, root: usize) -> bool {
             | NativeExpression::LessEqual(left, right)
             | NativeExpression::Greater(left, right)
             | NativeExpression::GreaterEqual(left, right) => {
-                pending.push(*left);
-                pending.push(*right);
+                pending.push((*left, under_pre));
+                pending.push((*right, under_pre));
             }
             NativeExpression::Literal(_)
             | NativeExpression::Local(_)

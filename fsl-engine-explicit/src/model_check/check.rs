@@ -1564,7 +1564,7 @@ fn check_safety<'a>(
                 stats: run.stats(),
             });
         }
-        match native_prepare::prepare(request, &system, native_meter, ctx)
+        match native_prepare::prepare(request, &system, native_meter, run.retained, ctx)
             .map_err(native_preparation_refusal)?
         {
             NativePreparationRoute::Native => {
