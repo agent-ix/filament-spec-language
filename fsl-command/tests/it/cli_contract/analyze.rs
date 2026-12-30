@@ -361,7 +361,7 @@ fn rover_staged_vote_probability_missed_reports_not_markov() {
 }
 
 #[test]
-#[trace("FR-620-AC-18", "FR-620-AC-19")]
+#[trace("FR-620-AC-18", "FR-620-AC-19", "FR-127-AC-23")]
 fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     use fsl_command::command::{
         self, AnalyzePhase, AnalyzePhaseObservation, AnalyzeRouteStage, CommandLimits,
@@ -420,6 +420,8 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
                 .any(|descriptor| descriptor.id().as_str() == "en-1"));
             execution.execute_observing_routes_and_phases(
                 &mut |receipt| {
+                    let class: Option<command::ExecutedRouteClass> = receipt.execution_class;
+                    assert_eq!(class, None, "no producer dispatch receipt for this fixture");
                     assert_eq!(
                         receipt.backend.map(|backend| backend.as_str()),
                         Some("en-1")

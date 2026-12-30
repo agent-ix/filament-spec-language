@@ -528,8 +528,11 @@ bound to the original checked request and exact nonempty ordered loop,
 including its closing edge. Its optional
 `ZeroCountProtocolAdmission<'a, Request, Edge>` SHALL be present only when the
 checked request authorizes that whole loop and the checker verifies that each
-loop edge contributes zero count. Only the checker that validates the whole
-loop may construct this admission. Its private request and edge binding SHALL
+loop edge contributes zero count. The shared temporal checker in
+`fsl-eval::temporal` SHALL own the sealed issuer and verify the original
+request and complete loop before issuance. Replay and product adapters
+SHALL use this owner through the same types re-exported by the engine kernel.
+Its private request and edge binding SHALL
 prevent substitution of another request or loop. A consumer SHALL require the
 admission for the protocol exception and SHALL NOT infer it from an edge's
 uncounted flag. The TL boundary SHALL map the checked admission into TL-owned

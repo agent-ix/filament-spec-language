@@ -27,68 +27,7 @@ pub enum ExecutedRouteClass {
     Mixed,
 }
 
-/// Opaque proof that the checked protocol request admits this exact loop with
-/// zero counted progress on every edge, including the closing edge.
-///
-/// The checked protocol owner issues this value only after validating the
-/// request and every loop edge, including the closing edge. Consumers cannot
-/// create it from a boolean or a `counted_edge` observation.
-#[derive(Debug)]
-pub struct ZeroCountProtocolAdmission<'a, Request, Edge> {
-    original_request: &'a Request,
-    ordered_edges: &'a [Edge],
-    _private: (),
-}
-
-impl<'a, Request, Edge> ZeroCountProtocolAdmission<'a, Request, Edge> {
-    /// Original checked request bound to this proof.
-    #[must_use]
-    pub const fn original_request(&self) -> &'a Request {
-        self.original_request
-    }
-
-    /// Complete ordered loop edges, including the closing edge.
-    #[must_use]
-    pub const fn ordered_edges(&self) -> &'a [Edge] {
-        self.ordered_edges
-    }
-}
-
-/// Complete loop observation bound to its original checked request and the
-/// full ordered edge sequence, including the closing edge.
-///
-/// This type has no public constructor. A checked owner may issue it after
-/// establishing loop completeness. Ordinary bounded lassos carry no admission
-/// proof and remain refused by consumers that require protocol authorization.
-#[derive(Debug)]
-pub struct CompleteLoopObservation<'a, Request, Edge> {
-    original_request: &'a Request,
-    ordered_edges: &'a [Edge],
-    admission: Option<ZeroCountProtocolAdmission<'a, Request, Edge>>,
-}
-
-impl<'a, Request, Edge> CompleteLoopObservation<'a, Request, Edge> {
-    /// Original checked request that produced this loop.
-    #[must_use]
-    pub const fn original_request(&self) -> &'a Request {
-        self.original_request
-    }
-
-    /// Every edge in canonical loop order, including the closing edge.
-    #[must_use]
-    pub const fn ordered_edges(&self) -> &'a [Edge] {
-        self.ordered_edges
-    }
-
-    /// Checked protocol admission for the exact request and edge sequence.
-    /// Ordinary loops do not carry this proof.
-    #[must_use]
-    pub const fn protocol_admission(
-        &self,
-    ) -> Option<&ZeroCountProtocolAdmission<'a, Request, Edge>> {
-        self.admission.as_ref()
-    }
-}
+pub use fsl_eval::temporal::{CompleteLoopObservation, ZeroCountProtocolAdmission};
 
 /// Opaque handle issued by one state store.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -536,7 +475,7 @@ mod compile_controls {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-127-AC-23")]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
     fn assert_specialist_contracts() {
         fn store_accepted<S: StateStore<Vec<u8>>>() {}
         store_accepted::<Store<Vec<u8>>>();
@@ -565,28 +504,5 @@ mod compile_controls {
             }
         }
         let _ = checked_loop_contract::<(), ()>;
-
-        // The test-only fixture shows the intended exact loans. Production
-        // issuance remains private to the checked protocol owner.
-        let request = ();
-        let edges = [()];
-        let admission = ZeroCountProtocolAdmission {
-            original_request: &request,
-            ordered_edges: &edges,
-            _private: (),
-        };
-        let loop_observation = CompleteLoopObservation {
-            original_request: &request,
-            ordered_edges: &edges,
-            admission: Some(admission),
-        };
-        assert_eq!(loop_observation.ordered_edges().len(), 1);
-        assert!(loop_observation.protocol_admission().is_some());
-
-        let _executed_routes = [
-            ExecutedRouteClass::General,
-            ExecutedRouteClass::Compiled,
-            ExecutedRouteClass::Mixed,
-        ];
     }
 }
