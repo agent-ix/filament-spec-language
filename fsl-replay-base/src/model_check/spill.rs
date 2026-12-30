@@ -129,10 +129,6 @@ impl MemorySeenSet {
         self.entries = 0;
     }
 
-    fn capacity(&self) -> usize {
-        self.slots.capacity().saturating_add(self.keys.capacity())
-    }
-
     fn hash(&self, identity: &[u8]) -> u64 {
         let mut hasher = self.hash_builder.build_hasher();
         hasher.write(identity);
