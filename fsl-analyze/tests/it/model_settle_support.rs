@@ -105,7 +105,8 @@ pub(crate) fn replay_model_item(
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let root = crate::route::TestRoot::with_limits(item.value, cancel);
-    item.replay?.model(
+    let replay = item.replay.expect("the replay fixture opts into checking")?;
+    replay.model(
         fsl_replay::ModelTraceReplaySelection {
             selected: item
                 .certificate

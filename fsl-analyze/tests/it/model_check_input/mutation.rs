@@ -42,6 +42,7 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         &world.extra.provision,
         occurrence,
         &form,
+        fsl_foundation::evidence::EvidenceMode::Off,
         &source_context,
     )
     .expect("the derived target fits the source bounds")
