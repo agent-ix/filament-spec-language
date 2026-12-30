@@ -1498,16 +1498,20 @@ impl PackedLayout {
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let fail = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        let pending_allocation = |count: usize| {
+            count
+                .checked_mul(std::mem::size_of::<filament_exact::NodeKeyView<'_>>())
+                .map_or_else(
+                    || RowLayoutError::new(RowLayoutErrorCode::InvalidLength),
+                    Self::row_identity_allocation,
+                )
+        };
         let mut pending = Vec::new();
-        pending
-            .try_reserve(1)
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        pending.try_reserve(1).map_err(|_| pending_allocation(1))?;
         pending.push(key.view());
         let mut max_bytes = 0_u64;
         while let Some(view) = pending.pop() {
-            bounds
-                .poll()
-                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+            bounds.poll().map_err(RowLayoutError::stopped)?;
             max_bytes = max_bytes
                 .checked_add(128)
                 .and_then(|size| {
@@ -1515,9 +1519,7 @@ impl PackedLayout {
                 })
                 .ok_or_else(fail)?;
             for segment in view.path() {
-                bounds
-                    .poll()
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                bounds.poll().map_err(RowLayoutError::stopped)?;
                 max_bytes = max_bytes.checked_add(8).ok_or_else(fail)?;
                 if let filament_exact::PathSegmentView::Text(text) = segment {
                     max_bytes = max_bytes
@@ -1531,7 +1533,7 @@ impl PackedLayout {
                 } else if let filament_exact::PathSegmentView::Node(child) = segment {
                     pending
                         .try_reserve(1)
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                        .map_err(|_| pending_allocation(pending.len() + 1))?;
                     pending.push(child);
                 }
             }
@@ -1539,21 +1541,36 @@ impl PackedLayout {
         let mut bytes = Vec::new();
         let mut writer =
             filament_canonical::Writer::new(&mut bytes, filament_canonical::Limits::new(max_bytes));
-        fsl_foundation::node_wire::encode_node_key(key, &mut writer).map_err(
-            |error| match error {
-                filament_canonical::Error::Allocation { .. } => {
-                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
-                }
-                _ => fail(),
-            },
-        )?;
-        writer.finish().map_err(|error| match error {
-            filament_canonical::Error::Allocation { .. } => {
-                RowLayoutError::new(RowLayoutErrorCode::Allocation)
-            }
-            _ => fail(),
-        })?;
+        fsl_foundation::node_wire::encode_node_key(key, &mut writer)
+            .map_err(Self::row_identity_encoding_error)?;
+        writer.finish().map_err(Self::row_identity_encoding_error)?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
         Ok(bytes)
+    }
+
+    fn row_identity_allocation(
+        requested_bytes: usize,
+    ) -> super::super::runtime_contract::RowLayoutError {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        RowLayoutError {
+            code: RowLayoutErrorCode::Allocation,
+            stop: Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes })),
+        }
+    }
+
+    fn row_identity_encoding_error(
+        error: filament_canonical::Error,
+    ) -> super::super::runtime_contract::RowLayoutError {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        match error {
+            filament_canonical::Error::Allocation { requested } => {
+                Self::row_identity_allocation(requested)
+            }
+            filament_canonical::Error::Limit(_) => {
+                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+            }
+            _ => RowLayoutError::new(RowLayoutErrorCode::InvalidSchema),
+        }
     }
 
     fn model_universe_identity_bytes(
@@ -1573,12 +1590,7 @@ impl PackedLayout {
         bounds.poll().map_err(RowLayoutError::stopped)?;
         let bytes =
             filament_canonical::to_vec(&identity, filament_canonical::Limits::new(max_bytes))
-                .map_err(|error| match error {
-                    filament_canonical::Error::Allocation { .. } => {
-                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
-                    }
-                    _ => RowLayoutError::new(RowLayoutErrorCode::InvalidSchema),
-                })?;
+                .map_err(Self::row_identity_encoding_error)?;
         bounds.poll().map_err(RowLayoutError::stopped)?;
         Ok(bytes)
     }
@@ -3963,17 +3975,14 @@ impl PackedLayout {
                         requested_bytes: std::mem::size_of::<PreparedReferenceUniverse>(),
                     })
                 })?;
-                reference_universes.push(
-                    PreparedReferenceUniverse::from_admitted(reference, bounds).map_err(
-                        |error| {
-                            error
-                                .stop
-                                .unwrap_or(Stop::Physical(PhysicalStop::Allocation {
-                                    requested_bytes: usize::MAX,
-                                }))
-                        },
-                    )?,
-                );
+                let universe = match PreparedReferenceUniverse::from_admitted(reference, bounds) {
+                    Ok(universe) => universe,
+                    Err(error) => match error.stop {
+                        Some(stop) => return Err(stop.into()),
+                        None => return Ok(None),
+                    },
+                };
+                reference_universes.push(universe);
             }
             let original = reference.object_type().original();
             let object_key = reference.object().as_str();
@@ -7003,6 +7012,32 @@ mod tests {
             assert!(layout.payload_value(truncated, &expected_type).is_err());
         });
     }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn reference_universe_preparation_preserves_the_callers_stop() {
+        let reference = object_reference();
+        let references = BTreeMap::from([(reference.object_type().clone(), vec![reference])]);
+        let cancel = filament_exact::Cancel::new();
+        let cause = filament_exact::CancelCause::Deadline;
+        let bounds = Bounds::new(crate::test_support::value_limits(), cancel.clone());
+        cancel.cancel(cause);
+        let (_, storage) = crate::test_support::context();
+
+        let stop = PackedLayout::new(
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &references,
+            true,
+            &bounds,
+            &storage,
+        )
+        .expect_err("reference universe preparation observes the cancellation");
+
+        assert_eq!(stop, Stop::Cancelled { cause });
+    }
+
     fn pack(layout: &PackedLayout, state: &ModelState) -> Option<PackedModelState> {
         roomy(|bounds, storage| layout.pack(state, bounds, storage).expect("roomy bounds"))
     }
