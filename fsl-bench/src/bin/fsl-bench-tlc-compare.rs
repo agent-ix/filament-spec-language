@@ -11,8 +11,8 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
-use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::field_fixture::{fixture, Family, Variant};
+use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::world::World;
 use fsl_cst::ParserContext;
 use fsl_replay::{ModelCheckLimits, RunEnd};
@@ -408,6 +408,7 @@ fn usage() -> ExitCode {
          large graph: fsl-bench-tlc-compare large-commit <11|13>\n\
          small safety controls: fsl-bench-tlc-compare safety-controls\n\
          safety: fsl-bench-tlc-compare safety two-phase-commit <12|14>\n\
+         ordinary product safety: fsl-bench-tlc-compare safety-product <12|14>\n\
          isolated QSL safety: fsl-bench-tlc-compare safety-qsl two-phase-commit <12|14>\n\
          isolated TLC safety: fsl-bench-tlc-compare tlc-safety two-phase-commit <12|14>"
     );
@@ -425,6 +426,7 @@ fn main() -> ExitCode {
         Some("large-commit") => large_commit::run(&mut arguments),
         Some("safety-controls") => run_safety_controls(&mut arguments),
         Some("safety") => run_safety_case(&mut arguments),
+        Some("safety-product") => run_safety_product_case(&mut arguments),
         Some("safety-qsl") => run_safety_qsl_case(&mut arguments),
         Some("--qsl-safety-child") => safety::qsl_child_entry(&mut arguments),
         Some("tlc-safety") => run_tlc_safety_case(&mut arguments),
@@ -541,6 +543,10 @@ fn run_safety_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
 
 fn run_safety_qsl_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     safety::qsl_only(arguments)
+}
+
+fn run_safety_product_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    safety::product_baseline(arguments)
 }
 
 fn run_tlc_safety_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {

@@ -28,7 +28,7 @@ use fsl_replay::{
 use serde_json::{json, Value};
 use std::{
     os::unix::process::ExitStatusExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus},
     sync::mpsc,
     time::{Duration, Instant},
@@ -553,6 +553,159 @@ pub(super) fn qsl_child_entry(arguments: &mut impl Iterator<Item = String>) -> E
         println!("{}", qsl(family, size, case)?);
         Ok(())
     })
+}
+
+/// Measure the ordinary `fsl analyze` product request, including command
+/// startup, admission, engine work, settlement, result writing and output.
+/// The executable is supplied by `QSL_FSL_BIN` so the measured product build
+/// and its dependency pin are explicit.
+pub(super) fn product_baseline(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some(size) = arguments
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|size| matches!(size, 12 | 14))
+    else {
+        return usage();
+    };
+    if arguments.next().is_some() {
+        return usage();
+    }
+    run(|| product_baseline_inner(size))
+}
+
+fn product_baseline_inner(size: usize) -> Result<(), String> {
+    let executable = std::env::var_os("QSL_FSL_BIN")
+        .map(PathBuf::from)
+        .ok_or("set QSL_FSL_BIN to the release product's fsl executable")?;
+    if !executable.is_file() {
+        return Err(format!(
+            "fsl product executable does not exist: {}",
+            executable.display()
+        ));
+    }
+    let version_output = Command::new(&executable)
+        .arg("--version")
+        .output()
+        .map_err(|error| format!("read fsl product version: {error}"))?;
+    if !version_output.status.success() {
+        return Err(format!(
+            "fsl product version command failed: {}",
+            String::from_utf8_lossy(&version_output.stderr)
+        ));
+    }
+    let product_version = String::from_utf8_lossy(&version_output.stdout)
+        .trim()
+        .to_owned();
+    let model = fixture(Family::TwoPhaseCommit, size, Variant::Split);
+    let root = std::env::current_dir().map_err(|error| error.to_string())?;
+    let directory = root.join("target").join(format!(
+        "qsl1907-product-baseline-n{size}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let program_path = directory.join("program.native");
+    let model_path = directory.join("model.json");
+    let snapshot_path = directory.join("snapshot.json");
+    let request_path = directory.join("request.json");
+    std::fs::write(&program_path, model.unit()).map_err(|error| error.to_string())?;
+    std::fs::write(&model_path, model.document()).map_err(|error| error.to_string())?;
+    std::fs::write(&snapshot_path, model.snapshot()).map_err(|error| error.to_string())?;
+    let request = json!({
+        "format": "native-analyze/1",
+        "request": {
+            "program": {"source": {"file": "program.native", "authority": "bench",
+                "identity": format!("qsl1907-two-phase-commit-n{size}"),
+                "document": "TwoPhaseCommitSafety", "formal_revision": 1}},
+            "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json",
+                "authority": "bench", "identity": "qsl1907-two-phase-commit-model",
+                "document": "TwoPhaseCommitModel", "formal_revision": 1}}],
+            "documents": [{"file": "snapshot.json"}],
+            "items": [{"claim": "TypeSafety"}]
+        }
+    });
+    std::fs::write(
+        &request_path,
+        serde_json::to_vec(&request).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+
+    let started = Instant::now();
+    let output = Command::new("timeout")
+        .args(["--kill-after=5s", "605s", "/usr/bin/time"])
+        .args(["-f", "product_elapsed_s=%e product_peak_rss_kib=%M"])
+        .arg(&executable)
+        .arg("analyze")
+        .arg(&request_path)
+        .args(["--format", "json"])
+        .output()
+        .map_err(|error| format!("start ordinary fsl analyze product: {error}"))?;
+    let external_wall_s = started.elapsed().as_secs_f64();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let timed_out = output.status.code() == Some(124);
+    if !output.status.success() && !timed_out {
+        return Err(format!(
+            "ordinary fsl analyze failed ({:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status.code()
+        ));
+    }
+    let result = if timed_out {
+        None
+    } else {
+        let result: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("decode ordinary fsl analyze result: {error}"))?;
+        let result_path = directory.join("result.json");
+        std::fs::write(&result_path, &output.stdout).map_err(|error| error.to_string())?;
+        Some((result, result_path))
+    };
+    let time_record = stderr
+        .lines()
+        .find(|line| line.starts_with("product_elapsed_s="))
+        .unwrap_or("product_time=unavailable");
+    let product_category = result
+        .as_ref()
+        .map(|(result, _)| result["category"].clone());
+    let tlc = if std::env::var_os("QSL_1907_SKIP_TLC").is_some() {
+        Value::Null
+    } else {
+        let (_jar_directory, jar) = download_tlc_jar()?;
+        tlc(
+            Family::TwoPhaseCommit,
+            size,
+            Case::Baseline,
+            &jar,
+            TlcTier::Ordinary,
+        )?
+    };
+    let public_backend = result
+        .as_ref()
+        .and_then(|(result, _)| result["items"].as_array())
+        .and_then(|items| items.first())
+        .and_then(|item| item["record"]["backend"].as_str())
+        .map(str::to_owned);
+    println!(
+        "{}",
+        json!({
+            "format": "qsl1907-product-baseline/1",
+            "size": size,
+            "product": "fsl analyze native-analyze/1",
+            "product_executable": executable.display().to_string(),
+            "product_version": product_version,
+            "product_external_wall_s": external_wall_s,
+            "product_time_record": time_record,
+            "status": if timed_out { "bounded_stop" } else { "complete" },
+            "product_category": product_category,
+            "item_results": result.as_ref().and_then(|(result, _)| result["items"].as_array().map(|items| {
+                items.iter().map(|item| item["record"]["result"].clone()).collect::<Vec<_>>()
+            })),
+            "result_path": result.as_ref().map(|(_, path)| path.display().to_string()),
+            "request_path": request_path.display().to_string(),
+            "tlc": tlc,
+            "public_backend": public_backend,
+            "selected_route_observation": "backend field from the public result; route granularity may be unavailable"
+        })
+    );
+    Ok(())
 }
 
 pub(super) fn tlc_only(arguments: &mut impl Iterator<Item = String>) -> ExitCode {

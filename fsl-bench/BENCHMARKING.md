@@ -384,6 +384,11 @@ graph or action shape, `large-commit <11|13>` for the bounded large graph,
 and `safety-controls` for the small invariant and counterexample controls.
 `safety-qsl two-phase-commit <12|14>` and
 `tlc-safety two-phase-commit <12|14>` isolate the two large safety phases.
+`safety-product <12|14>` runs a generated `native-analyze/1` request through
+the release `fsl analyze` executable selected by `QSL_FSL_BIN`, including
+request intake and the public JSON result writer. It records the external
+product wall and an ordinary TLC run. This is the product baseline; the
+in-process `safety` route is not a substitute for it.
 The QSL safety invocation applies a 600-second evaluator deadline and a
 605-second process fallback with a five-second kill grace. Let the evaluator
 report its typed stop before the process fallback can intervene. Record each
