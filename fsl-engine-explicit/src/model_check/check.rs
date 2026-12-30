@@ -1932,8 +1932,11 @@ fn native_scalar_invariant(
                 },
             )));
         }
-        let parent_bytes =
-            native_scalar_store_row_bytes(store, parent_id, "native-scalar-parent-width-mismatch")?;
+        let parent_bytes = native_scalar_store_row_bytes(
+            &store,
+            parent_id,
+            "native-scalar-parent-width-mismatch",
+        )?;
         let parent_row = RowRef::try_from_bytes(&parent_bytes, relation.schema())
             .map_err(|_| fault("native-scalar-parent-schema-mismatch"))?;
         let parent_ordinal = NativeParentOrdinal(
