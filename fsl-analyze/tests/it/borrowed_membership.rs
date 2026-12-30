@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Dynamic membership under a fixed checked universe.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use crate::graph_world::{Field, Model, Operation, World};
+use crate::route::TestRoot;
+use filament_semantic_value::checking::CheckMode;
+use fsl_eval::simulation::model::{BorrowedRelation, ModelSystem};
+use fsl_eval::simulation::runtime_contract::{
+    ActionKernel, ActionOccurrence, ExpansionEvent, ExpansionScratch, SuccessorSink,
+};
+use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSystem};
+use ix_trace_rs::trace;
+use serde_json::json;
+
+fn world(receiver_only: bool) -> World {
+    let model = Model {
+        package: "test/borrowed-membership",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "change",
+            modifies: &[],
+        }],
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
+    let frame = &mut doc["types"][1]["operations"][0]["frame"];
+    if receiver_only {
+        frame["deletes_receiver"] = json!(true);
+    } else {
+        let cell = "ix://test/borrowed-membership/Cell";
+        frame["creates"] = json!([cell]);
+        frame["deletes"] = json!([cell]);
+    }
+    World::from_model_document(
+        model,
+        serde_json::to_vec(&doc).unwrap(),
+        "",
+        "invariant Live using v on M::Cell at current { self.v = 1 }\n",
+        if receiver_only {
+            &[&[("x", &[("v", 1)]), ("y", &[("v", 1)])]]
+        } else {
+            &[&[("x", &[("v", 1)])]]
+        },
+        CheckMode::Linked,
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Edge {
+    occurrence: ActionOccurrence,
+    row: Vec<u8>,
+    violations: usize,
+}
+
+struct Capture<'a, 's, 'm> {
+    relation: &'a BorrowedRelation<'s, 'm>,
+    parent: NativeParentOrdinal,
+    edges: Vec<Edge>,
+}
+
+impl SuccessorSink for Capture<'_, '_, '_> {
+    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        match event {
+            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                let mut violations = 0;
+                self.relation.visit_step_findings(self.parent, step, |_| {
+                    violations += 1;
+                    Ok(())
+                })?;
+                assert_eq!(self.relation.holds(step.post_state())?, violations == 0);
+                self.edges.push(Edge {
+                    occurrence: step.occurrence(),
+                    row: step.post_state().bytes().to_vec(),
+                    violations,
+                });
+            }
+            other => panic!("unexpected membership event {other:?}"),
+        }
+        Ok(())
+    }
+}
+
+fn compare(world: &World, expected: (usize, usize)) {
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
+    let start = &system.initial_states(&ctx).unwrap()[0];
+    let relation = system
+        .borrowed_relation(start, "Live", &mut ctx)
+        .unwrap()
+        .expect("checked membership");
+    let mut queue = VecDeque::from([start.clone()]);
+    let mut seen = BTreeSet::new();
+    let mut edges = 0;
+    let mut scratch = ExpansionScratch::new(&mut []);
+    while let Some(state) = queue.pop_front() {
+        let packed = system.pack_state(&state, &ctx).unwrap().unwrap();
+        if !seen.insert(packed.with_row_bytes(<[u8]>::to_vec).unwrap()) {
+            continue;
+        }
+        assert!(seen.len() <= expected.0);
+        let parent = NativeParentOrdinal(seen.len() as u128);
+        let mut capture = Capture {
+            relation: &relation,
+            parent,
+            edges: Vec::new(),
+        };
+        packed
+            .with_row_view(|row| {
+                let context = relation.context(parent, row).unwrap();
+                let mut choices = Vec::new();
+                relation
+                    .visit_choices(&context, &ctx, |_, choice| {
+                        choices.push(choice);
+                        Ok(())
+                    })
+                    .unwrap();
+                let summary = relation
+                    .expand(row, &context, &mut ctx, &mut scratch, &mut capture)
+                    .unwrap();
+                assert_eq!(summary.enabled, !choices.is_empty());
+                let mut selected = Capture {
+                    relation: &relation,
+                    parent,
+                    edges: Vec::new(),
+                };
+                for choice in choices {
+                    relation
+                        .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut selected)
+                        .unwrap();
+                }
+                assert_eq!(capture.edges, selected.edges);
+            })
+            .unwrap();
+        let oracle = system.successors(&state, &mut ctx).unwrap();
+        let mut remaining = Vec::new();
+        for (transition, child) in oracle.successors {
+            let label = system.shared_transition_key(&transition).unwrap();
+            let row = system
+                .pack_state(&child, &ctx)
+                .unwrap()
+                .unwrap()
+                .with_row_bytes(<[u8]>::to_vec)
+                .unwrap();
+            remaining.push((label, row, child));
+        }
+        assert_eq!(remaining.len(), capture.edges.len());
+        edges += capture.edges.len();
+        for edge in capture.edges {
+            let label = relation
+                .retained_label(edge.occurrence, parent, &ctx)
+                .unwrap();
+            let i = remaining
+                .iter()
+                .position(|(key, row, _)| *key == label.key && *row == edge.row)
+                .expect("same receiver and child");
+            let (_, _, child) = remaining.swap_remove(i);
+            let findings = system.successors(&child, &mut ctx).unwrap().findings;
+            assert_eq!(edge.violations, findings.len());
+            queue.push_back(child);
+        }
+    }
+    assert_eq!((seen.len(), edges), expected);
+}
+
+#[test]
+#[trace("FR-120-AC-3", "FR-1097-AC-9")]
+fn creation_uses_predecessor_vacancies_and_initializes_every_field() {
+    // Absent, v=0 or v=1 per slot. Six singletons each have six choices.
+    // Four pairs have four deletion subsets for each receiver.
+    compare(&world(false), (9, 68));
+}
+
+#[test]
+#[trace("FR-120-AC-3", "FR-1097-AC-9")]
+fn deleting_self_never_removes_another_member_or_runs_an_absent_receiver() {
+    compare(&world(true), (4, 8));
+}

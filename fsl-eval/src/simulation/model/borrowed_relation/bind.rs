@@ -10,6 +10,7 @@ use super::super::{
     EXHAUSTED,
 };
 use super::conditions::{Argument, Conditions, Domain, Expression, Phase};
+use super::membership::Membership;
 use crate::context::EvalContext;
 use filament_exact::ObjectReference;
 use fsl_eval_kernel::row_view::{FieldId, RowRef, ValueRef};
@@ -38,6 +39,7 @@ impl filament_canonical::Encode for Family<'_> {
 }
 
 pub(super) struct Action {
+    pub(super) membership: Option<Membership>,
     pub(super) families: Vec<Option<Vec<u8>>>,
     pub(super) positions: std::ops::Range<usize>,
     pub(super) arguments: Vec<Argument>,
@@ -52,6 +54,7 @@ pub(super) struct Action {
 }
 
 pub(super) struct Invariant {
+    pub(super) presence: usize,
     pub(super) property: usize,
     pub(super) reference: usize,
     pub(super) condition: Conditions,
@@ -153,6 +156,7 @@ impl Action {
 }
 
 pub(super) struct Fields<'a> {
+    presence: usize,
     fields: &'a [NativeFieldLayout],
     ids: Vec<FieldId>,
     pub(super) reference: usize,
@@ -174,6 +178,7 @@ impl Fields<'_> {
         operation: &NativeOperation,
         domains: &ResultDomains,
         receivers: &[Fields<'_>],
+        ir: &NativeModelIr,
         start: usize,
     ) -> Option<Action> {
         let single = receivers.len() == 1;
@@ -197,8 +202,21 @@ impl Fields<'_> {
             });
             arguments.push(argument);
         }
+        let membership = if operation.frame.iter().any(|action| {
+            matches!(
+                action,
+                NativeFrameAction::Create { .. } | NativeFrameAction::DeleteMatchingType { .. }
+            )
+        }) {
+            Some(Membership::bind(ir, operation, object)?)
+        } else {
+            None
+        };
         let mut frame = Vec::new();
         for item in &operation.frame {
+            if membership.is_some() {
+                break;
+            }
             let NativeFrameAction::WriteField {
                 object: target,
                 field,
@@ -244,7 +262,7 @@ impl Fields<'_> {
             None
         };
         let mut residual = Conditions::default();
-        let mut width = 1usize;
+        let mut width = membership.as_ref().map_or(1, Membership::width);
         let computed = if result.is_some() {
             None
         } else {
@@ -287,6 +305,7 @@ impl Fields<'_> {
             writes
         };
         Some(Action {
+            membership,
             guard,
             residual,
             result,
@@ -412,6 +431,7 @@ impl Plan {
                 reads.push((field.bit_offset, field.bit_width, domain));
             }
             let fields = Fields {
+                presence: object.presence_bit,
                 fields: &variant.fields,
                 ids,
                 reference: receiver,
@@ -432,6 +452,7 @@ impl Plan {
                     |_, _| None,
                 )?;
                 invariants.push(Invariant {
+                    presence: fields.presence,
                     property: index,
                     reference: fields.reference,
                     condition,
@@ -451,7 +472,8 @@ impl Plan {
             }
             for &object in &order {
                 let fields = &receivers[object];
-                let action = fields.action(index, object, operation, domains, &receivers, start)?;
+                let action =
+                    fields.action(index, object, operation, domains, &receivers, ir, start)?;
                 start = action.positions.end;
                 actions.push(action);
             }
