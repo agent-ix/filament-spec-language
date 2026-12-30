@@ -1343,6 +1343,7 @@ pub(super) fn prepare(
                 fsl_eval::simulation::model::ModelCheckInput::source(package),
             )),
             &request,
+            fsl_foundation::evidence::EvidenceMode::Checked,
             &fsl_eval::simulation::model::NativeAdmission,
             fsl_eval::simulation::model::GuidedSuiteRequest {
                 sampler: &request.profile,
