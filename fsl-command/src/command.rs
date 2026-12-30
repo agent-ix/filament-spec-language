@@ -45,10 +45,11 @@ mod wire;
 
 pub use analyze::{
     analyze, analyze_with_limits, analyze_with_providers, analyze_with_providers_and_limits,
-    prepare_analyze, prepare_protocol_replay, with_analyze_execution,
-    with_analyze_execution_observing_phases, AnalyzeCompute, AnalyzeExecution, AnalyzeFacts,
-    AnalyzeFinishError, AnalyzeInput, AnalyzeMeaningError, AnalyzeReadContext, AnalyzeReadError,
-    AnalyzeReadLimits, AnalyzeValue, PreparedAnalyze, PreparedProtocolReplay,
+    analyze_with_providers_and_limits_observing_routes, prepare_analyze, prepare_protocol_replay,
+    with_analyze_execution, with_analyze_execution_observing_phases, AnalyzeCompute,
+    AnalyzeExecution, AnalyzeFacts, AnalyzeFinishError, AnalyzeInput, AnalyzeMeaningError,
+    AnalyzeReadContext, AnalyzeReadError, AnalyzeReadLimits, AnalyzeValue, PreparedAnalyze,
+    PreparedProtocolReplay,
 };
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_analyze::analyze::{

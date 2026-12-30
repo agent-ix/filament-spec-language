@@ -1157,7 +1157,31 @@ fn a_cancelled_run_settles_every_item_incomplete() {
         );
         assert_eq!(outcome.exit, 22, "{}", outcome.document);
         super::assert_outcome_schema(&outcome.document);
-        assert_eq!(results(&outcome.document), ["incomplete", "incomplete"]);
+        assert_eq!(
+            results(&outcome.document),
+            ["incomplete", "incomplete"],
+            "{}",
+            outcome.document
+        );
+
+        let mut observed_routes = 0;
+        let observed_result =
+            fsl_command::command::analyze_with_providers_and_limits_observing_routes(
+                &path,
+                RunLimits::default(),
+                &fsl_command::command::CommandLimits::analyze(),
+                &mut crate::negotiation::Fr290,
+                Vec::new(),
+                &ProviderOptions::default(),
+                &cancel,
+                Some(&mut |_| observed_routes += 1),
+            )
+            .expect("a pre-admission interruption settles through the shared command path");
+        let observed_outcome =
+            super::Outcome::from_value(observed_result.value.as_value(), observed_result.exit_code);
+        assert_eq!(observed_outcome.bytes, outcome.bytes);
+        assert_eq!(observed_routes, 0);
+
         for (item, claim) in outcome.document["items"]
             .as_array()
             .expect("items")
