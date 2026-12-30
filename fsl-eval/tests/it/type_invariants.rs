@@ -1300,7 +1300,7 @@ fn an_event_value_is_evaluated_at_the_parameter_binding_it_is_bound_to() {
                 (
                     "occurred_at",
                     FieldValue::Present(QuireValue::Timestamp(
-                        Timestamp::from_canonical_text("0", &kernel::bounds(), &kernel::storage())
+                        Timestamp::from_canonical_text("0", &kernel::bounds())
                             .expect("canonical Timestamp"),
                     )),
                 ),

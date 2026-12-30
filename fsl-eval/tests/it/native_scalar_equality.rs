@@ -117,7 +117,7 @@ fn uuid(text: &str) -> Value {
 
 fn timestamp(text: &str) -> Value {
     Value::Timestamp(
-        Timestamp::from_canonical_text(text, &bounds(), &storage()).expect("canonical Timestamp"),
+        Timestamp::from_canonical_text(text, &bounds()).expect("canonical Timestamp"),
     )
 }
 

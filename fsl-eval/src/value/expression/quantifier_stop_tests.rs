@@ -170,17 +170,12 @@ fn source_and_package_stops(clause: &str, body: &str) -> bool {
                         "{body}"
                     );
                     // A value's `Debug` names only its kind.
-                    let storage = filament_exact::StorageBudget::new(
-                        filament_exact::StorageClass::Builder,
-                        1 << 30,
-                    );
                     assert!(
                         matches!(
                             filament_exact::member_equal(
                                 &admitted.element,
                                 &source.element,
                                 &bounds,
-                                &storage,
                             ),
                             filament_exact::Outcome::Completed(true)
                         ),

@@ -215,7 +215,6 @@ fn copies_preserve_the_original_value() {
             &copied,
             &original,
             &bounds,
-            &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
         ),
         filament_exact::Outcome::Completed(true)
     ));

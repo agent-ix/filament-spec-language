@@ -123,7 +123,6 @@ fn timestamp(text: &str) -> Value {
     Value::Timestamp(built(Timestamp::from_canonical_text(
         text,
         &bounds(),
-        &storage(),
     )))
 }
 
@@ -356,19 +355,19 @@ fn raw_escaped_and_runtime_text_compare_equal() {
         assert!(truth(
             &fixture,
             "isE",
-            vec![built(argument.checked_copy(&bounds(), &storage()))]
+            vec![built(argument.checked_copy(&bounds()))]
         ));
         assert!(truth(
             &fixture,
             "isEscapedE",
-            vec![built(argument.checked_copy(&bounds(), &storage()))]
+            vec![built(argument.checked_copy(&bounds()))]
         ));
     }
     let other = admit("e", None);
     assert!(!truth(
         &fixture,
         "isE",
-        vec![built(other.checked_copy(&bounds(), &storage()))]
+        vec![built(other.checked_copy(&bounds()))]
     ));
     assert!(!truth(&fixture, "isEscapedE", vec![other]));
 }
