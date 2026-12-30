@@ -1404,6 +1404,35 @@ fn project_extents<S: ValueSink>(sink: &mut S, state: &ModelState) -> Result<(),
     })
 }
 
+#[implements("FR-120-AC-4")]
+fn project_state_record<S: ValueSink>(
+    sink: &mut S,
+    declaration: &DeclarationKey,
+    fields: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    tagged(sink, "record", |sink| {
+        sink.name("name")?;
+        sink.scalar(Scalar::DeclarationKey(declaration))?;
+        sink.name("fields")?;
+        sink.begin_array(ArrayOrder::Retained)?;
+        fields(sink)?;
+        sink.end_array()
+    })
+}
+
+fn project_state_field<S: ValueSink>(
+    sink: &mut S,
+    name: &str,
+    value: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    sink.begin_object()?;
+    sink.name("name")?;
+    sink.text(name)?;
+    sink.name("value")?;
+    value(sink)?;
+    sink.end_object()
+}
+
 fn synthetic_field<S: ValueSink>(
     sink: &mut S,
     object_type: &DeclarationKey,
@@ -1450,11 +1479,7 @@ pub(super) fn project_object<S: ValueSink>(
     let Some(fields) = fields else {
         return sink.scalar(Scalar::Unencodable("an object of an undeclared type"));
     };
-    tagged(sink, "record", |sink| {
-        sink.name("name")?;
-        sink.scalar(Scalar::DeclarationKey(&object.type_identity))?;
-        sink.name("fields")?;
-        sink.begin_array(ArrayOrder::Retained)?;
+    project_state_record(sink, &object.type_identity, |sink| {
         for field in fields {
             sink.visit()?;
             if typing.state_fields.is_some()
@@ -1462,18 +1487,15 @@ pub(super) fn project_object<S: ValueSink>(
             {
                 continue;
             }
-            sink.begin_object()?;
-            sink.name("name")?;
-            sink.text(&field.name)?;
-            sink.name("value")?;
-            match sink.field(object, &field.key)? {
-                Some(value) if has_sized_records(sink, typing, object, field)? => {
-                    project_sized_records(sink, &value, typing, object, field, placeholder)?;
+            project_state_field(sink, &field.name, |sink| {
+                match sink.field(object, &field.key)? {
+                    Some(value) if has_sized_records(sink, typing, object, field)? => {
+                        project_sized_records(sink, &value, typing, object, field, placeholder)
+                    }
+                    Some(value) => project_value(sink, &value, typing, placeholder, false),
+                    None => sink.scalar(Scalar::Null),
                 }
-                Some(value) => project_value(sink, &value, typing, placeholder, false)?,
-                None => sink.scalar(Scalar::Null)?,
-            }
-            sink.end_object()?;
+            })?;
         }
         for (owner, field, _, _) in typing.clock_counts {
             sink.visit()?;
@@ -1555,7 +1577,7 @@ pub(super) fn project_object<S: ValueSink>(
             })?;
             sink.end_object()?;
         }
-        sink.end_array()
+        Ok(())
     })
 }
 

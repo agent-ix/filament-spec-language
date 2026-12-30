@@ -102,24 +102,17 @@ fn project_record<S: ValueSink<Error = ModelKeyError>>(
     if fields.len() != variant.fields.len() {
         return Err(INVALID);
     }
-    tagged(sink, "record", |sink| {
-        sink.name("name")?;
-        sink.scalar(Scalar::DeclarationKey(&variant.declaration))?;
-        sink.name("fields")?;
-        sink.begin_array(ArrayOrder::Retained)?;
+    project_state_record(sink, &variant.declaration, |sink| {
         for (field, slot) in fields.iter().zip(&variant.fields) {
             sink.visit()?;
             if field.key != slot.declaration || field.optional != slot.optional {
                 return Err(INVALID);
             }
-            sink.begin_object()?;
-            sink.name("name")?;
-            sink.text(&field.name)?;
-            sink.name("value")?;
-            project_field(sink, slot, bytes, typing, ctx)?;
-            sink.end_object()?;
+            project_state_field(sink, &field.name, |sink| {
+                project_field(sink, slot, bytes, typing, ctx)
+            })?;
         }
-        sink.end_array()
+        Ok(())
     })
 }
 
