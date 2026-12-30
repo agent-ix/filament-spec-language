@@ -368,19 +368,21 @@
       },
       "additionalProperties": false
     },
-    "finiteInductionTag": {
-      "type": "object",
-      "required": ["type"],
-      "properties": {"type": {"const": "finite-induction"}}
-    },
     "finiteInductionBasis": {
-      "allOf": [{"$ref": "#/$defs/finiteInductionTag"}, {"maxProperties": 1}]
+      "type": "object",
+      "required": ["type", "rounds", "obligations"],
+      "properties": {
+        "type": {"const": "finite-induction"},
+        "rounds": {"type": "integer", "minimum": 1},
+        "obligations": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
     },
     "finiteInductionDirect": {
       "required": ["record"],
       "properties": {"record": {
         "required": ["basis"],
-        "properties": {"basis": {"$ref": "#/$defs/finiteInductionTag"}}
+        "properties": {"basis": {"$ref": "#/$defs/finiteInductionBasis"}}
       }}
     },
     "finiteInductionWithheld": {
@@ -390,7 +392,7 @@
         "properties": {"cause": {
           "type": "object",
           "required": ["basis"],
-          "properties": {"basis": {"$ref": "#/$defs/finiteInductionTag"}}
+          "properties": {"basis": {"$ref": "#/$defs/finiteInductionBasis"}}
         }}
       }}
     },

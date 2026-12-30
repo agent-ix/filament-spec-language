@@ -92,8 +92,15 @@ fn request(claim: &str) -> Value {
 fn assert_induction(item: &Value) {
     assert_eq!(item["record"]["result"], "proved", "{item}");
     assert_eq!(
-        item["record"]["basis"],
-        json!({"type": "finite-induction"}),
+        item["record"]["basis"]["type"], "finite-induction",
+        "{item}"
+    );
+    assert!(
+        item["record"]["basis"]["rounds"].as_u64().unwrap_or(0) > 0,
+        "{item}"
+    );
+    assert!(
+        item["record"]["basis"]["obligations"].as_u64().is_some(),
         "{item}"
     );
     assert_eq!(item["record"]["certification"], "uncertified", "{item}");
@@ -157,6 +164,13 @@ fn public_commit_finite_induction_measurement_cases() {
         assert_eq!(proof.identity_checks, 4);
         assert_eq!(proof.invariant_checks, 4);
         assert_eq!(proof.preservation_checks, 4 * ir.operations.len());
+        let final_obligations =
+            proof.initial_checks + proof.preservation_checks + proof.invariant_checks;
+        assert_eq!(item["record"]["basis"]["rounds"], proof.rounds, "{item}");
+        assert_eq!(
+            item["record"]["basis"]["obligations"], final_obligations,
+            "{item}"
+        );
         if size == 14 {
             assert_eq!(proof.preservation_checks, 184);
             assert_eq!(proof.covered_valuations, Some(4_815_738));
@@ -170,7 +184,7 @@ fn public_commit_finite_induction_measurement_cases() {
                 "basis": "finite-induction",
                 "masks": cells,
                 "rounds": proof.rounds,
-                "final_obligations": proof.preservation_checks,
+                "final_obligations": final_obligations,
                 "admitted_actions": ir.operations.len(),
                 "initial_checks": proof.initial_checks,
                 "preservation_checks": proof.preservation_checks,
@@ -361,8 +375,10 @@ fn public_commit_finite_induction_refuses_undefined_contract() {
         "function q using v(x: Integer): Rational[-4,4;1,4] pure { 1 / x }\n\
          pre Guard using v on M::System::step0 { q(self.coordinator) >= rational(0,1) }\n",
     );
-    // Source Analyze uses Linked checking and refuses the partial helper at
-    // admission. Kernel admission retains it for the runtime fallback control.
+    // Linked checking refuses the partial helper before EN-1. On the admitted
+    // kernel package, the proof route declines it and ordinary exact search
+    // reports the undefined contract at its reached source position.
+    assert!(World::build_with_context(&model, &Default::default()).is_err());
     let world = World::build_kernel(&model).unwrap();
     let invariant = world
         .package

@@ -191,7 +191,7 @@ fn bound(basis: &ProofBasis) -> Option<Bound<'_>> {
         ProofBasis::BoundedSolver { horizon, .. } => Some(Bound::Seconds(horizon.seconds())),
         ProofBasis::Checks { .. }
         | ProofBasis::Exhaustive
-        | ProofBasis::FiniteInduction
+        | ProofBasis::FiniteInduction { .. }
         | ProofBasis::ZoneCertified
         | ProofBasis::ExactValue { .. }
         | ProofBasis::ValueBounds { .. }

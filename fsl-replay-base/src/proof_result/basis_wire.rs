@@ -13,7 +13,10 @@ enum BasisWire<'a, E> {
         success_checks: u32,
     },
     Exhaustive,
-    FiniteInduction,
+    FiniteInduction {
+        rounds: u64,
+        obligations: u64,
+    },
     BoundedComplete {
         depth: u64,
     },
@@ -56,13 +59,20 @@ enum BasisWire<'a, E> {
 }
 
 impl Serialize for ProofBasis {
+    #[implements("FR-127-AC-22", "FR-951-AC-6")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire: BasisWire<'_, &BTreeSet<BoundDimension>> = match self {
             Self::Checks { success_checks } => BasisWire::Checks {
                 success_checks: *success_checks,
             },
             Self::Exhaustive => BasisWire::Exhaustive,
-            Self::FiniteInduction => BasisWire::FiniteInduction,
+            Self::FiniteInduction {
+                rounds,
+                obligations,
+            } => BasisWire::FiniteInduction {
+                rounds: *rounds,
+                obligations: *obligations,
+            },
             Self::BoundedComplete { depth } => BasisWire::BoundedComplete { depth: *depth },
             Self::ZoneCertified => BasisWire::ZoneCertified,
             Self::ExactValue {

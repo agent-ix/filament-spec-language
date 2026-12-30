@@ -68,7 +68,14 @@ impl<'a> FiniteInductionSettlement<'a> {
             claim,
             outcome: RuntimeOutcome::FiniteInduction {
                 rounds: observation.rounds,
-                final_obligations: observation.preservation_checks,
+                final_obligations: u64::try_from(
+                    observation
+                        .initial_checks
+                        .checked_add(observation.preservation_checks)
+                        .and_then(|checks| checks.checked_add(observation.invariant_checks))
+                        .ok_or(FiniteInductionSettlementError::CountOverflow)?,
+                )
+                .map_err(|_| FiniteInductionSettlementError::CountOverflow)?,
             },
         })
     }
@@ -81,6 +88,7 @@ impl<'a> From<&'a ModelCheckLimits> for FiniteInductionSettlement<'a> {
 }
 
 impl FiniteInductionSettlement<'_> {
+    #[implements("FR-951-AC-6")]
     fn settle_outcome(
         &self,
         outcome: RuntimeOutcome,
@@ -89,11 +97,18 @@ impl FiniteInductionSettlement<'_> {
         if mode.is_checked() {
             return Err(FiniteInductionSettlementError::RequestedVerification);
         }
-        let RuntimeOutcome::FiniteInduction { .. } = outcome else {
+        let RuntimeOutcome::FiniteInduction {
+            rounds,
+            final_obligations,
+        } = outcome
+        else {
             return Err(FiniteInductionSettlementError::WrongMethod);
         };
         let row = row_proof(
-            ProofBasis::FiniteInduction,
+            ProofBasis::FiniteInduction {
+                rounds,
+                obligations: final_obligations,
+            },
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
         );
@@ -134,6 +149,9 @@ pub enum FiniteInductionSettlementError {
     /// The observation was produced for a different request subject.
     #[error("finite induction observation belongs to a different model subject")]
     WrongOwner,
+    /// The proof method's exact checked-obligation count did not fit its wire type.
+    #[error("finite induction obligation count overflowed")]
+    CountOverflow,
     /// Independently checked or persisted results use their own routes.
     #[error("ordinary finite induction does not provide requested verification evidence")]
     RequestedVerification,
@@ -191,7 +209,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(basis).expect("proof basis serializes"),
-            serde_json::json!({ "type": "finite-induction" })
+            serde_json::json!({ "type": "finite-induction", "rounds": 3, "obligations": 184 })
         );
     }
 }

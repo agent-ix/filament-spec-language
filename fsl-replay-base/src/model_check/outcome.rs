@@ -637,8 +637,8 @@ pub enum RuntimeOutcome<T: SubjectTransition = ModelTransition> {
     FiniteInduction {
         /// Fixed-point propagation rounds reported by the proof method.
         rounds: u64,
-        /// Cell/action obligations checked in the final closure pass.
-        final_obligations: usize,
+        /// Initial, preservation, and invariant obligations checked at closure.
+        final_obligations: u64,
     },
 }
 

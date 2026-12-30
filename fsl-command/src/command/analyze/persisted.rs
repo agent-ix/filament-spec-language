@@ -1845,6 +1845,7 @@ impl<'a> AnalyzeReadContext<'a> {
 
     /// Bind an ordinary native result to the original source invariant selection.
     /// Provider intake still refuses this proof basis.
+    #[implements("FR-951-AC-6")]
     fn read_native_finite_induction(
         &self,
         read: &ReadItem,
@@ -1893,7 +1894,27 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/items/record/basis"));
         }
-        let basis = json!({"type": "finite-induction"});
+        let basis = read
+            .record
+            .get("basis")
+            .filter(|basis| basis["type"] == "finite-induction")
+            .or_else(|| {
+                read.record
+                    .get("cause")
+                    .and_then(|cause| cause.get("basis"))
+            })
+            .ok_or(AnalyzeReadError::Context("/items/record/basis"))?;
+        if basis["type"] != "finite-induction" {
+            return Err(AnalyzeReadError::Context("/items/record/basis"));
+        }
+        let rounds = basis["rounds"]
+            .as_u64()
+            .filter(|rounds| *rounds > 0)
+            .ok_or(AnalyzeReadError::Context("/items/record/basis/rounds"))?;
+        let obligations = basis["obligations"]
+            .as_u64()
+            .ok_or(AnalyzeReadError::Context("/items/record/basis/obligations"))?;
+        let basis = json!({"type": "finite-induction", "rounds": rounds, "obligations": obligations});
         let (expected, value) = if self
             .inputs
             .effective_certification
@@ -1903,7 +1924,10 @@ impl<'a> AnalyzeReadContext<'a> {
                 json!({"settled_by": "result", "backend": "en-1", "result": "inconclusive",
                     "cause": {"kind": "proof-not-certified", "basis": basis, "certification": "uncertified"}}),
                 TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
-                    basis: Some(Box::new(ProofBasis::FiniteInduction)),
+                    basis: Some(Box::new(ProofBasis::FiniteInduction {
+                        rounds,
+                        obligations,
+                    })),
                     certification: Certification::Uncertified,
                 }),
             )
@@ -1912,7 +1936,10 @@ impl<'a> AnalyzeReadContext<'a> {
                 json!({"settled_by": "result", "backend": "en-1", "result": "proved",
                     "basis": basis, "certification": "uncertified"}),
                 TerminalValue::Proved {
-                    basis: ProofBasis::FiniteInduction,
+                    basis: ProofBasis::FiniteInduction {
+                        rounds,
+                        obligations,
+                    },
                     certification: Certification::Uncertified,
                 },
             )
