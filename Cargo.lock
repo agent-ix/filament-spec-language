@@ -1109,7 +1109,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
- "tl-mltl 0.4.1 (git+https://github.com/agent-ix/tl-mltl?rev=a05e74aa6e798524332e6ff3ea5512ad019f4acc)",
+ "tl-mltl 0.4.1",
  "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax.git?rev=9f7b1c868df605cb6e885291db95a948cd08829c)",
 ]
 
@@ -1364,7 +1364,7 @@ dependencies = [
  "smallvec",
  "tempfile",
  "thiserror",
- "tl-mltl 0.4.1 (git+https://github.com/agent-ix/tl-mltl?rev=9531e2701894d07d9710e0f5bf4230128c82061c)",
+ "tl-mltl 0.4.2",
  "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax.git?rev=9e73795cf1b4b48c26a1b12078285ce504f750e1)",
  "toml",
 ]
@@ -4628,23 +4628,23 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 [[package]]
 name = "tl-mltl"
 version = "0.4.1"
-source = "git+https://github.com/agent-ix/tl-mltl?rev=9531e2701894d07d9710e0f5bf4230128c82061c#9531e2701894d07d9710e0f5bf4230128c82061c"
-dependencies = [
- "serde",
- "serde_json",
- "sha2",
- "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax.git?rev=9e73795cf1b4b48c26a1b12078285ce504f750e1)",
-]
-
-[[package]]
-name = "tl-mltl"
-version = "0.4.1"
 source = "git+https://github.com/agent-ix/tl-mltl?rev=a05e74aa6e798524332e6ff3ea5512ad019f4acc#a05e74aa6e798524332e6ff3ea5512ad019f4acc"
 dependencies = [
  "serde",
  "serde_json",
  "sha2",
  "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax.git?rev=9f7b1c868df605cb6e885291db95a948cd08829c)",
+]
+
+[[package]]
+name = "tl-mltl"
+version = "0.4.2"
+source = "git+https://github.com/agent-ix/tl-mltl?rev=9316cbbe1512e46d8c71f353e194f522958ede9a#9316cbbe1512e46d8c71f353e194f522958ede9a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax.git?rev=9e73795cf1b4b48c26a1b12078285ce504f750e1)",
 ]
 
 [[package]]

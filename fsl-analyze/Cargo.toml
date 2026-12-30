@@ -80,7 +80,7 @@ sha2 = "0.10.9"
 smallvec = "1.16.0"
 toml = "0.8.23"
 # ADR-043: temporal lowering adapters and their trace evaluator.
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "9531e2701894d07d9710e0f5bf4230128c82061c", features = ["infinite-trace"] }
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "9316cbbe1512e46d8c71f353e194f522958ede9a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9e73795cf1b4b48c26a1b12078285ce504f750e1", default-features = false, features = ["alloc", "serde"] }
 
 # `Por::visible` and `Por::candidate_seeded_by` let a test read the visibility

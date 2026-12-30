@@ -101,16 +101,18 @@ unsupported disposition, unchanged.
   where the admitted correspondence defines those cells; the key retains the
   authenticated instance, position and atom. The adapter SHALL not infer slot
   identity from equal labels or reuse an unauthenticated atom map.
-- The FSL host SHALL supply independent time and storage budget suppliers at
-  prepare time.
-- The TL adapter SHALL charge the supplied budgets.
-- The TL adapter SHALL NOT invent budget defaults.
+- At preparation, the FSL host SHALL supply the declared structural,
+  value-size and search bounds, any request deadline and the cancellation
+  signal.
+- The TL adapter SHALL enforce the supplied bounds and observe the request's
+  deadline and cancellation signal.
 - The adapter SHALL expose batch, incremental and property evaluation through
   the same prepared boundary.
-- The adapter SHALL account each budget before committing the corresponding
-  state or output.
-- A `HostStop` SHALL retain the original payload and priority and name one
-  category: `undefined`, `insufficient`, `unavailable`, `refusal`,
+- The diagnostic adapter SHALL bound the retained carry by the trace and
+  formula reach and by the request's builder byte limit. If the carry cannot
+  fit that byte limit, the adapter SHALL report a capacity refusal.
+- A `HostStop` SHALL preserve the observed stop's type, cause and payload and
+  name one category: `undefined`, `insufficient`, `unavailable`, `refusal`,
   `family-incomplete` or `interruption`.
 - A stopped operation SHALL leave no partial commit.
 - The Contract IR bridge SHALL consume this lowering instead of deriving its
@@ -123,6 +125,7 @@ unsupported disposition, unchanged.
 | FR-757-AC-1 | `always [0, 3] holds(c.value <= 2)` under the event-position false-extension profile lowers to the TL formula `G[0,3] p0` with `p0` naming the `holds` leaf, under `mltl.closed-trace/v1`. | Test (TC-2107) |
 | FR-757-AC-2 | On a fixed corpus of finite traces, the native and `tl-mltl` verdicts agree at every activation position; a deliberately mis-mapped atom yields a `correspondence-loss` fault naming the clause and position. | Test (TC-2107) |
 | FR-757-AC-3 | A clause that checks and that FR-527 classifies unsupported returns that disposition and no formula: `always [0 ms, 3 ms] holds(c.versionNumber <= 2)` over the ConfigVersion model timed by `time Config dense unit ms` (FR-233-AC-5), under `filament.temporal.timed/v1` with no `clock` member, so bound `model-time`, lowers to no formula and reports the `unsupported` disposition; the timed profile never lowers to a TL target (FSpec FR-250-AC-7). | Test (TC-2107) |
+| FR-757-AC-4 | A two-position carry for a prepared one-slot plan opens with a sufficient request builder byte limit. A request builder byte limit too small for the carry returns a capacity refusal identifying that setting. | Test (TC-2107) |
 
 ## Dependencies
 
