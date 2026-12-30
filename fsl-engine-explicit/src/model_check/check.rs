@@ -1686,8 +1686,8 @@ fn check_safety<'a>(
                 None => (cap.as_str(), None),
             };
             let cap: usize = cap.parse().map_err(|_| fault("borrowed-checkpoint-cap"))?;
-            let mut probe_limits = limits.limits;
-            probe_limits.max_states = probe_limits.max_states.min(cap);
+            let mut probe_limits = limits;
+            probe_limits.limits.max_states = probe_limits.limits.max_states.min(cap);
             return borrowed_checkpoint::measure(&system, name, probe_limits, compilation, ctx)
                 .map_err(|error| {
                     eprintln!("QSL-5107 checkpoint stopped: {error}");
@@ -1758,12 +1758,13 @@ fn native_scalar_invariant(
     let first_root = match roots.next_with(ctx) {
         Some(Ok(root)) => root,
         Some(Err(refusal)) => {
-            return native_scalar_initial_refusal(
+            return model_initial_refusal(
                 refusal,
                 ctx,
                 system.max_candidates(),
                 initial_admission_stats(system),
             )
+            .map(Some);
         }
         None => {
             return Ok(Some(ModelCheckOutcome::Undecided {
@@ -1802,7 +1803,7 @@ fn native_scalar_invariant(
             None => match roots.next_with(ctx) {
                 Some(Ok(root)) => root,
                 Some(Err(refusal)) => {
-                    return native_scalar_initial_refusal(
+                    return model_initial_refusal(
                         refusal,
                         ctx,
                         system.max_candidates(),
@@ -1811,6 +1812,7 @@ fn native_scalar_invariant(
                             ..RunStats::default()
                         },
                     )
+                    .map(Some);
                 }
                 None => break,
             },
@@ -1822,7 +1824,7 @@ fn native_scalar_invariant(
                 Ok(Some(plan)) => plan,
                 Ok(None) => return Err(fault("admitted-native-scalar-root-has-no-plan")),
                 Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
-                    return native_scalar_expansion_outcome(
+                    return model_expansion_outcome(
                         failure,
                         ctx,
                         system.max_candidates(),
@@ -1831,6 +1833,7 @@ fn native_scalar_invariant(
                             ..RunStats::default()
                         },
                     )
+                    .map(Some);
                 }
                 Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                     fsl_eval::simulation::model::ModelKeyError::Stopped(record),
@@ -2342,34 +2345,34 @@ fn native_scalar_plan_refusal(
     }
 }
 
-fn native_scalar_initial_refusal(
+fn model_initial_refusal(
     refusal: InitialStateRefusal,
     ctx: &EvalContext<'_>,
     max_candidates: u64,
     stats: RunStats,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     match refusal {
-        InitialStateRefusal::OverBudget(limit) => Ok(Some(scalar_limit_outcome(
+        InitialStateRefusal::OverBudget(limit) => Ok(scalar_limit_outcome(
             ModelCheckLimit::MaxStates,
             widen(limit),
             stats,
-        ))),
+        )),
         InitialStateRefusal::Encoding(refusal) => Err(refusal.into()),
         InitialStateRefusal::Construction(refusal) => Err(ModelCheckRefusal::Protocol(refusal)),
         InitialStateRefusal::Expansion(failure) => {
-            native_scalar_expansion_outcome(failure, ctx, max_candidates, stats)
+            model_expansion_outcome(failure, ctx, max_candidates, stats)
         }
     }
 }
 
-fn native_scalar_expansion_outcome(
+fn model_expansion_outcome(
     failure: ExpansionFailure,
     ctx: &EvalContext<'_>,
     max_candidates: u64,
     stats: RunStats,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     match expansion_stopped(failure.clone(), ctx, max_candidates)? {
-        Some(stop) => Ok(Some(ModelCheckOutcome::Stopped { stop, stats })),
+        Some(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
         None => Err(ModelCheckRefusal::StateUnobservable(failure)),
     }
 }
@@ -2615,7 +2618,7 @@ fn scalar_invariant_violation(
             Ok(Some(key)) => key,
             Ok(None) => return Err(fault("native-scalar-witness-key-missing")),
             Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
-                match native_scalar_expansion_outcome(
+                return model_expansion_outcome(
                     failure,
                     ctx,
                     system.max_candidates(),
@@ -2625,10 +2628,8 @@ fn scalar_invariant_violation(
                         depth: witness_depth,
                         ..RunStats::default()
                     },
-                )? {
-                    Some(outcome) => return Ok(Some(outcome)),
-                    None => return Err(fault("native-scalar-witness-key-not-a-stop")),
-                }
+                )
+                .map(Some);
             }
             Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                 fsl_eval::simulation::model::ModelKeyError::Stopped(record),
