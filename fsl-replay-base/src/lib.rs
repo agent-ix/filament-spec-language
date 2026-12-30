@@ -240,8 +240,8 @@ pub mod model_check {
     pub mod subject_identity;
 }
 
-/// Test-only observations for resource accounting diagnostics.
-#[cfg(feature = "test-support")]
+/// Owner-capacity and test-only resource observations.
+#[cfg(any(feature = "test-support", feature = "capacity-measure"))]
 #[doc(hidden)]
 pub mod measurement_support;
 

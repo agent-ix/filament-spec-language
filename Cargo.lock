@@ -1394,6 +1394,7 @@ dependencies = [
  "fsl-package-base",
  "fsl-proptest-policy",
  "fsl-replay",
+ "fsl-replay-base",
  "fsl-replay-clause",
  "fsl-replay-spine",
  "fsl-route",

@@ -474,6 +474,8 @@ fn qsl_inner(
         }
     }
     let checking = Instant::now();
+    #[cfg(feature = "capacity-measure")]
+    fsl_replay_base::measurement_support::reset_spill_collection_capacities();
     #[cfg(feature = "heap-probe")]
     let (outcome, heap) = {
         let mut outcome = None;
@@ -484,6 +486,8 @@ fn qsl_inner(
     };
     #[cfg(not(feature = "heap-probe"))]
     let outcome = check_model(request, &mut context);
+    #[cfg(feature = "capacity-measure")]
+    let capacities = fsl_replay_base::measurement_support::take_spill_collection_capacities();
     let outcome = outcome.map_err(|error| format!("QSL safety check: {error:?}"))?;
     let elapsed = started.elapsed().as_secs_f64();
     let check_elapsed = checking.elapsed();
@@ -549,6 +553,11 @@ fn qsl_inner(
         "packed_invariant_reads": packed_observations,
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
+    #[cfg(feature = "capacity-measure")]
+    {
+        record["frontier_capacity_bytes"] = json!(capacities.frontier_bytes);
+        record["seen_set_capacity_bytes"] = json!(capacities.seen_set_bytes);
+    }
     record["work"] = json!({
         "prepared_actions": actions, "attempted_operations": attempted,
         "dense_key_bits": probe.key_bits.load(Relaxed),

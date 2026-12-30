@@ -324,10 +324,6 @@ where
                 Halt::from(Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit))
             })?,
         };
-        // The interned sets stay resident for the whole run: their bytes
-        // count against the retained-bytes allowance and the spill ceiling
-        // (design note section 6), under the existing limits and causes.
-        self.charge_retained(interned.added)?;
         Ok(interned.handle)
     }
 

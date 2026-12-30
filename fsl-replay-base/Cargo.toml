@@ -10,6 +10,7 @@ description = "ADR-039 rank 0: replay envelopes, shared vocabulary and wire code
 [features]
 default = []
 test-support = ["filament-exact/test-support"]
+capacity-measure = []
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }

@@ -29,6 +29,7 @@ fsl-jit = { path = "../fsl-jit" }
 fsl-replay = { path = "../fsl-replay" }
 fsl-replay-clause = { workspace = true }
 fsl-replay-spine = { workspace = true }
+fsl-replay-base = { workspace = true }
 # The model-check, state-graph, statistical and protocol axes (`src/mc.rs`).
 fsl-analyze = { path = "../fsl-analyze" }
 # The engine-probe counters are owned by the explicit engine (`engine-probe`).
@@ -67,6 +68,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
 handoff-allocation = ["engine-probe", "fsl-engine-explicit/handoff-allocation"]
+capacity-measure = ["fsl-analyze/capacity-measure"]
 heap-probe = ["dep:allocation-counter"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 packed-row-memory = ["dep:allocation-counter"]

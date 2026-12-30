@@ -3,7 +3,7 @@
 
 use super::{Admission, ReferenceResources};
 use filament_exact::{
-    Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits,
+    Bounds, Cancel, CancelCause, StorageBudget, StorageClass, StorageLease, ValueLimits,
 };
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::trace;
