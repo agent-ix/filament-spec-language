@@ -398,7 +398,11 @@ fn symbolic_possible_reports_a_completed_open_horizon() {
     let run = analyze(&request);
     let item = run.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
-    assert_eq!(item["accounting"]["method"], "symbolic-possible", "{item}");
+    assert_eq!(
+        item["accounting"]["tool"]["options"]["method"],
+        "symbolic-possible",
+        "{item}"
+    );
     assert_eq!(item["record"]["cause"]["kind"], "bound-reached", "{item}");
 }
 
@@ -425,10 +429,18 @@ fn symbolic_possible_replays_the_same_first_witness_as_packed_search() {
     let packed = run.item(0);
     let symbolic = run.item(1);
     assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
-    assert_eq!(symbolic["accounting"]["method"], "symbolic-possible", "{symbolic}");
+    assert_eq!(
+        symbolic["accounting"]["tool"]["options"]["method"],
+        "symbolic-possible",
+        "{symbolic}"
+    );
     for item in [&packed, &symbolic] {
         assert_eq!(label(item), "inconclusive", "{item}");
-        assert_eq!(item["record"]["cause"]["kind"], "well-definedness-unchecked", "{item}");
+        assert_eq!(
+            item["record"]["cause"]["kind"],
+            "well-definedness-unchecked",
+            "{item}"
+        );
         assert_eq!(item["record"]["evidence"]["arm"], "witness", "{item}");
         assert!(item["record"]["certification"].is_null(), "{item}");
     }

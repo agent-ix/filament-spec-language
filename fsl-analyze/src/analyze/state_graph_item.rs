@@ -252,6 +252,10 @@ fn try_symbolic(
         &solver,
         exec,
     )
+    .map(|mut run| {
+        run.seed = request.seed.unwrap_or(run.seed);
+        run
+    })
 }
 
 fn symbolic_unavailable() -> EngineReport {
@@ -519,7 +523,7 @@ fn run_with_accounting(
             },
             owner,
             exec,
-            Some(accounting),
+            (!used_symbolic).then_some(accounting),
         )
     })() {
         Ok(settled) => settled,
@@ -588,12 +592,18 @@ fn run_with_accounting(
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     accounting::update(accounting, |core| {
-        let method = if used_symbolic {
-            fsl_replay::outcome::accounting::AccountingMethod::SymbolicPossible
+        if used_symbolic {
+            core.set_search_depth(record.max_depth())?;
+            core.set_tool(super::linked_tool().with_option(
+                crate::zone_check::manifest::METHOD,
+                en1::METHOD_SYMBOLIC_POSSIBLE,
+            ))?;
         } else {
-            settlement::accounting::exploration_method(record.value())
-        };
-        core.set_method(method, record.max_depth())?;
+            core.set_method(
+                settlement::accounting::exploration_method(record.value()),
+                record.max_depth(),
+            )?;
+        }
         accounting::reached(core, record.stop().cloned())
     });
     let spelled = match evidence_of(&system, claim, instance, exec) {
@@ -617,7 +627,7 @@ fn run_with_accounting(
         );
     // This result cause is issued only after concrete replay reproduced every
     // path. Keep those paths for a completed, horizon-open Possible search.
-    let bounded_witness = matches!(
+    let bounded_witness = model_limits.witness_samples == 0 && matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. })
     ) && matches!(

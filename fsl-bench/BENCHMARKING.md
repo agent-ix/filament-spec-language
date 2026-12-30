@@ -685,7 +685,8 @@ benchmark accepts only the completed bounded-open result at `n+1` and the
 replayed per-initial witness with a bounded `well-definedness-unchecked`
 verdict at first-hit depth `n+2`.
 It records the route method so the 7-participant rows show `symbolic-possible`
-and the smaller rows show `exploration`. The paired matrix is exactly
+in `accounting.tool.options.method` and the smaller rows show `exploration`
+in `accounting.method`. The paired matrix is exactly
 `(3,4)`, `(3,5)`, `(5,6)`, `(5,7)`, `(7,8)`, `(7,9)`; do not rerun inherited
 QSL-5084 baselines by themselves.
 

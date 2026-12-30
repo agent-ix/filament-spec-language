@@ -74,12 +74,11 @@ pub(super) fn validate(
         );
     }
     let record = &item["record"];
-    let method = item["accounting"]["method"]
+    let method = item["accounting"]["tool"]["options"]["method"]
         .as_str()
+        .or_else(|| item["accounting"]["method"].as_str())
         .unwrap_or("missing-method");
-    let expected_method = if required_symbolic {
-        "symbolic-possible"
-    } else if size == 7 {
+    let expected_method = if required_symbolic || size == 7 {
         "symbolic-possible"
     } else {
         "exploration"
