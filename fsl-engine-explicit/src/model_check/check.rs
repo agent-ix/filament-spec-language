@@ -1550,7 +1550,7 @@ fn check_safety<'a>(
                     }
                 });
         }
-        match native_prepare::prepare(request, &system, native_meter, retained, ctx)
+        match native_prepare::prepare(request, &system, native_meter, ctx)
             .map_err(native_preparation_refusal)?
         {
             NativePreparationRoute::Native => {
@@ -1713,6 +1713,11 @@ fn native_scalar_invariant(
             }
             scratch.grow_one(&mut frontier, limits.max_states)?;
             scratch.grow_one(&mut depths, limits.max_states)?;
+            let next_states = store
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
+            scratch.admit_store_capacity(next_states)?;
         }
         let insertion = store
             .discover_root(&root_bytes[..], || scalar_copy_key(&root_bytes))
@@ -1960,7 +1965,7 @@ impl NativeScalarStoreSink<'_, '_, '_> {
     fn expansion_for_store_error(&mut self, error: StoreError) -> ExpansionFailure {
         if error.code == StoreErrorCode::Allocation {
             return self.record_storage_failure(ModelCheckRefusal::StateUnobservable(
-                ExpansionFailure::allocation(8),
+                ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0)),
             ));
         }
         self.provider_fault = true;
@@ -1995,9 +2000,17 @@ impl NativeScalarStoreSink<'_, '_, '_> {
         if self.store.len() >= self.max_states {
             return Err(self.stop_for(ModelCheckLimit::MaxStates, widen(self.max_states)));
         }
+        let Some(next_states) = self.store.len().checked_add(1) else {
+            self.provider_fault = true;
+            return Err(ExpansionFailure::fault(CatalogCode::new(
+                "runtime_invariant",
+                "native-scalar-store-capacity-overflow",
+            )));
+        };
         for result in [
             self.scratch.grow_one(self.queue, self.max_states),
             self.scratch.grow_one(self.depths, self.max_states),
+            self.scratch.admit_store_capacity(next_states),
         ] {
             if let Err(error) = result {
                 return Err(self.record_storage_failure(error));
@@ -2076,7 +2089,7 @@ impl SuccessorSink for NativeScalarStoreSink<'_, '_, '_> {
 fn scalar_copy_key(bytes: &[u8]) -> Result<Vec<u8>, StoreError> {
     let mut key = Vec::new();
     key.try_reserve_exact(bytes.len())
-        .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+        .map_err(|_| StoreError::allocation(bytes.len()))?;
     key.extend_from_slice(bytes);
     Ok(key)
 }
@@ -2084,7 +2097,9 @@ fn scalar_copy_key(bytes: &[u8]) -> Result<Vec<u8>, StoreError> {
 fn native_scalar_store_refusal(error: StoreError) -> ModelCheckRefusal {
     match error.code {
         StoreErrorCode::Allocation => {
-            ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(8))
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(
+                error.requested_bytes.unwrap_or(0),
+            ))
         }
         StoreErrorCode::Bound => fault("native-scalar-store-bound-exceeded-before-admission"),
         StoreErrorCode::IdOverflow => fault("native-scalar-store-id-overflow"),
@@ -2149,6 +2164,7 @@ fn native_scalar_key_stop(record: StopRecord, stats: RunStats) -> ModelCheckOutc
 struct ScalarScratch {
     lease: StorageLease,
     bytes: u64,
+    store_bytes: u64,
 }
 
 impl ScalarScratch {
@@ -2156,7 +2172,33 @@ impl ScalarScratch {
         Ok(Self {
             lease: ctx.builder().reserve(0).map_err(stopped_refusal)?,
             bytes: 0,
+            store_bytes: 0,
         })
+    }
+
+    /// Admit the shared store's planned retained-capacity increase before a
+    /// new key can grow its arrays or index. Key payloads are eight-byte rows
+    /// in this scalar relation; allocator metadata is outside logical storage.
+    fn admit_store_capacity(&mut self, next_states: usize) -> Result<(), ModelCheckRefusal> {
+        let bytes = fsl_engine_kernel::model_check::store::ExactStateStore::<Vec<u8>>::planned_retained_capacity_bytes_with_payload(
+            next_states,
+            std::mem::size_of::<u64>(),
+        )
+            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
+        let planned_store_bytes =
+            u64::try_from(bytes).map_err(|_| fault("native-scalar-store-capacity-overflow"))?;
+        if planned_store_bytes <= self.store_bytes {
+            return Ok(());
+        }
+        let additional = planned_store_bytes - self.store_bytes;
+        let planned_total = self
+            .bytes
+            .checked_add(additional)
+            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
+        self.lease.resize(planned_total).map_err(stopped_refusal)?;
+        self.bytes = planned_total;
+        self.store_bytes = planned_store_bytes;
+        Ok(())
     }
 
     /// Grow one retained vector under a single live-storage lease. The lease

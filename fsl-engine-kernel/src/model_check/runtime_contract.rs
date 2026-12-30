@@ -171,13 +171,27 @@ pub enum StoreErrorCode {
 pub struct StoreError {
     /// Stable failure classification.
     pub code: StoreErrorCode,
+    /// Minimum additional bytes requested when allocation failed, if known.
+    pub requested_bytes: Option<usize>,
 }
 
 impl StoreError {
     /// Construct a typed store failure.
     #[must_use]
     pub const fn new(code: StoreErrorCode) -> Self {
-        Self { code }
+        Self {
+            code,
+            requested_bytes: None,
+        }
+    }
+
+    /// Construct an allocation failure with its known minimum request.
+    #[must_use]
+    pub const fn allocation(requested_bytes: usize) -> Self {
+        Self {
+            code: StoreErrorCode::Allocation,
+            requested_bytes: Some(requested_bytes),
+        }
     }
 }
 

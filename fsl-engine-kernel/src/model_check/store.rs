@@ -25,6 +25,12 @@ pub trait ExactKeyFingerprint {
     fn exact_key_fingerprint(&self) -> u64;
 }
 
+impl<T: ExactKeyFingerprint + ?Sized> ExactKeyFingerprint for &T {
+    fn exact_key_fingerprint(&self) -> u64 {
+        (**self).exact_key_fingerprint()
+    }
+}
+
 fn bytes_fingerprint(bytes: &[u8]) -> u64 {
     let mut fingerprint = 0xcbf2_9ce4_8422_2325_u64;
     for byte in bytes {
@@ -109,9 +115,9 @@ impl ExactKeyIndex {
     /// Create an exact dense index for an explicitly admitted finite domain.
     pub fn dense(domain_size: usize) -> Result<Self, StoreError> {
         let mut slots = Vec::new();
-        slots
-            .try_reserve_exact(domain_size)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+        slots.try_reserve_exact(domain_size).map_err(|_| {
+            StoreError::allocation(domain_size.saturating_mul(std::mem::size_of::<usize>()))
+        })?;
         slots.resize(domain_size, 0);
         Ok(Self {
             backend: ExactKeyIndexBackend::Dense {
@@ -206,7 +212,18 @@ impl ExactKeyIndex {
                     handle,
                     |candidate, _| key_at(candidate).is_some_and(|stored| matches(stored, query)),
                 )
-                .map_err(|_| StoreError::new(StoreErrorCode::Allocation)),
+                .map_err(|_| {
+                    let requested_bytes = index
+                        .planned_capacity_for(1)
+                        .ok()
+                        .and_then(|capacity| {
+                            StateKeyIndex::<std::collections::hash_map::RandomState>::
+                                    resident_bytes_for_capacity(capacity)
+                                    .ok()
+                        })
+                        .unwrap_or_else(|| std::mem::size_of::<usize>());
+                    StoreError::allocation(requested_bytes)
+                }),
             ExactKeyIndexBackend::Dense { slots, overflow } => {
                 let slot = dense_slot(query.exact_key_fingerprint(), slots.len())
                     .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?;
@@ -221,7 +238,7 @@ impl ExactKeyIndex {
                 } else {
                     overflow
                         .try_reserve(1)
-                        .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+                        .map_err(|_| StoreError::allocation(std::mem::size_of::<usize>()))?;
                     overflow.push(handle);
                     Ok(true)
                 }
@@ -332,6 +349,50 @@ impl<K> ExactStateStore<K> {
     #[must_use]
     pub fn retained_capacity_bytes_per_state(&self) -> Option<usize> {
         (!self.keys.is_empty()).then(|| self.retained_capacity_bytes() / self.keys.len())
+    }
+
+    /// Estimate the core arrays needed to retain `max_states` exact entries.
+    /// Key payload allocations are excluded; callers with owned heap-backed
+    /// keys add their bounded payload size to this preflight.
+    #[must_use]
+    pub fn planned_retained_capacity_bytes(max_states: usize) -> Option<usize> {
+        let entries = if max_states == 0 {
+            0
+        } else {
+            max_states.max(4).checked_next_power_of_two()?
+        };
+        let index = StateKeyIndex::<std::collections::hash_map::RandomState>::default();
+        let index_capacity = index.planned_capacity_for(max_states).ok()?;
+        let index_bytes =
+            StateKeyIndex::<std::collections::hash_map::RandomState>::resident_bytes_for_capacity(
+                index_capacity,
+            )
+            .ok()?;
+        let keys_bytes = entries.checked_mul(std::mem::size_of::<K>())?;
+        let predecessors_bytes = entries.checked_mul(std::mem::size_of::<PredecessorRecord>())?;
+        let details_bytes =
+            entries.checked_mul(std::mem::size_of::<(usize, PredecessorDetails)>())?;
+        keys_bytes
+            .checked_add(predecessors_bytes)?
+            .checked_add(details_bytes)?
+            .checked_add(index_bytes)
+    }
+
+    /// Add a caller-owned, per-entry payload to the planned store capacity.
+    /// Payload reservation follows the store's entry-capacity buckets, so a
+    /// consumer's lease changes only when the retained arrays grow.
+    #[must_use]
+    pub fn planned_retained_capacity_bytes_with_payload(
+        max_states: usize,
+        payload_bytes_per_entry: usize,
+    ) -> Option<usize> {
+        let capacity = if max_states == 0 {
+            0
+        } else {
+            max_states.max(4).checked_next_power_of_two()?
+        };
+        Self::planned_retained_capacity_bytes(max_states)?
+            .checked_add(capacity.checked_mul(payload_bytes_per_entry)?)
     }
 
     /// Inline predecessor bytes for each allocated position. Exceptional
@@ -499,7 +560,9 @@ impl<K> ExactStateStore<K> {
             return Err(StoreError::new(StoreErrorCode::Bound));
         }
         let key = build_key()?;
-        if key.borrow() != candidate {
+        if key.borrow() != candidate
+            || key.exact_key_fingerprint() != candidate.exact_key_fingerprint()
+        {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch));
         }
         let predecessor = self.root_predecessor();
@@ -612,14 +675,14 @@ impl<K> ExactStateStore<K> {
         let id = self.id(self.keys.len());
         self.keys
             .try_reserve(1)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<K>()))?;
         self.predecessors
             .try_reserve(1)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
         if predecessor.details.is_some() {
-            self.predecessor_details
-                .try_reserve(1)
-                .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+            self.predecessor_details.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+            })?;
         }
         let keys = &self.keys;
         let inserted = self.index.try_insert_by(
@@ -669,14 +732,14 @@ impl<K> ExactStateStore<K> {
         let id = self.id(self.keys.len());
         self.keys
             .try_reserve(1)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<K>()))?;
         self.predecessors
             .try_reserve(1)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
         if predecessor.details.is_some() {
-            self.predecessor_details
-                .try_reserve(1)
-                .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+            self.predecessor_details.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+            })?;
         }
         let keys = &self.keys;
         if key.exact_key_fingerprint() != query.exact_key_fingerprint() {
@@ -1070,6 +1133,58 @@ mod tests {
             store.lookup(&b"child"[..]).unwrap(),
             Some(child),
             "a projected insertion remains visible through ordinary retained-key lookup"
+        );
+    }
+
+    #[derive(Debug, Eq, PartialEq)]
+    struct MismatchedFingerprintKey(Vec<u8>);
+
+    impl Borrow<[u8]> for MismatchedFingerprintKey {
+        fn borrow(&self) -> &[u8] {
+            &self.0
+        }
+    }
+
+    impl ExactKeyFingerprint for MismatchedFingerprintKey {
+        fn exact_key_fingerprint(&self) -> u64 {
+            self.0.exact_key_fingerprint() ^ 1
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn root_with_noncanonical_fingerprint_is_rejected_before_publication() {
+        let mut store = ExactStateStore::<MismatchedFingerprintKey>::new(2);
+        assert_eq!(
+            store
+                .discover_root(&b"root"[..], || {
+                    Ok(MismatchedFingerprintKey(b"root".to_vec()))
+                })
+                .unwrap_err()
+                .code,
+            StoreErrorCode::KeyMismatch
+        );
+        assert!(store.is_empty());
+        assert_eq!(store.lookup(&b"root"[..]).unwrap(), None);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn planned_payload_bytes_follow_store_capacity_growth() {
+        let first =
+            ExactStateStore::<Vec<u8>>::planned_retained_capacity_bytes_with_payload(1, 8).unwrap();
+        let second =
+            ExactStateStore::<Vec<u8>>::planned_retained_capacity_bytes_with_payload(2, 8).unwrap();
+        let third =
+            ExactStateStore::<Vec<u8>>::planned_retained_capacity_bytes_with_payload(3, 8).unwrap();
+
+        assert_eq!(
+            first, second,
+            "no retained capacity grew for the second entry"
+        );
+        assert!(
+            third > second,
+            "the index capacity grows for the third entry"
         );
     }
 

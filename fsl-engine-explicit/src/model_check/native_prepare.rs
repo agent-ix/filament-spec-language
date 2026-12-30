@@ -79,14 +79,13 @@ pub fn prepare_native_model(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     limits: NativePreparationLimits,
-    retained: &fsl_foundation::budget::Budget,
+    _retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     prepare(
         request,
         system,
         &mut PreparationMeter::new(limits, ctx.bounds()),
-        retained,
         ctx,
     )
 }
@@ -161,15 +160,14 @@ pub(super) fn prepare(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
-    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     let Some(probe) = system.input().native_probe() else {
-        return select(request, system, meter, retained, ctx);
+        return select(request, system, meter, ctx);
     };
     let before = (meter.visits, meter.bytes);
     probe.preparing();
-    let result = select(request, system, meter, retained, ctx);
+    let result = select(request, system, meter, ctx);
     let reason = match &result {
         Ok(NativePreparationRoute::Native) => "native",
         Ok(NativePreparationRoute::Reference) if !eligible(request, system) => "excluded-request",
@@ -197,14 +195,13 @@ fn select(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
-    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     if !eligible(request, system) || system.input().native_kernel_compiler().is_none() {
         return Ok(NativePreparationRoute::Reference);
     }
     match system.prepare_native_successors_with_profile(ctx, meter, |ir| {
-        supports_narrow_safety_profile(ir, request, system, retained)
+        supports_narrow_safety_profile(ir, request, system)
     }) {
         Ok(true) => Ok(NativePreparationRoute::Native),
         Ok(false) => Ok(NativePreparationRoute::Reference),
@@ -243,7 +240,6 @@ fn supports_narrow_safety_profile(
     ir: &NativeModelIr,
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
-    retained: &fsl_foundation::budget::Budget,
 ) -> bool {
     // A declaration's raw state clauses need not be the complete bound
     // contract for this receiver. Decline before installing either native path.
@@ -267,32 +263,7 @@ fn supports_narrow_safety_profile(
     }) {
         return false;
     }
-    let Some(key_bits) = variant.fields.iter().try_fold(0usize, |bits, field| {
-        bits.checked_add(usize::from(field.bit_width))
-    }) else {
-        return false;
-    };
-    // Constant presence and variant bits do not enter the membership key.
-    let Some(key_bits) = key_bits.checked_mul(ir.layout.objects.len()) else {
-        return false;
-    };
-    let Ok(key_bits) = u32::try_from(key_bits) else {
-        return false;
-    };
-    let Some(seen_bytes) =
-        super::check::scalar_seen::membership_bytes(key_bits, request.limits.limits.max_states)
-    else {
-        return false;
-    };
-    let retained_setting = Setting::AnalysisRetainedBytes;
-    let available_retained = retained
-        .bound(retained_setting)
-        .unwrap_or(0)
-        .saturating_sub(retained.consumed(retained_setting).unwrap_or(0));
-    if ir.layout.bit_len > 64
-        || variant.fields.iter().any(|field| field.bit_width == 0)
-        || seen_bytes > available_retained
-    {
+    if ir.layout.bit_len > 64 || variant.fields.iter().any(|field| field.bit_width == 0) {
         return false;
     }
 

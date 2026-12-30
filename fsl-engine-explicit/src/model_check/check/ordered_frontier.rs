@@ -8,7 +8,7 @@ use std::hash::Hash;
 use fsl_engine_kernel::model_check::runtime_contract::{
     Insertion, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
 };
-use fsl_engine_kernel::model_check::store::ExactStateStore;
+use fsl_engine_kernel::model_check::store::{ExactKeyFingerprint, ExactStateStore};
 use fsl_eval::simulation::runtime_contract::StepRef;
 use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::stop_record::StopRecord;
@@ -45,7 +45,7 @@ pub(super) struct OrderedFrontier<K> {
     remaining: usize,
 }
 
-impl<K: Borrow<[u8]> + Eq + Hash> OrderedFrontier<K> {
+impl<K: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint> OrderedFrontier<K> {
     #[cfg(test)]
     pub(super) fn new(max_states: usize) -> Self {
         Self::with_store(ExactStateStore::new(max_states))
