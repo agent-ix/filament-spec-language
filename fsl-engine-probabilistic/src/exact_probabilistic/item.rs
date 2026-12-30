@@ -389,6 +389,7 @@ impl<'a> ItemExec<'a> {
     /// As [`Self::rational`].
     pub fn div(&self, a: &Rational, b: &Rational) -> Result<Option<Q>, Fail> {
         if b.is_zero() {
+            self.bounds.poll().map_err(|stop| self.fail(stop))?;
             return Ok(None);
         }
         self.rational(RationalArithmetic::Divide(a, b)).map(Some)
