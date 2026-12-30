@@ -676,7 +676,8 @@ fn a_valuation_keyed_by_an_atom_the_formula_lacks_is_refused_before_any_charge()
                 ("cause", "valuation-atom-unknown".to_owned()),
                 ("atom", stray.to_string()),
                 ("position", at.to_owned()),
-            ]),
+            ])
+            .into(),
         )
     };
 
