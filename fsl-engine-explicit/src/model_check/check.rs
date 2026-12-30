@@ -230,28 +230,6 @@ pub(super) fn compare_materialized_successor_order<T: Ord + ?Sized, P: Ord + ?Si
     )
 }
 
-/// Producer custody adapter for turning a packed successor and origin delta
-/// into the next stored parent row. The consumer does not rebuild post-state
-/// bytes or infer origin information.
-pub(super) trait NativeSuccessorAdopter {
-    type NativeCandidateId;
-    type NativePostKeyOutcome;
-    type Parent;
-    type NativeSuccessor;
-    type NativeRowArena;
-    type EvalContext;
-    type NativeStoredParentRow;
-    type Error;
-
-    fn adopt_successor(
-        &mut self,
-        parent: &Self::Parent,
-        validated_successor: Self::NativeSuccessor,
-        arena: &mut Self::NativeRowArena,
-        ctx: &mut Self::EvalContext,
-    ) -> Result<Self::NativeStoredParentRow, Self::Error>;
-}
-
 /// One EN-1 run (FR-126 Inputs).
 pub struct ModelCheckRequest<'a> {
     /// The model subject.

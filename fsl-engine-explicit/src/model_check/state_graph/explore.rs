@@ -1482,6 +1482,7 @@ impl ExploredStateGraph {
 
 #[cfg(test)]
 mod tests {
+    use fsl_replay_base::model_check::spill::SeenSet;
     use ix_trace_rs::trace;
 
     use super::{retained_successor_bytes, CandidatePos, EdgePos, StateKey};
@@ -1644,7 +1645,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-101-AC-1")]
+    #[trace("FR-126-AC-33")]
     fn exact_membership_view_borrows_the_canonical_key() {
         let key = b"canonical-state";
         let borrowed = super::identity_bytes(key, None);
@@ -1652,5 +1653,19 @@ mod tests {
 
         let fingerprint = b"fingerprint";
         assert_eq!(super::identity_bytes(key, Some(fingerprint)), fingerprint);
+    }
+
+    #[test]
+    #[trace("FR-126-AC-34")]
+    fn visited_lookup_uses_the_borrowed_exact_key() {
+        let key = b"canonical-state";
+        let mut visited = SeenSet::new();
+        let mut scratch = None;
+        visited.insert(key, 17, None, &mut scratch).unwrap();
+
+        let borrowed = super::identity_bytes(key, None);
+        assert!(std::ptr::eq(borrowed.as_ptr(), key.as_ptr()));
+        assert_eq!(visited.get(borrowed).unwrap(), Some(17));
+        assert_eq!(visited.get(b"another-state").unwrap(), None);
     }
 }
