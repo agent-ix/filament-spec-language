@@ -144,37 +144,69 @@ impl<'a> PreparedTransitionCatalog<'a> {
 /// Incremental dense coverage membership for one guided request.
 #[derive(Clone)]
 pub(super) struct CoverageIndex {
-    edges: Vec<u64>,
-    pairs: Vec<u64>,
+    edges: DenseBits,
+    pairs: DenseBits,
 }
 
 impl CoverageIndex {
     /// Empty index sized for the request's exact bounded catalog.
     pub(super) fn empty(catalog: &PreparedTransitionCatalog<'_>) -> Self {
         Self {
-            edges: vec![0; words(catalog.outgoing_rows.edges.len())],
-            pairs: vec![0; words(catalog.pairs.len())],
+            edges: DenseBits::empty(catalog.outgoing_rows.edges.len()),
+            pairs: DenseBits::empty(catalog.pairs.len()),
         }
     }
 
     /// Whether an edge has already been committed by an earlier window.
     pub(super) fn has_edge(&self, id: usize) -> bool {
-        contains(&self.edges, id)
+        self.edges.contains(id)
     }
 
     /// Whether a pair has already been committed by an earlier window.
     pub(super) fn has_pair(&self, id: usize) -> bool {
-        contains(&self.pairs, id)
+        self.pairs.contains(id)
     }
 
     /// Mark the exact catalog edge as observed.
     pub(super) fn observe_edge(&mut self, id: usize) {
-        insert(&mut self.edges, id);
+        self.edges.insert(id);
     }
 
     /// Mark the exact catalog pair as observed.
     pub(super) fn observe_pair(&mut self, id: usize) {
-        insert(&mut self.pairs, id);
+        self.pairs.insert(id);
+    }
+}
+
+#[derive(Clone)]
+struct DenseBits {
+    len: usize,
+    words: Vec<u64>,
+}
+
+impl DenseBits {
+    fn empty(len: usize) -> Self {
+        Self {
+            len,
+            words: vec![0; words(len)],
+        }
+    }
+
+    fn contains(&self, id: usize) -> bool {
+        id < self.len
+            && self
+                .words
+                .get(id / u64::BITS as usize)
+                .is_some_and(|word| word & (1 << (id % u64::BITS as usize)) != 0)
+    }
+
+    fn insert(&mut self, id: usize) {
+        if id >= self.len {
+            return;
+        }
+        if let Some(word) = self.words.get_mut(id / u64::BITS as usize) {
+            *word |= 1 << (id % u64::BITS as usize);
+        }
     }
 }
 
@@ -183,50 +215,38 @@ fn words(items: usize) -> usize {
     items / bits + usize::from(items % bits != 0)
 }
 
-fn contains(words: &[u64], id: usize) -> bool {
-    words
-        .get(id / u64::BITS as usize)
-        .is_some_and(|word| word & (1 << (id % u64::BITS as usize)) != 0)
-}
-
-fn insert(words: &mut [u64], id: usize) {
-    if let Some(word) = words.get_mut(id / u64::BITS as usize) {
-        *word |= 1 << (id % u64::BITS as usize);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{contains, insert, words};
+    use super::DenseBits;
     use ix_trace_rs::trace;
 
     #[trace("FR-1074-AC-4", "FR-1074-AC-6")]
     #[test]
     fn dense_membership_spans_words_and_ignores_out_of_range_ids() {
-        let mut index = vec![0; words(130)];
-        insert(&mut index, 0);
-        insert(&mut index, 63);
-        insert(&mut index, 64);
-        insert(&mut index, 129);
-        insert(&mut index, 130);
+        let mut index = DenseBits::empty(130);
+        index.insert(0);
+        index.insert(63);
+        index.insert(64);
+        index.insert(129);
+        index.insert(130);
 
-        assert!(contains(&index, 0));
-        assert!(contains(&index, 63));
-        assert!(contains(&index, 64));
-        assert!(contains(&index, 129));
-        assert!(!contains(&index, 130));
-        assert!(!contains(&index, 128));
+        assert!(index.contains(0));
+        assert!(index.contains(63));
+        assert!(index.contains(64));
+        assert!(index.contains(129));
+        assert!(!index.contains(130));
+        assert!(!index.contains(128));
     }
 
     #[trace("FR-1074-AC-4")]
     #[test]
     fn committed_coverage_is_incremental_and_window_snapshots_stay_frozen() {
-        let mut committed = vec![0; words(130)];
+        let mut committed = DenseBits::empty(130);
         let first_window = committed.clone();
-        insert(&mut committed, 64);
+        committed.insert(64);
 
-        assert!(!contains(&first_window, 64));
-        assert!(contains(&committed, 64));
-        assert!(!contains(&committed, 65));
+        assert!(!first_window.contains(64));
+        assert!(committed.contains(64));
+        assert!(!committed.contains(65));
     }
 }
