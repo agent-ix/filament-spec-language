@@ -7,6 +7,8 @@ pub mod compiled_rows;
 mod conditions;
 mod membership;
 mod results;
+mod root_loan;
+pub use root_loan::AdmittedRoot;
 mod scalar;
 pub use scalar::NativeScalarRelation;
 
