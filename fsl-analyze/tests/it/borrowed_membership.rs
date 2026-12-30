@@ -14,11 +14,15 @@ use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSyst
 use ix_trace_rs::trace;
 use serde_json::json;
 
-fn world(receiver_only: bool) -> World {
-    source(receiver_only, false)
+#[derive(Clone, Copy)]
+enum Frame {
+    Replace,
+    DeleteSelf,
+    DeleteBase,
+    ReplaceWithSubtype,
 }
 
-fn source(receiver_only: bool, subtype: bool) -> World {
+fn world(kind: Frame) -> World {
     let model = Model {
         package: "test/borrowed-membership",
         alias: "M",
@@ -36,29 +40,39 @@ fn source(receiver_only: bool, subtype: bool) -> World {
     };
     let mut doc: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
     let frame = &mut doc["types"][1]["operations"][0]["frame"];
-    if receiver_only {
-        frame["deletes_receiver"] = json!(true);
-    } else {
-        let cell = "ix://test/borrowed-membership/Cell";
-        frame["creates"] = json!([cell]);
-        frame["deletes"] = json!([cell]);
-        if subtype {
-            let derived = "ix://test/borrowed-membership/Derived";
-            doc["types"].as_array_mut().unwrap().push(json!({
-                "identity": derived, "displayName":"Derived",
-                "kind":{"module":model.package,"name":"object_type"},
-                "roles":[], "constraints":[], "extensions":[], "unknownPolicy":"reject",
-                "origin":{"generated":{"generatorIdentity":derived,"generatorVersion":"1.0.0","inputIdentities":[derived]}},
-                "supertypes":[cell], "fields":[], "operations":[], "relationships":[]
-            }));
+    let cell = "ix://test/borrowed-membership/Cell";
+    let base = "ix://test/borrowed-membership/Base";
+    match kind {
+        Frame::DeleteSelf => frame["deletes_receiver"] = json!(true),
+        Frame::DeleteBase => {
+            frame["deletes"] = json!([base]);
+            doc["types"][1]["supertypes"] = json!([base]);
         }
+        Frame::Replace | Frame::ReplaceWithSubtype => {
+            frame["creates"] = json!([cell]);
+            frame["deletes"] = json!([cell]);
+        }
+    }
+    let extra = match kind {
+        Frame::ReplaceWithSubtype => Some(("ix://test/borrowed-membership/Derived", json!([cell]))),
+        Frame::DeleteBase => Some((base, json!([]))),
+        _ => None,
+    };
+    if let Some((identity, supertypes)) = extra {
+        doc["types"].as_array_mut().unwrap().push(json!({
+            "identity": identity, "displayName":identity,
+            "kind":{"module":model.package,"name":"object_type"},
+            "roles":[], "constraints":[], "extensions":[], "unknownPolicy":"reject",
+            "origin":{"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}},
+            "supertypes":supertypes, "fields":[], "operations":[], "relationships":[]
+        }));
     }
     World::from_model_document(
         model,
         serde_json::to_vec(&doc).unwrap(),
         "",
         "invariant Live using v on M::Cell at current { self.v = 1 }\n",
-        if receiver_only {
+        if matches!(kind, Frame::DeleteSelf | Frame::DeleteBase) {
             &[&[("x", &[("v", 1)]), ("y", &[("v", 1)])]]
         } else {
             &[&[("x", &[("v", 1)])]]
@@ -199,19 +213,27 @@ fn compare(world: &World, expected: (usize, usize)) {
 fn creation_uses_predecessor_vacancies_and_initializes_every_field() {
     // Absent, v=0 or v=1 per slot. Four singletons each have six choices.
     // Four pairs have four deletion subsets for each receiver.
-    compare(&world(false), (9, 56));
+    compare(&world(Frame::Replace), (9, 56));
 }
 
 #[test]
 #[trace("FR-120-AC-3", "FR-1097-AC-9")]
 fn deleting_self_never_removes_another_member_or_runs_an_absent_receiver() {
-    compare(&world(true), (4, 8));
+    compare(&world(Frame::DeleteSelf), (4, 8));
+}
+
+#[test]
+#[trace("FR-120-AC-3", "FR-1097-AC-9")]
+fn deletion_grant_names_a_supertype_outside_the_population() {
+    // The two receivers can each remove either, both or neither member.
+    // Each remaining singleton admits keep and remove.
+    compare(&world(Frame::DeleteBase), (4, 12));
 }
 
 #[test]
 #[trace("FR-120-AC-3", "FR-1097-AC-9")]
 fn decline_when_a_legal_subtype_has_no_packed_variant() {
-    let source = source(false, true);
+    let source = world(Frame::ReplaceWithSubtype);
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let system = ModelSystem::new(source.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
@@ -230,7 +252,7 @@ fn decline_when_a_legal_subtype_has_no_packed_variant() {
 #[test]
 #[trace("FR-120-AC-3", "FR-1097-AC-9")]
 fn creation_digits_use_the_supplied_universe_order() {
-    let source = world(false);
+    let source = world(Frame::Replace);
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let system = ModelSystem::new(source.subject(&["x", "z", "a"]).simulation, &mut ctx).unwrap();
@@ -268,7 +290,7 @@ fn creation_digits_use_the_supplied_universe_order() {
 fn reject_nonzero_payload_in_vacant_slot_before_observation() {
     use fsl_eval::simulation::runtime_contract::RowRef;
 
-    let source = world(false);
+    let source = world(Frame::Replace);
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let system = ModelSystem::new(source.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
