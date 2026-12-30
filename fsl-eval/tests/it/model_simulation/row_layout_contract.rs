@@ -77,7 +77,10 @@ fn pair_world() -> World {
         .expect("Counter")["fields"]
         .as_array_mut()
         .expect("fields")
-        .push(wire_field("pair", &pair_ident(), "required"));
+        .extend([
+            wire_field("pair", &pair_ident(), "required"),
+            wire_field("active", "ix://filament/native/Boolean", "required"),
+        ]);
     build_world_document(
         serde_json::to_vec(&document).expect("the fixture serializes"),
         "",
@@ -97,6 +100,7 @@ fn pair_snapshot(world: &mut World, name: &str) -> DocumentRef {
             "active": {"boolean": true}
         }
     }});
+    object["fields"]["active"] = json!({"boolean": true});
     store_counter_snapshot(world, name, object)
 }
 
@@ -131,10 +135,10 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         .expect("second row encodes");
 
     let first_field_id = first_layout
-        .field_id(&counters(), &first_world.reference("c1"), &field("pair"))
+        .field_id(&counters(), &first_world.reference("c1"), &field("value"))
         .expect("first layout resolves the field");
     let second_field_id = second_layout
-        .field_id(&counters(), &second_world.reference("c1"), &field("pair"))
+        .field_id(&counters(), &second_world.reference("c1"), &field("value"))
         .expect("second layout resolves the field");
     assert_eq!(first_field_id.ordinal(), second_field_id.ordinal());
     assert_ne!(first_field_id.schema_id(), second_field_id.schema_id());
@@ -155,13 +159,13 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         first_layout
             .read(first_row, &first_field)
             .expect("owner-matched row and field read"),
-        ValueRef::Record(_)
+        ValueRef::BoundedInteger { offset: 0, .. }
     ));
     assert!(matches!(
         second_layout
             .read(second_row, &second_field)
             .expect("second owner-matched row and field read"),
-        ValueRef::Record(_)
+        ValueRef::BoundedInteger { offset: 0, .. }
     ));
     assert_eq!(
         second_layout
@@ -178,6 +182,24 @@ fn equal_models_reject_foreign_row_and_field_handles() {
             .code,
         RowLayoutErrorCode::WrongSchema,
         "equal field ordinals cannot cross independent layout owners"
+    );
+    assert_eq!(
+        first_layout
+            .read(
+                first_row,
+                &field_view(&first_layout, &first_world, "active")
+            )
+            .expect("the owner-matched Boolean field reads"),
+        ValueRef::Bool(true)
+    );
+    assert_eq!(
+        second_layout
+            .read(
+                second_row,
+                &field_view(&second_layout, &second_world, "active")
+            )
+            .expect("the second owner-matched Boolean field reads"),
+        ValueRef::Bool(true)
     );
 
     let mut first_owner = ModelRowArena::new();
@@ -206,7 +228,7 @@ fn equal_models_reject_foreign_row_and_field_handles() {
     let foreign_reference = first_world.reference("c1");
     assert_eq!(
         second_layout
-            .field_id(&counters(), &foreign_reference, &field("pair"))
+            .field_id(&counters(), &foreign_reference, &field("value"))
             .unwrap_err()
             .code,
         RowLayoutErrorCode::UnknownTarget,
@@ -353,15 +375,7 @@ fn ordinary_reference_model_encodes_a_checked_target() {
     else {
         panic!("the reference is exposed as a canonical reference value");
     };
-    let target_length = u64::from_le_bytes(
-        reference_bytes
-            .get(..8)
-            .expect("reference payload starts with its target length")
-            .try_into()
-            .expect("target length has eight bytes"),
-    );
-    assert_eq!(target_length, 2);
-    assert_eq!(reference_bytes.get(8..10), Some(b"c2".as_slice()));
+    assert_eq!(reference_bytes, b"c2");
 }
 
 #[test]
