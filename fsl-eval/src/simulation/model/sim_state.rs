@@ -284,6 +284,19 @@ impl ModelSimState {
         Self::new(state, provenance)
     }
 
+    /// A checked native frame with no field writes preserves both origin roots.
+    pub(super) fn reached_without_writes(
+        &self,
+        state: ModelState,
+        anchor: SelectedAnchor,
+        effect: StepEffect,
+    ) -> Self {
+        let mut next = self.reached(state, anchor, effect);
+        next.origin_indices = self.origin_indices.clone();
+        next.origin_writes = self.origin_writes.clone();
+        next
+    }
+
     /// An ORIGINAL native application supplies its actual post-field origin
     /// product. Ordinary state constructors and semantic key lookup cannot.
     #[implements("FR-226-AC-9")]

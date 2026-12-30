@@ -1540,7 +1540,57 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
 
     let mut events = Vec::new();
     loop {
-        let (page, custody) = session.next_page(1, u64::MAX, u64::MAX).into_parts();
+        let stored = session.next_page(1, u64::MAX, u64::MAX);
+        for event in &stored.events {
+            let NativeExpansionPageEvent::Candidate(candidate) = event else {
+                continue;
+            };
+            if candidate.disposition
+                != fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor
+            {
+                continue;
+            }
+            use fsl_eval::simulation::NativePostKeyOutcome;
+            let projected = stored.post_key(&system, candidate, &setup_ctx).unwrap();
+            let key = match projected {
+                NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
+                error => panic!("finite integer row should encode: {error:?}"),
+            };
+            assert_eq!(key.candidate().global_ordinal, candidate.global_ordinal);
+            let adopted = stored
+                .adopt_successor(
+                    candidate,
+                    &key,
+                    None,
+                    NativeParentOrdinal(42),
+                    &arena,
+                    setup_ctx.builder(),
+                )
+                .unwrap();
+            arena
+                .with_row(adopted.row(), |row| {
+                    assert_eq!(
+                        &row[..parent.len()],
+                        candidate.post_state.as_deref().unwrap()
+                    );
+                })
+                .unwrap();
+            let foreign = fsl_eval::simulation::ModelRowArena::new();
+            assert!(matches!(
+                stored.adopt_successor(
+                    candidate,
+                    &key,
+                    None,
+                    NativeParentOrdinal(42),
+                    &foreign,
+                    setup_ctx.builder()
+                ),
+                Err(fsl_eval::simulation::NativeAdoptionError::Row(
+                    fsl_eval::simulation::ModelRowError::WrongOwner
+                ))
+            ));
+        }
+        let (page, custody) = stored.into_parts();
         assert!(custody.is_none(), "raw stored rows have no sidecar");
         assert!(
             page.events.len() <= 1,
@@ -1655,6 +1705,12 @@ fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
             "ix://example/config-version/ConfigVersion/parent".to_owned(),
         )]);
     }
+    let operations = config_version["operations"].as_array_mut().unwrap();
+    let mut idle = operations[0].clone();
+    idle["identity"] = "ix://example/config-version/ConfigVersion/idle".into();
+    idle["name"] = "idle".into();
+    idle["frame"]["modifies"] = serde_json::json!([]);
+    operations.push(idle);
     let model_bytes = serde_json::to_vec(&model).expect("model with bounded finite operation");
     let models = fsl_model_intake::package_input(
         [model_bytes.as_slice()],
@@ -1794,17 +1850,38 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let materialized = system
         .materialize_native_expansion(&state, &mut materialize_ctx)
         .expect("synchronous producer materializes reference successors");
-    let expected_origin_indices = materialized
-        .successors
-        .iter()
-        .map(|(_, successor)| {
-            successor
-                .product_test_origin_custody()
-                .map(|(indices, _)| format!("{indices:?}"))
-                .expect("reference-bearing successors retain origin indices")
-        })
-        .collect::<Vec<_>>();
-
+    let (base_indices, _) = state.product_test_origin_custody().unwrap();
+    let population = &system.populations()[0].key;
+    let holder = base_indices
+        .population_node_with_work(population, &mut |_| Ok::<_, std::convert::Infallible>(()))
+        .unwrap()
+        .unwrap();
+    let owner = &state.state().populations[population]["c1"].type_identity;
+    let fields = system
+        .reference_model()
+        .fields_shared(owner, initial_ctx.bounds(), initial_ctx.builder())
+        .unwrap()
+        .unwrap();
+    let parent_identity = system
+        .reference_model()
+        .field_identity(fields.iter().find(|field| field.name == "parent").unwrap())
+        .unwrap();
+    let has_origin =
+        |indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices| {
+            indices
+                .field_reference_origins(holder, "c1", &parent_identity)
+                .is_some_and(|origins| {
+                    origins
+                        .population_at_path(&[
+                            filament_semantic_value::admission::PathStep::OptionValue,
+                        ])
+                        .is_some()
+                })
+        };
+    assert!(
+        has_origin(base_indices),
+        "source fixture must carry the explicit population"
+    );
     let arena =
         fsl_eval::simulation::ModelRowArena::try_new().expect("origin parent arena allocates");
     let parent = fsl_eval::simulation::NativeStoredParentRow::from_model_state(
@@ -1844,7 +1921,9 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
 
     let mut sidecar_identity = None;
     let mut page_writes = Vec::new();
-    let mut page_origin_deltas = Vec::new();
+    let mut successors_checked = 0;
+    let mut child = None;
+    let mut inherited = None;
     loop {
         let page = session.next_page(1, u64::MAX, u64::MAX);
         let sidecar = page
@@ -1874,7 +1953,92 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             .expect("bounded candidate page exports origin deltas")
             .expect("reference-bearing parent exports its write origins");
         assert_eq!(origin_page.parent(), NativeParentOrdinal(91));
-        for delta in origin_page.deltas() {
+        for event in &page.events {
+            let NativeExpansionPageEvent::Candidate(row) = event else {
+                continue;
+            };
+            if row.disposition
+                != fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor
+            {
+                continue;
+            }
+            let outcome = page
+                .post_key(&system, row, &delta_ctx)
+                .expect("bound candidate projects");
+            use fsl_eval::simulation::model::NativePostKeyOutcome;
+            let key = match outcome {
+                NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
+                failure => panic!("post key failed: {failure:?}"),
+            };
+            let expected = &materialized.successors[successors_checked].1;
+            successors_checked += 1;
+            let (concrete, _) = system
+                .state_key(expected, system.identity_limits(), &delta_ctx)
+                .unwrap();
+            assert!(
+                key.bytes().eq(concrete),
+                "canonical successor identity differs"
+            );
+            if row.writes.is_empty() {
+                assert!(origin_page.deltas().is_empty());
+                let adopted = page
+                    .adopt_successor(
+                        row,
+                        &key,
+                        Some(&origin_page),
+                        NativeParentOrdinal(102),
+                        &arena,
+                        delta_ctx.builder(),
+                    )
+                    .unwrap();
+                assert_eq!(adopted.row(), rows[0].row());
+                inherited = Some(adopted);
+                assert!(expected
+                    .product_test_origin_custody()
+                    .unwrap()
+                    .0
+                    .shares_storage_with(base_indices));
+                continue;
+            }
+            let [delta] = origin_page.deltas() else {
+                panic!("single-event page must have a single delta")
+            };
+            assert_eq!(delta.ordinal(), row.ordinal);
+            if child.is_none() {
+                use fsl_eval::simulation::model::NativeAdoptionError;
+                let candidate = row;
+                let next = NativeParentOrdinal(101);
+                let adopt = |row, storage| {
+                    page.adopt_successor(row, &key, Some(&origin_page), next, &arena, storage)
+                };
+                let empty =
+                    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+                assert!(matches!(
+                    adopt(candidate, &empty),
+                    Err(NativeAdoptionError::Storage(_))
+                ));
+                let foreign = candidate.clone();
+                assert!(matches!(
+                    adopt(&foreign, delta_ctx.builder()),
+                    Err(NativeAdoptionError::Binding)
+                ));
+                assert!(matches!(
+                    page.adopt_successor(candidate, &key, None, next, &arena, delta_ctx.builder()),
+                    Err(NativeAdoptionError::Binding)
+                ));
+                let adopted =
+                    adopt(candidate, delta_ctx.builder()).expect("adopt checked successor");
+                arena
+                    .with_row(adopted.row(), |row| {
+                        assert_eq!(
+                            &row[..logical_len],
+                            candidate.post_state.as_deref().unwrap()
+                        );
+                        assert!(row[logical_len..].iter().all(|&byte| byte == 0));
+                    })
+                    .unwrap();
+                child = Some(adopted);
+            }
             assert_eq!(delta.parent(), NativeParentOrdinal(91));
             assert_eq!(delta.global_ordinal().0, delta.ordinal().0);
             assert_eq!(delta.writes().len(), 2);
@@ -1889,7 +2053,10 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                 .writes()
                 .iter()
                 .all(|write| write.field().node.ends_with("/parent")));
-            page_origin_deltas.push((delta.ordinal().0, format!("{:?}", delta.indices())));
+            assert!(
+                !has_origin(delta.indices()),
+                "even an equal write shadows the initial reference"
+            );
         }
         for event in &page.events {
             if let fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) = event {
@@ -1909,14 +2076,56 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     }
     assert_eq!(page_writes, expected_writes);
     assert!(page_writes.iter().any(|writes| !writes.is_empty()));
-    assert_eq!(page_origin_deltas.len(), expected_origin_indices.len());
-    for ((ordinal, indices), expected) in page_origin_deltas.iter().zip(&expected_origin_indices) {
-        assert!(ordinal > &0, "accepted invocations do not produce deltas");
-        assert_eq!(
-            indices, expected,
-            "bounded and synchronous origin results match"
-        );
-    }
+    let children = [
+        child.expect("a successor was adopted"),
+        inherited.expect("a no-write successor was adopted"),
+    ];
+    let mut children_range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &arena,
+        &children,
+        &initial_ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        NativeRowOrdinal(1000),
+    )
+    .expect("adopted parent binds");
+    let mut child_ctx = root.exec();
+    let Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut second)) =
+        children_range.start_next_parent(&mut child_ctx, u64::MAX, u64::MAX)
+    else {
+        panic!("adopted parent starts without materialization")
+    };
+    let next_page = second.next_page(1, u64::MAX, u64::MAX);
+    assert_eq!(
+        next_page.origin_custody().unwrap().parent(),
+        NativeParentOrdinal(101)
+    );
+    while matches!(
+        second.next_page(32, u64::MAX, u64::MAX).state,
+        fsl_eval::simulation::NativeExpansionPageState::More
+    ) {}
+    drop(second);
+    let Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut idle_session)) =
+        children_range.start_next_parent(&mut child_ctx, u64::MAX, u64::MAX)
+    else {
+        panic!("no-write child starts")
+    };
+    let idle_page = idle_session.next_page(1, u64::MAX, u64::MAX);
+    let idle_custody = idle_page
+        .origin_custody()
+        .expect("a no-write step retains custody");
+    assert_eq!(idle_custody.parent(), NativeParentOrdinal(102));
+    assert_eq!(
+        idle_custody.writes().map(std::sync::Arc::as_ptr),
+        state
+            .product_test_origin_custody()
+            .and_then(|(_, writes)| writes)
+            .map(std::sync::Arc::as_ptr)
+    );
+    assert!(idle_custody.indices().shares_storage_with(base_indices));
+    assert!(has_origin(idle_custody.indices()));
+    assert!(!has_origin(next_page.origin_custody().unwrap().indices()));
+    assert_eq!(successors_checked, materialized.successors.len());
     let repeated_terminal = session.next_page(1, u64::MAX, u64::MAX);
     assert_eq!(repeated_terminal.parent, NativeParentOrdinal(91));
     assert!(matches!(

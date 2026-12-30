@@ -56,9 +56,9 @@ pub use model::native_ir::{
     NativeValueDomain, NativeVariantLayout,
 };
 pub use model::{
-    ModelRowArena, ModelRowError, ModelRowId, NativeCandidateAdvance,
-    NativeCandidateAdvanceAllowance, NativeCandidateCursor, NativeCandidateMeter,
-    NativeCandidateOriginDelta, NativeCandidateOriginDeltaPage,
+    ModelRowArena, ModelRowError, ModelRowId, NativeAdoptionError, NativeCandidateAdvance,
+    NativeCandidateAdvanceAllowance, NativeCandidateCursor, NativeCandidateId,
+    NativeCandidateMeter, NativeCandidateOriginDelta, NativeCandidateOriginDeltaPage,
     NativeCandidateOriginDeltaPageError, NativeCandidateOriginWrite, NativeExpansionCandidate,
     NativeExpansionCandidateDisposition, NativeExpansionCursor, NativeExpansionError,
     NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
@@ -68,12 +68,13 @@ pub use model::{
     NativeExpansionSessionPage, NativeExpansionSessionStart, NativeExpansionStop,
     NativeExpansionVisitor, NativeKernelCompileError, NativeKernelCompiler,
     NativeKernelPreparationCapability, NativeKernelPreparationMeter,
-    NativeKernelPreparationStopped, NativeKernelProviderFailure, NativeModelPreparationError,
-    NativeParentFindings, NativeParentPreflight, NativeParentPreflightResult, NativeScalarAction,
-    NativeScalarPlan, NativeStoredParentRange, NativeStoredParentRangeBuildError,
-    NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionPage,
-    NativeStoredParentSessionStart, NativeStoredParentStartError, NativeSuccessorKernel,
-    NativeTransitionDescriptor, NativeTransitionKeyError, NativeTransitionKeyOutcome,
+    NativeKernelPreparationStopped, NativeKernelProviderFailure, NativeKeyProjection,
+    NativeModelPreparationError, NativeParentFindings, NativeParentPreflight,
+    NativeParentPreflightResult, NativePostKeyOutcome, NativeScalarAction, NativeScalarPlan,
+    NativeStoredParentRange, NativeStoredParentRangeBuildError, NativeStoredParentRow,
+    NativeStoredParentSession, NativeStoredParentSessionPage, NativeStoredParentSessionStart,
+    NativeStoredParentStartError, NativeSuccessorKernel, NativeTransitionDescriptor,
+    NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 mod not_simulated;
 mod order;

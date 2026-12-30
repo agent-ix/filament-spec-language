@@ -483,6 +483,7 @@ fn field_dimensions(
                         },
                         write: NativeCandidateWrite {
                             object: u32::try_from(object_index).map_err(|_| broken())?,
+                            variant: u32::try_from(variant_index).map_err(|_| broken())?,
                             field: field.field,
                         },
                     });
@@ -528,6 +529,7 @@ fn field_dimensions(
                     },
                     write: NativeCandidateWrite {
                         object: u32::try_from(object_index).map_err(|_| broken())?,
+                        variant: u32::try_from(variant_index).map_err(|_| broken())?,
                         field: field.index,
                     },
                 });

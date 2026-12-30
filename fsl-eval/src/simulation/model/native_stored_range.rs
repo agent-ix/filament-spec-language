@@ -19,6 +19,9 @@ use super::{ModelSimState, ModelSystem, NativeExpansionParent};
 use crate::context::EvalContext;
 use filament_exact::StorageLease;
 use fsl_semantics::model::object_environment::{ReferenceOriginIndices, ReferenceOriginWrites};
+mod adoption;
+pub use adoption::{NativeAdoptionError, NativeCandidateId};
+
 use std::alloc::Layout;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -40,6 +43,7 @@ pub struct NativeStoredParentRow {
 /// derive provenance from packed values.
 #[derive(Debug)]
 pub struct NativeStoredParentOriginCustody {
+    owner: Arc<()>,
     parent: NativeParentOrdinal,
     row: ModelRowId,
     indices: ReferenceOriginIndices,
@@ -138,6 +142,7 @@ impl NativeStoredParentRow {
                 )
             })?;
             Some(Arc::new(NativeStoredParentOriginCustody {
+                owner: system.observation_owner.clone(),
                 parent: ordinal,
                 row: row.clone(),
                 indices,
@@ -379,7 +384,10 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
         let row = &parent.row;
         let origin_custody = parent.origin_custody.clone();
         if let Some(custody) = &parent.origin_custody {
-            if custody.parent != parent_ordinal || &custody.row != row {
+            if custody.parent != parent_ordinal
+                || &custody.row != row
+                || !Arc::ptr_eq(&custody.owner, &self.system.observation_owner)
+            {
                 return Err(self.record_error(
                     NativeStoredParentStartError::OriginCustodyMismatch {
                         parent: parent_ordinal,
@@ -484,6 +492,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
         self.active = true;
         Ok(NativeStoredParentSessionStart::Ready(
             NativeStoredParentSession {
+                source_row: row.clone(),
                 range: self,
                 session,
                 global_base,
@@ -516,6 +525,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
 
 /// Bounded page producer for one active stored parent.
 pub struct NativeStoredParentSession<'session, 'range, 'model> {
+    source_row: ModelRowId,
     range: &'session mut NativeStoredParentRange<'range, 'model>,
     session: NativeExpansionSession<'session>,
     global_base: NativeRowOrdinal,
@@ -530,6 +540,11 @@ pub struct NativeStoredParentSession<'session, 'range, 'model> {
 /// per-field delta for each event. Reference-free parents carry `None`.
 #[derive(Debug)]
 pub struct NativeStoredParentSessionPage {
+    model: Option<Arc<super::native_ir::NativeModelIr>>,
+    source_row: ModelRowId,
+    owner: Arc<()>,
+    shape: NativePackedRowShape,
+    session_id: u64,
     page: NativeExpansionSessionPage,
     global_base: NativeRowOrdinal,
     origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
@@ -538,6 +553,8 @@ pub struct NativeStoredParentSessionPage {
 /// Ordered native origin deltas for one stored-parent event page.
 #[derive(Debug)]
 pub struct NativeCandidateOriginDeltaPage {
+    session_id: u64,
+    page_index: u128,
     parent: NativeParentOrdinal,
     deltas: Vec<NativeCandidateOriginDelta>,
     _lease: Option<StorageLease>,
@@ -597,26 +614,24 @@ impl NativeStoredParentSessionPage {
     }
 
     /// Compute one checked native origin delta for each reference-bearing
-    /// successor candidate on this page. The exact model export is compared
+    /// successor candidate on this page. The installed IR owner is checked
     /// before any private layout selectors are used. Pages without parent
     /// custody return `None` without allocating or charging delta storage.
     pub fn candidate_origin_deltas<E>(
         &self,
         system: &ModelSystem<'_>,
         ctx: &EvalContext<'_>,
-        meter: &mut impl FnMut() -> Result<(), E>,
+        _meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Option<NativeCandidateOriginDeltaPage>, NativeCandidateOriginDeltaPageError<E>>
     {
         let Some(custody) = self.origin_custody.as_ref() else {
             return Ok(None);
         };
-        if custody.parent != self.page.parent {
+        if custody.parent != self.page.parent
+            || !Arc::ptr_eq(&self.owner, &system.observation_owner)
+        {
             return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
         }
-        let model = system
-            .native_model_ir(ctx, meter)
-            .map_err(NativeCandidateOriginDeltaPageError::ModelExport)?
-            .ok_or(NativeCandidateOriginDeltaPageError::MissingModel)?;
         let mut delta_count = 0_usize;
         let mut write_count = 0_usize;
         let mut last_local = None;
@@ -628,7 +643,11 @@ impl NativeStoredParentSessionPage {
             if candidate.parent != self.page.parent {
                 return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
             }
-            if candidate.model.as_ref() != &model {
+            if self
+                .model
+                .as_ref()
+                .is_none_or(|model| !Arc::ptr_eq(model, &candidate.model))
+            {
                 return Err(NativeCandidateOriginDeltaPageError::CandidateModelMismatch(
                     candidate.global_ordinal,
                 ));
@@ -733,6 +752,8 @@ impl NativeStoredParentSessionPage {
             deltas.push(delta);
         }
         Ok(Some(NativeCandidateOriginDeltaPage {
+            session_id: self.session_id,
+            page_index: self.page.page_index,
             parent: self.page.parent,
             deltas,
             _lease: lease,
@@ -778,6 +799,17 @@ impl NativeStoredParentSession<'_, '_, '_> {
             .session
             .next_page(max_rows, max_output_bytes, max_scratch_bytes);
         let page = NativeStoredParentSessionPage {
+            model: self
+                .range
+                .system
+                .native_successors
+                .get()
+                .and_then(|kernel| kernel.prepared_model())
+                .cloned(),
+            source_row: self.source_row.clone(),
+            owner: self.range.system.observation_owner.clone(),
+            shape: self.range.layout,
+            session_id: self.session.session_id,
             page,
             global_base: self.global_base,
             origin_custody: self.origin_custody.clone(),

@@ -46,6 +46,7 @@ pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 pub use domain::{finite_record_domain, FiniteRecordDomain};
 pub(crate) mod encode;
+pub use encode::bounded::{NativeKeyProjection, NativePostKeyOutcome};
 #[cfg(test)]
 mod environment_owner_tests;
 mod footprints;
@@ -77,11 +78,11 @@ pub use native_expansion::{
     NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 pub use native_stored_range::{
-    ModelRowArena, ModelRowError, ModelRowId, NativeCandidateOriginDeltaPage,
-    NativeCandidateOriginDeltaPageError, NativeStoredParentOriginCustody,
-    NativeStoredParentOriginError, NativeStoredParentRange, NativeStoredParentRangeBuildError,
-    NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionPage,
-    NativeStoredParentSessionStart, NativeStoredParentStartError,
+    ModelRowArena, ModelRowError, ModelRowId, NativeAdoptionError, NativeCandidateId,
+    NativeCandidateOriginDeltaPage, NativeCandidateOriginDeltaPageError,
+    NativeStoredParentOriginCustody, NativeStoredParentOriginError, NativeStoredParentRange,
+    NativeStoredParentRangeBuildError, NativeStoredParentRow, NativeStoredParentSession,
+    NativeStoredParentSessionPage, NativeStoredParentSessionStart, NativeStoredParentStartError,
 };
 mod nested_shape;
 mod plan_native;
@@ -1751,6 +1752,12 @@ impl std::ops::Deref for AdmittedModel {
 /// replay. Implementations must return provider failures separately from
 /// semantic expansion stops.
 pub trait NativeSuccessorKernel: Send + Sync {
+    /// Exact checked IR allocation shared by the installed kernel's events.
+    /// A provider without this binding cannot export trusted packed children.
+    fn prepared_model(&self) -> Option<&Arc<native_ir::NativeModelIr>> {
+        None
+    }
+
     /// Specialize a validated initial state for a pure invariant request.
     fn scalar_plan<'a>(
         &'a self,

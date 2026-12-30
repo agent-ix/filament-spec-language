@@ -241,7 +241,7 @@ impl NativeExpansionCandidate {
     }
 }
 
-fn read_packed_bits(bytes: &[u8], start: usize, width: usize) -> Option<u128> {
+pub(super) fn read_packed_bits(bytes: &[u8], start: usize, width: usize) -> Option<u128> {
     let end = start.checked_add(width)?;
     if width > 128 || end > bytes.len().checked_mul(8)? {
         return None;
@@ -342,7 +342,7 @@ pub struct NativeExpansionSession<'a> {
     pending_scratch_bytes: u64,
     deferred_key_error: Option<NativeTransitionKeyOutcome>,
     terminal: Option<NativeExpansionPageState>,
-    session_id: u64,
+    pub(super) session_id: u64,
 }
 
 /// Ordered parent-range coordinator. It advances across empty parents and
@@ -1813,10 +1813,9 @@ impl ModelSystem<'_> {
             return Ok((transition, predecessor.reached(post, anchor, effect)));
         };
         if candidate.writes.is_empty() {
-            return Ok((transition, predecessor.reached(post, anchor, effect)));
+            return Ok((transition, predecessor.reached_without_writes(post, anchor, effect)));
         }
-        let indices =
-            self.native_candidate_origin_indices_from_post(indices, &candidate, &post, ctx)?;
+        let indices = self.native_candidate_origin_indices(indices, &candidate, ctx)?;
         Ok((
             transition,
             predecessor.reached_with_origins(post, anchor, effect, indices),
@@ -1836,24 +1835,8 @@ impl ModelSystem<'_> {
         {
             return Ok(None);
         }
-        let post_bytes = candidate
-            .post_state
-            .as_ref()
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let packed_layout = self
-            .packed_layout(ctx)?
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let packed = packed_layout
-            .admit_native_bytes(post_bytes, ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)?
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let post = packed_layout
-            .unpack(&packed, ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)?
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let indices =
-            self.native_candidate_origin_indices_from_post(base, candidate, &post, ctx)?;
-        let writes = self.native_candidate_origin_writes(candidate, &post)?;
+        let indices = self.native_candidate_origin_indices(base, candidate, ctx)?;
+        let writes = self.native_candidate_origin_writes(candidate)?;
         Ok(Some(NativeCandidateOriginDelta {
             parent: candidate.parent,
             ordinal: candidate.ordinal,
@@ -1863,11 +1846,10 @@ impl ModelSystem<'_> {
         }))
     }
 
-    fn native_candidate_origin_indices_from_post(
+    fn native_candidate_origin_indices(
         &self,
         base: &ReferenceOriginIndices,
         candidate: &NativeExpansionCandidate,
-        post: &ModelState,
         ctx: &EvalContext<'_>,
     ) -> Result<ReferenceOriginIndices, ExpansionFailure> {
         let layout = &candidate.model.layout;
@@ -1887,13 +1869,7 @@ impl ModelSystem<'_> {
             let layout_object =
                 object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
             let key = object_key(layout_object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
-            let state = state_object(post, layout_object, key)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-            let variant = layout_object
-                .variants
-                .iter()
-                .find(|variant| variant.declaration == state.type_identity)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let variant = checked_write_variant(candidate, layout_object, write.variant)?;
             let declaration = variant
                 .fields
                 .iter()
@@ -1902,7 +1878,7 @@ impl ModelSystem<'_> {
                 .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
             let field = self
                 .fields
-                .get(&state.type_identity)
+                .get(&variant.declaration)
                 .and_then(|fields| fields.iter().find(|field| &field.key == declaration))
                 .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
             fields.push((&layout_object.identity.population, key, field));
@@ -1926,7 +1902,6 @@ impl ModelSystem<'_> {
     fn native_candidate_origin_writes(
         &self,
         candidate: &NativeExpansionCandidate,
-        post: &ModelState,
     ) -> Result<Vec<NativeCandidateOriginWrite>, ExpansionFailure> {
         let layout = &candidate.model.layout;
         let mut writes = Vec::new();
@@ -1943,15 +1918,7 @@ impl ModelSystem<'_> {
         for write in &candidate.writes {
             let layout_object =
                 object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
-            let key = object_key(layout_object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
-            let state = state_object(post, layout_object, key)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-            let (variant_index, variant) = layout_object
-                .variants
-                .iter()
-                .enumerate()
-                .find(|(_, variant)| variant.declaration == state.type_identity)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let variant = checked_write_variant(candidate, layout_object, write.variant)?;
             if !variant
                 .fields
                 .iter()
@@ -1962,8 +1929,7 @@ impl ModelSystem<'_> {
             writes.push(NativeCandidateOriginWrite {
                 model: std::sync::Arc::clone(&candidate.model),
                 object: write.object,
-                variant: u32::try_from(variant_index)
-                    .map_err(|_| ExpansionFailure::fault(BROKEN))?,
+                variant: write.variant,
                 field: write.field,
             });
         }
@@ -2122,6 +2088,27 @@ fn global_candidate_ordinal(
 
 fn object(layout: &NativeStateLayout, index: u32) -> Result<&NativeObjectLayout, MaterializeError> {
     layout.objects.get(index as usize).ok_or_else(malformed)
+}
+
+fn checked_write_variant<'a>(
+    candidate: &NativeExpansionCandidate,
+    object: &'a NativeObjectLayout,
+    variant: u32,
+) -> Result<&'a super::native_ir::NativeVariantLayout, ExpansionFailure> {
+    let post = candidate
+        .post_state
+        .as_deref()
+        .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+    if read_packed_bits(post, object.presence_bit, 1) != Some(1)
+        || read_packed_bits(post, object.variant_bit, usize::from(object.variant_width))
+            != Some(u128::from(variant))
+    {
+        return Err(ExpansionFailure::fault(BROKEN));
+    }
+    object
+        .variants
+        .get(variant as usize)
+        .ok_or_else(|| ExpansionFailure::fault(BROKEN))
 }
 
 fn object_key(object: &NativeObjectLayout) -> Result<&str, MaterializeError> {

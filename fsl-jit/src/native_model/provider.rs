@@ -97,6 +97,10 @@ impl NativeKernelCompiler for super::NativeModelCompiler {
 }
 
 impl NativeSuccessorKernel for PreparedNativeModel {
+    fn prepared_model(&self) -> Option<&Arc<NativeModelIr>> {
+        Some(&self.ir)
+    }
+
     fn scalar_plan<'a>(
         &'a self,
         system: &ModelSystem<'_>,
