@@ -235,6 +235,63 @@ fn compare(world: &World, expected: (usize, usize)) {
 }
 
 #[test]
+#[trace("FR-1097-AC-9")]
+fn successor_loan_preserves_request_context_and_layout_failure() {
+    use fsl_eval::simulation::model::{RowExpansionFailure, RowKeyExpansionError};
+    use fsl_eval::simulation::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+    struct RejectFirst {
+        original: *const (),
+        calls: usize,
+    }
+    impl SuccessorSink for RejectFirst {
+        type Error = RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut fsl_eval::context::EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            assert_eq!(std::ptr::from_ref(&*eval).cast::<()>(), self.original);
+            assert!(matches!(
+                event,
+                ExpansionEvent::Enabled(_) | ExpansionEvent::EnabledSelfLoop(_)
+            ));
+            self.calls += 1;
+            Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath).into())
+        }
+    }
+
+    let world = world(Frame::WriteSelf);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
+    let start = &system.initial_states(&ctx).unwrap()[0];
+    let relation = system
+        .borrowed_relation(start, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let packed = system.pack_state(start, &ctx).unwrap().unwrap();
+    let mut sink = RejectFirst {
+        original: std::ptr::from_ref(&ctx).cast(),
+        calls: 0,
+    };
+    packed
+        .with_row_view(|row| {
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let result = relation.expand(row, &context, &mut ctx, &mut scratch, &mut sink);
+            assert!(matches!(
+                result,
+                Err(RowKeyExpansionError::Expansion(RowExpansionFailure::Layout(error)))
+                    if error == RowLayoutError::new(RowLayoutErrorCode::InvalidPath)
+            ));
+            assert_eq!(sink.calls, 1);
+        })
+        .unwrap();
+}
+
+#[test]
 #[trace("FR-120-AC-3", "FR-1097-AC-9")]
 fn fixed_sparse_population_enumerates_only_the_live_receiver() {
     compare(&world(Frame::WriteSelf), (2, 4));
