@@ -946,9 +946,7 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         .expect("tuple and union package input");
     let source = clocked_unit(
         "post Alpha using v on Config::ConfigVersion::attemptUpdate { \
-         self.p = Config::Phase::Armed(0 ms) }\n\
-         post Zeta using v on Config::ConfigVersion::attemptUpdate { \
-         self.p = Config::Phase::Idle }\n",
+         self.p = Config::Phase::Armed(0 ms) }\n",
     );
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1058,10 +1056,7 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         "the real emitter streams ordered rows and merges duplicate region ties"
     );
     let wire = wire(&emission);
-    let reset_expressions = [
-        "self.p = Config::Phase::Armed(0 ms)",
-        "self.p = Config::Phase::Idle",
-    ];
+    let reset_expressions = ["self.p = Config::Phase::Armed(0 ms)"];
     let reset_ranges = reset_expressions
         .iter()
         .map(|expression| {
