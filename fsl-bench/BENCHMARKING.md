@@ -712,11 +712,57 @@ Finite invalid controls remove a carried closure state and remove the entire
 closure. Reuse the existing ring-state, zone-bound, and probability-target
 certificate mutations as separate controls.
 
-The explicit target is median QSL process wall at most 1.5 times median
-Apalache process wall for each completed matched row. The largest finite
-mutex target is median checker-only time at most median clean TLAPS process
-wall. Label the different intervals and publish the finite recheck process
-wall separately.
+The historical explicit target is median QSL process wall at most 1.5 times
+median Apalache process wall for each completed matched row. The new ordinary
+Possible route has a separate target of median Driver process wall at most
+median Apalache process wall (ratio `<= 1.0`) for each of its six matched
+rows. Its QSL process is the linked `fsl analyze` command reading an ordinary
+`native-analyze/1` request and writing the production result document. It uses
+the same `CommitPossible` fixture and existing EN-1 selection; the request
+sets `temporal.max_depth` and `witness_samples: 0`, and omits a named backend.
+The process interval includes Driver startup, request intake, route selection,
+search, required product replay, and the production result writer. It has a
+600-second wall limit, five-second kill grace, and an enforced address-space
+limit. The comparator applies the supplied address-space cap to both the
+linked Driver and Apalache JVM processes. The primary cvc5 process also has
+the product's 512 MiB address-space cap and ten-second deadline. Apalache
+retains its 4 GiB JVM heap cap. Independent checking and evidence export remain unselected. The
+benchmark accepts only the completed bounded-open result at `n+1` and the
+replayed per-initial witness with a bounded `well-definedness-unchecked`
+verdict at first-hit depth `n+2`.
+It records the route method so the 7-participant rows show `symbolic-possible`
+in `accounting.tool.options.method` and the smaller rows show `exploration`
+in `accounting.method`. The paired matrix is exactly
+`(3,4)`, `(3,5)`, `(5,6)`, `(5,7)`, `(7,8)`, `(7,9)`; do not rerun inherited
+QSL-5084 baselines by themselves.
+
+Build release binaries before timing. Supply the linked Driver executable,
+the absolute pinned cvc5 executable, and an address-space cap in bytes to the
+comparator. It verifies and records the cvc5 1.4.2 binary digest and version
+and passes the verified path through `FSL_CVC5`.
+
+```text
+fsl-bench-possible-compare matrix <Driver-fsl> <cvc5> <address-space-bytes>
+```
+
+Use `case <size> <horizon>` with the same three trailing arguments for a
+single diagnostic row. A standalone longer row validates the first-hit
+receipt but has no timing disposition without its shorter matched row. The
+automatic matrix omits both `options.method` and `backend`. Run the
+required-route positive control separately:
+
+```text
+fsl-bench-possible-compare required-symbolic-control <Driver-fsl> <cvc5> <address-space-bytes>
+```
+
+That control uses the same 7-participant, depth-9 first-hit input with
+`options.method: symbolic-possible` and `backend: en-1`. It has no timing
+credit. The longer automatic rows retain an inconclusive
+`well-definedness-unchecked` bounded verdict and the per-initial concrete
+witness paths after product replay; a `proved` result is not required. The
+largest finite mutex target remains median checker-only time at most median
+clean TLAPS process wall; label those intervals and publish finite recheck
+process wall separately.
 Publish the target disposition separately from correctness. A refusal,
 timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
 

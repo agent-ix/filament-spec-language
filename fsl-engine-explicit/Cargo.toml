@@ -35,6 +35,9 @@ smallvec = "1.16.0"
 allocation-counter = { version = "0.8.1", optional = true }
 thiserror = "2.0.20"
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["signal"] }
+
 [features]
 default = []
 engine-probe = ["fsl-eval/engine-probe"]
@@ -52,6 +55,7 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+tempfile = "3.27.0"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1040,6 +1040,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 binding,
                 provision,
                 negotiated: item,
+                certification,
             };
             work(evidence, engines, limits, shared, cancel)
         })
@@ -1690,6 +1691,7 @@ struct WorkEvidence<'a> {
     binding: &'a super::SubjectBinding<'a>,
     provision: &'a SourceProvision,
     negotiated: &'a NegotiatedItem,
+    certification: fsl_replay::CertificationPolicy,
 }
 
 #[implements("FSpec-FR-348-AC-3")]
@@ -1715,6 +1717,7 @@ fn work<'a>(
         binding,
         provision,
         negotiated,
+        certification,
     } = evidence;
     let (package, input) = (analysis.package, &analysis.model);
     let root = limits.route_root(cancel);
@@ -1739,6 +1742,11 @@ fn work<'a>(
     };
     let wrong_occurrence = names_other_occurrence(package.checker_record(), &item.claim);
     let family = if wrong_occurrence { None } else { family };
+    if super::state_graph_item::symbolic_requested(negotiated)
+        && !super::document::is_state_graph(package, &item.claim)
+    {
+        return super::state_graph_item::refuse_symbolic_item(item, family);
+    }
     let induction = super::document::induction::applies(package, item);
     if induction {
         if let Some(refusal) = super::document::induction::refusal(engines, negotiated, family) {
@@ -1951,7 +1959,11 @@ fn work<'a>(
                 &item.claim,
                 item.request_index,
                 form,
-                digital.then_some(crate::model_check::manifest::METHOD_DIGITAL_CLOCKS),
+                item.options
+                    .backend_options
+                    .get(crate::zone_check::manifest::METHOD)
+                    .map(String::as_str),
+                certification,
             )
             .unwrap_or_else(absent)
         }
@@ -3160,6 +3172,7 @@ mod tests {
                         binding: &binding,
                         provision: &sources,
                         negotiated: &negotiated,
+                        certification: fsl_replay::CertificationPolicy::AdmitAny,
                     },
                     &engines,
                     &limits,

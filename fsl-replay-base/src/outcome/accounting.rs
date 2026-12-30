@@ -180,6 +180,15 @@ impl BackendTool {
         &self.version
     }
 
+    /// Record a producer-specific option on this actual tool invocation.
+    #[must_use]
+    pub fn with_option(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.options
+            .get_or_insert_with(BTreeMap::new)
+            .insert(name.into(), value.into());
+        self
+    }
+
     fn malformed_collections(&self) -> bool {
         self.bounds.as_ref().is_some_and(|bounds| {
             bounds.is_empty() || bounds.keys().any(|name| !limit_name(name))
@@ -614,10 +623,19 @@ impl<W> AccountingRecord<W> {
         method: AccountingMethod,
         max_depth: Option<u64>,
     ) -> Result<(), AccountingError> {
-        self.result_only()?;
-        let depth = max_depth.map(AccountingCount::new).transpose()?;
+        self.set_search_depth(max_depth)?;
         self.method = Some(method);
-        self.max_depth = depth;
+        Ok(())
+    }
+
+    /// Retain the search horizon of an invocation reported through its tool options.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` or `UnsafeCount` without modifying the record.
+    #[implements("FR-621-AC-37")]
+    pub fn set_search_depth(&mut self, max_depth: Option<u64>) -> Result<(), AccountingError> {
+        self.result_only()?;
+        self.max_depth = max_depth.map(AccountingCount::new).transpose()?;
         Ok(())
     }
 

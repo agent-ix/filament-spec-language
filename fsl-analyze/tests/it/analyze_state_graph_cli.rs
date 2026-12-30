@@ -225,7 +225,10 @@ fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     assert_eq!(stopped["record"]["cause"]["kind"], "limit-reached");
     assert_eq!(stopped["record"]["cause"]["limit"], "max_states");
     assert_eq!(stopped["record"]["cause"]["value"], 2);
-    assert_eq!(stopped["record"]["cause"]["setting"], "model_check.max_states");
+    assert_eq!(
+        stopped["record"]["cause"]["setting"],
+        "model_check.max_states"
+    );
     assert_eq!(stopped["accounting"]["request_index"], 1);
     assert_eq!(stopped["accounting"]["settled_by"], "result");
     assert_eq!(stopped["accounting"]["limits"]["max_states"], 2);
@@ -348,7 +351,12 @@ fn a_state_graph_predicate_names_a_population() {
         items,
     ));
     for index in 0..3 {
-        assert_eq!(label(&source.item(index)), "proved", "{}", source.document());
+        assert_eq!(
+            label(&source.item(index)),
+            "proved",
+            "{}",
+            source.document()
+        );
     }
 }
 
@@ -373,4 +381,148 @@ fn a_state_graph_predicate_refuses_a_population_it_cannot_read() {
             run.document()
         );
     }
+}
+
+/// Use the ordinary checked-source request and result writer with the
+/// configured real cvc5 executable.
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+#[ignore = "requires the installed primary cvc5 in FSL_CVC5"]
+fn symbolic_possible_reports_a_completed_open_horizon() {
+    let ws = Workspace::new("symbolic-possible-open");
+    let model = fsl_bench::field_fixture::commit_possible(7);
+    let request = crate::analyze_cli_support::request_over(
+        &ws,
+        &model.unit(),
+        &model.document(),
+        &[model.snapshot()],
+        json!({"items": [{
+            "claim": "CommitReachable",
+            "temporal": {"max_depth": 8, "witness_samples": 0}
+        }]}),
+    );
+    let run = analyze(&request);
+    let item = run.item(0);
+    assert_eq!(label(&item), "inconclusive", "{item}");
+    assert_eq!(
+        item["accounting"]["tool"]["options"]["method"], "symbolic-possible",
+        "{item}"
+    );
+    assert_eq!(item["record"]["cause"]["kind"], "bound-reached", "{item}");
+    assert_eq!(item["record"]["cause"]["depth"], 8, "{item}");
+}
+
+/// The packed search and required symbolic search retain the same shortest
+/// ordered concrete path even when the ordinary result remains bounded open.
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+#[ignore = "requires the installed primary cvc5 in FSL_CVC5"]
+fn symbolic_possible_replays_the_same_first_witness_as_packed_search() {
+    let ws = Workspace::new("symbolic-possible-hit");
+    let model = fsl_bench::field_fixture::commit_possible(3);
+    let snapshots = ["participant0", "participant1"].map(|ready| {
+        let mut snapshot: Value =
+            serde_json::from_slice(&model.snapshot()).expect("the model supplies a snapshot");
+        snapshot["identity"]["identity"] = json!(ready);
+        snapshot["populations"][0]["objects"][0]["fields"][ready] = json!({"integer": "1"});
+        serde_json::to_vec(&snapshot).expect("write the initial state")
+    });
+    let request = crate::analyze_cli_support::request_over(
+        &ws,
+        &model.unit(),
+        &model.document(),
+        &snapshots,
+        json!({"items": [
+            {"claim": "CommitReachable", "temporal": {"max_depth": 4, "witness_samples": 0}},
+            {"claim": "CommitReachable", "backend": "en-1", "options": {"method": "symbolic-possible"},
+                "temporal": {"max_depth": 4, "witness_samples": 0}}
+        ]}),
+    );
+    let run = analyze(&request);
+    let packed = run.item(0);
+    let symbolic = run.item(1);
+    assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
+    assert_eq!(
+        symbolic["accounting"]["tool"]["options"]["method"], "symbolic-possible",
+        "{symbolic}"
+    );
+    for item in [&packed, &symbolic] {
+        assert_eq!(label(item), "inconclusive", "{item}");
+        assert_eq!(
+            item["record"]["cause"]["kind"], "well-definedness-unchecked",
+            "{item}"
+        );
+        assert_eq!(item["record"]["evidence"]["arm"], "witness", "{item}");
+        assert!(item["record"]["certification"].is_null(), "{item}");
+    }
+    let explicit = packed["record"]["evidence"]["paths"]
+        .as_array()
+        .expect("explicit paths");
+    let symbolic = symbolic["record"]["evidence"]["paths"]
+        .as_array()
+        .expect("symbolic paths");
+    assert_eq!(explicit.len(), 2);
+    assert_eq!(symbolic.len(), explicit.len());
+    for (index, (symbolic, explicit)) in symbolic.iter().zip(explicit).enumerate() {
+        let path = &symbolic["path"];
+        assert_eq!(path["initial"], index.to_string());
+        assert_eq!(steps(path), 4);
+        assert_eq!(path, &explicit["path"]);
+    }
+}
+
+/// The required method must refuse a different state-graph form.
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+fn symbolic_possible_refuses_a_required_non_possible_claim() {
+    let run = run(
+        "symbolic-possible-wrong-form",
+        json!([{"claim": "BackToZero", "backend": "en-1", "options": {
+            "method": "symbolic-possible"
+        }, "temporal": {"max_depth": 8}}]),
+    );
+    assert_eq!(run.exit, 21, "{}", run.document());
+    assert_symbolic_unavailable(&run.item(0));
+}
+
+fn assert_symbolic_unavailable(item: &Value) {
+    assert_eq!(label(item), "unsupported", "{item}");
+    let diagnostic = &item["record"]["diagnostic"];
+    assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
+    assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
+    assert_eq!(
+        diagnostic["detail"]["method"], "symbolic-possible",
+        "{item}"
+    );
+}
+
+/// A closed graph still has its ordinary replayed Possible refutation.
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+#[ignore = "requires the installed primary cvc5 in FSL_CVC5"]
+fn symbolic_possible_falls_back_on_the_same_closed_claim() {
+    let ws = Workspace::new("symbolic-possible-closed");
+    let mut model = fsl_bench::field_fixture::commit_possible(3);
+    model.body = model.body.replace(
+        "{ system.coordinator = 2 }",
+        "{ system.coordinator = 0 and system.coordinator = 2 }",
+    );
+    let request = crate::analyze_cli_support::request_over(
+        &ws,
+        &model.unit(),
+        &model.document(),
+        &[model.snapshot()],
+        json!({"items": [
+            {"claim": "CommitReachable", "temporal": {"max_depth": 9, "witness_samples": 0}},
+            {"claim": "CommitReachable", "backend": "en-1", "options": {"method": "symbolic-possible"},
+                "temporal": {"max_depth": 9, "witness_samples": 0}}
+        ]}),
+    );
+    let run = analyze(&request);
+    let packed = run.item(0);
+    assert_eq!(label(&packed), "refuted", "{packed}");
+    assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
+    assert_eq!(packed["counterexample"]["arm"], "trap", "{packed}");
+    assert_eq!(packed["replay"]["reproduced"], true, "{packed}");
+    assert_symbolic_unavailable(&run.item(1));
 }

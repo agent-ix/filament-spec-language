@@ -3028,8 +3028,7 @@ pub struct GraphReport {
     pub exploration: fsl_replay::RunStats,
     /// A refuted record's evidence in FSpec FR-393's spelling.
     pub counterexample: Option<serde_json::Value>,
-    /// A proved record's witnesses in FSpec FR-393's spelling, with the
-    /// sampled ones.
+    /// Replayed witness paths in FSpec FR-393's spelling, with their source.
     pub evidence: Option<serde_json::Value>,
     /// The accepted timed state-graph certificate's FR-712 document.
     pub certificate_document: Option<serde_json::Value>,
@@ -6629,6 +6628,7 @@ pub fn test_support_state_graph_item<'a>(
         target.index,
         target.form,
         target.method,
+        fsl_replay::CertificationPolicy::AdmitAny,
     ) else {
         return Ok(None);
     };
