@@ -4628,6 +4628,75 @@ fn borrowed_residual_keeps_two_distinct_successors_for_the_same_label() {
     compare_borrowed_positions(source, 3, 3);
 }
 
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_failed_guard_does_not_enter_the_frame() {
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    };
+    use fsl_eval::simulation::ExpansionFailure;
+
+    let mut source = fsl_bench::mc::ring(1, 64, false, "");
+    source.operations.push(fsl_bench::world::Operation {
+        name: "blocked".into(),
+        modifies: vec!["v".into()],
+        parameters: vec![],
+    });
+    source.body = concat!(
+        "pre Closed using v on M::Cell::blocked { self.v > 0 }\n",
+        "post Advance using v on M::Cell::step { self.v = 1 }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 63 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let mut request = world.simulation();
+    request.limits.expansion.max_candidates = 2;
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(request, &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let relation = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+
+    #[derive(Default)]
+    struct Positions(Vec<(bool, u128)>);
+    impl SuccessorSink for Positions {
+        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+            self.0.push(match event {
+                ExpansionEvent::Disabled { occurrence } => (false, occurrence.ordinal().0),
+                ExpansionEvent::Enabled(step) => (true, step.occurrence().ordinal().0),
+                other => panic!("unexpected event {other:?}"),
+            });
+            Ok(())
+        }
+    }
+    relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut choices = Vec::new();
+            relation
+                .visit_choices(&context, &ctx, |_, choice| {
+                    choices.push(choice.occurrence().ordinal().0);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(choices, [64]);
+            let mut sink = Positions::default();
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let summary = relation
+                .expand(row, &context, &mut ctx, &mut scratch, &mut sink)
+                .unwrap();
+            assert_eq!(summary.candidates, 2);
+            assert_eq!(sink.0, [(false, 0), (true, 64)]);
+        })
+        .unwrap();
+}
+
 fn compare_borrowed_edges(source: fsl_bench::world::Model, expected_states: usize) {
     let positions = source.operations.len() * source.objects.len();
     compare_borrowed_positions(source, expected_states, positions);

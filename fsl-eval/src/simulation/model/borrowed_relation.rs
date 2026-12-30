@@ -214,19 +214,24 @@ impl BorrowedRelation<'_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut stack = Vec::new();
         let mut results = Vec::new();
+        let mut visited = 0u64;
         for (action, positions) in self.plan.runs(None)? {
             let enabled = action.guard.holds(&self.plan, parent, &mut stack, &[])?;
-            for index in positions {
-                if index % 1024 == 0 {
+            // A failed guard emits one disabled invocation. The unentered frame
+            // ranks remain reserved for stable identity, not search bounds.
+            let count = if enabled { positions.len() } else { 1 };
+            for index in positions.take(count) {
+                if index == action.positions.start || index % 1024 == 0 {
                     eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 }
-                if index as u64 >= context.candidate_limit {
+                if visited >= context.candidate_limit {
                     return Err(exhausted(
                         ExpansionLimit::MaxCandidates,
                         context.candidate_limit,
                         context.candidate_limit.saturating_add(1),
                     ));
                 }
+                visited += 1;
                 if enabled
                     && action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
                 {
@@ -320,8 +325,11 @@ impl BorrowedRelation<'_, '_> {
         };
         for (action, positions) in self.plan.runs(selected)? {
             let enabled = action.guard.holds(&self.plan, parent, &mut stack, &[])?;
-            for index in positions {
-                if index % 1024 == 0 {
+            // A failed guard emits one disabled invocation. The unentered frame
+            // ranks remain reserved for stable identity, not search bounds.
+            let count = if enabled { positions.len() } else { 1 };
+            for index in positions.take(count) {
+                if index == action.positions.start || index % 1024 == 0 {
                     eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 }
                 if summary.candidates >= context.candidate_limit {
