@@ -15,7 +15,7 @@ mod native;
 
 const PAIRS: usize = 5;
 const CVC5_VERSION: &str = "1.4.2";
-const CVC5_SHA256: &str = "7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8";
+const CVC5_SHA256: &str = "6aecddf466552b83bb5883756c7955e0c9d5ddcc6d7f45b48c2f6e06a741b102";
 
 fn verify_digest(path: &Path, expected: &str) -> Result<(), String> {
     let output = Command::new("/usr/bin/sha256sum")
