@@ -87,10 +87,10 @@ impl ExactKeyIndex {
     }
 
     /// Look up a generic borrowed projection using exact caller comparison.
-    pub fn get_by<K, Q: Hash + ?Sized>(
+    pub fn get_by<'a, K, Q: Hash + ?Sized>(
         &self,
         query: &Q,
-        key_at: impl Fn(usize) -> Option<&K>,
+        key_at: impl Fn(usize) -> Option<&'a K>,
         mut matches: impl FnMut(&K, &Q) -> bool,
     ) -> Option<usize> {
         match &self.backend {
@@ -117,11 +117,11 @@ impl ExactKeyIndex {
     /// Look up a projection with its caller-supplied finite-domain slot.
     /// Exact comparison remains authoritative when a slot already contains a
     /// different key. Equal keys must be assigned the same slot.
-    pub fn get_dense_by<K, Q: Hash + ?Sized>(
+    pub fn get_dense_by<'a, K, Q: Hash + ?Sized>(
         &self,
         slot: usize,
         query: &Q,
-        key_at: impl Fn(usize) -> Option<&K>,
+        key_at: impl Fn(usize) -> Option<&'a K>,
         mut matches: impl FnMut(&K, &Q) -> bool,
     ) -> Result<Option<usize>, StoreError> {
         let ExactKeyIndexBackend::Dense { slots, overflow } = &self.backend else {
@@ -145,11 +145,11 @@ impl ExactKeyIndex {
     }
 
     /// Insert a borrowed query and its stable external handle.
-    pub fn try_insert_by<K, Q: Hash + ?Sized>(
+    pub fn try_insert_by<'a, K, Q: Hash + ?Sized>(
         &mut self,
         query: &Q,
         handle: usize,
-        key_at: impl Fn(usize) -> Option<&K>,
+        key_at: impl Fn(usize) -> Option<&'a K>,
         mut matches: impl FnMut(&K, &Q) -> bool,
     ) -> Result<bool, StoreError> {
         if self
@@ -176,12 +176,12 @@ impl ExactKeyIndex {
 
     /// Insert a query at its finite-domain slot, preserving distinct colliding
     /// exact keys in the overflow sequence.
-    pub fn try_insert_dense_by<K, Q: Hash + ?Sized>(
+    pub fn try_insert_dense_by<'a, K, Q: Hash + ?Sized>(
         &mut self,
         slot: usize,
         query: &Q,
         handle: usize,
-        key_at: impl Fn(usize) -> Option<&K>,
+        key_at: impl Fn(usize) -> Option<&'a K>,
         mut matches: impl FnMut(&K, &Q) -> bool,
     ) -> Result<bool, StoreError> {
         if self
@@ -390,11 +390,11 @@ impl<K> ExactStateStore<K> {
     ) -> Result<Option<StoreProductStateId>, StoreError> {
         Ok(self
             .index
-            .get_by(query, |index, query| {
-                self.keys
-                    .get(index)
-                    .is_some_and(|stored| matches(stored, query))
-            })
+            .get_by(
+                query,
+                |index| self.keys.get(index),
+                |stored, query| matches(stored, query),
+            )
             .map(|index| self.id(index)))
     }
 
@@ -474,11 +474,11 @@ impl<K> ExactStateStore<K> {
     where
         K: Hash,
     {
-        if let Some(index) = self.index.get_by(query, |index, query| {
-            self.keys
-                .get(index)
-                .is_some_and(|stored| matches(stored, query))
-        }) {
+        if let Some(index) = self.index.get_by(
+            query,
+            |index| self.keys.get(index),
+            |stored, query| matches(stored, query),
+        ) {
             return Ok(Insertion::Existing(self.id(index)));
         }
         if self.keys.len() >= self.max_states {
@@ -513,11 +513,11 @@ impl<K> ExactStateStore<K> {
             .next_root_ordinal
             .checked_add(1)
             .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-        if let Some(index) = self.index.get_by(candidate, |index, query| {
-            self.keys
-                .get(index)
-                .is_some_and(|stored| stored.borrow() == query)
-        }) {
+        if let Some(index) = self.index.get_by(
+            candidate,
+            |index| self.keys.get(index),
+            |stored, query| stored.borrow() == query,
+        ) {
             self.next_root_ordinal = next_ordinal;
             return Ok(Insertion::Existing(self.id(index)));
         }
@@ -657,9 +657,11 @@ impl<K> ExactStateStore<K> {
         if !inserted {
             let existing = self
                 .index
-                .get_by(&key, |index, query| {
-                    keys.get(index).is_some_and(|stored| stored == query)
-                })
+                .get_by(
+                    &key,
+                    |index| keys.get(index),
+                    |stored, query| stored == query,
+                )
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             return Ok(Insertion::Existing(self.id(existing)));
         }
@@ -703,18 +705,20 @@ impl<K> ExactStateStore<K> {
                 .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
         }
         let keys = &self.keys;
-        let inserted = self
-            .index
-            .try_insert_by(query, id.index(), |index, query| {
-                keys.get(index).is_some_and(|stored| matches(stored, query))
-            })
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+        let inserted = self.index.try_insert_by(
+            query,
+            id.index(),
+            |index| keys.get(index),
+            |stored, query| matches(stored, query),
+        )?;
         if !inserted {
             let existing = self
                 .index
-                .get_by(query, |index, query| {
-                    keys.get(index).is_some_and(|stored| matches(stored, query))
-                })
+                .get_by(
+                    query,
+                    |index| keys.get(index),
+                    |stored, query| matches(stored, query),
+                )
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             return Ok(Insertion::Existing(self.id(existing)));
         }
@@ -797,11 +801,11 @@ impl<K: Eq + Hash> StateStore<K> for ExactStateStore<K> {
     {
         Ok(self
             .index
-            .get_by(key, |index, query| {
-                self.keys
-                    .get(index)
-                    .is_some_and(|stored| stored.borrow() == query)
-            })
+            .get_by(
+                key,
+                |index| self.keys.get(index),
+                |stored, query| stored.borrow() == query,
+            )
             .map(|index| self.id(index)))
     }
 
@@ -809,9 +813,11 @@ impl<K: Eq + Hash> StateStore<K> for ExactStateStore<K> {
         self.validate_predecessor(&predecessor)?;
         if let Some(id) = self
             .index
-            .get_by(&key, |index, query| {
-                self.keys.get(index).is_some_and(|stored| stored == query)
-            })
+            .get_by(
+                &key,
+                |index| self.keys.get(index),
+                |stored, query| stored == query,
+            )
             .map(|index| self.id(index))
         {
             self.advance_root(predecessor.record());
