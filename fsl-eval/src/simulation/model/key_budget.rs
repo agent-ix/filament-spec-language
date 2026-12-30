@@ -322,7 +322,7 @@ impl<'a> KeyAdmission<'a> {
         // The old and replacement allocations coexist during Vec growth. The
         // admission held by this key already covers `old_bytes`; this scoped
         // lease admits the replacement before allocation.
-        let replacement = self
+        let mut replacement = self
             .kernel
             .storage
             .reserve(u64::try_from(target_bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
