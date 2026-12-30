@@ -573,10 +573,6 @@ impl BoundSmtProofRequest<'_> {
         let Ok((entries, _parse_storage)) = read_smt_model(model, exec).map_err(stop)? else {
             return Ok(None);
         };
-        let _model_storage = exec
-            .builder()
-            .reserve(filament_exact::length_amount(entries.len()).saturating_mul(128))
-            .map_err(stop)?;
         let mut values = std::collections::BTreeMap::new();
         let mut end_markers = std::collections::BTreeMap::new();
         let mut has_post_copy = false;

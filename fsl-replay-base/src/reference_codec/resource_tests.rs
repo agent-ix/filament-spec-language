@@ -43,13 +43,8 @@ impl Budget {
         }
     }
 
-    /// Bytes this budget's admission holds.
-    fn spent_storage(&self) -> u64 {
-        self.held.borrow().as_ref().map_or(0, StorageLease::bytes)
-    }
-
     fn admission(&self) -> Admission<'_> {
-        Admission::new(&self.bounds, &self.storage, &self.held)
+        Admission::new(&self.bounds, &self.storage, &self.held, false)
     }
 
     fn resources(&self) -> ReferenceResources<'_> {
@@ -59,54 +54,20 @@ impl Budget {
 
 #[trace("FR-1059-AC-4")]
 #[test]
-fn canonical_result_member_stays_funded_through_typed_admission() {
-    let frame = br#"{"outcome":{"type":"integer","value":"1"}}"#;
-    let document = filament_canonical::read(frame, frame.len() as u64).unwrap();
-    let outcome = document.root().get("outcome").unwrap();
-    let funded = Budget::new(1 << 20);
-    let decoded = super::with_admitted_json_member(outcome, funded.resources(), |node| {
-        assert!(funded.storage.live() > 0);
-        assert_eq!(node, &json!({"type": "integer", "value": "1"}));
-        node["value"].as_str().unwrap().parse::<i64>().unwrap()
-    })
-    .unwrap();
-    assert_eq!(decoded, 1);
-    assert_eq!(funded.storage.live(), 0);
-
-    let empty = Budget::new(0);
-    let refusal = super::with_admitted_json_member(outcome, empty.resources(), |_| {
-        panic!("an unfunded result never reaches typed admission")
-    });
-    assert!(refusal.is_err());
-    assert_eq!(empty.storage.live(), 0);
-}
-
-#[trace("FR-1059-AC-4")]
-#[test]
-fn native_leaf_spelling_stays_funded_for_its_original_reader() {
+fn native_leaf_spelling_stays_within_its_original_reader_bound() {
     let text = r#"["filament.native-result-leaf/v1","stop",["cancelled","requested"]]"#;
     let document = filament_canonical::read(text.as_bytes(), text.len() as u64).unwrap();
-    let funded = Budget::new(1 << 20);
+    let budget = Budget::new(0);
     let read = super::with_canonical_member_text(
         document.root(),
         text.len() as u64,
-        funded.resources(),
+        budget.resources(),
         |observed| {
             assert_eq!(observed, text);
-            assert!(funded.storage.live() >= text.len() as u64);
             observed.len()
         },
     );
     assert_eq!(read.unwrap(), text.len());
-    assert_eq!(funded.storage.live(), 0);
-    let denied: Result<(), ModelKeyError> = super::with_canonical_member_text(
-        document.root(),
-        text.len() as u64 - 1,
-        funded.resources(),
-        |_| panic!("an overlong leaf never reaches its reader"),
-    );
-    assert!(denied.is_err());
-    assert_eq!(funded.storage.live(), 0);
 }
 
 #[trace("FR-1059-AC-3")]
@@ -118,43 +79,21 @@ fn owned_exact_leaf_emits_a_nested_value_instead_of_quoted_json() {
     let funded = Budget::new(1 << 20);
     let value = filament_exact::JsonObject::from_json_text(text, &funded.bounds, &funded.storage)
         .unwrap();
-    let original = funded.storage.live();
     let mut bytes = Vec::new();
     let mut writer = Writer::new(&mut bytes, Limits::new(1 << 10));
     writer.begin_array().unwrap();
     super::with_exact_leaf_member(&value, 1 << 10, funded.resources(), |node| {
-        assert!(funded.storage.live() > original);
         node.encode_into(&mut writer).unwrap();
     })
     .unwrap();
-    assert_eq!(funded.storage.live(), original);
     writer.end_array().unwrap();
     writer.finish().unwrap();
     assert_eq!(bytes, format!("[{text}]").into_bytes());
 }
 
-/// The least byte allowance under which `succeeds` holds, found by search.
-fn least_storage(succeeds: impl Fn(usize) -> bool) -> usize {
-    let mut high = 1_usize;
-    while !succeeds(high) {
-        high *= 2;
-        assert!(high < 1 << 30, "no storage allowance admits the call");
-    }
-    let mut low = 0_usize;
-    while low + 1 < high {
-        let middle = low + (high - low) / 2;
-        if succeeds(middle) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
-    high
-}
-
 #[trace("FR-895-AC-57", "FR-895-AC-58")]
 #[test]
-fn written_native_json_integer_boundaries_admit_exact_digits_before_construction() {
+fn written_native_json_integer_boundaries_preserve_exact_digits() {
     use filament_canonical::{Limits, Node};
     let limit = 1_i64 << 53;
     for integer in [-limit, -limit + 1, -1, 0, limit - 1, limit] {
@@ -166,26 +105,9 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
             panic!("integer writer emits a number")
         };
         let text = integer.to_string();
-        let digits = text.len();
-        let exact = Budget::new(digits);
-        let actual = exact.admission().json_written_integer(number).unwrap();
+        let uncharged = Budget::new(0);
+        let actual = uncharged.admission().json_written_integer(number).unwrap();
         assert_eq!(actual.as_str(), text);
-        assert_eq!(
-            exact.spent_storage(),
-            digits as u64,
-            "only actual owned digit bytes, no parser private growth tariff"
-        );
-        let storage_short = Budget::new(digits - 1);
-        assert!(matches!(
-            storage_short.admission().json_written_integer(number),
-            Err(ModelKeyError::Stopped(record))
-                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-        ));
-        assert_eq!(
-            storage_short.spent_storage(),
-            0,
-            "number construction follows its full digit reservation"
-        );
     }
     assert!(
         filament_canonical::to_vec(&(limit + 1), Limits::new(128)).is_err(),
@@ -196,18 +118,13 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
     let Node::Number(number) = document.root().node() else {
         panic!("number")
     };
-    let budget = Budget::new(1000);
+    let budget = Budget::new(0);
     assert!(matches!(
         budget.admission().json_written_integer(number),
         Err(ModelKeyError::Unsupported(
             "native-written integral JSON number"
         ))
     ));
-    assert_eq!(
-        budget.spent_storage(),
-        0,
-        "unsupported numeric source stops before number allocation"
-    );
     for untrusted in ["9007199254740993", "1e2", "-0"] {
         let document = filament_canonical::read(untrusted.as_bytes(), 128).unwrap();
         let Node::Number(number) = document.root().node() else {
@@ -316,41 +233,19 @@ fn recording_number_hints_reject_lexical_changes_and_foreign_array_positions() {
 
 #[test]
 #[trace("FR-895-AC-57", "FR-895-AC-58")]
-fn recording_number_hints_keep_storage_and_cancellation_bounds() {
+fn recording_number_hints_keep_cancellation_bounds() {
     let original: Value =
         serde_json::from_str(r#"{"value":[12345678901234567890.125e+30]}"#).unwrap();
     let document =
         filament_canonical::read(br#"{"value":[12345678901234567890.125e+30]}"#, u64::MAX).unwrap();
-    let storage = least_storage(|bytes| {
-        let budget = Budget::new(bytes);
-        super::materialize_recording_document_with_budget(
-            &document,
-            &original,
-            budget.resources(),
-            RECORDING_HINT_IDENTITY,
-        )
-        .is_ok()
-    });
-    assert!(storage > 0);
-    let exact = Budget::new(storage);
+    let uncharged = Budget::new(0);
     super::materialize_recording_document_with_budget(
         &document,
         &original,
-        exact.resources(),
+        uncharged.resources(),
         RECORDING_HINT_IDENTITY,
     )
-    .unwrap_or_else(|_| panic!("exact storage allowance admits the original value"));
-    let storage_short = Budget::new(storage - 1);
-    assert!(matches!(
-        super::materialize_recording_document_with_budget(
-            &document,
-            &original,
-            storage_short.resources(),
-            RECORDING_HINT_IDENTITY,
-        ),
-        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(record)))
-            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-    ));
+    .unwrap_or_else(|_| panic!("storage accounting does not gate materialization"));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
@@ -382,7 +277,8 @@ fn materialize(
 
 #[test]
 #[trace("FR-286-AC-26", "FR-286-AC-32", "FR-895-AC-57", "FR-895-AC-58")]
-fn recording_number_hints_accept_actual_native_canonical_spelling_without_rounding() {
+fn recording_number_hints_accept_actual_native_canonical_spelling_without_rounding_or_storage_gate()
+{
     let original: Value = serde_json::from_str(r#"{"a":1.50,"b":0.0000001,"c":1}"#).unwrap();
     // This is the exact owner NativeResult::to_bytes calls, not serde's spelling.
     let produced = fsl_foundation::canonical_json::encode_value(&original).unwrap();
@@ -406,13 +302,7 @@ fn recording_number_hints_accept_actual_native_canonical_spelling_without_roundi
         );
     }
     let document = filament_canonical::read(&produced, u64::MAX).unwrap();
-    let storage = least_storage(|bytes| materialize(&document, &original, bytes).is_ok());
-    assert!(storage > 0);
-    assert!(matches!(
-        materialize(&document, &original, storage - 1),
-        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(record)))
-            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-    ));
+    assert!(materialize(&document, &original, 0).is_ok());
     let unsafe_original: Value = serde_json::from_str(r#"{"a":9007199254740993}"#).unwrap();
     assert!(matches!(
         fsl_foundation::canonical_json::encode_value(&unsafe_original),

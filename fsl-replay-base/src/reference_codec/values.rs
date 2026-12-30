@@ -14,7 +14,7 @@ enum Task<'v> {
 fn path(scope: &mut Scope<'_>) -> Result<String, ReferenceCodecError> {
     let len = scope.path.len();
     scope.work(len)?;
-    scope.reserve(len)?;
+    scope.work(len)?;
     let mut owned = String::new();
     owned
         .try_reserve_exact(len)
@@ -31,7 +31,7 @@ pub(super) fn push<T>(
     scope.work(1)?;
     if list.len() == list.capacity() {
         let bytes = std::mem::size_of::<T>();
-        scope.reserve(bytes)?;
+        scope.work(bytes)?;
         list.try_reserve_exact(1)
             .map_err(|_| scope.allocation(bytes))?;
     }
@@ -105,7 +105,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                                 .as_array()
                                 .ok_or_else(|| scope.fail(ReferenceFailure::MalformedWire))?;
                             for (index, child) in array.iter().enumerate() {
-                                scope.reserve(20)?;
+                                scope.work(20)?;
                                 let index = index.to_string();
                                 scope.member(&index, |scope| {
                                     if matches!(field, "entries" | "fields") {
@@ -153,7 +153,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                     let bytes = count
                         .checked_mul(std::mem::size_of::<DeepJson>())
                         .ok_or_else(|| scope.stopped(super::ModelKeyError::SizeOverflow))?;
-                    scope.reserve(bytes)?;
+                    scope.work(bytes)?;
                     let mut children = Vec::new();
                     children
                         .try_reserve_exact(count)
