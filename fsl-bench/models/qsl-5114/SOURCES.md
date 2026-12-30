@@ -16,13 +16,12 @@ in Paxos's state variables, initialization, transition relation, or selected
 safety invariants. The executable safety relation remains the upstream
 `Paxos`/`MCPaxos` relation.
 
-`Hanoi.native` and the other `*.native` files are standalone finite FSL
-domain, operation and property sources. Their executable initial valuations
-are the snapshot documents mapped in `INSTANCES.md`. `native-analyze/1`
-accepts `semantic-ir/2.0.0` or `native-model-unit/1` model sources. The latter
-uses a domain source with a `domain` declaration immediately after the
-language declaration, a separate rule-program source importing that domain,
-and initial snapshot documents. This corpus has combined `.native` domain and
-rule sources and snapshots, but no prepared accepted-form request or
-successful admission evidence. The public `fsl` executable is absent on
-titan. `RESULTS.md` records this route status separately from TLC results.
+The `.native` files are standalone finite FSL domain, operation and property
+sources; executable initial valuations are the snapshot documents mapped in
+`INSTANCES.md`. Hanoi, Die Hard and Coffee Can additionally have prepared
+`native-analyze/1` requests. Each request selects a `native-model-unit/1`
+domain source with `domain` immediately after the language declaration, a
+separate importing rule program, and initial snapshot documents. No request
+has been admitted or run: the public `fsl` executable is absent on titan.
+The other nine families have no prepared request in the accepted model-source
+form. `RESULTS.md` records this route status separately from TLC results.

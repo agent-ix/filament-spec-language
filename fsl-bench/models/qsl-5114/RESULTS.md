@@ -12,9 +12,9 @@ reference only for a completed search.
 
 | Family | FSL input | TLA module / config | Selected property | TLC result | TLC exit | Generated | Distinct closure states | FSL public route |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
-| Hanoi, N=3 | `Hanoi.native` + initial doc | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| Die Hard, 5/3 gallon | `DieHard.native` + initial doc | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| Coffee Can, max 4 beans | `CoffeeCan.native` + initial docs | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Hanoi, N=3 | `requests/hanoi/{model.fsl,program.fsl,analyze.json}` | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | request prepared; not run: public `fsl` executable is absent on titan |
+| Die Hard, 5/3 gallon | `requests/die-hard/{model.fsl,program.fsl,analyze.json}` | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | request prepared; not run: public `fsl` executable is absent on titan |
+| Coffee Can, max 4 beans | `requests/coffee-can/{model.fsl,program.fsl,analyze.json}` | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | request prepared; not run: public `fsl` executable is absent on titan |
 | Dining Philosophers, N=3 | `DiningPhilosophers.native` + initial doc | `DiningPhilosophers.tla` / `DiningPhilosophers.cfg` | `TypeOK`, `NoDeadlock` | hold; completed | 0 | 23 | 12 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
 | Dijkstra mutual exclusion, 2 processes | `DijkstraMutex.native` + initial docs | `DijkstraMutex.tla` / `DijkstraMutex.cfg` | `MutualExclusion` | holds; completed | 0 | 1,322 | 660 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
 | EWD426 token stabilization, N=3, M=3 | `TokenRing.native` + initial docs | `TokenRing.tla` / `TokenRing.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 72 | 27 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
@@ -37,16 +37,19 @@ docker run --rm -v "$PWD:/work" \
   -config <module>.cfg <module>.tla
 ```
 
-The FSL route was not run. `native-analyze/1` accepts model sources encoded as
-`semantic-ir/2.0.0` or `native-model-unit/1`. The native model-unit route needs
-a domain source with a `domain` declaration immediately after the language
-declaration, a separate rule-program source that imports that domain, and
-initial snapshot documents. This corpus has combined `.native` domain and
-rule sources plus snapshot sidecars; it has no prepared request using the
-accepted model-source forms and no successful admission evidence for these
-inputs. The public `fsl` executable is absent on titan; `fsl-command` in this
-repository is a library crate, not a binary. These route observations are not
-FSL results.
+`native-analyze/1` accepts model sources encoded as `semantic-ir/2.0.0` or
+`native-model-unit/1`. The native model-unit route uses a domain source with a
+`domain` declaration immediately after the language declaration, a separate
+rule-program source that imports that domain, and initial snapshot documents.
+Hanoi, Die Hard and Coffee Can have requests in that shape, with the existing
+initial snapshots selected as documents. They were not run: the public `fsl`
+executable is absent on titan; `fsl-command` in this repository is a library
+crate, not a binary. The attempted command
+`fsl analyze fsl-bench/models/qsl-5114/requests/hanoi/analyze.json` exited 127
+with `fsl: command not found`, before reading the request. No FSL admission or
+result is claimed. The other nine families remain as combined `.native`
+domain and rule sources with snapshot sidecars and have no prepared request
+in the accepted model-source form.
 
 For Hanoi, the working directory was `fsl-bench/models/qsl-1907` and the
 configuration path was `/work/fsl-bench/models/qsl-5114/Hanoi.cfg`. The

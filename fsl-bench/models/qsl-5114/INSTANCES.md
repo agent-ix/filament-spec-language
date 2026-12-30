@@ -6,6 +6,10 @@ records the finite bounds used by its paired `.cfg`. Snapshot model, object
 type and population identities use the `example/qsl-5114/<slug>` namespace.
 Alternative initial documents for one modeled object retain the same object
 key so paths that converge can identify the same state object.
+Hanoi, Die Hard and Coffee Can have `native-analyze/1` request artifacts in
+`requests/`, each with a separate native model unit and importing rule
+program. Coffee Can lists all fourteen initial documents in both
+`subject.initial_states` and `subject.universes`.
 
 | Model | FSL initial-state documents | Initial state / initial-state set | Finite bounds |
 | --- | --- | --- | --- |

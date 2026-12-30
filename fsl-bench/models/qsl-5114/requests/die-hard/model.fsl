@@ -1,0 +1,14 @@
+language "ix:native" edition "1-draft";
+domain "example/qsl-5114/die-hard";
+
+object Jugs {
+  big: Int[0, 5];
+  small: Int[0, 3];
+  operation fillBig() modifies self.big;
+  operation fillSmall() modifies self.small;
+  operation emptyBig() modifies self.big;
+  operation emptySmall() modifies self.small;
+  operation pourBigToSmall() modifies self.big, self.small;
+  operation pourSmallToBig() modifies self.big, self.small;
+}
+population states: Jugs;

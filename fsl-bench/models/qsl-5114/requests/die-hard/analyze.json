@@ -1,0 +1,30 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {
+      "source": {
+        "file": "program.fsl",
+        "authority": "example",
+        "identity": "qsl-5114:die-hard:rules",
+        "document": "DieHardRules",
+        "formal_revision": 1
+      }
+    },
+    "models": [{
+      "format": "native-model-unit/1",
+      "source": {
+        "file": "model.fsl",
+        "authority": "example",
+        "identity": "qsl-5114:die-hard:domain",
+        "document": "DieHardDomain",
+        "formal_revision": 1
+      }
+    }],
+    "documents": [{"file": "../../initials/die-hard-00.json"}],
+    "subject": {
+      "initial_states": [{"authority": "example", "identity": "ix://example/qsl-5114/die-hard/initial-00"}],
+      "universes": [{"authority": "example", "identity": "ix://example/qsl-5114/die-hard/initial-00"}]
+    },
+    "items": [{"claim": "TypeOK"}, {"claim": "NotSolved"}]
+  }
+}
