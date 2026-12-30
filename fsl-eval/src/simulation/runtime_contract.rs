@@ -48,18 +48,27 @@ pub enum RowLayoutErrorCode {
 }
 
 /// Typed row-layout failure envelope.
-#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[derive(Clone, Debug, Error, Eq, PartialEq)]
 #[error("row layout failure: {code:?}")]
 pub struct RowLayoutError {
     /// Stable failure classification.
     pub code: RowLayoutErrorCode,
+    /// Original kernel stop when a bounded row operation failed.
+    pub stop: Option<filament_exact::Stop>,
 }
 
 impl RowLayoutError {
     /// Construct a typed layout failure.
     #[must_use]
     pub const fn new(code: RowLayoutErrorCode) -> Self {
-        Self { code }
+        Self { code, stop: None }
+    }
+
+    pub(super) fn stopped(stop: filament_exact::Stop) -> Self {
+        Self {
+            code: RowLayoutErrorCode::Stopped,
+            stop: Some(stop),
+        }
     }
 }
 

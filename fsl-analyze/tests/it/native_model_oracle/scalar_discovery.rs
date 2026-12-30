@@ -130,11 +130,13 @@ fn scalar_discovery_retains_only_the_issuing_relations_checked_step() {
         },
         &filament_exact::Cancel::new(),
     );
-    assert_ne!(
-        relation
-            .expand(row, &context, &mut tight.exec(), &mut scratch, &mut Reject)
-            .unwrap_err(),
-        failure
+    let limit = relation
+        .expand(row, &context, &mut tight.exec(), &mut scratch, &mut Reject)
+        .unwrap_err();
+    assert!(
+        matches!(&limit, ExpansionFailure::Stopped(record)
+        if record.setting == Some("value.integer_bits")),
+        "unexpected failure {limit:?}"
     );
     let copy = bytes;
     let detached = RowRef::try_from_bytes(&copy, relation.schema()).unwrap();

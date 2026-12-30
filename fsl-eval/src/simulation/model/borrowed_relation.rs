@@ -708,6 +708,10 @@ fn checked_write(
     layout
         .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
         .map_err(|error| match error.code {
+            RowLayoutErrorCode::Stopped => error
+                .stop
+                .map(ExpansionFailure::from_stop)
+                .unwrap_or_else(|| stop(BROKEN)),
             RowLayoutErrorCode::Allocation => ExpansionFailure::allocation(parent.bytes().len()),
             _ => eval
                 .bounds()
