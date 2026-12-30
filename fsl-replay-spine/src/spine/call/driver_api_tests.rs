@@ -13,6 +13,7 @@ use ix_trace_rs::trace;
 use std::sync::{Arc, OnceLock};
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction seven using v(): Int[0, 10] pure { 7 }\n";
+const NESTED: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction one using v(): Int[0, 10] pure { 1 }\nfunction outer using v(): Int[0, 10] pure { one() }\n";
 
 fn request<'a>(
     cancel: &'a Cancel,
