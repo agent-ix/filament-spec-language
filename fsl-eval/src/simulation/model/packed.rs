@@ -4814,6 +4814,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         Ok(())
     }
 
+    #[implements("FR-1097-AC-7")]
     fn field(
         &self,
         field: FieldId,
@@ -4859,6 +4860,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             .map_err(Self::row_error)
     }
 
+    #[implements("FR-1097-AC-7")]
     fn contains(
         &self,
         row: RowRef<'_>,
@@ -4897,6 +4899,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         Ok(false)
     }
 
+    #[implements("FR-1097-AC-7")]
     fn variant<'a>(
         &'a self,
         row: RowRef<'_>,
@@ -4942,6 +4945,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             .map_err(Self::row_error)
     }
 
+    #[implements("FR-1097-AC-7")]
     fn read<'a>(
         &'a self,
         row: RowRef<'a>,
@@ -5097,6 +5101,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         }
     }
 
+    #[implements("FR-1097-AC-7")]
     fn visit_children<'a>(
         &'a self,
         row: RowRef<'a>,
