@@ -15,41 +15,19 @@ use serde_json::Value;
 use crate::counter::{self, CounterStarts, CONTRACT};
 use crate::route::TestRoot;
 
-fn counter_values(value: &Value, found: &mut Vec<String>) {
-    match value {
-        Value::Object(members) => {
-            if members.get("name").and_then(Value::as_str) == Some("value") {
-                let scalar = &value["value"];
-                if scalar["type"] == "integer" {
-                    found.push(
-                        scalar["value"]
-                            .as_str()
-                            .expect("canonical integer")
-                            .to_owned(),
-                    );
-                }
-            }
-            for member in members.values() {
-                counter_values(member, found);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                counter_values(item, found);
-            }
-        }
-        _ => {}
-    }
-}
-
 fn counter_value(key: &fsl_eval::simulation::StateKey) -> String {
     let state: Value = serde_json::from_slice(key.as_bytes()).expect("canonical state bytes");
-    let mut found = Vec::new();
-    counter_values(&state, &mut found);
-    let [value] = found.as_slice() else {
-        panic!("one Counter.value in {state}");
-    };
-    value.clone()
+    let fields = state["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"]
+        .as_array()
+        .expect("the fixture counter record fields");
+    let field = fields
+        .iter()
+        .find(|field| field["name"] == "value")
+        .expect("the fixture Counter.value field");
+    field["value"]["value"]
+        .as_str()
+        .expect("canonical integer")
+        .to_owned()
 }
 
 fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample {
@@ -131,6 +109,9 @@ fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample 
 
 fn assert_witness(witness: &fsl_replay::TemporalCounterexample, root: usize, states: &[&str]) {
     assert_eq!(witness.initial_state, root);
+    assert!(witness.lasso.is_none());
+    assert!(witness.over_binding.is_none());
+    assert!(witness.fairness.is_empty());
     assert_eq!(witness.prefix.len(), states.len());
     assert!(witness.prefix.iter().all(|step| {
         step.transition.operation()
