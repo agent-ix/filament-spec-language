@@ -702,19 +702,14 @@ impl PackedValueType {
     }
 
     fn dynamic<E>(
-        value_type: &ValueType,
-        bounds: &Bounds,
-        storage: &StorageBudget,
+        value_type: &StorageBox<ValueType>,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Self, PackedLayoutBuildError<E>> {
         meter().map_err(PackedLayoutBuildError::Meter)?;
-        let value_type = value_type
-            .checked_copy(bounds, storage)
-            .map_err(PackedLayoutBuildError::Model)?;
-        Ok(Self::Dynamic(
-            StorageBox::admitted(value_type, bounds, storage)
-                .map_err(PackedLayoutBuildError::Model)?,
-        ))
+        // A dynamic descriptor retains the admitted field type owner. Copying
+        // it here duplicates a variable-size type tree and makes layout
+        // construction depend on the caller's per-run storage budget.
+        Ok(Self::Dynamic(value_type.clone()))
     }
 
     fn requires_payload(&self) -> bool {
@@ -3826,6 +3821,7 @@ impl PackedLayout {
                         meter().map_err(PackedLayoutBuildError::Meter)?;
                         let Some(value) = PackedValueType::new_metered(
                             &field.value_type,
+                            &field.value_type,
                             references,
                             binary64,
                             0,
@@ -5242,7 +5238,7 @@ impl PackedValueType {
 
     #[cfg(test)]
     fn new(
-        value_type: &ValueType,
+        value_type: &StorageBox<ValueType>,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
         binary64: bool,
         depth: usize,
@@ -5250,6 +5246,7 @@ impl PackedValueType {
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
         match Self::new_metered(
+            value_type,
             value_type,
             references,
             binary64,
@@ -5266,6 +5263,7 @@ impl PackedValueType {
 
     fn new_metered<E>(
         value_type: &ValueType,
+        dynamic_type: &StorageBox<ValueType>,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
         binary64: bool,
         depth: usize,
@@ -5275,7 +5273,7 @@ impl PackedValueType {
     ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
         meter().map_err(PackedLayoutBuildError::Meter)?;
         if depth > 16 {
-            return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+            return Ok(Some(Self::dynamic(dynamic_type, meter)?));
         }
         Ok(match value_type {
             ValueType::Boolean => Some(Self::Boolean),
@@ -5291,10 +5289,10 @@ impl PackedValueType {
                 ))
                 .map_err(PackedLayoutBuildError::Model)?;
                 let Some(maximum_offset) = distance.to_u64() else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let Some(bits) = maximum_offset.checked_add(1).and_then(bits_for_u64) else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Integer {
@@ -5343,12 +5341,12 @@ impl PackedValueType {
                         declaration,
                     })
                 } else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
             }
             ValueType::Reference(target) => {
                 let Some(source) = references.get(target) else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let mut copied = fallible_vec(source.len())?;
                 for reference in source {
@@ -5356,7 +5354,7 @@ impl PackedValueType {
                     copied.push(reference.clone());
                 }
                 let Some(bits) = bits_for_count(copied.len()) else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 Some(Self::Reference {
                     bits,
@@ -5367,6 +5365,7 @@ impl PackedValueType {
             ValueType::Option(payload) => {
                 let Some(inner) = Self::new_metered(
                     payload,
+                    dynamic_type,
                     references,
                     binary64,
                     depth + 1,
@@ -5375,10 +5374,10 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 if inner.requires_payload() {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Option {
@@ -5395,14 +5394,15 @@ impl PackedValueType {
             }
             ValueType::Collection(collection) => {
                 let Some(bound) = collection.bound() else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let (minimum, maximum) = (bound.minimum(), bound.maximum());
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let Some(element) = Self::new_metered(
                     collection.element(),
+                    dynamic_type,
                     references,
                     binary64,
                     depth + 1,
@@ -5411,10 +5411,10 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 if element.requires_payload() {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
                 Some(Self::Collection {
                     kind: collection.kind(),
@@ -5431,14 +5431,15 @@ impl PackedValueType {
             }
             ValueType::Map(map) => {
                 let Some(bound) = map.bound() else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let (minimum, maximum) = (bound.minimum(), bound.maximum());
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let Some(key) = Self::new_metered(
                     map.key(),
+                    dynamic_type,
                     references,
                     binary64,
                     depth + 1,
@@ -5447,13 +5448,14 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 if key.requires_payload() {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
                 let Some(value) = Self::new_metered(
                     map.values(),
+                    dynamic_type,
                     references,
                     binary64,
                     depth + 1,
@@ -5462,10 +5464,10 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 if value.requires_payload() {
-                    return Ok(Some(Self::dynamic(value_type, bounds, storage, meter)?));
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
                 Some(Self::Map {
                     minimum,
@@ -5480,7 +5482,7 @@ impl PackedValueType {
                     )?,
                 })
             }
-            _ => Some(Self::dynamic(value_type, bounds, storage, meter)?),
+            _ => Some(Self::dynamic(dynamic_type, meter)?),
         })
     }
 
@@ -9692,7 +9694,8 @@ mod tests {
     fn unbounded_integer_type_has_no_packed_layout() {
         assert!(roomy(|bounds, storage| {
             PackedValueType::new(
-                &ValueType::Integer,
+                &StorageBox::admitted(ValueType::Integer, bounds, storage)
+                    .expect("roomy test owner"),
                 &BTreeMap::new(),
                 true,
                 0,
@@ -9702,6 +9705,22 @@ mod tests {
         })
         .expect("roomy bounds")
         .is_none());
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn dynamic_layout_descriptor_reuses_the_admitted_type_owner() {
+        roomy(|bounds, storage| {
+            let value_type =
+                StorageBox::admitted(ValueType::String, bounds, storage).expect("roomy test owner");
+            let retained_before = storage.live();
+            let descriptor =
+                PackedValueType::new(&value_type, &BTreeMap::new(), true, 0, bounds, storage)
+                    .expect("roomy bounds")
+                    .expect("string uses the dynamic payload codec");
+            assert!(matches!(descriptor, PackedValueType::Dynamic(_)));
+            assert_eq!(storage.live(), retained_before);
+        });
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
