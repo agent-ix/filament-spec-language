@@ -13,7 +13,6 @@
 //! abstract system's own expansion and the two never disagree.
 
 use ix_trace_rs::implements;
-use std::cell::RefCell;
 
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
@@ -415,7 +414,6 @@ impl ModelSystem<'_> {
                 operation_postconditions: &selected.operation_postconditions,
                 footprint: None,
                 references: super::reference_arguments(&args),
-                result_order_cache: RefCell::new(None),
                 frames: &frames,
             };
             let judgement = run.judge(&selected, request)?;
