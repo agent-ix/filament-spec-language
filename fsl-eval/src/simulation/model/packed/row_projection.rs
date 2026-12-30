@@ -7,7 +7,7 @@ use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 
 use super::super::super::runtime_contract::RowLayout;
-use super::super::{ModelKeyExpansionError, NativeKeyProjection};
+use super::super::{NativeKeyProjection, RowKeyExpansionError};
 use super::PackedLayout;
 use crate::context::EvalContext;
 
@@ -17,8 +17,8 @@ impl PackedLayout {
     /// The prepared model owner binds the query and supplies its reusable
     /// `write_key` with the original evaluation context. It must finish the
     /// complete key before returning success. The outer result reports row
-    /// custody failures. The inner result preserves writer failures even if
-    /// the keys have already differed.
+    /// custody failures. The inner result preserves layout and key writer
+    /// failures even if the keys have already differed.
     #[implements("FR-1097-AC-7")]
     pub(super) fn retained_key_matches(
         &self,
@@ -30,8 +30,8 @@ impl PackedLayout {
             RowRef<'_>,
             &mut EvalContext<'_>,
             &mut dyn Sink,
-        ) -> Result<(), ModelKeyExpansionError>,
-    ) -> Result<Result<bool, ModelKeyExpansionError>, ModelRowError> {
+        ) -> Result<(), RowKeyExpansionError>,
+    ) -> Result<Result<bool, RowKeyExpansionError>, ModelRowError> {
         let schema = self.schema();
         if rows.schema() != schema {
             return Err(ModelRowError::WrongSchema);
