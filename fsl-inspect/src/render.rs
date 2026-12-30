@@ -163,7 +163,10 @@ impl RenderSources {
     }
 
     /// Retain checked signatures for text rendering of model counterexamples.
-    pub fn with_counterexample_operations(mut self, operations: crate::CounterexampleOperations) -> Self {
+    pub fn with_counterexample_operations(
+        mut self,
+        operations: crate::CounterexampleOperations,
+    ) -> Self {
         self.counterexample_operations = operations;
         self
     }
@@ -1463,7 +1466,9 @@ where
         View::Counterexample(counterexample) => {
             JsonViewBody::Counterexample(counterexample_json(counterexample, wire)?)
         }
-        View::TraceCounterexample(counterexample) => JsonViewBody::TraceCounterexample(counterexample),
+        View::TraceCounterexample(counterexample) => {
+            JsonViewBody::TraceCounterexample(counterexample)
+        }
         View::Trace(trace) => JsonViewBody::Trace(trace_json(trace)),
         View::StateGraph(graph) => {
             JsonViewBody::StateGraph(simulation_graph_json(graph, encode_limit)?)
@@ -1721,7 +1726,7 @@ where
             .enumerate()
             .map(|(index, state)| SimulationStateJson {
                 index,
-                key_hex: state.key.map(hex_bytes),
+                key_hex: state.key.as_deref().map(hex_bytes),
                 depth: state.depth,
                 expanded: state.expanded,
                 findings: state.findings.len(),
@@ -1897,7 +1902,10 @@ where
         View::Outcome(outcome) => outcome_text(writer, outcome.document, Some(outcome), sources),
         View::Counterexample(counterexample) => counterexample_text(writer, counterexample),
         View::TraceCounterexample(counterexample) => {
-            for line in crate::counterexample_text::view_lines(counterexample, &sources.counterexample_operations) {
+            for line in crate::counterexample_text::view_lines(
+                counterexample,
+                &sources.counterexample_operations,
+            ) {
                 writer.unit(|| format!("{line}\n"))?;
             }
             Ok(())
@@ -2420,7 +2428,7 @@ mod tests {
         assert_eq!(
             view.states
                 .iter()
-                .map(|state| state.key.map(<[u8]>::to_vec))
+                .map(|state| state.key.clone())
                 .collect::<Vec<_>>(),
             [
                 Some(b"0".to_vec()),

@@ -499,9 +499,13 @@ impl<'a> Run<'_, 'a, '_> {
                             .id_at(index)
                             .expect("certificate indices name retained states");
                         let state = product.state_at(id, ctx)?;
-                        let key = match &member.key {
+                        let canonical = product
+                            .graph
+                            .canonical_key(id)
+                            .map_err(|_| fault("a-retained-product-key-is-readable"))?;
+                        let key = match canonical {
                             Some(bytes) => {
-                                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes.clone())
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                             }
                             None => product
                                 .product

@@ -359,7 +359,7 @@ fn distinct_root_offsets_stay_on_disk_at_zero_partial_and_full_admission() {
                         || bytes.clone(),
                         |fp| fsl_replay_base::model_check::fingerprint::fingerprint(fp, bytes),
                     );
-                    assert_eq!(run.graph.identity(id), Some(identity.as_slice()));
+                    assert_eq!(run.graph.identity(id).unwrap(), Some(identity));
                 }
                 if max == 512 {
                     assert_eq!(run.outcome, Outcome::Exhaustive(stats(max)));

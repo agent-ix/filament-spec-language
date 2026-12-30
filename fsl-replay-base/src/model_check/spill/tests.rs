@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use fsl_eval_kernel::exact_key_index::ExactKeyBackend;
 use ix_trace_rs::trace;
 
 #[test]
@@ -97,6 +98,58 @@ fn spill_memory_backend_uses_shared_exact_index_for_full_collision_checks() {
 }
 
 #[test]
+#[trace("FR-1097-AC-8", "FR-126-AC-34")]
+fn c2_seen_backend_preserves_chunked_exact_reads_in_memory_and_spill_modes() {
+    struct Split<'a>(&'a [&'a [u8]]);
+
+    impl ExactKeyView for Split<'_> {
+        fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+        where
+            V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+        {
+            for chunk in self.0 {
+                visitor(chunk)?;
+            }
+            Ok(())
+        }
+
+        fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+            self.0.iter().try_fold(0_u64, |len, chunk| {
+                len.checked_add(u64::try_from(chunk.len()).map_err(|_| ExactKeyAccessError::Read)?)
+                    .ok_or(ExactKeyAccessError::Read)
+            })
+        }
+    }
+
+    for ceiling in [None, Some(0)] {
+        let mut backend = SeenSetBackend::<Vec<u8>>::new(ceiling);
+        backend.insert(b"retained key".to_vec(), 0).unwrap();
+        let query = Split(&[b"retained", b" ", b"key"]);
+        assert_eq!(backend.lookup(&query).unwrap(), Some(0));
+        assert!(backend
+            .with_key(0, |stored| exact_key_views_equal(stored, &query).unwrap())
+            .unwrap());
+        assert_eq!(backend.lookup(&b"retained ke"[..]).unwrap(), None);
+        backend.close().unwrap();
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-1097-AC-8", "FR-126-AC-34")]
+fn c2_seen_backend_write_failure_leaves_the_handle_unpublished() {
+    let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
+    inject_failure_once("seen-set", "write");
+    assert_eq!(
+        backend.insert(b"candidate".to_vec(), 0),
+        Err(ExactKeyAccessError::Write)
+    );
+    assert_eq!(backend.len(), 0);
+    assert_eq!(backend.lookup(&b"candidate"[..]).unwrap(), None);
+    backend.close().unwrap();
+}
+
+#[test]
 #[trace("FR-126-AC-34", "FR-126-AC-35")]
 fn frontier_and_seen_growth_preflight_replacement_capacity() {
     let mut frontier = Frontier::new(None);
@@ -175,6 +228,21 @@ fn failed_journal_verification_preserves_the_first_error_and_closes_the_file() {
         ("frontier", "verify", Some(1))
     );
     assert_eq!(journal.append(b"late").unwrap_err(), Journal::invalid());
+    scratch.as_mut().unwrap().remove().unwrap();
+}
+
+#[test]
+#[cfg(feature = "test-support")]
+#[trace("FR-126-AC-34", "FR-126-AC-35")]
+fn failed_staged_frontier_push_does_not_publish_a_queue_entry() {
+    let mut scratch = None;
+    let mut queue = Frontier::new(Some(Resident::minimum()));
+    inject_failure_once("frontier", "write");
+    assert!(queue.prepare_push_back(7, &mut scratch).is_err());
+    assert_eq!(queue.pop_front().unwrap(), None);
+    queue.push_back(7, &mut scratch).unwrap();
+    assert_eq!(queue.pop_front().unwrap(), Some(7));
+    queue.close().unwrap();
     scratch.as_mut().unwrap().remove().unwrap();
 }
 

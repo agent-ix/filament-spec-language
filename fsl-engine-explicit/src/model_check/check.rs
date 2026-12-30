@@ -2241,6 +2241,7 @@ fn native_scalar_store_refusal(error: StoreError) -> ModelCheckRefusal {
         StoreErrorCode::Bound => fault("native-scalar-store-bound-exceeded-before-admission"),
         StoreErrorCode::IdOverflow => fault("native-scalar-store-id-overflow"),
         StoreErrorCode::Read => fault("native-scalar-store-read-failed"),
+        StoreErrorCode::Write => fault("native-scalar-store-write-failed"),
         StoreErrorCode::KeyMismatch => fault("native-scalar-store-key-mismatch"),
         StoreErrorCode::UnknownId => fault("native-scalar-store-id-not-owned"),
     }

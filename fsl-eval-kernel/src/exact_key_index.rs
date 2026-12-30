@@ -18,6 +18,446 @@ pub trait ExactKeyFingerprint {
     fn exact_key_fingerprint(&self) -> u64;
 }
 
+/// Stable failure while reading or retaining the exact bytes of a key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ExactKeyAccessError {
+    /// A key source could not provide its complete logical bytes.
+    #[error("exact key byte read failed")]
+    Read,
+    /// A key could not be atomically published by its backend.
+    #[error("exact key backend write failed")]
+    Write,
+    /// A key buffer or index could not grow.
+    #[error("exact key storage allocation failed")]
+    Allocation {
+        /// Minimum requested bytes for the failed growth, when known.
+        requested_bytes: usize,
+    },
+    /// A handle does not name a key owned by this backend.
+    #[error("exact key handle is not owned by this backend")]
+    UnknownHandle,
+    /// A backend received a different byte identity at an occupied handle.
+    #[error("exact key backend handle identity mismatch")]
+    KeyMismatch,
+}
+
+/// Borrowed exact-key bytes that may be visited in arbitrary chunk boundaries.
+pub trait ExactKeyView {
+    /// Stable semantic fingerprint of this complete borrowed identity.
+    ///
+    /// Implementations with a different canonical index fingerprint should
+    /// override this method; exact bytes still decide equality.
+    fn exact_key_fingerprint(&self) -> Result<u64, ExactKeyAccessError> {
+        fingerprint_exact_key_chunks(self)
+    }
+
+    /// Visit every logical byte, in order, without materializing a contiguous copy.
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>;
+
+    /// Logical key length in bytes.
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError>;
+
+    /// Read one logical range without retaining bytes beyond the caller's buffer.
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize, ExactKeyAccessError> {
+        let mut position = 0_u64;
+        let mut copied = 0_usize;
+        self.visit_chunks(&mut |chunk| {
+            let chunk_len = u64::try_from(chunk.len()).map_err(|_| ExactKeyAccessError::Read)?;
+            let chunk_end = position
+                .checked_add(chunk_len)
+                .ok_or(ExactKeyAccessError::Read)?;
+            if copied < output.len() && chunk_end > offset {
+                let start = usize::try_from(offset.saturating_sub(position))
+                    .map_err(|_| ExactKeyAccessError::Read)?;
+                let available = chunk.len().saturating_sub(start);
+                let count = available.min(output.len() - copied);
+                output[copied..copied + count].copy_from_slice(&chunk[start..start + count]);
+                copied += count;
+            }
+            position = chunk_end;
+            Ok(())
+        })?;
+        Ok(copied)
+    }
+}
+
+impl ExactKeyView for [u8] {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        visitor(self)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        u64::try_from(self.len()).map_err(|_| ExactKeyAccessError::Read)
+    }
+}
+
+impl ExactKeyView for Vec<u8> {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        self.as_slice().visit_chunks(visitor)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        self.as_slice().exact_len()
+    }
+}
+
+impl ExactKeyView for Box<[u8]> {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        self.as_ref().visit_chunks(visitor)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        self.as_ref().exact_len()
+    }
+}
+
+impl<const N: usize> ExactKeyView for [u8; N] {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        self.as_slice().visit_chunks(visitor)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        self.as_slice().exact_len()
+    }
+}
+
+impl<K: ExactKeyView + ?Sized> ExactKeyView for &K {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        (**self).visit_chunks(visitor)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        (**self).exact_len()
+    }
+
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize, ExactKeyAccessError> {
+        (**self).read_at(offset, output)
+    }
+}
+
+/// Hash a complete logical key with the same framing regardless of chunk sizes.
+pub fn exact_key_view_fingerprint<K: ExactKeyView + ?Sized>(
+    key: &K,
+) -> Result<u64, ExactKeyAccessError> {
+    key.exact_key_fingerprint()
+}
+
+fn fingerprint_exact_key_chunks<K: ExactKeyView + ?Sized>(
+    key: &K,
+) -> Result<u64, ExactKeyAccessError> {
+    let mut builder = ExactKeyFingerprintBuilder::default();
+    let mut observed_len = 0_u64;
+    key.visit_chunks(&mut |chunk| {
+        builder.update(chunk).ok_or(ExactKeyAccessError::Read)?;
+        observed_len = observed_len
+            .checked_add(u64::try_from(chunk.len()).map_err(|_| ExactKeyAccessError::Read)?)
+            .ok_or(ExactKeyAccessError::Read)?;
+        Ok(())
+    })?;
+    if key.exact_len()? != observed_len {
+        return Err(ExactKeyAccessError::Read);
+    }
+    Ok(builder.finish())
+}
+
+/// Compare complete logical bytes without copying either key.
+pub fn exact_key_views_equal<S: ExactKeyView + ?Sized, Q: ExactKeyView + ?Sized>(
+    stored: &S,
+    query: &Q,
+) -> Result<bool, ExactKeyAccessError> {
+    if stored.exact_len()? != query.exact_len()? {
+        return Ok(false);
+    }
+    let mut stored_chunk = [0_u8; 32];
+    let mut query_chunk = [0_u8; 32];
+    let mut offset = 0_u64;
+    loop {
+        let stored_len = stored.read_at(offset, &mut stored_chunk)?;
+        let query_len = query.read_at(offset, &mut query_chunk)?;
+        if stored_len != query_len {
+            return Ok(false);
+        }
+        if stored_len == 0 {
+            return Ok(offset == stored.exact_len()?);
+        }
+        if stored_chunk[..stored_len] != query_chunk[..query_len] {
+            return Ok(false);
+        }
+        offset = offset
+            .checked_add(u64::try_from(stored_len).map_err(|_| ExactKeyAccessError::Read)?)
+            .ok_or(ExactKeyAccessError::Read)?;
+    }
+}
+
+/// Owner of exact key bytes and their collision-safe index locations.
+pub trait ExactKeyBackend<K> {
+    /// Number of retained exact keys.
+    fn len(&self) -> usize;
+
+    /// Look up an exact borrowed byte projection.
+    fn lookup<Q: ExactKeyView + ?Sized>(
+        &self,
+        query: &Q,
+    ) -> Result<Option<usize>, ExactKeyAccessError>;
+
+    /// Reserve index and key-entry capacity before publication.
+    fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError>;
+
+    /// Publish a key at its C2-assigned discovery handle. On error, the
+    /// handle must remain absent from lookup and `len` must remain unchanged.
+    fn insert(&mut self, key: K, handle: usize) -> Result<(), ExactKeyAccessError>;
+
+    /// Visit a retained key's bytes without exposing a disk offset as a state ID.
+    fn visit_key<V>(&self, handle: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>;
+
+    /// Resident bytes held by this backend's arrays and indexes.
+    fn retained_capacity_bytes(&self) -> usize;
+
+    /// Flush and close backend-owned transient files, if any.
+    fn close(&mut self) -> Result<(), ExactKeyAccessError> {
+        Ok(())
+    }
+}
+
+/// In-memory backend for exact keys that are also borrowed byte views.
+#[derive(Debug)]
+pub struct MemoryBackend<K> {
+    keys: Vec<K>,
+    index: ExactKeyIndex,
+}
+
+impl<K> Default for MemoryBackend<K> {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            index: ExactKeyIndex::default(),
+        }
+    }
+}
+
+impl<K> MemoryBackend<K> {
+    /// Create an empty sparse in-memory backend.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of retained key handles.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether the backend contains no retained keys.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Create an in-memory backend with an admitted dense index domain.
+    pub fn dense(domain_size: usize) -> Result<Self, ExactKeyAccessError> {
+        Ok(Self {
+            keys: Vec::new(),
+            index: ExactKeyIndex::dense(domain_size).map_err(index_access_error)?,
+        })
+    }
+
+    /// Allocated backend bytes, including spare capacity.
+    #[must_use]
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.keys
+            .capacity()
+            .saturating_mul(std::mem::size_of::<K>())
+            .saturating_add(self.index.retained_capacity_bytes())
+    }
+
+    /// Current primary index capacity.
+    #[must_use]
+    pub fn index_capacity(&self) -> usize {
+        self.index.capacity()
+    }
+
+    /// Whether the primary index uses a dense finite domain.
+    #[must_use]
+    pub const fn is_dense(&self) -> bool {
+        self.index.is_dense()
+    }
+
+    /// Borrow a retained key by its C2 handle.
+    #[must_use]
+    pub fn key_at(&self, handle: usize) -> Option<&K> {
+        self.keys.get(handle)
+    }
+
+    /// Look up a borrowed typed key with a caller-owned exact comparator.
+    pub fn lookup_by<Q: ExactKeyFingerprint + ?Sized, E>(
+        &self,
+        query: &Q,
+        matches: impl FnMut(&K, &Q) -> Result<bool, E>,
+    ) -> Result<Option<usize>, E>
+    where
+        K: ExactKeyFingerprint,
+    {
+        self.index
+            .get_by(query, |handle| self.keys.get(handle), matches)
+    }
+
+    /// Insert one retained key under a borrowed query and exact comparator.
+    pub fn insert_by<Q: ExactKeyFingerprint + ?Sized, E>(
+        &mut self,
+        query: &Q,
+        key: K,
+        handle: usize,
+        matches: impl FnMut(&K, &Q) -> Result<bool, E>,
+    ) -> Result<bool, ExactKeyIndexInsertError<E>>
+    where
+        K: ExactKeyFingerprint,
+    {
+        if handle != self.keys.len() {
+            return Err(ExactKeyIndexInsertError::Index(
+                ExactKeyIndexError::InvalidDomain,
+            ));
+        }
+        self.keys.try_reserve(1).map_err(|_| {
+            ExactKeyIndexInsertError::Index(ExactKeyIndexError::Allocation {
+                requested_bytes: std::mem::size_of::<K>(),
+            })
+        })?;
+        let keys = &self.keys;
+        let inserted = self
+            .index
+            .try_insert_by(query, handle, |index| keys.get(index), matches)?;
+        if inserted {
+            self.keys.push(key);
+        }
+        Ok(inserted)
+    }
+
+    /// Clear key storage and index while retaining their capacities.
+    pub fn clear(&mut self) {
+        self.keys.clear();
+        self.index.clear();
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ViewFingerprint(u64);
+
+impl ExactKeyFingerprint for ViewFingerprint {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.0
+    }
+}
+
+impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend<K> {
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn lookup<Q: ExactKeyView + ?Sized>(
+        &self,
+        query: &Q,
+    ) -> Result<Option<usize>, ExactKeyAccessError> {
+        let fingerprint = ViewFingerprint(exact_key_view_fingerprint(query)?);
+        self.index.get_by(
+            &fingerprint,
+            |handle| self.keys.get(handle),
+            |stored, _| exact_key_views_equal(stored, query),
+        )
+    }
+
+    fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError> {
+        let requested_bytes = self
+            .keys
+            .len()
+            .checked_add(additional)
+            .and_then(|count| count.checked_mul(std::mem::size_of::<K>()))
+            .ok_or(ExactKeyAccessError::Allocation {
+                requested_bytes: usize::MAX,
+            })?;
+        self.keys
+            .try_reserve(additional)
+            .map_err(|_| ExactKeyAccessError::Allocation { requested_bytes })?;
+        if !self.index.is_dense() {
+            self.index
+                .reserve_sparse_entries(additional)
+                .map_err(index_access_error)?;
+        }
+        Ok(())
+    }
+
+    fn insert(&mut self, key: K, handle: usize) -> Result<(), ExactKeyAccessError> {
+        if handle != self.keys.len() {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
+        self.reserve_insert(1)?;
+        let fingerprint = ViewFingerprint(exact_key_view_fingerprint(&key)?);
+        if ExactKeyView::exact_key_fingerprint(&key)? != fingerprint.0 {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
+        if !self
+            .index
+            .try_insert_by(
+                &fingerprint,
+                handle,
+                |held| self.keys.get(held),
+                |stored, _| exact_key_views_equal(stored, &key),
+            )
+            .map_err(|error| match error {
+                ExactKeyIndexInsertError::Index(error) => index_access_error(error),
+                ExactKeyIndexInsertError::Projection(error) => error,
+            })?
+        {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
+        self.keys.push(key);
+        Ok(())
+    }
+
+    fn visit_key<V>(&self, handle: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        let key = self
+            .keys
+            .get(handle)
+            .ok_or(ExactKeyAccessError::UnknownHandle)?;
+        key.visit_chunks(visitor)
+    }
+
+    fn retained_capacity_bytes(&self) -> usize {
+        self.retained_capacity_bytes()
+    }
+}
+
+fn index_access_error(error: ExactKeyIndexError) -> ExactKeyAccessError {
+    match error {
+        ExactKeyIndexError::Allocation { requested_bytes } => {
+            ExactKeyAccessError::Allocation { requested_bytes }
+        }
+        ExactKeyIndexError::InvalidDomain => ExactKeyAccessError::KeyMismatch,
+    }
+}
+
 impl<T: ExactKeyFingerprint + ?Sized> ExactKeyFingerprint for &T {
     fn exact_key_fingerprint(&self) -> u64 {
         (**self).exact_key_fingerprint()
@@ -76,19 +516,19 @@ impl ExactKeyFingerprint for [u8] {
 
 impl ExactKeyFingerprint for Vec<u8> {
     fn exact_key_fingerprint(&self) -> u64 {
-        self.as_slice().exact_key_fingerprint()
+        ExactKeyFingerprint::exact_key_fingerprint(self.as_slice())
     }
 }
 
 impl ExactKeyFingerprint for Box<[u8]> {
     fn exact_key_fingerprint(&self) -> u64 {
-        self.as_ref().exact_key_fingerprint()
+        ExactKeyFingerprint::exact_key_fingerprint(self.as_ref())
     }
 }
 
 impl<const N: usize> ExactKeyFingerprint for [u8; N] {
     fn exact_key_fingerprint(&self) -> u64 {
-        self.as_slice().exact_key_fingerprint()
+        ExactKeyFingerprint::exact_key_fingerprint(self.as_slice())
     }
 }
 
@@ -153,6 +593,18 @@ impl Default for ExactKeyIndex {
 
 #[implements("FR-1097-AC-8")]
 impl ExactKeyIndex {
+    /// Size of one occupied exact-index entry, excluding its empty marker.
+    #[must_use]
+    pub const fn index_entry_size_bytes() -> usize {
+        StateKeyIndex::<std::collections::hash_map::RandomState>::index_entry_size_bytes()
+    }
+
+    /// Size of one allocated exact-index slot, including its empty marker.
+    #[must_use]
+    pub const fn slot_entry_size_bytes() -> usize {
+        StateKeyIndex::<std::collections::hash_map::RandomState>::slot_entry_size_bytes()
+    }
+
     /// Create an exact sparse index with fallible hash-table growth.
     #[must_use]
     pub fn sparse() -> Self {
@@ -438,7 +890,32 @@ impl ExactKeyIndex {
 
 #[cfg(test)]
 mod tests {
-    use super::ExactKeyFingerprintBuilder;
+    use super::{
+        ExactKeyAccessError, ExactKeyBackend, ExactKeyFingerprintBuilder, ExactKeyView,
+        MemoryBackend,
+    };
+
+    struct SplitKey<'a>(&'a [&'a [u8]]);
+
+    impl ExactKeyView for SplitKey<'_> {
+        fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+        where
+            V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+        {
+            for chunk in self.0 {
+                visitor(chunk)?;
+            }
+            Ok(())
+        }
+
+        fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+            self.0.iter().try_fold(0_u64, |length, chunk| {
+                length
+                    .checked_add(u64::try_from(chunk.len()).map_err(|_| ExactKeyAccessError::Read)?)
+                    .ok_or(ExactKeyAccessError::Read)
+            })
+        }
+    }
 
     #[test]
     fn fingerprint_is_independent_of_chunk_boundaries_and_frames_length() {
@@ -455,6 +932,24 @@ mod tests {
 
         assert_eq!(whole.finish(), split.finish());
         assert_ne!(whole.finish(), shorter.finish());
+    }
+
+    #[test]
+    fn memory_backend_reads_chunked_keys_without_materializing_the_query() {
+        let mut backend = MemoryBackend::<Vec<u8>>::new();
+        backend.insert(b"canonical key".to_vec(), 0).unwrap();
+        let chunks: &[&[u8]] = &[b"canonical", b" ", b"key"];
+        let query = SplitKey(chunks);
+
+        assert_eq!(backend.lookup(&query).unwrap(), Some(0));
+        assert_eq!(
+            backend
+                .with_key(0, |view| super::exact_key_views_equal(view, &query)
+                    .unwrap())
+                .unwrap(),
+            true
+        );
+        assert_eq!(backend.lookup(&b"canonical ke"[..]).unwrap(), None);
     }
 }
 

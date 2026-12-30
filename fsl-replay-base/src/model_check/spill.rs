@@ -15,8 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fsl_eval::simulation::StateKey;
 use fsl_eval_kernel::exact_key_index::{
-    ExactKeyFingerprint, ExactKeyFingerprintBuilder, ExactKeyIndex, ExactKeyIndexError,
-    ExactKeyIndexInsertError,
+    exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyFingerprint,
+    ExactKeyFingerprintBuilder, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
+    ExactKeyView,
 };
 
 mod journal;
@@ -52,6 +53,8 @@ pub struct SpillStorageError {
     pub category: &'static str,
     /// The segment, when the operation targets one.
     pub segment: Option<u64>,
+    /// Requested resident bytes when the failure was a memory reservation.
+    pub requested_bytes: Option<u64>,
 }
 
 /// A private directory whose lifetime belongs to one model-check run.
@@ -81,6 +84,14 @@ pub struct Frontier {
     memory_ceiling_bytes: Option<u64>,
 }
 
+/// A fully staged frontier append. Committing it performs no I/O or growth.
+#[derive(Debug)]
+pub struct PreparedFrontierPush {
+    handle: usize,
+    written: Option<u64>,
+    pending: u64,
+}
+
 /// An exact or fingerprint identity index with one in-memory or disk strategy.
 #[derive(Debug)]
 pub struct SeenSet {
@@ -90,6 +101,116 @@ pub struct SeenSet {
     slots: u64,
     next_index_segment: u64,
     entries: u64,
+}
+
+/// Backend adapter that gives the C2 store one exact membership/read owner
+/// over the existing in-memory or spill-backed seen index.
+#[derive(Debug)]
+pub struct SeenSetBackend<K> {
+    seen: SeenSet,
+    scratch: Option<Scratch>,
+    memory_ceiling_bytes: Option<u64>,
+    key: std::marker::PhantomData<fn() -> K>,
+}
+
+impl<K> SeenSetBackend<K> {
+    /// Create one backend, spilling on its first insertion when a ceiling is
+    /// supplied.
+    #[must_use]
+    pub fn new(memory_ceiling_bytes: Option<u64>) -> Self {
+        Self {
+            seen: SeenSet::new(),
+            scratch: None,
+            memory_ceiling_bytes,
+            key: std::marker::PhantomData,
+        }
+    }
+
+    /// Take ownership of one already-populated root index without copying it.
+    /// The C2 store becomes the sole owner of its membership history.
+    pub fn from_seen(
+        seen: SeenSet,
+        scratch: Option<Scratch>,
+        memory_ceiling_bytes: Option<u64>,
+    ) -> Self {
+        Self {
+            seen,
+            scratch,
+            memory_ceiling_bytes,
+            key: std::marker::PhantomData,
+        }
+    }
+
+    /// Close and remove any private spill directory.
+    pub fn close(&mut self) -> Result<(), SpillStorageError> {
+        self.seen.close()?;
+        self.scratch.as_mut().map_or(Ok(()), Scratch::remove)
+    }
+}
+
+impl<K: AsRef<[u8]>> fsl_eval_kernel::exact_key_index::ExactKeyBackend<K> for SeenSetBackend<K> {
+    fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    fn lookup<Q: ExactKeyView + ?Sized>(
+        &self,
+        query: &Q,
+    ) -> Result<Option<usize>, ExactKeyAccessError> {
+        // SeenSet lookup mutates only file cursors, so the backend can expose
+        // an immutable lookup boundary through its internally owned handles.
+        self.seen.get_view(query).map_err(spill_access_error)
+    }
+
+    fn reserve_insert(&mut self, _additional: usize) -> Result<(), ExactKeyAccessError> {
+        Ok(())
+    }
+
+    fn insert(&mut self, key: K, handle: usize) -> Result<(), ExactKeyAccessError> {
+        if handle != self.seen.len() {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
+        self.seen
+            .insert(
+                key.as_ref(),
+                handle,
+                self.memory_ceiling_bytes,
+                &mut self.scratch,
+            )
+            .map_err(spill_access_error)
+    }
+
+    fn visit_key<V>(&self, handle: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        self.seen
+            .with_key(handle, |view| view.visit_chunks(visitor))
+            .map_err(spill_access_error)?
+    }
+
+    fn retained_capacity_bytes(&self) -> usize {
+        self.seen.retained_capacity_bytes()
+    }
+
+    fn close(&mut self) -> Result<(), ExactKeyAccessError> {
+        SeenSetBackend::close(self).map_err(spill_access_error)
+    }
+}
+
+fn spill_access_error(error: SpillStorageError) -> ExactKeyAccessError {
+    if error.category == "allocation" {
+        ExactKeyAccessError::Allocation {
+            requested_bytes: error
+                .requested_bytes
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .unwrap_or(usize::MAX),
+        }
+    } else if matches!(error.operation, "write" | "flush" | "close") {
+        ExactKeyAccessError::Write
+    } else {
+        ExactKeyAccessError::Read
+    }
 }
 
 #[cfg(feature = "capacity-measure")]
@@ -146,12 +267,23 @@ impl<'a> MemoryQuery<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
-            fingerprint: bytes.exact_key_fingerprint(),
+            fingerprint: ExactKeyFingerprint::exact_key_fingerprint(bytes),
         }
     }
 }
 
 impl ExactKeyFingerprint for MemoryQuery<'_> {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+}
+
+struct MemoryViewQuery<'a, Q: ?Sized> {
+    view: &'a Q,
+    fingerprint: u64,
+}
+
+impl<Q: ?Sized> ExactKeyFingerprint for MemoryViewQuery<'_, Q> {
     fn exact_key_fingerprint(&self) -> u64 {
         self.fingerprint
     }
@@ -215,6 +347,41 @@ impl MemorySeenSet {
             Err(never) => match never {},
         };
         self.ranges.get(handle).map(|range| range.index)
+    }
+
+    fn get_view<Q: ExactKeyView + ?Sized>(
+        &self,
+        view: &Q,
+    ) -> Result<Option<usize>, ExactKeyAccessError> {
+        let query = MemoryViewQuery {
+            view,
+            fingerprint: exact_key_view_fingerprint(view)?,
+        };
+        let handle = self.index.get_by(
+            &query,
+            |handle| self.ranges.get(handle),
+            |stored, query| {
+                if stored.fingerprint != query.fingerprint {
+                    return Ok(false);
+                }
+                let Some(end) = stored.offset.checked_add(stored.len) else {
+                    return Err(ExactKeyAccessError::Read);
+                };
+                let bytes = self
+                    .keys
+                    .get(stored.offset..end)
+                    .ok_or(ExactKeyAccessError::Read)?;
+                exact_key_views_equal(&bytes, query.view)
+            },
+        )?;
+        match handle {
+            Some(handle) => self
+                .ranges
+                .get(handle)
+                .map(|range| Some(range.index))
+                .ok_or(ExactKeyAccessError::Read),
+            None => Ok(None),
+        }
     }
 
     fn find_slot(&self, identity: &[u8]) -> Option<usize> {
@@ -542,10 +709,129 @@ impl SeenSet {
         }
     }
 
+    /// Start with one admitted dense membership domain.
+    ///
+    /// This is a representation choice for finite indexed workloads. Exact
+    /// key comparison still resolves collisions within a dense slot.
+    pub fn with_dense_index(domain_size: usize) -> Result<Self, ExactKeyAccessError> {
+        let index = ExactKeyIndex::dense(domain_size).map_err(|error| match error {
+            ExactKeyIndexError::Allocation { requested_bytes } => {
+                ExactKeyAccessError::Allocation { requested_bytes }
+            }
+            ExactKeyIndexError::InvalidDomain => ExactKeyAccessError::KeyMismatch,
+        })?;
+        Ok(Self {
+            memory: MemorySeenSet {
+                index,
+                ..MemorySeenSet::default()
+            },
+            key_segment: None,
+            index_segment: None,
+            slots: 0,
+            next_index_segment: 2,
+            entries: 0,
+        })
+    }
+
     /// Find an exact key or fingerprint in memory or through the disk index.
     #[implements("FR-126-AC-34")]
-    pub fn get(&mut self, identity: &[u8]) -> Result<Option<usize>, SpillStorageError> {
-        self.lookup(Identity::Bytes(identity))
+    pub fn get(&self, identity: &[u8]) -> Result<Option<usize>, SpillStorageError> {
+        self.lookup(Identity::<[u8]>::Bytes(identity))
+    }
+
+    /// Look up an exact logical key through an arbitrary borrowed chunk view.
+    pub fn get_view<Q: ExactKeyView + ?Sized>(
+        &self,
+        view: &Q,
+    ) -> Result<Option<usize>, SpillStorageError> {
+        let len = view
+            .exact_len()
+            .map_err(|_| invalid_segment("seen-set", "read"))?;
+        self.lookup(Identity::<Q>::View { view, len })
+    }
+
+    /// Number of retained C2 handles.
+    pub fn len(&self) -> usize {
+        if self.key_segment.is_some() {
+            usize::try_from(self.entries).unwrap_or(usize::MAX)
+        } else {
+            self.memory.ranges.len()
+        }
+    }
+
+    /// Resident exact-key and index capacity used by the in-memory strategy.
+    pub fn retained_capacity_bytes(&self) -> usize {
+        if self.key_segment.is_some() {
+            0
+        } else {
+            self.memory
+                .index
+                .retained_capacity_bytes()
+                .saturating_add(
+                    self.memory
+                        .ranges
+                        .capacity()
+                        .saturating_mul(size_of::<MemorySeenKey>()),
+                )
+                .saturating_add(self.memory.keys.capacity())
+        }
+    }
+
+    /// Lend one exact retained key through an in-memory or spill-backed view.
+    pub fn with_key<R>(
+        &self,
+        handle: usize,
+        visit: impl FnOnce(SeenKeyView<'_>) -> R,
+    ) -> Result<R, SpillStorageError> {
+        if let Some(keys) = &self.key_segment {
+            let file_len = keys
+                .metadata()
+                .map_err(|error| failure("seen-set", "read", error, Some(0)))?
+                .len();
+            let mut record_offset = 0_u64;
+            let mut header = [0_u8; 16];
+            while record_offset < file_len {
+                inject("seen-set", "read", Some(0))?;
+                keys.read_exact_at(&mut header, record_offset)
+                    .map_err(|error| failure("seen-set", "read", error, Some(0)))?;
+                let len = u64::from_le_bytes(header[..8].try_into().expect("8 bytes"));
+                let found = u64::from_le_bytes(header[8..].try_into().expect("8 bytes"));
+                let value_offset = record_offset
+                    .checked_add(16)
+                    .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+                let end = value_offset
+                    .checked_add(len)
+                    .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+                if end > file_len {
+                    return Err(invalid_segment("seen-set", "read"));
+                }
+                if found < self.entries && usize::try_from(found).ok() == Some(handle) {
+                    return Ok(visit(SeenKeyView::File(FileKeyView {
+                        file: keys,
+                        offset: value_offset,
+                        len,
+                    })));
+                }
+                record_offset = end;
+            }
+            return Err(invalid_segment("seen-set", "read"));
+        }
+        let range = self
+            .memory
+            .ranges
+            .iter()
+            .find(|range| range.index == handle)
+            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+        let end = range
+            .offset
+            .checked_add(range.len)
+            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+        let bytes = self
+            .memory
+            .keys
+            .get(range.offset..end)
+            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+        Ok(visit(SeenKeyView::Memory(bytes)))
     }
 
     /// Look up a variable-length identity without materializing the range.
@@ -557,15 +843,18 @@ impl SeenSet {
         len: u64,
     ) -> Result<Option<usize>, SpillStorageError> {
         journal.range(offset, len)?;
-        self.lookup(Identity::Range {
+        self.lookup(Identity::<[u8]>::Range {
             journal,
             offset,
             len,
         })
     }
 
-    fn lookup(&mut self, identity: Identity<'_>) -> Result<Option<usize>, SpillStorageError> {
-        if let (Some(keys), Some(index)) = (&mut self.key_segment, &mut self.index_segment) {
+    fn lookup<Q: ExactKeyView + ?Sized>(
+        &self,
+        identity: Identity<'_, Q>,
+    ) -> Result<Option<usize>, SpillStorageError> {
+        if let (Some(keys), Some(index)) = (&self.key_segment, &self.index_segment) {
             let hash = identity.hash()?;
             let mut slot = hash % self.slots;
             for _ in 0..self.slots {
@@ -574,12 +863,16 @@ impl SeenSet {
                 if stored_hash == 0 {
                     return Ok(None);
                 }
+                let stored_index = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
+                if stored_index >= self.entries {
+                    return Ok(None);
+                }
                 if stored_hash == hash {
                     let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
                     let stored_index =
                         u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                     let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                    if seen_key_matches(keys, offset, len, identity)? {
+                    if seen_key_matches(keys, offset, len, &identity)? {
                         return usize::try_from(stored_index)
                             .map(Some)
                             .map_err(|_| invalid_segment("seen-set", "verify"));
@@ -591,6 +884,10 @@ impl SeenSet {
         }
         match identity {
             Identity::Bytes(bytes) => Ok(self.memory.get(bytes)),
+            Identity::View { view, .. } => self
+                .memory
+                .get_view(view)
+                .map_err(|_| invalid_segment("seen-set", "read")),
             Identity::Range { .. } if self.memory.is_empty() => Ok(None),
             Identity::Range { .. } => Err(invalid_segment("seen-set", "verify")),
         }
@@ -606,7 +903,7 @@ impl SeenSet {
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
         if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
-            self.store(Identity::Bytes(identity), index, scratch)?;
+            self.store(Identity::<[u8]>::Bytes(identity), index, scratch)?;
         } else if self.memory.find_slot(identity).is_some() {
             self.memory
                 .insert_reserved(identity, index)
@@ -652,7 +949,7 @@ impl SeenSet {
     ) -> Result<(), SpillStorageError> {
         journal.range(offset, len)?;
         self.store(
-            Identity::Range {
+            Identity::<[u8]>::Range {
                 journal,
                 offset,
                 len,
@@ -662,9 +959,9 @@ impl SeenSet {
         )
     }
 
-    fn store(
+    fn store<Q: ExactKeyView + ?Sized>(
         &mut self,
-        identity: Identity<'_>,
+        identity: Identity<'_, Q>,
         index: usize,
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
@@ -737,7 +1034,18 @@ impl SeenSet {
                 let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
                 let index = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                 let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                place_seen_index(&mut next, new_slots, segment, hash, offset, index, len)?;
+                if index < self.entries {
+                    place_seen_index(
+                        &mut next,
+                        new_slots,
+                        segment,
+                        hash,
+                        offset,
+                        index,
+                        len,
+                        self.entries,
+                    )?;
+                }
             }
         }
         verify_seen_index(&mut next, new_slots, segment)?;
@@ -749,13 +1057,13 @@ impl SeenSet {
         Scratch::close_segment_at("seen-set", old_segment, &mut replaced)
     }
 
-    fn insert_disk(
+    fn insert_disk<Q: ExactKeyView + ?Sized>(
         &mut self,
-        identity: Identity<'_>,
+        identity: Identity<'_, Q>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
         let keys = self.key_segment.as_mut().expect("key segment exists");
-        let offset = append_seen_key(keys, identity, index_value)?;
+        let offset = append_seen_key(keys, &identity, index_value)?;
         let index = self.index_segment.as_mut().expect("index segment exists");
         place_seen_index(
             index,
@@ -765,6 +1073,7 @@ impl SeenSet {
             offset,
             u64::try_from(index_value).map_err(|_| invalid_segment("seen-set", "verify"))?,
             identity.len(),
+            self.entries,
         )?;
         inject("seen-set", "flush", Some(0))?;
         keys.flush()
@@ -806,6 +1115,10 @@ fn memory_reserve_error(error: MemoryReserveFailure) -> SpillStorageError {
         operation: "reserve",
         category,
         segment: None,
+        requested_bytes: match error {
+            MemoryReserveFailure::Allocation(bytes) => Some(bytes),
+            _ => None,
+        },
     }
 }
 
@@ -880,15 +1193,35 @@ impl Frontier {
         handle: usize,
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
+        let prepared = self.prepare_push_back(handle, scratch)?;
+        self.commit_push_back(prepared);
+        Ok(())
+    }
+
+    /// Stage an append without making it visible to `pop_front`.
+    ///
+    /// For a disk-backed queue, the bytes are written and verified at the
+    /// current unpublished tail. Dropping the token leaves `pending` and
+    /// `written` unchanged, so a later preparation can replace that tail.
+    pub fn prepare_push_back(
+        &mut self,
+        handle: usize,
+        scratch: &mut Option<Scratch>,
+    ) -> Result<PreparedFrontierPush, SpillStorageError> {
         let handle = u64::try_from(handle).map_err(|_| SpillStorageError {
             store: "frontier",
             operation: "verify",
             category: "handle_out_of_range",
             segment: Some(0),
+            requested_bytes: None,
         })?;
         if self.segment.is_none() && self.memory_ceiling_bytes.is_some() {
             self.spill(scratch)?;
         }
+        let pending = self
+            .pending
+            .checked_add(1)
+            .ok_or_else(|| invalid_segment("frontier", "verify"))?;
         if let Some(segment) = &mut self.segment {
             let written = self
                 .written
@@ -899,7 +1232,8 @@ impl Frontier {
                 .ok_or_else(|| invalid_segment("frontier", "verify"))?;
             inject("frontier", "write", Some(0))?;
             segment
-                .seek(SeekFrom::End(0))
+                .set_len(expected.saturating_sub(8))
+                .and_then(|_| segment.seek(SeekFrom::Start(expected.saturating_sub(8))))
                 .and_then(|_| segment.write_all(&handle.to_le_bytes()))
                 .map_err(|error| failure("frontier", "write", error, Some(0)))?;
             inject("frontier", "flush", Some(0))?;
@@ -915,21 +1249,45 @@ impl Frontier {
             {
                 return Err(invalid_segment("frontier", "verify"));
             }
-            self.written = written;
-        } else {
-            self.memory
-                .push_back(usize::try_from(handle).map_err(|_| SpillStorageError {
+            Ok(PreparedFrontierPush {
+                handle: usize::try_from(handle).map_err(|_| SpillStorageError {
                     store: "frontier",
                     operation: "verify",
                     category: "handle_out_of_range",
                     segment: Some(0),
-                })?);
+                    requested_bytes: None,
+                })?,
+                written: Some(written),
+                pending,
+            })
+        } else {
+            let handle = usize::try_from(handle).map_err(|_| SpillStorageError {
+                store: "frontier",
+                operation: "verify",
+                category: "handle_out_of_range",
+                segment: Some(0),
+                requested_bytes: None,
+            })?;
+            self.memory.try_reserve(1).map_err(|_| {
+                memory_reserve_error(MemoryReserveFailure::Allocation(size_of::<usize>() as u64))
+            })?;
+            Ok(PreparedFrontierPush {
+                handle,
+                written: None,
+                pending,
+            })
         }
-        self.pending = self
-            .pending
-            .checked_add(1)
-            .ok_or_else(|| invalid_segment("frontier", "verify"))?;
-        Ok(())
+    }
+
+    /// Make a prepared append visible. The token can only be created by this
+    /// queue after its bytes and capacity have been staged.
+    pub fn commit_push_back(&mut self, prepared: PreparedFrontierPush) {
+        if let Some(written) = prepared.written {
+            self.written = written;
+        } else {
+            self.memory.push_back(prepared.handle);
+        }
+        self.pending = prepared.pending;
     }
 
     /// Take the oldest handle, restoring the exact breadth-first order.
@@ -954,6 +1312,7 @@ impl Frontier {
                 operation: "verify",
                 category: "handle_out_of_range",
                 segment: Some(0),
+                requested_bytes: None,
             })?
         } else {
             self.memory
@@ -1069,6 +1428,7 @@ impl Scratch {
             operation: "create",
             category: "other",
             segment: None,
+            requested_bytes: None,
         })
     }
 
@@ -1213,9 +1573,91 @@ impl Drop for Scratch {
     }
 }
 
+/// Borrowed exact key provided by the spill backend without erasing its type.
+pub enum SeenKeyView<'a> {
+    /// Key bytes held in the in-memory seen set.
+    Memory(&'a [u8]),
+    /// Key bytes read from a retained spill segment.
+    File(FileKeyView<'a>),
+}
+
+impl ExactKeyView for SeenKeyView<'_> {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        match self {
+            Self::Memory(bytes) => bytes.visit_chunks(visitor),
+            Self::File(view) => view.visit_chunks(visitor),
+        }
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        match self {
+            Self::Memory(bytes) => bytes.exact_len(),
+            Self::File(view) => view.exact_len(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-enum Identity<'a> {
+/// Read-only file slice used by a spill-backed `SeenSet` key loan.
+pub struct FileKeyView<'a> {
+    file: &'a File,
+    offset: u64,
+    len: u64,
+}
+
+impl ExactKeyView for FileKeyView<'_> {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        let mut buffer = [0_u8; 32];
+        let mut offset = 0_u64;
+        while offset < self.len {
+            let count = usize::try_from((self.len - offset).min(buffer.len() as u64))
+                .map_err(|_| ExactKeyAccessError::Read)?;
+            let copied = self.read_at(offset, &mut buffer[..count])?;
+            if copied != count {
+                return Err(ExactKeyAccessError::Read);
+            }
+            visitor(&buffer[..copied])?;
+            offset = offset
+                .checked_add(u64::try_from(copied).map_err(|_| ExactKeyAccessError::Read)?)
+                .ok_or(ExactKeyAccessError::Read)?;
+        }
+        Ok(())
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        Ok(self.len)
+    }
+
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize, ExactKeyAccessError> {
+        if offset >= self.len || output.is_empty() {
+            return Ok(0);
+        }
+        let count = usize::try_from((self.len - offset).min(output.len() as u64))
+            .map_err(|_| ExactKeyAccessError::Read)?;
+        let absolute = self
+            .offset
+            .checked_add(offset)
+            .ok_or(ExactKeyAccessError::Read)?;
+        inject("seen-set", "read", Some(0)).map_err(|_| ExactKeyAccessError::Read)?;
+        self.file
+            .read_exact_at(&mut output[..count], absolute)
+            .map_err(|_| ExactKeyAccessError::Read)?;
+        Ok(count)
+    }
+}
+
+enum Identity<'a, Q: ?Sized> {
     Bytes(&'a [u8]),
+    View {
+        view: &'a Q,
+        len: u64,
+    },
     Range {
         journal: &'a Journal,
         offset: u64,
@@ -1223,16 +1665,17 @@ enum Identity<'a> {
     },
 }
 
-impl Identity<'_> {
-    fn len(self) -> u64 {
+impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
+    fn len(&self) -> u64 {
         match self {
             Self::Bytes(bytes) => bytes.len() as u64,
-            Self::Range { len, .. } => len,
+            Self::View { len, .. } => *len,
+            Self::Range { len, .. } => *len,
         }
     }
 
     fn chunks(
-        self,
+        &self,
         mut visit: impl FnMut(&[u8]) -> Result<bool, SpillStorageError>,
     ) -> Result<bool, SpillStorageError> {
         match self {
@@ -1243,11 +1686,26 @@ impl Identity<'_> {
                     }
                 }
             }
+            Self::View { view, .. } => {
+                let mut keep_going = true;
+                view.visit_chunks(&mut |chunk| {
+                    if keep_going {
+                        keep_going = visit(chunk).map_err(|error| match error {
+                            SpillStorageError { .. } => ExactKeyAccessError::Read,
+                        })?;
+                    }
+                    Ok(())
+                })
+                .map_err(|_| invalid_segment("seen-set", "read"))?;
+                return Ok(keep_going);
+            }
             Self::Range {
                 journal,
-                mut offset,
-                mut len,
+                offset,
+                len,
             } => {
+                let mut offset = *offset;
+                let mut len = *len;
                 let mut window = [0; 32];
                 while len != 0 {
                     let count = len.min(32);
@@ -1264,7 +1722,7 @@ impl Identity<'_> {
         Ok(true)
     }
 
-    fn hash(self) -> Result<u64, SpillStorageError> {
+    fn hash(&self) -> Result<u64, SpillStorageError> {
         let mut fingerprint = ExactKeyFingerprintBuilder::default();
         self.chunks(|chunk| {
             fingerprint
@@ -1294,9 +1752,9 @@ fn prepare_seen_index(index: &mut File, slots: u64, segment: u64) -> Result<(), 
     verify_seen_index(index, slots, segment)
 }
 
-fn append_seen_key(
+fn append_seen_key<Q: ExactKeyView + ?Sized>(
     keys: &mut File,
-    identity: Identity<'_>,
+    identity: &Identity<'_, Q>,
     value: usize,
 ) -> Result<u64, SpillStorageError> {
     let segment = 0;
@@ -1323,17 +1781,16 @@ fn append_seen_key(
     Ok(offset)
 }
 
-fn seen_key_matches(
-    keys: &mut File,
+fn seen_key_matches<Q: ExactKeyView + ?Sized>(
+    keys: &File,
     offset: u64,
     expected_len: u64,
-    identity: Identity<'_>,
+    identity: &Identity<'_, Q>,
 ) -> Result<bool, SpillStorageError> {
     let segment = 0;
     inject("seen-set", "read", Some(segment))?;
     let mut header = [0; 16];
-    keys.seek(SeekFrom::Start(offset))
-        .and_then(|_| keys.read_exact(&mut header))
+    keys.read_exact_at(&mut header, offset)
         .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
     let stored_len = u64::from_le_bytes(header[..8].try_into().expect("8 bytes"));
     if stored_len != expected_len {
@@ -1343,23 +1800,27 @@ fn seen_key_matches(
         return Ok(false);
     }
     let mut buffer = [0; 32];
+    let mut data_offset = offset
+        .checked_add(16)
+        .ok_or_else(|| invalid_segment("seen-set", "read"))?;
     identity.chunks(|chunk| {
-        keys.read_exact(&mut buffer[..chunk.len()])
+        inject("seen-set", "read", Some(segment))?;
+        keys.read_exact_at(&mut buffer[..chunk.len()], data_offset)
             .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
+        data_offset = data_offset
+            .checked_add(
+                u64::try_from(chunk.len()).map_err(|_| invalid_segment("seen-set", "read"))?,
+            )
+            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
         Ok(&buffer[..chunk.len()] == chunk)
     })
 }
 
-fn read_seen_slot(
-    index: &mut File,
-    slot: u64,
-    segment: u64,
-) -> Result<[u8; 32], SpillStorageError> {
+fn read_seen_slot(index: &File, slot: u64, segment: u64) -> Result<[u8; 32], SpillStorageError> {
     inject("seen-set", "read", Some(segment))?;
     let mut bytes = [0; 32];
     index
-        .seek(SeekFrom::Start(slot_offset(slot)?))
-        .and_then(|_| index.read_exact(&mut bytes))
+        .read_exact_at(&mut bytes, slot_offset(slot)?)
         .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
     Ok(bytes)
 }
@@ -1372,6 +1833,7 @@ fn place_seen_index(
     offset: u64,
     value: u64,
     len: u64,
+    published_entries: u64,
 ) -> Result<(), SpillStorageError> {
     if slots == 0 || hash == 0 {
         return Err(invalid_segment("seen-set", "verify"));
@@ -1386,7 +1848,9 @@ fn place_seen_index(
         let existing = read_seen_slot(index, slot, segment)?;
         #[cfg(feature = "test-support")]
         roots::observe(std::mem::size_of_val(&record) + std::mem::size_of_val(&existing));
-        if u64::from_le_bytes(existing[..8].try_into().expect("8 bytes")) == 0 {
+        let existing_hash = u64::from_le_bytes(existing[..8].try_into().expect("8 bytes"));
+        let existing_index = u64::from_le_bytes(existing[16..24].try_into().expect("8 bytes"));
+        if existing_hash == 0 || existing_index >= published_entries {
             inject("seen-set", "write", Some(segment))?;
             index
                 .seek(SeekFrom::Start(slot_offset(slot)?))
@@ -1445,6 +1909,7 @@ fn failure(
             _ => "other",
         },
         segment,
+        requested_bytes: None,
     }
 }
 
@@ -1454,6 +1919,7 @@ fn invalid_segment(store: &'static str, operation: &'static str) -> SpillStorage
         operation,
         category: "invalid-data",
         segment: Some(0),
+        requested_bytes: None,
     }
 }
 
@@ -1482,6 +1948,7 @@ fn inject(
             operation,
             category: "other",
             segment,
+            requested_bytes: None,
         });
     }
     let _ = (store, operation, segment);

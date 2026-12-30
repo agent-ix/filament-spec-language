@@ -81,9 +81,14 @@ pub(super) enum PredecessorRecord {
     Step {
         parent: usize,
     },
+    RetainedStep {
+        parent: usize,
+        occurrence: usize,
+        choice: Option<u128>,
+    },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct PredecessorDetails {
     pub occurrence: ActionOccurrence,
     pub choice: NativeRank,
@@ -113,7 +118,9 @@ impl PredecessorView<'_> {
     pub fn root_ordinal(&self) -> Option<RootOrdinal> {
         match self.record {
             PredecessorRecord::Root(ordinal) => Some(*ordinal),
-            PredecessorRecord::GeneralStep { .. } | PredecessorRecord::Step { .. } => None,
+            PredecessorRecord::GeneralStep { .. }
+            | PredecessorRecord::Step { .. }
+            | PredecessorRecord::RetainedStep { .. } => None,
         }
     }
 
@@ -129,6 +136,7 @@ impl PredecessorView<'_> {
                 let details = self.details?;
                 (*parent, details.occurrence, details.choice, Some(details))
             }
+            PredecessorRecord::RetainedStep { .. } => return None,
         };
         Some(PredecessorStep {
             parent: StoreProductStateId::new(self.owner, parent),
@@ -138,6 +146,35 @@ impl PredecessorView<'_> {
             permutation: details.and_then(|details| details.permutation.as_ref()),
         })
     }
+
+    /// Generic retained-graph first predecessor, keyed to one ordered
+    /// expansion occurrence and its optional selected choice.
+    pub fn retained_step(&self) -> Option<RetainedPredecessorStep> {
+        let PredecessorRecord::RetainedStep {
+            parent,
+            occurrence,
+            choice,
+        } = self.record
+        else {
+            return None;
+        };
+        Some(RetainedPredecessorStep {
+            parent: StoreProductStateId::new(self.owner, *parent),
+            occurrence: *occurrence,
+            choice: *choice,
+        })
+    }
+}
+
+/// Compact generic retained-graph first-predecessor data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RetainedPredecessorStep {
+    /// Already-published parent in the same store.
+    pub parent: StoreProductStateId,
+    /// Exact position in the producer's ordered expansion.
+    pub occurrence: usize,
+    /// Explicitly absent unless the producer selected a choice.
+    pub choice: Option<u128>,
 }
 
 /// Borrowed description of a state’s first-discovery edge.
@@ -175,6 +212,8 @@ pub enum StoreErrorCode {
     IdOverflow,
     /// A spill-backed read failed.
     Read,
+    /// A spill-backed retained-key write failed.
+    Write,
     /// A lazy key builder returned a key different from its borrowed probe.
     KeyMismatch,
     /// The requested product state identifier does not exist.

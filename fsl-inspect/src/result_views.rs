@@ -36,8 +36,16 @@ pub(crate) fn inspect_outcome<'a>(
     storage: &StorageBudget,
 ) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    outcome_view(document, occurrence_keys, emission, &mut budget, cancel, bounds, storage)
-        .map(|view| Staged::new(View::Outcome(view)))
+    outcome_view(
+        document,
+        occurrence_keys,
+        emission,
+        &mut budget,
+        cancel,
+        bounds,
+        storage,
+    )
+    .map(|view| Staged::new(View::Outcome(view)))
 }
 
 /// The outcome view; a locus past the bound of `budget` keeps its encoded
@@ -55,7 +63,8 @@ pub(crate) fn outcome_view<'a>(
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
             selector: String::from("outcome"),
-        }).into());
+        })
+        .into());
     }
     let mut projected = Vec::with_capacity(occurrence_keys.len());
     for (index, (diagnostic, occurrence_key)) in document
@@ -87,26 +96,30 @@ pub(crate) fn outcome_view<'a>(
                 if occurrence != &key.render(bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
-                    }).into());
+                    })
+                    .into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                         selector: key.render(bounds, storage)?,
-                    }).into());
+                    })
+                    .into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                             selector: key.render(bounds, storage)?,
-                        }).into());
+                        })
+                        .into());
                     }
                 }
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), None) => {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                     selector: occurrence.clone(),
-                }).into());
+                })
+                .into());
             }
             (Some(fsl_replay::OutcomeLocus::Artifact { .. }), None)
             | (Some(fsl_replay::OutcomeLocus::Located { .. }), None)
@@ -123,7 +136,8 @@ pub(crate) fn outcome_view<'a>(
             | (None, Some(_)) => {
                 return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                     selector: String::from("outcome occurrence key does not match its typed locus"),
-                }).into());
+                })
+                .into());
             }
         };
         for _ in &regions {
@@ -324,7 +338,7 @@ pub(crate) struct RetainedNodeView<'a, S, F> {
     pub state: Option<&'a S>,
     /// Canonical state key bytes, absent when the producer retained only a
     /// fingerprint identity.
-    pub key: Option<&'a [u8]>,
+    pub key: Option<Vec<u8>>,
     /// Breadth-first depth.
     pub depth: usize,
     /// Findings recorded at this state.
@@ -365,13 +379,26 @@ pub(crate) fn state_graph_view<'a, S, T, F, R>(
         if !budget.admit(cancel, || OmittedEntry::named("state", index.to_string()))? {
             continue;
         }
+        let id = exploration
+            .graph
+            .id_at(index)
+            .ok_or_else(|| StageFailure::Refused(InspectCause::UnavailableRetainedContent))?;
+        let key = exploration
+            .graph
+            .canonical_key(id)
+            .map_err(|_| StageFailure::Refused(InspectCause::UnavailableRetainedContent))?;
+        let parent = exploration
+            .graph
+            .first_parent(id)
+            .map_err(|_| StageFailure::Refused(InspectCause::UnavailableRetainedContent))?
+            .map(|parent| parent.index());
         states.push(RetainedNodeView {
             state: state.state.as_ref(),
-            key: state.key.as_deref(),
+            key,
             depth: state.depth,
             findings: &state.findings,
             expanded: state.expanded,
-            parent: state.parent,
+            parent,
         });
     }
     let mut transitions = Vec::with_capacity(exploration.graph.edges().len());
@@ -524,10 +551,11 @@ mod tests {
     #[trace("TC-782", "FR-297-AC-3")]
     #[test]
     fn counterexample_assignments_join_to_parameter_names_by_identity() {
-        let function = fsl_replay::QualifiedName::new(vec![
-            fsl_replay::test_support::fixture_identifier("seven"),
-        ])
-        .unwrap();
+        let function =
+            fsl_replay::QualifiedName::new(vec![fsl_replay::test_support::fixture_identifier(
+                "seven",
+            )])
+            .unwrap();
         let source = b"language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function seven using v(x: Int[0, 9], y: Int[0, 9]): Boolean pure { x < y }\n";

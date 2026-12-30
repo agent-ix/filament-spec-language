@@ -1016,19 +1016,38 @@ fn certificate(
 {
     let mut subjects = Vec::new();
     for (alias, graph) in request.relation.aliases().iter().zip(graphs) {
-        let mut states: Vec<_> = graph
-            .states()
-            .iter()
-            .map(|state| {
-                StateKey::from_canonical_bytes(
-                    state
-                        .key
-                        .as_ref()
-                        .expect("relation retains exact keys")
-                        .clone(),
-                )
-            })
-            .collect();
+        let mut states = Vec::new();
+        states
+            .try_reserve_exact(graph.states().len())
+            .map_err(|_| {
+                ModelRelationRefusal::Fault(InternalFault::new(
+                    "EN-1",
+                    "relation-state-key-allocation",
+                ))
+            })?;
+        for index in 0..graph.states().len() {
+            let id = graph.id_at(index).ok_or_else(|| {
+                ModelRelationRefusal::Fault(InternalFault::new(
+                    "EN-1",
+                    "relation-state-id",
+                ))
+            })?;
+            let bytes = graph
+                .canonical_key(id)
+                .map_err(|_| {
+                    ModelRelationRefusal::Fault(InternalFault::new(
+                        "EN-1",
+                        "relation-state-key-read",
+                    ))
+                })?
+                .ok_or_else(|| {
+                    ModelRelationRefusal::Fault(InternalFault::new(
+                        "EN-1",
+                        "relation-state-key-not-exact",
+                    ))
+                })?;
+            states.push(StateKey::from_canonical_bytes(bytes));
+        }
         states.sort();
         let mut executions = Vec::new();
         for ((name, operation), owner) in request
@@ -1058,20 +1077,18 @@ fn certificate(
                     })?;
                     let state_key = |id| {
                         graph
-                            .state(id)
-                            .map(|state| {
-                                StateKey::from_canonical_bytes(
-                                    state
-                                        .key
-                                        .as_ref()
-                                        .expect("relation retains exact keys")
-                                        .clone(),
-                                )
-                            })
+                            .canonical_key(id)
+                            .map_err(|_| {
+                                ModelRelationRefusal::Fault(InternalFault::new(
+                                    "EN-1",
+                                    "relation-edge-state-key-read",
+                                ))
+                            })?
+                            .map(StateKey::from_canonical_bytes)
                             .ok_or_else(|| {
                                 ModelRelationRefusal::Fault(InternalFault::new(
                                     "EN-1",
-                                    "relation-edge-state",
+                                    "relation-edge-state-key-not-exact",
                                 ))
                             })
                     };
