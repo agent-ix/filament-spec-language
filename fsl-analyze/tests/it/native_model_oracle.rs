@@ -4459,3 +4459,116 @@ fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
         );
     }
 }
+
+/// Exercise every reachable parent using the ordinary evaluator as the oracle.
+/// No native compiler is installed. Capture labels only because this test
+/// explicitly retains and compares every edge.
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
+    use fsl_bench::field_fixture::{fixture, Family, Variant};
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    };
+    use fsl_eval::simulation::ExpansionFailure;
+    use std::collections::{BTreeSet, VecDeque};
+
+    struct Edges<'a, 'b> {
+        ctx: &'a EvalContext<'b>,
+        edges: Vec<(Vec<u8>, Vec<u8>)>,
+        positions: u128,
+    }
+    impl SuccessorSink for Edges<'_, '_> {
+        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+            let occurrence = match event {
+                ExpansionEvent::Disabled { occurrence } => occurrence,
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                    self.edges.push((
+                        step.encode_transition(self.ctx).unwrap().to_vec(),
+                        step.post_state().bytes().to_vec(),
+                    ));
+                    step.occurrence()
+                }
+                other => panic!("unexpected Commit event {other:?}"),
+            };
+            assert_eq!(occurrence.ordinal().0, self.positions);
+            self.positions += 1;
+            Ok(())
+        }
+    }
+    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let keys = root.exec();
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap().remove(0);
+    let relation = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let other = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let mut scratch = ExpansionScratch::new(&mut []);
+    let mut seen = BTreeSet::new();
+    let mut queue = VecDeque::from([initial]);
+    while let Some(parent) = queue.pop_front() {
+        let packed = system.pack_state(&parent, &ctx).unwrap().unwrap();
+        let bytes = packed.with_row_bytes(|b| b.to_vec()).unwrap();
+        if !seen.insert(bytes) {
+            continue;
+        }
+        let ordinal = NativeParentOrdinal(seen.len() as u128);
+        let oracle = system.successors(&parent, &mut ctx).unwrap();
+        let mut actual = Edges {
+            ctx: &keys,
+            edges: Vec::new(),
+            positions: 0,
+        };
+        packed
+            .with_row_view(|row| {
+                assert_eq!(relation.holds(row).unwrap(), oracle.findings.is_empty());
+                assert!(relation
+                    .expand(
+                        row,
+                        &other.context(ordinal),
+                        &mut ctx,
+                        &mut scratch,
+                        &mut actual
+                    )
+                    .is_err());
+                assert_eq!(actual.positions, 0);
+                let summary = relation
+                    .expand(
+                        row,
+                        &relation.context(ordinal),
+                        &mut ctx,
+                        &mut scratch,
+                        &mut actual,
+                    )
+                    .unwrap();
+                assert_eq!(summary.candidates, 9);
+                assert_eq!(actual.positions, 9);
+                assert_eq!(summary.enabled, !oracle.successors.is_empty());
+            })
+            .unwrap();
+        let mut expected = Vec::new();
+        for (label, state) in oracle.successors {
+            let post = system.pack_state(&state, &ctx).unwrap().unwrap();
+            expected.push((
+                system.shared_transition_key(&label).unwrap().to_vec(),
+                post.with_row_bytes(|b| b.to_vec()).unwrap(),
+            ));
+            queue.push_back(state);
+        }
+        expected.sort();
+        actual.edges.sort();
+        assert_eq!(actual.edges, expected);
+    }
+    assert!(seen.len() > 9);
+}

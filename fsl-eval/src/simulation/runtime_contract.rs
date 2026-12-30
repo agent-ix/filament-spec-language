@@ -194,56 +194,121 @@ pub enum ObservationPhase {
 /// One borrowed observation used to bind a predicate.
 #[derive(Clone, Copy, Debug)]
 pub struct Observation<'a> {
+    pub(super) owner: &'a std::sync::Arc<()>,
     /// The row being observed.
-    pub row: RowRef<'a>,
+    pub(super) row: RowRef<'a>,
     /// Stable occurrence within the checked source.
-    pub occurrence: &'a OccurrenceKey,
+    pub(super) occurrence: &'a OccurrenceKey,
     /// Receiver identity, when bound to an object.
-    pub receiver: Option<&'a ObjectReference>,
+    pub(super) receiver: Option<&'a ObjectReference>,
     /// Ordered typed argument values.
-    pub arguments: &'a [ValueRef<'a>],
+    pub(super) arguments: &'a [ValueRef<'a>],
     /// A selected return value, distinct from a resultless operation.
-    pub result: Option<ValueRef<'a>>,
+    pub(super) result: Option<ValueRef<'a>>,
     /// Selected candidate when observing a particular choice.
-    pub choice: Option<NativeRank>,
+    pub(super) choice: Option<NativeRank>,
     /// Observation phase.
-    pub phase: ObservationPhase,
+    pub(super) phase: ObservationPhase,
 }
 
 /// Complete borrowed context that can affect action or predicate semantics.
 #[derive(Clone, Copy, Debug)]
 pub struct ObservationContext<'a> {
+    pub(super) owner: &'a std::sync::Arc<()>,
+    pub(super) relation: Option<(u64, super::NativeParentOrdinal)>,
     /// Complete ordered set of participating rows.
-    pub observations: &'a [Observation<'a>],
+    pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
-    pub history: &'a [Observation<'a>],
+    pub(super) history: &'a [Observation<'a>],
     /// Current clock observations required by timed consumers.
-    pub clocks: &'a [ClockObservation<'a>],
+    pub(super) clocks: &'a [ClockObservation<'a>],
     /// The actual per-parent candidate limit. Zero admits no candidate.
-    pub candidate_limit: u64,
+    pub(super) candidate_limit: u64,
 }
 
 /// One typed clock read carried with a complete observation context.
 #[derive(Clone, Copy, Debug)]
 pub struct ClockObservation<'a> {
     /// Checked clock identity.
-    pub clock: &'a DeclarationKey,
+    pub(super) clock: &'a DeclarationKey,
     /// Exact current clock value.
-    pub value: ValueRef<'a>,
+    pub(super) value: ValueRef<'a>,
+}
+
+impl<'a> Observation<'a> {
+    /// Current owner-validated row.
+    pub fn row(self) -> RowRef<'a> {
+        self.row
+    }
+    /// Original claim and syntax occurrence.
+    pub fn occurrence(self) -> &'a OccurrenceKey {
+        self.occurrence
+    }
+    /// Applicable checked receiver.
+    pub fn receiver(self) -> Option<&'a ObjectReference> {
+        self.receiver
+    }
+    /// Arguments in source order.
+    pub fn arguments(self) -> &'a [ValueRef<'a>] {
+        self.arguments
+    }
+    /// Result in the observed operation scope.
+    pub fn result(self) -> Option<ValueRef<'a>> {
+        self.result
+    }
+    /// Selected alternative in that scope.
+    pub fn choice(self) -> Option<NativeRank> {
+        self.choice
+    }
+    /// Point in the transition where this observation is applicable.
+    pub fn phase(self) -> ObservationPhase {
+        self.phase
+    }
+}
+
+impl<'a> ObservationContext<'a> {
+    /// Participating observations in their original order.
+    pub fn observations(&self) -> &[Observation<'a>] {
+        self.observations
+    }
+    /// Search limit for the current parent.
+    pub fn candidate_limit(&self) -> u64 {
+        self.candidate_limit
+    }
+    /// Select one clause's earlier occurrence, counting from the latest.
+    pub fn historical(&self, key: &OccurrenceKey, offset: usize) -> Option<Observation<'a>> {
+        self.history
+            .iter()
+            .rev()
+            .filter(|o| {
+                o.phase == ObservationPhase::Historical
+                    && std::sync::Arc::ptr_eq(o.owner, self.owner)
+                    && o.occurrence == key
+            })
+            .nth(offset)
+            .copied()
+    }
+    /// Select a checked clock in this environment.
+    pub fn clock(&self, key: &DeclarationKey) -> Option<ValueRef<'a>> {
+        self.clocks.iter().find(|c| c.clock == key).map(|c| c.value)
+    }
 }
 
 /// Reusable worker-owned scratch for one action expansion.
 #[derive(Debug)]
 pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
+    pub(super) successor: RowBuffer,
 }
 
 impl<'a> ExpansionScratch<'a> {
-    /// Borrow an already admitted worker allocation. The caller retains
-    /// the lease for the entire expansion or product visit.
+    /// Borrow worker scratch and reuse one successor buffer across visits.
     #[must_use]
     pub fn new(bytes: &'a mut [u8]) -> Self {
-        Self { bytes }
+        Self {
+            bytes,
+            successor: RowBuffer::new(),
+        }
     }
 
     /// The fixed slice cannot grow beyond the caller's allocation.

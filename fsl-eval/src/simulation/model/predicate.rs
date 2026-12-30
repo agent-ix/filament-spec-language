@@ -27,6 +27,7 @@ mod boolean;
 /// one concrete live receiver. The layout owns all decoding, including
 /// optional payloads whose representation spans more than one word.
 pub struct DirectRowPredicate<'a, L> {
+    owner: std::sync::Arc<()>,
     layout: &'a L,
     occurrence: &'a OccurrenceKey,
     receiver: &'a ObjectReference,
@@ -42,7 +43,7 @@ impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
     /// # Errors
     /// A checked field could not be resolved in the supplied layout.
     #[implements("FR-1097-AC-10")]
-    pub fn prepare(
+    fn prepare(
         system: &super::ModelSystem<'_>,
         layout: &'a L,
         occurrence: &'a OccurrenceKey,
@@ -88,6 +89,7 @@ impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
             return Ok(None);
         };
         Ok(Some(Self {
+            owner: system.observation_owner.clone(),
             layout,
             occurrence,
             receiver,
@@ -103,11 +105,13 @@ impl<L: RowLayout> RowPredicate for DirectRowPredicate<'_, L> {
         &self,
         observation: Observation<'_>,
         eval: &mut EvalContext<'_>,
-        _context: &ObservationContext<'_>,
+        context: &ObservationContext<'_>,
     ) -> Result<PredicateReading, ExpansionFailure> {
         eval.poll()
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
-        if observation.occurrence != self.occurrence
+        if !std::sync::Arc::ptr_eq(&self.owner, observation.owner)
+            || !std::sync::Arc::ptr_eq(&self.owner, context.owner)
+            || observation.occurrence != self.occurrence
             || observation.receiver != Some(self.receiver)
             || observation.phase != self.phase
             || observation.row.schema() != self.layout.schema()

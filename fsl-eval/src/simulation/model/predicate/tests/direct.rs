@@ -87,6 +87,7 @@ fn direct_checked_field_reads_only_the_bound_observation() {
         for ready in [false, true] {
             layout.encode(&[ready, false], &mut bytes).unwrap();
             let observation = Observation {
+                owner: &system.observation_owner,
                 row: layout.validate(bytes.as_slice()).unwrap(),
                 occurrence: &occurrence,
                 receiver: Some(receiver),
@@ -96,6 +97,8 @@ fn direct_checked_field_reads_only_the_bound_observation() {
                 phase: ObservationPhase::Parent,
             };
             let context = ObservationContext {
+                owner: &system.observation_owner,
+                relation: None,
                 observations: &[observation],
                 history: &[],
                 clocks: &[],
@@ -108,6 +111,12 @@ fn direct_checked_field_reads_only_the_bound_observation() {
                 ),
                 (true, PredicateReading::False) | (false, PredicateReading::True)
             ));
+            let foreign = world.system();
+            let wrong_owner = Observation {
+                owner: &foreign.observation_owner,
+                ..observation
+            };
+            assert!(prepared.evaluate(wrong_owner, ctx, &context).is_err());
             let wrong = Observation {
                 phase: ObservationPhase::Successor,
                 ..observation
@@ -203,6 +212,7 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
             for [ready, done] in [[false, false], [false, true], [true, false], [true, true]] {
                 layout.encode(&[ready, done], &mut bytes).unwrap();
                 let observation = Observation {
+                    owner: &system.observation_owner,
                     row: layout.validate(bytes.as_slice()).unwrap(),
                     occurrence: &occurrence,
                     receiver: Some(receiver),
@@ -212,6 +222,8 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                     phase: ObservationPhase::Parent,
                 };
                 let context = ObservationContext {
+                    owner: &system.observation_owner,
+                    relation: None,
                     observations: &[observation],
                     history: &[],
                     clocks: &[],
