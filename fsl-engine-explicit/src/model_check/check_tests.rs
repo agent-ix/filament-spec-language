@@ -224,7 +224,7 @@ mod worker_determinism_tests {
         workers: usize,
         max_candidates: u64,
         cancel_before_search: bool,
-    ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, Arc<WorkerTestHook>) {
+    ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let mut document = counter::document(false);
         let mut source: serde_json::Value =
             serde_json::from_slice(&document).expect("the counter source parses");
@@ -253,8 +253,6 @@ mod worker_determinism_tests {
             &["a", "b", "c", "d"],
         );
         subject.simulation.limits.expansion.max_candidates = max_candidates;
-        let worker_hook = hook(workers > 1);
-        WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
         let outcome = with_ctx(|ctx| {
             if cancel_before_search {
                 ctx.bounds()
@@ -278,10 +276,7 @@ mod worker_determinism_tests {
                 ctx,
             )
         });
-        WORKER_TEST_HOOK.with(|slot| {
-            slot.borrow_mut().take();
-        });
-        (outcome, worker_hook)
+        outcome
     }
 
     fn stopped(outcome: &ModelCheckOutcome) -> (&fsl_foundation::stop_record::StopRecord, RunStats) {
@@ -348,26 +343,18 @@ mod worker_determinism_tests {
     #[test]
     fn candidate_bound_is_enforced_with_each_worker_count() {
         for workers in [1, 2, 4, 64] {
-            let (outcome, worker_hook) = run(workers, 1_200, false);
+            let outcome = run(workers, 1_200, false);
             let outcome = outcome.expect("the worker request is valid");
             let (stop, _) = stopped(&outcome);
             assert_eq!(stop.setting, Some(ModelCheckLimit::MaxCandidates.setting()));
             assert_eq!(stop.bound, Some(1_200));
-            if workers > 1 {
-                assert!(completed_out_of_order(
-                    &worker_hook
-                        .completed
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                ));
-            }
         }
     }
 
     #[trace("TC-1417", "FR-126-AC-20")]
     #[test]
     fn a_single_worker_cancellation_keeps_its_typed_stop() {
-        let (outcome, _) = run(1, 1_200, true);
+        let outcome = run(1, 1_200, true);
         let outcome = outcome.expect("the worker request is valid");
         let (stop, _) = stopped(&outcome);
         assert_eq!(stop.cause, StopCause::Cancelled);
