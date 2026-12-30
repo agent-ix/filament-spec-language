@@ -1656,16 +1656,39 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-126-AC-34")]
-    fn visited_lookup_uses_the_borrowed_exact_key() {
+    #[trace("FR-101-AC-2")]
+    fn visited_admission_coalesces_equal_borrowed_keys_without_retaining_a_copy() {
         let key = b"canonical-state";
         let mut visited = SeenSet::new();
         let mut scratch = None;
         visited.insert(key, 17, None, &mut scratch).unwrap();
 
-        let borrowed = super::identity_bytes(key, None);
-        assert!(std::ptr::eq(borrowed.as_ptr(), key.as_ptr()));
-        assert_eq!(visited.get(borrowed).unwrap(), Some(17));
-        assert_eq!(visited.get(b"another-state").unwrap(), None);
+        let equal_key = b"canonical-state".to_vec();
+        let mut retained = false;
+        let existing = super::admit_candidate(
+            &mut visited,
+            &equal_key,
+            1,
+            10,
+            false,
+            || {
+                retained = true;
+                ()
+            },
+        )
+        .unwrap();
+        assert!(matches!(existing, super::CandidateAdmission::Existing(17)));
+        assert!(!retained, "an exact duplicate must not build retained state");
+
+        let distinct = super::admit_candidate(
+            &mut visited,
+            b"another-state",
+            1,
+            10,
+            false,
+            || 23,
+        )
+        .unwrap();
+        assert!(matches!(distinct, super::CandidateAdmission::New(23)));
     }
 }
