@@ -130,12 +130,7 @@ impl<'m> ModelSystem<'m> {
                 })
             })
             .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?;
-        if !present
-            && !plan
-                .actions
-                .iter()
-                .any(|action| action.membership.is_some())
-        {
+        if !present && !plan.dynamic_membership {
             return Ok(None);
         }
         let binding = NEXT_RELATION
