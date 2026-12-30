@@ -6,7 +6,6 @@ mod terms;
 
 use std::path::Path;
 
-use filament_exact::ValueType;
 use fsl_eval::simulation::model::{guard_stop, ModelSimState};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay_base::model_check::counterexample::ModelStep;
@@ -31,6 +30,9 @@ const MAX_PREPARATION_VISITS: usize = 16_384;
 /// Try exact symbolic Possible for a checked source subject in the admitted
 /// finite fragment. Returns no decision to the caller if the route cannot
 /// establish the complete obligations for the requested horizon.
+///
+/// `cvc5` is the trusted host's selected primary executable. Only completed
+/// replies from its bound incremental session can discharge exclusions.
 #[implements("FR-628-AC-6")]
 pub fn check_symbolic_possible(
     system: &ModelSystem<'_>,
@@ -45,46 +47,18 @@ pub fn check_symbolic_possible(
         return None;
     }
     check_model_bounds(system, BOUND_POSITIONS, ctx).ok()?;
-    let over = claim.over()?;
-    system
-        .identity_conflict(over.object(), ctx.bounds(), ctx.builder())
-        .ok()?
-        .is_none()
-        .then_some(())?;
-    let binding = system
-        .claim_instances(
-            &ValueType::Reference(over.object().clone()),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .ok()?;
-    let [binding] = binding.as_slice() else {
-        return None;
-    };
-    let over = system
-        .written_reference(over.object().clone(), binding, ctx.bounds(), ctx.builder())
-        .ok()?
-        .ok()?;
     let mut remaining = MAX_PREPARATION_VISITS;
     let mut meter = || {
         remaining = remaining.checked_sub(1).ok_or(())?;
         ctx.poll().map_err(|_| ())
     };
-    let ir = system.native_model_ir(ctx, &mut meter).ok()??;
-    let [object] = ir.layout.objects.as_slice() else {
-        return None;
-    };
-    if object.identity.population != binding.population
-        || object.identity.key != binding.key.as_bytes()
-    {
-        return None;
-    }
-    let relation = Relation::lower(&ir, limits, max_candidates)?;
-    let goal = system
-        .native_possible_target(claim, &ir.layout, ctx, &mut meter)
+    let prepared = system
+        .checked_possible_relation(claim, ctx, &mut meter)
         .ok()??;
+    let (ir, goal) = prepared.encoding();
+    let relation = Relation::lower(ir, limits, max_candidates)?;
     let fields: Vec<_> = relation.fields.iter().map(|field| field.index).collect();
-    let goal = Formula::lower(&goal, &fields)?;
+    let goal = Formula::lower(goal, &fields)?;
     let mut initial = system.initial_distinct_for_mapping(MAX_INITIALS);
     let mut roots = Vec::new();
     let mut starts = Vec::new();
@@ -122,7 +96,7 @@ pub fn check_symbolic_possible(
     Some(StateGraphRun {
         graph,
         items: vec![vec![StateGraphInstanceOutcome {
-            over: Some(over),
+            over: Some(prepared.into_receiver()),
             outcome,
             sampled: Vec::new(),
             walks_stopped: 0,

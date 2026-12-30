@@ -8,9 +8,27 @@ use filament_exact::CancelCause;
 use fsl_eval::simulation::test_route::with_ctx;
 use ix_trace_rs::trace;
 
-use super::{killpg, watchdog, Command, Pid, Signal, Solver};
+use super::{completed_decision, killpg, watchdog, Command, Pid, Signal, Solver};
 
 const CHILD_PATH: &str = "FSL_POSSIBLE_SOLVER_TEST_PATH";
+
+#[test]
+#[trace("FR-628-AC-6")]
+fn symbolic_possible_requires_the_current_queries_complete_response() {
+    let marker = b"\"fsl-query-2\"";
+    let complete = b"\"fsl-query-2\"\n";
+    assert_eq!(completed_decision(b"sat\n", complete, marker), Some(true));
+    assert_eq!(
+        completed_decision(b"unsat\n", complete, marker),
+        Some(false)
+    );
+    assert_eq!(completed_decision(b"unknown\n", complete, marker), None);
+    assert_eq!(
+        completed_decision(b"unsat\n", b"\"fsl-query-1\"\n", marker),
+        None
+    );
+    assert_eq!(completed_decision(b"unsat\n", marker, marker), None);
+}
 
 #[test]
 #[ignore = "launched by the solver cancellation test"]

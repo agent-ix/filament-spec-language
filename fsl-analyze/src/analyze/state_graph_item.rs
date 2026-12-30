@@ -224,10 +224,6 @@ enum SymbolicSelection {
     Required,
 }
 
-/// Packed explicit search stays on the ordinary route for small horizons.
-#[cfg(unix)]
-const SYMBOLIC_MIN_DEPTH: usize = 8;
-
 #[cfg(unix)]
 #[implements("FR-628-AC-6")]
 fn try_symbolic(
@@ -239,7 +235,8 @@ fn try_symbolic(
     let horizon = request.max_depth?;
     let published = AnalyzeLimits::published(read.limits.deadline);
     if read.symbolic == SymbolicSelection::Disabled
-        || (read.symbolic == SymbolicSelection::Automatic && horizon < SYMBOLIC_MIN_DEPTH)
+        || (read.symbolic == SymbolicSelection::Automatic
+            && horizon < en1::AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH)
         || read.timed
         || read.digital
         || !matches!(

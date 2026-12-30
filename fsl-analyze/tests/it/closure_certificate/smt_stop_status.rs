@@ -30,6 +30,7 @@ enum LinkedTemporal {
     UnsealedComparison,
     Model(&'static [u8]),
     PreparedModel(&'static [u8]),
+    UncheckedProof,
     CheckerBudgetStop,
     WrongPreparationContext,
     ProbeMismatch,
@@ -123,6 +124,27 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
         if let Some(failure) = tool_failure {
             return Ok(vec![request
                 .smt_tool_unavailable(item.index(), failure, None)
+                .unwrap()]);
+        }
+        if matches!(self, Self::UncheckedProof) {
+            let (prepared, _) = request
+                .prepare_legacy_temporal_queries(item.index())
+                .unwrap();
+            let outcome = fsl_replay::SmtProofOutcome {
+                basis: selected.proof_basis(),
+                certificate: None,
+            };
+            let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+                &prepared,
+                Ok(&outcome),
+                Vec::new(),
+                selected.certificate_limits(),
+                owner,
+                &mut exec,
+            )
+            .unwrap();
+            return Ok(vec![request
+                .temporal_smt_answer(item.index(), evidence)
                 .unwrap()]);
         }
         if matches!(self, Self::CheckerBudgetStop) {
@@ -288,9 +310,12 @@ fn linked_temporal_result_in_world(
     .with_obligation_forms([ObligationForm::MathematicalInteger]);
     let mut engines = Engines::fsl().unwrap();
     let tool = BackendTool::new("linked-smt-fixture", "1").unwrap();
-    engines
-        .with(Engine::external(descriptor, tool, Box::new(reply)).unwrap())
-        .unwrap();
+    let engine = if matches!(&reply, LinkedTemporal::UncheckedProof) {
+        Engine::trusted_linked_smt(descriptor, tool, Box::new(reply))
+    } else {
+        Engine::external(descriptor, tool, Box::new(reply))
+    };
+    engines.with(engine.unwrap()).unwrap();
     let root = TestRoot::new();
     let exec = root.exec();
     let mut item = ClaimItem::new(
@@ -525,6 +550,18 @@ fn linked_temporal_model_refutation_requires_native_replay() {
     );
     assert!(foreign_state.counterexamples.is_empty());
 
+    let partial_step = linked_temporal_result(
+        "always[0,3] holds(c.value < 0)",
+        LinkedTemporal::Model(
+            b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Int 0))\n",
+        ),
+    );
+    assert!(matches!(
+        partial_step.records[0].value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
+    ));
+    assert!(partial_step.counterexamples.is_empty());
+
     // The genuine initial state gives a prefix too short to refute the
     // holding bounded property. The native replay owner refuses that prefix.
     let short_prefix = linked_temporal_result(
@@ -542,6 +579,20 @@ fn linked_temporal_model_refutation_requires_native_replay() {
         short_prefix.records[0].value()
     );
     assert!(short_prefix.counterexamples.is_empty());
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-127-AC-22")]
+fn linked_temporal_query_preparation_does_not_establish_an_unchecked_proof() {
+    let run = linked_temporal_result(
+        "always[0,3] holds(c.value <= 3)",
+        LinkedTemporal::UncheckedProof,
+    );
+    assert!(matches!(
+        run.records[0].value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::SolverInconclusive { .. })
+    ));
+    assert!(run.details[0].checker.is_none());
 }
 
 #[test]
@@ -661,6 +712,20 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
             .any(|window| window == b"true"),
         "the decoded native post-state key retains the SMT model's Boolean state"
     );
+
+    for invalid in [
+        b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s0.a0.o0.p0 () Int 70000))\n"
+            .as_slice(),
+        b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool false)\n (define-fun s0.a0.o0.p0 () Int 70000))\n",
+    ] {
+        assert!(
+            bound
+                .initial_model_counterexample(invalid, &mut exec)
+                .expect("the decoded values are well typed")
+                .is_none(),
+            "a reported live step needs a complete post-state reachable by its checked operation",
+        );
+    }
 
     let padded_model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool true)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
     let padded = bound

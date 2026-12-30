@@ -409,7 +409,10 @@ pub use probabilistic::{
 pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
 pub use predicate::DirectRowPredicate;
 pub use state_predicate::PredicateReading;
-pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
+pub use symbolic::{
+    CheckedPossibleRelation, ParameterValues, ResultValues, SymbolicObject, SymbolicOperation,
+    SymbolicSubject,
+};
 pub use task_automaton::{
     delay_valuation, AutomatonClock, AutomatonDiagonal, BoundedSubtraction, CertificationRefusal,
     ClockAtom, ClockCarry, ClockReset, ClockRole, EdgeKind, Guard, JobPhase, LiveJob, LiveJobKey,
@@ -4369,63 +4372,6 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::StateKeyError> {
         let key = self.canonical_state_key_ref_with_identity(state, identity, ctx)?;
         Ok((key.as_bytes().to_vec(), key.clone()))
-    }
-
-    /// Materialize one scalar FR-315 state copy over the selected native
-    /// initial state's population and object shape.
-    ///
-    /// `position` selects the `s<position>.<object>.<field>` model constants.
-    /// Optional fields also require their `.present` Boolean. Missing or
-    /// unsupported model values return `None`; storage stops are returned.
-    #[implements("FR-950-AC-6")]
-    pub fn model_state_copy<'m>(
-        &self,
-        initial_index: usize,
-        position: usize,
-        lookup: impl Fn(&str) -> Option<&'m Value>,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<ModelSimState>, crate::smt::SmtEncodingRefusal> {
-        let Some(mut state) = self.initial_base.get(initial_index).cloned() else {
-            return Ok(None);
-        };
-        let symbolic = self.symbolic(ctx)?;
-        for object in &symbolic.objects {
-            for field in &object.fields {
-                let name = format!("s{position}.{}.{}", object.key, field.name);
-                let present = if field.optional {
-                    match lookup(&format!("{name}.present")) {
-                        Some(Value::Boolean(present)) => *present,
-                        _ => return Ok(None),
-                    }
-                } else {
-                    true
-                };
-                let value = if present {
-                    let Some(value) = lookup(&name) else {
-                        return Ok(None);
-                    };
-                    match (&field.value_type, value) {
-                        (ValueType::Boolean, Value::Boolean(value)) => Some(Value::Boolean(*value)),
-                        (ValueType::Integer | ValueType::Int(_), Value::Integer(value)) => Some(
-                            Value::Integer(value.checked_copy(ctx.bounds())?),
-                        ),
-                        _ => return Ok(None),
-                    }
-                } else {
-                    None
-                };
-                let value = value
-                    .map(|value| StorageBox::admitted(value, ctx.bounds(), ctx.builder()))
-                    .transpose()?;
-                if state
-                    .write_field(&object.population, &object.key, &field.key, value)
-                    .is_none()
-                {
-                    return Ok(None);
-                }
-            }
-        }
-        Ok(Some(state))
     }
 
     /// The immutable layout derived from this system's checked populations

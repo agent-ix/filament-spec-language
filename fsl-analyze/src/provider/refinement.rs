@@ -12,7 +12,9 @@ use super::{
 };
 use crate::analyze::{AnalyzeLimits, AnalyzeRefusal, ClaimItem, Engines, ItemForm, TemporalItem};
 use fsl_engine_kernel::model_check::refinement_kernel::subject::abstract_universes;
-use fsl_replay::settle::model_check::step_records::settle_linked_refinement_proof;
+use fsl_replay::settle::model_check::step_records::{
+    settle_linked_refinement_proof, RefinementSolverTrust,
+};
 use fsl_replay::{
     encode_refinement_query, CertificateCheckLimits, CrossCheckRun, InconclusiveCause,
     RefinementHandoffRefusal, RefinementQueryKind, RefinementQueryRequest, RefinementQuerySubject,
@@ -397,6 +399,7 @@ fn subject<'a>(
     subject
 }
 
+#[implements("FR-950-AC-6")]
 pub(super) fn finish(
     selected: &RefinementSmtSelection<'_>,
     answer: Option<Result<ProviderAnswer, Refusal>>,
@@ -427,11 +430,17 @@ pub(super) fn finish(
         } => {
             let mut checker =
                 EvalContext::route_root_with_owner(exec.bounds(), exec.builder().clone());
+            let trust = if engine.has_trusted_linked_smt_grant() {
+                RefinementSolverTrust::HostTrusted
+            } else {
+                RefinementSolverTrust::RequiresCheckedProof
+            };
             let record = settle_linked_refinement_proof(
                 &selected.request.smt_request(),
                 certificate.as_ref(),
                 &selected.certificate_limits,
                 (index, backend),
+                trust,
                 &mut checker,
             );
             match record {

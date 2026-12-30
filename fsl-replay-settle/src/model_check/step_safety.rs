@@ -244,16 +244,26 @@ fn check_standing(
     Ok((standing, rejected))
 }
 
+/// Whether the selected solver may establish an induction without a proof
+/// checked by the core.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RefinementSolverTrust {
+    /// The application host trusted the selected linked SMT provider.
+    HostTrusted,
+    /// The original certificate must establish the induction in the core.
+    RequiresCheckedProof,
+}
+
 /// Settle a complete UNSAT query group over the selected checked refinement.
-/// Linked providers are admitted here only for rows with no hypotheses. The
-/// same FR-314 check classifies the certificate and an absent proof stays
-/// uncertified, as for the existing individual step records.
+/// Only the host's trusted solver result or a verified proof can establish
+/// an induction. The checked rows must have no hypotheses on this route.
 #[implements("FR-146-AC-7", "FR-146-AC-8", "FR-950-AC-6")]
 pub fn settle_linked_refinement_proof(
     request: &RefinementSmtRequest<'_>,
     certificate: Option<&RefinementSmtCertificate>,
     limits: &CertificateCheckLimits,
     (index, backend): (RequestIndex, BackendId),
+    trust: RefinementSolverTrust,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(crate::TerminalRecord, Option<CertificateChecker>), StepCertificationError> {
     let entries = selected_entries(request)?;
@@ -265,6 +275,24 @@ pub fn settle_linked_refinement_proof(
         Some((rule, at, _)) => BackendCertificate::Rejected { rule, at },
         None => standing,
     };
+    if trust == RefinementSolverTrust::RequiresCheckedProof
+        && matches!(
+            certificate,
+            BackendCertificate::Absent | BackendCertificate::Unverifiable
+        )
+    {
+        return Ok((
+            crate::TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::SolverInconclusive {
+                    trace: None,
+                    replay: None,
+                },
+            ),
+            None,
+        ));
+    }
     let checker =
         matches!(certificate, BackendCertificate::Verified).then_some(CertificateChecker::SmtProof);
     let record = settle_step_simulation(StepBackendOutcome::Holds { certificate })

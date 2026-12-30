@@ -11,16 +11,25 @@ use fsl_analyze::step_simulation::{
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, TerminalValue};
+use fsl_replay::{
+    CertificateCheckLimits, Certification, InconclusiveCause, ItemLabel, ProofBasis, SolverStatus,
+    TerminalValue,
+};
 use ix_trace_rs::trace;
 
-#[derive(Debug)]
-struct LinkedRefinement;
+#[derive(Clone, Copy, Debug)]
+enum LinkedRefinement {
+    CheckedProof,
+    Unchecked,
+    Unknown,
+    Nonclosing,
+}
 
 struct RefinementAttempt {
     query: fsl_analyze::provider::RefinementSmtQuery,
     attempt: std::num::NonZeroU64,
     response: &'static [u8],
+    status: SolverStatus,
     proof: Vec<u8>,
 }
 
@@ -47,7 +56,7 @@ impl fsl_analyze::provider::RefinementSmtInvocationEvidence for RefinementAttemp
     }
 
     fn status(&self) -> fsl_replay::SolverStatus {
-        fsl_replay::SolverStatus::Unsat
+        self.status
     }
 
     fn stdout(&self) -> Option<&[u8]> {
@@ -87,15 +96,16 @@ impl fsl_analyze::provider::ExternalProvider for LinkedRefinement {
                     .encode_query(kind, &mut exec)
                     .expect("per-side model query");
                 let script = std::str::from_utf8(query.query_bytes()).unwrap();
-                let proof = if kind == RefinementQueryKind::Initial {
-                    initial_proof(script)
-                } else {
-                    step_proof(script)
+                let proof = match (self, kind) {
+                    (Self::CheckedProof, RefinementQueryKind::Initial) => initial_proof(script),
+                    (Self::CheckedProof, RefinementQueryKind::Step { .. }) => step_proof(script),
+                    (_, _) => String::new(),
                 };
                 RefinementAttempt {
                     query,
                     attempt: std::num::NonZeroU64::new(position as u64 + 1).unwrap(),
                     response: b"unsat\n",
+                    status: SolverStatus::Unsat,
                     proof: proof.into_bytes(),
                 }
             })
@@ -108,6 +118,20 @@ impl fsl_analyze::provider::ExternalProvider for LinkedRefinement {
                 CrossCheckRun::Absent { tool: "z3".into() },
             )
         };
+        match self {
+            Self::Unknown => {
+                attempts[1].status = SolverStatus::Unknown;
+                attempts[1].response = b"unknown\n";
+            }
+            Self::Nonclosing => {
+                attempts[1].status = SolverStatus::Sat;
+                attempts[1].response = b"sat\n";
+            }
+            Self::Unchecked | Self::CheckedProof => {}
+        }
+        if !matches!(self, Self::CheckedProof) {
+            return Ok(vec![answer(&refinement_runs(&attempts), None).unwrap()]);
+        }
         assert!(answer(&[], None).is_err());
         {
             let mut runs = refinement_runs(&attempts);
@@ -161,7 +185,10 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         candidate.clone(),
         ProviderOrigin::Linked,
         ProviderParty::FirstParty,
-        [(Capability::TemporalSatisfaction, Mode::Unbounded)],
+        [
+            (Capability::TemporalSatisfaction, Mode::Bounded),
+            (Capability::TemporalSatisfaction, Mode::Unbounded),
+        ],
         Some(
             [fsl_foundation::bound::DomainKind::Population]
                 .into_iter()
@@ -171,17 +198,6 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
     )
     .unwrap()
     .with_obligation_forms([ObligationForm::Induction]);
-    let mut engines = Engines::fsl().unwrap();
-    engines
-        .with(
-            Engine::external(
-                descriptor,
-                fsl_analyze::analyze::BackendTool::new("smt-refinement-fixture", "1").unwrap(),
-                Box::new(LinkedRefinement),
-            )
-            .unwrap(),
-        )
-        .unwrap();
     let index = RequestIndex::new(7);
     let concrete = world.concrete_request();
     let item = ClaimItem {
@@ -201,40 +217,77 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         })),
     };
     let source = unit_text(world.package_provision(), &refinement, Variant::CAS);
-    let result = analyze(
-        package,
-        &AnalyzeRequest {
-            binding: SubjectBinding {
-                universe_selectors: Vec::new(),
-                packages: world.package_provision(),
-                snapshots: world.snapshot_provision(),
-                initial: concrete.initial,
-                universes: concrete.universes,
-            },
-            provision: SourceProvision::single(
-                package.checker_record().source(),
-                source.as_bytes(),
-            ),
-            items: vec![NegotiatedItem {
-                item,
-                disposition: fsl_route::routing::RouteDisposition::Supported(candidate),
-                diagnostic: None,
-            }],
-            certification: Default::default(),
-            invocation: None,
+    let request = AnalyzeRequest {
+        binding: SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: world.package_provision(),
+            snapshots: world.snapshot_provision(),
+            initial: concrete.initial,
+            universes: concrete.universes,
         },
-        &engines,
-        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &Cancel::new(),
-    )
-    .unwrap()
-    .into_value();
-    assert_eq!(result.records[0].request_index(), index);
-    assert_proved(result.records[0].value(), Certification::Certified);
-    assert_eq!(
-        result.details[0].checker,
-        Some(fsl_replay::CertificateChecker::SmtProof)
-    );
+        provision: SourceProvision::single(package.checker_record().source(), source.as_bytes()),
+        items: vec![NegotiatedItem {
+            item,
+            disposition: fsl_route::routing::RouteDisposition::Supported(candidate),
+            diagnostic: None,
+        }],
+        certification: Default::default(),
+        invocation: None,
+    };
+    for (reply, trusted) in [
+        (LinkedRefinement::CheckedProof, false),
+        (LinkedRefinement::Unchecked, false),
+        (LinkedRefinement::Unchecked, true),
+        (LinkedRefinement::Unknown, false),
+        (LinkedRefinement::Nonclosing, false),
+    ] {
+        let mut engines = Engines::fsl().unwrap();
+        let tool = fsl_analyze::analyze::BackendTool::new("smt-refinement-fixture", "1").unwrap();
+        let engine = if trusted {
+            Engine::trusted_linked_smt(descriptor.clone(), tool, Box::new(reply))
+        } else {
+            Engine::external(descriptor.clone(), tool, Box::new(reply))
+        };
+        engines.with(engine.unwrap()).unwrap();
+        let result = analyze(
+            package,
+            &request,
+            &engines,
+            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &Cancel::new(),
+        )
+        .unwrap()
+        .into_value();
+        let record = &result.records[0];
+        assert_eq!(record.request_index(), index);
+        match reply {
+            LinkedRefinement::CheckedProof => {
+                assert_proved(record.value(), Certification::Certified);
+                assert_eq!(
+                    result.details[0].checker,
+                    Some(fsl_replay::CertificateChecker::SmtProof)
+                );
+            }
+            LinkedRefinement::Unchecked if trusted => {
+                assert_proved(record.value(), Certification::Uncertified);
+                assert!(result.details[0].checker.is_none());
+            }
+            LinkedRefinement::Unchecked | LinkedRefinement::Unknown => {
+                assert!(matches!(
+                    record.value(),
+                    TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
+                ));
+                assert!(result.details[0].checker.is_none());
+            }
+            LinkedRefinement::Nonclosing => {
+                assert!(matches!(
+                    record.value(),
+                    TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
+                ));
+                assert!(result.details[0].checker.is_none());
+            }
+        }
+    }
 }
 
 fn cas_without_fairness() -> String {
