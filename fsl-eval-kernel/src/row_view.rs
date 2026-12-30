@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_ROW_OWNER: AtomicU64 = AtomicU64::new(1);
+static NEXT_ROW_SCHEMA: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn try_next_owner() -> Option<u64> {
     NEXT_ROW_OWNER
@@ -15,9 +16,9 @@ pub(crate) fn try_next_owner() -> Option<u64> {
         .ok()
 }
 
-/// Stable identity of one immutable row schema.
+/// Stable, layout-issued identity of one immutable row schema.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct RowSchemaId(pub u128);
+pub struct RowSchemaId(u64);
 
 /// Owner-local identity of immutable variable-sized value storage.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -61,11 +62,11 @@ pub struct SegmentSlice {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RowSchema {
     /// Stable schema identity.
-    pub id: RowSchemaId,
+    id: RowSchemaId,
     /// Exact encoded row length in bytes.
-    pub byte_len: usize,
+    byte_len: usize,
     /// Logical bits before the unused high bits and any trailing word padding.
-    pub bit_len: usize,
+    bit_len: usize,
 }
 
 /// Caller-owned row encoding buffer.
@@ -178,13 +179,48 @@ pub enum RowBufferError {
 }
 
 impl RowSchema {
-    /// Construct a row schema descriptor.
-    #[must_use]
-    pub const fn new(id: RowSchemaId, byte_len: usize, bit_len: usize) -> Self {
-        Self {
+    /// Issue one immutable row schema identity for a checked byte shape.
+    pub fn try_new(byte_len: usize, bit_len: usize) -> Result<Self, RowSchemaError> {
+        if bit_len.div_ceil(8) > byte_len {
+            return Err(RowSchemaError::InvalidShape);
+        }
+        let id = NEXT_ROW_SCHEMA
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                next.checked_add(1)
+            })
+            .map(RowSchemaId)
+            .map_err(|_| RowSchemaError::IdentityExhausted)?;
+        Ok(Self {
             id,
             byte_len,
             bit_len,
+        })
+    }
+
+    /// Stable identity issued for this checked shape.
+    #[must_use]
+    pub const fn id(self) -> RowSchemaId {
+        self.id
+    }
+
+    /// Exact encoded row length in bytes.
+    #[must_use]
+    pub const fn byte_len(self) -> usize {
+        self.byte_len
+    }
+
+    /// Number of logical bits before canonical padding.
+    #[must_use]
+    pub const fn bit_len(self) -> usize {
+        self.bit_len
+    }
+
+    /// Bind a field ordinal to this exact layout identity.
+    #[must_use]
+    pub const fn field_id(self, ordinal: u32) -> FieldId {
+        FieldId {
+            schema: self.id,
+            ordinal,
         }
     }
 
@@ -207,21 +243,33 @@ impl RowSchema {
     }
 }
 
+/// Failure while issuing a checked row schema.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowSchemaError {
+    /// Logical bits do not fit in the declared row bytes.
+    InvalidShape,
+    /// The process exhausted unique row schema identities.
+    IdentityExhausted,
+}
+
 /// A checked identity for a field in a row layout.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct FieldId(u32);
+pub struct FieldId {
+    schema: RowSchemaId,
+    ordinal: u32,
+}
 
 impl FieldId {
-    /// Construct a field identity from its checked layout ordinal.
-    #[must_use]
-    pub const fn new(ordinal: u32) -> Self {
-        Self(ordinal)
-    }
-
     /// Return the field ordinal.
     #[must_use]
     pub const fn ordinal(self) -> u32 {
-        self.0
+        self.ordinal
+    }
+
+    /// Return the schema identity that issued this field handle.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
     }
 }
 
@@ -323,7 +371,7 @@ impl<'a> RowRef<'a> {
     /// Read a field selected by a validated layout.
     #[implements("FR-1097-AC-7")]
     pub fn read_field(self, field: &RowField) -> Result<ValueRef<'a>, RowReadError> {
-        if field.schema != self.schema.id {
+        if field.schema != self.schema.id || field.id.schema != self.schema.id {
             return Err(RowReadError::WrongSchema);
         }
         self.read(field.range.clone())
@@ -444,8 +492,13 @@ pub enum ValueRef<'a> {
         /// Canonical checked unit identity.
         unit_identity: &'a [u8],
     },
-    /// A reference to a checked model clock.
-    ClockReference(&'a str),
+    /// A reference to a checked model clock, including its owning universe.
+    ClockReference {
+        /// Canonical identity of the clock universe.
+        universe: &'a [u8],
+        /// Clock's retained text identity.
+        text: &'a str,
+    },
     /// A UUID in canonical network byte order.
     Uuid(&'a [u8; 16]),
     /// Exact signed nanoseconds from the epoch.
@@ -454,8 +507,12 @@ pub enum ValueRef<'a> {
     FixedWords(&'a [u8]),
     /// A validated UTF-8 text value.
     Text(&'a str),
+    /// A validated UTF-8 string value, distinct from Exact Text.
+    String(&'a str),
     /// An arbitrary byte string.
     Bytes(&'a [u8]),
+    /// Canonical JSON object text retained by Exact.
+    JsonObject(&'a [u8]),
     /// An enum family identity and declaration-order member ordinal.
     Enumeration {
         /// Canonical family identity.
@@ -568,12 +625,16 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn row_view_checks_full_word_padding_and_field_schema() {
-        let schema = RowSchema::new(RowSchemaId(1), 16, 74);
+        let schema = RowSchema::try_new(16, 74).unwrap();
+        assert_ne!(schema.id(), RowSchema::try_new(16, 74).unwrap().id());
         let mut data = [0; 16];
         data[9] = 3;
         let row = RowRef::try_from_bytes(&data, schema).unwrap();
-        let foreign = RowField::new(RowSchemaId(2), FieldId::new(0), 0, 1);
+        let foreign_schema = RowSchema::try_new(16, 74).unwrap();
+        let foreign = RowField::new(foreign_schema.id(), foreign_schema.field_id(0), 0, 1);
         assert_eq!(row.read_field(&foreign), Err(RowReadError::WrongSchema));
+        let relabeled = RowField::new(schema.id(), foreign_schema.field_id(0), 0, 1);
+        assert_eq!(row.read_field(&relabeled), Err(RowReadError::WrongSchema));
         assert_eq!(row.read(15..17), Err(RowReadError::OutOfBounds));
         for (index, bit) in [(9, 4), (10, 1), (15, 128)] {
             let mut invalid = data;
@@ -592,7 +653,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn pending_payloads_are_borrowed_and_owner_scoped() {
-        let schema = RowSchema::new(RowSchemaId(22), 1, 8);
+        let schema = RowSchema::try_new(1, 8).unwrap();
         let mut first = RowBuffer::new();
         let mut second = RowBuffer::new();
         first.try_extend_from_slice(&[7]).unwrap();
@@ -620,7 +681,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn cleared_buffer_invalidates_prior_payload_locators() {
-        let schema = RowSchema::new(RowSchemaId(23), 1, 8);
+        let schema = RowSchema::try_new(1, 8).unwrap();
         let mut buffer = RowBuffer::new();
         buffer.try_extend_from_slice(&[1]).unwrap();
         let stale = buffer.try_push_payload(b"old").unwrap();
