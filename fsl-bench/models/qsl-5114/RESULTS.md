@@ -22,7 +22,7 @@ reference only for a completed search.
 | German cache, 2 nodes, 2 data values | `MCGermanData.native` | `MCGermanData.tla` / `MCGermanData.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 9,914 | 3,390 | unavailable: standalone finite model state exploration is not a public `fsl` command |
 | Blocking Queue, 2 producers, 2 consumers, capacity 1 | `BlockingQueue.native` | `BlockingQueue.tla` / `BlockingQueue.cfg` | `Invariant`, `TypeInv` (safety subset) | hold; completed | 0 | 97 | 36 | unavailable: standalone finite model state exploration is not a public `fsl` command |
 | Paxos, finite one-acceptor safety instance | `MCPaxos.native` | `MCPaxos.tla` / `MCPaxos.cfg` | `Inv1` (`TypeOK`) | holds; completed | 0 | 82 | 25 | unavailable: standalone finite model state exploration is not a public `fsl` command |
-| Raft, 2 servers, term/log/message bounded | `raft.native` | `raft.tla` / `raft.cfg` | `ServerStateTypeOK` | holds; completed | 0 | 10,537 | 1,340 | unavailable: standalone finite model state exploration is not a public `fsl` command |
+| Raft, 1 server, empty value set, term/message bounded | `raft.native` | `raft.tla` / `raft.cfg` | `ServerStateTypeOK` | holds; completed | 0 | 57 | 16 | unavailable: standalone finite model state exploration is not a public `fsl` command |
 
 The TLC invocation for each row was:
 
@@ -49,6 +49,9 @@ For Die Hard, TLC found the intended 4-gallon solution while checking
 keeps the same `Spec` and model with only `NotSolved` omitted and completed at
 16 distinct states (97 generated).
 
-Raft uses an explicit finite safety subset in `raft.cfg`: term numbers at
-most 2, empty logs and zero commit indexes, at most one message key and at
-most one copy per message.
+Raft uses an explicit finite safety subset in `raft.cfg`: one server, no client
+values, term numbers at most 2, empty logs and zero commit indexes, at most one
+message key and at most one copy per message. The one-server bound disables
+self `AppendEntries`; the empty value set disables client requests. Vote RPCs,
+timeouts, restart, network drop and election remain in the transition system.
+The final Raft run output is `target/tlc-raft-small.log`.

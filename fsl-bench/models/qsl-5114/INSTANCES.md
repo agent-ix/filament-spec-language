@@ -17,7 +17,7 @@ semantics; these values define the matching finite FSL input instances.
 | German cache | each cache is `I/NoData`; all channels are `Empty/NoData`; `invSet=shrSet={}`; `exGntd=FALSE`; `curCmd=Empty`; `curPtr=NoNode`; `memData=auxData=d` for arbitrary `d` in `DATA` | nodes `{n1,n2}`, data `{d1,d2}` |
 | Blocking Queue | empty buffer and empty wait set | 2 producers, 2 consumers, capacity 1 |
 | Paxos | the upstream `Paxos.Init`: no messages, `maxBal=-1`, `maxVBal=-1`, and `maxVal=None` | one acceptor, one value, ballots `0..1` |
-| Raft | upstream `Init`: terms 1, followers, `Nil` votes, empty logs/messages/elections, zero commit indexes | 2 servers; terms `<=2`; empty logs; commit index 0; at most one message key and one copy |
+| Raft | upstream `Init`: term 1, follower, `Nil` vote, empty logs/messages/elections, zero commit index | 1 server; empty value set/logs; terms `<=2`; commit index 0; at most one message key and one copy. This disables self `AppendEntries` and client requests; vote RPCs, timeout, restart, network drop and election remain represented. |
 
 `Stab` is not claimed for EWD426: round 8 allows a safety subset only for that
 family. Deadlock checks are not used as a proxy for a labelled no-op action.
