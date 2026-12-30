@@ -181,7 +181,7 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
-    if model.method() == "finite-induction" {
+    if model.method() == fsl_replay::FINITE_INDUCTION {
         return accounting.set_method(AccountingMethod::Induction, None);
     }
     for (limit, value) in &model.limits() {

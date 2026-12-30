@@ -409,7 +409,6 @@ pub fn run_digital<L: ModelLetters>(
         | ModelCheckOutcome::ViolatedUnchecked { .. }
         | ModelCheckOutcome::Holds { .. }
         | ModelCheckOutcome::HoldsUnchecked { .. }
-        | ModelCheckOutcome::FiniteInduction
         | ModelCheckOutcome::Reduction { .. }
         | ModelCheckOutcome::Memory { .. }
         | ModelCheckOutcome::RecoveryView { .. }

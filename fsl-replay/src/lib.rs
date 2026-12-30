@@ -1306,6 +1306,7 @@ pub use fsl_foundation::stop_record::StopRecord;
 pub use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ProducerLocusWire};
 pub use fsl_replay_certificate_check::model_check::replay::global_conformance::replay_global_conformance;
 pub use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
+pub use fsl_replay_settle::model_check::induction::{FiniteInductionSettlement, FINITE_INDUCTION};
 pub use limits::model_check_limits::{
     ExactProbLimit, ExactProbLimits, ModelCheckLimits, DEFAULT_EXACT_PROB_MAX_CLOCKS,
     DEFAULT_EXACT_PROB_MAX_CLOCK_CAP, DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE,

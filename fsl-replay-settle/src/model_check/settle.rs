@@ -2139,14 +2139,12 @@ fn settle_with_source<T: SubjectTransition>(
     ModelCheckOutcome<T>,
 > {
     let stats = outcome.stats();
-    let finite_induction = matches!(&outcome, ModelCheckOutcome::FiniteInduction);
     let has_exploration = !matches!(
         &outcome,
-        ModelCheckOutcome::FiniteInduction
-            | ModelCheckOutcome::Reduction {
-                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
-                ..
-            }
+        ModelCheckOutcome::Reduction {
+            cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+            ..
+        }
     );
     let outcome = match outcome {
         ModelCheckOutcome::Stopped { stop, .. } => {
@@ -2193,11 +2191,6 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner, ctx)?,
             ModelCheckOutcome::HoldsUnchecked { .. } => row_proof(
                 ProofBasis::Exhaustive,
-                Certification::Uncertified,
-                SettlementBasis::ClosedScope,
-            ),
-            ModelCheckOutcome::FiniteInduction => row_proof(
-                ProofBasis::FiniteInduction,
                 Certification::Uncertified,
                 SettlementBasis::ClosedScope,
             ),
@@ -2351,11 +2344,7 @@ fn settle_with_source<T: SubjectTransition>(
         row.basis,
         row.execution,
         row.truth,
-        if finite_induction {
-            "finite-induction".to_owned()
-        } else {
-            EXPLICIT_STATE.to_owned()
-        },
+        EXPLICIT_STATE.to_owned(),
         depth,
         limits.used(),
         None,

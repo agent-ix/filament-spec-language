@@ -247,7 +247,6 @@ fn copy(
             success_checks: *success_checks,
         }),
         ProofBasis::Exhaustive => FundedBasis::Native(ProofBasis::Exhaustive),
-        ProofBasis::FiniteInduction => FundedBasis::Native(ProofBasis::FiniteInduction),
         ProofBasis::BoundedComplete { depth } => {
             FundedBasis::Native(ProofBasis::BoundedComplete { depth: *depth })
         }

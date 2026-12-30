@@ -16,6 +16,7 @@ use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal, ProtocolT
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::model_check::outcome::{RuntimeOutcome, VerificationOptions};
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
@@ -227,12 +228,12 @@ pub(super) fn run_model_item_with_finite_induction(
                         }
                     };
                     if proof.is_some() {
-                        let report = match fsl_replay::settle_model_check_unchecked(
-                            ModelCheckOutcome::FiniteInduction,
-                            &item.request.limits,
-                            owner,
-                            &mut exec,
-                        ) {
+                        use fsl_replay::{FiniteInductionSettlement, RuntimeSettlement};
+                        let outcome = RuntimeOutcome::FiniteInduction {
+                            depth: std::num::NonZeroU64::MIN,
+                        };
+                        let mut settlement = FiniteInductionSettlement(&item.request.limits);
+                        let report = match settlement.settle(outcome, VerificationOptions::default()) {
                             Ok(record) => match record.into_canonical() {
                                 Ok(record) => {
                                     use fsl_replay::outcome::accounting::{
@@ -250,7 +251,10 @@ pub(super) fn run_model_item_with_finite_induction(
                                 }
                                 Err(error) => EngineReport::Refused(Refusal::Identity(error)),
                             },
-                            Err(error) => EngineReport::Refused(model_settlement_refusal(error)?),
+                            Err(_) => EngineReport::Refused(Refusal::Failed(
+                                InternalFault::new("analyze", "finite-induction-settlement")
+                                    .catalog_code(),
+                            )),
                         };
                         return Ok(report);
                     }
@@ -437,7 +441,7 @@ fn settle_model_item_inner(
     let explored = checked
         .as_ref()
         .ok()
-        .and_then(|(outcome, _)| outcome.exploration_stats());
+        .map(|(outcome, _)| outcome.stats());
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {

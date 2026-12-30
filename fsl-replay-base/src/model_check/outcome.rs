@@ -239,8 +239,6 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
-    /// The ordinary source invariant was proved by finite induction without exploration.
-    FiniteInduction,
     /// Every reachable product state of the reduced product was examined
     /// and none is bad (ADR-021 RV-1). With no reduction listed, only a
     /// state constraint was applied and the run reached no boundary state,
@@ -365,12 +363,10 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
         }
     }
 
-    /// The run's exploration counts, or an empty tally for a non-exploring outcome.
-    /// Reporters use `exploration_stats` to distinguish the latter.
+    /// The run's counts.
     #[implements("FR-126-AC-26")]
     pub fn stats(&self) -> RunStats {
         match self {
-            Self::FiniteInduction => RunStats::default(),
             Self::Holds { stats, .. }
             | Self::HoldsUnchecked { stats }
             | Self::HoldsReduced { stats, .. }
@@ -389,18 +385,12 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
         }
     }
 
-    /// Actual exploration counts when the result used an exploration method.
-    pub fn exploration_stats(&self) -> Option<RunStats> {
-        (!matches!(self, Self::FiniteInduction)).then(|| self.stats())
-    }
-
     /// The same outcome carrying `stats`: a binding's outcome is settled
     /// before the run's totals are known.
     #[implements("FR-126-AC-26")]
     #[must_use]
     pub fn with_stats(mut self, stats: RunStats) -> Self {
         match &mut self {
-            Self::FiniteInduction => {}
             Self::Holds { stats: slot, .. }
             | Self::HoldsUnchecked { stats: slot }
             | Self::HoldsReduced { stats: slot, .. }

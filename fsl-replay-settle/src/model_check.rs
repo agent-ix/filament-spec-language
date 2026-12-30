@@ -12,6 +12,7 @@ pub mod step_settle;
 pub mod existential_settle;
 pub mod finite_hyper;
 pub mod hyper_settle;
+pub mod induction;
 pub mod refinement_settle;
 pub mod settle;
 pub mod task_settle;

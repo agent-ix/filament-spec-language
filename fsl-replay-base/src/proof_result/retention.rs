@@ -286,7 +286,6 @@ impl TerminalValue {
                         success_checks: *success_checks,
                     },
                     ProofBasis::Exhaustive => ProofBasis::Exhaustive,
-                    ProofBasis::FiniteInduction => ProofBasis::FiniteInduction,
                     ProofBasis::ZoneCertified => ProofBasis::ZoneCertified,
                     ProofBasis::ClosedForm { analysis } => ProofBasis::ClosedForm {
                         analysis: *analysis,
