@@ -63,6 +63,7 @@ struct PackedSchema {
     )>,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
+    reference_universe_bytes: Vec<(EffectiveId, Vec<u8>)>,
     composite_record_fields: Vec<(filament_exact::NodeKey, usize)>,
     row: RowSchema,
     bit_len: usize,
@@ -149,6 +150,7 @@ impl PartialEq for PackedSchema {
             && self.composites == other.composites
             && self.composite_node_bytes == other.composite_node_bytes
             && self.enum_family_bytes == other.enum_family_bytes
+            && self.reference_universe_bytes == other.reference_universe_bytes
             && self.composite_record_fields == other.composite_record_fields
             && self.row.byte_len() == other.row.byte_len()
             && self.row.bit_len() == other.row.bit_len()
@@ -180,6 +182,16 @@ impl PackedModelState {
     #[implements("FR-101-AC-21")]
     pub fn with_row_bytes<R>(&self, use_row: impl FnOnce(&[u8]) -> R) -> Result<R, ModelRowError> {
         Ok(use_row(&self._bytes))
+    }
+
+    /// Borrow the validated row view owned by this packed state.
+    pub(crate) fn row_view(&self) -> Result<RowRef<'_>, fsl_eval_kernel::row_view::RowReadError> {
+        RowRef::try_from_bytes(&self._bytes, self.schema.row)
+    }
+
+    /// Whether the retained row schema includes reference-bearing fields.
+    pub(crate) fn has_reference_fields(&self) -> bool {
+        self.schema.has_reference_fields
     }
 
     /// Borrow this state through its schema-checked row view for one call.
@@ -654,13 +666,18 @@ impl PackedValueType {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
                 }
-                let (Some(value), Some(lower)) = (value.to_i128(), lower.to_i128()) else {
-                    return Ok(None);
-                };
-                let Some(offset) = value
-                    .checked_sub(lower)
-                    .and_then(|offset| u64::try_from(offset).ok())
-                else {
+                let offset = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Subtract(value, lower),
+                    None,
+                    bounds,
+                ))
+                .map_err(|stop| match stop {
+                    Stop::Physical(PhysicalStop::Allocation { .. }) => {
+                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                    }
+                    _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
+                })?;
+                let Some(offset) = offset.to_u64() else {
                     return Ok(None);
                 };
                 writer.write(offset, *bits);
@@ -905,6 +922,133 @@ fn checked_type_has_references(
     Ok(false)
 }
 
+fn checked_type_owner_facts(
+    value_type: &ValueType,
+    system: &ModelSystem<'_>,
+    bounds: &Bounds,
+    declarations: &mut Vec<filament_exact::NodeKey>,
+    references: &mut Vec<(EffectiveId, Vec<u8>)>,
+) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+    use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+    use filament_semantic_value::declaration::CompositeShape;
+
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    pending
+        .try_reserve(1)
+        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+    pending.push(value_type);
+    while let Some(current) = pending.pop() {
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        match current {
+            ValueType::Enum(shape) => {
+                let mut variants = shape.variants();
+                let Some(first) = variants.next() else {
+                    continue;
+                };
+                let owner = first.owner();
+                if variants.any(|variant| variant.owner() != owner) {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if !declarations.iter().any(|known| known == owner) {
+                    declarations
+                        .try_reserve(1)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    declarations.push(owner.clone());
+                }
+            }
+            ValueType::Option(inner) => {
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(inner.payload());
+            }
+            ValueType::Collection(collection) => {
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(collection.element());
+            }
+            ValueType::Map(map) => {
+                pending
+                    .try_reserve(2)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(map.key());
+                pending.push(map.values());
+            }
+            ValueType::Reference(target) => {
+                let key = system
+                    .declaration_key_of_type(target)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let (effective, universe) = system
+                    .model
+                    .reference_components(&key)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if effective != target {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let root = universe
+                    .root_types
+                    .first()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let identity = PackedLayout::node_identity_bytes(root.original(), bounds)?;
+                if let Some((_, existing)) = references
+                    .iter()
+                    .find(|(known, _)| known == target)
+                {
+                    if existing != &identity {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                } else {
+                    references
+                        .try_reserve(1)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    references.push((target.clone(), identity));
+                }
+            }
+            ValueType::Composite(key) if !visited.contains(key) => {
+                let declaration = system
+                    .types
+                    .composites()
+                    .find(|declaration| declaration.key() == **key)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let count = match declaration.shape() {
+                    CompositeShape::Record(fields) => fields.len(),
+                    CompositeShape::Tuple(fields) => fields.len(),
+                    CompositeShape::Union(members) => members
+                        .iter()
+                        .try_fold(0usize, |count, member| {
+                            count.checked_add(member.positions().len())
+                        })
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?,
+                };
+                pending
+                    .try_reserve(count)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                visited
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                visited.push(key.clone());
+                match declaration.shape() {
+                    CompositeShape::Record(fields) => {
+                        pending.extend(fields.iter().map(|field| field.value_type()));
+                    }
+                    CompositeShape::Tuple(fields) => pending.extend(fields.iter()),
+                    CompositeShape::Union(members) => {
+                        for member in members {
+                            pending.extend(member.positions());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 impl PackedLayout {
     fn from_model_system(
         system: &ModelSystem<'_>,
@@ -1132,13 +1276,16 @@ impl PackedLayout {
             ));
         }
         let mut enum_declarations = Vec::new();
-        for population in &populations {
-            for object in &population.objects {
-                for variant in &object.variants {
-                    for field in &variant.fields {
-                        Self::collect_enum_declarations(&field.value, &mut enum_declarations)?;
-                    }
-                }
+        let mut reference_universe_bytes = Vec::new();
+        for declared_fields in system.fields.values() {
+            for field in declared_fields.iter() {
+                checked_type_owner_facts(
+                    &field.value_type,
+                    system,
+                    bounds,
+                    &mut enum_declarations,
+                    &mut reference_universe_bytes,
+                )?;
             }
         }
         let mut enum_family_bytes = Vec::new();
@@ -1160,6 +1307,7 @@ impl PackedLayout {
             composites,
             composite_node_bytes,
             enum_family_bytes,
+            reference_universe_bytes,
             composite_record_fields,
             row,
             bit_len,
@@ -1252,39 +1400,6 @@ impl PackedLayout {
             _ => fail(),
         })?;
         Ok(bytes)
-    }
-
-    fn collect_enum_declarations(
-        value: &PackedValueType,
-        declarations: &mut Vec<filament_exact::NodeKey>,
-    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        match value {
-            PackedValueType::Enum { declaration, .. } => {
-                if !declarations.iter().any(|known| known == declaration) {
-                    declarations
-                        .try_reserve(1)
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                    declarations.push(declaration.clone());
-                }
-            }
-            PackedValueType::Option { payload, .. } => {
-                Self::collect_enum_declarations(payload, declarations)?;
-            }
-            PackedValueType::Collection { element, .. } => {
-                Self::collect_enum_declarations(element, declarations)?;
-            }
-            PackedValueType::Map { key, value, .. } => {
-                Self::collect_enum_declarations(key, declarations)?;
-                Self::collect_enum_declarations(value, declarations)?;
-            }
-            PackedValueType::Boolean
-            | PackedValueType::Binary64
-            | PackedValueType::Dynamic(_)
-            | PackedValueType::Integer { .. }
-            | PackedValueType::Reference { .. } => {}
-        }
-        Ok(())
     }
 
     fn enum_family_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
@@ -1704,8 +1819,66 @@ impl PackedLayout {
 
     fn node_end(bytes: &[u8], start: usize) -> Option<usize> {
         let mut cursor = start;
-        let _identity = Self::read_sized(bytes, &mut cursor)?;
+        let identity = Self::read_sized(bytes, &mut cursor)?;
+        if identity.is_empty() {
+            return None;
+        }
         Some(cursor)
+    }
+
+    fn reference_payload_matches(&self, body: &[u8], target: &EffectiveId) -> bool {
+        let mut cursor = 0usize;
+        let Some(object) = Self::read_sized(body, &mut cursor) else {
+            return false;
+        };
+        if object.is_empty() || std::str::from_utf8(object).is_err() {
+            return false;
+        }
+        let Some(universe_end) = Self::node_end(body, cursor) else {
+            return false;
+        };
+        let Some((_, expected_universe)) = self
+            .schema
+            .reference_universe_bytes
+            .iter()
+            .find(|(known, _)| known == target)
+        else {
+            return false;
+        };
+        if body.get(cursor..universe_end) != Some(expected_universe.as_slice()) {
+            return false;
+        }
+        cursor = universe_end;
+        let Some(package) = Self::read_sized(body, &mut cursor) else {
+            return false;
+        };
+        let Some(node) = Self::read_sized(body, &mut cursor) else {
+            return false;
+        };
+        let original = target.original();
+        if package != original.package().as_bytes() || node != original.node().as_bytes() {
+            return false;
+        }
+        let Some(owner_count) =
+            Self::read_u64(body, &mut cursor).and_then(|count| usize::try_from(count).ok())
+        else {
+            return false;
+        };
+        if owner_count != target.owner_chain().len() {
+            return false;
+        }
+        for owner in target.owner_chain() {
+            let Some(package) = Self::read_sized(body, &mut cursor) else {
+                return false;
+            };
+            let Some(node) = Self::read_sized(body, &mut cursor) else {
+                return false;
+            };
+            if package != owner.package().as_bytes() || node != owner.node().as_bytes() {
+                return false;
+            }
+        }
+        cursor == body.len()
     }
 
     fn composite_shape(
@@ -1867,7 +2040,7 @@ impl PackedLayout {
                     .map_err(|_| fail())?;
                 Ok(ValueRef::Timestamp(i128::from_le_bytes(timestamp)))
             }
-            (11, ValueType::Enum(_)) => {
+            (11, ValueType::Enum(shape)) => {
                 let ordinal: [u8; 4] = body
                     .get(..4)
                     .ok_or_else(fail)?
@@ -1878,12 +2051,27 @@ impl PackedLayout {
                 if cursor != body.len() {
                     return Err(fail());
                 }
+                let mut variants = shape.variants();
+                let Some(first) = variants.next() else {
+                    return Err(fail());
+                };
+                let owner = first.owner();
+                let count = u32::try_from(shape.variants().count()).map_err(|_| fail())?;
+                if variants.any(|variant| variant.owner() != owner)
+                    || self.enum_family_bytes(owner) != Some(family)
+                    || u32::from_le_bytes(ordinal) >= count
+                {
+                    return Err(fail());
+                }
                 Ok(ValueRef::Enumeration {
                     family,
                     ordinal: u128::from(u32::from_le_bytes(ordinal)),
                 })
             }
-            (12, ValueType::Reference(_)) => Ok(ValueRef::Reference(body)),
+            (12, ValueType::Reference(target)) if self.reference_payload_matches(body, target) => {
+                Ok(ValueRef::Reference(body))
+            }
+            (12, ValueType::Reference(_)) => Err(fail()),
             (13, ValueType::Option(_)) => match body.first() {
                 Some(0) if body.len() == 1 => Ok(ValueRef::Optional(&[])),
                 Some(1) => {
@@ -3160,6 +3348,7 @@ impl PackedLayout {
             && self.schema.field_lookup == other.schema.field_lookup
             && self.schema.composites == other.schema.composites
             && self.schema.composite_node_bytes == other.schema.composite_node_bytes
+            && self.schema.reference_universe_bytes == other.schema.reference_universe_bytes
             && self.schema.composite_record_fields == other.schema.composite_record_fields;
         if !compatible || left.bytes() != right.bytes() {
             return Ok(false);
@@ -3720,6 +3909,7 @@ impl PackedLayout {
             composites: Vec::new(),
             composite_node_bytes: Vec::new(),
             enum_family_bytes: Vec::new(),
+            reference_universe_bytes: Vec::new(),
             composite_record_fields: Vec::new(),
             row,
             bit_len,
@@ -4182,10 +4372,15 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                         {
                             writer.write(value.bits(), 64);
                         }
-                        (PackedValueType::Dynamic(_), value) => {
+                        (PackedValueType::Dynamic(value_type), value) => {
                             let ordinal = u32::try_from(field_index)
                                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
                             let payload = self.payload_for_value(value, ordinal, bounds)?;
+                            let encoded_value = payload
+                                .get(4..)
+                                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                            let decoded = self.payload_value(encoded_value, value_type)?;
+                            self.validate_payload_tree(decoded, value_type)?;
                             let location = out
                                 .try_push_payload(&payload)
                                 .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
@@ -4321,7 +4516,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 {
                     return Err(fail(RowLayoutErrorCode::InvalidSchema));
                 }
-                let value = self.payload_value(payload, value_type)?;
+                let value = self.payload_value(value, value_type)?;
                 self.validate_payload_tree(value, value_type)?;
                 Ok(value)
             }
@@ -4973,13 +5168,13 @@ impl PackedValueType {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
                 };
-                upper
-                    .to_i128()
-                    .zip(lower.to_i128())
-                    .and_then(|(upper, lower)| upper.checked_sub(lower))
-                    .and_then(|difference| u64::try_from(difference).ok())
-                    .filter(|maximum| offset <= *maximum)
-                    .map(|_| ())
+                let maximum = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Subtract(upper, lower),
+                    None,
+                    bounds,
+                ))?
+                .to_u64();
+                maximum.filter(|maximum| offset <= *maximum).map(|_| ())
             }
             Self::Enum { variants, bits, .. } => reader
                 .read(*bits)
@@ -6269,6 +6464,42 @@ mod tests {
             assert_eq!(first_family, second_family);
             assert_ne!(first_ordinal, second_ordinal);
             assert_ne!(first_family, other_family);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn dynamic_reference_payload_rejects_wrong_type_and_truncation() {
+        roomy(|bounds, _storage| {
+            let reference = object_reference_to("actual-reference-type");
+            let mut layout = semantic_dynamic_layout(bounds);
+            let universe = PackedLayout::node_identity_bytes(
+                reference.universe().root_type(),
+                bounds,
+            )
+            .expect("reference universe encodes");
+            SharedArc::get_mut(&mut layout.schema)
+                .expect("test schema has one owner")
+                .reference_universe_bytes
+                .push((reference.object_type().clone(), universe));
+            let wrong_type = object_reference_to("other-reference-type")
+                .object_type()
+                .clone();
+            let payload = layout
+                .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
+                .expect("reference payload encodes");
+            let body = payload.get(4..).expect("field ordinal prefix");
+            assert!(layout
+                .payload_value(body, &ValueType::Reference(wrong_type))
+                .is_err());
+
+            let truncated = body.get(..body.len().saturating_sub(1)).unwrap_or_default();
+            assert!(layout
+                .payload_value(
+                    truncated,
+                    &ValueType::Reference(reference.object_type().clone()),
+                )
+                .is_err());
         });
     }
     fn pack(layout: &PackedLayout, state: &ModelState) -> Option<PackedModelState> {
@@ -7655,6 +7886,7 @@ mod tests {
             composites,
             composite_node_bytes,
             enum_family_bytes,
+            reference_universe_bytes: Vec::new(),
             composite_record_fields,
             row,
             bit_len: 65,
@@ -8319,17 +8551,20 @@ mod tests {
                     .expect("payload reserve");
                 pending
             };
-            let left_row = make_row(1)
+            let left_pending = make_row(1);
+            let right_pending = make_row(1);
+            let left_row = left_pending
                 .try_row(left.schema())
                 .expect("left row validates");
-            let right_row = make_row(1)
+            let right_row = right_pending
                 .try_row(right.schema())
                 .expect("right row validates");
             assert!(left
                 .equivalent_rows(left_row, &right, right_row)
                 .expect("compatible rows compare"));
 
-            let different_row = make_row(0)
+            let different_pending = make_row(0);
+            let different_row = different_pending
                 .try_row(right.schema())
                 .expect("different row validates");
             assert!(!left
