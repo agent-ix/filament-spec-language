@@ -1670,6 +1670,16 @@ impl PackedLayout {
         field_ordinal: u32,
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
+    }
+
+    fn payload_for_value_in_context(
+        &self,
+        value: &Value,
+        field_ordinal: u32,
+        bounds: &Bounds,
+        normalize_decimal: bool,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
         bounds
@@ -1760,9 +1770,14 @@ impl PackedLayout {
                 integer(&mut bytes, value.denominator(), bounds)?;
             }
             Value::Decimal(value) => {
+                let representation = if normalize_decimal {
+                    value.normalized()
+                } else {
+                    value.representation()
+                };
                 byte(&mut bytes, 5)?;
-                integer(&mut bytes, value.normalized().coefficient(), bounds)?;
-                append(&mut bytes, &value.normalized().scale().to_le_bytes())?;
+                integer(&mut bytes, representation.coefficient(), bounds)?;
+                append(&mut bytes, &representation.scale().to_le_bytes())?;
             }
             Value::Quantity(value) => {
                 byte(&mut bytes, 6)?;
@@ -1835,7 +1850,12 @@ impl PackedLayout {
                 match value.payload() {
                     Some(payload) => {
                         byte(&mut bytes, 1)?;
-                        let nested = self.payload_for_value(payload, field_ordinal, bounds)?;
+                        let nested = self.payload_for_value_in_context(
+                            payload,
+                            field_ordinal,
+                            bounds,
+                            normalize_decimal,
+                        )?;
                         sized(&mut bytes, &nested)?;
                     }
                     None => byte(&mut bytes, 0)?,
@@ -1868,8 +1888,12 @@ impl PackedLayout {
                                 FieldValue::Null => byte(&mut bytes, 1)?,
                                 FieldValue::Present(payload) => {
                                     byte(&mut bytes, 2)?;
-                                    let nested =
-                                        self.payload_for_value(payload, field_ordinal, bounds)?;
+                                    let nested = self.payload_for_value_in_context(
+                                        payload,
+                                        field_ordinal,
+                                        bounds,
+                                        normalize_decimal,
+                                    )?;
                                     sized(&mut bytes, &nested)?;
                                 }
                             }
@@ -1893,8 +1917,12 @@ impl PackedLayout {
                             match slot {
                                 FieldValue::Present(payload) => {
                                     byte(&mut bytes, 2)?;
-                                    let nested =
-                                        self.payload_for_value(payload, field_ordinal, bounds)?;
+                                    let nested = self.payload_for_value_in_context(
+                                        payload,
+                                        field_ordinal,
+                                        bounds,
+                                        normalize_decimal,
+                                    )?;
                                     sized(&mut bytes, &nested)?;
                                 }
                                 FieldValue::Absent | FieldValue::Null => {
@@ -1933,15 +1961,21 @@ impl PackedLayout {
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                 append(&mut bytes, &count.to_le_bytes())?;
                 for payload in value.payload() {
-                    let nested = self.payload_for_value(payload, field_ordinal, bounds)?;
+                    let nested = self.payload_for_value_in_context(
+                        payload,
+                        field_ordinal,
+                        bounds,
+                        normalize_decimal,
+                    )?;
                     sized(&mut bytes, &nested)?;
                 }
             }
             Value::Collection(value) => {
                 byte(&mut bytes, 16)?;
+                let kind = value.collection_type().kind();
                 byte(
                     &mut bytes,
-                    match value.collection_type().kind() {
+                    match kind {
                         CollectionKind::Sequence => 0,
                         CollectionKind::Set => 1,
                         CollectionKind::OrderedSet => 2,
@@ -1956,8 +1990,15 @@ impl PackedLayout {
                     }
                 }
                 append(&mut bytes, &count.to_le_bytes())?;
+                // The ordinary canonical key normalizes unordered element values.
+                let normalize_elements = normalize_decimal || !kind.is_ordered();
                 for element in value.elements() {
-                    let nested = self.payload_for_value(element, field_ordinal, bounds)?;
+                    let nested = self.payload_for_value_in_context(
+                        element,
+                        field_ordinal,
+                        bounds,
+                        normalize_elements,
+                    )?;
                     sized(&mut bytes, &nested)?;
                 }
             }
@@ -1999,8 +2040,14 @@ impl PackedLayout {
                 append(&mut bytes, &count.to_le_bytes())?;
                 for index in order {
                     let (key, value) = &entries[index];
-                    let key = self.payload_for_value(key, field_ordinal, bounds)?;
-                    let value = self.payload_for_value(value, field_ordinal, bounds)?;
+                    let key =
+                        self.payload_for_value_in_context(key, field_ordinal, bounds, true)?;
+                    let value = self.payload_for_value_in_context(
+                        value,
+                        field_ordinal,
+                        bounds,
+                        normalize_decimal,
+                    )?;
                     sized(&mut bytes, &key)?;
                     sized(&mut bytes, &value)?;
                 }
@@ -2190,7 +2237,7 @@ impl PackedLayout {
                 if cursor != body.len() {
                     return Err(fail());
                 }
-                let scale = i32::from_le_bytes(scale);
+                let scale = u32::from_le_bytes(scale);
                 Ok(ValueRef::Decimal { coefficient, scale })
             }
             (
@@ -9048,6 +9095,185 @@ mod tests {
                     RowLayoutErrorCode::InvalidSchema
                 ))
             );
+        });
+    }
+
+    fn decimal_type(max_scale: u32, bounds: &Bounds) -> ValueType {
+        ValueType::Decimal(
+            filament_exact::DecimalType::from_bounds(
+                Integer::from(0_i64),
+                Integer::from(1000_i64),
+                0,
+                u64::from(max_scale),
+                filament_exact::RoundingMode::Exact,
+                bounds,
+            )
+            .expect("Decimal type construction completes")
+            .expect("Decimal type is valid"),
+        )
+    }
+
+    fn decimal_value(coefficient: i64, scale: u32, bounds: &Bounds) -> Value {
+        Value::Decimal(
+            filament_exact::Decimal::from_coefficient(Integer::from(coefficient), scale, bounds)
+                .expect("the exact Decimal representation is admitted"),
+        )
+    }
+
+    fn decimal_value_key(value: &Value) -> Vec<u8> {
+        use super::super::encode::{bounded, Typing};
+        super::super::key_purpose_tests::with_context(|ctx| {
+            bounded::value_bytes(value, Typing::none(), super::super::identity_limits(), ctx)
+                .expect("the ordinary value key encodes")
+        })
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-120-AC-16")]
+    fn decimal_rows_retain_ordinary_scale_and_use_it_for_exact_identity() {
+        roomy(|bounds, _storage| {
+            let reference = object_reference();
+            let layout = layout_with_references(
+                decimal_type(u32::MAX, bounds),
+                &BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]),
+            );
+            let field = layout
+                .field_id(
+                    &declaration("population"),
+                    &reference,
+                    &declaration("field"),
+                )
+                .and_then(|id| RowLayout::field(&layout, id))
+                .expect("the Decimal field resolves");
+            let encode = |value| {
+                let state = ModelSimState::new(
+                    state_with_value(value),
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                );
+                let mut row = RowBuffer::new();
+                layout
+                    .encode(&state, &mut row, bounds)
+                    .expect("encode Decimal row");
+                row
+            };
+            let one = decimal_value(10, 1, bounds);
+            let two = decimal_value(100, 2, bounds);
+            assert_ne!(decimal_value_key(&one), decimal_value_key(&two));
+
+            let schema = layout.row_schema();
+            let mut arena = ModelRowArena::new();
+            let first = arena.intern(encode(one).try_row(schema).unwrap()).unwrap();
+            let second = arena.intern(encode(two).try_row(schema).unwrap()).unwrap();
+            assert_ne!(
+                first, second,
+                "differently scaled values retain distinct rows"
+            );
+            let left = arena.row(first).unwrap();
+            let right = arena.row(second).unwrap();
+            assert!(!layout.equivalent_rows(left, &layout, right).unwrap());
+            assert_eq!(
+                layout.read(left, &field).unwrap(),
+                ValueRef::Decimal {
+                    coefficient: b"10",
+                    scale: 1
+                }
+            );
+            assert_eq!(
+                layout.read(right, &field).unwrap(),
+                ValueRef::Decimal {
+                    coefficient: b"100",
+                    scale: 2
+                }
+            );
+
+            let mut updated = RowBuffer::new();
+            layout
+                .apply_updates(
+                    left,
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(decimal_value(100, 2, bounds)),
+                    }],
+                    &mut updated,
+                    bounds,
+                )
+                .expect("updating the scale encodes the same representation as a fresh row");
+            assert_eq!(
+                arena.intern(updated.try_row(schema).unwrap()).unwrap(),
+                second
+            );
+
+            let high_scale = encode(decimal_value(1, u32::MAX, bounds));
+            assert_eq!(
+                layout
+                    .read(high_scale.try_row(schema).unwrap(), &field)
+                    .unwrap(),
+                ValueRef::Decimal {
+                    coefficient: b"1",
+                    scale: u32::MAX
+                },
+            );
+        });
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-120-AC-17")]
+    fn decimal_rows_normalize_only_collection_keys_and_unordered_descendants() {
+        roomy(|bounds, storage| {
+            let layout = layout(ValueType::Boolean);
+            let make_type = || decimal_type(2, bounds);
+            let decimal = |scale| decimal_value(if scale == 1 { 10 } else { 100 }, scale, bounds);
+            let packed = |value: &Value| layout.payload_for_value(value, 0, bounds).unwrap();
+            for (kind, equivalent) in [
+                (CollectionKind::Sequence, false),
+                (CollectionKind::OrderedSet, false),
+                (CollectionKind::Set, true),
+                (CollectionKind::Bag, true),
+            ] {
+                let element = ValueType::option(make_type(), bounds, storage).unwrap();
+                let collection_type = CollectionType::new(kind, element, None);
+                let collection = |scale| {
+                    completed(form_collection(
+                        &collection_type,
+                        vec![option_value(&make_type(), Some(decimal(scale)))],
+                        bounds,
+                        storage,
+                    ))
+                    .expect("the nested Decimal collection is admitted")
+                };
+                let first = collection(1);
+                let second = collection(2);
+                assert_eq!(
+                    decimal_value_key(&first) == decimal_value_key(&second),
+                    equivalent
+                );
+                assert_eq!(packed(&first) == packed(&second), equivalent);
+            }
+
+            let map = |key_scale, value_scale| {
+                from_admitted_map(
+                    MapType::new(make_type(), make_type(), None).unwrap(),
+                    vec![(decimal(key_scale), decimal(value_scale))],
+                    bounds,
+                    storage,
+                )
+                .expect("the Decimal map is admitted")
+            };
+            let first = map(1, 1);
+            let key_scale_changed = map(2, 1);
+            let value_scale_changed = map(1, 2);
+            assert_eq!(
+                decimal_value_key(&first),
+                decimal_value_key(&key_scale_changed)
+            );
+            assert_ne!(
+                decimal_value_key(&first),
+                decimal_value_key(&value_scale_changed)
+            );
+            assert_eq!(packed(&first), packed(&key_scale_changed));
+            assert_ne!(packed(&first), packed(&value_scale_changed));
         });
     }
 

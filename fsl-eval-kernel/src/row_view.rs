@@ -904,8 +904,8 @@ pub enum ValueRef<'a> {
     Decimal {
         /// Signed coefficient in canonical integer bytes.
         coefficient: &'a [u8],
-        /// Decimal scale.
-        scale: i32,
+        /// Nonnegative scale of the exact Decimal representation.
+        scale: u32,
     },
     /// Exact rational magnitude together with its checked unit identity.
     Quantity {
