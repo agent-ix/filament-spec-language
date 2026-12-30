@@ -4168,12 +4168,12 @@ impl PackedLayout {
                         .filter(|reference| reference.object().as_str() == object.key)
                     {
                         let original = reference.object_type().original();
-                        let Some(variant) = object.variants.iter().find(|variant| {
+                        if !object.variants.iter().any(|variant| {
                             variant.identity.package == original.package()
                                 && variant.identity.node == original.node()
-                        }) else {
+                        }) {
                             return Ok(None);
-                        };
+                        }
                         let object_slot = PackedObjectSlot {
                             population: population_index,
                             object: object_index,
