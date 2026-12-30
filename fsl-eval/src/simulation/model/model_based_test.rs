@@ -25,7 +25,6 @@ mod capture_storage;
 mod concrete_coverage;
 mod graph_reads;
 mod plan_clause;
-mod proposals;
 pub use concrete_coverage::{
     assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, BoundedCoverageClosure, BoundedCoverageError,
@@ -35,8 +34,6 @@ pub use concrete_coverage::{
     GuidedWalkProbeLimits, GuidedWalkProbeReport,
 };
 pub use plan_clause::{read_clause, read_prepared_plan_clause, read_prepared_tick_plan_clause};
-pub(super) use proposals::ProposalRun;
-pub use proposals::{SeededProposalLimits, SeededProposalStats};
 mod value_target;
 use value_target::ValueTarget;
 mod temporal_target;
@@ -819,70 +816,9 @@ pub fn run_model_based_test_with_evidence_mode(
         request,
         None,
         admission,
-        None,
         evidence_mode.is_checked(),
         ctx,
     )
-}
-
-/// Run the native tester with opt-in CPU proposals for covered source subjects.
-///
-/// The returned proposal statistics describe scratch work. The test record,
-/// including its coverage and counterexample, is settled by the native owner.
-/// # Errors
-/// Returns the same typed native admission or execution failures as
-/// [`run_model_based_test`].
-#[implements("FR-1074-AC-1", "FR-1074-AC-3")]
-pub fn run_model_based_test_with_cpu_proposals(
-    package: ModelBasedTestInput<'_>,
-    request: &ModelBasedTestRequest<'_>,
-    admission: &dyn RootAdmission,
-    limits: SeededProposalLimits,
-    ctx: &mut EvalContext<'_>,
-) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
-    run_model_based_test_with_proposals(package, request, admission, ProposalRun::new(limits), ctx)
-}
-
-/// Test the native proposer while observing successful scratch draws before release.
-///
-/// # Errors
-/// Returns the native tester's typed failure, as the ordinary proposal entry does.
-#[cfg(feature = "test-support")]
-pub fn run_model_based_test_with_observed_proposals(
-    package: ModelBasedTestInput<'_>,
-    request: &ModelBasedTestRequest<'_>,
-    admission: &dyn RootAdmission,
-    limits: SeededProposalLimits,
-    observer: std::sync::Arc<dyn Fn(u64) + Send + Sync>,
-    ctx: &mut EvalContext<'_>,
-) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
-    run_model_based_test_with_proposals(
-        package,
-        request,
-        admission,
-        ProposalRun::new(limits).with_observer(observer),
-        ctx,
-    )
-}
-
-fn run_model_based_test_with_proposals(
-    package: ModelBasedTestInput<'_>,
-    request: &ModelBasedTestRequest<'_>,
-    admission: &dyn RootAdmission,
-    proposals: ProposalRun,
-    ctx: &mut EvalContext<'_>,
-) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
-    let proposals = std::sync::Arc::new(proposals);
-    let record = run_model_based_test_with_model(
-        package,
-        request,
-        None,
-        admission,
-        Some(&proposals),
-        true,
-        ctx,
-    )?;
-    Ok((record, proposals.stats()))
 }
 
 /// Run the model-based test over the plan step's selected domain model.
@@ -897,7 +833,7 @@ pub fn run_model_based_test_in_model(
     admission: &dyn RootAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    run_model_based_test_with_model(package, request, Some(model), admission, None, true, ctx)
+    run_model_based_test_with_model(package, request, Some(model), admission, true, ctx)
 }
 
 fn run_model_based_test_with_model(
@@ -905,7 +841,6 @@ fn run_model_based_test_with_model(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    proposals: Option<&std::sync::Arc<ProposalRun>>,
     include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
@@ -914,7 +849,6 @@ fn run_model_based_test_with_model(
         request,
         model,
         admission,
-        proposals,
         include_contract_evidence,
         None,
         ctx,
@@ -956,7 +890,6 @@ fn run_model_based_test_with_model_and_guided(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    proposals: Option<&std::sync::Arc<ProposalRun>>,
     include_contract_evidence: bool,
     guided: Option<&GuidedSuiteRequest<'_>>,
     ctx: &mut EvalContext<'_>,
@@ -976,7 +909,6 @@ fn run_model_based_test_with_model_and_guided(
                 request,
                 model,
                 admission,
-                proposals,
                 include_contract_evidence,
                 guided,
                 ctx,
@@ -1108,7 +1040,6 @@ fn run_selected_clause(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    proposals: Option<&std::sync::Arc<ProposalRun>>,
     include_contract_evidence: bool,
     guided: Option<&GuidedSuiteRequest<'_>>,
     ctx: &mut EvalContext<'_>,
@@ -1205,7 +1136,6 @@ fn run_selected_clause(
         }),
         model,
         admission,
-        proposals,
         include_contract_evidence,
         guided,
         ctx,
@@ -1214,7 +1144,7 @@ fn run_selected_clause(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "The source and package routes share their native admission and optional proposal execution."
+    reason = "The source and package routes share native admission and guided execution."
 )]
 fn run_model_subject(
     input: ModelCheckInput<'_>,
@@ -1223,7 +1153,6 @@ fn run_model_subject(
     frame: Option<(EffectiveId, String)>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    proposals: Option<&std::sync::Arc<ProposalRun>>,
     include_contract_evidence: bool,
     guided: Option<&GuidedSuiteRequest<'_>>,
     ctx: &mut EvalContext<'_>,
@@ -1264,9 +1193,6 @@ fn run_model_subject(
         (None, false) => ModelSystem::new(simulation, ctx),
     }
     .map_err(subject_error)?;
-    if model.is_none() && !subject.initial.is_empty() && request.max_value_bits.is_none() {
-        system.seeded_proposals = proposals.cloned();
-    }
     let _initial_bits = if subject.initial.is_empty() {
         Some(
             install_value_bits(&system, request.max_value_bits, &[], true, ctx)
@@ -1346,7 +1272,6 @@ fn run_model_subject(
                 window_cases: guided.window_cases,
                 walk_horizon: guided.walk_horizon,
                 coverage: guided.coverage,
-                proposals: guided.proposals,
             },
             ctx,
         )
@@ -3556,14 +3481,6 @@ where
         let first_sampled_case = case_index;
         let guided_candidates = selected_traces.is_some();
         let mut selected_traces = selected_traces.map(std::collections::VecDeque::from);
-        let mut proposals = proposals::ProposalCursor::new(
-            system,
-            sampler,
-            seed,
-            position_limit,
-            max_trace_length,
-            omitted_clause.as_ref(),
-        );
         while case_index < max_cases && counterexample.is_none() {
             let selected_trace = match selected_traces.as_mut() {
                 Some(selected) => selected.pop_front(),
@@ -3576,8 +3493,6 @@ where
                 .as_ref()
                 .and_then(|trace| trace.trace.provenance.as_ref())
                 .map_or(case_index, |provenance| provenance.trace);
-            let proposal =
-                (!guided_candidates).then(|| proposals.next(current_case, max_cases, ctx));
             case_index = case_index.saturating_add(1);
             counts.generated = counts.generated.saturating_add(1);
             let mut trace = match selected_trace {
@@ -3592,9 +3507,6 @@ where
                     ctx,
                 )?,
             };
-            if let Some(proposal) = proposal {
-                proposals.confirm(proposal, &trace.trace);
-            }
             trace.initial_context.max_states = Some(reachability_limits.max_states);
             if let Some(sample) = &trace.trace.provenance {
                 provenance.push(ModelBasedCaseProvenance {

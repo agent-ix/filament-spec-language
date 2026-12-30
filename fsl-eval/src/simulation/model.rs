@@ -132,8 +132,6 @@ pub use product_packed::test_support::{
 };
 pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
 mod model_based_test;
-#[cfg(feature = "test-support")]
-pub use model_based_test::run_model_based_test_with_observed_proposals;
 pub use model_based_test::{
     assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, BoundedCoverageClosure, BoundedCoverageError,
@@ -146,8 +144,8 @@ pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
     read_prepared_tick_plan_clause, run_model_based_state_invariant,
     run_model_based_state_invariant_with_value_bits, run_model_based_test,
-    run_model_based_test_in_model, run_model_based_test_with_cpu_proposals,
-    run_model_based_test_with_evidence_mode, run_model_based_test_with_guided,
+    run_model_based_test_in_model, run_model_based_test_with_evidence_mode,
+    run_model_based_test_with_guided,
     run_model_based_test_with_system,
     run_model_based_test_with_value_bits, ClauseReading, ModelBasedAssignedValue,
     ModelBasedCaseProvenance, ModelBasedContractEvidence, ModelBasedCounterexample,
@@ -158,8 +156,7 @@ pub use model_based_test::{
     ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput, ModelBasedTestRecord,
     ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
     ModelBasedTestValueBits, ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
-    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, SeededProposalLimits,
-    SeededProposalStats, MAX_CASES_COUNT,
+    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
 pub use encode::bounded::ModelKeyEncoder;
@@ -1997,8 +1994,6 @@ pub struct ModelSystem<'a> {
     worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
     worker_other_populations: Option<Vec<fsl_semantics::model::state::StatePopulation>>,
     worker_initial_set: InitialSet,
-    /// Optional scratch-only seeded proposal execution for the native tester.
-    seeded_proposals: Option<Arc<model_based_test::ProposalRun>>,
     /// The identity of the one domain package this system is over, when it
     /// is over one (FR-140's `WrongSystem` check reads it).
     over: Option<String>,
@@ -4235,7 +4230,6 @@ impl<'a> ModelSystem<'a> {
             worker_selections,
             worker_other_populations,
             worker_initial_set: initial_set,
-            seeded_proposals: None,
             over: match only {
                 [only] => Some(only.identity.clone()),
                 _ => None,
