@@ -1024,32 +1024,32 @@ fn optional_certificate_identity_is_valid(item: &Value) -> bool {
 }
 
 fn valid_proof_summary(item: &Value) -> bool {
-    item["basis"]["type"]
+    item["record"]["basis"]["type"]
         .as_str()
         .is_some_and(|basis| !basis.is_empty())
         && matches!(
-            item["certification"].as_str(),
+            item["record"]["certification"].as_str(),
             Some("certified" | "uncertified" | "trusted")
         )
 }
 
 fn valid_concrete_counterexample(item: &Value) -> bool {
     let counterexample = &item["counterexample"];
+    let kind = counterexample["kind"].as_str();
     counterexample.is_object()
-        && counterexample["kind"]
-            .as_str()
-            .is_some_and(|kind| !kind.is_empty())
+        && kind.is_some_and(|kind| !kind.is_empty())
         && counterexample["trace"]
             .as_str()
             .is_some_and(|trace| !trace.is_empty())
         && counterexample["prefix"]
             .as_array()
-            .is_some_and(|prefix| !prefix.is_empty() && prefix.iter().all(Value::is_object))
+            .is_some_and(|prefix| prefix.iter().all(Value::is_object))
         && counterexample["loop"].is_array()
-        && counterexample
-            .get("trace_position")
-            .and_then(Value::as_u64)
-            .is_some()
+        && match kind {
+            Some("deadlock" | "time-lock") => counterexample["trace_position"].is_null(),
+            Some(_) => counterexample["trace_position"].as_u64().is_some(),
+            None => false,
+        }
         && counterexample.get("initial_state").is_some()
 }
 
@@ -1263,7 +1263,7 @@ fn has_complete_analysis_result(outcome: &Value) -> bool {
         && items.iter().all(|item| {
             item["category"] == "success"
                 && item["record"]["settled_by"] == "result"
-                && matches!(item["record"]["result"].as_str(), Some("proved" | "holds"))
+                && item["record"]["result"] == "proved"
         })
 }
 
@@ -1695,7 +1695,7 @@ mod tests {
 
     #[test]
     fn public_outcome_fallback_keeps_a_versioned_analyze_document() {
-        let bytes = br#"{"format":"filament-outcome/1","operation":"analyze","category":"success","aggregate":{"status":"complete","gaps":[]},"items":[{"request_index":0,"claim_name":"Bounded","category":"success","record":{"settled_by":"result","backend":"en-1","result":"proved"}}],"legacy_extension":true}"#;
+        let bytes = br#"{"format":"filament-outcome/1","operation":"analyze","category":"success","aggregate":{"status":"complete","gaps":[]},"items":[{"request_index":0,"claim_name":"Bounded","category":"success","record":{"settled_by":"result","backend":"en-1","result":"proved","basis":{"type":"exhaustive"},"certification":"uncertified"}}],"legacy_extension":true}"#;
         let outcome = parse_product_outcome(bytes).expect("versioned public outcome is retained");
         assert_eq!(outcome["legacy_extension"], true);
         assert_eq!(outcome["format"], "filament-outcome/1");
@@ -1707,13 +1707,13 @@ mod tests {
             "format":"filament-outcome/1", "operation":"analyze",
             "category":"success",
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"holds"},"basis":{"type":"exhaustive"},"certification":"uncertified","certificate":{"identity":{"model":"example/counter","ordinal":0,"node_id":{"ordinal":0,"package":"example/counter","path":["claim"]}}}}]
+            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"proved","basis":{"type":"exhaustive"},"certification":"uncertified"},"certificate":{"identity":{"model":"example/counter","ordinal":0,"node_id":{"ordinal":0,"package":"example/counter","path":["claim"]}}}}]
         });
         let completed_without_optional_evidence = json!({
             "format":"filament-outcome/1", "operation":"analyze",
             "category":"success",
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"proved"},"basis":{"type":"exhaustive"},"certification":"uncertified"}]
+            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"proved","basis":{"type":"exhaustive"},"certification":"uncertified"}}]
         });
         let incomplete = json!({
             "format":"filament-outcome/1", "operation":"analyze",
