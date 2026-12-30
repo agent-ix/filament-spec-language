@@ -828,7 +828,7 @@ fn product_route_evidence(outcome: &Value, expected_backend: &str) -> Vec<Produc
                 requested_backend: expected_backend.to_owned(),
                 claim_name: item["claim_name"].as_str().map(str::to_owned),
                 backend,
-                exploration_method,
+                exploration_method: exploration_method.clone(),
                 execution_class,
                 predicate_method: checker
                     .map(str::to_owned)
