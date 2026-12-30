@@ -324,6 +324,33 @@ impl<'a> ExpansionScratch<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActionOccurrence(OccurrenceSource);
 
+/// Opaque identity of the prepared relation that issues checked steps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BorrowedRelationKey(pub(super) u64);
+
+/// Lossless compact storage for a general checked occurrence. The issuing
+/// relation, parent, visit and position are retained without a public
+/// constructor; only successful producer events can use this representation.
+#[derive(Clone, Copy, Debug)]
+pub struct RetainedGeneralOccurrence {
+    relation: u64,
+    parent: u64,
+    visit: u64,
+    ordinal: u32,
+}
+
+impl RetainedGeneralOccurrence {
+    /// Restore the exact occurrence originally issued by the relation.
+    pub fn occurrence(self) -> ActionOccurrence {
+        ActionOccurrence::general(
+            self.relation,
+            super::NativeParentOrdinal(u128::from(self.parent)),
+            self.visit,
+            NativeRowOrdinal(u128::from(self.ordinal)),
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OccurrenceSource {
     Stored(super::NativeCandidateId),
@@ -337,6 +364,27 @@ enum OccurrenceSource {
 }
 
 impl ActionOccurrence {
+    /// Compact the successful general occurrence when both original indices
+    /// fit. Other occurrences still use the complete representation.
+    pub fn retain_general(self) -> Option<RetainedGeneralOccurrence> {
+        let OccurrenceSource::General {
+            relation,
+            parent,
+            visit,
+            enabled: true,
+            ordinal,
+        } = self.0
+        else {
+            return None;
+        };
+        Some(RetainedGeneralOccurrence {
+            relation,
+            parent: u64::try_from(parent.0).ok()?,
+            visit,
+            ordinal: u32::try_from(ordinal.0).ok()?,
+        })
+    }
+
     /// Synthetic store-test position. Relation IDs start at one, so no
     /// prepared producer will accept this as a selectable witness.
     #[cfg(feature = "test-support")]
@@ -466,6 +514,23 @@ impl std::fmt::Debug for StepRef<'_> {
 }
 
 impl<'a> StepRef<'a> {
+    /// Check that this emission came from the exact borrowed parent visit at
+    /// the store's checked publication ordinal.
+    pub fn is_successor_of(
+        self,
+        owner: BorrowedRelationKey,
+        row: RowRef<'_>,
+        ordinal: super::NativeParentOrdinal,
+    ) -> bool {
+        self.parent.schema() == row.schema()
+            && std::ptr::eq(self.parent.bytes(), row.bytes())
+            && matches!(
+                self.occurrence.0,
+                OccurrenceSource::General { relation, parent, enabled: true, .. }
+                    if relation == owner.0 && parent == ordinal
+            )
+    }
+
     /// Select this legal occurrence without exposing a constructor for arbitrary choices.
     pub fn bound_choice(self) -> BoundChoice<'a> {
         BoundChoice {

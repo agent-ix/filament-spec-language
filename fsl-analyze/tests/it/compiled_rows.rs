@@ -121,6 +121,23 @@ impl SuccessorSink for Output<'_, '_> {
 }
 
 fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCoverage {
+    compare_with(model, states, mixed, |relation, _| {
+        relation
+            .compile(&mut Meter)
+            .unwrap()
+            .expect("compiled plan")
+    })
+}
+
+fn compare_with(
+    model: fsl_bench::world::Model,
+    states: usize,
+    mixed: bool,
+    prepare: impl FnOnce(
+        &mut fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
+        &EvalContext<'_>,
+    ) -> RowCoverage,
+) -> RowCoverage {
     let world = fsl_bench::world::World::build_with_context(&model, &fsl_cst::ParserContext::new())
         .unwrap();
     let root = TestRoot::new();
@@ -138,10 +155,7 @@ fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCov
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
-    let coverage = relation
-        .compile(&mut Meter)
-        .unwrap()
-        .expect("compiled plan");
+    let coverage = prepare(&mut relation, &ctx);
     let general = system
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
@@ -243,6 +257,44 @@ fn commit_compiles_every_operation_and_the_property() {
     let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let operations = source.operations.len();
     let coverage = compare(source, 18, false);
+    assert_eq!(coverage.writes, operations);
+    assert!(coverage.predicates > 0);
+}
+
+#[cfg(feature = "engine-probe")]
+#[test]
+#[trace("FR-1070-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn engine_preparation_preserves_code_limit_and_executes_compiled_commit() {
+    use fsl_engine_explicit::model_check::{
+        prepare_borrowed_relation_for_test, NativePreparationError, NativePreparationLimits,
+    };
+    use fsl_foundation::stop_record::{StopCause, StopUnit};
+
+    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let operations = source.operations.len();
+    let coverage = compare_with(source, 18, false, |relation, ctx| {
+        let failure = prepare_borrowed_relation_for_test(
+            relation,
+            NativePreparationLimits { code_bytes: 0 },
+            ctx,
+        )
+        .unwrap_err();
+        let NativePreparationError::Stopped(stop) = failure else {
+            panic!("expected a generated-code limit, got {failure:?}")
+        };
+        assert_eq!(stop.cause, StopCause::StorageLimit);
+        assert_eq!(
+            stop.setting,
+            Some(fsl_foundation::Setting::ModelCheckNativePrepareCodeBytes.name())
+        );
+        assert_eq!(stop.bound, Some(0));
+        let needed = stop.needed.expect("size of generated code");
+        assert_eq!(needed.unit, StopUnit::Bytes);
+        assert!(matches!(needed.amount, filament_exact::Needed::AtLeast(bytes) if bytes > 0));
+        prepare_borrowed_relation_for_test(relation, NativePreparationLimits::default(), ctx)
+            .unwrap()
+            .expect("injected compiler must specialize Commit")
+    });
     assert_eq!(coverage.writes, operations);
     assert!(coverage.predicates > 0);
 }

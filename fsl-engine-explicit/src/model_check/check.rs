@@ -172,6 +172,10 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
 mod lanes;
+mod ordered_frontier;
+mod ordered_witness;
+#[cfg(feature = "engine-probe")]
+mod borrowed_checkpoint;
 mod product;
 pub(super) mod scalar_seen;
 use super::ample::{Atoms, Por};
@@ -1079,6 +1083,8 @@ fn decide_model<'a>(
             packing_workspace_bytes,
             &mut native_meter,
             #[cfg(feature = "engine-probe")]
+            native_limits,
+            #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
             ctx,
@@ -1331,6 +1337,7 @@ fn check_safety<'a>(
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     native_meter: &mut PreparationMeter<'_>,
+    #[cfg(feature = "engine-probe")] native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -1508,6 +1515,32 @@ fn check_safety<'a>(
                 cause: UndecidedCause::NoInstance,
                 stats: run.stats(),
             });
+        }
+        #[cfg(feature = "engine-probe")]
+        if let Ok(cap) = std::env::var("QSL_5107_BORROWED_CHECKPOINT") {
+            let Item::Invariant { name } = &item else {
+                return Err(fault("borrowed-checkpoint-requires-invariant"));
+            };
+            if request.workers != 1 || run.independent_evidence {
+                return Err(fault("borrowed-checkpoint-route-unavailable"));
+            }
+            let (cap, compilation) = match cap.strip_prefix("compiled:") {
+                Some(cap) => (cap, Some(native_limits)),
+                None => (cap.as_str(), None),
+            };
+            let cap: usize = cap.parse().map_err(|_| fault("borrowed-checkpoint-cap"))?;
+            let mut probe_limits = limits.limits;
+            probe_limits.max_states = probe_limits.max_states.min(cap);
+            return borrowed_checkpoint::measure(&system, name, probe_limits, compilation, ctx)
+                .map_err(|error| {
+                    eprintln!("QSL-5107 checkpoint stopped: {error}");
+                    match error {
+                        borrowed_checkpoint::CheckpointError::Refusal(refusal) => refusal,
+                        borrowed_checkpoint::CheckpointError::Diagnostic(_) => {
+                            fault("borrowed-checkpoint-incomplete")
+                        }
+                    }
+                });
         }
         match native_prepare::prepare(request, &system, native_meter, retained, ctx)
             .map_err(native_preparation_refusal)?

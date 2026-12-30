@@ -161,6 +161,11 @@ impl TransitionLabel for Label<'_, '_, '_> {
 }
 
 impl BorrowedRelation<'_, '_> {
+    /// The original prepared relation's opaque discovery authority.
+    pub fn discovery_key(&self) -> crate::simulation::runtime_contract::BorrowedRelationKey {
+        crate::simulation::runtime_contract::BorrowedRelationKey(self.binding)
+    }
+
     /// Lend the checked root without materializing another model state.
     pub fn root(&self) -> &PackedModelState {
         &self.root

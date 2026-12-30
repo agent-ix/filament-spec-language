@@ -83,6 +83,18 @@ pub use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
 pub use native_prepare::{
     prepare_native_model, NativePreparationError, NativePreparationLimits, NativePreparationRoute,
 };
+
+/// Exercise the engine's borrowed checkpoint preparation with explicit limits.
+#[cfg(all(feature = "test-support", feature = "engine-probe"))]
+#[doc(hidden)]
+pub fn prepare_borrowed_relation_for_test(
+    relation: &mut fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
+    limits: NativePreparationLimits,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Option<fsl_eval::simulation::model::compiled_rows::RowCoverage>, NativePreparationError> {
+    native_prepare::prepare_borrowed_relation(relation, limits, ctx)
+}
+
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
