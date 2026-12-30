@@ -140,6 +140,46 @@ impl super::ModelSystem<'_> {
     }
 }
 
+pub(super) fn literal_targets_are_live(model: &NativeModelIr, fixed: Option<u64>) -> bool {
+    use super::super::native_ir::{NativeExpression, NativeLiteral};
+
+    let actions = model
+        .operations
+        .iter()
+        .flat_map(|op| op.preconditions.iter().chain(&op.postconditions));
+    for clause in model.invariants.iter().chain(actions) {
+        for node in &clause.nodes {
+            let NativeExpression::Literal(value) = &node.expression else {
+                continue;
+            };
+            let mut literal = value;
+            while let NativeLiteral::Some(inner) = literal {
+                literal = inner;
+            }
+            if let NativeLiteral::ObjectIdentity(rank) = literal {
+                let Some(target) = model.layout.references.get(*rank as usize) else {
+                    return false;
+                };
+                let Some(mask) = fixed else {
+                    return false;
+                };
+                if !model
+                    .layout
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .any(|(slot, object)| {
+                        mask & (1u64 << slot) != 0 && object.contains_reference(target)
+                    })
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 pub(super) fn active(row: RowRef<'_>, presence: usize) -> Result<bool, ExpansionFailure> {
     Ok(read_packed_bits(row.bytes(), presence, 1).ok_or_else(|| stop(BROKEN))? != 0)
 }

@@ -151,7 +151,9 @@ impl<'m> ModelSystem<'m> {
                 return Ok(None);
             }
             if !entry.invariant && entry.operation.is_none() {
-                constraints.insert(entry.name.clone(), index);
+                if constraints.insert(entry.name.clone(), index).is_some() {
+                    return Ok(None);
+                }
             }
         }
         if bound.next().is_some() {
@@ -184,6 +186,27 @@ impl<'m> ModelSystem<'m> {
             }
             Some(mask)
         };
+        if fixed_receivers.is_none() {
+            for clause in &self.clauses.invariants {
+                if !self
+                    .within_package_context_bound(clause, ctx, |population| {
+                        self.universes.get(population).map_or(0, |keys| keys.len())
+                    })
+                    .map_err(NativeIrExportError::Model)?
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        // A universe slot gives a reference its rank, not its existence.
+        // Reading a vacant literal is undefined in the ordinary evaluator.
+        // Only substitute identities guaranteed live for this whole relation.
+        if !fixed_receivers
+            .is_some_and(|mask| mask.count_ones() as usize == model.layout.objects.len())
+            && !membership::literal_targets_are_live(&model, fixed_receivers)
+        {
+            return Ok(None);
+        }
         let binding = next_binding().ok_or(NativeIrExportError::UnrepresentableLayout)?;
         Ok(Some(BorrowedRelation {
             constraints,

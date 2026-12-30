@@ -273,12 +273,36 @@ impl ModelSystem<'_> {
         clause: &ClauseInfo,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
+        if self.within_package_context_bound(clause, ctx, |key| {
+            state
+                .state()
+                .populations
+                .get(key)
+                .map_or(0, |objects| objects.len())
+        })? {
+            Ok(())
+        } else {
+            Err(stop(filament_semantic_value::catalog::CatalogCode::new(
+                "cardinality_out_of_bound",
+                "above-maximum",
+            )))
+        }
+    }
+
+    // The ordinary route supplies the current population. A prepared relation
+    // can instead prove every reachable membership fits the checked census.
+    pub(super) fn within_package_context_bound(
+        &self,
+        clause: &ClauseInfo,
+        ctx: &mut EvalContext<'_>,
+        count: impl Fn(&filament_checked::key::DeclarationKey) -> usize,
+    ) -> Result<bool, ExpansionFailure> {
         let Some(owner) = self.original_package_owner else {
-            return Ok(());
+            return Ok(true);
         };
         let package = owner.package();
         let Some(checked) = package.package().checked_term_data() else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(entry) = self
             .input
@@ -304,7 +328,7 @@ impl ModelSystem<'_> {
             }
         }
         let Some(census) = census else {
-            return Ok(());
+            return Ok(true);
         };
 
         for population in &self.populations {
@@ -337,19 +361,11 @@ impl ModelSystem<'_> {
             let Some(maximum) = maximum.parse::<u64>().ok() else {
                 return Err(stop(BROKEN));
             };
-            let count = state
-                .state()
-                .populations
-                .get(&population.key)
-                .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > maximum {
-                return Err(stop(filament_semantic_value::catalog::CatalogCode::new(
-                    "cardinality_out_of_bound",
-                    "above-maximum",
-                )));
+            if u64::try_from(count(&population.key)).unwrap_or(u64::MAX) > maximum {
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -379,6 +395,22 @@ mod identity_tests {
                             .initial_states(&crate::simulation::test_route::root(&route_bounds))
                             .unwrap();
                         let result = super::super::key_purpose_tests::with_context(|ctx| {
+                            if system.original_package_owner.is_some() {
+                                let clause = system
+                                    .clauses
+                                    .invariants
+                                    .iter()
+                                    .find(|entry| entry.name == "Restrict")
+                                    .unwrap();
+                                // A single-member root may fit even though the
+                                // operation's two-slot creation universe does not.
+                                assert!(system
+                                    .within_package_context_bound(clause, ctx, |_| maximum)
+                                    .unwrap());
+                                assert!(!system
+                                    .within_package_context_bound(clause, ctx, |_| 2)
+                                    .unwrap());
+                            }
                             system.constraint_value(&states[0], "Restrict", ctx)
                         });
                         if maximum == 0 {
