@@ -2317,14 +2317,6 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     ));
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
     let canonical_retry_cancel = Cancel::new();
-    let mut canonical_resumed = MonitorSession::resume(
-        world.unit.package(),
-        &before,
-        request(),
-        &base,
-        &canonical_retry_cancel,
-    )
-    .unwrap_or_else(|failure| panic!("resume after cancelled canonicalization: {failure:?}"));
     let mut canonical_control_session = MonitorSession::resume(
         world.unit.package(),
         &before,
@@ -2333,7 +2325,7 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
         &canonical_retry_cancel,
     )
     .unwrap_or_else(|failure| panic!("resume canonicalization control: {failure:?}"));
-    let canonical_recovered = canonical_resumed
+    let canonical_recovered = failed
         .assert_progress(progress(5), &canonical_retry_cancel)
         .unwrap();
     let canonical_control = canonical_control_session
@@ -2341,7 +2333,7 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
         .unwrap();
     assert_same_step(canonical_recovered, canonical_control);
     assert_eq!(
-        canonical_resumed.checkpoint().unwrap().as_bytes(),
+        failed.checkpoint().unwrap().as_bytes(),
         canonical_control_session.checkpoint().unwrap().as_bytes()
     );
 
