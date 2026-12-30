@@ -368,25 +368,29 @@ impl Plan {
     pub(super) fn runs(
         &self,
         selected: Option<usize>,
+        live: u64,
     ) -> Result<impl Iterator<Item = (&Action, std::ops::Range<usize>)>, ExpansionFailure> {
         let actions = match selected {
             None => self.actions.as_slice(),
             Some(index) => std::slice::from_ref(self.action(index).ok_or_else(|| stop(BROKEN))?),
         };
-        Ok(actions.iter().flat_map(move |action| {
-            let groups = match selected {
-                Some(index) => action.binding(index)..action.binding(index) + 1,
-                None => 0..action.positions.len() / action.width,
-            };
-            groups.map(move |binding| {
-                let start = action.positions.start + binding * action.width;
-                let positions = match selected {
-                    Some(index) => index..index + 1,
-                    None => start..start + action.width,
+        Ok(actions
+            .iter()
+            .filter(move |action| live & (1 << action.object) != 0)
+            .flat_map(move |action| {
+                let groups = match selected {
+                    Some(index) => action.binding(index)..action.binding(index) + 1,
+                    None => 0..action.positions.len() / action.width,
                 };
-                (action, positions)
-            })
-        }))
+                groups.map(move |binding| {
+                    let start = action.positions.start + binding * action.width;
+                    let positions = match selected {
+                        Some(index) => index..index + 1,
+                        None => start..start + action.width,
+                    };
+                    (action, positions)
+                })
+            }))
     }
 
     pub(super) fn bind(
@@ -395,7 +399,7 @@ impl Plan {
         invariant: &str,
         domains: &ResultDomains,
     ) -> Option<Self> {
-        if !ir.homogeneous_scalar_receivers() {
+        if ir.layout.objects.len() > 64 || !ir.homogeneous_scalar_receivers() {
             return None;
         }
         let selected = ir

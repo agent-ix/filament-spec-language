@@ -297,7 +297,7 @@ impl BorrowedRelation<'_, '_> {
         let mut stack = Vec::new();
         let mut results = Vec::new();
         let mut candidates = self.system.native_candidate_meter();
-        for (action, positions) in self.plan.runs(None)? {
+        for (action, positions) in self.plan.runs(None, self.live_receivers(parent)?)? {
             let positions = self.live_positions(action, positions, parent)?;
             if positions.is_empty() {
                 continue;
@@ -411,6 +411,18 @@ impl BorrowedRelation<'_, '_> {
             .bound_action_label(&self.model, action.operation, action.object, arguments, ctx)
     }
 
+    // Resolve live receivers once before expanding the parameter product.
+    // An absent object has no invocations, even for a very wide parameter.
+    fn live_receivers(&self, parent: RowRef<'_>) -> Result<u64, ExpansionFailure> {
+        let mut live = 0u64;
+        for (index, object) in self.model.layout.objects.iter().enumerate() {
+            if membership::active(parent, object.presence_bit)? {
+                live |= 1u64.checked_shl(index as u32).ok_or_else(|| stop(BROKEN))?;
+            }
+        }
+        Ok(live)
+    }
+
     fn visit<S: SuccessorSink>(
         &self,
         parent: RowRef<'_>,
@@ -451,7 +463,7 @@ impl BorrowedRelation<'_, '_> {
             }
             None => None,
         };
-        for (action, positions) in self.plan.runs(selected)? {
+        for (action, positions) in self.plan.runs(selected, self.live_receivers(parent)?)? {
             let positions = self.live_positions(action, positions, parent)?;
             if positions.is_empty() {
                 continue;
