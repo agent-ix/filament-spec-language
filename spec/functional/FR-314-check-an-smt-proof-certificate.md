@@ -523,6 +523,10 @@ complements of its discharged assumptions. The neutral disjunct does
 not replace any required complement or relax which assumptions the
 command must discharge.
 
+## Shared runtime
+
+Requested independent SMT checking SHALL verify the originating query and proof. An unavailable or rejected proof cannot be reported as certified. Writing a proof alone confers no certification. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

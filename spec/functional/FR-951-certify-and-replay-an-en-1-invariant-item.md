@@ -101,6 +101,10 @@ family's kind").
   `reproduced-with-evaluated-witness`. Without that request, the directly
   reached false or undefined invariant settles the semantic refutation.
 
+## Shared runtime
+
+Invariant refutation SHALL reconstruct the selected concrete prefix before settlement. Independent replay is optional. A finite induction proof reports its induction basis without invented frontier statistics. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 Criteria that inspect certificate or replay evidence explicitly select the

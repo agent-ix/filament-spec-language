@@ -36,6 +36,10 @@ graph identity.
 [FR-201](./FR-201-check-a-probability-certificate.md)
 and [FR-202](./FR-202-replay-a-probabilistic-witness.md) own checking and replay.
 
+## Shared runtime
+
+An exact probabilistic row SHALL retain the complete objective position and every ordered action distribution. Equal destinations cannot erase scheduler alternatives or their exact weights and rewards. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

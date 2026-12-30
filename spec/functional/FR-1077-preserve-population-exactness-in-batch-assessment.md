@@ -60,6 +60,10 @@ reference admission.
 [FR-139](./FR-139-type-and-evaluate-population-valued-expressions.md) and FSpec
 FR-112 own population evaluation, membership and closure.
 
+## Shared runtime
+
+A batched assessment SHALL validate population membership, reference closure and origin shadows for each row. A foreign row handle is rejected before observation. See [FR-1097-AC-7](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

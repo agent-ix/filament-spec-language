@@ -62,6 +62,58 @@ use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, term
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
+
+// Type-check the C6 join without installing an execution route. The
+// discovery owner remains borrowed until the concrete prefix is lifted.
+#[cfg(test)]
+mod runtime_contract {
+    use super::{EngineReport, ModelCheckRecord, TemporalCounterexample};
+    use fsl_engine_kernel::model_check::graph::ProductStateId;
+    use fsl_replay_base::model_check::{
+        counterexample::DiscoveryHistory,
+        outcome::{RuntimeOutcome, VerificationOptions},
+    };
+    use ix_trace_rs::trace;
+
+    struct History;
+
+    impl DiscoveryHistory for History {
+        type End = ProductStateId;
+        type Error = std::io::Error;
+
+        fn reconstruct(&self, _: Self::End) -> Result<TemporalCounterexample, Self::Error> {
+            Err(std::io::ErrorKind::InvalidData.into())
+        }
+    }
+
+    struct Settlement;
+
+    impl fsl_replay::RuntimeSettlement for Settlement {
+        type Record = Box<ModelCheckRecord>;
+        type Error = fsl_replay::ModelCheckSettlementError;
+
+        fn settle(
+            &mut self,
+            _: RuntimeOutcome,
+            _: VerificationOptions,
+        ) -> Result<Self::Record, Self::Error> {
+            unreachable!("compile-only settlement adapter")
+        }
+    }
+
+    #[test]
+    #[trace("FR-127-AC-22")]
+    fn settlement_and_history_types_join_at_the_analyzer() {
+        fn bind<H, S>(_: &H, _: &mut S)
+        where
+            H: DiscoveryHistory<End = ProductStateId>,
+            S: fsl_replay::RuntimeSettlement<Record = Box<ModelCheckRecord>>,
+        {
+            let _compose: fn(Box<ModelCheckRecord>) -> EngineReport = EngineReport::Model;
+        }
+        bind(&History, &mut Settlement);
+    }
+}
 pub(crate) mod package_input;
 pub(crate) use operation_contract_item::read_item as read_contract_item;
 pub(crate) mod simulation_item;

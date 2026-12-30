@@ -199,6 +199,10 @@ declaration. Repeated inheritance of that declaration preserves its
 signature. Distinct packages declaring the same URI make it ambiguous,
 so the codec SHALL refuse it before binding arguments.
 
+## Shared runtime
+
+Zone search SHALL establish its reachability or liveness conditions before ordinary settlement. Certificate construction for independent checking and artifact publication follow the requested verification choices. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 Certificate assertions below apply only when the request explicitly selects

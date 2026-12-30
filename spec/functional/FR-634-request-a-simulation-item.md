@@ -163,6 +163,10 @@ reader; refusing to report it would hide a real violating run.
 - **Refusals.** A subject that does not admit refuses the whole request
   (FR-624); `seed` with `enumerate` refuses `invalid-request` naming it.
 
+## Shared runtime
+
+A simulation SHALL consume the same enabled choices and effects in canonical order. Seeded selection must preserve duplicate occurrences and cannot substitute a different enabled choice on execution failure. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

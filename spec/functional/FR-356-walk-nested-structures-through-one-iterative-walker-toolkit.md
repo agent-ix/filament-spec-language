@@ -222,6 +222,10 @@ a hand-written stack in each walk.
     ADR-030's fixed-depth Serde boundary, extend the replay contract, or
     enable the recursion gate.
 
+## Shared runtime
+
+A structural walk SHALL preserve the order, arity and type of every nested value while borrowing the retained segment. An invalid nested handle fails before a partial value can escape. See [FR-1097-AC-7](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

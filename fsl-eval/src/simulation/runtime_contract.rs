@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Borrowed action and predicate contracts over canonical rows (FR-1097-AC-9, -10).
+
+use super::expansion::ExpansionFailure;
+use super::model::native_ir::{
+    NativeFrameAction, NativeIrUnsupported, NativeRank, NativeSourceLocus,
+};
+use super::model::NativeCandidateOriginDelta;
+use super::model::{ModelFinding, PredicateReading};
+use super::NativeRowOrdinal;
+use crate::context::EvalContext;
+use crate::temporal::UndefinedCause;
+use filament_checked::key::DeclarationKey;
+use filament_exact::ObjectReference;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval_kernel::row_view::{
+    FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
+};
+use fsl_eval_kernel::row_view::{RowRef, ValueChild, ValueRef, ValueSelector};
+use ix_trace_rs::implements;
+use thiserror::Error;
+
+/// Stable code for a semantic row-layout failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowLayoutErrorCode {
+    /// The requested model value family is not supported by this layout.
+    UnsupportedDomain,
+    /// The caller-owned row buffer could not grow.
+    Allocation,
+    /// The layout schema is malformed.
+    InvalidSchema,
+    /// Row bytes do not match the layout's exact length.
+    InvalidLength,
+    /// Canonical padding bits are non-zero.
+    NonCanonicalPadding,
+    /// A row or field belongs to another schema.
+    WrongSchema,
+    /// The requested field does not exist in this layout.
+    UnknownField,
+    /// An invalid selector, absent payload or position outside a collection.
+    InvalidPath,
+}
+
+/// Typed row-layout failure envelope.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("row layout failure: {code:?}")]
+pub struct RowLayoutError {
+    /// Stable failure classification.
+    pub code: RowLayoutErrorCode,
+}
+
+impl RowLayoutError {
+    /// Construct a typed layout failure.
+    #[must_use]
+    pub const fn new(code: RowLayoutErrorCode) -> Self {
+        Self { code }
+    }
+}
+
+impl From<RowBufferError> for RowLayoutError {
+    fn from(_: RowBufferError) -> Self {
+        Self::new(RowLayoutErrorCode::Allocation)
+    }
+}
+
+impl From<fsl_eval_kernel::row_view::RowReadError> for RowLayoutError {
+    fn from(error: fsl_eval_kernel::row_view::RowReadError) -> Self {
+        use fsl_eval_kernel::row_view::RowReadError;
+        let code = match error {
+            RowReadError::InvalidSchema => RowLayoutErrorCode::InvalidSchema,
+            RowReadError::InvalidLength | RowReadError::OutOfBounds => {
+                RowLayoutErrorCode::InvalidLength
+            }
+            RowReadError::NonCanonicalPadding => RowLayoutErrorCode::NonCanonicalPadding,
+            RowReadError::WrongSchema => RowLayoutErrorCode::WrongSchema,
+        };
+        Self::new(code)
+    }
+}
+
+/// Semantic encoder and checked field reader for one immutable row schema.
+pub trait RowLayout: Send + Sync {
+    /// Input from which this immutable layout is prepared.
+    type Input;
+    /// Checked semantic state accepted by this layout.
+    type State;
+
+    /// Prepare and validate a layout before row execution begins.
+    #[implements("FR-1097-AC-7")]
+    fn try_new(input: &Self::Input) -> Result<Self, RowLayoutError>
+    where
+        Self: Sized;
+
+    /// Return the exact immutable schema identity and byte shape.
+    fn schema(&self) -> RowSchema;
+
+    /// Encode the complete semantic state into the caller-owned output buffer.
+    #[implements("FR-1097-AC-7")]
+    fn encode_fields(&self, state: &Self::State, out: &mut RowBuffer)
+        -> Result<(), RowLayoutError>;
+
+    /// Replace the output buffer with a complete deterministic encoding.
+    #[implements("FR-1097-AC-7")]
+    fn encode(&self, state: &Self::State, out: &mut RowBuffer) -> Result<(), RowLayoutError> {
+        out.clear();
+        match self
+            .encode_fields(state, out)
+            .and_then(|()| self.validate(out.as_slice()).map(|_| ()))
+        {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                out.clear();
+                Err(error)
+            }
+        }
+    }
+
+    /// Resolve one checked field identity to its schema-bound byte range.
+    fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError>;
+
+    /// Validate schema, exact row length, and canonical padding.
+    fn validate<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowLayoutError> {
+        RowRef::try_from_bytes(bytes, self.schema()).map_err(Into::into)
+    }
+
+    /// Read one typed scalar or nested value from a row validated against this layout.
+    #[implements("FR-1097-AC-7")]
+    fn read<'a>(&'a self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError>;
+
+    /// Visit immediate children of a checked field or nested path in declared
+    /// or canonical order. Empty values emit nothing. Invalid paths fail
+    /// before the first child. Propagate the first visitor failure.
+    #[implements("FR-1097-AC-7")]
+    fn visit_children<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        field: FieldId,
+        path: &[ValueSelector],
+        visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
+    ) -> Result<(), RowLayoutError>;
+}
+
+/// Construct a field range bound to one schema identity.
+#[must_use]
+pub const fn row_field(schema: RowSchemaId, field: FieldId, start: usize, end: usize) -> RowField {
+    RowField::new(schema, field, start, end)
+}
+
+/// The semantic point at which a row is observed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationPhase {
+    /// Before an operation is selected.
+    Parent,
+    /// At a candidate post-state.
+    Successor,
+    /// At a property-specific history position.
+    Historical,
+}
+
+/// One borrowed observation used to bind a predicate.
+#[derive(Clone, Copy, Debug)]
+pub struct Observation<'a> {
+    /// The row being observed.
+    pub row: RowRef<'a>,
+    /// Stable occurrence within the checked source.
+    pub occurrence: &'a OccurrenceKey,
+    /// Receiver identity, when bound to an object.
+    pub receiver: Option<&'a ObjectReference>,
+    /// Ordered typed argument values.
+    pub arguments: &'a [ValueRef<'a>],
+    /// A selected return value, distinct from a resultless operation.
+    pub result: Option<ValueRef<'a>>,
+    /// Selected candidate when observing a particular choice.
+    pub choice: Option<NativeRank>,
+    /// Observation phase.
+    pub phase: ObservationPhase,
+}
+
+/// Complete borrowed context that can affect action or predicate semantics.
+#[derive(Clone, Copy, Debug)]
+pub struct ObservationContext<'a> {
+    /// Complete ordered set of participating rows.
+    pub observations: &'a [Observation<'a>],
+    /// Required ordered model and product history.
+    pub history: &'a [Observation<'a>],
+    /// Current clock observations required by timed consumers.
+    pub clocks: &'a [ClockObservation<'a>],
+    /// The actual per-parent candidate limit. Zero admits no candidate.
+    pub candidate_limit: u64,
+}
+
+/// One typed clock read carried with a complete observation context.
+#[derive(Clone, Copy, Debug)]
+pub struct ClockObservation<'a> {
+    /// Checked clock identity.
+    pub clock: &'a DeclarationKey,
+    /// Exact current clock value.
+    pub value: ValueRef<'a>,
+}
+
+/// Reusable worker-owned scratch for one action expansion.
+#[derive(Debug)]
+pub struct ExpansionScratch<'a> {
+    bytes: &'a mut [u8],
+}
+
+impl<'a> ExpansionScratch<'a> {
+    /// Borrow an already admitted worker allocation. The caller retains
+    /// the lease for the entire expansion or product visit.
+    #[must_use]
+    pub fn new(bytes: &'a mut [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// The fixed slice cannot grow beyond the caller's allocation.
+    #[must_use]
+    pub fn bytes(&mut self) -> &mut [u8] {
+        self.bytes
+    }
+}
+
+/// Identity of one canonical action candidate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActionOccurrence(pub NativeRowOrdinal);
+
+/// A checked operation yielded from a borrowed parent row.
+#[derive(Clone, Copy, Debug)]
+pub struct StepRef<'a> {
+    /// Borrowed canonical successor bytes.
+    pub post_state: RowRef<'a>,
+    /// Checked operation identity.
+    pub operation: &'a DeclarationKey,
+    /// Checked receiver identity, when the operation has a receiver.
+    pub receiver: Option<&'a ObjectReference>,
+    /// Ordered typed operation arguments.
+    pub arguments: &'a [ValueRef<'a>],
+    /// Ordered argument ranks for the checked operation.
+    pub argument_ranks: &'a [NativeRank],
+    /// Canonical candidate occurrence, preserved even for equal transitions.
+    pub occurrence: ActionOccurrence,
+    /// Selected choice ordinal within the occurrence.
+    pub choice: NativeRank,
+    /// Borrowed typed operation result.
+    pub result: Option<ValueRef<'a>>,
+    /// Complete ordered frame, including empty and simultaneous writes.
+    pub effects: &'a [NativeFrameAction],
+    /// Canonical transition identity prepared by the source owner.
+    pub transition_key: &'a [u8],
+    /// Typed origin delta retained for witness construction.
+    pub origin_delta: Option<&'a NativeCandidateOriginDelta>,
+}
+
+/// One ordered semantic event observed during candidate enumeration.
+#[derive(Clone, Debug)]
+pub enum ExpansionEvent<'a> {
+    /// A checked candidate did not satisfy enabledness.
+    Disabled {
+        /// Canonical candidate occurrence.
+        occurrence: ActionOccurrence,
+    },
+    /// An enabled candidate with a distinct successor.
+    Enabled(StepRef<'a>),
+    /// An enabled candidate whose successor equals its parent row.
+    EnabledSelfLoop(StepRef<'a>),
+    /// A finding established at the parent or candidate.
+    Finding {
+        /// Canonical source occurrence.
+        occurrence: ActionOccurrence,
+        /// Existing typed model finding.
+        finding: &'a ModelFinding,
+    },
+    /// A candidate is semantically undefined.
+    Undefined {
+        /// Canonical candidate occurrence.
+        occurrence: ActionOccurrence,
+        /// Typed undefined cause.
+        cause: &'a UndefinedCause,
+    },
+    /// A candidate was refused without a provider or execution fault.
+    Refused {
+        /// Canonical candidate occurrence.
+        occurrence: ActionOccurrence,
+        /// Existing typed predicate refusal.
+        reason: &'a super::model::ClauseOutcome,
+    },
+}
+
+/// Semantic result summary for one parent expansion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ExpansionSummary {
+    /// Number of admitted candidate occurrences.
+    pub candidates: u64,
+    /// Whether any operation was enabled, including an enabled self-loop.
+    pub enabled: bool,
+    /// Whether the parent produced a finding before successor admission.
+    pub finding: bool,
+}
+
+/// Receives each successor in canonical candidate order.
+pub trait SuccessorSink {
+    /// Observe one event in canonical candidate order.
+    #[implements("FR-1097-AC-9")]
+    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure>;
+}
+
+/// Executes a prepared action from a borrowed row and complete context.
+pub trait ActionKernel: Send + Sync {
+    /// Enumerate parent findings first, then candidate events in canonical order.
+    #[implements("FR-1097-AC-9")]
+    fn expand<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+    ) -> Result<ExpansionSummary, ExpansionFailure>;
+}
+
+/// Statically selected interpreted or compiled action implementation.
+pub enum PreparedAction<I, C> {
+    /// General evaluator implementation.
+    Interpreted {
+        /// Ordinary checked evaluator.
+        kernel: I,
+        /// Typed reason and checked site if native preparation declined.
+        decline: Option<(NativeIrUnsupported, NativeSourceLocus)>,
+    },
+    /// Optional compiled implementation.
+    Compiled(C),
+}
+
+impl<I: ActionKernel, C: ActionKernel> ActionKernel for PreparedAction<I, C> {
+    fn expand<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+    ) -> Result<ExpansionSummary, ExpansionFailure> {
+        match self {
+            Self::Interpreted { kernel, .. } => kernel.expand(parent, context, eval, scratch, sink),
+            Self::Compiled(kernel) => kernel.expand(parent, context, eval, scratch, sink),
+        }
+    }
+}
+
+/// Evaluates one borrowed row observation.
+pub trait RowPredicate: Send + Sync {
+    /// Evaluate with occurrence, binding, phase and history already selected.
+    #[implements("FR-1097-AC-10")]
+    fn evaluate(
+        &self,
+        observation: Observation<'_>,
+        eval: &mut EvalContext<'_>,
+        context: &ObservationContext<'_>,
+    ) -> Result<PredicateReading, ExpansionFailure>;
+}
+
+/// Statically selected direct, compiled, or general predicate implementation.
+pub enum PreparedPredicate<D, C, E> {
+    /// Direct read from the checked row view.
+    Direct(D),
+    /// Compiled predicate expression.
+    Compiled(C),
+    /// General checked evaluator implementation.
+    Evaluated(E),
+}
+
+impl<D: RowPredicate, C: RowPredicate, E: RowPredicate> RowPredicate
+    for PreparedPredicate<D, C, E>
+{
+    fn evaluate(
+        &self,
+        observation: Observation<'_>,
+        eval: &mut EvalContext<'_>,
+        context: &ObservationContext<'_>,
+    ) -> Result<PredicateReading, ExpansionFailure> {
+        match self {
+            Self::Direct(predicate) => predicate.evaluate(observation, eval, context),
+            Self::Compiled(predicate) => predicate.evaluate(observation, eval, context),
+            Self::Evaluated(predicate) => predicate.evaluate(observation, eval, context),
+        }
+    }
+}
+
+#[cfg(test)]
+mod compile_controls {
+    use super::*;
+    use fsl_semantics::model::state::ModelState;
+
+    struct Sink;
+    impl SuccessorSink for Sink {
+        fn observe(&mut self, _event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+            Ok(())
+        }
+    }
+
+    struct Interpreted;
+    impl ActionKernel for Interpreted {
+        fn expand<S: SuccessorSink>(
+            &self,
+            _parent: RowRef<'_>,
+            _context: &ObservationContext<'_>,
+            _eval: &mut EvalContext<'_>,
+            _scratch: &mut ExpansionScratch<'_>,
+            _sink: &mut S,
+        ) -> Result<ExpansionSummary, ExpansionFailure> {
+            Ok(ExpansionSummary::default())
+        }
+    }
+
+    struct Compiled;
+    impl ActionKernel for Compiled {
+        fn expand<S: SuccessorSink>(
+            &self,
+            _parent: RowRef<'_>,
+            _context: &ObservationContext<'_>,
+            _eval: &mut EvalContext<'_>,
+            _scratch: &mut ExpansionScratch<'_>,
+            _sink: &mut S,
+        ) -> Result<ExpansionSummary, ExpansionFailure> {
+            Ok(ExpansionSummary::default())
+        }
+    }
+
+    struct DirectRead;
+    impl RowPredicate for DirectRead {
+        fn evaluate(
+            &self,
+            _observation: Observation<'_>,
+            _eval: &mut EvalContext<'_>,
+            _context: &ObservationContext<'_>,
+        ) -> Result<PredicateReading, ExpansionFailure> {
+            Ok(PredicateReading::True)
+        }
+    }
+
+    struct PackedLayoutBinding;
+
+    impl RowLayout for PackedLayoutBinding {
+        type Input = super::super::model::PackedLayout;
+        type State = ModelState;
+
+        fn try_new(input: &Self::Input) -> Result<Self, RowLayoutError> {
+            let _ = input;
+            Ok(Self)
+        }
+
+        fn schema(&self) -> RowSchema {
+            RowSchema::new(RowSchemaId(1), 8, 8)
+        }
+
+        fn encode_fields(
+            &self,
+            _state: &Self::State,
+            _out: &mut RowBuffer,
+        ) -> Result<(), RowLayoutError> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+        }
+
+        fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
+            Ok(row_field(self.schema().id, field, 0, 0))
+        }
+
+        fn visit_children<'a>(
+            &'a self,
+            _row: RowRef<'a>,
+            _field: FieldId,
+            _path: &[ValueSelector],
+            _visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
+        ) -> Result<(), RowLayoutError> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+        }
+
+        fn read<'a>(
+            &'a self,
+            _row: RowRef<'a>,
+            _field: FieldId,
+        ) -> Result<ValueRef<'a>, RowLayoutError> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+        }
+    }
+
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+    fn closed_contracts_compile() {
+        fn action<A: ActionKernel>() {}
+        fn predicate<P: RowPredicate>() {}
+        fn scratch<S: Send>() {}
+        action::<PreparedAction<Interpreted, Compiled>>();
+        predicate::<PreparedPredicate<DirectRead, DirectRead, DirectRead>>();
+        scratch::<ExpansionScratch<'_>>();
+        let mut allocation = [0; 4];
+        let mut worker = ExpansionScratch::new(&mut allocation);
+        assert!(worker.bytes().get_mut(..5).is_none());
+        let _action: PreparedAction<Interpreted, Compiled> = PreparedAction::Interpreted {
+            kernel: Interpreted,
+            decline: None,
+        };
+        let _predicate: PreparedPredicate<DirectRead, DirectRead, DirectRead> =
+            PreparedPredicate::Direct(DirectRead);
+        let _sink = Sink;
+    }
+
+    #[allow(dead_code)]
+    fn packed_layout_binding_compiles(layout: &super::super::model::PackedLayout) {
+        let _prepared = <PackedLayoutBinding as RowLayout>::try_new(layout);
+    }
+}

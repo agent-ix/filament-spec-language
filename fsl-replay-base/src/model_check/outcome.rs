@@ -283,7 +283,7 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
-    /// The canonical counterexample, to be replayed before it counts (V-4).
+    /// The canonical concrete counterexample. Independent replay is opt-in.
     Violated {
         /// The counterexample.
         counterexample: Box<TemporalCounterexample<T>>,
@@ -574,5 +574,160 @@ impl Serialize for HyperTransitionTuple {
         let mut object = serializer.serialize_struct("HyperTransitionTuple", 1)?;
         object.serialize_field("transitions", &transitions)?;
         object.end()
+    }
+}
+
+/// C6 verification choices. Persisting a payload does not certify a result.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VerificationOptions {
+    /// Independently check the proof or replay the selected witness.
+    pub independent_check: bool,
+    /// Write the requested evidence outside ordinary execution.
+    pub write_evidence: bool,
+}
+
+/// Method result at the shared settlement boundary. Exploration keeps its
+/// exact existing outcome, including reductions and typed stop records.
+#[derive(Debug)]
+pub enum RuntimeOutcome<T: SubjectTransition = ModelTransition> {
+    /// Exact closure without a certificate. This does not imply a reduction.
+    Exhaustive {
+        /// Counts from the completed exact search.
+        stats: RunStats,
+    },
+    /// Search with the statistics and witness or certificate it produced.
+    Exploration(ModelCheckOutcome<T>),
+    /// Completed finite induction has no frontier or search counts.
+    FiniteInduction {
+        /// Positive depth of the established inductive argument.
+        depth: std::num::NonZeroU64,
+    },
+}
+
+/// Independent work selected for an already established method result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IndependentWork {
+    /// The request did not select an independent check.
+    Disabled,
+    /// There is no decisive proof or concrete refutation to check.
+    Inapplicable,
+    /// The route supplied a proof without a supported certificate.
+    Unavailable,
+    /// Check the original certificate against its originating request.
+    Certificate,
+    /// Replay the chosen concrete witness against the checked subject.
+    Replay,
+    /// Check initialization, preservation and the claim independently.
+    Induction,
+}
+
+impl<T: SubjectTransition> RuntimeOutcome<T> {
+    /// Report actual exploration counts only for a search.
+    #[must_use]
+    #[implements("FR-127-AC-22")]
+    pub fn exploration_stats(&self) -> Option<RunStats> {
+        match self {
+            Self::Exhaustive { stats } => Some(*stats),
+            Self::Exploration(outcome) => Some(outcome.stats()),
+            Self::FiniteInduction { .. } => None,
+        }
+    }
+
+    /// Select verification independently of output retention. The original
+    /// outcome remains authoritative for ordinary settlement and diagnostics.
+    #[must_use]
+    #[implements("FR-127-AC-22")]
+    pub fn independent_work(&self, options: VerificationOptions) -> IndependentWork {
+        if !options.independent_check {
+            return IndependentWork::Disabled;
+        }
+        match self {
+            Self::Exhaustive { .. } => IndependentWork::Unavailable,
+            Self::FiniteInduction { .. } => IndependentWork::Induction,
+            Self::Exploration(outcome) => match outcome {
+                ModelCheckOutcome::Holds { .. } => IndependentWork::Certificate,
+                ModelCheckOutcome::HoldsReduced { .. } => IndependentWork::Unavailable,
+                ModelCheckOutcome::Violated { .. } => IndependentWork::Replay,
+                ModelCheckOutcome::FingerprintComplete { .. }
+                | ModelCheckOutcome::Reduction { .. }
+                | ModelCheckOutcome::Memory { .. }
+                | ModelCheckOutcome::RecoveryView { .. }
+                | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
+                | ModelCheckOutcome::BoundReached { .. }
+                | ModelCheckOutcome::Undecided { .. }
+                | ModelCheckOutcome::Incomplete { .. }
+                | ModelCheckOutcome::Stopped { .. }
+                | ModelCheckOutcome::StoppedShared { .. } => IndependentWork::Inapplicable,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod verification_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-127-AC-22")]
+    fn checking_and_output_are_independent_and_strict() {
+        let ordinary: VerificationOptions = serde_json::from_str("{}").unwrap();
+        assert!(!ordinary.independent_check && !ordinary.write_evidence);
+        for invalid in [
+            r#"{"check":true}"#,
+            r#"{"write_evidence":true,"write_evidence":false}"#,
+        ] {
+            assert!(serde_json::from_str::<VerificationOptions>(invalid).is_err());
+        }
+        let proof: RuntimeOutcome = RuntimeOutcome::FiniteInduction {
+            depth: std::num::NonZeroU64::MIN,
+        };
+        assert!(proof.exploration_stats().is_none());
+        use crate::proof_result::ProofBasis;
+        assert_eq!(
+            ProofBasis::finite_induction(std::num::NonZeroU64::MIN),
+            ProofBasis::Inductive { depth: 1 }
+        );
+        let search: RuntimeOutcome = RuntimeOutcome::Exploration(ModelCheckOutcome::BoundReached {
+            depth: 1,
+            stats: RunStats::default(),
+        });
+        assert!(search.exploration_stats().is_some());
+        let closure: RuntimeOutcome = RuntimeOutcome::Exhaustive {
+            stats: RunStats::default(),
+        };
+        for write_evidence in [false, true] {
+            for independent_check in [false, true] {
+                let options = VerificationOptions {
+                    independent_check,
+                    write_evidence,
+                };
+                assert_eq!(
+                    closure.independent_work(options),
+                    if independent_check {
+                        IndependentWork::Unavailable
+                    } else {
+                        IndependentWork::Disabled
+                    }
+                );
+                assert_eq!(
+                    proof.independent_work(options),
+                    if independent_check {
+                        IndependentWork::Induction
+                    } else {
+                        IndependentWork::Disabled
+                    }
+                );
+                assert_eq!(
+                    search.independent_work(options),
+                    if independent_check {
+                        IndependentWork::Inapplicable
+                    } else {
+                        IndependentWork::Disabled
+                    }
+                );
+            }
+        }
     }
 }

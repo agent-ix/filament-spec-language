@@ -167,6 +167,10 @@ reproducibility to the admitted inputs.
   `filament-contract-model` is permitted; both routes use that admitted reader
   rather than implementing another IR walker.
 
+## Shared runtime
+
+An injected backend SHALL preserve checked action identity and typed capability declines. An execution failure after selection cannot be retried as an interpreted success. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

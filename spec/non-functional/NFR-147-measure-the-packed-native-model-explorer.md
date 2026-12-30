@@ -25,6 +25,14 @@ Applies to the CPU transition-kernel implementation specified by
 The comparison distinguishes preparation/compile time from warm search and
 does not transfer performance claims from another model checker.
 
+For a complete product comparison measure external wall from invocation
+through output, with independent checking and writing off by default.
+Record actual prepared and executed routes, states, edges, workers, retained
+bytes and peak RSS. A silent fallback or count mismatch invalidates a packed
+result. When isolating discovery, disable scalar specialization explicitly
+and confirm the shared store served ordinary evaluation. Separate optional
+validation and output-artifact timings from the ordinary measurement.
+
 ## Rationale
 
 A packed state representation may reduce successor-generation cost, while
@@ -36,7 +44,7 @@ retain exact EN-1 behavior.
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
-| Result parity | Exact agreement with EN-1 for all admitted workloads and replay fixtures | Zero count, verdict, order, limit, or replay differences | Live differential benchmark and conformance tests |
+| Result parity | Exact agreement with EN-1 for all admitted workloads and replay fixtures | Zero differences in values, errors, counts, verdicts, findings, order, value-size refusals, search bounds or explicitly checked witnesses | Live differential benchmark and conformance tests |
 | Successor-heavy search time | Lower median than EN-1 on at least one predeclared successor-heavy axis | Improvement exceeds measured session noise | Same-host paired live A/B benchmark, five rounds per side |
 | Other native-admitted axis search time | Report ratio to EN-1 for every completed axis admitted by the native profile | No regression greater than measured session noise without a decision | Same-host paired live A/B benchmark, five rounds per side |
 | Memory and preparation cost | Report peak RSS, stored state bytes, and prepare/compile time separately | No hidden omission; report all runs and workload sizes | Probe counters and live process measurements |

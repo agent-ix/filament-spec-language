@@ -963,6 +963,10 @@ add aliases to `StopRecord.cause`.
     population visited and each member type inspected for overlap.
     Membership checks remain subject to value bounds and the finite deadline.
 
+## Shared runtime
+
+Each semantic search bound SHALL identify its owning setting. A local storage failure or cancellation remains a typed operational outcome without a requirement to reproduce another route’s polling location. See [FR-1097-AC-8](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

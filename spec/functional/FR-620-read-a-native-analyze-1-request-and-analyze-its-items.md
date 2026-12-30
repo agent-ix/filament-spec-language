@@ -256,6 +256,10 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
 
 The command library SHALL expose a scoped admitted analyze execution boundary after intake, package and item admission and provider selection, before engine execution. The existing command entry SHALL compose that boundary with its original settlement path. The boundary SHALL retain the invocation's original owners and spent budgets, expose the actual admitted registry and selected descriptors, and permit a caller to return a context-validated typed result without executing engines. Caller operational errors SHALL remain outside the FSL result contract.
 
+## Shared runtime
+
+Admission SHALL resolve `verification.independent_check` and `verification.write_evidence` as separate Boolean fields. Omission selects neither. Reject unknown verification members and preserve explicit search limits through engine dispatch. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 The Counter fixture: domain package `test/counter` (population `counters` of

@@ -39,6 +39,10 @@ refinement settlement paths retain their obligations.
 owns product and transition semantics.
 [FR-145](./FR-145-replay-a-refinement-counterexample.md) owns native replay.
 
+## Shared runtime
+
+Refinement expansion SHALL preserve ordered hidden choices, side-specific effects and origin changes. An equal visible post-state cannot erase a distinct occurrence. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

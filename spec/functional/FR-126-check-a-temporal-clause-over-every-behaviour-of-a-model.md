@@ -102,7 +102,7 @@ pub struct ModelCheckRequest<'a> {
     pub max_depth: Option<usize>,           // the search horizon k
     pub max_live_instances: Option<u64>,    // FR-209: method bound
     pub workers: usize,                     // Own worker rule and FR-255: `model_check.workers`, default 1
-    pub proof_evidence: bool,               // default false; opt into certificate/counterexample writing and independent checks
+    pub verification: VerificationOptions,  // FR-127, both choices default false
     pub fingerprint: Option<FingerprintOptions>, // None is exact state-key identity
     pub spill_memory_ceiling_bytes: Option<u64>,   // None keeps frontier and seen set in memory
     pub max_store_buffer: Option<u64>,      // FR-225: method bound
@@ -145,14 +145,14 @@ in this model-checking lane, independent of item kind and request adapter. Each
 adapter carries both options into every underlying state or product search; it
 does not silently fall back to exact in-memory search for a route or an alias.
 
-`proof_evidence` defaults to false. When true, the engine and settlement path
-may construct and independently check proof certificates and replay
-counterexamples, then include accepted evidence in the terminal result. When
-false, the exact engine's verdict is settled without independent checking or
-writing a certificate/counterexample. This option does not alter candidate
-order, search bounds or semantic results.
+FR-127's `VerificationOptions` separates `independent_check` from
+`write_evidence`. Construct proof material when either operation requires it.
+Only the first selects certificate checking or independent replay. Only the
+second selects persisted evidence. With both off the method still establishes
+its claim or constructs its concrete refutation. Neither changes candidate
+order or search bounds.
 
-| Search route | Request and forwarding | Clean inexact completion owner | Candidate evidence replay and settlement owner |
+| Search route | Request and forwarding | Clean inexact completion owner | Requested replay and settlement owner |
 | --- | --- | --- | --- |
 | Model clauses, invariants and derived deadlock freedom (FR-126) | `ModelCheckRequest` to `check_model` | FR-127 | FR-128 replay, then FR-127 |
 | Protocol model checking (FR-215) | `ProtocolCheckRequest` to `check_protocol`, which forwards the options into the protocol transition search | `settle_protocol_check` using FR-127's terminal semantics | FR-217 replay, then `settle_protocol_check` |
@@ -255,12 +255,12 @@ refused before exploration.
 - `Holds { basis: ProofBasis::Exhaustive, certificate: Option<ProofCertificate> }`:
   every reachable product state was examined and no violation or fair
   accepting cycle exists (V-1). A certificate is present only when
-  `proof_evidence` was requested; otherwise it is `None`. When present,
+  proof material was requested; otherwise it is `None`. When present,
   `ProofCertificate` is
   `Closure(ClosureCertificate)` for a safety item and
   `Component(ComponentCertificate)` for a TP-4 item (ADR-018 PC-3, PC-4);
 - `Violated(TemporalCounterexample)`: the canonical counterexample (§
-  "Counterexamples"), which is replayed only when `proof_evidence` is
+  "Counterexamples"), which is independently replayed only when `independent_check` is
   requested (FR-128) (V-4),
   including one whose `kind` is `UndefinedEvaluation{where, cause}`;
 - `BoundReached { depth }`: the run completed its search horizon
@@ -359,8 +359,8 @@ zero, the first distinct initial state causes the limit refusal.
   alone SHALL NOT certify a pending finite eventuality on an admitted
   zero-counted lasso. This derived verification obligation preserves the
   checked source form and its actual fairness set. A violation uses the
-  existing lasso evidence when `proof_evidence` is requested; requested
-  Closure evidence requires the core acceptance check in addition to
+  existing lasso evidence when proof material is requested; requested
+  independent certification of closure requires the core acceptance check in addition to
   bad-prefix closure. FR-338's typed
   Stopped result is propagated through FR-127 as Incomplete with the
   actual limit/value/setting or cancellation source; it is never converted
@@ -382,7 +382,7 @@ zero, the first distinct initial state causes the limit refusal.
   the run with `kind: UndefinedEvaluation` located at the activation, as an
   undefined atom does (UE-1); it is never read as false. A partial-order run
   SHALL include the condition's footprint in the atoms'. When
-  `proof_evidence` is requested, a TP-1, TP-2 or TP-3 clause's `Holds` SHALL
+  proof material is requested, a TP-1, TP-2 or TP-3 clause's `Holds` SHALL
   carry the `ClosureCertificate` of every explored product state, and a TP-4
   clause's `Holds` the `ComponentCertificate` (§ "Certificates"), keyed by
   FR-338's guarded activation (`"each-when"`); FR-127 settles it `proved`
@@ -391,7 +391,7 @@ zero, the first distinct initial state causes the limit refusal.
   S4"), so the checker resolves the clause root in the recompiled package.
   A request whose clause root the recompiled package does not hold is
   refused by that checker and settles `failed`.
-- When `proof_evidence` is requested, an infinite-trace TP-1 or TP-3 clause
+- When proof material is requested, an infinite-trace TP-1 or TP-3 clause
   with an unguarded `on each` activation over a model subject SHALL carry the
   `ClosureCertificate` of every explored product state in its `Holds`, keyed
   as FR-338 "Unguarded `on each` TP-1 and TP-3 clause" states; FR-127 settles
@@ -520,7 +520,7 @@ zero, the first distinct initial state causes the limit refusal.
   otherwise.
 - When a safety item's (TP-1, TP-2, TP-3, deadlock-freedom) first phase
   completes with an empty frontier and no violation, the engine SHALL
-  return `Holds{basis: Exhaustive}`. When `proof_evidence` is requested, it
+  return `Holds{basis: Exhaustive}`. When proof material is requested, it
   also carries a `ClosureCertificate` holding every explored product state:
   its model state's state key (the canonical byte string of the state) and
   its automaton state's canonical key (ADR-018 PC-3).
@@ -647,7 +647,7 @@ outcomes, which precede every product, are the item's.
   SHALL hold a state of the activation set, as of every other acceptance
   set, before the fairness filter runs. A strong constraint is decided by
   FR-130.
-- When `proof_evidence` is requested, a TP-4 item SHALL carry the
+- When proof material is requested, a TP-4 item SHALL carry the
   `ComponentCertificate` that FR-339's checker accepts. When the first phase
   completed with an empty frontier and the second phase finds no fair
   accepting cycle, the engine SHALL return `Holds{basis: Exhaustive}`. A run
@@ -762,10 +762,14 @@ outcomes, which precede every product, are the item's.
   a spilled run SHALL be a function of its memory ceiling only for whether it
   spills, not for its discovery order or result.
 
+## Shared runtime
+
+Temporal positions SHALL retain the concrete row, binding, residual, fairness, horizon and required history. Every initial and successor alternative is emitted in semantic order before duplicate resolution. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
-Evidence-specific assertions below use `proof_evidence: true`; the remaining
-assertions use the default false and expect the semantic outcome without
+Evidence-specific assertions below use both verification choices; the remaining
+assertions use the default options and expect the semantic outcome without
 certificate construction, evidence writing, or independent checking.
 
 | ID | Criteria | Verification |
@@ -782,14 +786,14 @@ certificate construction, evidence writing, or independent checking.
 | FR-126-AC-10 | Over the example subject with initial versions `a` 2 and `b` 0, `always eventually holds(c.versionNumber = 2)` under a weak constraint with no granularity returns `Violated` bound to `a`, the first binding in canonical order, with the one-transition stem `(2,0) -upd(a)-> (0,0)` and the three-transition loop `(0,0) -upd(b)-> (0,1) -upd(b)-> (0,2) -upd(b)-> (0,0)`, length 4 in total, even though binding `b` has a shorter lasso. | Test (TC-521) |
 | FR-126-AC-11 | Over the example subject with both versions 0, with the function `mod_defined using v(n: Int[0, 2]): Boolean pure { 6 mod (2 - n) >= 0 }` whose body is checked under `Kernel` (FR-495-AC-3), `always holds(mod_defined(c.versionNumber))` returns `Violated` bound to `a` with the prefix `(0,0) -upd(a)-> (1,0) -upd(a)-> (2,0)` and `kind: UndefinedEvaluation{where: position 2, cause: division-by-zero}`. With initial versions `a` 0 and `b` 1, it returns the same kind of violation bound to `a`, with prefix `(0,1) -upd(a)-> (1,1) -upd(a)-> (2,1)` and `where: position 2`, even though binding `b` has a shallower finding at position 1. | Test (TC-521) |
 | FR-126-AC-12 | Over the example subject with both versions 0, `eventually (holds(c.versionNumber = 0) and holds(mod_defined(c.versionNumber)))`, `mod_defined` FR-126-AC-11's `Kernel`-checked function, whose negation automaton has no move at position 0, returns `Violated` bound to `a` with `kind: UndefinedEvaluation{where: position 2, cause: division-by-zero}` and the prefix `(0,0) -upd(a)-> (1,0) -upd(a)-> (2,0)`, found by the model-only pass; the run's statistics report no product state for the dead positions. With `max_states` 1 it returns `Stopped{ResourceExhausted, {MaxStates, 1}}`, the pass's second state exhausting the budget. | Test (TC-1085) |
-| FR-126-AC-13 | AC-1's weak `each` claim, whose second phase finds no fair accepting cycle, returns `Holds{Exhaustive}`. With `proof_evidence` enabled, it also returns a `ComponentCertificate` that FR-339's checker accepts; with the default disabled, the certificate is absent and no independent check runs. | Test (TC-1085) |
+| FR-126-AC-13 | AC-1's weak `each` claim, whose second phase finds no fair accepting cycle, returns `Holds{Exhaustive}`. With independent checking requested, it also returns a `ComponentCertificate` that FR-339's checker accepts; with the default disabled, the certificate is absent and no independent check runs. | Test (TC-1085) |
 | FR-126-AC-14 | With initial versions `a` 0 and `b` 1, the AC-12 claim returns `Violated` bound to `a` with the prefix `(0,1) -upd(a)-> (1,1) -upd(a)-> (2,1)` and `where: position 2`, because binding `a` is first in canonical order, even though binding `b` has a shallower finding at position 1. | Test (TC-1085) |
 | FR-126-AC-15 | With initial versions `a` 0 and `b` 1 and the AC-12 claim, `max_states` 6 and `max_states` 1,000 both return the AC-14 finding for `a`; neither evaluates later binding `b` after `a` is refuted. With `max_states` 1, the first binding is incomplete and the result is `Stopped{ResourceExhausted, {MaxStates, 1}}` with no counterexample from `b`. With both versions 0 and `max_states` 1,000, the result is the AC-12 finding for `a`. | Test (TC-1085) |
 | FR-126-AC-16 | Given to the engine directly as a checked package of the unit that carries each guarded clause's `temporal`/`temporal_clause` node in the shape S4 emits (FR-337-AC-6: activation `kind` `each`, `trigger` the `on each` parameter's node, `guard` the clause's guard term), built by the test so that its letters can supply readings no checked source guard gives (a condition undefined at a chosen value, a misread condition) and so that the clause root a certificate key names resolves in that package, and with each condition the reading the test's letter seam returns rather than source text (FR-125-AC-18 reads source guards through the production seam), over the `Counter` subject, `eventually[0,1] holds(c.value = 3)` under event-position false-extension `on each` with a `when` condition returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2` when the condition is `c.value = 1`, and `Holds{Exhaustive}` when it is `c.value >= 2`; `always holds(c.value <= 1)` under infinite-trace `on each` with the condition `c.value >= 3` returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2 -inc-> 3`, and with the condition `c.value = 7` returns `Holds{Exhaustive}` with the `ClosureCertificate` of its explored product states, keyed with activation `"each-when"` (FR-338-AC-10); `eventually[0,3] holds(c.value = 3)` `on each` with a condition undefined at value 2 returns `Violated` with `kind: UndefinedEvaluation` at position 2 and the prefix `0 -inc-> 1 -inc-> 2`, its site naming the activation. Over ADR-018 §6's example unit (universe `{a, b}`, both versions 0) with the same fixture form, the TP-4 clause `eventually holds(c.versionNumber = 2)` under infinite-trace `on each` with the condition `c.versionNumber = 1` returns `Holds{Exhaustive}` with a `ComponentCertificate` FR-339's checker accepts under a weak `each` constraint on `attemptUpdate`; under a weak constraint with no granularity it returns `Violated` bound to `a`, the first binding, since both bindings give length 4, with the stem `(0,0) -upd(a)-> (1,0)`, at whose end the activation is selected, and the loop `(1,0) -upd(b)-> (1,1) -upd(b)-> (1,2) -upd(b)-> (1,0)`, which FR-128 replays to `reproduced-with-evaluated-witness`, while the same lasso replayed with the condition's letters reading false at every position settles `inconclusive`, `ReplayParity` (a replay that read the clause `on origin` would reproduce it); with the condition `c.versionNumber = 7` and no fairness constraint it returns `Holds{Exhaustive}`; with the condition undefined at version 1 it returns `Violated` bound to `a` with `kind: UndefinedEvaluation` at position 1 and the prefix `(0,0) -upd(a)-> (1,0)`, its site naming the activation. Over the `Counter` subject under infinite-trace, the TP-4 clause `always eventually holds(c.value = 0)` `on each` with the condition `c.value = 3` returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2 -inc-> 3` and the terminal stutter loop at value 3, the stutter marker set, which replays to `reproduced-with-evaluated-witness`, and with the condition `c.value = 7` returns `Holds{Exhaustive}`. A partial-order run of such a clause asks the letter seam for the condition's footprint: a footprint with no rule refuses the run `Footprint`, and the transitions the footprint meets are visible. | Test (TC-521) |
 | FR-126-AC-17 | Over the `Counter` subject under infinite-trace, `always (holds(c.value = 3) implies eventually[1,1] not holds(c.value = 3))` `on origin`, violated only at the stutter position after value 3, returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2 -inc-> 3`, a loop at position 3 with the terminal stutter marker set, and length 4; the counterexample replays to `reproduced-with-evaluated-witness`. | Test (TC-521) |
 | FR-126-AC-18 | Certificate order. AC-1's weak `each` proof returns a `ComponentCertificate` whose closure `states` are ascending by `ProductStateRef` with no duplicate, every component of binding `a` listed before every component of binding `b`, each component's `states` ascending by `ProductStateRef`, and each binding's components in the order the "Components within a binding" rule computes from the retained product graph; running the request twice gives byte-equal certificates. The `Fork` unit (population `forks`, field `phase: Int[0, 2]`, universe `{f}`, initial phase 0, operations `left` from phase 0 to 1, `right` from phase 0 to 2 and `back` from phase 2 to 1, no `terminal` declaration) with `always eventually holds(f.phase = 1)` and no fairness constraint returns `Holds{Exhaustive}` over the five product states `(0,q0)`, `(0,q1)`, `(1,q0)`, `(2,q0)`, `(2,q1)` (the negation automaton's `q0` reads any letter, its accepting `q1` reads only letters in which `f.phase = 1` is false, and a product state reads the letter of its own model state), with canonical breadth-first indices 0, 1, 2, 3, 4 in that order, and a certificate whose five singleton components are listed `(0,q0)`, `(0,q1)`, `(2,q0)`, `(1,q0)`, `(2,q1)`: the edge `(2,q0)` to `(1,q0)` lists `(2,q0)` before `(1,q0)` although `(1,q0)` has the smaller vertex index, and `(2,q1)`, which no edge leaves, is listed last, after the phase-1 component. The only component with a self-edge, `(1,q0)` (the terminal stutter edge), carries `MissingAcceptance`, every other component carries `Trivial`, and FR-339's checker accepts it. FR-130-AC-5's entry lists `acq(1)` before `acq(2)`. | Test (TC-521) |
 | FR-126-AC-19 | Over the `Counter` subject and the `DeadlockFreedom` claim, a caller value or search bound that stops evaluation at the `inc` precondition returns `Stopped` with the common `evaluation_stop` record. Over a `Counter` variant whose `inc` has no precondition, a search bound that stops `always holds(c.value <= 3)` at the letter of position 0 returns the common stop record, with no counterexample and no certificate. Over the example subject of AC-1 and the `DeadlockFreedom` claim with `max_candidates` 1, the run stops with `Stopped{ResourceExhausted, {MaxCandidates, 1}}`. Evaluation stops name the applicable bound in the StopRecord; the candidate stop names `expansion.max_candidates`. Raising a bound permits the corresponding search to proceed. | Test (TC-521) |
-| FR-126-AC-20 | Over a `Counter` subject whose product has at least 50 states, `check_model` with `workers` 1, 2, 4 and 64 preserves values, errors, verdicts, findings and canonical result order. With `max_states` 5, each route returns the specified search-bound outcome. With `max_candidates` set, each worker count returns the search-bound incomplete outcome when that configured bound is reached, including when a later state expansion finishes first; the route need not match another route expansion count or stop position. Route-local capacity and cancellation details may differ. Caller cancellation eventually returns `Stopped{Cancelled, None}` and discards uncommitted work; no matching merge, poll or stop position is required. With `proof_evidence` true, certificate and counterexample evidence is produced and independently checked; with the default false, no such checking or evidence writing occurs. `workers` 0 returns `ModelCheckRefusal::Workers`. | Test (TC-1417) |
+| FR-126-AC-20 | Over a `Counter` subject whose product has at least 50 states, `check_model` with `workers` 1, 2, 4 and 64 preserves values, errors, verdicts, findings and canonical result order. With `max_states` 5, each route returns the specified search-bound outcome. With `max_candidates` set, each worker count returns the search-bound incomplete outcome when that configured bound is reached, including when a later state expansion finishes first; the route need not match another route expansion count or stop position. Route-local capacity and cancellation details may differ. Caller cancellation eventually returns `Stopped{Cancelled, None}` and discards uncommitted work; no matching merge, poll or stop position is required. With proof material true, certificate and counterexample evidence is produced and independently checked; with the default false, no such checking or evidence writing occurs. `workers` 0 returns `ModelCheckRefusal::Workers`. | Test (TC-1417) |
 | FR-126-AC-21 | `ProtocolSystem::reachable(worker_limit, max_states)` requires an explicit `usize` state budget at every caller and reuses `simulation::frontier::Limit`; there is no overload or default that omits the budget. | Inspection |
 | FR-126-AC-22 | In the direct reachable-state search, a nonempty initial set with `max_states` 0 returns `ReachRefusal::Limit(Limit::States(0))`, and two distinct initial keys with budget 1 return the corresponding limit refusal before the second key is admitted. Repeated initial or successor keys consume one slot per distinct full canonical key. No limit refusal returns a partial successful graph. | Test |
 | FR-126-AC-23 | A finite direct protocol search with `n > 0` distinct reachable canonical states completes with exactly `n` states at budget `n`; at budget `n - 1` it returns `ReachRefusal::Limit(Limit::States(n - 1))`. With worker limits 1, 2 and 4 the limit refusal and its value are identical, including when later breadth-first expansions finish first. | Test |
