@@ -103,7 +103,7 @@ pub fn literal(
 /// The kernel's stop.
 pub fn size(collection: &CollectionValue, ctx: &impl Scope) -> Result<Value, Stop> {
     Ok(Value::Integer(
-        Integer::from(collection.elements().len()).checked_copy(ctx.bounds(), ctx.builder())?,
+        Integer::from(collection.elements().len()).checked_copy(ctx.bounds())?,
     ))
 }
 
@@ -323,7 +323,7 @@ pub fn is_exact_sum(value_type: &ValueType) -> bool {
 /// # Errors
 /// The kernel's stop.
 pub fn exact_zero(value_type: &ValueType, ctx: &impl Scope) -> Result<Option<Value>, Stop> {
-    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let bounds = ctx.bounds();
     Ok(Some(match value_type {
         ValueType::Integer | ValueType::Int(_) => Value::Integer(Integer::zero()),
         ValueType::Rational(_) => Value::Rational(Rational::from_parts(
@@ -751,7 +751,7 @@ impl Iteration {
                 ),
                 Visit::Count => {
                     let count =
-                        Value::Integer(Integer::from(self.count).checked_copy(bounds, storage)?);
+                        Value::Integer(Integer::from(self.count).checked_copy(bounds)?);
                     if let ValueType::Int(domain) = spec.value_type {
                         if !spec.value_type.admits(&count, bounds, storage)? {
                             return Err(refused(Refusal::IntegerOutOfDomain {

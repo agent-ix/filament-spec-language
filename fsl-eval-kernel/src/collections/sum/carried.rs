@@ -26,7 +26,7 @@ fn place(
     storage: &StorageBudget,
 ) -> Result<DecimalResult, Stop> {
     let part = |integer: &Integer| -> Result<Decimal, Stop> {
-        Decimal::from_coefficient(integer.checked_copy(bounds, storage)?, 0, bounds)
+        Decimal::from_coefficient(integer.checked_copy(bounds)?, 0, bounds)
     };
     let numerator = part(magnitude.numerator())?;
     let denominator = part(magnitude.denominator())?;
