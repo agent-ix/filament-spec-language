@@ -2,6 +2,7 @@
 //! FR-312: pure reconstruction of a clause-run request after command intake.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
@@ -1849,11 +1850,13 @@ fn temporal_selection(
                 .iter()
                 .map(|(part, stamp, order_key)| {
                     Ok(TimestampedObservation {
-                        document: position(part)?,
+                        document: Arc::new(position(part)?),
                         stamp: *stamp,
-                        order_key: order_key.as_ref().map(|order| TimestampedOrderKey {
-                            authority: order.authority.clone(),
-                            key: order.key,
+                        order_key: order_key.as_ref().map(|order| {
+                            Arc::new(TimestampedOrderKey {
+                                authority: order.authority.clone(),
+                                key: order.key,
+                            })
                         }),
                     })
                 })

@@ -2646,7 +2646,7 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
     let observations: Vec<TimestampedObservation> = [(0, 0), (2, 0), (5, 1)]
         .into_iter()
         .map(|(stamp, level)| TimestampedObservation {
-            document: spine::sample_position(&text(level)),
+            document: std::sync::Arc::new(spine::sample_position(&text(level))),
             stamp,
             order_key: None,
         })
@@ -2693,12 +2693,12 @@ fn a_regressing_stamp_is_refused_and_the_ledger_equals_the_batch_run() {
     };
     let mut observations = prior_observations.clone();
     observations.push(TimestampedObservation {
-        document: spine::sample_position(&text(0)),
+        document: std::sync::Arc::new(spine::sample_position(&text(0))),
         stamp: 7,
         order_key: None,
     });
     observations.push(TimestampedObservation {
-        document: spine::sample_position(&text(0)),
+        document: std::sync::Arc::new(spine::sample_position(&text(0))),
         stamp: 6,
         order_key: None,
     });
@@ -5583,7 +5583,7 @@ fn a_carried_window_reads_only_the_open_activations() {
         position.stamp = stamp;
         state.advance(position, &cancel).expect("advances");
         observations.push(TimestampedObservation {
-            document: spine::sample_position(&observed),
+            document: std::sync::Arc::new(spine::sample_position(&observed)),
             stamp,
             order_key: None,
         });
@@ -5761,7 +5761,7 @@ fn a_different_record_sample_at_a_covered_position_is_refused() {
             .iter()
             .zip(0u64..)
             .map(|(level, stamp)| TimestampedObservation {
-                document: spine::sample_position(&text(*level)),
+                document: std::sync::Arc::new(spine::sample_position(&text(*level))),
                 stamp,
                 order_key: None,
             })
@@ -6235,7 +6235,7 @@ fn every_reading_cites_its_samples_by_index() {
         position.stamp = stamp;
         state.advance(position, &cancel).expect("advances");
         observations.push(TimestampedObservation {
-            document: spine::sample_position(&observed),
+            document: std::sync::Arc::new(spine::sample_position(&observed)),
             stamp,
             order_key: None,
         });
@@ -6668,7 +6668,7 @@ fn a_carried_timestamped_state_reads_a_window_aggregate_as_the_one_shot_run() {
                     .advance(admitted(&world, name, &observed, stamp), &cancel)
                     .expect("advances");
                 observations.push(TimestampedObservation {
-                    document: spine::sample_position(&observed),
+                    document: std::sync::Arc::new(spine::sample_position(&observed)),
                     stamp,
                     order_key: None,
                 });
@@ -6726,7 +6726,7 @@ fn stamped_levels_missing(
             .iter()
             .enumerate()
             .map(|(stamp, level)| TimestampedObservation {
-                document: spine::sample_position(&text(*level)),
+                document: std::sync::Arc::new(spine::sample_position(&text(*level))),
                 stamp: stamp as u64,
                 order_key: None,
             })
@@ -7269,7 +7269,7 @@ fn qsl_2750_missing_window_matches_batch_and_checkpoint() {
                     )
                     .unwrap();
                 observed.push(TimestampedObservation {
-                    document: spine::sample_position(&response),
+                    document: std::sync::Arc::new(spine::sample_position(&response)),
                     stamp: index,
                     order_key: None,
                 });
@@ -7476,7 +7476,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
             )
             .unwrap();
         observed.push(TimestampedObservation {
-            document: spine::sample_position(&text),
+            document: std::sync::Arc::new(spine::sample_position(&text)),
             stamp,
             order_key: None,
         });
@@ -7626,7 +7626,7 @@ fn qsl_2750_correction_chain(
         inputs
             .iter()
             .map(|(stamp, text)| TimestampedObservation {
-                document: spine::sample_position(text),
+                document: std::sync::Arc::new(spine::sample_position(text)),
                 stamp: *stamp,
                 order_key: None,
             })
@@ -7946,7 +7946,7 @@ fn qsl_2750_late_values_do_not_settle_early(world: &World) {
             )
             .unwrap();
         observed.push(TimestampedObservation {
-            document: spine::sample_position(&sample),
+            document: std::sync::Arc::new(spine::sample_position(&sample)),
             stamp,
             order_key: None,
         });
@@ -8062,7 +8062,7 @@ fn stamped_at(samples: &[(i64, u64)], assertion: ProgressAssertion) -> TraceInpu
         observations: samples
             .iter()
             .map(|(level, stamp)| TimestampedObservation {
-                document: spine::sample_position(&text(*level)),
+                document: std::sync::Arc::new(spine::sample_position(&text(*level))),
                 stamp: *stamp,
                 order_key: None,
             })

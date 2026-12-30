@@ -1183,7 +1183,7 @@ fn timestamped_profile_and_trace_shape_must_match() {
                 observations: labels
                     .iter()
                     .map(|document| fsl_replay_spine::spine::TimestampedObservation {
-                        document: document.clone(),
+                        document: std::sync::Arc::new(document.clone()),
                         stamp: 0,
                         order_key: None,
                     })
@@ -4455,9 +4455,9 @@ fn event_path_forwards_clock_in(library: &str) {
             trace: TraceInput::Timestamped {
                 observations: (0..=3)
                     .map(|stamp| fsl_replay_spine::spine::TimestampedObservation {
-                        document: fsl_replay_spine::spine::sample_position(
+                        document: std::sync::Arc::new(fsl_replay_spine::spine::sample_position(
                             r#"{"v":{"integer":"0"}}"#,
-                        ),
+                        )),
                         stamp,
                         order_key: None,
                     })

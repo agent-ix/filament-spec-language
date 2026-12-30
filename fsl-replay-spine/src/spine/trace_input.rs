@@ -8,6 +8,7 @@ use filament_exact::Rational;
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::{ClockCover, TemporalTrace};
 use fsl_semantics::model::observation::DocumentRef;
+use std::sync::Arc;
 
 use super::evidence_ledger::{EvidenceLedgerFile, RunRelation};
 use super::progress::{ObservedPosition, ProgressAssertion, ProgressLowerBoundary};
@@ -91,7 +92,7 @@ pub enum TraceInput {
 #[derive(Debug)]
 pub struct TimedObservation {
     /// The position's admitted observation.
-    pub document: DocumentRef,
+    pub document: Arc<DocumentRef>,
     /// The exact stamp in the bound clock unit.
     pub stamp: Rational,
 }
@@ -440,7 +441,7 @@ pub struct TimestampedObservation {
     pub stamp: u64,
     /// The order key, when the observation has one: an order-authority
     /// identity and a key within it.
-    pub order_key: Option<TimestampedOrderKey>,
+    pub order_key: Option<Arc<TimestampedOrderKey>>,
 }
 
 /// The identity of an observation's document for ordering (FR-106): its two

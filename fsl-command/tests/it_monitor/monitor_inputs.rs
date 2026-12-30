@@ -754,7 +754,7 @@ fn window(
             .into_iter()
             .zip(stamps)
             .map(|(document, stamp)| TimestampedObservation {
-                document,
+                document: std::sync::Arc::new(document),
                 stamp: *stamp,
                 order_key: None,
             })

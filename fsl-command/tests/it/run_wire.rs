@@ -290,7 +290,7 @@ fn typed_timestamped(
             observations: stamped
                 .iter()
                 .map(|(stamp, level)| TimestampedObservation {
-                    document: typed_sample(*level),
+                    document: std::sync::Arc::new(typed_sample(*level)),
                     stamp: *stamp,
                     order_key: None,
                 })

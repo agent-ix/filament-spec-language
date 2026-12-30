@@ -51,7 +51,7 @@ fn timestamped(stamped: &[(u64, u8)], closed: bool) -> TraceInput {
         observations: stamped
             .iter()
             .map(|(stamp, level)| TimestampedObservation {
-                document: sample(*level),
+                document: std::sync::Arc::new(sample(*level)),
                 stamp: *stamp,
                 order_key: None,
             })

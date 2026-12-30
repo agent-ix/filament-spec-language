@@ -555,9 +555,9 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
     );
     let trace = TraceInput::Timestamped {
         observations: vec![spine::TimestampedObservation {
-            document: spine::sample_position(
+            document: std::sync::Arc::new(spine::sample_position(
                 &json!({"v": {"integer": "0"}, "w": {"integer": "1"}}).to_string(),
-            ),
+            )),
             stamp: 0,
             order_key: None,
         }],
