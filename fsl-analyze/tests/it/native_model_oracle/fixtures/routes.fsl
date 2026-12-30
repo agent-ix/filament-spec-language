@@ -1,0 +1,20 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model Fleet = "example/robot-routes";
+
+function adjacent using v(a: Fleet::Cell, b: Fleet::Cell): Boolean pure {
+  (a = Fleet::Cell::Junction and b != Fleet::Cell::Junction)
+  or (a != Fleet::Cell::Junction and b = Fleet::Cell::Junction)
+}
+pre CellIsFree using v on Fleet::Robot::move {
+  adjacent(self.cell, destination)
+  and forall(r in Fleet::robots : r.cell != destination)
+}
+post MoveOneCell using v on Fleet::Robot::move { self.cell = destination }
+invariant NoSharedCell using v on Fleet::Robot at current {
+  forall(r in Fleet::robots : r = self or r.cell != self.cell)
+}
+type RouteLengths = Int[0, 6];
+synthesis Swap using v grammar Fleet::Robot domain RouteLengths satisfies {
+  forall(r in Swap.final.robots : r.cell = r.target)
+};

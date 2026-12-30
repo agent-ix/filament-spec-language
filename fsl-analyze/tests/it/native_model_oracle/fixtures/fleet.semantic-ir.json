@@ -1,0 +1,278 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {
+    "algorithm": "rfc8785-v1"
+  },
+  "source": {
+    "identity": "ix://example/robot-routes/spec",
+    "version": "1.0.0",
+    "dialect": "spec-bundle"
+  },
+  "package": {
+    "identity": "example/robot-routes",
+    "version": "1.0.0",
+    "mappingVersions": [],
+    "profileVersions": []
+  },
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {
+      "kind": {
+        "module": "example/robot-routes",
+        "name": "object_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.object-type/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "example/robot-routes",
+        "name": "population"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.population/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "example/robot-routes",
+        "name": "variant_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "enumeration",
+        "members": {
+          "variants": "required"
+        },
+        "meaning": "filament.meaning.model.variant-type/v1"
+      }
+    }
+  ],
+  "types": [
+    {
+      "identity": "ix://example/robot-routes/Cell",
+      "displayName": "Cell",
+      "kind": {
+        "module": "example/robot-routes",
+        "name": "variant_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://example/robot-routes/Cell",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://example/robot-routes/Cell"
+          ]
+        }
+      },
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "variants": [
+        {
+          "identity": "ix://example/robot-routes/variant/Cell-West",
+          "name": "West",
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://example/robot-routes/spec",
+              "path": "spec.qspec",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          }
+        },
+        {
+          "identity": "ix://example/robot-routes/variant/Cell-Junction",
+          "name": "Junction",
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://example/robot-routes/spec",
+              "path": "spec.qspec",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          }
+        },
+        {
+          "identity": "ix://example/robot-routes/variant/Cell-East",
+          "name": "East",
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://example/robot-routes/spec",
+              "path": "spec.qspec",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          }
+        },
+        {
+          "identity": "ix://example/robot-routes/variant/Cell-Bay",
+          "name": "Bay",
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://example/robot-routes/spec",
+              "path": "spec.qspec",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "identity": "ix://example/robot-routes/Robot",
+      "displayName": "Robot",
+      "kind": {
+        "module": "example/robot-routes",
+        "name": "object_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://example/robot-routes/Robot",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://example/robot-routes/Robot"
+          ]
+        }
+      },
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "supertypes": [],
+      "fields": [
+        {
+          "identity": "ix://example/robot-routes/Robot/cell",
+          "name": "cell",
+          "typeRef": "ix://example/robot-routes/Cell",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://example/robot-routes/Robot/cell",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://example/robot-routes/Robot/cell"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://example/robot-routes/Robot/target",
+          "name": "target",
+          "typeRef": "ix://example/robot-routes/Cell",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://example/robot-routes/Robot/target",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://example/robot-routes/Robot/target"
+              ]
+            }
+          }
+        }
+      ],
+      "operations": [
+        {
+          "identity": "ix://example/robot-routes/Robot/move",
+          "name": "move",
+          "params": [
+            {
+              "identity": "ix://example/robot-routes/Robot/move/destination",
+              "name": "destination",
+              "typeRef": "ix://example/robot-routes/Cell",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://example/robot-routes/Robot/move/destination",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://example/robot-routes/Robot/move/destination"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://example/robot-routes/Robot/move",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://example/robot-routes/Robot/move"
+              ]
+            }
+          },
+          "frame": {
+            "modifies": [],
+            "creates": [],
+            "deletes": [],
+            "modifies_receiver": [
+              "ix://example/robot-routes/Robot/cell"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "populations": [
+    {
+      "identity": "ix://example/robot-routes/robots",
+      "displayName": "robots",
+      "kind": {
+        "module": "example/robot-routes",
+        "name": "population"
+      },
+      "members": [
+        "ix://example/robot-routes/Robot"
+      ],
+      "extent": "closed",
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://example/robot-routes/robots",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://example/robot-routes/robots"
+          ]
+        }
+      }
+    }
+  ]
+}
