@@ -62,7 +62,7 @@ struct PackedSchema {
         filament_semantic_value::declaration::CompositeShape,
     )>,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
-    enum_family_bytes: Vec<(OriginalDeclarationKey, Vec<u8>)>,
+    enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     reference_universe_bytes: Vec<(EffectiveId, Vec<u8>)>,
     composite_record_fields: Vec<(filament_exact::NodeKey, usize)>,
     row: RowSchema,
@@ -884,7 +884,7 @@ fn checked_type_has_references(
                 }
                 let Some(declaration) = types
                     .composites()
-                    .find(|declaration| declaration.key() == key)
+                    .find(|declaration| declaration.key() == *key)
                 else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
@@ -927,7 +927,7 @@ fn checked_type_owner_facts(
     value_type: &ValueType,
     system: &ModelSystem<'_>,
     bounds: &Bounds,
-    declarations: &mut Vec<OriginalDeclarationKey>,
+    declarations: &mut Vec<filament_exact::NodeKey>,
     references: &mut Vec<(EffectiveId, Vec<u8>)>,
 ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
     use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
@@ -1014,7 +1014,7 @@ fn checked_type_owner_facts(
                 let declaration = system
                     .types
                     .composites()
-                    .find(|declaration| declaration.key() == key)
+                    .find(|declaration| declaration.key() == *key)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let count = match declaration.shape() {
                     CompositeShape::Record(fields) => fields.len(),
@@ -1245,7 +1245,7 @@ impl PackedLayout {
             .try_reserve_exact(system.types.composites().count())
             .map_err(|_| allocation())?;
         for declaration in system.types.composites() {
-            composites.push((declaration.key(), declaration.shape().clone()));
+            composites.push((declaration.key(), (*declaration.shape()).clone()));
         }
         let nested_field_count = composites.iter().try_fold(0usize, |count, (_, shape)| {
             let fields = match shape {
@@ -1297,7 +1297,7 @@ impl PackedLayout {
         for declaration in enum_declarations {
             enum_family_bytes.push((
                 declaration.clone(),
-                Self::original_declaration_identity_bytes(&declaration, bounds)?,
+                Self::node_identity_bytes(&declaration, bounds)?,
             ));
         }
         let schema = SharedArc::try_new(PackedSchema {
@@ -1438,7 +1438,7 @@ impl PackedLayout {
         Ok(bytes)
     }
 
-    fn enum_family_bytes(&self, key: &OriginalDeclarationKey) -> Option<&[u8]> {
+    fn enum_family_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
         self.schema
             .enum_family_bytes
             .iter()
@@ -7853,7 +7853,7 @@ mod tests {
             filament_exact::NodeKey,
             filament_semantic_value::declaration::CompositeShape,
         )>,
-        enum_families: Vec<OriginalDeclarationKey>,
+        enum_families: Vec<filament_exact::NodeKey>,
         bounds: &Bounds,
     ) -> PackedLayout {
         let (row, payload_issuer) = PayloadIssuer::try_new(16, 65).expect("dynamic test schema");
@@ -7904,7 +7904,7 @@ mod tests {
             .map(|key| {
                 (
                     key.clone(),
-                    PackedLayout::original_declaration_identity_bytes(key, bounds)
+                    PackedLayout::node_identity_bytes(key, bounds)
                         .expect("test enum identity encodes"),
                 )
             })
