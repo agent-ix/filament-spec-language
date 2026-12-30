@@ -116,6 +116,7 @@ fn compare_quantity(
         left,
         right,
         ctx.bounds(),
+        ctx.storage(),
     )
 }
 
