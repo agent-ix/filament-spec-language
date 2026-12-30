@@ -4,7 +4,6 @@
 use ix_trace_rs::implements;
 use std::borrow::Borrow;
 use std::collections::hash_map::RandomState;
-use std::collections::HashMap;
 #[cfg(any(test, feature = "test-support"))]
 use std::hash::Hasher;
 use std::hash::{BuildHasher, Hash};
@@ -16,12 +15,13 @@ pub struct StateKeyIndexError;
 
 /// An exact-key index storing stable external handles, never key copies.
 ///
-/// Hashes select a collision bucket only. Every lookup compares the complete
+/// Hashes select a probe sequence only. Every lookup compares the complete
 /// borrowed key supplied by `key_at` before returning a handle. Callers own
 /// keys and discovery order separately.
 #[derive(Debug)]
 pub struct StateKeyIndex<S = RandomState> {
-    buckets: HashMap<u64, Bucket>,
+    slots: Vec<Option<Entry>>,
+    len: usize,
     hasher: S,
 }
 
@@ -59,10 +59,21 @@ impl Hasher for CallbackHasher {
     }
 }
 
-#[derive(Debug)]
-enum Bucket {
-    One(usize),
-    Many(Vec<usize>),
+#[derive(Clone, Copy, Debug)]
+struct Entry {
+    hash: u64,
+    index: usize,
+}
+
+impl Entry {
+    fn place(self, slots: &mut [Option<Self>]) {
+        let mask = slots.len() - 1;
+        let mut slot = self.hash as usize & mask;
+        while slots[slot].is_some() {
+            slot = (slot + 1) & mask;
+        }
+        slots[slot] = Some(self);
+    }
 }
 
 impl Default for StateKeyIndex<RandomState> {
@@ -77,7 +88,8 @@ impl<S: BuildHasher> StateKeyIndex<S> {
     #[must_use]
     pub fn with_hasher(hasher: S) -> Self {
         Self {
-            buckets: HashMap::new(),
+            slots: Vec::new(),
+            len: 0,
             hasher,
         }
     }
@@ -88,15 +100,22 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         K: Borrow<Q> + 'a + ?Sized,
         Q: Eq + Hash + ?Sized,
     {
-        let hash = self.hash(key);
-        match self.buckets.get(&hash)? {
-            Bucket::One(index) if key_at(*index).borrow() == key => Some(*index),
-            Bucket::One(_) => None,
-            Bucket::Many(indices) => indices
-                .iter()
-                .copied()
-                .find(|index| key_at(*index).borrow() == key),
+        if self.slots.is_empty() {
+            return None;
         }
+        let hash = self.hash(key);
+        let mask = self.slots.len() - 1;
+        let mut slot = hash as usize & mask;
+        for _ in 0..self.slots.len() {
+            let Some(entry) = self.slots[slot] else {
+                return None;
+            };
+            if entry.hash == hash && key_at(entry.index).borrow() == key {
+                return Some(entry.index);
+            }
+            slot = (slot + 1) & mask;
+        }
+        None
     }
 
     /// Test membership using full key equality.
@@ -108,7 +127,7 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         self.get(key, key_at).is_some()
     }
 
-    /// Add one handle to the matching hash bucket after fallible reservation.
+    /// Add one handle to the open-addressed table after fallible reservation.
     ///
     /// Returns `false` when an exactly equal key is already indexed.
     pub fn try_insert<'a, Q, K>(
@@ -121,43 +140,77 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         K: Borrow<Q> + 'a + ?Sized,
         Q: Eq + Hash + ?Sized,
     {
-        let hash = self.hash(key);
-        if self
-            .buckets
-            .get(&hash)
-            .is_some_and(|bucket| bucket.contains(key, &key_at))
-        {
+        if self.get(key, &key_at).is_some() {
             return Ok(false);
         }
-
-        match self.buckets.get_mut(&hash) {
-            Some(Bucket::One(existing)) => {
-                let mut indices = Vec::new();
-                indices
-                    .try_reserve_exact(2)
-                    .map_err(|_| StateKeyIndexError)?;
-                indices.push(*existing);
-                indices.push(index);
-                self.buckets.insert(hash, Bucket::Many(indices));
-            }
-            Some(Bucket::Many(indices)) => {
-                indices.try_reserve(1).map_err(|_| StateKeyIndexError)?;
-                indices.push(index);
-            }
-            None => {
-                self.buckets
-                    .try_reserve(1)
-                    .map_err(|_| StateKeyIndexError)?;
-                self.buckets.insert(hash, Bucket::One(index));
-            }
+        self.ensure_capacity()?;
+        Entry {
+            hash: self.hash(key),
+            index,
         }
+        .place(&mut self.slots);
+        self.len += 1;
         Ok(true)
     }
 
-    /// Number of distinct hash buckets, for capacity diagnostics.
+    /// Number of indexed exact keys.
     #[must_use]
-    pub fn bucket_count(&self) -> usize {
-        self.buckets.len()
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the index contains no handles.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Slot capacity available before the next table growth.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Retained slot-array bytes for resident-capacity measurements.
+    #[must_use]
+    pub fn resident_capacity_bytes(&self) -> usize {
+        self.slots
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Option<Entry>>())
+    }
+
+    /// Fallibly reserve slots for `additional` exact keys.
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), StateKeyIndexError> {
+        if additional == 0 {
+            return Ok(());
+        }
+        let target_len = self.len.checked_add(additional).ok_or(StateKeyIndexError)?;
+        self.ensure_capacity_for(target_len)
+    }
+
+    fn ensure_capacity(&mut self) -> Result<(), StateKeyIndexError> {
+        self.ensure_capacity_for(self.len.checked_add(1).ok_or(StateKeyIndexError)?)
+    }
+
+    fn ensure_capacity_for(&mut self, target_len: usize) -> Result<(), StateKeyIndexError> {
+        let next_capacity = target_len
+            .checked_mul(2)
+            .ok_or(StateKeyIndexError)?
+            .max(4)
+            .checked_next_power_of_two()
+            .ok_or(StateKeyIndexError)?;
+        if self.slots.len() >= next_capacity {
+            return Ok(());
+        }
+        let mut next = Vec::new();
+        next.try_reserve_exact(next_capacity)
+            .map_err(|_| StateKeyIndexError)?;
+        next.resize_with(next_capacity, || None);
+        for entry in self.slots.iter().flatten().copied() {
+            entry.place(&mut next);
+        }
+        self.slots = next;
+        Ok(())
     }
 
     fn hash<Q: Hash + ?Sized>(&self, key: &Q) -> u64 {
@@ -172,19 +225,6 @@ impl StateKeyIndex<CallbackBuildHasher> {
     #[must_use]
     pub(crate) fn with_hash(hash: fn(&[u8]) -> u64) -> Self {
         Self::with_hasher(CallbackBuildHasher(hash))
-    }
-}
-
-impl Bucket {
-    fn contains<'a, Q, K>(&self, key: &Q, key_at: &impl Fn(usize) -> &'a K) -> bool
-    where
-        K: Borrow<Q> + 'a + ?Sized,
-        Q: Eq + ?Sized,
-    {
-        match self {
-            Self::One(index) => key_at(*index).borrow() == key,
-            Self::Many(indices) => indices.iter().any(|index| key_at(*index).borrow() == key),
-        }
     }
 }
 
@@ -228,5 +268,26 @@ mod tests {
         assert_eq!(index.get(&b"third"[..], |at| &keys[at]), None);
         assert!(!index.try_insert(&b"first"[..], 2, |at| &keys[at]).unwrap());
         assert_eq!(index.get(&b"first"[..], |at| &keys[at]), Some(0));
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn collision_probe_sequences_survive_fallible_table_growth() {
+        let keys: Vec<Vec<u8>> = (0..80).map(|value| vec![value]).collect();
+        let mut index = StateKeyIndex::with_hasher(ConstantHash);
+        for (handle, key) in keys.iter().enumerate() {
+            assert!(index
+                .try_insert(key.as_slice(), handle, |at| &keys[at])
+                .unwrap());
+        }
+        assert!(index.capacity() >= keys.len() * 2);
+        for (handle, key) in keys.iter().enumerate() {
+            assert_eq!(index.get(key.as_slice(), |at| &keys[at]), Some(handle));
+        }
+        assert!(!index
+            .try_insert(keys[0].as_slice(), usize::MAX, |at| &keys[at])
+            .unwrap());
+        assert_eq!(index.len(), keys.len());
+        assert!(index.resident_capacity_bytes() >= index.capacity());
     }
 }
