@@ -21,7 +21,7 @@ fn unit_copy(unit: &UnitId) -> UnitId {
                     (
                         key.clone(),
                         exponent
-                            .checked_copy(bounds(), storage())
+                            .checked_copy(bounds())
                             .expect("within the fixture limits"),
                     )
                 })
