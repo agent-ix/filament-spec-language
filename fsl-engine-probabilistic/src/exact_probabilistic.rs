@@ -919,6 +919,7 @@ impl Ord for ProbKey {
 #[cfg(test)]
 mod prob_key_hash_tests {
     use super::*;
+    use ix_trace_rs::trace;
     use std::hash::{Hash, Hasher};
 
     fn hash(key: &ProbKey) -> u64 {
@@ -944,7 +945,7 @@ mod prob_key_hash_tests {
     }
 
     #[test]
-    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-875-AC-11")]
+    #[trace("FR-196-AC-6", "FR-196-AC-10", "FR-875-AC-11")]
     fn custom_identity_hash_ignores_certificate_state_and_distinguishes_model() {
         let item = item::fixture::item();
         let rational = item.small(1, 2).expect("small rational");
