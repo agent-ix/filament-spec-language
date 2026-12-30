@@ -3549,14 +3549,14 @@ fn assert_argument_beyond_bound(record: &fsl_semantics::model::observation::Admi
     assert_eq!(record.catalog.cause(), "invalid-value");
     assert_eq!(
         record.fields,
-        BTreeMap::from([
+        filament_semantic_value::admission::AdmissionFields::from_map(BTreeMap::from([
             ("bound", "3".to_owned()),
             ("constraint", "ix://test/orders/Item/max".to_owned()),
             ("field", "q".to_owned()),
             ("keyword", "max".to_owned()),
             ("parameter", "q".to_owned()),
             ("path", "/parameters/q".to_owned()),
-        ])
+        ]))
     );
     assert_eq!(record.path, Vec::new());
 }
@@ -3682,14 +3682,14 @@ fn a_value_invariant_selection_refuses_an_argument_beyond_its_unit_bound() {
     assert_eq!(refusal.catalog.cause(), "invalid-value");
     assert_eq!(
         refusal.fields,
-        BTreeMap::from([
+        filament_semantic_value::admission::AdmissionFields::from_map(BTreeMap::from([
             ("bound", "3".to_owned()),
             ("constraint", "ix://test/orders/Item/max".to_owned()),
             ("field", "q".to_owned()),
             ("keyword", "max".to_owned()),
             ("parameter", "q".to_owned()),
             ("path", "/parameters/q".to_owned()),
-        ])
+        ]))
     );
     assert!(refusal.path.is_empty());
 }
