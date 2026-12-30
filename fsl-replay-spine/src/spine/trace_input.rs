@@ -338,21 +338,43 @@ pub fn indexed_sample(document: &DocumentRef) -> Option<(u64, Option<&str>)> {
 /// identity.
 #[doc(hidden)]
 pub fn document_identity(document: &DocumentRef) -> String {
-    let index = indexed_sample(document).map(|(index, _)| index.to_string());
-    let identity = index.as_deref().unwrap_or(document.identity.as_str());
+    document_identity_labels(&document.authority, &document.identity)
+}
+
+/// The ledger identity for borrowed observation labels, with the same sample
+/// index rule as [`document_identity`].
+#[doc(hidden)]
+pub fn document_identity_labels(authority: &str, document: &str) -> String {
+    let index = indexed_sample_labels(authority, document).map(|(index, _)| index.to_string());
+    let identity = index.as_deref().unwrap_or(document);
     format!(
         "{}:{}{}:{}",
-        document.authority.len(),
-        document.authority,
+        authority.len(),
+        authority,
         identity.len(),
         identity,
     )
+}
+
+fn indexed_sample_labels(authority: &str, identity: &str) -> Option<(u64, Option<&str>)> {
+    if authority != SAMPLE_AUTHORITY {
+        return None;
+    }
+    match identity.split_once('#') {
+        Some((index, fingerprint)) => Some((index.parse().ok()?, Some(fingerprint))),
+        None => Some((identity.parse().ok()?, None)),
+    }
 }
 
 /// The content fingerprint a record sample named by its index carries
 /// (FR-993), for its covered ledger entry.
 fn document_fingerprint(document: &DocumentRef) -> Option<String> {
     indexed_sample(document).and_then(|(_, fingerprint)| fingerprint.map(str::to_owned))
+}
+
+fn document_fingerprint_labels(authority: &str, identity: &str) -> Option<String> {
+    indexed_sample_labels(authority, identity)
+        .and_then(|(_, fingerprint)| fingerprint.map(str::to_owned))
 }
 
 /// One timestamped atom valuation, absent from its observation, named by
@@ -443,19 +465,118 @@ pub struct TimestampedObservation {
     pub order_key: Option<TimestampedOrderKey>,
 }
 
+/// A borrowed timestamped row read by a temporal evaluator. The identity and
+/// order key remain owned by the trace owner for the duration of the call.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct TimestampedObservationRef<'a> {
+    /// The admitted snapshot identity's authority label.
+    pub authority: &'a str,
+    /// The admitted snapshot identity's identity label.
+    pub identity: &'a str,
+    /// The non-negative tick stamp.
+    pub stamp: u64,
+    /// The order key, when the observation has one.
+    pub order_key: Option<&'a TimestampedOrderKey>,
+}
+
+/// Read-only source for timestamped observations during one evaluator call.
+#[doc(hidden)]
+pub trait TimestampedObservationSource {
+    /// Number of rows available in canonical read order.
+    fn len(&self) -> usize;
+
+    /// The row at `index`, borrowed from its owner.
+    fn get(&self, index: usize) -> Option<TimestampedObservationRef<'_>>;
+}
+
+impl TimestampedObservationSource for [TimestampedObservation] {
+    fn len(&self) -> usize {
+        <[TimestampedObservation]>::len(self)
+    }
+
+    fn get(&self, index: usize) -> Option<TimestampedObservationRef<'_>> {
+        let observation = <[TimestampedObservation]>::get(self, index)?;
+        Some(TimestampedObservationRef {
+            authority: &observation.document.authority,
+            identity: &observation.document.identity,
+            stamp: observation.stamp,
+            order_key: observation.order_key.as_ref(),
+        })
+    }
+}
+
+impl TimestampedReadView<'_> {
+    /// Number of observations represented by the view.
+    pub fn len(&self) -> usize {
+        self.source.len()
+    }
+
+    /// Whether the view contains no observations.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The listed observation metadata at `index`.
+    pub fn position_at(&self, index: usize) -> Option<ObservedPosition> {
+        let row = self.source.get(index)?;
+        Some(ObservedPosition {
+            identity: document_identity_labels(row.authority, row.identity),
+            stamp: row.stamp,
+            fingerprint: document_fingerprint_labels(row.authority, row.identity),
+        })
+    }
+
+    /// Progress and listed rows starting at `from`.
+    pub fn progress_from(&self, from: usize) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
+        let mut positions = Vec::new();
+        positions.try_reserve_exact(self.len().saturating_sub(from)).ok()?;
+        for index in from..self.len() {
+            positions.push(self.position_at(index)?);
+        }
+        Some((self.progress, positions))
+    }
+
+    /// The finite trace shape represented by this view.
+    pub fn shape(&self) -> Option<TemporalTrace> {
+        Some(TemporalTrace::Finite {
+            len: u64::try_from(self.len()).ok()?,
+        })
+    }
+}
+
+/// Borrowed timestamped input view used when a clause already owns canonical
+/// identity rows and must not materialize a second `TraceInput` listing.
+#[derive(Clone, Copy)]
+#[doc(hidden)]
+pub struct TimestampedReadView<'a> {
+    /// The source rows, in the evaluator's read order.
+    pub source: &'a dyn TimestampedObservationSource,
+    /// The progress assertion for this read.
+    pub progress: ProgressAssertion,
+    /// The finite-window profile and late-data controls.
+    pub window: &'a TimestampedWindow,
+}
+
 /// The identity of an observation's document for ordering (FR-106): its two
 /// labels joined by NUL, which orders as the labels do field by field.
 /// A record sample named by its index (FR-330-AC-18) spells the index after
 /// its two-digit length, so the identities order as the indices do.
 #[doc(hidden)]
 pub fn observation_identity(document: &DocumentRef) -> String {
-    if let Some((index, _)) = indexed_sample(document) {
+    observation_identity_labels(&document.authority, &document.identity)
+}
+
+/// Canonical order identity over borrowed labels.
+#[doc(hidden)]
+pub fn observation_identity_labels(authority: &str, identity: &str) -> String {
+    if let Some((index, _)) = indexed_sample_labels(authority, identity) {
         // The index alone, after its length: the identities order as the
         // indices do, and the content fingerprint is no part of it (FR-993).
         let index = index.to_string();
-        return format!("{}\0{:02}:{}", document.authority, index.len(), index);
+        return format!("{}\0{:02}:{}", authority, index.len(), index);
     }
-    format!("{}\0{}", document.authority, document.identity)
+    format!("{}\0{}", authority, identity)
 }
 
 /// FR-501 "Canonical order": ascending earliest and then latest instant (an
@@ -492,6 +613,41 @@ pub fn ordered_timestamped_positions<'a>(
             })
             .then_with(|| {
                 observation_identity(&left.document).cmp(&observation_identity(&right.document))
+            })
+    });
+    positions
+}
+
+/// FR-501 canonical order over a borrowed read source.
+#[doc(hidden)]
+pub fn ordered_timestamped_read_positions<'a>(
+    input: &TimestampedReadView<'a>,
+) -> Vec<(usize, TimestampedObservationRef<'a>)> {
+    fn order(position: TimestampedObservationRef<'_>) -> Option<(&str, i64)> {
+        position
+            .order_key
+            .map(|order| (order.authority.as_str(), order.key))
+    }
+    let cover = eval_cover(input.window.cover);
+    let span = |index: usize, position: TimestampedObservationRef<'_>| {
+        cover.order_span(position.stamp, interval_at(&input.window.late, index))
+    };
+    let mut positions: Vec<_> = (0..input.len())
+        .filter_map(|index| input.source.get(index).map(|position| (index, position)))
+        .collect();
+    positions.sort_by(|(left_index, left), (right_index, right)| {
+        span(*left_index, *left)
+            .cmp(&span(*right_index, *right))
+            .then_with(|| left.stamp.cmp(&right.stamp))
+            .then_with(|| match (order(*left), order(*right)) {
+                (Some(left), Some(right)) => left.cmp(&right),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| {
+                observation_identity_labels(left.authority, left.identity)
+                    .cmp(&observation_identity_labels(right.authority, right.identity))
             })
     });
     positions

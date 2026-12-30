@@ -283,7 +283,7 @@ fn release_monitor_session_capacity_profile() {
         assert_eq!(positions.as_slice(), expected);
     }
     println!(
-        "scenario={scenario} records={length} profile_enabled={profile_enabled} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} vector_journal_residual_capacity_peak_bytes={} vector_journal_profiled_scratch_peak_bytes={} reference_undo_outer_capacity_peak_bytes={} reference_undo_payload_capacity_peak_bytes={} tape_journal_residual_capacity_peak_bytes={} tape_journal_profiled_scratch_peak_bytes={} mark_prior_peak_net_construction_bytes={} mark_prior_peak_construction_scope_bytes={} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
+        "scenario={scenario} records={length} profile_enabled={profile_enabled} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} vector_journal_residual_capacity_peak_bytes={} vector_journal_profiled_scratch_peak_bytes={} reference_undo_outer_capacity_peak_bytes={} reference_undo_payload_capacity_peak_bytes={} canonical_identity_cache_outer_capacity_peak_bytes={} canonical_identity_cache_payload_capacity_peak_bytes={} tape_journal_residual_capacity_peak_bytes={} tape_journal_profiled_scratch_peak_bytes={} mark_prior_peak_net_construction_bytes={} mark_prior_peak_construction_scope_bytes={} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
         wall_start.elapsed().as_nanos(),
         early.as_nanos() / u128::from(measured),
         late.as_nanos() / u128::from(measured),
@@ -291,6 +291,8 @@ fn release_monitor_session_capacity_profile() {
         journal_profile.scratch_capacity_bytes,
         journal_profile.reference_undo_outer_capacity_peak_bytes,
         journal_profile.reference_undo_payload_capacity_peak_bytes,
+        journal_profile.canonical_identity_cache_outer_capacity_peak_bytes,
+        journal_profile.canonical_identity_cache_payload_capacity_peak_bytes,
         tape_profile.residual_mark_capacity_bytes,
         tape_profile.scratch_capacity_bytes,
         mark_profile.peak_mark_prior_net_construction_bytes,

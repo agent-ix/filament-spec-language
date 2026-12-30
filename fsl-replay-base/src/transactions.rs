@@ -32,6 +32,11 @@ pub struct TransactionCapacityProfile {
     /// High-water owned authority/identity String buffers retained by clause
     /// reference-only undo entries.
     pub reference_undo_payload_capacity_peak_bytes: u64,
+    /// High-water outer Vec storage for canonical timestamped identity rows.
+    pub canonical_identity_cache_outer_capacity_peak_bytes: u64,
+    /// High-water nested identity String buffers for canonical timestamped
+    /// identity rows.
+    pub canonical_identity_cache_payload_capacity_peak_bytes: u64,
 }
 
 #[cfg(feature = "test-support")]
@@ -43,6 +48,8 @@ thread_local! {
             scratch_capacity_bytes: 0,
             reference_undo_outer_capacity_peak_bytes: 0,
             reference_undo_payload_capacity_peak_bytes: 0,
+            canonical_identity_cache_outer_capacity_peak_bytes: 0,
+            canonical_identity_cache_payload_capacity_peak_bytes: 0,
         }) };
     static TRANSACTION_CAPACITY_PROFILE_ENABLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -132,6 +139,24 @@ pub fn record_reference_undo_capacity(outer_bytes: usize, payload_bytes: usize) 
             .max(u64::try_from(outer_bytes).unwrap_or(u64::MAX));
         current.reference_undo_payload_capacity_peak_bytes = current
             .reference_undo_payload_capacity_peak_bytes
+            .max(u64::try_from(payload_bytes).unwrap_or(u64::MAX));
+        profile.set(current);
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn record_canonical_identity_capacity(outer_bytes: usize, payload_bytes: usize) {
+    if !TRANSACTION_CAPACITY_PROFILE_ENABLED.with(Cell::get) {
+        return;
+    }
+    TRANSACTION_CAPACITY_PROFILE.with(|profile| {
+        let mut current = profile.get();
+        current.canonical_identity_cache_outer_capacity_peak_bytes = current
+            .canonical_identity_cache_outer_capacity_peak_bytes
+            .max(u64::try_from(outer_bytes).unwrap_or(u64::MAX));
+        current.canonical_identity_cache_payload_capacity_peak_bytes = current
+            .canonical_identity_cache_payload_capacity_peak_bytes
             .max(u64::try_from(payload_bytes).unwrap_or(u64::MAX));
         profile.set(current);
     });

@@ -63,8 +63,8 @@ use super::temporal::{
     CarriedAdmission, PackageTemporalRequest, TapeInput, TemporalBounds,
 };
 use super::temporal::{
-    run_package_temporal_with_readers, with_subject_counterexample_from, ValueActivations,
-    ValueReaders,
+    run_package_temporal_with_readers, run_package_temporal_with_timestamped_view,
+    with_subject_counterexample_from, ValueActivations, ValueReaders,
 };
 use super::trace_subject::{
     decisive_reach, push_subject_sample, read_subject_letter, reread_subject_stop, subject_report,
@@ -81,7 +81,8 @@ use fsl_replay_spine::spine::progress::{
 use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, sample_position, LateInputs, OverObject, TimedObservation,
     TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
-    TimestampedWindow, TraceInput,
+    TimestampedObservationRef, TimestampedObservationSource, TimestampedReadView, TimestampedWindow,
+    TraceInput,
 };
 
 /// The format member of [`ClauseState::to_bytes`].
@@ -328,6 +329,43 @@ struct Seen {
 struct ProvisionalTraceCache {
     trace: TraceInput,
     dirty_from: usize,
+    canonical_identities: Vec<(usize, String)>,
+}
+
+struct SeenTimestampedReadSource<'a> {
+    seen: &'a [Seen],
+    from: usize,
+    pending_order: &'a [usize],
+    canonical_identities: &'a [(usize, String)],
+}
+
+impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
+    fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    fn get(&self, index: usize) -> Option<TimestampedObservationRef<'_>> {
+        let source = if index < self.from {
+            index
+        } else {
+            *self.pending_order.get(index.checked_sub(self.from)?)?
+        };
+        let position = self.seen.get(source)?;
+        let projected = self
+            .canonical_identities
+            .binary_search_by_key(&index, |(at, _)| *at)
+            .ok()
+            .and_then(|slot| self.canonical_identities.get(slot))
+            .map(|(_, identity)| identity.as_str());
+        Some(TimestampedObservationRef {
+            authority: projected.map_or(position.reference.authority.as_str(), |_| {
+                fsl_replay_spine::spine::SAMPLE_AUTHORITY
+            }),
+            identity: projected.unwrap_or(position.reference.identity.as_str()),
+            stamp: position.stamp,
+            order_key: position.order_key.as_ref(),
+        })
+    }
 }
 
 /// A read-only logical order over the stable tape. Provisional timestamped
@@ -575,6 +613,13 @@ fn fallible_clone_text(text: &str) -> Result<String, ClauseRefusal> {
 
 #[implements("FR-501-AC-21", "FR-643-AC-29")]
 fn fallible_sample_reference(index: u64, fingerprint: &str) -> Result<DocumentRef, ClauseRefusal> {
+    Ok(DocumentRef {
+        authority: fallible_clone_text(fsl_replay_spine::spine::SAMPLE_AUTHORITY)?,
+        identity: fallible_sample_identity(index, fingerprint)?,
+    })
+}
+
+fn fallible_sample_identity(index: u64, fingerprint: &str) -> Result<String, ClauseRefusal> {
     let requested = 20_usize.saturating_add(1).saturating_add(fingerprint.len());
     let mut identity = String::new();
     identity
@@ -582,10 +627,7 @@ fn fallible_sample_reference(index: u64, fingerprint: &str) -> Result<DocumentRe
         .map_err(|_| allocation_refusal(requested))?;
     write!(&mut identity, "{index}#{fingerprint}")
         .map_err(|_| refusal::fault("sample-reference-is-formattable"))?;
-    Ok(DocumentRef {
-        authority: fallible_clone_text(fsl_replay_spine::spine::SAMPLE_AUTHORITY)?,
-        identity,
-    })
+    Ok(identity)
 }
 
 #[implements("FR-501-AC-21", "FR-643-AC-29")]
@@ -2875,30 +2917,24 @@ impl<'a> ClauseState<'a> {
             *cached = Some(ProvisionalTraceCache {
                 trace: self.trace_shape(assertion, ctx)?,
                 dirty_from: 0,
+                canonical_identities: Vec::new(),
             });
         }
         let cache = cached
             .as_mut()
             .ok_or_else(|| refusal::fault("provisional-trace-cache-is-present"))?;
         let TraceInput::Timestamped {
-            observations,
-            progress,
-            window,
+            progress, window, ..
         } = &mut cache.trace
         else {
             return Err(refusal::fault("provisional-trace-is-timestamped"));
         };
         *progress = assertion;
-        let dirty = cache.dirty_from.min(seen).min(observations.len());
-        observations.truncate(dirty);
-        observations
-            .try_reserve(seen.saturating_sub(dirty))
-            .map_err(|_| {
-                allocation_refusal(
-                    seen.saturating_sub(dirty)
-                        .saturating_mul(std::mem::size_of::<TimestampedObservation>()),
-                )
-            })?;
+        let dirty = cache.dirty_from.min(seen);
+        let projection_keep = cache
+            .canonical_identities
+            .partition_point(|(at, _)| *at < dirty);
+        cache.canonical_identities.truncate(projection_keep);
 
         let missing = &mut window.missing_valuations;
         let missing_keep = missing.partition_point(|entry| {
@@ -2908,10 +2944,36 @@ impl<'a> ClauseState<'a> {
                     .saturating_add(u64::try_from(dirty).unwrap_or(u64::MAX))
         });
         missing.truncate(missing_keep);
-        let missing_additional = (dirty..seen)
-            .filter_map(|offset| self.seen.get(self.provisional_source_index(from, offset)))
-            .map(|position| position.absent.len())
-            .fold(0_usize, usize::saturating_add);
+        let mut missing_additional = 0_usize;
+        let mut projected_additional = 0_usize;
+        for offset in dirty..seen {
+            let source = self.provisional_source_index(from, offset);
+            let position = self
+                .seen
+                .get(source)
+                .ok_or_else(|| refusal::fault("provisional-order-index-in-seen"))?;
+            missing_additional = missing_additional.saturating_add(position.absent.len());
+            let absolute = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
+                && !indexed_sample(&position.reference).is_some_and(
+                    |(index, fingerprint)| {
+                        index == absolute && fingerprint == position.fingerprint.as_deref()
+                    },
+                )
+            {
+                projected_additional = projected_additional.saturating_add(1);
+            }
+        }
+        cache
+            .canonical_identities
+            .try_reserve_exact(projected_additional)
+            .map_err(|_| {
+                allocation_refusal(projected_additional.saturating_mul(std::mem::size_of::<(
+                    usize, String,
+                )>()))
+            })?;
         missing.try_reserve(missing_additional).map_err(|_| {
             allocation_refusal(
                 missing_additional
@@ -2924,37 +2986,22 @@ impl<'a> ClauseState<'a> {
                 .seen
                 .get(source)
                 .ok_or_else(|| refusal::fault("provisional-order-index-in-seen"))?;
-            let document =
-                if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
-                    let fingerprint = position.fingerprint.as_deref().ok_or_else(|| {
-                        refusal::fault("timestamped-sample-fingerprint-is-cached")
-                    })?;
-                    fallible_sample_reference(
-                        self.identity_base
-                            .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
-                        fingerprint,
-                    )?
-                } else {
-                    DocumentRef {
-                        authority: fallible_clone_text(&position.reference.authority)?,
-                        identity: fallible_clone_text(&position.reference.identity)?,
-                    }
-                };
-            let order_key = position
-                .order_key
-                .as_ref()
-                .map(|key| {
-                    Ok(TimestampedOrderKey {
-                        authority: fallible_clone_text(&key.authority)?,
-                        key: key.key,
-                    })
-                })
-                .transpose()?;
-            observations.push(TimestampedObservation {
-                document,
-                stamp: position.stamp,
-                order_key,
-            });
+            let absolute = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
+                && !indexed_sample(&position.reference).is_some_and(
+                    |(index, fingerprint)| {
+                        index == absolute && fingerprint == position.fingerprint.as_deref()
+                    },
+                )
+            {
+                let fingerprint = position.fingerprint.as_deref().ok_or_else(|| {
+                    refusal::fault("timestamped-sample-fingerprint-is-cached")
+                })?;
+                let identity = fallible_sample_identity(absolute, fingerprint)?;
+                cache.canonical_identities.push((offset, identity));
+            }
             let logical = self
                 .identity_base
                 .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
@@ -2969,6 +3016,22 @@ impl<'a> ClauseState<'a> {
             );
         }
         cache.dirty_from = seen;
+        #[cfg(feature = "test-support")]
+        if fsl_replay_base::transactions::capacity_profile_enabled() {
+            let outer_bytes = cache
+                .canonical_identities
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(usize, String)>());
+            let payload_bytes = cache
+                .canonical_identities
+                .iter()
+                .map(|(_, identity)| identity.capacity())
+                .fold(0_usize, usize::saturating_add);
+            fsl_replay_base::transactions::record_canonical_identity_capacity(
+                outer_bytes,
+                payload_bytes,
+            );
+        }
         drop(cached);
         Ok(())
     }
@@ -3115,7 +3178,7 @@ impl<'a> ClauseState<'a> {
         open: bool,
         ctx: &mut EvalContext<'_>,
     ) -> ClauseRunReport {
-        self.run_with_activation_close(trace, seen, open, false, ctx)
+        self.run_with_activation_close(trace, seen, open, false, None, ctx)
     }
 
     fn run_with_activation_close(
@@ -3124,6 +3187,7 @@ impl<'a> ClauseState<'a> {
         seen: usize,
         open: bool,
         closing: bool,
+        timestamped_view: Option<&TimestampedReadView<'_>>,
         ctx: &mut EvalContext<'_>,
     ) -> ClauseRunReport {
         let value_suffix;
@@ -3271,7 +3335,18 @@ impl<'a> ClauseState<'a> {
             closing,
             settled: self.stream_following,
         });
-        let mut report = run_package_temporal_with_readers(&request, tape_input, values, ctx);
+        let timestamped_view = timestamped_view
+            .filter(|_| matches!(trace, TraceInput::Timestamped { .. }));
+        let mut report = match timestamped_view {
+            Some(view) => run_package_temporal_with_timestamped_view(
+                &request,
+                tape_input,
+                values,
+                view,
+                ctx,
+            ),
+            None => run_package_temporal_with_readers(&request, tape_input, values, ctx),
+        };
         if self.bounded_future_capture_samples() {
             self.publish_value_suffix(&mut report, value_base);
         } else {
@@ -3386,7 +3461,31 @@ impl<'a> ClauseState<'a> {
         carry
             .borrow_mut()
             .replace_monitor(self.monitor_window.replace(None));
-        let report = self.run(trace, seen, open, ctx);
+        let report = self.run_with_activation_close(trace, seen, open, false, None, ctx);
+        self.monitor_window
+            .replace(carry.borrow_mut().replace_monitor(None));
+        report
+    }
+
+    fn run_with_monitor_window_view(
+        &self,
+        trace: &TraceInput,
+        seen: usize,
+        timestamped_view: &TimestampedReadView<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> ClauseRunReport {
+        let carry = &self.window;
+        carry
+            .borrow_mut()
+            .replace_monitor(self.monitor_window.replace(None));
+        let report = self.run_with_activation_close(
+            trace,
+            seen,
+            false,
+            false,
+            Some(timestamped_view),
+            ctx,
+        );
         self.monitor_window
             .replace(carry.borrow_mut().replace_monitor(None));
         report
@@ -3428,11 +3527,28 @@ impl<'a> ClauseState<'a> {
                     self.order_covered(ctx, &mut mark, false)?;
                     self.provisional_timestamped_trace(provisional_assertion, ctx)?;
                     let cached = self.provisional_trace.borrow();
-                    let trace = cached
+                    let cache = cached
                         .as_ref()
-                        .map(|cache| &cache.trace)
                         .ok_or_else(|| refusal::fault("provisional-trace-cache-is-present"))?;
-                    self.run_with_monitor_window(trace, self.seen.len(), false, ctx)
+                    let TraceInput::Timestamped {
+                        progress, window, ..
+                    } = &cache.trace
+                    else {
+                        return Err(refusal::fault("provisional-trace-is-timestamped"));
+                    };
+                    let from = self.evaluated.map_or(0, |(count, _)| count).min(self.seen.len());
+                    let source = SeenTimestampedReadSource {
+                        seen: &self.seen,
+                        from,
+                        pending_order: &self.pending_order,
+                        canonical_identities: &cache.canonical_identities,
+                    };
+                    let view = TimestampedReadView {
+                        source: &source,
+                        progress: *progress,
+                        window,
+                    };
+                    self.run_with_monitor_window_view(&cache.trace, self.seen.len(), &view, ctx)
                 } else {
                     self.order_covered(ctx, &mut mark, false)?;
                     let trace = self.trace_of(self.seen.len(), provisional_assertion, ctx)?;
@@ -3883,7 +3999,8 @@ impl<'a> ClauseState<'a> {
         if let Some(scan) = &self.value_activations {
             let old = scan.borrow().clone();
             let trace = self.trace_of(self.seen.len(), Self::open_assertion(), ctx)?;
-            let report = self.run_with_activation_close(&trace, self.seen.len(), false, true, ctx);
+            let report =
+                self.run_with_activation_close(&trace, self.seen.len(), false, true, None, ctx);
             let found = scan.replace(old).take_breaches();
             let report = construction_result(report)?;
             return Ok(found
@@ -6607,6 +6724,71 @@ mod tests {
 
         journal.rollback(&mut positions);
         assert_eq!(checkpoint(&positions), original);
+    }
+
+    #[test]
+    fn borrowed_timestamped_view_preserves_absolute_sample_identity() {
+        let fingerprint = "sha256:0123456789abcdef";
+        let seen = vec![Seen {
+            slot: 5,
+            fingerprint: Some(fingerprint.to_owned()),
+            reference: sample_index(5, Some(fingerprint)),
+            stamp: 12,
+            order_key: Some(TimestampedOrderKey {
+                authority: "fixture-order".to_owned(),
+                key: 7,
+            }),
+            absent: Vec::new(),
+        }];
+        let projected = vec![(0, format!("0#{fingerprint}"))];
+        let source = SeenTimestampedReadSource {
+            seen: &seen,
+            from: 0,
+            pending_order: &[0],
+            canonical_identities: &projected,
+        };
+        let window = TimestampedWindow {
+            binding: None,
+            authoritative_origin: true,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: LateInputs::default(),
+        };
+        let view = TimestampedReadView {
+            source: &source,
+            progress: ProgressAssertion {
+                watermark: 12,
+                completeness: ProgressCompleteness::Incomplete,
+                scope: ProgressClosure::Open,
+                execution: ProgressClosure::Open,
+            },
+            window: &window,
+        };
+        let row = view.source.get(0).expect("one canonical row is present");
+        let expected = sample_index(0, Some(fingerprint));
+
+        assert_eq!(row.authority, expected.authority);
+        assert_eq!(row.identity, expected.identity);
+        assert_eq!(row.stamp, 12);
+        assert_eq!(
+            row.order_key.map(|key| (key.authority.as_str(), key.key)),
+            Some(("fixture-order", 7)),
+        );
+        let view_wire = serde_json::to_vec(&serde_json::json!({
+            "authority": row.authority,
+            "identity": row.identity,
+            "stamp": row.stamp,
+            "order_key": {"authority": "fixture-order", "key": 7},
+        }))
+        .expect("the borrowed view serializes");
+        let expected_wire = serde_json::to_vec(&serde_json::json!({
+            "authority": expected.authority,
+            "identity": expected.identity,
+            "stamp": 12,
+            "order_key": {"authority": "fixture-order", "key": 7},
+        }))
+        .expect("the canonical sample identity serializes");
+        assert_eq!(view_wire, expected_wire);
     }
 
     /// FR-501's provisional canonical view reads late timestamped positions
