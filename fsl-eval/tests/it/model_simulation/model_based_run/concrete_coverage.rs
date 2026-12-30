@@ -450,9 +450,9 @@ fn guided_long_candidate_walk_credits_only_closed_denominator_facts() {
     assert_eq!(suite.coverage.observed_pairs, selected_pairs);
 }
 
-#[trace("FR-1074-AC-4")]
+#[trace("FR-1074-AC-2")]
 #[test]
-fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
+fn guided_candidate_keeps_its_full_walk_but_credits_the_closed_prefix() {
     use std::num::NonZeroUsize;
 
     let mut fixture = scalar_counter(&["inc"], INC);
@@ -474,13 +474,22 @@ fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
     )
     .unwrap();
 
-    assert!(matches!(
-        suite.stopped,
-        Some(GuidedSuiteStop::InconsistentCase(0))
-    ));
-    assert!(suite.coverage.observed_edges.is_empty());
-    assert!(suite.coverage.observed_pairs.is_empty());
-    assert!(suite.selected.is_empty());
+    assert!(
+        suite.stopped.is_none(),
+        "suite stopped: {:?}",
+        suite.stopped
+    );
+    assert_eq!(suite.selected.len(), 1);
+    let selected = &suite.selected[0];
+    assert_eq!(selected.steps.len(), 3);
+    assert_eq!(suite.coverage.feasible_edges.len(), 2);
+    assert_eq!(suite.coverage.observed_edges, suite.coverage.feasible_edges);
+    assert_eq!(suite.coverage.feasible_pairs.len(), 1);
+    assert_eq!(suite.coverage.observed_pairs, suite.coverage.feasible_pairs);
+    assert!(!suite
+        .coverage
+        .feasible_edges
+        .contains(selected.steps.last().unwrap()));
 }
 
 #[trace("FR-1074-AC-5")]
