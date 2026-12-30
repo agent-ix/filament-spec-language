@@ -415,15 +415,22 @@ fn symbolic_possible_reports_a_completed_open_horizon() {
 fn symbolic_possible_replays_the_same_first_witness_as_packed_search() {
     let ws = Workspace::new("symbolic-possible-hit");
     let model = fsl_bench::field_fixture::commit_possible(3);
+    let snapshots = ["participant0", "participant1"].map(|ready| {
+        let mut snapshot: Value =
+            serde_json::from_slice(&model.snapshot()).expect("the model supplies a snapshot");
+        snapshot["identity"]["identity"] = json!(ready);
+        snapshot["populations"][0]["objects"][0]["fields"][ready] = json!({"integer": "1"});
+        serde_json::to_vec(&snapshot).expect("write the initial state")
+    });
     let request = crate::analyze_cli_support::request_over(
         &ws,
         &model.unit(),
         &model.document(),
-        &[model.snapshot()],
+        &snapshots,
         json!({"items": [
-            {"claim": "CommitReachable", "temporal": {"max_depth": 5, "witness_samples": 0}},
+            {"claim": "CommitReachable", "temporal": {"max_depth": 4, "witness_samples": 0}},
             {"claim": "CommitReachable", "backend": "en-1", "options": {"method": "symbolic-possible"},
-                "temporal": {"max_depth": 5, "witness_samples": 0}}
+                "temporal": {"max_depth": 4, "witness_samples": 0}}
         ]}),
     );
     let run = analyze(&request);
@@ -445,11 +452,16 @@ fn symbolic_possible_replays_the_same_first_witness_as_packed_search() {
         assert_eq!(item["record"]["evidence"]["arm"], "witness", "{item}");
         assert!(item["record"]["certification"].is_null(), "{item}");
     }
-    let explicit_path = &packed["record"]["evidence"]["paths"][0]["path"];
-    let symbolic_path = &symbolic["record"]["evidence"]["paths"][0]["path"];
-    assert_eq!(symbolic_path["initial"], "0");
-    assert_eq!(steps(symbolic_path), 5);
-    assert_eq!(symbolic_path, explicit_path);
+    let explicit = packed["record"]["evidence"]["paths"].as_array().expect("explicit paths");
+    let symbolic = symbolic["record"]["evidence"]["paths"].as_array().expect("symbolic paths");
+    assert_eq!(explicit.len(), 2);
+    assert_eq!(symbolic.len(), explicit.len());
+    for (index, (symbolic, explicit)) in symbolic.iter().zip(explicit).enumerate() {
+        let path = &symbolic["path"];
+        assert_eq!(path["initial"], index.to_string());
+        assert_eq!(steps(path), 4);
+        assert_eq!(path, &explicit["path"]);
+    }
 }
 
 /// The required method must refuse a different state-graph form.
