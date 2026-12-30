@@ -614,11 +614,16 @@ timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
 Use `fsl-bench-product-runner` for a cold request through two public Driver
 executables. Each arm starts a new process, invokes `analyze <request>
 --format json`, captures the complete process output and exit, and samples the
-product process RSS while it runs. The report labels this sampled maximum as a
-lower bound; a short-lived peak can fall between samples. The request is copied beside its source and
+product process RSS while it runs. It reports the sampled maximum `VmRSS` as a
+lower bound and Linux's OS-reported child `VmHWM` separately. The request is copied beside its source and
 hashed once so every arm consumes the same bytes while retaining relative
 input references. The runner records product-reported versions, executable
 paths, executable SHA-256, host OS/CPU and load before and after every observation.
+For each item it also records the public exploration method, execution class
+when explicit outcome evidence identifies it, predicate checker, discovered
+state and transition counts, and any typed route decline. A backend label by
+itself does not establish compiled or mixed execution; when the public outcome
+does not expose that class, the report records `route_not_exposed`.
 
 Run at least five counterbalanced pairs for one declared scorecard row:
 
@@ -652,6 +657,16 @@ append `container_memory_peak_bytes=<n>` to stdout after TLC exits so the report
 can retain the container cgroup peak. TLC and product rows remain separate
 observations; a TLC violation is an expected counterexample when its expected
 exit code is declared.
+
+Generate scalable public Hanoi model-unit, rule-program, initial-state and TLC
+inputs with the Rust runner command. It writes separate model and program
+sources, a complete `native-analyze/1` request, and a matching TLC module/config:
+
+```sh
+fsl-bench-product-runner hanoi-bundle target/qsl-5114/hanoi-8 8
+fsl-bench-product-runner hanoi-bundle target/qsl-5114/hanoi-10 10
+fsl-bench-product-runner hanoi-bundle target/qsl-5114/hanoi-12 12
+```
 
 The semantic comparison preserves result values, errors, verdicts, findings
 and ordered items while ignoring route labels and diagnostic-only accounting.

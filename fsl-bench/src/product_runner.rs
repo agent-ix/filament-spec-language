@@ -49,12 +49,18 @@ pub struct ProductObservation {
     /// Highest RSS sample observed while the process was live, in bytes.
     /// This is a lower bound because a short-lived peak can fall between samples.
     pub sampled_peak_rss_lower_bound_bytes: Option<u64>,
+    /// Linux `/proc`'s child `VmHWM` value, the OS-reported resident-set high-water mark.
+    /// This is absent on non-Linux hosts and can be absent for a process that exits before its
+    /// first memory sample.
+    pub linux_os_reported_peak_rss_bytes: Option<u64>,
     /// Process exit status, including timeout termination.
     pub exit_code: Option<i32>,
     /// Exit code required by this scorecard row.
     pub expected_exit_code: i32,
     /// Actual backend labels read from each result item.
     pub observed_backends: Vec<String>,
+    /// Per-item execution evidence decoded from the public outcome document.
+    pub route_evidence: Vec<ProductRouteEvidence>,
     /// Whether all expected item routes executed without a fallback.
     pub route_qualified: bool,
     /// Whether the product emitted a parseable analysis outcome.
@@ -73,6 +79,58 @@ pub struct ProductObservation {
     pub refusal: Option<String>,
     #[serde(skip)]
     semantic_outcome: Option<Value>,
+}
+
+/// Route and search evidence published for one requested analysis item.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProductRouteEvidence {
+    /// Request item index, when the product emitted one.
+    pub request_index: Option<u64>,
+    /// Backend the campaign expected for this request item.
+    pub requested_backend: String,
+    /// Human-readable claim name, when present.
+    pub claim_name: Option<String>,
+    /// Backend that settled the item.
+    pub backend: Option<String>,
+    /// Product-reported exploration method (for example `exploration`).
+    pub exploration_method: Option<String>,
+    /// Broad execution class from explicit route metadata or the tested EN-1 outcome mapping.
+    pub execution_class: ProductExecutionClass,
+    /// Product-reported predicate/certificate method.
+    pub predicate_method: Option<String>,
+    /// Number of distinct states discovered, when the route reports it.
+    pub discovered_states: Option<u64>,
+    /// Number of transitions discovered, when the route reports it.
+    pub transitions: Option<u64>,
+    /// Typed refusal details when the requested route did not execute.
+    pub typed_decline: Option<ProductRouteDecline>,
+}
+
+/// Public execution class, or the explicit absence of enough route evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductExecutionClass {
+    /// General explicit-state exploration route.
+    General,
+    /// Compiled execution route.
+    Compiled,
+    /// A route whose public evidence shows both general and compiled execution.
+    Mixed,
+    /// The route ran but the public outcome did not expose its execution class.
+    NotExposed,
+    /// No route ran because request admission or earlier analysis refused.
+    NotRun,
+}
+
+/// Typed refusal for a route that was requested but did not run.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProductRouteDecline {
+    /// Public diagnostic code.
+    pub code: Option<String>,
+    /// Stable diagnostic cause, when supplied.
+    pub cause: Option<String>,
+    /// Human-readable diagnostic message.
+    pub message: Option<String>,
 }
 
 /// One matched baseline/candidate scorecard row.
@@ -496,16 +554,20 @@ fn run_product(
     let mut child = command.spawn()?;
     let child_id = child.id();
     let deadline = start + timeout;
-    let sampled_peak_rss_lower_bound_bytes = Arc::new(AtomicU64::new(0));
+    let (initial_rss_bytes, initial_os_hwm_bytes) = process_memory(child_id).unwrap_or_default();
+    let sampled_peak_rss_lower_bound_bytes = Arc::new(AtomicU64::new(initial_rss_bytes));
     let sampling = Arc::clone(&sampled_peak_rss_lower_bound_bytes);
+    let linux_os_reported_peak_rss_bytes = Arc::new(AtomicU64::new(initial_os_hwm_bytes));
+    let os_peak_sampling = Arc::clone(&linux_os_reported_peak_rss_bytes);
     let sampling_done = Arc::new(AtomicBool::new(false));
     let monitor_done = Arc::clone(&sampling_done);
     let monitor = std::thread::Builder::new()
         .name("product-rss-sampler".to_owned())
         .spawn(move || {
             while !monitor_done.load(Ordering::Acquire) {
-                if let Some(rss) = process_peak_rss(child_id) {
+                if let Some((rss, os_peak)) = process_memory(child_id) {
                     sampling.fetch_max(rss, Ordering::Relaxed);
+                    os_peak_sampling.fetch_max(os_peak, Ordering::Relaxed);
                 }
                 std::thread::park_timeout(Duration::from_millis(1));
             }
@@ -533,6 +595,11 @@ fn run_product(
             0 => None,
             bytes => Some(bytes),
         };
+    let linux_os_reported_peak_rss_bytes =
+        match linux_os_reported_peak_rss_bytes.load(Ordering::Relaxed) {
+            0 => None,
+            bytes => Some(bytes),
+        };
     let load_after = load_average();
     let stdout_bytes = fs::read(&stdout_path)?;
     let stderr_bytes = fs::read(&stderr_path)?;
@@ -551,21 +618,22 @@ fn run_product(
     } else {
         None
     };
-    let parsed_stdout = fsl_replay::read_outcome_document(&stdout_bytes)
-        .ok()
-        .and_then(|document| serde_json::to_value(document).ok());
-    let parsed_stderr = fsl_replay::read_outcome_document(&stderr_bytes)
-        .ok()
-        .and_then(|document| serde_json::to_value(document).ok());
+    let parsed_stdout = parse_product_outcome(&stdout_bytes);
+    let parsed_stderr = parse_product_outcome(&stderr_bytes);
     let outcome_from_stderr = parsed_stdout.is_none() && parsed_stderr.is_some();
     let parsed = parsed_stdout.or(parsed_stderr);
     let outcome_present = parsed.as_ref().is_some_and(|value| {
         value["format"] == "filament-outcome/1" && value["operation"] == "analyze"
     });
     let observed_backends = parsed.as_ref().map(item_backends).unwrap_or_default();
+    let route_evidence = parsed
+        .as_ref()
+        .map(|value| product_route_evidence(value, &product.expected_backend))
+        .unwrap_or_default();
     let route_qualified = parsed
         .as_ref()
         .is_some_and(|value| has_complete_route_evidence(value, observed_backends.len()))
+        && route_evidence_is_qualified(&route_evidence, &product.expected_backend)
         && !observed_backends.is_empty()
         && observed_backends
             .iter()
@@ -605,9 +673,11 @@ fn run_product(
         load_after,
         wall_ns,
         sampled_peak_rss_lower_bound_bytes,
+        linux_os_reported_peak_rss_bytes,
         exit_code,
         expected_exit_code: product.expected_exit_code,
         observed_backends,
+        route_evidence,
         route_qualified,
         outcome_present,
         outcome_from_stderr,
@@ -685,10 +755,142 @@ fn item_backends(outcome: &Value) -> Vec<String> {
         .collect()
 }
 
+fn parse_product_outcome(bytes: &[u8]) -> Option<Value> {
+    // Preserve the exact public document, including release-specific evidence
+    // fields. The report is an observer and must not erase route details merely
+    // because its workspace's typed reader predates the installed Driver.
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    if value["format"] == "filament-outcome/1"
+        && value["operation"] == "analyze"
+        && value["items"].is_array()
+        && value["aggregate"].is_object()
+    {
+        return Some(value);
+    }
+    fsl_replay::read_outcome_document(bytes)
+        .ok()
+        .and_then(|document| serde_json::to_value(document).ok())
+}
+
+fn product_route_evidence(outcome: &Value, expected_backend: &str) -> Vec<ProductRouteEvidence> {
+    let mut evidence: Vec<_> = outcome["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let backend = item["record"]["backend"].as_str().map(str::to_owned);
+            let exploration_method = item["accounting"]["method"].as_str().map(str::to_owned);
+            let checker = item["certificate"]["checker"].as_str();
+            let execution_class = explicit_execution_class(item)
+                .or_else(|| {
+                    (backend.as_deref() == Some("en-1")
+                        && exploration_method.as_deref() == Some("exploration")
+                        && checker.is_some_and(|name| name.starts_with("en-1-")))
+                    .then_some(ProductExecutionClass::General)
+                })
+                .unwrap_or(ProductExecutionClass::NotExposed);
+            ProductRouteEvidence {
+                request_index: item["request_index"].as_u64(),
+                requested_backend: expected_backend.to_owned(),
+                claim_name: item["claim_name"].as_str().map(str::to_owned),
+                backend,
+                exploration_method,
+                execution_class,
+                predicate_method: checker
+                    .map(str::to_owned)
+                    .or_else(|| item["record"]["basis"]["type"].as_str().map(str::to_owned)),
+                discovered_states: value_u64(&item["exploration"]["states"]),
+                transitions: value_u64(&item["exploration"]["transitions"]),
+                typed_decline: route_decline(item),
+            }
+        })
+        .collect();
+    if evidence.is_empty() {
+        let diagnostic = outcome["diagnostics"]
+            .as_array()
+            .and_then(|rows| rows.first());
+        evidence.push(ProductRouteEvidence {
+            request_index: None,
+            requested_backend: expected_backend.to_owned(),
+            claim_name: None,
+            backend: None,
+            exploration_method: None,
+            execution_class: ProductExecutionClass::NotRun,
+            predicate_method: None,
+            discovered_states: None,
+            transitions: None,
+            typed_decline: diagnostic.map(route_decline_from_diagnostic),
+        });
+    }
+    for row in &mut evidence {
+        if row.execution_class == ProductExecutionClass::NotExposed {
+            row.typed_decline = Some(ProductRouteDecline {
+                code: Some("route_not_exposed".to_owned()),
+                cause: Some("execution-class-unavailable".to_owned()),
+                message: Some(format!(
+                    "public outcome did not expose whether backend {:?} used general, compiled, or mixed execution",
+                    row.backend
+                )),
+            });
+        }
+    }
+    evidence
+}
+
+fn explicit_execution_class(item: &Value) -> Option<ProductExecutionClass> {
+    [
+        &item["route"]["execution_class"],
+        &item["execution"]["class"],
+        &item["record"]["execution_class"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .find_map(|value| match value {
+        "general" => Some(ProductExecutionClass::General),
+        "compiled" => Some(ProductExecutionClass::Compiled),
+        "mixed" => Some(ProductExecutionClass::Mixed),
+        _ => None,
+    })
+}
+
+fn route_decline(item: &Value) -> Option<ProductRouteDecline> {
+    let diagnostic = &item["record"]["diagnostic"];
+    diagnostic
+        .is_object()
+        .then(|| route_decline_from_diagnostic(diagnostic))
+}
+
+fn route_decline_from_diagnostic(diagnostic: &Value) -> ProductRouteDecline {
+    ProductRouteDecline {
+        code: diagnostic["code"].as_str().map(str::to_owned),
+        cause: diagnostic["cause"].as_str().map(str::to_owned),
+        message: diagnostic["message"].as_str().map(str::to_owned),
+    }
+}
+
+fn value_u64(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+}
+
 fn has_complete_route_evidence(outcome: &Value, backend_count: usize) -> bool {
     outcome["items"]
         .as_array()
         .is_some_and(|items| !items.is_empty() && items.len() == backend_count)
+}
+
+fn route_evidence_is_qualified(evidence: &[ProductRouteEvidence], expected_backend: &str) -> bool {
+    !evidence.is_empty()
+        && evidence.iter().all(|row| {
+            matches!(
+                row.execution_class,
+                ProductExecutionClass::General
+                    | ProductExecutionClass::Compiled
+                    | ProductExecutionClass::Mixed
+            ) && row.backend.as_deref() == Some(expected_backend)
+                && row.typed_decline.is_none()
+        })
 }
 
 fn is_complete_result_category(value: &Value) -> bool {
@@ -742,24 +944,31 @@ fn project_outcome(outcome: &Value) -> Value {
     projected
 }
 
-fn process_peak_rss(pid: u32) -> Option<u64> {
+fn process_memory(pid: u32) -> Option<(u64, u64)> {
     #[cfg(target_os = "linux")]
     {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-        let kib = status.lines().find_map(|line| {
-            line.strip_prefix("VmHWM:")?
-                .split_whitespace()
-                .next()?
-                .parse::<u64>()
-                .ok()
-        })?;
-        return kib.checked_mul(1024);
+        let (rss_kib, hwm_kib) = parse_linux_process_memory(&status)?;
+        return Some((rss_kib.checked_mul(1024)?, hwm_kib.checked_mul(1024)?));
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = pid;
         None
     }
+}
+
+fn parse_linux_process_memory(status: &str) -> Option<(u64, u64)> {
+    let value = |key: &str| {
+        status.lines().find_map(|line| {
+            line.strip_prefix(key)?
+                .split_whitespace()
+                .next()?
+                .parse::<u64>()
+                .ok()
+        })
+    };
+    Some((value("VmRSS:")?, value("VmHWM:")?))
 }
 
 #[cfg(test)]
@@ -800,6 +1009,105 @@ mod tests {
             &fallback,
             item_backends(&fallback).len()
         ));
+    }
+
+    #[test]
+    fn public_route_evidence_reports_general_exploration_and_search_counts() {
+        let outcome = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "aggregate":{"status":"complete","gaps":[]},
+            "items":[{
+                "request_index":0,
+                "claim_name":"HanoiInvariant",
+                "accounting":{"method":"exploration"},
+                "certificate":{"checker":"en-1-closure"},
+                "exploration":{"states":"27","transitions":"78"},
+                "record":{"backend":"en-1","basis":{"type":"exhaustive"},"result":"proved"}
+            }]
+        });
+        let evidence = product_route_evidence(&outcome, "en-1");
+        assert_eq!(evidence.len(), 1);
+        let row = &evidence[0];
+        assert_eq!(row.requested_backend, "en-1");
+        assert_eq!(row.backend.as_deref(), Some("en-1"));
+        assert_eq!(row.exploration_method.as_deref(), Some("exploration"));
+        assert_eq!(row.execution_class, ProductExecutionClass::General);
+        assert_eq!(row.predicate_method.as_deref(), Some("en-1-closure"));
+        assert_eq!(row.discovered_states, Some(27));
+        assert_eq!(row.transitions, Some(78));
+        assert!(row.typed_decline.is_none());
+        assert!(route_evidence_is_qualified(&evidence, "en-1"));
+        let serialized = serde_json::to_value(row).unwrap();
+        assert_eq!(serialized["execution_class"], "general");
+        assert_eq!(serialized["discovered_states"], 27);
+        assert_eq!(serialized["transitions"], 78);
+    }
+
+    #[test]
+    fn route_evidence_preserves_typed_declines_and_unexposed_classes() {
+        let refusal = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "aggregate":{"status":"incomplete","gaps":[]}, "items":[],
+            "diagnostics":[{"code":"invalid_model_binding","cause":"malformed-declaration","message":"missing domain identity"}]
+        });
+        let evidence = product_route_evidence(&refusal, "en-1");
+        assert_eq!(evidence[0].execution_class, ProductExecutionClass::NotRun);
+        let decline = evidence[0].typed_decline.as_ref().unwrap();
+        assert_eq!(decline.code.as_deref(), Some("invalid_model_binding"));
+        assert_eq!(decline.cause.as_deref(), Some("malformed-declaration"));
+        assert!(!route_evidence_is_qualified(&evidence, "en-1"));
+
+        let unknown = json!({"items":[{"record":{"backend":"native"}}]});
+        let evidence = product_route_evidence(&unknown, "native");
+        assert_eq!(
+            evidence[0].execution_class,
+            ProductExecutionClass::NotExposed
+        );
+        assert_eq!(
+            evidence[0].typed_decline.as_ref().unwrap().code.as_deref(),
+            Some("route_not_exposed")
+        );
+        assert!(!route_evidence_is_qualified(&evidence, "native"));
+    }
+
+    #[test]
+    fn linux_process_status_keeps_current_rss_and_os_hwm_distinct() {
+        let (sampled_rss_kib, os_hwm_kib) = parse_linux_process_memory(
+            "Name: fsl\nVmPeak: 51200 kB\nVmHWM: 42000 kB\nVmRSS: 12800 kB\n",
+        )
+        .unwrap();
+        assert_eq!(sampled_rss_kib, 12_800);
+        assert_eq!(os_hwm_kib, 42_000);
+        assert!(os_hwm_kib >= sampled_rss_kib);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn child_observation_reports_linux_os_peak_separately_from_sampled_rss() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = directory.path().join("request.json");
+        std::fs::write(&request, b"{}").unwrap();
+        let product = ProductCommand {
+            executable: std::env::current_exe().unwrap(),
+            expected_backend: "en-1".to_owned(),
+            expected_exit_code: 2,
+        };
+        let observation = run_product("rss-control", 0, &product, &request, Duration::from_secs(5))
+            .expect("test child can be observed");
+        let sampled = observation.sampled_peak_rss_lower_bound_bytes.unwrap();
+        let reported = observation.linux_os_reported_peak_rss_bytes.unwrap();
+        assert!(
+            reported >= sampled,
+            "OS high-water must cover every VmRSS sample"
+        );
+    }
+
+    #[test]
+    fn public_outcome_fallback_keeps_a_versioned_analyze_document() {
+        let bytes = br#"{"format":"filament-outcome/1","operation":"analyze","aggregate":{"status":"complete","gaps":[]},"items":[],"legacy_extension":true}"#;
+        let outcome = parse_product_outcome(bytes).expect("versioned public outcome is retained");
+        assert_eq!(outcome["legacy_extension"], true);
+        assert_eq!(outcome["format"], "filament-outcome/1");
     }
 
     #[test]
