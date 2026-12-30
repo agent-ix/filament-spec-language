@@ -1368,6 +1368,8 @@ mod replay_refusal_tests {
                 alias: String::from("model"),
                 initial: 0,
                 steps: Vec::new(),
+                results: Vec::new(),
+                marks: Vec::new(),
             }],
             trace_position: 3,
         });
