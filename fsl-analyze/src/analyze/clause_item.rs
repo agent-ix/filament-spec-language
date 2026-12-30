@@ -351,8 +351,8 @@ impl<'a> ClauseSubject<'a> {
                 let search = subject.limits.effective_model_check_search();
                 // An inexact search may propose a counterexample that needs validation.
                 let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
-                let certificate_claim =
-                    prepare_replay.then(|| fsl_replay::node_occurrence(subject.node));
+                let claim = fsl_replay::node_occurrence(subject.node);
+                let certificate_claim = prepare_replay.then_some(&claim);
                 let certificate = if let Some(certificate_claim) = certificate_claim.as_ref() {
                     let mut certificate_subject =
                         match super::checked_model_subject(&model_subject, &exec) {
@@ -436,6 +436,7 @@ impl<'a> ClauseSubject<'a> {
                     engine,
                     output_owner,
                     cancel,
+                    Some(Some(&claim)),
                     phases,
                 )?;
                 Ok(report.map_report(|report| match report {
@@ -1987,6 +1988,7 @@ impl<'a> PackageClauseSubject<'a> {
                     engine,
                     output_owner,
                     cancel,
+                    Some(Some(&subject.occurrence)),
                     phases,
                 )?;
                 let report = match letters.take_use_failure() {
