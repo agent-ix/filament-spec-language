@@ -306,6 +306,23 @@ impl PayloadIssuer {
         })
     }
 
+    /// Issue a borrowed reference after the layout validates its canonical payload.
+    pub fn reference<'a>(
+        &self,
+        object: &'a str,
+        object_type: &'a filament_exact::EffectiveId,
+        universe: RowReferenceUniverse<'a>,
+        identity: &'a [u8],
+    ) -> RowReference<'a> {
+        RowReference {
+            schema: self.0.id(),
+            object,
+            object_type,
+            universe,
+            identity,
+        }
+    }
+
     /// Append the next semantically validated component after all field payloads.
     /// Even an empty component occupies its declared slot.
     pub fn push_component(
@@ -799,6 +816,68 @@ impl<'a> RowRef<'a> {
     }
 }
 
+/// A checked reference universe borrowed from the prepared layout.
+#[derive(Clone, Copy, Debug)]
+pub enum RowReferenceUniverse<'a> {
+    /// The structural universe node of an admitted reference.
+    Node(&'a filament_exact::NodeKey),
+    /// The structural node of a checked model's normalized universe.
+    Model(fsl_foundation::node_wire::TextNodeIdentity<'a, 3>),
+}
+
+/// Complete reference identity resolved by the row's checker.
+#[derive(Clone, Copy, Debug)]
+pub struct RowReference<'a> {
+    schema: RowSchemaId,
+    object: &'a str,
+    object_type: &'a filament_exact::EffectiveId,
+    universe: RowReferenceUniverse<'a>,
+    identity: &'a [u8],
+}
+
+impl<'a> RowReference<'a> {
+    /// The schema whose checked reference descriptor issued this view.
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+
+    /// The authored UTF-8 object identity.
+    pub const fn object(self) -> &'a str {
+        self.object
+    }
+
+    /// The checked effective type of the referenced object.
+    pub const fn object_type(self) -> &'a filament_exact::EffectiveId {
+        self.object_type
+    }
+
+    /// Emit the admitted universe through the shared structural node projection.
+    pub fn project_universe<S: fsl_foundation::node_wire::NodeIdentitySink>(
+        self,
+        sink: &mut S,
+    ) -> Result<(), S::Error> {
+        match self.universe {
+            RowReferenceUniverse::Node(node) => {
+                fsl_foundation::node_wire::project_node_key(node, sink)
+            }
+            RowReferenceUniverse::Model(node) => node.project(sink),
+        }
+    }
+
+    /// The validated canonical row identity of the complete reference.
+    pub const fn identity_bytes(self) -> &'a [u8] {
+        self.identity
+    }
+}
+
+impl PartialEq for RowReference<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+}
+
+impl Eq for RowReference<'_> {}
+
 /// A value borrowed from a row, or a compact inline value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueRef<'a> {
@@ -865,8 +944,8 @@ pub enum ValueRef<'a> {
         /// Member ordinal in that family.
         ordinal: u128,
     },
-    /// A canonical object or reference identity.
-    Reference(&'a [u8]),
+    /// A checked reference with its full typed, borrowed identity.
+    Reference(RowReference<'a>),
     /// A concrete object identity.
     Object(&'a [u8]),
     /// Retained origin or history identity.
