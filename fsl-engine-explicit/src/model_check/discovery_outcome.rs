@@ -7,7 +7,9 @@ use fsl_engine_kernel::model_check::runtime_contract::{
     StateStore, StoreError, StoreProductStateId,
 };
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, ModelSystem};
+use fsl_eval::simulation::ExpansionFailure;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::{
     DiscoveryHistory, TemporalCounterexample, WitnessEnd, WitnessSelection,
 };
@@ -25,9 +27,33 @@ pub enum ModelWitnessError {
     /// The original store refused to lend a retained state or predecessor.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// Cancellation, deadline or a named bound stopped reconstruction.
+    #[error("witness construction stopped: {0:?}")]
+    Stopped(StopRecord),
+    /// The selected witness buffers could not be allocated.
+    #[error("could not allocate the selected witness path: {0}")]
+    Allocation(#[source] std::collections::TryReserveError),
+    /// The reached-state depth and its predecessor chain disagree.
+    #[error("the retained witness chain is inconsistent")]
+    CorruptHistory,
     /// The checked witness could not be reconstructed.
     #[error(transparent)]
     Reconstruction(#[from] ModelCheckRefusal),
+}
+
+impl From<ModelKeyExpansionError> for ModelWitnessError {
+    fn from(error: ModelKeyExpansionError) -> Self {
+        match error {
+            ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))
+            | ModelKeyExpansionError::Expansion(ExpansionFailure::Stopped(stop)) => {
+                Self::Stopped(stop)
+            }
+            ModelKeyExpansionError::Key(error) => ModelCheckRefusal::KeyConstruction(error).into(),
+            ModelKeyExpansionError::Expansion(error) => {
+                ModelCheckRefusal::StateUnobservable(error).into()
+            }
+        }
+    }
 }
 
 type LiftWitness<'h> = dyn Fn() -> Result<TemporalCounterexample, ModelWitnessError> + 'h;

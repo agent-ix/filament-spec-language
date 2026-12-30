@@ -9,8 +9,6 @@ use fsl_engine_kernel::model_check::runtime_contract::{
     StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::ExactStateStore;
-#[cfg(feature = "engine-probe")]
-use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::simulation::model::{
     AdmittedRoot, BorrowedRelation, ModelFinding, ModelKeyExpansionError, ModelSimState,
 };
@@ -18,22 +16,17 @@ use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, BorrowedRelationKey, ExpansionEvent, ExpansionScratch,
     SuccessorSink,
 };
-#[cfg(feature = "engine-probe")]
-use fsl_eval::simulation::SubjectSystem;
 use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, InitialStateRefusal, InitialStream, NativeParentOrdinal,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema};
 use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::model_check::counterexample::{ModelStep, TemporalCounterexample};
 
+use super::super::{ModelDiscoveryHistory, ModelWitnessError};
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
 use super::ordered_witness::{self, OrderedWitnessError};
-#[cfg(feature = "engine-probe")]
-use super::{
-    initial_admission_stats, model_initial_refusal, native_preparation_refusal, native_prepare,
-    ModelCheckLimits, ModelCheckOutcome, ModelSystem, NativePreparationLimits, UndecidedCause,
-};
-use super::{widen, EvalContext, ModelCheckLimit, ModelCheckRefusal, RunStats};
+use super::{widen, EvalContext, ModelCheckLimit, RunStats};
 
 trait RetainedKey: Borrow<[u8]> + Eq + Hash {
     fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure>
@@ -157,23 +150,53 @@ impl<K> SelectedDiscovery<K>
 where
     K: Borrow<[u8]> + Eq + Hash,
 {
-    /// Visit the selected prefix in forward order with the original store,
-    /// root ordinal and typed predecessor data still in custody.
-    fn fold<Step, Error: std::error::Error + Send + Sync + 'static>(
-        &self,
-        lift: impl FnMut(
-            StoreProductStateId,
-            RootOrdinal,
-            StoreProductStateId,
-            PredecessorStep<'_>,
-        ) -> Result<Step, Error>,
-    ) -> Result<(StoreProductStateId, RootOrdinal, Vec<Step>), OrderedWitnessError<Error>> {
-        ordered_witness::fold(
-            &self.history,
-            self.selection.end.id,
-            self.selection.end.depth,
-            lift,
+    /// Transfer the exact reached-state store to settlement. Edge and ending
+    /// projections are lent by the semantic owner of the original relation.
+    fn into_history<'a>(
+        self,
+        lift: impl Fn(
+                &ExactStateStore<K>,
+                StoreProductStateId,
+                StoreProductStateId,
+                PredecessorStep<'_>,
+            ) -> Result<ModelStep, ModelWitnessError>
+            + 'a,
+        finish: impl Fn(
+                &PendingFinding,
+                RootOrdinal,
+                Vec<ModelStep>,
+            ) -> Result<TemporalCounterexample, ModelWitnessError>
+            + 'a,
+    ) -> Result<ModelDiscoveryHistory<'a>, ModelWitnessError>
+    where
+        K: 'a,
+    {
+        let selection = self.selection;
+        ModelDiscoveryHistory::for_selected_state::<K, ExactStateStore<K>>(
+            self.history,
+            selection.end.id,
+            move |store, end| {
+                let (_, root, steps) = ordered_witness::fold(
+                    store,
+                    end,
+                    selection.end.depth,
+                    |root, _, child, step| lift(store, root, child, step),
+                )
+                .map_err(witness_error)?;
+                finish(&selection, root, steps)
+            },
         )
+    }
+}
+
+fn witness_error(error: OrderedWitnessError<ModelWitnessError>) -> ModelWitnessError {
+    match error {
+        OrderedWitnessError::Store(error) => error.into(),
+        OrderedWitnessError::Lift(error) => error,
+        OrderedWitnessError::Allocation(error) => ModelWitnessError::Allocation(error),
+        OrderedWitnessError::DepthMismatch { .. } | OrderedWitnessError::BrokenLink { .. } => {
+            ModelWitnessError::CorruptHistory
+        }
     }
 }
 
@@ -194,25 +217,16 @@ struct RootPublisher<'a, K> {
 impl<K: RetainedKey> RootPublisher<'_, K> {
     fn observe(
         &mut self,
-        issuer: BorrowedRelationKey,
-        row: RowRef<'_>,
-        first_finding: impl FnOnce() -> Result<Option<ModelFinding>, ExpansionFailure>,
+        root: AdmittedRoot<'_>,
+        invariant: &str,
+        insert: impl FnOnce(&mut OrderedFrontier<K>, RowRef<'_>) -> Result<Insertion, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        if issuer != self.relation || row.schema() != self.schema {
+        let row = root.row();
+        if root.discovery_key() != self.relation || row.schema() != self.schema {
             return Err(checkpoint_fault("borrowed-discovery-foreign-root"));
         }
-        let mut retention_error = None;
-        let insertion = self.frontier.admit_root(row.bytes(), || {
-            K::retain(row.bytes()).map_err(|error| {
-                retention_error = Some(error);
-                StoreError::new(StoreErrorCode::Allocation)
-            })
-        });
-        if let Some(error) = retention_error {
-            return Err(error);
-        }
-        if let Insertion::New(id) = insertion.map_err(frontier_failure)? {
-            if let Some(finding) = first_finding()? {
+        if let Insertion::New(id) = insert(self.frontier, row)? {
+            if let Some(finding) = root.first_finding(invariant)? {
                 if self.selected.is_none() {
                     self.selected = Some(PendingFinding {
                         end: PendingState { id, depth: 0 },
@@ -373,196 +387,20 @@ impl<K: RetainedKey> Successors<'_, '_, '_, K> {
     }
 }
 
-/// Explore the draft producer from one admitted root. The probe grants no
-/// proof until the producer carries value-size and selected-edge semantics.
-#[derive(Debug, thiserror::Error)]
-pub(super) enum CheckpointError {
-    #[error("{0}")]
-    Diagnostic(String),
-    #[error("{0:?}")]
-    Refusal(ModelCheckRefusal),
-}
-
-impl From<String> for CheckpointError {
-    fn from(message: String) -> Self {
-        Self::Diagnostic(message)
-    }
-}
-
-impl From<&str> for CheckpointError {
-    fn from(message: &str) -> Self {
-        Self::Diagnostic(message.to_owned())
-    }
-}
-
-impl CheckpointError {
-    fn from_expansion(error: ExpansionFailure) -> Self {
-        Self::Refusal(ModelCheckRefusal::StateUnobservable(error))
-    }
-}
-
-#[cfg(feature = "engine-probe")]
-pub(super) fn measure(
-    system: &ModelSystem<'_>,
-    invariant: &str,
-    limits: ModelCheckLimits,
-    compilation: Option<NativePreparationLimits>,
-    ctx: &mut EvalContext<'_>,
-) -> Result<ModelCheckOutcome, CheckpointError> {
-    let mut roots =
-        system.initial_for_search(limits.limits.max_states, None, Some(limits.identity), None);
-    let initial = match roots.next_with(ctx) {
-        Some(Ok(root)) => root,
-        Some(Err(refusal)) => {
-            return root_failure(system, refusal.into(), initial_admission_stats(system), ctx);
-        }
-        None => {
-            return Ok(ModelCheckOutcome::Undecided {
-                cause: UndecidedCause::NoInitialState,
-                stats: RunStats::default(),
-            });
-        }
-    };
-    match roots.next_with(ctx) {
-        Some(Ok(_)) => {
-            return Err("the draft relation lends only its selected initial row".into());
-        }
-        Some(Err(refusal)) => {
-            return root_failure(system, refusal.into(), initial_admission_stats(system), ctx);
-        }
-        None => {}
-    }
-    let mut relation = system
-        .borrowed_relation(&initial, invariant, ctx)
-        .map_err(|error| format!("borrowed relation preparation: {error:?}"))?
-        .ok_or("the borrowed producer declined the checked invariant")?;
-    let route = if let Some(limits) = compilation {
-        let coverage = native_prepare::prepare_borrowed_relation(&mut relation, limits, ctx)
-            .map_err(native_preparation_refusal)
-            .map_err(CheckpointError::Refusal)?;
-        eprintln!("QSL-5107 borrowed compiler coverage={coverage:?}");
-        if coverage.is_some() {
-            "borrowed-compiler-installed"
-        } else {
-            "borrowed-interpreted"
-        }
-    } else {
-        "borrowed-interpreted"
-    };
-    let limits = limits.limits;
-    relation
-        .root()
-        .with_row_view(|root| match root.bytes().len() {
-            8 => measure_retention::<InlineKey<8>>(
-                system, &relation, root, invariant, limits, route, ctx,
-            ),
-            16 => measure_retention::<InlineKey<16>>(
-                system, &relation, root, invariant, limits, route, ctx,
-            ),
-            _ => measure_retention::<Box<[u8]>>(
-                system, &relation, root, invariant, limits, route, ctx,
-            ),
-        })
-        .map_err(|error| format!("root row loan: {error:?}"))?
-}
-
-#[cfg(feature = "engine-probe")]
-fn measure_retention<K: RetainedKey>(
-    system: &ModelSystem<'_>,
-    relation: &BorrowedRelation<'_, '_>,
-    root: RowRef<'_>,
-    invariant: &str,
-    limits: ExplorationLimits,
-    route: &str,
-    ctx: &mut EvalContext<'_>,
-) -> Result<ModelCheckOutcome, CheckpointError> {
-    // The present probe lends a single root. The coordinator below consumes
-    // it using the same publisher intended for the complete C3 root stream.
-    let run = search::<K>(
-        relation,
-        root.schema(),
-        invariant,
-        limits,
-        true,
-        ctx,
-        |publisher, _| {
-            publisher
-                .observe(relation.discovery_key(), root, || {
-                    let mut first = None;
-                    relation.visit_root_findings(|finding| {
-                        if first.is_none() && is_selected_invariant(&finding, invariant) {
-                            first = Some(finding);
-                        }
-                        Ok(())
-                    })?;
-                    Ok(first)
-                })
-                .map_err(RootStreamError::from)
-        },
-    )?;
-    let DiscoveryRun {
-        exit,
-        stats,
-        positions,
-        completed_parents,
-    } = run;
-    eprintln!(
-        "QSL-5107 route={route} states={} parents_completed={completed_parents} positions={positions} transitions={}",
-        stats.product_states, stats.product_edges,
-    );
-    match exit {
-        DiscoveryExit::NoRoots => Ok(ModelCheckOutcome::Undecided {
-            cause: UndecidedCause::NoInitialState,
-            stats,
-        }),
-        DiscoveryExit::Stopped(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
-        DiscoveryExit::RootAdmission(error) => root_failure(system, error, stats, ctx),
-        DiscoveryExit::Finding(selected) => probe_finding(relation, &selected, ctx),
-        DiscoveryExit::Exhausted => {
-            Err("borrowed traversal closed; the ordinary proof settlement gate remains open".into())
-        }
-    }
-}
-
-#[cfg(feature = "engine-probe")]
-fn root_failure(
-    system: &ModelSystem<'_>,
-    error: RootStreamError,
-    stats: RunStats,
-    ctx: &EvalContext<'_>,
-) -> Result<ModelCheckOutcome, CheckpointError> {
-    match error {
-        RootStreamError::Intake(error) => {
-            model_initial_refusal(error, ctx, system.max_candidates(), stats)
-                .map_err(CheckpointError::Refusal)
-        }
-        RootStreamError::Projection(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)))
-        | RootStreamError::Projection(ModelKeyExpansionError::Expansion(
-            ExpansionFailure::Stopped(stop),
-        ))
-        | RootStreamError::Publication(ExpansionFailure::Stopped(stop)) => {
-            Ok(ModelCheckOutcome::Stopped { stop, stats })
-        }
-        RootStreamError::Projection(ModelKeyExpansionError::Key(error)) => Err(
-            CheckpointError::Refusal(ModelCheckRefusal::KeyConstruction(error)),
-        ),
-        RootStreamError::Projection(ModelKeyExpansionError::Expansion(error))
-        | RootStreamError::Publication(error) => Err(CheckpointError::from_expansion(error)),
-    }
-}
-
 fn search<K: RetainedKey>(
     relation: &BorrowedRelation<'_, '_>,
+    first: ModelSimState,
+    rest: &mut impl InitialStream<ModelSimState, InitialStateRefusal>,
     schema: RowSchema,
     invariant: &str,
     limits: ExplorationLimits,
     measure: bool,
     ctx: &mut EvalContext<'_>,
-    visit_roots: impl FnOnce(
-        &mut RootPublisher<'_, K>,
-        &mut EvalContext<'_>,
-    ) -> Result<(), RootStreamError>,
-) -> Result<DiscoveryRun<K>, CheckpointError> {
+    mut insert_root: impl FnMut(
+        &mut OrderedFrontier<K>,
+        RowRef<'_>,
+    ) -> Result<Insertion, ExpansionFailure>,
+) -> Result<DiscoveryRun<K>, ExpansionFailure> {
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
     let mut publisher = RootPublisher {
@@ -571,7 +409,9 @@ fn search<K: RetainedKey>(
         schema,
         selected: None,
     };
-    let admission = visit_roots(&mut publisher, ctx);
+    let admission = publish_admitted_roots(relation, first, rest, ctx, |root| {
+        publisher.observe(root, invariant, &mut insert_root)
+    });
     let mut selected = publisher.selected;
     let mut stats = RunStats {
         product_states: widen(frontier.discovered()),
@@ -599,11 +439,7 @@ fn search<K: RetainedKey>(
     let mut parent_bytes = Vec::new();
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut exit = DiscoveryExit::Exhausted;
-    while let Some(parent) = frontier
-        .begin_parent()
-        .map_err(frontier_failure)
-        .map_err(CheckpointError::from_expansion)?
-    {
+    while let Some(parent) = frontier.begin_parent().map_err(frontier_failure)? {
         if selected
             .as_ref()
             .is_some_and(|pending| pending.end == parent)
@@ -617,28 +453,22 @@ fn search<K: RetainedKey>(
                 let retained = retained.borrow();
                 parent_bytes
                     .try_reserve_exact(retained.len())
-                    .map_err(|_| {
-                        CheckpointError::from_expansion(ExpansionFailure::allocation(
-                            retained.len(),
-                        ))
-                    })?;
+                    .map_err(|_| ExpansionFailure::allocation(retained.len()))?;
                 parent_bytes.extend_from_slice(retained);
-                Ok::<(), CheckpointError>(())
+                Ok::<(), ExpansionFailure>(())
             })
-            .map_err(|error| error.to_string())??;
+            .map_err(|error| frontier_failure(error.into()))??;
         // The bytes are a private copy from this relation's exact store.
         // Reopen them under the immutable schema lent by the original root.
         let row = RowRef::try_from_bytes(&parent_bytes, schema)
-            .map_err(|error| format!("retained row: {error:?}"))?;
+            .map_err(|_| checkpoint_fault("retained-row-could-not-be-opened"))?;
         let ordinal = NativeParentOrdinal(
             frontier
                 .store()
                 .discovery_ordinal(parent.id)
-                .map_err(|error| error.to_string())? as u128,
+                .map_err(|error| frontier_failure(error.into()))? as u128,
         );
-        let context = relation
-            .context(ordinal, row)
-            .map_err(|error| format!("borrowed parent context: {error:?}"))?;
+        let context = relation.context(ordinal, row)?;
         let mut successors = Successors {
             relation,
             invariant,
@@ -653,10 +483,7 @@ fn search<K: RetainedKey>(
         };
         match relation.expand(row, &context, ctx, &mut scratch, &mut successors) {
             Ok(_) => {
-                frontier
-                    .finish_parent(parent)
-                    .map_err(frontier_failure)
-                    .map_err(CheckpointError::from_expansion)?;
+                frontier.finish_parent(parent).map_err(frontier_failure)?;
                 completed_parents += 1;
                 if selected
                     .as_ref()
@@ -669,7 +496,7 @@ fn search<K: RetainedKey>(
                 exit = DiscoveryExit::Stopped(record);
                 break;
             }
-            Err(error) => return Err(CheckpointError::from_expansion(error)),
+            Err(error) => return Err(error),
         }
     }
     if let (DiscoveryExit::Exhausted, Some(selection)) = (&exit, selected) {
@@ -680,7 +507,7 @@ fn search<K: RetainedKey>(
             }),
             Err(error) => match ExpansionFailure::from_stop(error) {
                 ExpansionFailure::Stopped(stop) => DiscoveryExit::Stopped(stop),
-                error => return Err(CheckpointError::from_expansion(error)),
+                error => return Err(error),
             },
         }
     }
@@ -690,37 +517,6 @@ fn search<K: RetainedKey>(
         positions,
         completed_parents,
     })
-}
-
-#[cfg(feature = "engine-probe")]
-fn probe_finding<K: RetainedKey>(
-    relation: &BorrowedRelation<'_, '_>,
-    selected: &SelectedDiscovery<K>,
-    ctx: &EvalContext<'_>,
-) -> Result<ModelCheckOutcome, CheckpointError> {
-    let (_, root, labels) = selected
-        .fold(|_, _, _, predecessor| {
-            let ordinal = selected
-                .history
-                .discovery_ordinal(predecessor.parent)
-                .map_err(std::io::Error::other)?;
-            relation
-                .retained_label(
-                    predecessor.occurrence,
-                    NativeParentOrdinal(ordinal as u128),
-                    ctx,
-                )
-                .map_err(|error| std::io::Error::other(format!("{error:?}")))
-        })
-        .map_err(|error| format!("selected occurrence: {error}"))?;
-    eprintln!(
-        "QSL-5107 retained finding root={} selected_labels={} finding={:?} occurrence={:?}",
-        root.0,
-        labels.len(),
-        selected.selection.finding,
-        selected.selection.occurrence,
-    );
-    Err("selected labels recovered; ordinary witness settlement remains open".into())
 }
 
 fn resident_sample() -> (Option<u64>, Option<u64>) {
