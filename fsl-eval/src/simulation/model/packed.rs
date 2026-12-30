@@ -7053,33 +7053,29 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn dynamic_reference_payload_rejects_wrong_type_and_truncation() {
-        roomy(|bounds, _storage| {
-            let reference = object_reference_to("actual-reference-type");
-            let mut layout = semantic_dynamic_layout(bounds);
-            SharedArc::get_mut(&mut layout.schema)
-                .expect("test schema has one owner")
-                .reference_universes
-                .push(
-                    PreparedReferenceUniverse::from_admitted(&reference, bounds)
-                        .expect("reference universe prepares"),
-                );
-            let wrong_type = object_reference_to("other-reference-type")
-                .object_type()
-                .clone();
-            let payload = layout
-                .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
-                .expect("reference payload encodes");
-            let expected_type = ValueType::Reference(reference.object_type().clone());
-            assert!(matches!(
-                layout.payload_value(&payload, &expected_type),
-                Ok(ValueRef::Reference(_))
-            ));
-            assert!(layout
-                .payload_value(&payload, &ValueType::Reference(wrong_type))
-                .is_err());
+        super::super::origin_custody_tests::fixture(|system, _| {
+            roomy(|bounds, _storage| {
+                let (_, _, reference) = checked_parent_reference(&system);
+                let layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                    .expect("the model's reference universe prepares");
+                let payload = layout
+                    .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
+                    .expect("the admitted reference payload encodes");
+                let expected_type = ValueType::Reference(reference.object_type().clone());
+                let wrong_type = object_reference_to("other-reference-type")
+                    .object_type()
+                    .clone();
+                assert!(matches!(
+                    layout.payload_value(&payload, &expected_type),
+                    Ok(ValueRef::Reference(_))
+                ));
+                assert!(layout
+                    .payload_value(&payload, &ValueType::Reference(wrong_type))
+                    .is_err());
 
-            let truncated = &payload[..payload.len() - 1];
-            assert!(layout.payload_value(truncated, &expected_type).is_err());
+                let truncated = &payload[..payload.len() - 1];
+                assert!(layout.payload_value(truncated, &expected_type).is_err());
+            });
         });
     }
 
@@ -9336,41 +9332,53 @@ mod tests {
         });
     }
 
+    fn checked_parent_reference<'a>(
+        system: &'a ModelSystem<'_>,
+    ) -> (super::super::Cell, &'a ModelSimState, &'a ObjectReference) {
+        let parent = super::super::origin_custody_tests::cell(system, "parent");
+        let state = &system.initial_base[0];
+        let Some(Value::Reference(reference)) = state.cell(&parent) else {
+            panic!("the initial parent is an admitted reference");
+        };
+        (parent, state, reference)
+    }
+
     #[trace("FR-1097-AC-7")]
     #[test]
     fn row_layout_reads_the_complete_reference_identity() {
-        let reference = object_reference();
-        let target = reference.object_type().clone();
-        let layout = layout_with_references(
-            ValueType::Reference(target.clone()),
-            &BTreeMap::from([(target, vec![reference.clone()])]),
-        );
-        roomy(|bounds, _storage| {
-            let state = ModelSimState::new(
-                state_with_value(Value::Reference(reference.clone())),
-                ModelStateProvenance::RestoredFromKey { effect: None },
-            );
-            let mut buffer = RowBuffer::new();
-            layout
-                .encode(&state, &mut buffer, bounds)
-                .expect("reference row encodes");
-            let row = buffer
-                .try_row(layout.row_schema())
-                .expect("borrow reference row");
-            let field = RowLayout::field(&layout, layout.schema().field_id(0))
-                .expect("field handle resolves");
-            let ValueRef::Reference(identity) =
-                RowLayout::read(&layout, row, &field).expect("reference reads")
-            else {
-                panic!("reference reads retain the canonical identity");
-            };
-            let expected = layout
-                .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
-                .expect("reference identity encodes");
-            assert_eq!(identity.identity_bytes(), &expected[5..]);
-            assert_eq!(identity.schema_id(), row.schema_id());
-            assert_eq!(identity.object(), reference.object().as_str());
-            assert_eq!(identity.object_type(), reference.object_type());
+        super::super::origin_custody_tests::fixture(|system, _| {
+            roomy(|bounds, storage| {
+                let (parent, state, reference) = checked_parent_reference(&system);
+                let object = &state.state().populations[&parent.population][parent.key.as_str()];
+                let receiver = system
+                    .reference_model()
+                    .object_reference(&object.type_identity, &parent.key, bounds, storage)
+                    .expect("the referencing object is admitted");
+                let layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                    .expect("the semantic row layout prepares");
+                let mut buffer = RowBuffer::new();
+                layout
+                    .encode(state, &mut buffer, bounds)
+                    .expect("reference row encodes");
+                let row = buffer
+                    .try_row(layout.row_schema())
+                    .expect("borrow reference row");
+                let field = layout
+                    .field_id(&parent.population, &receiver, &parent.field)
+                    .and_then(|id| RowLayout::field(&layout, id))
+                    .expect("the admitted parent field resolves");
+                let ValueRef::Reference(identity) =
+                    RowLayout::read(&layout, row, &field).expect("reference reads")
+                else {
+                    panic!("reference reads retain the canonical identity");
+                };
+                let expected = PackedLayout::reference_identity_bytes(reference, bounds)
+                    .expect("reference identity encodes");
+                assert_eq!(identity.identity_bytes(), expected);
+                assert_eq!(identity.schema_id(), row.schema_id());
+                assert_eq!(identity.object(), reference.object().as_str());
+                assert_eq!(identity.object_type(), reference.object_type());
+            });
         });
     }
 
@@ -9432,57 +9440,63 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
-    fn fixed_reference_reader_returns_the_complete_typed_identity_payload() {
-        let reference = object_reference();
-        let target = reference.object_type().clone();
-        let references = BTreeMap::from([(target.clone(), vec![reference.clone()])]);
-        let mut layout = layout_with_references(ValueType::Reference(target.clone()), &references);
-        let identity_bytes = roomy(|bounds, _storage| {
-            PackedLayout::reference_identity_bytes(&reference, bounds)
-                .expect("fixed reference identity prepares")
-        });
-        let schema = SharedArc::get_mut(&mut layout.schema).expect("test layout has one owner");
-        let object = &mut schema.populations[0].objects[0];
-        let variant = &mut object.variants[0];
-        let field = &mut variant.fields[0];
-        field.value = PackedValueType::Reference {
-            target,
-            references: vec![reference.clone()],
-            identity_bytes: vec![identity_bytes],
-            bits: 1,
-        };
-        variant.bit_len = 1;
-        object.payload_bits = 1;
-        schema.field_descriptors[0].bit_len = 1;
-        schema.bit_len = 2;
-        let (row, issuer) = PayloadIssuer::try_new(8, 2).expect("fixed reference schema issues");
-        schema.row = row;
-        schema.payload_issuer = issuer;
-
-        let packed = pack(
-            &layout,
-            &state_with_value(Value::Reference(reference.clone())),
-        )
-        .expect("fixed reference state packs");
-        packed
-            .with_row_view(|row| {
-                let field = RowLayout::field(&layout, layout.schema().field_id(0))
-                    .expect("field handle resolves");
-                let ValueRef::Reference(identity) =
-                    RowLayout::read(&layout, row, &field).expect("fixed reference reads")
-                else {
-                    panic!("fixed reference keeps the typed reference view");
+    fn packed_scalar_and_reference_share_the_checked_row() {
+        super::super::origin_custody_tests::fixture(|system, _| {
+            super::super::key_purpose_tests::with_context(|ctx| {
+                let (parent, state, reference) = checked_parent_reference(&system);
+                let version = super::super::origin_custody_tests::cell(&system, "versionNumber");
+                let object = &state.state().populations[&parent.population][parent.key.as_str()];
+                let receiver = system
+                    .reference_model()
+                    .object_reference(
+                        &object.type_identity,
+                        &parent.key,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .expect("the referencing object is admitted");
+                let layout = system
+                    .native_packed_layout(ctx)
+                    .expect("packed layout preparation completes")
+                    .expect("the admitted fields have a packed layout");
+                let mut buffer = RowBuffer::new();
+                layout
+                    .encode(state, &mut buffer, ctx.bounds())
+                    .expect("the mixed row encodes");
+                let row = buffer
+                    .try_row(layout.row_schema())
+                    .expect("borrow the mixed row");
+                let field = |cell: &super::super::Cell| {
+                    layout
+                        .field_id(&cell.population, &receiver, &cell.field)
+                        .and_then(|id| RowLayout::field(&*layout, id))
+                        .expect("the checked field resolves")
                 };
-                let expected = roomy(|bounds, _storage| {
-                    PackedLayout::reference_identity_bytes(&reference, bounds)
-                        .expect("canonical reference identity encodes")
-                });
+                let ValueRef::BoundedInteger { lower, offset } =
+                    RowLayout::read(&*layout, row, &field(&version)).expect("the scalar reads")
+                else {
+                    panic!("the bounded version is stored inline");
+                };
+                assert_eq!(lower, &Integer::from(0_i64));
+                assert_eq!(offset, 1);
+                let ValueRef::Reference(identity) =
+                    RowLayout::read(&*layout, row, &field(&parent)).expect("the reference reads")
+                else {
+                    panic!("the mixed row lends the reference identity");
+                };
+                let expected = PackedLayout::reference_identity_bytes(reference, ctx.bounds())
+                    .expect("canonical reference identity encodes");
                 assert_eq!(identity.identity_bytes(), expected);
                 assert_eq!(identity.schema_id(), row.schema_id());
                 assert_eq!(identity.object(), reference.object().as_str());
                 assert_eq!(identity.object_type(), reference.object_type());
-            })
-            .expect("fixed reference row remains retained");
+                let unset = layout
+                    .field_id(&parent.population, reference, &parent.field)
+                    .and_then(|id| RowLayout::field(&*layout, id))
+                    .expect("the referenced object's parent field resolves");
+                assert_eq!(RowLayout::read(&*layout, row, &unset), Ok(ValueRef::Absent));
+            });
+        });
     }
 
     #[trace("FR-1097-AC-7")]
