@@ -704,6 +704,8 @@ fn run_product(
             refusal = Some(reason);
         } else if let Some(reason) = parsed.as_ref().and_then(outcome_result_cause) {
             refusal = Some(reason);
+        } else if let Some(reason) = route_decline_reason(&route_evidence) {
+            refusal = Some(reason);
         } else if refusal.is_none() {
             refusal =
                 Some("product outcome contains an incomplete or unsupported result".to_owned());
@@ -713,15 +715,12 @@ fn run_product(
         refusal = Some("stdout lacks a complete filament-outcome/1 analysis document".to_owned());
     }
     if !route_qualified && refusal.is_none() {
-        refusal = Some(format!(
-            "expected executed backend {}; observed {:?}",
-            product.expected_backend, observed_backends
-        ));
-    }
-    if !route_qualified && !timed_out {
-        if let Some(reason) = route_decline_reason(&route_evidence) {
-            refusal = Some(reason);
-        }
+        refusal = route_decline_reason(&route_evidence).or_else(|| {
+            Some(format!(
+                "expected executed backend {}; observed {:?}",
+                product.expected_backend, observed_backends
+            ))
+        });
     }
     let semantic_outcome = parsed
         .as_ref()
@@ -962,18 +961,23 @@ fn valid_core_outcome(outcome: &Value) -> bool {
             && optional_certificate_identity_is_valid(item)
             && match record.get("settled_by").and_then(Value::as_str) {
                 Some("result") => {
-                    record
+                    let backend = record
                         .get("backend")
                         .and_then(Value::as_str)
-                        .is_some_and(|backend| !backend.is_empty())
-                        && matches!(
-                            item["category"].as_str(),
-                            Some("success" | "violation" | "incomplete")
-                        )
-                        && record
-                            .get("result")
-                            .and_then(Value::as_str)
-                            .is_some_and(|result| !result.is_empty())
+                        .is_some_and(|backend| !backend.is_empty());
+                    let category = matches!(
+                        item["category"].as_str(),
+                        Some("success" | "violation" | "incomplete")
+                    );
+                    let result = record.get("result").and_then(Value::as_str);
+                    backend
+                        && category
+                        && result.is_some_and(|result| !result.is_empty())
+                        && match result {
+                            Some("proved") => valid_proof_summary(item),
+                            Some("refuted") => valid_concrete_counterexample(item),
+                            _ => true,
+                        }
                 }
                 Some("diagnostic" | "disposition") => {
                     record.get("diagnostic").is_some_and(|diagnostic| {
@@ -1004,23 +1008,49 @@ fn optional_certificate_identity_is_valid(item: &Value) -> bool {
     let Some(identity) = identity.as_object() else {
         return false;
     };
-    let Some(node_id) = identity.get("node_id").and_then(Value::as_object) else {
+    let Some(node_id) = identity.get("node_id") else {
         return false;
     };
     identity
         .get("model")
         .and_then(Value::as_str)
         .is_some_and(|model| !model.is_empty())
-        && identity.get("ordinal").and_then(Value::as_u64).is_some()
-        && node_id.get("ordinal").and_then(Value::as_u64).is_some()
-        && node_id
-            .get("package")
-            .and_then(Value::as_str)
-            .is_some_and(|package| !package.is_empty())
-        && node_id
-            .get("path")
-            .and_then(Value::as_array)
-            .is_some_and(|path| !path.is_empty())
+        && identity
+            .get("ordinal")
+            .and_then(Value::as_u64)
+            .is_some_and(|ordinal| u32::try_from(ordinal).is_ok())
+        && serde_json::from_value::<filament_contract_model::CertificateNodeId>(node_id.clone())
+            .is_ok()
+}
+
+fn valid_proof_summary(item: &Value) -> bool {
+    item["basis"]["type"]
+        .as_str()
+        .is_some_and(|basis| !basis.is_empty())
+        && matches!(
+            item["certification"].as_str(),
+            Some("certified" | "uncertified" | "trusted")
+        )
+}
+
+fn valid_concrete_counterexample(item: &Value) -> bool {
+    let counterexample = &item["counterexample"];
+    counterexample.is_object()
+        && counterexample["kind"]
+            .as_str()
+            .is_some_and(|kind| !kind.is_empty())
+        && counterexample["trace"]
+            .as_str()
+            .is_some_and(|trace| !trace.is_empty())
+        && counterexample["prefix"]
+            .as_array()
+            .is_some_and(|prefix| !prefix.is_empty() && prefix.iter().all(Value::is_object))
+        && counterexample["loop"].is_array()
+        && counterexample
+            .get("trace_position")
+            .and_then(Value::as_u64)
+            .is_some()
+        && counterexample.get("initial_state").is_some()
 }
 
 fn product_route_evidence(
@@ -1450,6 +1480,7 @@ mod tests {
     fn a_refuted_en1_claim_still_reports_its_exploration_route() {
         let violation = json!({
             "format":"filament-outcome/1", "operation":"analyze",
+            "category":"violation",
             "aggregate":{"status":"incomplete","gaps":[{"reason":"not-proved"}]},
             "items":[{
                 "request_index":0,
@@ -1457,8 +1488,8 @@ mod tests {
                 "route":{"execution_class":"general","predicate_method":"en-1-closure"},
                 "accounting":{"method":"exploration"},
                 "exploration":{"states":"13","transitions":"65"},
-                "record":{"backend":"en-1","result":"refuted"},
-                "counterexample":{"kind":"formula","trace":"model"},
+                "record":{"backend":"en-1","settled_by":"result","result":"refuted"},
+                "counterexample":{"kind":"formula","trace":"observed","prefix":[{"state":0}],"loop":[],"initial_state":0,"trace_position":0},
                 "replay":{"reproduced":true}
             }]
         });
@@ -1676,13 +1707,13 @@ mod tests {
             "format":"filament-outcome/1", "operation":"analyze",
             "category":"success",
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"holds"},"certificate":{"identity":{"model":"example/counter","ordinal":0,"node_id":{"ordinal":0,"package":"example/counter","path":["claim"]}}}}]
+            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"holds"},"basis":{"type":"exhaustive"},"certification":"uncertified","certificate":{"identity":{"model":"example/counter","ordinal":0,"node_id":{"ordinal":0,"package":"example/counter","path":["claim"]}}}}]
         });
         let completed_without_optional_evidence = json!({
             "format":"filament-outcome/1", "operation":"analyze",
             "category":"success",
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"holds"}}]
+            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"proved"},"basis":{"type":"exhaustive"},"certification":"uncertified"}]
         });
         let incomplete = json!({
             "format":"filament-outcome/1", "operation":"analyze",
@@ -1725,7 +1756,7 @@ mod tests {
             "format":"filament-outcome/1", "operation":"analyze",
             "category":"violation",
             "aggregate":{"status":"incomplete","gaps":[{"request_index":0,"reason":"not-proved"}]},
-            "items":[{"request_index":0,"category":"violation","record":{"settled_by":"result","backend":"en-1","result":"refuted"},"counterexample":{"kind":"formula"},"replay":{"reproduced":true,"target":{"state_clause":"NotSolved"}}}]
+            "items":[{"request_index":0,"category":"violation","record":{"settled_by":"result","backend":"en-1","result":"refuted"},"counterexample":{"kind":"formula","trace":"observed","prefix":[{"state":0}],"loop":[],"initial_state":0,"trace_position":0},"replay":{"reproduced":true,"target":{"state_clause":"NotSolved"}}}]
         });
         assert!(!has_complete_analysis_result(&violation));
         assert!(has_terminal_analysis_result(&violation));
@@ -1733,7 +1764,7 @@ mod tests {
             "format":"filament-outcome/1", "operation":"analyze",
             "category":"violation",
             "aggregate":{"status":"incomplete","gaps":[{"request_index":0,"reason":"not-proved"}]},
-            "items":[{"request_index":0,"category":"violation","record":{"settled_by":"result","backend":"en-1","result":"refuted"}}]
+            "items":[{"request_index":0,"category":"violation","record":{"settled_by":"result","backend":"en-1","result":"refuted"},"counterexample":{"kind":"formula","trace":"observed","prefix":[{"state":0}],"loop":[],"initial_state":0,"trace_position":0}}]
         });
         assert!(has_terminal_analysis_result(
             &violation_without_optional_evidence
@@ -1751,7 +1782,7 @@ mod tests {
             "items":[{
                 "request_index":0,"category":"success",
                 "record":{"settled_by":"result","backend":"en-1","result":"proved"},
-                "certificate":{"identity":{"model":"","ordinal":"zero","node_id":{}}}
+                "certificate":{"identity":{"model":"model","ordinal":0,"node_id":{"package":"pkg","path":[true],"ordinal":0}}}
             }]
         });
         assert!(!valid_core_outcome(&malformed_identity));
