@@ -670,7 +670,7 @@ fn guided_model_test_reports_suite_step_limit_separately() {
         let actual = run(root, checked_package, request.clone(), &BTreeMap::new());
         assert_eq!(
             actual.0,
-            fsl_semantics::catalog::Category::Incomplete.exit_code(),
+            filament_semantic_value::catalog::Category::Incomplete.exit_code(),
             "an incomplete guided qualification must fail the command: {actual:?}"
         );
         assert_eq!(
