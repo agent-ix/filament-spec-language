@@ -439,6 +439,7 @@ pub(super) fn run(
             progress: *progress,
             validated_prefix: 0,
             window,
+            source_indices: None,
         };
         super::run_finite_window_core(
             (context.clause, context.key),

@@ -10,23 +10,25 @@
 //! which are then read as on-time.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use filament_checked::model::temporal::Activation;
 use fsl_eval::temporal::{LateObservation, Lateness};
 
-use super::temporal::{refused, AdmittedLate, LateEntry};
+use super::temporal::{native_allocation_disposition, refused, AdmittedLate, LateEntry};
 use super::ClauseDisposition;
+use fsl_foundation::progress::ProgressAssertion;
 use fsl_replay_spine::spine::trace_input::{
     document_identity, eval_cover, interval_at, observation_identity, LateInputs,
-    TimestampedMissingValuation, TimestampedObservation, TimestampedWindow, TraceInput,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedReadView, TimestampedWindow,
+    TraceInput,
 };
-use fsl_foundation::progress::ProgressAssertion;
 
 /// A timestamped trace with its late observations taken out.
 pub(super) struct Screened {
     /// The trace of the on-time observations, the admitted late ones
     /// included, in input order.
-    pub(super) trace: TraceInput,
+    pub(super) trace: Option<TraceInput>,
     /// The `late` list, when a late-data cutoff is selected; each entry's
     /// `anchors` are filled once canonical positions exist.
     pub(super) late: Option<Vec<LateEntry>>,
@@ -39,6 +41,210 @@ pub(super) struct Screened {
     /// The input positions of the observations `trace` keeps, in input
     /// order.
     pub(super) kept: Vec<usize>,
+}
+
+/// Classify a borrowed timestamped view without materializing its window.
+/// The retained listing positions become the source map of a compact read
+/// view, while window metadata continues to use the original positions.
+#[ix_trace_rs::implements("FR-643-AC-29")]
+pub(super) fn screen_view(
+    view: &TimestampedReadView<'_>,
+) -> Result<Option<Screened>, Box<ClauseDisposition>> {
+    let late_inputs = &view.window.late;
+    let Some(cutoff) = late_inputs.cutoff else {
+        if late_inputs.admit_late.is_empty() {
+            return Ok(None);
+        }
+        let mut kept = Vec::new();
+        reserve_screen_rows(&mut kept, view.len())?;
+        for index in 0..view.len() {
+            if let Some(position) = view.source_index(index) {
+                kept.push(position);
+            }
+        }
+        let mut unmatched = Vec::new();
+        reserve_screen_rows(&mut unmatched, late_inputs.admit_late.len())?;
+        for name in &late_inputs.admit_late {
+            unmatched.push(try_clone_screen_text(name)?);
+        }
+        return Ok(Some(Screened {
+            trace: None,
+            late: None,
+            admitted: Vec::new(),
+            unmatched,
+            lateness: Lateness::default(),
+            kept,
+        }));
+    };
+    let cover = eval_cover(view.window.cover);
+    let mut arrival = view.progress.watermark;
+    let mut kept = Vec::new();
+    let mut late = Vec::new();
+    let mut excluded = Vec::new();
+    let mut admitted = Vec::new();
+    let mut admitted_names = Vec::new();
+    reserve_screen_rows(&mut kept, view.len())?;
+    reserve_screen_rows(&mut late, view.len())?;
+    reserve_screen_rows(&mut excluded, view.len())?;
+    reserve_screen_rows(&mut admitted, view.len())?;
+    reserve_screen_rows(&mut admitted_names, view.len())?;
+    for index in 0..view.len() {
+        let Some(observed) = view.get(index) else {
+            return Err(Box::new(ClauseDisposition::EvaluateFault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "temporal",
+                    "timestamped-view-index-is-present",
+                ),
+            )));
+        };
+        let Some(position) = view.source_index(index) else {
+            return Err(Box::new(ClauseDisposition::EvaluateFault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "temporal",
+                    "timestamped-view-index-is-present",
+                ),
+            )));
+        };
+        let interval = interval_at(late_inputs, position);
+        arrival = late_inputs
+            .arrivals
+            .get(position)
+            .copied()
+            .flatten()
+            .unwrap_or(arrival);
+        let instant = cover.latest_instant(observed.stamp, interval);
+        let identity = try_screen_identity(observed.authority, observed.identity)?;
+        let index = u64::try_from(position).unwrap_or(u64::MAX);
+        if cutoff.is_late(instant, arrival) {
+            if late_inputs.admit_late.contains(&identity) {
+                admitted.push(AdmittedLate {
+                    position: index,
+                    observation: try_clone_screen_text(&identity)?,
+                });
+                admitted_names.push(identity);
+            } else {
+                late.push(LateEntry {
+                    position: index,
+                    observation: try_clone_screen_text(&identity)?,
+                    stamp: instant,
+                    arrival,
+                    anchors: Vec::new(),
+                });
+                excluded.push(LateObservation {
+                    observation: identity,
+                    stamp: observed.stamp,
+                    interval,
+                    arrival,
+                });
+                continue;
+            }
+        }
+        kept.push(position);
+    }
+    if kept.is_empty() {
+        return Err(Box::new(refused("invalid-value", BTreeMap::new())));
+    }
+    let unmatched_count = late_inputs
+        .admit_late
+        .iter()
+        .filter(|name| !admitted_names.iter().any(|admitted| admitted == *name))
+        .count();
+    let mut unmatched = Vec::new();
+    reserve_screen_rows(&mut unmatched, unmatched_count)?;
+    for name in &late_inputs.admit_late {
+        if !admitted_names.iter().any(|admitted| admitted == name) {
+            unmatched.push(try_clone_screen_text(name)?);
+        }
+    }
+    Ok(Some(Screened {
+        trace: None,
+        late: Some(late),
+        lateness: Lateness {
+            cutoff: Some(cutoff),
+            arrivals: Vec::new(),
+            late: excluded,
+            admitted: admitted_names,
+        },
+        admitted,
+        unmatched,
+        kept,
+    }))
+}
+
+fn reserve_screen_rows<T>(
+    rows: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), Box<ClauseDisposition>> {
+    rows.try_reserve_exact(additional).map_err(|_| {
+        Box::new(native_allocation_disposition(
+            additional.saturating_mul(std::mem::size_of::<T>()),
+        ))
+    })
+}
+
+fn try_clone_screen_text(text: &str) -> Result<String, Box<ClauseDisposition>> {
+    let mut cloned = String::new();
+    cloned
+        .try_reserve_exact(text.len())
+        .map_err(|_| Box::new(native_allocation_disposition(text.len())))?;
+    cloned.push_str(text);
+    Ok(cloned)
+}
+
+fn try_screen_identity(authority: &str, document: &str) -> Result<String, Box<ClauseDisposition>> {
+    let index = if authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
+        document
+            .split_once('#')
+            .map_or(document, |(index, _)| index)
+            .parse::<u64>()
+            .ok()
+    } else {
+        None
+    };
+    let identity_len = index.map_or(document.len(), |index| {
+        if index == 0 {
+            1
+        } else {
+            usize::try_from(index.ilog10().saturating_add(1)).unwrap_or(20)
+        }
+    });
+    let requested = authority
+        .len()
+        .saturating_mul(2)
+        .saturating_add(identity_len)
+        .saturating_add(32);
+    let mut identity = String::new();
+    identity
+        .try_reserve_exact(requested)
+        .map_err(|_| Box::new(native_allocation_disposition(requested)))?;
+    if let Some(index) = index {
+        write!(
+            identity,
+            "{}:{}{}:{}",
+            authority.len(),
+            authority,
+            identity_len,
+            index
+        )
+    } else {
+        write!(
+            identity,
+            "{}:{}{}:{}",
+            authority.len(),
+            authority,
+            identity_len,
+            document
+        )
+    }
+    .map_err(|_| {
+        Box::new(ClauseDisposition::EvaluateFault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "temporal",
+                "screened-identity-is-formattable",
+            ),
+        ))
+    })?;
+    Ok(identity)
 }
 
 /// FR-966 "Interval stamp admission": the first observation, in input order,
@@ -81,11 +287,11 @@ pub(super) fn screen(
             return Ok(None);
         }
         return Ok(Some(Screened {
-            trace: TraceInput::Timestamped {
+            trace: Some(TraceInput::Timestamped {
                 observations: observations.to_vec(),
                 progress,
                 window: Box::new(window.clone()),
-            },
+            }),
             late: None,
             admitted: Vec::new(),
             unmatched: late_inputs.admit_late.clone(),
@@ -174,14 +380,14 @@ pub(super) fn screen(
         ..window.clone()
     };
     Ok(Some(Screened {
-        trace: TraceInput::Timestamped {
+        trace: Some(TraceInput::Timestamped {
             observations: kept
                 .iter()
                 .filter_map(|(position, _)| observations.get(*position).cloned())
                 .collect(),
             progress,
             window: Box::new(on_time),
-        },
+        }),
         late: Some(late),
         lateness: Lateness {
             cutoff: Some(cutoff),
