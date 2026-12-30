@@ -930,16 +930,18 @@ mod prob_key_hash_tests {
 
     fn key(
         model: Vec<u8>,
+        monitor: Option<MonitorState>,
         accumulator: Option<Accumulator>,
+        pending: Option<Pending>,
         certificate_state: Option<ProbabilityProductKey>,
     ) -> ProbKey {
         ProbKey {
             binding: None,
             activation_binding: None,
             model,
-            monitor: None,
+            monitor,
             accumulator,
-            pending: None,
+            pending,
             certificate_state,
         }
     }
@@ -955,16 +957,35 @@ mod prob_key_hash_tests {
                 total_sum: rational.clone(),
             })
         };
-        let left = key(vec![1, 2], accumulator(), None);
+        let pending = || {
+            Some(Pending {
+                identity: item
+                    .boxed(fsl_eval::simulation::model::ScheduledIdentity {
+                        operation: "test-operation".to_owned(),
+                        receiver: item::fixture::object_reference(item, "1", "n"),
+                        arguments: Vec::new(),
+                    })
+                    .expect("pending identity"),
+                random: item.boxed(Vec::new()).expect("pending values"),
+                identity_bytes: vec![4, 5, 6],
+            })
+        };
+        let monitor = Some(MonitorState::Measure {
+            remaining: 3,
+            phase: MeasurePhase::Active,
+        });
+        let left = key(vec![1, 2], monitor, accumulator(), pending(), None);
         let same_identity = key(
             vec![1, 2],
+            monitor,
             accumulator(),
+            pending(),
             Some(ProbabilityProductKey::from_canonical_bytes(vec![9])),
         );
         assert_eq!(left, same_identity);
         assert_eq!(hash(&left), hash(&same_identity));
 
-        let distinct = key(vec![1, 3], accumulator(), None);
+        let distinct = key(vec![1, 3], monitor, accumulator(), pending(), None);
         assert_ne!(left, distinct);
     }
 }
