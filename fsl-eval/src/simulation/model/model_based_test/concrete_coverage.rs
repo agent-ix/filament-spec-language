@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 
 use super::super::{
     check_model_bounds, identity_limits, rebuild_model_trace, ModelRunView, ModelShrinkError,
-    ModelSimState, ModelSystem, TraceInitial,
+    ModelSimState, ModelSystem, TraceInitial, WalkMemo,
 };
 use crate::context::EvalContext;
 use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceStep, StateKey};
@@ -505,6 +505,7 @@ fn close(
         })
         .collect();
     let mut visits = 0usize;
+    let memo = WalkMemo::new();
     // Retaining each actual continuation keeps root and setup provenance in
     // the native state. A shared state key alone cannot merge two paths.
     while let Some(current) = pending.pop_front() {
@@ -513,59 +514,46 @@ fn close(
             .outgoing
             .begin(&current.key, bytes)
             .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
-        let successors = match order::expand(&view, &current.state, identity_limits(), ctx)
-            .map_err(BoundedCoverageStop::Ordering)?
-        {
+        let expansion = memo
+            .ordered_expansion(system, &current.state, &current.key, ctx)
+            .map_err(BoundedCoverageStop::Ordering)?;
+        let successors = match expansion.as_ref() {
             order::Expanded::Successors { successors, .. } => successors,
             order::Expanded::Stopped(cause) => {
                 cancelled(ctx)?;
-                return Err(BoundedCoverageStop::Expansion(Box::new(cause)));
+                return Err(BoundedCoverageStop::Expansion(Box::new(cause.clone())));
             }
         };
-        let mut previous = None::<Arc<ConcreteModelEdge>>;
-        for successor in successors {
+        let edges = feasible.append_model_expansion(
+            &catalog::CatalogBinding {
+                source_key: &current.key,
+                incoming: current.incoming.as_ref(),
+                publish_row: new_row,
+            },
+            system,
+            &current.state,
+            expansion.as_ref(),
+            ctx,
+            &mut catalog::CatalogBuildBudget {
+                remaining_bytes: bytes,
+                transition_visits: &mut visits,
+                limits,
+            },
+        )?;
+        for (successor, edge) in successors.iter().zip(edges) {
             cancelled(ctx)?;
-            if visits == limits.max_transition_visits {
-                return Err(BoundedCoverageStop::TransitionLimit(
-                    limits.max_transition_visits,
-                ));
-            }
-            visits += 1;
-            let ordinal = previous
-                .as_ref()
-                .filter(|edge| edge.transition == successor.transition)
-                .map_or(0, |edge| edge.ordinal + 1);
-            let edge = ConcreteModelEdge {
-                source: current.key.clone(),
-                transition: successor.transition,
-                ordinal,
-                target: successor.key.clone(),
-            };
-            let edge = feasible
-                .record(edge, current.incoming.as_ref(), bytes)
-                .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
-            if new_row {
-                feasible
-                    .outgoing
-                    .append(edge.clone(), bytes)
-                    .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
-            }
             if current.remaining > 1 {
                 if contexts == limits.max_contexts {
                     return Err(BoundedCoverageStop::ContextLimit(limits.max_contexts));
                 }
                 contexts += 1;
                 pending.push_back(Continuation {
-                    state: successor.state,
-                    key: successor.key,
-                    incoming: Some(edge.clone()),
+                    state: successor.state.clone(),
+                    key: successor.key.clone(),
+                    incoming: Some(edge),
                     remaining: current.remaining - 1,
                 });
             }
-            previous = Some(edge);
-        }
-        if new_row {
-            feasible.outgoing.finish();
         }
     }
     cancelled(ctx)

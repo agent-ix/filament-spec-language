@@ -581,14 +581,14 @@ fn finite_model_test_defaults_to_guided_through_the_ordinary_run_route() {
 fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() {
     let model = MODEL.replace("  n: Int[0, 5];", "  n: Int[0, 5];\n  note: Boolean?;");
     let directory = fixture_with_model_and_program(&model, PROGRAM);
+    let initial_path = directory.path().join("initial.json");
+    let mut initial: Value =
+        serde_json::from_slice(&std::fs::read(&initial_path).unwrap()).unwrap();
+    initial["populations"][0]["objects"][0]["fields"]["note"] = json!({"absent": {}});
+    std::fs::write(&initial_path, serde_json::to_vec(&initial).unwrap()).unwrap();
     let mut request = model_test("Ready");
     request["model_based_test"]["max_value_bits"] = json!(8);
-    let actual = run(
-        directory.path(),
-        false,
-        request,
-        &BTreeMap::new(),
-    );
+    let actual = run(directory.path(), false, request, &BTreeMap::new());
 
     assert_eq!(actual.0, 20, "{}", actual.1);
     assert_eq!(actual.1["code"], "invalid_runtime_input", "{}", actual.1);
@@ -650,7 +650,7 @@ fn guided_catalog_is_rebuilt_when_program_source_changes() {
     );
 }
 
-#[trace("FR-1074-AC-6")]
+#[trace("FR-1074-AC-5", "FR-1074-AC-6")]
 #[test]
 fn guided_model_test_reports_suite_step_limit_separately() {
     let directory = fixture();
@@ -671,16 +671,22 @@ fn guided_model_test_reports_suite_step_limit_separately() {
         }
     });
 
-    let actual = run(root, false, request, &BTreeMap::new());
-    assert_eq!(actual.0, 0, "{actual:?}");
-    assert_eq!(
-        actual.1["model_based_test"]["guided"]["status"],
-        "incomplete"
-    );
-    assert_eq!(
-        actual.1["model_based_test"]["guided"]["cause"],
-        "suite-step-limit"
-    );
+    for checked_package in [false, true] {
+        let actual = run(root, checked_package, request.clone(), &BTreeMap::new());
+        assert_eq!(
+            actual.0,
+            filament_semantic_value::catalog::Category::Incomplete.exit_code(),
+            "an incomplete guided qualification must fail the command: {actual:?}"
+        );
+        assert_eq!(
+            actual.1["model_based_test"]["guided"]["status"],
+            "incomplete"
+        );
+        assert_eq!(
+            actual.1["model_based_test"]["guided"]["cause"],
+            "suite-step-limit"
+        );
+    }
 }
 
 #[trace("FR-1039-AC-20", "FR-940-AC-71", "FSpec-FR-190-AC-10")]

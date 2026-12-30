@@ -22,7 +22,7 @@ use super::super::super::{
     draw_model_sample_with_memo, finish_drawn_model_sample_timed, ModelFinding, ModelRunView,
     ModelSampleError, ModelTrace, ModelTransition, SampledRuns, WalkMemo,
 };
-use super::catalog::{CoverageIndex, PreparedTransitionCatalog};
+use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
 use super::{
     assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
@@ -523,8 +523,8 @@ impl DrawnCandidate<'_, '_> {
 struct CandidateScore {
     ordinal: u64,
     case: GuidedCoverageCase,
-    new_edges: BTreeSet<usize>,
-    new_pairs: BTreeSet<usize>,
+    new_edges: BTreeSet<CatalogEdgeId>,
+    new_pairs: BTreeSet<CatalogPairId>,
     extra_edge_bytes: usize,
 }
 
@@ -554,7 +554,7 @@ impl CandidateScore {
         let mut new_edges = BTreeSet::new();
         let mut new_pairs = BTreeSet::new();
         let mut extra_edge_bytes = 0usize;
-        let mut previous_catalog_edge = None;
+        let mut previous_catalog_edge = None::<CatalogEdgeId>;
         for step in &trace.steps {
             let source = steps
                 .last()
@@ -624,8 +624,8 @@ impl CandidateScore {
 
 struct ReplayedCandidate {
     case: GuidedCoverageCase,
-    new_edges: BTreeSet<usize>,
-    new_pairs: BTreeSet<usize>,
+    new_edges: BTreeSet<CatalogEdgeId>,
+    new_pairs: BTreeSet<CatalogPairId>,
     model: ModelTrace,
     extra_edge_bytes: usize,
 }

@@ -369,10 +369,11 @@ pub(super) fn execute(
         fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let mut result =
         super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
+    let exit_code = guided_exit_code(record.exit_code(), guided.as_ref());
     result.guided = guided;
     let mut projected = super::output_owner();
     Ok(RunResult {
-        exit_code: record.exit_code(),
+        exit_code,
         value: super::super::NativeResult::model_based_test_document(
             &wire::ModelBasedTestDocument {
                 format: fsl_replay::spine::Label::new(),
@@ -385,6 +386,25 @@ pub(super) fn execute(
         requirements: None,
         sources: crate::Sources::default(),
     })
+}
+
+#[implements("FR-1074-AC-5")]
+pub(crate) fn guided_exit_code(
+    current: u8,
+    guided: Option<&wire::model_based_test_result::GuidedSuiteResult>,
+) -> u8 {
+    use wire::model_based_test_result::GuidedSuiteStatus;
+
+    if current != filament_semantic_value::catalog::Category::Success.exit_code() {
+        return current;
+    }
+
+    match guided.map(|result| result.status) {
+        None | Some(GuidedSuiteStatus::Bounded) => current,
+        Some(GuidedSuiteStatus::Incomplete | GuidedSuiteStatus::Stopped) => {
+            filament_semantic_value::catalog::Category::Incomplete.exit_code()
+        }
+    }
 }
 
 #[implements("FR-1074-AC-6")]
