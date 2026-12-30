@@ -10,6 +10,15 @@ the repository's existing `../qsl-1907/Hanoi.tla` module.
 | `markusak/BlockingQueue` | `3be640c84d4d490f8af3910f07d6d85c450440ed` | MIT, see `LICENSE-BLOCKING-QUEUE.md` |
 | `ongardie/raft.tla` | `6ecbdbcf1bcde2910367cdfd67f31b0bae447ddd` | CC BY 4.0, attribution in `raft.tla` |
 
+Scaled configs reuse the same pinned TLA+ Examples `Hanoi.tla`,
+`CoffeeCan.tla`, `TokenRing.tla` and `BlockingQueue.tla` modules listed above
+or in the existing repository path `../qsl-1907/Hanoi.tla`. The added
+`scaled/DieHardScaled.tla` is a parameterized bounded-instance form of the
+public `DieHard.tla` transition relation in this directory; it changes only
+fixed capacities and target from source literals to configuration constants.
+The FSL input generator is a benchmark-only adapter and does not add a product
+route.
+
 The Paxos module's TLC copy omits proof-only `TLAPS` imports and the Voting to
 Consensus refinement theorem instance. These declarations do not participate
 in Paxos's state variables, initialization, transition relation, or selected
