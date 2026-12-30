@@ -74,6 +74,7 @@ pub struct BorrowedRelation<'s, 'm> {
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
     root_source: super::sim_state::StateVersion,
+    root_limits: filament_exact::ValueLimits,
     binding: u64,
 }
 
@@ -227,6 +228,7 @@ impl<'m> ModelSystem<'m> {
             fixed_receivers,
             root_anchor,
             root_source,
+            root_limits: *ctx.bounds().limits(),
             root,
             binding,
         }))

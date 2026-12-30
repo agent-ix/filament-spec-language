@@ -523,7 +523,7 @@ fn package_census_bounds_the_creatable_population_before_expansion() {
 fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
     use fsl_eval::simulation::model::ModelFinding;
 
-    let world = World::with_profiles(
+    let mut world = World::with_profiles(
         Model {
             package: "test/borrowed-roots",
             alias: "M",
@@ -547,6 +547,14 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
             &[("x", &[("v", 1)])],
         ],
     );
+    let second = world
+        .documents
+        .snapshots
+        .get_mut(&world.initial[1])
+        .unwrap();
+    let mut snapshot: serde_json::Value = serde_json::from_slice(second).unwrap();
+    snapshot["anchor"]["name"] = json!("other_start");
+    *second = serde_json::to_vec(&snapshot).unwrap();
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let system = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
@@ -572,6 +580,7 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
                         else {
                             panic!("second initialization must violate Live");
                         };
+                        assert_ne!(&anchor, first.required_anchor()?);
                         assert_eq!(&anchor, initial.required_anchor()?);
                     }
                     3 => assert_eq!(rows[0], rows[2]), // Duplicate, skip finding traversal.
@@ -589,6 +598,20 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
     assert_eq!(system.generated_initial_count(), 3);
     assert_eq!(rows.len(), 3);
     assert_ne!(rows[0], rows[1]);
+
+    // A cached version cannot bypass a tighter value limit on the loan.
+    let tight = TestRoot::with_limits(
+        filament_exact::ValueLimits {
+            integer_bits: 1,
+            ..crate::route::value_limits()
+        },
+        &filament_exact::Cancel::new(),
+    );
+    assert!(relation
+        .with_admitted_root::<()>(&first, &tight.exec(), |_| panic!(
+            "oversized root published"
+        ))
+        .is_err());
 
     let foreign = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
     let foreign_initial = &foreign.initial_states(&ctx).unwrap()[0];

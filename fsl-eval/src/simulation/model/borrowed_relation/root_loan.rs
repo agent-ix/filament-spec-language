@@ -84,17 +84,18 @@ impl BorrowedRelation<'_, '_> {
                 .check_package_context_population_bound(initial, clause, ctx)?;
         }
         let packed;
-        let source = if self.root_source.matches(initial) {
-            &self.root
-        } else {
-            packed = self
-                .layout
-                .pack_strict(initial.state(), ctx.bounds(), ctx.builder())?
-                .ok_or(ModelKeyError::Unsupported(
-                    "initial state outside the prepared layout",
-                ))?;
-            &packed
-        };
+        let source =
+            if self.root_source.matches(initial) && self.root_limits == *ctx.bounds().limits() {
+                &self.root
+            } else {
+                packed = self
+                    .layout
+                    .pack_strict(initial.state(), ctx.bounds(), ctx.builder())?
+                    .ok_or(ModelKeyError::Unsupported(
+                        "initial state outside the prepared layout",
+                    ))?;
+                &packed
+            };
         let row = source.row_view().map_err(|_| super::stop(super::BROKEN))?;
         if !self.admits_row(row) {
             return Err(

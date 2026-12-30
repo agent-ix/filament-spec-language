@@ -303,10 +303,13 @@ impl BorrowedRelation<'_, '_> {
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &crate::context::EvalContext<'_>,
     ) -> Result<Evaluation<'a>, ExpansionFailure> {
+        // A rejected residual has no published value. When a register can
+        // exceed the caller's limit, test the relation before the C1 write.
+        let stage_filter = eval.bounds().limits().integer_bits >= 128;
         if let Some(probe) = self.system.input().native_probe() {
             probe.borrowed_operation(self.compiled.as_ref().is_some_and(|rows| {
                 let c = &rows.actions[action.object][action.operation];
-                c.write.is_some() || c.filters.is_some()
+                c.write.is_some() || (stage_filter && c.filters.is_some())
             }));
         }
         let Some(write) = self
@@ -314,7 +317,7 @@ impl BorrowedRelation<'_, '_> {
             .as_ref()
             .and_then(|rows| rows.actions[action.object][action.operation].write.as_ref())
         else {
-            if let Some(rows) = &self.compiled {
+            if let Some(rows) = self.compiled.as_ref().filter(|_| stage_filter) {
                 if let Some(filters) = &rows.actions[action.object][action.operation].filters {
                     if !action.assignments(index, &self.plan, row, stack, results)? {
                         return Ok(Evaluation::Disabled);
