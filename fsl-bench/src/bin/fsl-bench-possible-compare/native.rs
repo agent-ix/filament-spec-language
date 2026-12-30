@@ -269,6 +269,8 @@ fn validate_actions(label: &str, steps: &[Value], actions: &[String]) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -276,6 +278,44 @@ mod tests {
     use crate::workload::{Case, Workload};
 
     use super::{route, validate, validate_actions, Inputs, Route};
+
+    #[test]
+    #[ignore = "requires the linked Driver executable in QSL_POSSIBLE_DRIVER"]
+    #[trace("FR-628-AC-6")]
+    fn linked_driver_admits_counterparts_and_returns_the_oracles_first_witness() {
+        let driver = std::env::var_os("QSL_POSSIBLE_DRIVER").expect("linked Driver executable");
+        for model in Counterpart::ALL {
+            let expectation = model.expectation().expect("independent benchmark oracle");
+            let first_hit = expectation.actions.len();
+            let case = Case {
+                workload: Workload::Counterpart(model),
+                horizon: first_hit,
+                first_hit,
+                canonical_actions: Some(&expectation.actions),
+            };
+            let directory = tempfile::tempdir().expect("native request directory");
+            let request = Inputs::new(case, false)
+                .expect("authored native request")
+                .write_to(directory.path())
+                .expect("write authored source, model and snapshot");
+            let output = Command::new(&driver)
+                .arg("analyze")
+                .arg(request)
+                .args(["--format", "json"])
+                .current_dir(directory.path())
+                .output()
+                .expect("run the linked Driver");
+            let outcome = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+                panic!(
+                    "{model:?} returned invalid JSON: {error}\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+            if let Err(error) = validate(output.status.code(), &outcome, case, false) {
+                panic!("{model:?} did not establish its first witness: {error}\n{outcome}");
+            }
+        }
+    }
 
     #[test]
     #[trace("FR-628-AC-6")]

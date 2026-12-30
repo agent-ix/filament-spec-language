@@ -89,17 +89,16 @@ fn water_jugs(
 }
 
 fn pour(model: &mut Model, name: &str, from: &str, to: &str, capacity: u8) {
-    let source = format!("pre(self.{from})");
-    let destination = format!("pre(self.{to})");
-    let space = format!("({capacity} - {destination})");
+    // The field domains bound both amounts. Conservation and a full target
+    // or empty source uniquely determine how far a pour goes.
     action(
         model,
         name,
         &[from, to],
         &format!(
-            "{source} > 0 and {destination} < {capacity} and (\
-             ({source} <= {space} and self.{from} = 0 and self.{to} = {destination} + {source}) or \
-             ({source} > {space} and self.{from} = {source} - {space} and self.{to} = {capacity}))"
+            "pre(self.{from}) > 0 and pre(self.{to}) < {capacity} and \
+             self.{from} + self.{to} = pre(self.{from}) + pre(self.{to}) and \
+             (self.{from} = 0 or self.{to} = {capacity})"
         ),
     );
 }
