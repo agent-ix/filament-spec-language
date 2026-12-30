@@ -1733,6 +1733,9 @@ struct TransitionKeys {
 /// retains the Bare factory's observation authority with its admitted model.
 enum AdmittedModel {
     Source(StateModel),
+    // The admitted standalone copy has no source graph authority. A layout
+    // can retain its declarations without making another copy of the types.
+    Standalone(Arc<StateModel>),
     Package(fsl_package_read::PreparedProtocolModel),
 }
 
@@ -1743,6 +1746,7 @@ impl std::ops::Deref for AdmittedModel {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Source(model) => model,
+            Self::Standalone(model) => model,
             Self::Package(prepared) => prepared.model(),
         }
     }
@@ -3900,13 +3904,13 @@ impl<'a> ModelSystem<'a> {
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(
+                _ => AdmittedModel::Standalone(Arc::new(
                     fsl_package_read::bare::state_model_with_population_domains(
                         selections,
                         types.checked_copy(bounds, storage)?,
                         normalized_models,
                     )?,
-                ),
+                )),
             },
         };
         let populations = model.populations();

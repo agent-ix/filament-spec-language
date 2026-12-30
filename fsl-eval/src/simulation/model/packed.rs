@@ -75,21 +75,62 @@ struct PackedSchema {
 /// Keep the original checked declarations alive. No copies of member types,
 /// union positions or nested descriptors are needed to borrow a child.
 #[derive(Debug, Default)]
-struct CompositeDescriptors(Option<Arc<dyn TypeEnvironmentOwner>>);
+enum CompositeDescriptors {
+    #[default]
+    Empty,
+    Shared(Arc<dyn TypeEnvironmentOwner>),
+    Standalone(Arc<fsl_semantics::model::state::StateModel>),
+}
 
 impl CompositeDescriptors {
+    fn for_system(system: &ModelSystem<'_>) -> Option<Self> {
+        if let super::AdmittedModel::Standalone(model) = &system.model {
+            return Some(Self::Standalone(Arc::clone(model)));
+        }
+        let owner = system.reference_model().retained_type_environment_owner()?;
+        std::ptr::eq(owner.type_environment(), system.types)
+            .then(|| Self::Shared(Arc::clone(owner)))
+    }
+
+    fn environment(&self) -> Option<&filament_semantic_value::declaration::TypeEnvironment> {
+        match self {
+            Self::Empty => None,
+            Self::Shared(owner) => Some(owner.type_environment()),
+            Self::Standalone(model) => Some(model.type_environment()),
+        }
+    }
+
     fn iter(&self) -> impl Iterator<Item = (filament_exact::NodeKey, &PackedCompositeShape)> {
-        self.0.iter().flat_map(|owner| {
-            owner.type_environment().composites().map(|declaration| {
-                (declaration.key(), declaration.shape())
-            })
+        self.environment().into_iter().flat_map(|environment| {
+            environment
+                .composites()
+                .map(|declaration| (declaration.key(), declaration.shape()))
         })
     }
 }
 
+// Preserve the original layout comparison. Record names and the provenance
+// of a union member binding do not change the shape of its encoded slots.
 impl PartialEq for CompositeDescriptors {
     fn eq(&self, other: &Self) -> bool {
-        self.iter().eq(other.iter())
+        use PackedCompositeShape::{Record, Tuple, Union};
+
+        let mut right = other.iter();
+        self.iter().all(|(key, shape)| {
+            let Some((other_key, other_shape)) = right.next() else {
+                return false;
+            };
+            key == other_key && match (shape, other_shape) {
+                (Record(left), Record(right)) => left.iter()
+                    .map(|field| (field.presence(), field.value_type()))
+                    .eq(right.iter().map(|field| (field.presence(), field.value_type()))),
+                (Tuple(left), Tuple(right)) => left == right,
+                (Union(left), Union(right)) => left.iter()
+                    .map(|member| (member.identifier(), member.positions()))
+                    .eq(right.iter().map(|member| (member.identifier(), member.positions()))),
+                _ => false,
+            }
+        }) && right.next().is_none()
     }
 }
 
@@ -1264,14 +1305,7 @@ impl PackedLayout {
         let composites = if count == 0 {
             CompositeDescriptors::default()
         } else {
-            let owner = system
-                .reference_model()
-                .retained_type_environment_owner()
-                .ok_or_else(invalid)?;
-            if !std::ptr::eq(owner.type_environment(), system.types) {
-                return Err(invalid());
-            }
-            CompositeDescriptors(Some(Arc::clone(owner)))
+            CompositeDescriptors::for_system(system).ok_or_else(invalid)?
         };
         let mut composite_record_bases = HashMap::new();
         composite_record_bases
@@ -1933,11 +1967,11 @@ impl PackedLayout {
     ) -> Option<&PackedCompositeShape> {
         // Keys were prepared in the immutable environment's declaration order.
         // Use the borrowed keys here so a read never clones a declaration key.
-        let owner = self.schema.composites.0.as_ref()?;
+        let environment = self.schema.composites.environment()?;
         self.schema
             .composite_node_bytes
             .iter()
-            .zip(owner.type_environment().composites())
+            .zip(environment.composites())
             .find(|((candidate, _), _)| candidate == key)
             .map(|(_, declaration)| declaration.shape())
     }
@@ -7885,7 +7919,7 @@ mod tests {
             &composite_storage,
         )
         .expect("fixture declarations are admitted");
-        let composites = CompositeDescriptors(Some(Arc::new(environment)));
+        let composites = CompositeDescriptors::Shared(Arc::new(environment));
         let (row, payload_issuer) = PayloadIssuer::try_new(16, 65).expect("dynamic test schema");
         let field = PackedField {
             key: declaration("field"),
@@ -8787,6 +8821,26 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
+    fn standalone_descriptor_uses_the_admitted_copy_without_claiming_graph_authority() {
+        super::super::origin_custody_tests::fixture(|source, bare| {
+            let mut request = source.worker_request.clone();
+            request.input.types = bare.input().types;
+            let mixed = super::super::key_purpose_tests::with_context(|ctx| {
+                ModelSystem::new(request, ctx)
+            }).unwrap();
+            let descriptors = CompositeDescriptors::for_system(&mixed).unwrap();
+            assert!(mixed.reference_model().retained_type_environment_owner().is_none());
+            assert!(std::ptr::eq(
+                descriptors.environment().unwrap(),
+                mixed.reference_model().type_environment()
+            ));
+            drop(mixed);
+            assert_eq!(descriptors.environment().unwrap(), bare.input().types);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
     fn row_payload_round_trips_record_tuple_and_union_identity_and_children() {
         use filament_exact::Presence;
         use filament_semantic_value::declaration::{
@@ -8835,8 +8889,8 @@ mod tests {
                     Vec::new(),
                     bounds,
                 );
-                let owner = layout.schema.composites.0.as_ref().unwrap();
-                let original = owner.type_environment().composites().next().unwrap();
+                let environment = layout.schema.composites.environment().unwrap();
+                let original = environment.composites().next().unwrap();
                 assert!(std::ptr::eq(
                     layout.composite_shape(&key).unwrap(),
                     original.shape()
