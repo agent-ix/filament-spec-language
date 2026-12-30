@@ -4559,22 +4559,30 @@ fn project_clock_union_resets(
             .then(left.start.cmp(&right.start))
             .then(left.end.cmp(&right.end))
     });
-    let mut merged_regions: Vec<CheckedSourceRegion> = Vec::new();
-    for region in use_regions {
-        let locus = fsl_semantics::check::SourceUseLocus::Root(merged_regions.len());
+    // Compact overlapping rows in the sorted allocation itself. Keeping the
+    // input `use_regions` alive while growing a second equally large vector
+    // defeats the owner-lifetime goal for already ordered groups.
+    let mut write = 0;
+    for read in 0..use_regions.len() {
+        let locus = fsl_semantics::check::SourceUseLocus::Root(write);
         fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
-        if let Some(previous) = merged_regions
-            .last_mut()
-            .filter(|previous| previous.source == region.source && region.start <= previous.end)
-        {
-            previous.end = previous.end.max(region.end);
+        let merges_with_previous = write > 0
+            && use_regions[write - 1].source == use_regions[read].source
+            && use_regions[read].start <= use_regions[write - 1].end;
+        if merges_with_previous {
+            let end = use_regions[write - 1].end.max(use_regions[read].end);
+            use_regions[write - 1].end = end;
         } else {
-            merged_regions.push(region);
+            if read != write {
+                use_regions.swap(read, write);
+            }
+            write += 1;
         }
     }
+    use_regions.truncate(write);
     Ok(ClockUnionResetProjection {
         equality_keys,
-        use_regions: merged_regions,
+        use_regions,
     })
 }
 
