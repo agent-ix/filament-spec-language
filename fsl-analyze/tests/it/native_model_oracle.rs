@@ -3562,8 +3562,8 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
         probe
             .scalar_plans
             .load(std::sync::atomic::Ordering::Relaxed),
-        0,
-        "a root violation settles before scalar successor planning"
+        1,
+        "the packed scalar plan is prepared before root-first settlement"
     );
     assert_eq!(
         probe
