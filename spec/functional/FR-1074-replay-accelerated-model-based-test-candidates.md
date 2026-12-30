@@ -31,8 +31,8 @@ same setup, guards and coverage-closure bound. Candidate walks have a separate
 sampling bound. An edge is a concrete enabled transition
 including its typed identity and concrete endpoints. The transition-pair
 denominator consists of all pairs feasible consecutively on one admitted
-trace. Coverage counts a pair only after native replay observes both edges
-consecutively. Coverage-directed selection
+trace. Coverage counts a pair only after local semantic execution observes
+both edges consecutively. Coverage-directed selection
 uses a stable order to choose proposals against a committed coverage snapshot.
 Sampled or bounded observations do not establish global unreachability.
 Unfinished closure remains undetermined outside any explicitly closed bound.
