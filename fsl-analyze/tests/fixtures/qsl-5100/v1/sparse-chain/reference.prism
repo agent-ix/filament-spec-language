@@ -1,0 +1,7 @@
+dtmc
+module SparseChain
+  step : [0..10000] init 0;
+  [] step < 10000 -> (step'=step+1);
+endmodule
+
+label "target" = step = 10000;
