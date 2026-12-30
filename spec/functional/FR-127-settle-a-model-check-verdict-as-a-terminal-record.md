@@ -385,6 +385,17 @@ or its typed witness failure. The outcome passed to settlement SHALL remain
 bound to the originating subject, claim and method basis. The analyzer SHALL
 compose the engine report from the settled outcome and expose the actual
 executed route and applicable search counts to the product runner.
+The passive route observation SHALL include
+`execution_class: Option<ExecutedRouteClass>`. The closed route classes SHALL
+be `General`, `Compiled`, and `Mixed`, where `Mixed` means both general and
+compiled execution actually occurred for the observed request. The producer
+sets this field from dispatch that executed; an observer or consumer SHALL
+not infer it from backend, stage, checker name, or counts. `None` means the
+route was not exposed or did not execute. Adding the observation SHALL
+preserve the request's refusal, cancellation, deadline, and other
+interruption semantics, including when interruption occurs before admission.
+The shared `ExecutedRouteClass` SHALL be owned by `fsl-engine-kernel` and
+re-exported through `fsl-command::command` and `fsl-analyze::analyze`.
 
 ## Acceptance Criteria
 
@@ -411,6 +422,7 @@ executed route and applicable search counts to the product runner.
 | FR-127-AC-20 | A `FingerprintComplete` completion from any FR-126 exact-search route settles `inconclusive`, execution `completed`, result `inconclusive`, with FSpec FR-331 cause `fingerprint-collision-bound` and the selected fingerprint width, seed and key-input occurrence count; it carries no proof basis or certificate and never settles `proved`, `refuted` or `Holds`. The model route uses this map directly; protocol settlement uses `settle_protocol_check` with these same terminal semantics; state-graph and HP-5 outcomes use FR-169, HP-1 through HP-4 and HP-6 use FR-182, and refinement outcomes use FR-144, each delegating to the corresponding FR-127 cause semantics. | Test (TC-3244) |
 | FR-127-AC-21 | With `EvidenceMode::Off`, an `Inductive{depth: 1}` temporal proof with no certificate settles `proved`, `Proved{Inductive{depth: 1}, Uncertified}`, with no checker run or evidence emitted. An exact `Violated` result settles `refuted`, `decisive-counterexample` without independent replay. | Test |
 | FR-127-AC-22 | The two `EvidenceMode` variants preserve the concrete witness and implement the paired behavior: `Off` performs no independent check or evidence emission; `Checked` requests both where supported. Unknown and duplicate wire values fail. Finite induction supplies a basis without counts. Exhaustive matching covers every outcome above and preserves typed failures. | Compile controls and targeted tests |
+| FR-127-AC-23 | For passive `AnalyzeRouteObservation`, `execution_class` is `Some(General)`, `Some(Compiled)`, or `Some(Mixed)` only when the producer observed that actual dispatch for the request; it is `None` when dispatch did not occur or route class is not exposed. Changing or omitting an observer does not change the route, settled outcome, refusal, cancellation, deadline, or pre-admission interruption. No class is inferred from backend or stage. | Compile controls and route-observation tests |
 
 ## Dependencies
 

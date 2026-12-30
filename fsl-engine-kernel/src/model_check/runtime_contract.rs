@@ -13,6 +13,22 @@ use fsl_eval::simulation::Permutation;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
+/// Execution paths observed from the route that actually ran.
+///
+/// This value records dispatch evidence. It must be supplied by the producer
+/// that observed execution and must not be inferred from the selected backend.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutedRouteClass {
+    /// Every observed operation used general execution.
+    General,
+    /// Every observed operation used compiled execution.
+    Compiled,
+    /// The observed execution used both general and compiled paths.
+    Mixed,
+}
+
+pub use fsl_eval::temporal::{CompleteLoopObservation, ZeroCountProtocolAdmission};
+
 /// Opaque handle issued by one state store.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct StoreProductStateId {
@@ -476,5 +492,17 @@ mod compile_controls {
         accepted::<SamplingProduct>();
         accepted::<PlanningProduct>();
         accepted::<SymbolicProduct>();
+
+        fn checked_loop_contract<'a, Request, Edge>(
+            loop_observation: CompleteLoopObservation<'a, Request, Edge>,
+        ) {
+            let _request: &'a Request = loop_observation.original_request();
+            let _ordered_edges: &'a [Edge] = loop_observation.ordered_edges();
+            if let Some(admission) = loop_observation.protocol_admission() {
+                let _request: &'a Request = admission.original_request();
+                let _ordered_edges: &'a [Edge] = admission.ordered_edges();
+            }
+        }
+        let _ = checked_loop_contract::<(), ()>;
     }
 }

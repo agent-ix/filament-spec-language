@@ -300,7 +300,7 @@ impl ActionKernel for BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
-    ) -> Result<ExpansionSummary, ExpansionFailure> {
+    ) -> Result<ExpansionSummary, S::Error> {
         self.visit(parent, context, eval, scratch, sink, None)
     }
 }
@@ -381,7 +381,7 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
-    ) -> Result<ExpansionSummary, ExpansionFailure> {
+    ) -> Result<ExpansionSummary, S::Error> {
         self.visit(
             choice.parent,
             context,
@@ -456,16 +456,16 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
         selection: Option<ActionOccurrence>,
-    ) -> Result<ExpansionSummary, ExpansionFailure> {
+    ) -> Result<ExpansionSummary, S::Error> {
         let Some((binding, parent_id, visit, expected)) = context.relation else {
-            return Err(stop(BROKEN));
+            return Err(stop(BROKEN).into());
         };
         if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
             || expected.bytes() != parent.bytes()
             || self.layout.row_schema() != parent.schema()
         {
-            return Err(stop(BROKEN));
+            return Err(stop(BROKEN).into());
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut summary = ExpansionSummary::default();
@@ -479,7 +479,7 @@ impl BorrowedRelation<'_, '_> {
         let selected = match selection {
             Some(occurrence) => {
                 if !occurrence.issued_for(visit) {
-                    return Err(stop(BROKEN));
+                    return Err(stop(BROKEN).into());
                 }
                 let index = occurrence
                     .index_in(binding, parent_id)
@@ -530,9 +530,12 @@ impl BorrowedRelation<'_, '_> {
                     }
                     Evaluation::Packed(_) => None,
                     Evaluation::Disabled => {
-                        sink.observe(ExpansionEvent::Disabled {
-                            occurrence: occurrence.disabled(),
-                        })?;
+                        sink.observe(
+                            ExpansionEvent::Disabled {
+                                occurrence: occurrence.disabled(),
+                            },
+                            eval,
+                        )?;
                         continue;
                     }
                 };
@@ -617,11 +620,14 @@ impl BorrowedRelation<'_, '_> {
                     label: &label,
                 };
                 summary.enabled = true;
-                sink.observe(if post_state.bytes() == parent.bytes() {
-                    ExpansionEvent::EnabledSelfLoop(step)
-                } else {
-                    ExpansionEvent::Enabled(step)
-                })?;
+                sink.observe(
+                    if post_state.bytes() == parent.bytes() {
+                        ExpansionEvent::EnabledSelfLoop(step)
+                    } else {
+                        ExpansionEvent::Enabled(step)
+                    },
+                    eval,
+                )?;
             }
         }
         Ok(summary)

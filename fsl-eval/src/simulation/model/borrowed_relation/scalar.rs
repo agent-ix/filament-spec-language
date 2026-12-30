@@ -174,16 +174,16 @@ impl ActionKernel for NativeScalarRelation<'_> {
         eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
-    ) -> Result<ExpansionSummary, ExpansionFailure> {
+    ) -> Result<ExpansionSummary, S::Error> {
         let Some((binding, id, visit, expected)) = context.relation else {
-            return Err(stop(BROKEN));
+            return Err(stop(BROKEN).into());
         };
         if binding != self.binding
             || !Arc::ptr_eq(self.owner, context.owner)
             || parent.schema() != self.layout.row_schema()
             || !std::ptr::eq(parent.bytes(), expected.bytes())
         {
-            return Err(stop(BROKEN));
+            return Err(stop(BROKEN).into());
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let word = u64::from_le_bytes(parent.bytes().try_into().map_err(|_| stop(BROKEN))?);
@@ -194,16 +194,19 @@ impl ActionKernel for NativeScalarRelation<'_> {
         let mut enabled = false;
         let mut effects = Effects::default();
         let issue = |index| ActionOccurrence::general(binding, id, visit, NativeRowOrdinal(index));
-        let mut emit = |index: u32, post: Option<u64>| -> Result<(), ExpansionFailure> {
+        let mut emit = |index: u32, post: Option<u64>| -> Result<(), S::Error> {
             if u64::from(index) != meter.used() || index >= self.plan.action_count() {
-                return Err(stop(BROKEN));
+                return Err(stop(BROKEN).into());
             }
             meter.advance(eval)?;
             let occurrence = issue(u128::from(index));
             let Some(post) = post else {
-                return sink.observe(ExpansionEvent::Disabled {
-                    occurrence: occurrence.disabled(),
-                });
+                return sink.observe(
+                    ExpansionEvent::Disabled {
+                        occurrence: occurrence.disabled(),
+                    },
+                    eval,
+                );
             };
             let action = self
                 .bound
@@ -213,7 +216,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
             // The admitted parent supplies every untouched field, tag and membership bit.
             // read_results below validates each written rank, including unchanged writes.
             if (word ^ post) & !action.frame_mask(self.model).ok_or_else(|| stop(BROKEN))? != 0 {
-                return Err(stop(BROKEN));
+                return Err(stop(BROKEN).into());
             }
             let bytes = post.to_le_bytes();
             let post_state = RowRef::try_from_bytes(&bytes, self.layout.row_schema())
@@ -230,7 +233,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
                     eval,
                 )?;
                 if scratch.successor.as_slice() != bytes {
-                    return Err(stop(BROKEN));
+                    return Err(stop(BROKEN).into());
                 }
             }
             let step = StepRef {
@@ -247,11 +250,14 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 label: self.retained_label(id, occurrence)?,
             };
             enabled = true;
-            sink.observe(if post == word {
-                ExpansionEvent::EnabledSelfLoop(step)
-            } else {
-                ExpansionEvent::Enabled(step)
-            })
+            sink.observe(
+                if post == word {
+                    ExpansionEvent::EnabledSelfLoop(step)
+                } else {
+                    ExpansionEvent::Enabled(step)
+                },
+                eval,
+            )
         };
         let mut result = Ok(());
         let positions = self.plan.visit_positions(word, &mut |index, post| {
@@ -263,7 +269,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
         result?;
         let visited = positions.map_err(|_| stop(BROKEN))?;
         if visited != self.plan.action_count() || u64::from(visited) != meter.used() {
-            return Err(stop(BROKEN));
+            return Err(stop(BROKEN).into());
         }
         Ok(ExpansionSummary {
             candidates: meter.used(),
