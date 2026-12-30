@@ -873,14 +873,23 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
     let recomputed_key = system
         .native_transition_key_for_candidate(&emitted_successor, &mut key_ctx)
         .expect("the real candidate descriptor encodes canonically");
-    let fsl_eval::simulation::NativeTransitionKeyOutcome::Encoded(emitted_key) = emitted_successor
-        .transition_key
-        .as_ref()
-        .expect("successor carries its canonical key")
-    else {
-        panic!("successor key is encoded");
-    };
-    assert_eq!(recomputed_key.as_ref(), emitted_key.as_ref());
+    assert!(emitted_successor.transition_key.is_none());
+    // Only x is live in the synthetic predecessor. Compare the selected
+    // descriptor with the ordinary evaluator's x transition, independently
+    // of the inactive y slot and the provider's candidate enumeration.
+    let reference = fsl_eval::simulation::model::ModelSystem::new(
+        world.subject(&["x", "y"]).simulation,
+        &mut key_ctx,
+    )
+    .unwrap();
+    let initial = &reference.initial_states(&key_ctx).unwrap()[0];
+    let ordinary = reference.successors(initial, &mut key_ctx).unwrap();
+    let (label, _) = ordinary
+        .successors
+        .iter()
+        .find(|(_, state)| world.value(state, "x", "f0") == 1)
+        .expect("the reference operation on x is enabled");
+    assert_eq!(recomputed_key, reference.shared_transition_key(label).unwrap());
 
     for split in 0..=expected.len() {
         let mut cursor_ctx = root.exec();
