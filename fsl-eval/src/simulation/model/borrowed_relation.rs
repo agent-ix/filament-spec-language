@@ -5,6 +5,8 @@
 mod bind;
 pub mod compiled_rows;
 mod conditions;
+mod membership;
+mod results;
 
 use super::{
     native_ir::{
@@ -30,7 +32,7 @@ use std::sync::{
 
 static NEXT_RELATION: AtomicU64 = AtomicU64::new(1);
 
-/// A checked, fixed-membership relation with simultaneous deterministic writes.
+/// A checked relation with a fixed universe and simultaneous row updates.
 /// No compiler or scalar exploration plan is installed by preparation.
 pub struct BorrowedRelation<'s, 'm> {
     system: &'s ModelSystem<'m>,
@@ -55,7 +57,7 @@ impl<'m> ModelSystem<'m> {
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
         if !root.admitted_by(&self.observation_owner)
             || !self.input().permits_untimed_native_invariant()
-            || !self.native_fixed_population_preflight()
+            || !self.borrowed_universe()
             || !self.member_bounds.is_empty()
             || self
                 .clauses
@@ -91,7 +93,13 @@ impl<'m> ModelSystem<'m> {
             Ok(None) | Err(NativeIrExportError::Unsupported { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(plan) = bind::Plan::bind(&model, &layout, invariant, &domains) else {
+        let Some(mut plan) = bind::Plan::bind(&model, &layout, invariant, &domains) else {
+            return Ok(None);
+        };
+        if !self
+            .prepare_membership(&model, &mut plan, ctx)
+            .map_err(NativeIrExportError::Model)?
+        {
             return Ok(None);
         };
         // All receivers have the same effective type and clause table.
@@ -122,7 +130,7 @@ impl<'m> ModelSystem<'m> {
                 })
             })
             .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?;
-        if !present {
+        if !present && !plan.dynamic_membership {
             return Ok(None);
         }
         let binding = NEXT_RELATION
@@ -167,6 +175,7 @@ impl BorrowedRelation<'_, '_> {
         let mut stack = Vec::new();
         for invariant in &self.plan.invariants {
             if invariant.property == self.plan.selected
+                && membership::active(row, invariant.presence)?
                 && !self.invariant_holds(invariant, row, &mut stack)?
             {
                 return Ok(false);
@@ -214,7 +223,9 @@ impl BorrowedRelation<'_, '_> {
     ) -> Result<(), ExpansionFailure> {
         let mut stack = Vec::new();
         for test in &self.plan.invariants {
-            if !self.invariant_holds(test, row, &mut stack)? {
+            if membership::active(row, test.presence)?
+                && !self.invariant_holds(test, row, &mut stack)?
+            {
                 emit(super::ModelFinding::InvariantViolated {
                     clause: self.model.invariants[test.property].name.clone(),
                     self_object: self.model.layout.references[test.reference]
@@ -290,7 +301,11 @@ impl BorrowedRelation<'_, '_> {
         let mut stack = Vec::new();
         let mut results = Vec::new();
         let mut candidates = self.system.native_candidate_meter();
-        for (action, positions) in self.plan.runs(None)? {
+        for (action, positions) in self.plan.runs(None, self.live_receivers(parent)?)? {
+            let positions = self.live_positions(action, positions, parent)?;
+            if positions.is_empty() {
+                continue;
+            }
             // Argument groups may be separated by arbitrarily wide skipped frames.
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let enabled = self.guard_holds(action, positions.start, parent, &mut stack)?;
@@ -394,6 +409,18 @@ impl BorrowedRelation<'_, '_> {
             .bound_action_label(&self.model, action.operation, action.object, arguments, ctx)
     }
 
+    // Resolve live receivers once before expanding the parameter product.
+    // An absent object has no invocations, even for a very wide parameter.
+    fn live_receivers(&self, parent: RowRef<'_>) -> Result<u64, ExpansionFailure> {
+        let mut live = 0u64;
+        for (index, object) in self.model.layout.objects.iter().enumerate() {
+            if membership::active(parent, object.presence_bit)? {
+                live |= 1u64.checked_shl(index as u32).ok_or_else(|| stop(BROKEN))?;
+            }
+        }
+        Ok(live)
+    }
+
     fn visit<S: SuccessorSink>(
         &self,
         parent: RowRef<'_>,
@@ -434,7 +461,11 @@ impl BorrowedRelation<'_, '_> {
             }
             None => None,
         };
-        for (action, positions) in self.plan.runs(selected)? {
+        for (action, positions) in self.plan.runs(selected, self.live_receivers(parent)?)? {
+            let positions = self.live_positions(action, positions, parent)?;
+            if positions.is_empty() {
+                continue;
+            }
             // Argument groups may be separated by arbitrarily wide skipped frames.
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let enabled = self.guard_holds(action, positions.start, parent, &mut stack)?;
@@ -466,8 +497,10 @@ impl BorrowedRelation<'_, '_> {
                 } else {
                     Evaluation::Disabled
                 };
-                let result = match evaluation {
-                    Evaluation::Enabled(result) => result,
+                let result = match &evaluation {
+                    Evaluation::Enabled(result) => {
+                        result.as_ref().map(results::SelectedResult::view)
+                    }
                     Evaluation::Packed(_) => None,
                     Evaluation::Disabled => {
                         sink.observe(ExpansionEvent::Disabled {
@@ -478,38 +511,45 @@ impl BorrowedRelation<'_, '_> {
                 };
                 let object = &self.model.layout.objects[action.object];
                 let receiver = &self.model.layout.references[action.reference].reference;
-                values.clear();
-                values.try_reserve(results.len()).map_err(|_| {
-                    ExpansionFailure::allocation(
-                        results
-                            .len()
-                            .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
-                    )
-                })?;
-                for (assignment, &result) in action.writes.iter().zip(&results) {
-                    values.push(assignment.domain.field_value(
-                        result,
-                        &object.variants[0].fields[assignment.field].domain,
-                        eval,
-                    )?);
-                }
-                let mut effects = Vec::new();
-                effects.try_reserve(action.writes.len()).map_err(|_| {
-                    ExpansionFailure::allocation(
-                        action
-                            .writes
-                            .len()
-                            .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
-                    )
-                })?;
-                for (assignment, value) in action.writes.iter().zip(&values) {
-                    effects.push(RowUpdate::Field {
-                        population: &object.identity.population,
-                        object: receiver,
-                        field: &object.variants[0].fields[assignment.field].declaration,
-                        value,
-                    });
-                }
+                let effects = if let Some(frame) = &action.membership {
+                    let rank = (index - action.positions.start) % action.width;
+                    let choice = frame.select(parent, rank)?;
+                    frame.updates(&self.model, &choice, &mut values, eval)?
+                } else {
+                    values.clear();
+                    values.try_reserve(results.len()).map_err(|_| {
+                        ExpansionFailure::allocation(
+                            results
+                                .len()
+                                .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
+                        )
+                    })?;
+                    for (assignment, &result) in action.writes.iter().zip(&results) {
+                        values.push(assignment.domain.field_value(
+                            result,
+                            &object.variants[0].fields[assignment.field].domain,
+                            eval,
+                        )?);
+                    }
+                    let mut effects = Vec::new();
+                    effects.try_reserve(action.writes.len()).map_err(|_| {
+                        ExpansionFailure::allocation(
+                            action
+                                .writes
+                                .len()
+                                .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
+                        )
+                    })?;
+                    for (assignment, value) in action.writes.iter().zip(&values) {
+                        effects.push(RowUpdate::Field {
+                            population: &object.identity.population,
+                            object: receiver,
+                            field: &object.variants[0].fields[assignment.field].declaration,
+                            value,
+                        });
+                    }
+                    effects
+                };
                 // Every rank and origin in this specialization fits i128.
                 // A tighter ordinary value limit still uses the checked C1 writer.
                 let bytes = match &evaluation {

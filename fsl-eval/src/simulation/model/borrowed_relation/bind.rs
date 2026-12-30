@@ -3,6 +3,7 @@
 
 use super::super::native_ir::{
     NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation,
+    NativeValueDomain,
 };
 use super::super::PackedLayout;
 use super::super::{
@@ -10,9 +11,11 @@ use super::super::{
     EXHAUSTED,
 };
 use super::conditions::{Argument, Conditions, Domain, Expression, Phase};
+use super::membership::Membership;
+use super::results::{ResultDomain, SelectedResult};
 use crate::context::EvalContext;
 use filament_exact::ObjectReference;
-use fsl_eval_kernel::row_view::{FieldId, RowRef, ValueRef};
+use fsl_eval_kernel::row_view::{FieldId, RowRef};
 use ix_trace_rs::implements;
 
 pub(super) struct Assignment {
@@ -37,13 +40,25 @@ impl filament_canonical::Encode for Family<'_> {
     }
 }
 
+// Both arguments and selected results identify the enum by its owner alone.
+// The checked member ordinal travels separately.
+pub(super) fn family(domain: &NativeValueDomain) -> Option<Option<Vec<u8>>> {
+    let NativeValueDomain::Enumeration { declaration, .. } = domain else {
+        return Some(None);
+    };
+    filament_canonical::to_vec(&Family(declaration), super::super::frames::text_limits())
+        .ok()
+        .map(Some)
+}
+
 pub(super) struct Action {
+    pub(super) membership: Option<Membership>,
     pub(super) families: Vec<Option<Vec<u8>>>,
     pub(super) positions: std::ops::Range<usize>,
     pub(super) arguments: Vec<Argument>,
     pub(super) width: usize,
     residual: Conditions,
-    pub(super) result: Option<Domain>,
+    pub(super) result: Option<ResultDomain>,
     pub(super) operation: usize,
     pub(super) object: usize,
     pub(super) reference: usize,
@@ -52,6 +67,7 @@ pub(super) struct Action {
 }
 
 pub(super) struct Invariant {
+    pub(super) presence: usize,
     pub(super) object: usize,
     pub(super) property: usize,
     pub(super) reference: usize,
@@ -59,15 +75,16 @@ pub(super) struct Invariant {
 }
 
 pub(super) struct Plan {
+    pub(super) dynamic_membership: bool,
     pub(super) selected: usize,
     pub(super) fields: Vec<(usize, u8, Domain)>,
     pub(super) invariants: Vec<Invariant>,
     pub(super) actions: Vec<Action>,
 }
 
-pub(super) enum Evaluation {
+pub(super) enum Evaluation<'a> {
     Disabled,
-    Enabled(Option<ValueRef<'static>>),
+    Enabled(Option<SelectedResult<'a>>),
     Packed([u8; 8]),
 }
 
@@ -125,12 +142,12 @@ impl Action {
         results: &mut Vec<i128>,
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &EvalContext<'_>,
-    ) -> Result<Evaluation, ExpansionFailure> {
+    ) -> Result<Evaluation<'_>, ExpansionFailure> {
         if !self.assignments(index, plan, row, stack, results)? {
             return Ok(Evaluation::Disabled);
         }
         let binding = self.binding(index);
-        let Some(domain) = self.result else {
+        let Some(result) = &self.result else {
             return Ok(
                 if self.residual.holds(plan, row, stack, results, binding)? {
                     Evaluation::Enabled(None)
@@ -140,9 +157,10 @@ impl Action {
             );
         };
 
-        // The scalar domains are injective and their rank order is precisely
-        // Exact's Boolean/integer order. A result selects one value per frame,
-        // never an extra successor or an argument in the transition label.
+        // Exact orders integers numerically and enum members by checked
+        // declaration rank, even for unordered enums. Each domain here is
+        // injective, so the reference key tie-breaker cannot change that order.
+        let domain = result.domain;
         let count = domain.count().ok_or_else(|| stop(EXHAUSTED))?;
         if count as u128 > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
@@ -154,24 +172,18 @@ impl Action {
             let holds = self.residual.holds(plan, row, stack, results, binding)?;
             results.pop();
             if holds {
-                let typed = match domain {
-                    Domain::Boolean => ValueRef::Bool(value != 0),
-                    Domain::Enumeration(_) => return Err(stop(BROKEN)),
-                    Domain::Integer { .. } => {
-                        ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
-                    }
-                };
-                return Ok(Evaluation::Enabled(Some(typed)));
+                return Ok(Evaluation::Enabled(Some(result.select(value)?)));
             }
         }
         Ok(Evaluation::Disabled)
     }
 }
 
-struct Fields<'a> {
+pub(super) struct Fields<'a> {
+    presence: usize,
     fields: &'a [NativeFieldLayout],
     ids: Vec<FieldId>,
-    reference: usize,
+    pub(super) reference: usize,
 }
 
 impl Fields<'_> {
@@ -179,7 +191,7 @@ impl Fields<'_> {
         self.fields.iter().position(|f| f.index == slot)
     }
 
-    fn field(&self, slot: u32) -> Option<FieldId> {
+    pub(super) fn field(&self, slot: u32) -> Option<FieldId> {
         self.ids.get(self.index(slot)?).copied()
     }
 
@@ -189,31 +201,35 @@ impl Fields<'_> {
         object: usize,
         operation: &NativeOperation,
         domains: &ResultDomains,
-        single: bool,
+        receivers: &[Fields<'_>],
+        ir: &NativeModelIr,
         start: usize,
     ) -> Option<Action> {
+        let single = receivers.len() == 1;
         let mut arguments = Vec::new();
         let mut families = Vec::new();
         let mut bindings = 1usize;
         for slot in 0..operation.parameters.len() {
             let argument = Argument::bind(&operation.parameters, slot)?;
             bindings = bindings.checked_mul(argument.domain.count()?)?;
-            families.push(match &operation.parameters[slot].domain {
-                super::super::native_ir::NativeValueDomain::Enumeration { declaration, .. } => {
-                    Some(
-                        filament_canonical::to_vec(
-                            &Family(declaration),
-                            super::super::frames::text_limits(),
-                        )
-                        .ok()?,
-                    )
-                }
-                _ => None,
-            });
+            families.push(family(&operation.parameters[slot].domain)?);
             arguments.push(argument);
         }
+        let membership = if operation.frame.iter().any(|action| {
+            matches!(
+                action,
+                NativeFrameAction::Create { .. } | NativeFrameAction::DeleteMatchingType { .. }
+            )
+        }) {
+            Some(Membership::bind(ir, operation, object)?)
+        } else {
+            None
+        };
         let mut frame = Vec::new();
         for item in &operation.frame {
+            if membership.is_some() {
+                break;
+            }
             let NativeFrameAction::WriteField {
                 object: target,
                 field,
@@ -238,7 +254,7 @@ impl Fields<'_> {
             let mut guard = Conditions::default();
             guard.bind(
                 clause,
-                Phase::Guard,
+                Phase::Guard(self.reference, receivers),
                 &operation.parameters,
                 |slot| self.field(slot),
                 |_, _| None,
@@ -246,22 +262,12 @@ impl Fields<'_> {
             guards.push(guard);
         }
         let declared = domains.get(&operation.declaration);
-        let result = if let Some(domain) = declared {
-            let domain = Domain::bind(domain)?;
-            // Enum result selection needs the exact result ordering.
-            if matches!(domain, Domain::Enumeration(_)) {
-                return None;
-            }
-            // Signed ValueRef encodings remain with the general layout owner.
-            if matches!(domain, Domain::Integer { lower, .. } if lower < 0) {
-                return None;
-            }
-            Some(domain)
-        } else {
-            None
+        let result = match declared {
+            Some(domain) => Some(ResultDomain::bind(domain)?),
+            None => None,
         };
         let mut residual = Conditions::default();
-        let mut width = 1usize;
+        let mut width = membership.as_ref().map_or(1, Membership::width);
         let computed = if result.is_some() {
             None
         } else {
@@ -304,6 +310,7 @@ impl Fields<'_> {
             writes
         };
         Some(Action {
+            membership,
             guards,
             residual,
             result,
@@ -366,25 +373,29 @@ impl Plan {
     pub(super) fn runs(
         &self,
         selected: Option<usize>,
+        live: u64,
     ) -> Result<impl Iterator<Item = (&Action, std::ops::Range<usize>)>, ExpansionFailure> {
         let actions = match selected {
             None => self.actions.as_slice(),
             Some(index) => std::slice::from_ref(self.action(index).ok_or_else(|| stop(BROKEN))?),
         };
-        Ok(actions.iter().flat_map(move |action| {
-            let groups = match selected {
-                Some(index) => action.binding(index)..action.binding(index) + 1,
-                None => 0..action.positions.len() / action.width,
-            };
-            groups.map(move |binding| {
-                let start = action.positions.start + binding * action.width;
-                let positions = match selected {
-                    Some(index) => index..index + 1,
-                    None => start..start + action.width,
+        Ok(actions
+            .iter()
+            .filter(move |action| live & (1 << action.object) != 0)
+            .flat_map(move |action| {
+                let groups = match selected {
+                    Some(index) => action.binding(index)..action.binding(index) + 1,
+                    None => 0..action.positions.len() / action.width,
                 };
-                (action, positions)
-            })
-        }))
+                groups.map(move |binding| {
+                    let start = action.positions.start + binding * action.width;
+                    let positions = match selected {
+                        Some(index) => index..index + 1,
+                        None => start..start + action.width,
+                    };
+                    (action, positions)
+                })
+            }))
     }
 
     pub(super) fn bind(
@@ -393,7 +404,7 @@ impl Plan {
         invariant: &str,
         domains: &ResultDomains,
     ) -> Option<Self> {
-        if !ir.homogeneous_scalar_receivers() {
+        if ir.layout.objects.len() > 64 || !ir.homogeneous_scalar_receivers() {
             return None;
         }
         let selected = ir
@@ -429,6 +440,7 @@ impl Plan {
                 reads.push((field.bit_offset, field.bit_width, domain));
             }
             let fields = Fields {
+                presence: object.presence_bit,
                 fields: &variant.fields,
                 ids,
                 reference: receiver,
@@ -443,12 +455,13 @@ impl Plan {
                 let mut condition = Conditions::default();
                 condition.bind(
                     property,
-                    Phase::Invariant,
+                    Phase::Invariant(fields.reference, &receivers),
                     &[],
                     |slot| fields.field(slot),
                     |_, _| None,
                 )?;
                 invariants.push(Invariant {
+                    presence: fields.presence,
                     object,
                     property: index,
                     reference: fields.reference,
@@ -469,19 +482,14 @@ impl Plan {
             }
             for &object in &order {
                 let fields = &receivers[object];
-                let action = fields.action(
-                    index,
-                    object,
-                    operation,
-                    domains,
-                    receivers.len() == 1,
-                    start,
-                )?;
+                let action =
+                    fields.action(index, object, operation, domains, &receivers, ir, start)?;
                 start = action.positions.end;
                 actions.push(action);
             }
         }
         Some(Self {
+            dynamic_membership: actions.iter().any(|action| action.membership.is_some()),
             fields: reads,
             selected,
             invariants,

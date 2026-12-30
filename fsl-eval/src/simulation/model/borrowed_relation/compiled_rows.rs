@@ -125,26 +125,39 @@ fn assign_word(word: u64, offset: usize, width: u8, rank: u64) -> Option<u64> {
 }
 
 impl BorrowedRelation<'_, '_> {
-    // RowRef checks width and padding. Generated predicates additionally
-    // assume the fixed live universe and valid finite ranks, including for
-    // fields they don't read. Reject arbitrary caller bytes before dispatch.
     pub(super) fn admits_row(&self, row: RowRef<'_>) -> bool {
         if self.layout.row_schema() != row.schema() {
             return false;
         }
-        self.compiled.is_none()
-            || (self.model.layout.objects.iter().all(|object| {
-                read_packed_bits(row.bytes(), object.presence_bit, 1) == Some(1)
-                    && read_packed_bits(
-                        row.bytes(),
-                        object.variant_bit,
-                        object.variant_width.into(),
-                    ) == Some(0)
-            }) && self.plan.fields.iter().all(|&(offset, width, domain)| {
-                read_packed_bits(row.bytes(), offset, width.into())
-                    .and_then(|rank| domain.decode(rank))
-                    .is_some()
-            }))
+        // A RowRef checks length and padding only. Check the same finite
+        // codes for both execution modes, including rows with no live action
+        // on which an update could detect a malformed parent.
+        let mut fields = self.plan.fields.iter();
+        for object in &self.model.layout.objects {
+            let present = match read_packed_bits(row.bytes(), object.presence_bit, 1) {
+                Some(1) => true,
+                Some(0) if self.plan.dynamic_membership => false,
+                _ => return false,
+            };
+            if read_packed_bits(row.bytes(), object.variant_bit, object.variant_width.into())
+                != Some(0)
+            {
+                return false;
+            }
+            // Plan::bind requires one variant and fields in C1 order.
+            for _ in &object.variants[0].fields {
+                let Some(&(offset, width, domain)) = fields.next() else {
+                    return false;
+                };
+                let Some(rank) = read_packed_bits(row.bytes(), offset, width.into()) else {
+                    return false;
+                };
+                if (present && domain.decode(rank).is_none()) || (!present && rank != 0) {
+                    return false;
+                }
+            }
+        }
+        fields.next().is_none()
     }
 
     /// Ask the injected compiler for independent action and predicate plans.
@@ -332,16 +345,16 @@ impl BorrowedRelation<'_, '_> {
         Ok(true)
     }
 
-    pub(super) fn evaluate_action(
+    pub(super) fn evaluate_action<'a>(
         &self,
-        action: &bind::Action,
+        action: &'a bind::Action,
         index: usize,
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
         results: &mut Vec<i128>,
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &crate::context::EvalContext<'_>,
-    ) -> Result<Evaluation, ExpansionFailure> {
+    ) -> Result<Evaluation<'a>, ExpansionFailure> {
         if let Some(probe) = self.system.input().native_probe() {
             probe.borrowed_operation(self.compiled.as_ref().is_some_and(|rows| {
                 let c = &rows.actions[action.object][action.operation];

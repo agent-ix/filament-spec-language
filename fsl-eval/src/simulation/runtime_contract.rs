@@ -15,7 +15,8 @@ use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
 };
-use fsl_eval_kernel::row_view::{RowRef, ValueChild, ValueRef, ValueSelector};
+pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
+use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
 use ix_trace_rs::implements;
 use thiserror::Error;
 

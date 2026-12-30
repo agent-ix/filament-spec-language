@@ -9,9 +9,21 @@ use super::*;
 pub(super) type ResultDomains = BTreeMap<DeclarationKey, NativeValueDomain>;
 
 impl<'a> super::ModelSystem<'a> {
+    fn fixed_specialization(&self) -> bool {
+        self.native_fixed_population_preflight()
+            && self.applications.values().flatten().all(|application| {
+                let effect = application.declaration.effect();
+                effect.creates.is_empty()
+                    && effect.deletes.is_empty()
+                    && !effect.deletes_receiver
+                    && effect.deletes_arguments.is_empty()
+            })
+    }
+
     pub(crate) fn native_state_clause<E>(
         &self,
         entry: &StateClauseEntry,
+        fixed: bool,
         guards: &[NativeClause],
         layout: &NativeStateLayout,
         ctx: &EvalContext<'_>,
@@ -203,6 +215,10 @@ impl<'a> super::ModelSystem<'a> {
 
         native_clause_body(
             source,
+            self.input
+                .source_package()
+                .filter(|_| fixed)
+                .map(|p| p.checked().as_ref()),
             (entry.name.clone(), entry.identity.clone(), declaration),
             parameters,
             observation,
@@ -254,6 +270,7 @@ impl<'a> super::ModelSystem<'a> {
         };
         native_clause_body(
             native_ir::NativeClauseSource::Checked(body.body().body()),
+            None,
             (claim.name().to_owned(), identity, declaration),
             vec![parameter],
             NativeObservation::Current,
@@ -268,6 +285,7 @@ impl<'a> super::ModelSystem<'a> {
 
 fn native_clause_body<E>(
     source: native_ir::NativeClauseSource<'_>,
+    fixed: Option<&filament_checked::CheckedGraph>,
     (name, identity, declaration): (String, NodeKey, DeclarationKey),
     parameters: Vec<NativeParameter>,
     observation: NativeObservation,
@@ -343,6 +361,7 @@ fn native_clause_body<E>(
     match source {
         native_ir::NativeClauseSource::Checked(body) => NativeClause::from_checked_body(
             body,
+            fixed.map(|graph| (graph, layout)),
             name,
             identity,
             declaration,
@@ -401,6 +420,7 @@ impl<'a> super::ModelSystem<'a> {
             artifact_id: None,
             coordinates: None,
         };
+        let fixed = results.is_some() && self.fixed_specialization();
         if let Some(result) = application.declaration.result() {
             let domains = results.ok_or_else(|| NativeIrExportError::Unsupported {
                 kind: NativeIrUnsupported::OperationResult,
@@ -512,12 +532,19 @@ impl<'a> super::ModelSystem<'a> {
         let mut preconditions = Vec::new();
         for entry in pre_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            preconditions.push(self.native_state_clause(entry, &[], layout, ctx, meter)?);
+            preconditions.push(self.native_state_clause(entry, fixed, &[], layout, ctx, meter)?);
         }
         let mut postconditions = Vec::new();
         for entry in post_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            postconditions.push(self.native_state_clause(entry, &preconditions, layout, ctx, meter)?);
+            postconditions.push(self.native_state_clause(
+                entry,
+                false,
+                &preconditions,
+                layout,
+                ctx,
+                meter,
+            )?);
         }
 
         let frame = native_operation_frame(application, layout, meter)?;
@@ -682,7 +709,14 @@ impl<'a> super::ModelSystem<'a> {
         let mut invariants = Vec::new();
         for entry in invariant_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            invariants.push(self.native_state_clause(entry, &[], &layout, ctx, meter)?);
+            invariants.push(self.native_state_clause(
+                entry,
+                results.is_some() && self.fixed_specialization(),
+                &[],
+                &layout,
+                ctx,
+                meter,
+            )?);
         }
 
         let mut operations = Vec::new();

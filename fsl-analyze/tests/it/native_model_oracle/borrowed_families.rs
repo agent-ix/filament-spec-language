@@ -4,6 +4,8 @@
 //! a88fa27c050a69e27dda12e359ed1c0dd6556755, under the included MIT license.
 //! The three examples are claims, engines and robot-routes respectively.
 
+mod partial;
+
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -97,7 +99,13 @@ impl SuccessorSink for Capture<'_, '_, '_> {
     }
 }
 
-fn compare(mut request: ModelSimulationRequest<'_>, property: &str, expected: (usize, usize)) {
+// Count distinct states, enabled edges, and invariant violations across
+// distinct states. The per-edge comparison also checks their exact order.
+fn compare(
+    mut request: ModelSimulationRequest<'_>,
+    property: &str,
+    expected: (usize, usize, usize),
+) {
     let probe = Arc::new(Probe::default());
     request.input = request.input.with_native_probe(probe.clone());
     let root = TestRoot::new();
@@ -119,6 +127,7 @@ fn compare(mut request: ModelSimulationRequest<'_>, property: &str, expected: (u
     let mut queue = VecDeque::from([start.clone()]);
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut total = 0;
+    let mut violations = 0;
     while let Some(state) = queue.pop_front() {
         let packed = system.pack_state(&state, &ctx).unwrap().unwrap();
         if !seen.insert(packed.with_row_bytes(<[u8]>::to_vec).unwrap()) {
@@ -157,6 +166,11 @@ fn compare(mut request: ModelSimulationRequest<'_>, property: &str, expected: (u
         // below are outside the ordinary expansion window.
         assert_eq!(probe.counts(), before);
         let mut oracle = system.successors(&state, &mut ctx).unwrap();
+        violations += oracle
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding, ModelFinding::InvariantViolated { .. }))
+            .count();
         assert_eq!(
             holds,
             !oracle.findings.iter().any(|finding| matches!(finding,
@@ -190,7 +204,7 @@ fn compare(mut request: ModelSimulationRequest<'_>, property: &str, expected: (u
             queue.push_back(child);
         }
     }
-    assert_eq!((seen.len(), total), expected);
+    assert_eq!((seen.len(), total, violations), expected);
     // Positive controls for the two probes used around expansion.
     let (serializations, unpacks) = probe.counts();
     assert!(serializations > 0, "no retained labels were encoded");
@@ -268,7 +282,7 @@ fn guided_mutex() {
     let world = fsl_bench::guided_suites::mutex_world(&fsl_cst::ParserContext::new()).unwrap();
     let graph = fsl_bench::guided_suites::mutex_graph();
     assert_eq!((graph.states.len(), graph.edges.len()), (20, 67));
-    compare(world.simulation(), "MutualExclusion", (20, 67));
+    compare(world.simulation(), "MutualExclusion", (20, 67, 0));
 }
 
 #[test]
@@ -282,7 +296,7 @@ fn dial() {
         model: include_bytes!("fixtures/dial.semantic-ir.json"),
         snapshot: include_bytes!("fixtures/start-0.json"),
     }
-    .with_request(|request| compare(request, "AtMostThree", (4, 10)));
+    .with_request(|request| compare(request, "AtMostThree", (4, 10, 1)));
 }
 
 #[test]
@@ -296,7 +310,7 @@ fn tank() {
         model: include_bytes!("fixtures/tank.semantic-ir.json"),
         snapshot: include_bytes!("fixtures/tank-0.json"),
     }
-    .with_request(|request| compare(request, "AtMostTwo", (4, 6)));
+    .with_request(|request| compare(request, "AtMostTwo", (4, 6, 1)));
 }
 
 fn fleet(rules: &'static str) -> Example {
@@ -324,55 +338,54 @@ fn fleet_enum_guard_argument_and_write() {
         invariant ValidCell using v on Fleet::Robot at current { self.cell = self.cell }
     "#;
     // Four cells per robot, three destinations each at every state.
-    fleet(rules).with_request(|request| compare(request, "ValidCell", (16, 96)));
+    fleet(rules).with_request(|request| compare(request, "ValidCell", (16, 96, 0)));
 }
 
 #[test]
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
-fn robot_routes_refuses_the_quantified_invariant() {
-    use fsl_eval::simulation::model::native_ir::{NativeIrExportError, NativeIrUnsupported};
-    fleet(include_str!("fixtures/routes.fsl")).with_request(|request| {
-        let root = TestRoot::new();
-        let mut ctx = root.exec();
-        let system = ModelSystem::new(request, &mut ctx).unwrap();
-        let [start] = system.initial_states(&ctx).unwrap() else {
-            panic!("expected one initial fleet")
-        };
-        // NoSharedCell quantifies over Fleet::robots. Refuse before publishing
-        // a partial relation that might silently omit the collision test.
-        assert!(system
-            .borrowed_relation(start, "NoSharedCell", &mut ctx)
-            .unwrap()
-            .is_none());
-        let error = system
-            .native_model_ir(&ctx, &mut || Ok::<(), ()>(()))
-            .unwrap_err();
-        assert!(
-            matches!(
-                &error,
-                NativeIrExportError::Unsupported {
-                    kind: NativeIrUnsupported::ValueShape,
-                    ..
-                }
-            ),
-            "{error:?}"
-        );
-        let mut seen = BTreeSet::new();
-        let mut queue = VecDeque::from([start.clone()]);
-        let mut total = 0;
-        while let Some(state) = queue.pop_front() {
-            let (key, _) = system
-                .state_key(&state, system.identity_limits(), &ctx)
-                .unwrap();
-            if !seen.insert(key) {
-                continue;
-            }
-            assert!(seen.len() <= 12);
-            let reference = system.successors(&state, &mut ctx).unwrap();
-            assert!(reference.findings.is_empty());
-            total += reference.successors.len();
-            queue.extend(reference.successors.into_iter().map(|(_, state)| state));
+fn robot_routes() {
+    // The unmodified example permits moves along the three spokes of the
+    // junction, subject to occupancy by the other robot.
+    fleet(include_str!("fixtures/routes.fsl"))
+        .with_request(|request| compare(request, "NoSharedCell", (12, 24, 0)));
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn fleet_collision_reports_both_receivers_in_order() {
+    let rules = r#"
+        language "ix:native" edition "1-draft";
+        profile v = "filament.model.complete/v1";
+        model Fleet = "example/robot-routes";
+        pre ChangeCell using v on Fleet::Robot::move { destination != self.cell }
+        post MoveOneCell using v on Fleet::Robot::move { self.cell = destination }
+        invariant NoSharedCell using v on Fleet::Robot at current {
+            forall(r in Fleet::robots : r = self or r.cell != self.cell)
         }
-        assert_eq!((seen.len(), total), (12, 24));
-    });
+    "#;
+    // Four collisions each violate the invariant for both robots.
+    fleet(rules).with_request(|request| compare(request, "NoSharedCell", (16, 96, 8)));
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn fleet_exists_binds_arguments_in_nested_call_scopes() {
+    let rules = r#"
+        language "ix:native" edition "1-draft";
+        profile v = "filament.model.complete/v1";
+        model Fleet = "example/robot-routes";
+        function different using v(a: Fleet::Cell, b: Fleet::Cell): Boolean pure { a != b }
+        function same using v(a: Fleet::Cell, b: Fleet::Cell): Boolean pure {
+            not different(b, a)
+        }
+        pre FreeCell using v on Fleet::Robot::move {
+            not exists(r in Fleet::robots : same(r.cell, destination))
+        }
+        post MoveOneCell using v on Fleet::Robot::move { self.cell = destination }
+        invariant NoSharedCell using v on Fleet::Robot at current {
+            forall(r in Fleet::robots : r = self or r.cell != self.cell)
+        }
+    "#;
+    // Either robot may move to either of the two unoccupied cells.
+    fleet(rules).with_request(|request| compare(request, "NoSharedCell", (12, 48, 0)));
 }

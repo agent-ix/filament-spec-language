@@ -4839,6 +4839,17 @@ impl<'a> ModelSystem<'a> {
                 declarations.insert(declaration.clone());
             }
         }
+        // FR-120 grants may name a supertype outside the population's
+        // declared members. Check the same targets as the ordinary frame
+        // before projecting creation and deletion choices onto fixed slots.
+        for application in self.applications.values().flatten() {
+            meter().map_err(Error::Meter)?;
+            let effect = application.declaration.effect();
+            for target in effect.creates.iter().chain(&effect.deletes) {
+                meter().map_err(Error::Meter)?;
+                declarations.insert(target.clone());
+            }
+        }
         for object in &mut objects {
             for variant in &mut object.variants {
                 meter().map_err(Error::Meter)?;

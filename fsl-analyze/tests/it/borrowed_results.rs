@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink, ValueRef,
 };
 use fsl_eval::simulation::{
     ExpansionFailure, NativeIrExportError, NativeIrUnsupported, NativeParentOrdinal, NativeRank,
@@ -17,6 +17,17 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 fn world(ty: &str, guard: &str, post: &str) -> World {
+    typed_world(ty, ty, (0, 2), guard, post, |_| {})
+}
+
+fn typed_world(
+    hint_ty: &str,
+    result_ty: &str,
+    range: (i64, i64),
+    guard: &str,
+    post: &str,
+    customize: impl FnOnce(&mut serde_json::Value),
+) -> World {
     let model = Model {
         package: "test/borrowed-results",
         alias: "M",
@@ -25,7 +36,7 @@ fn world(ty: &str, guard: &str, post: &str) -> World {
         symmetric: false,
         fields: vec![Field {
             name: "v",
-            range: Some((0, 2)),
+            range: Some(range),
         }],
         operations: vec![Operation {
             name: "pick",
@@ -37,11 +48,12 @@ fn world(ty: &str, guard: &str, post: &str) -> World {
     let identity = "ix://test/borrowed-results/Cell/pick/hint";
     let one = json!({"lower":1, "upper":1, "ordered":false, "unique":true});
     operation["params"] = json!([{
-        "identity": identity, "name":"hint", "typeRef":ty,
+        "identity": identity, "name":"hint", "typeRef":hint_ty,
         "presence":"required", "nullable":false, "defaultKind":"none", "multiplicity":one,
         "origin":{"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}}
     }]);
-    operation["returns"] = json!({"typeRef":ty, "nullable":false, "multiplicity":one});
+    operation["returns"] = json!({"typeRef":result_ty, "nullable":false, "multiplicity":one});
+    customize(&mut doc);
     World::from_model_document(
         model,
         serde_json::to_vec(&doc).unwrap(),
@@ -57,10 +69,18 @@ fn world(ty: &str, guard: &str, post: &str) -> World {
 }
 
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Answer {
+    Boolean(bool),
+    Unsigned(u128),
+    Signed(Vec<u8>),
+    Member(u128),
+}
+
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
 struct Edge {
     label: Vec<u8>,
     row: Vec<u8>,
-    matches_hint: bool,
+    answer: Answer,
 }
 
 struct Capture<'a, 'b> {
@@ -79,7 +99,20 @@ impl SuccessorSink for Capture<'_, '_> {
                 self.edges.push(Edge {
                     label: step.encode_transition(self.ctx).unwrap().to_vec(),
                     row: step.post_state().bytes().to_vec(),
-                    matches_hint: answer == step.arguments()[0],
+                    answer: match answer {
+                        ValueRef::Bool(value) => Answer::Boolean(value),
+                        ValueRef::Unsigned(value) => Answer::Unsigned(value),
+                        ValueRef::Integer(bytes) => Answer::Signed(bytes.to_vec()),
+                        ValueRef::Enumeration { family, ordinal } => {
+                            let ValueRef::Enumeration { family: hint, .. } = step.arguments()[0]
+                            else {
+                                panic!("enum result must match the hint family")
+                            };
+                            assert_eq!(family, hint);
+                            Answer::Member(ordinal)
+                        }
+                        other => panic!("unexpected selected value {other:?}"),
+                    },
                 });
             }
             ExpansionEvent::Disabled { .. } => {}
@@ -89,12 +122,7 @@ impl SuccessorSink for Capture<'_, '_> {
     }
 }
 
-fn check(
-    world: &World,
-    hint: u128,
-    first_value: serde_json::Value,
-    second_value: serde_json::Value,
-) {
+fn check(world: &World, hint: u128, answers: [Answer; 2]) {
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let keys = root.exec();
@@ -118,15 +146,29 @@ fn check(
         let result: serde_json::Value =
             serde_json::from_str(child.reached_by().unwrap().result.as_deref().unwrap()).unwrap();
         let v = world.value(&child, "x", "v");
-        assert_eq!(
-            result["value"],
-            if v == 0 { &first_value } else { &second_value }.clone()
-        );
+        let answer = match &answers[usize::try_from(v).unwrap()] {
+            Answer::Boolean(value) => {
+                assert_eq!(result["value"], *value);
+                Answer::Boolean(*value)
+            }
+            Answer::Unsigned(value) => {
+                assert_eq!(result["value"], value.to_string());
+                Answer::Unsigned(*value)
+            }
+            Answer::Signed(bytes) => {
+                assert_eq!(result["value"].as_str().unwrap().as_bytes(), bytes);
+                Answer::Signed(bytes.clone())
+            }
+            Answer::Member(rank) => {
+                assert_eq!(result["member"], ["Zulu", "Alpha"][*rank as usize]);
+                Answer::Member(*rank)
+            }
+        };
         let post = system.pack_state(&child, &ctx).unwrap().unwrap();
         expected.push(Edge {
             label: system.shared_transition_key(&label).unwrap().to_vec(),
             row: post.with_row_bytes(|bytes| bytes.to_vec()).unwrap(),
-            matches_hint: v == 0,
+            answer,
         });
     }
     relation
@@ -176,7 +218,7 @@ fn boolean_result_is_chosen_once_per_frame() {
         "not hint",
         "self.v = 0 or (self.v = 1 and result)",
     );
-    check(&source, 0, json!(false), json!(true));
+    check(&source, 0, [Answer::Boolean(false), Answer::Boolean(true)]);
 }
 
 #[test]
@@ -187,7 +229,7 @@ fn bounded_result_skips_unsatisfied_values_and_rejects_unsatisfied_frames() {
         "hint = 1",
         "result > self.v",
     );
-    check(&source, 1, json!("1"), json!("2"));
+    check(&source, 1, [Answer::Unsigned(1), Answer::Unsigned(2)]);
 }
 
 #[test]
@@ -286,4 +328,55 @@ fn failed_guards_count_once_per_binding_without_entering_the_frame() {
             })
             .unwrap();
     }
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-226-AC-9", "FSpec-FR-804-AC-7")]
+fn signed_result_chooses_the_numeric_minimum_before_zero() {
+    let source = typed_world(
+        "ix://filament/native/Boolean",
+        "ix://test/borrowed-results/vRange",
+        (-2, 1),
+        "not hint",
+        "self.v = 0 or (self.v = 1 and result = 0)",
+        |_| {},
+    );
+    check(
+        &source,
+        0,
+        [Answer::Signed(b"-2".to_vec()), Answer::Unsigned(0)],
+    );
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-226-AC-9", "FSpec-FR-804-AC-7")]
+fn enum_result_chooses_declaration_rank_before_case_spelling() {
+    use fsl_semantics::model::intake::meaning;
+    let ty = "ix://test/borrowed-results/Mode";
+    let source = typed_world(
+        ty,
+        ty,
+        (0, 2),
+        "hint = M::Mode::Zulu",
+        "self.v = 0 or (self.v = 1 and result != hint)",
+        |doc| {
+            let kind = json!({"module":"test/borrowed-results", "name":"variant_type"});
+            doc["constructs"].as_array_mut().unwrap().push(json!({
+                "kind":kind, "moduleVersion":"1.0.0",
+                "construct":{"identity":"none","shape":"enumeration","members":{"variants":"required"},
+                    "meaning":meaning::VARIANT_TYPE}
+            }));
+            let cases = ["Zulu","Alpha"].map(|name| json!({
+                "identity":format!("ix://test/borrowed-results/variant/Mode-{name}"), "name":name,
+                "origin":{"source":{"sourceIdentity":"ix://test/borrowed-results/spec",
+                    "path":"spec.fspec","startLine":1,"startColumn":1}}
+            }));
+            doc["types"].as_array_mut().unwrap().push(json!({
+                "identity":ty,"displayName":"Mode","kind":kind,"roles":[],"constraints":[],
+                "extensions":[],"unknownPolicy":"reject","variants":cases,
+                "origin":{"generated":{"generatorIdentity":ty,"generatorVersion":"1.0.0","inputIdentities":[ty]}}
+            }));
+        },
+    );
+    check(&source, 0, [Answer::Member(0), Answer::Member(1)]);
 }
