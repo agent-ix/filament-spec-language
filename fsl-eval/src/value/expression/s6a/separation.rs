@@ -66,12 +66,12 @@ pub(crate) fn allocation_stop<T>(count: usize) -> Stop {
 }
 
 /// A copy of `steps` with room for `extra` more, each typed map key copied
-/// under `bounds` and `storage`.
+/// under `bounds`.
 fn copy_steps(
     steps: &[ValuePathStep],
     extra: usize,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<Vec<ValuePathStep>, Stop> {
     let wanted = steps.len().saturating_add(extra);
     let mut copied = Vec::new();

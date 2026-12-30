@@ -858,7 +858,7 @@ impl MemoryModel for Tso {
         &self,
         component: &TsoComponent,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<usize, Stop> {
         let encoded = filament_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
             .map_or(0, |bytes| bytes.len());
@@ -888,7 +888,6 @@ impl MemoryModel for Tso {
                         .saturating_add(super::ra::retained_value_bytes(
                             entry.value.as_ref(),
                             bounds,
-                            storage,
                         )?);
                 }
                 Ok(bytes)

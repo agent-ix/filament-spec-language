@@ -905,7 +905,7 @@ impl Held {
     fn of(
         value: Option<&Value>,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<Option<Self>, filament_exact::Stop> {
         Ok(Some(match value {
             None => Self::Absent,

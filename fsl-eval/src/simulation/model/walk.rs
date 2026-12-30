@@ -1320,7 +1320,7 @@ impl Applied {
     pub(crate) fn checked_copy(
         &self,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<Self, filament_exact::Stop> {
         Ok(Self {
             transition: self.transition.clone(),
