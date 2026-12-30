@@ -9,6 +9,7 @@ use super::NativeRowOrdinal;
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
+use filament_exact::Bounds;
 use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
@@ -96,13 +97,17 @@ impl From<fsl_eval_kernel::row_view::RowReadError> for RowLayoutError {
 /// Semantic encoder and checked field reader for one immutable row schema.
 pub trait RowLayout: Send + Sync {
     /// Input from which this immutable layout is prepared.
-    type Input;
+    type Input<'a>
+    where
+        Self: 'a;
     /// Checked semantic state accepted by this layout.
-    type State;
+    type State<'a>
+    where
+        Self: 'a;
 
     /// Prepare and validate a layout before row execution begins.
     #[implements("FR-1097-AC-7")]
-    fn try_new(input: &Self::Input) -> Result<Self, RowLayoutError>
+    fn try_new(input: &Self::Input<'_>, bounds: &Bounds) -> Result<Self, RowLayoutError>
     where
         Self: Sized;
 
@@ -111,16 +116,25 @@ pub trait RowLayout: Send + Sync {
 
     /// Encode the complete semantic state into the caller-owned output buffer.
     #[implements("FR-1097-AC-7")]
-    fn encode_fields(&self, state: &Self::State, out: &mut RowBuffer)
-        -> Result<(), RowLayoutError>;
+    fn encode_fields(
+        &self,
+        state: &Self::State<'_>,
+        out: &mut RowBuffer,
+        bounds: &Bounds,
+    ) -> Result<(), RowLayoutError>;
 
     /// Replace the output buffer with a complete deterministic encoding.
     #[implements("FR-1097-AC-7")]
-    fn encode(&self, state: &Self::State, out: &mut RowBuffer) -> Result<(), RowLayoutError> {
+    fn encode(
+        &self,
+        state: &Self::State<'_>,
+        out: &mut RowBuffer,
+        bounds: &Bounds,
+    ) -> Result<(), RowLayoutError> {
         out.clear();
         match self
-            .encode_fields(state, out)
-            .and_then(|()| self.validate(out.as_slice()).map(|_| ()))
+            .encode_fields(state, out, bounds)
+            .and_then(|()| out.try_row(self.schema()).map(|_| ()).map_err(Into::into))
         {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -797,31 +811,46 @@ mod compile_controls {
         }
     }
 
-    struct PackedLayoutBinding;
+    struct PackedLayoutBinding {
+        schema: RowSchema,
+    }
 
     impl RowLayout for PackedLayoutBinding {
-        type Input = super::super::model::PackedLayout;
-        type State = ModelState;
+        type Input<'a>
+            = super::super::model::PackedLayout
+        where
+            Self: 'a;
+        type State<'a>
+            = ModelState
+        where
+            Self: 'a;
 
-        fn try_new(input: &Self::Input) -> Result<Self, RowLayoutError> {
+        fn try_new(
+            input: &Self::Input<'_>,
+            _bounds: &filament_exact::Bounds,
+        ) -> Result<Self, RowLayoutError> {
             let _ = input;
-            Ok(Self)
+            Ok(Self {
+                schema: RowSchema::try_new(8, 8)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?,
+            })
         }
 
         fn schema(&self) -> RowSchema {
-            RowSchema::new(RowSchemaId(1), 8, 8)
+            self.schema
         }
 
         fn encode_fields(
             &self,
-            _state: &Self::State,
+            _state: &Self::State<'_>,
             _out: &mut RowBuffer,
+            _bounds: &filament_exact::Bounds,
         ) -> Result<(), RowLayoutError> {
             Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }
 
         fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
-            Ok(row_field(self.schema().id, field, 0, 0))
+            Ok(row_field(self.schema().id(), field, 0, 0))
         }
 
         fn visit_children<'a>(
@@ -867,7 +896,10 @@ mod compile_controls {
     }
 
     #[allow(dead_code)]
-    fn packed_layout_binding_compiles(layout: &super::super::model::PackedLayout) {
-        let _prepared = <PackedLayoutBinding as RowLayout>::try_new(layout);
+    fn packed_layout_binding_compiles(
+        layout: &super::super::model::PackedLayout,
+        bounds: &filament_exact::Bounds,
+    ) {
+        let _prepared = <PackedLayoutBinding as RowLayout>::try_new(layout, bounds);
     }
 }
