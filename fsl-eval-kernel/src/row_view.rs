@@ -30,8 +30,8 @@ pub struct RowSchema {
     pub id: RowSchemaId,
     /// Exact encoded row length in bytes.
     pub byte_len: usize,
-    /// Meaningful low bits in the last byte (`8` when no padding is present).
-    pub final_byte_bits: u8,
+    /// Logical bits before the unused high bits and any trailing word padding.
+    pub bit_len: usize,
 }
 
 /// Caller-owned row encoding buffer.
@@ -66,12 +66,6 @@ impl RowBuffer {
     pub fn as_slice(&self) -> &[u8] {
         &self.bytes
     }
-
-    /// Mutably borrow the buffer for a layout encoder.
-    #[must_use]
-    pub fn as_mut_vec(&mut self) -> &mut Vec<u8> {
-        &mut self.bytes
-    }
 }
 
 /// A row-buffer growth failure.
@@ -84,29 +78,28 @@ pub enum RowBufferError {
 impl RowSchema {
     /// Construct a row schema descriptor.
     #[must_use]
-    pub const fn new(id: RowSchemaId, byte_len: usize, final_byte_bits: u8) -> Self {
+    pub const fn new(id: RowSchemaId, byte_len: usize, bit_len: usize) -> Self {
         Self {
             id,
             byte_len,
-            final_byte_bits,
+            bit_len,
         }
     }
 
     fn validate(self, bytes: &[u8]) -> Result<(), RowReadError> {
-        if self.final_byte_bits == 0 || self.final_byte_bits > 8 {
+        let logical = self.bit_len.div_ceil(8);
+        if logical > self.byte_len {
             return Err(RowReadError::InvalidSchema);
         }
         if bytes.len() != self.byte_len {
             return Err(RowReadError::InvalidLength);
         }
-        if self.final_byte_bits < 8 {
-            let Some(last) = bytes.last() else {
-                return Err(RowReadError::InvalidLength);
-            };
-            let padding_mask = !((1_u8 << self.final_byte_bits) - 1);
-            if last & padding_mask != 0 {
-                return Err(RowReadError::NonCanonicalPadding);
-            }
+        let (payload, padding) = bytes.split_at(logical);
+        let used = self.bit_len % 8;
+        if padding.iter().any(|byte| *byte != 0)
+            || (used != 0 && payload.last().is_some_and(|byte| byte >> used != 0))
+        {
+            return Err(RowReadError::NonCanonicalPadding);
         }
         Ok(())
     }
@@ -160,7 +153,7 @@ impl RowField {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RowRef<'a> {
     bytes: &'a [u8],
-    schema: RowSchemaId,
+    schema: RowSchema,
 }
 
 impl<'a> RowRef<'a> {
@@ -168,10 +161,7 @@ impl<'a> RowRef<'a> {
     #[implements("FR-1097-AC-7")]
     pub fn try_from_bytes(bytes: &'a [u8], schema: RowSchema) -> Result<Self, RowReadError> {
         schema.validate(bytes)?;
-        Ok(Self {
-            bytes,
-            schema: schema.id,
-        })
+        Ok(Self { bytes, schema })
     }
 
     /// Read a checked byte range without copying the row.
@@ -186,7 +176,7 @@ impl<'a> RowRef<'a> {
     /// Read a field selected by a validated layout.
     #[implements("FR-1097-AC-7")]
     pub fn read_field(self, field: &RowField) -> Result<ValueRef<'a>, RowReadError> {
-        if field.schema != self.schema {
+        if field.schema != self.schema.id {
             return Err(RowReadError::WrongSchema);
         }
         self.read(field.range.clone())
@@ -201,6 +191,12 @@ impl<'a> RowRef<'a> {
     /// Return the immutable schema identity validated for this row.
     #[must_use]
     pub const fn schema_id(self) -> RowSchemaId {
+        self.schema.id
+    }
+
+    /// Full validated layout shape, including stride and logical length.
+    #[must_use]
+    pub const fn schema(self) -> RowSchema {
         self.schema
     }
 }
@@ -256,7 +252,12 @@ pub enum ValueRef<'a> {
     /// A canonical map value.
     Map(&'a [u8]),
     /// A value retained in an immutable owner-held segment.
-    Variable(SegmentSlice),
+    Variable {
+        /// Checked location within the immutable owner.
+        location: SegmentSlice,
+        /// Resolved bytes borrowed for this visit only.
+        payload: &'a [u8],
+    },
     /// A selected variant and its canonical payload.
     Variant {
         /// Checked variant ordinal.
@@ -286,4 +287,34 @@ pub enum RowReadError {
     WrongSchema,
     /// The requested byte range lies outside the row.
     OutOfBounds,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn row_view_checks_full_word_padding_and_field_schema() {
+        let schema = RowSchema::new(RowSchemaId(1), 16, 74);
+        let mut data = [0; 16];
+        data[9] = 3;
+        let row = RowRef::try_from_bytes(&data, schema).unwrap();
+        let foreign = RowField::new(RowSchemaId(2), FieldId::new(0), 0, 1);
+        assert_eq!(row.read_field(&foreign), Err(RowReadError::WrongSchema));
+        assert_eq!(row.read(15..17), Err(RowReadError::OutOfBounds));
+        for (index, bit) in [(9, 4), (10, 1), (15, 128)] {
+            let mut invalid = data;
+            invalid[index] |= bit;
+            assert_eq!(
+                RowRef::try_from_bytes(&invalid, schema),
+                Err(RowReadError::NonCanonicalPadding)
+            );
+        }
+        assert_eq!(
+            RowRef::try_from_bytes(&data[..10], schema),
+            Err(RowReadError::InvalidLength)
+        );
+    }
 }

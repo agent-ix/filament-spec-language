@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, MutexGuard};
 
-use crate::row_view::{RowReadError, RowRef, RowSchema};
+use crate::row_view::{RowRef, RowSchema};
 use filament_exact::StorageLease;
 use ix_trace_rs::implements;
 use triomphe::Arc;
@@ -171,6 +171,36 @@ pub enum ModelRowError {
     NonCanonicalPadding,
     /// A field view belongs to another schema.
     WrongSchema,
+}
+
+/// Arena interface bound to a single immutable schema at construction.
+/// Only the publication owner interns rows. A reader cannot relabel a stored
+/// ID with an arbitrary schema, even one with the same byte length.
+pub trait SchemaRows {
+    /// The authoritative schema of every row retained by this owner.
+    fn schema(&self) -> RowSchema;
+
+    /// Confirm structural equality on hash collisions before allocating an ID.
+    /// Reject foreign schemas and invalid segment references before publication.
+    #[implements("FR-1097-AC-7")]
+    fn intern_row(&mut self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError>;
+
+    /// Pin one immutable row for a synchronous read. Reject foreign and stale IDs.
+    #[implements("FR-1097-AC-7")]
+    fn with_row_view<R>(
+        &self,
+        id: &ModelRowId,
+        visit: impl FnOnce(RowRef<'_>) -> R,
+    ) -> Result<R, ModelRowError>;
+
+    /// Compare full semantic contents, resolving each owner's own segments.
+    #[implements("FR-1097-AC-7")]
+    fn equivalent(
+        &self,
+        left: &ModelRowId,
+        other: &Self,
+        right: &ModelRowId,
+    ) -> Result<bool, ModelRowError>;
 }
 
 /// A no-copy sequence of bounded byte slices over a row borrowed by an arena.
@@ -675,27 +705,6 @@ impl ModelRowArena {
         Ok(use_row(bytes.as_slice()))
     }
 
-    /// Borrow a retained row through a checked row view for the callback's lifetime.
-    #[implements("FR-1097-AC-7")]
-    pub fn with_row_view<R>(
-        &self,
-        id: &ModelRowId,
-        schema: RowSchema,
-        use_row: impl FnOnce(RowRef<'_>) -> R,
-    ) -> Result<R, ModelRowError> {
-        self.with_row(id, |bytes| {
-            let row = RowRef::try_from_bytes(bytes, schema).map_err(|error| match error {
-                RowReadError::InvalidSchema => ModelRowError::InvalidSchema,
-                RowReadError::InvalidLength | RowReadError::OutOfBounds => {
-                    ModelRowError::InvalidLength
-                }
-                RowReadError::NonCanonicalPadding => ModelRowError::NonCanonicalPadding,
-                RowReadError::WrongSchema => ModelRowError::WrongSchema,
-            })?;
-            Ok(use_row(row))
-        })?
-    }
-
     /// Borrow a row as bounded contiguous tiles without copying its bytes.
     ///
     /// The backing row and its storage lease remain live until `use_tiles`
@@ -981,7 +990,68 @@ fn hash_row(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelRowArena, ModelRowError, ProductKey};
+    use super::{
+        ModelRowArena, ModelRowError, ModelRowId, ProductKey, RowRef, RowSchema, SchemaRows,
+    };
+    use crate::row_view::RowSchemaId;
+
+    // Fixed inline test rows only. Production segment ownership is separate.
+    struct InlineRows(ModelRowArena, RowSchema);
+
+    impl SchemaRows for InlineRows {
+        fn schema(&self) -> RowSchema {
+            self.1
+        }
+
+        fn intern_row(&mut self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
+            if row.schema() != self.schema() {
+                return Err(ModelRowError::WrongSchema);
+            }
+            self.0.intern(row.bytes())
+        }
+
+        fn with_row_view<R>(
+            &self,
+            id: &ModelRowId,
+            visit: impl FnOnce(RowRef<'_>) -> R,
+        ) -> Result<R, ModelRowError> {
+            self.0.with_row(id, |bytes| {
+                RowRef::try_from_bytes(bytes, self.schema())
+                    .map(visit)
+                    .map_err(|_| ModelRowError::InvalidSchema)
+            })?
+        }
+
+        fn equivalent(
+            &self,
+            left: &ModelRowId,
+            other: &Self,
+            right: &ModelRowId,
+        ) -> Result<bool, ModelRowError> {
+            if self.schema() != other.schema() {
+                return Err(ModelRowError::WrongSchema);
+            }
+            self.0.structurally_eq(left, &other.0, right)
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn schema_rows_validate_each_owner_before_borrowing() {
+        let schema = RowSchema::new(RowSchemaId(1), 1, 1);
+        let mut left = InlineRows(ModelRowArena::new(), schema);
+        let mut right = InlineRows(ModelRowArena::new(), schema);
+        let row = RowRef::try_from_bytes(&[1], schema).unwrap();
+        let a = left.intern_row(row).unwrap();
+        let b = right.intern_row(row).unwrap();
+        assert!(left.equivalent(&a, &right, &b).unwrap());
+        assert_eq!(
+            left.with_row_view(&b, |_| ()),
+            Err(ModelRowError::WrongOwner)
+        );
+        let alien = RowRef::try_from_bytes(&[1], RowSchema::new(RowSchemaId(2), 1, 1)).unwrap();
+        assert_eq!(left.intern_row(alien), Err(ModelRowError::WrongSchema));
+    }
     use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 

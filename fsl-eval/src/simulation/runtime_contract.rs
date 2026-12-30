@@ -2,13 +2,17 @@
 //! Borrowed action and predicate contracts over canonical rows (FR-1097-AC-9, -10).
 
 use super::expansion::ExpansionFailure;
-use super::model::native_ir::{NativeFiniteValue, NativeFrameAction, NativeRank};
+use super::model::native_ir::{
+    NativeFrameAction, NativeIrUnsupported, NativeRank, NativeSourceLocus,
+};
 use super::model::NativeCandidateOriginDelta;
 use super::model::{ModelFinding, PredicateReading};
 use super::NativeRowOrdinal;
+use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
 use filament_exact::ObjectReference;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
 };
@@ -73,7 +77,7 @@ impl From<fsl_eval_kernel::row_view::RowReadError> for RowLayoutError {
 }
 
 /// Semantic encoder and checked field reader for one immutable row schema.
-pub trait RowLayout {
+pub trait RowLayout: Send + Sync {
     /// Input from which this immutable layout is prepared.
     type Input;
     /// Checked semantic state accepted by this layout.
@@ -97,7 +101,10 @@ pub trait RowLayout {
     #[implements("FR-1097-AC-7")]
     fn encode(&self, state: &Self::State, out: &mut RowBuffer) -> Result<(), RowLayoutError> {
         out.clear();
-        match self.encode_fields(state, out) {
+        match self
+            .encode_fields(state, out)
+            .and_then(|()| self.validate(out.as_slice()).map(|_| ()))
+        {
             Ok(()) => Ok(()),
             Err(error) => {
                 out.clear();
@@ -142,11 +149,15 @@ pub struct Observation<'a> {
     /// The row being observed.
     pub row: RowRef<'a>,
     /// Stable occurrence within the checked source.
-    pub occurrence: NativeRowOrdinal,
+    pub occurrence: &'a OccurrenceKey,
     /// Receiver identity, when bound to an object.
     pub receiver: Option<&'a ObjectReference>,
     /// Ordered typed argument values.
-    pub arguments: &'a [NativeFiniteValue],
+    pub arguments: &'a [ValueRef<'a>],
+    /// A selected return value, distinct from a resultless operation.
+    pub result: Option<ValueRef<'a>>,
+    /// Selected candidate when observing a particular choice.
+    pub choice: Option<NativeRank>,
     /// Observation phase.
     pub phase: ObservationPhase,
 }
@@ -160,8 +171,8 @@ pub struct ObservationContext<'a> {
     pub history: &'a [Observation<'a>],
     /// Current clock observations required by timed consumers.
     pub clocks: &'a [ClockObservation<'a>],
-    /// The request's candidate limit, enforced at the existing admission point.
-    pub candidate_limit: Option<std::num::NonZeroU64>,
+    /// The actual per-parent candidate limit. Zero admits no candidate.
+    pub candidate_limit: u64,
 }
 
 /// One typed clock read carried with a complete observation context.
@@ -201,7 +212,7 @@ pub struct StepRef<'a> {
     /// Checked receiver identity, when the operation has a receiver.
     pub receiver: Option<&'a ObjectReference>,
     /// Ordered typed operation arguments.
-    pub arguments: &'a [NativeFiniteValue],
+    pub arguments: &'a [ValueRef<'a>],
     /// Ordered argument ranks for the checked operation.
     pub argument_ranks: &'a [NativeRank],
     /// Canonical candidate occurrence, preserved even for equal transitions.
@@ -210,8 +221,10 @@ pub struct StepRef<'a> {
     pub choice: NativeRank,
     /// Borrowed typed operation result.
     pub result: Option<ValueRef<'a>>,
-    /// Borrowed checked frame action.
-    pub effect: &'a NativeFrameAction,
+    /// Complete ordered frame, including empty and simultaneous writes.
+    pub effects: &'a [NativeFrameAction],
+    /// Canonical transition identity prepared by the source owner.
+    pub transition_key: &'a [u8],
     /// Typed origin delta retained for witness construction.
     pub origin_delta: Option<&'a NativeCandidateOriginDelta>,
 }
@@ -277,6 +290,7 @@ pub trait ActionKernel: Send + Sync {
         &self,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch,
         sink: &mut S,
     ) -> Result<ExpansionSummary, ExpansionFailure>;
@@ -285,7 +299,12 @@ pub trait ActionKernel: Send + Sync {
 /// Statically selected interpreted or compiled action implementation.
 pub enum PreparedAction<I, C> {
     /// General evaluator implementation.
-    Interpreted(I),
+    Interpreted {
+        /// Ordinary checked evaluator.
+        kernel: I,
+        /// Typed reason and checked site if native preparation declined.
+        decline: Option<(NativeIrUnsupported, NativeSourceLocus)>,
+    },
     /// Optional compiled implementation.
     Compiled(C),
 }
@@ -295,12 +314,13 @@ impl<I: ActionKernel, C: ActionKernel> ActionKernel for PreparedAction<I, C> {
         &self,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch,
         sink: &mut S,
     ) -> Result<ExpansionSummary, ExpansionFailure> {
         match self {
-            Self::Interpreted(kernel) => kernel.expand(parent, context, scratch, sink),
-            Self::Compiled(kernel) => kernel.expand(parent, context, scratch, sink),
+            Self::Interpreted { kernel, .. } => kernel.expand(parent, context, eval, scratch, sink),
+            Self::Compiled(kernel) => kernel.expand(parent, context, eval, scratch, sink),
         }
     }
 }
@@ -312,6 +332,7 @@ pub trait RowPredicate: Send + Sync {
     fn evaluate(
         &self,
         observation: Observation<'_>,
+        eval: &mut EvalContext<'_>,
         context: &ObservationContext<'_>,
     ) -> Result<PredicateReading, ExpansionFailure>;
 }
@@ -332,12 +353,13 @@ impl<D: RowPredicate, C: RowPredicate, E: RowPredicate> RowPredicate
     fn evaluate(
         &self,
         observation: Observation<'_>,
+        eval: &mut EvalContext<'_>,
         context: &ObservationContext<'_>,
     ) -> Result<PredicateReading, ExpansionFailure> {
         match self {
-            Self::Direct(predicate) => predicate.evaluate(observation, context),
-            Self::Compiled(predicate) => predicate.evaluate(observation, context),
-            Self::Evaluated(predicate) => predicate.evaluate(observation, context),
+            Self::Direct(predicate) => predicate.evaluate(observation, eval, context),
+            Self::Compiled(predicate) => predicate.evaluate(observation, eval, context),
+            Self::Evaluated(predicate) => predicate.evaluate(observation, eval, context),
         }
     }
 }
@@ -360,6 +382,7 @@ mod compile_controls {
             &self,
             _parent: RowRef<'_>,
             _context: &ObservationContext<'_>,
+            _eval: &mut EvalContext<'_>,
             _scratch: &mut ExpansionScratch,
             _sink: &mut S,
         ) -> Result<ExpansionSummary, ExpansionFailure> {
@@ -373,6 +396,7 @@ mod compile_controls {
             &self,
             _parent: RowRef<'_>,
             _context: &ObservationContext<'_>,
+            _eval: &mut EvalContext<'_>,
             _scratch: &mut ExpansionScratch,
             _sink: &mut S,
         ) -> Result<ExpansionSummary, ExpansionFailure> {
@@ -385,6 +409,7 @@ mod compile_controls {
         fn evaluate(
             &self,
             _observation: Observation<'_>,
+            _eval: &mut EvalContext<'_>,
             _context: &ObservationContext<'_>,
         ) -> Result<PredicateReading, ExpansionFailure> {
             Ok(PredicateReading::True)
@@ -427,10 +452,21 @@ mod compile_controls {
         }
     }
 
-    #[allow(dead_code)]
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
     fn closed_contracts_compile() {
-        let _action: PreparedAction<Interpreted, Compiled> =
-            PreparedAction::Interpreted(Interpreted);
+        fn action<A: ActionKernel>() {}
+        fn predicate<P: RowPredicate>() {}
+        fn scratch<S: Send>() {}
+        action::<PreparedAction<Interpreted, Compiled>>();
+        predicate::<PreparedPredicate<DirectRead, DirectRead, DirectRead>>();
+        scratch::<ExpansionScratch>();
+        let _action: PreparedAction<Interpreted, Compiled> = PreparedAction::Interpreted {
+            kernel: Interpreted,
+            decline: None,
+        };
         let _predicate: PreparedPredicate<DirectRead, DirectRead, DirectRead> =
             PreparedPredicate::Direct(DirectRead);
         let _sink = Sink;

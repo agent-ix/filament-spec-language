@@ -7,7 +7,7 @@ use std::hash::Hash;
 use fsl_eval::simulation::model::native_ir::NativeRank;
 use fsl_eval::simulation::model::{ModelRowId, NativeCandidateOriginDelta};
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, StepRef};
-use fsl_eval::simulation::{NativeRowOrdinal, Permutation};
+use fsl_eval::simulation::Permutation;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
@@ -27,7 +27,7 @@ pub enum Predecessor {
         /// Parent product state.
         parent: ProductStateId,
         /// Candidate occurrence in canonical enumeration order.
-        occurrence: NativeRowOrdinal,
+        occurrence: ActionOccurrence,
         /// Selected choice within that occurrence.
         choice: NativeRank,
         /// Canonical origin delta retained for witness reconstruction.
@@ -257,7 +257,10 @@ mod compile_controls {
     specialist!(PlanningProduct, (u64, Vec<u8>, Vec<u32>));
     specialist!(SymbolicProduct, (u64, Vec<u8>));
 
-    #[allow(dead_code)]
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
     fn assert_specialist_contracts() {
         fn store_accepted<S: StateStore<Vec<u8>>>() {}
         store_accepted::<Store<Vec<u8>>>();
