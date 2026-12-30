@@ -51,8 +51,9 @@ use super::instance_records::{decisive, undecided};
 use super::items::{model_refusal, INVALID_VALUE};
 use super::timed_item::subject_refusal;
 use super::{
-    AnalyzeItem, AnalyzeLimits, AnalyzeRefusal, EngineReport, GraphReport, Refusal,
-    SourceProvision, SubjectBinding, TemporalItem,
+    AnalyzeItem, AnalyzeLimits, AnalyzePhase, AnalyzePhaseObservation, AnalyzePhaseObserver,
+    AnalyzeRefusal, EngineReport, GraphReport, Refusal, SourceProvision, SubjectBinding,
+    TemporalItem,
 };
 use crate::analyze::settlement;
 use crate::model_check::manifest as en1;
@@ -143,7 +144,7 @@ pub(super) fn state_graph_item_with_evidence<'a>(
         .state_graph_claims()
         .iter()
         .find(|claim| claim.occurrence() == Some(key))?;
-    let (binding, form, input) = (binding.clone(), form.clone(), input.clone());
+    let (binding, form, mut input) = (binding.clone(), form.clone(), input.clone());
     let family =
         crate::claim_family::claim_family(package, fsl_route::request::ItemKind::Formula, key);
     let backend = if super::document::timed(package)
@@ -163,13 +164,14 @@ pub(super) fn state_graph_item_with_evidence<'a>(
         SymbolicSelection::Disabled
     };
     Some(
-        AnalyzeItem::new_with_output_admission(
+        AnalyzeItem::new_with_observed_work(
             index,
             Capability::TemporalSatisfaction,
             family,
             fsl_route::Mode::Bounded,
             backend,
-            move |cancel, _engine, _claim, _diagnostic, owner| {
+            move |cancel, engine, _claim, _diagnostic, owner, phases| {
+                engine.bind_model_input(&mut input);
                 run(
                     &Run {
                         index,
@@ -189,6 +191,7 @@ pub(super) fn state_graph_item_with_evidence<'a>(
                     },
                     owner,
                     cancel,
+                    phases,
                 )
             },
         )
@@ -364,6 +367,7 @@ fn run(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let mut accounting = ItemAccounting::new(read.index, AccountingSettlement::Result);
     let root = read.limits.route_root(cancel);
@@ -376,6 +380,7 @@ fn run(
         &mut exec,
         &mut accounting,
         &mut explored,
+        phases,
     )?;
     if let EngineReport::Refused(Refusal::Incomplete(cause)) = &report {
         if let fsl_replay::IncompleteCause::Stopped { stop } = cause {
@@ -399,6 +404,7 @@ fn run_with_accounting(
     exec: &mut EvalContext<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     explored: &mut Option<fsl_replay::RunStats>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     if read.digital {
         return Ok(run_digital(read, cancel, exec, accounting, owner));
@@ -463,6 +469,16 @@ fn run_with_accounting(
         });
     }
     let mut explicit = Some(request);
+    use fsl_engine_explicit::model_check::StateGraphPhase;
+    let observe = |phase, elapsed| {
+        if let Some(phases) = phases {
+            let phase = match phase {
+                StateGraphPhase::Compilation => AnalyzePhase::NativeCompilation,
+                StateGraphPhase::PackedExploration => AnalyzePhase::PackedStateGraph,
+            };
+            phases(AnalyzePhaseObservation { phase, elapsed });
+        }
+    };
     let (settled, used_symbolic) = loop {
         let used_symbolic = symbolic.is_some();
         let Some(request) = explicit.as_ref() else {
@@ -485,12 +501,13 @@ fn run_with_accounting(
             let run = if let Some(run) = symbolic.take() {
                 run
             } else {
-                fsl_engine_explicit::model_check::check_state_graph_with_evidence(
+                fsl_engine_explicit::model_check::check_state_graph_observing(
                     explicit
                         .take()
                         .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?,
                     read.evidence_mode,
                     Some(accounting),
+                    phases.map(|_| &observe as &dyn Fn(StateGraphPhase, std::time::Duration)),
                     &mut *exec,
                 )
                 .map_err(StateGraphPipelineRefusal::Engine)?
@@ -504,26 +521,45 @@ fn run_with_accounting(
             };
             // A solver proposal and a fingerprinted refutation need concrete
             // confirmation before they can establish a result.
-            let confirm_finding = used_symbolic || (search.fingerprint.is_some()
+            let confirm_packed_witness = run.graph.used_packed_discovery()
                 && run.items.iter().flatten().any(|instance| {
                     matches!(
                         instance.outcome,
-                        StateGraphOutcome::Trapped { .. }
-                            | StateGraphOutcome::PathPair { .. }
-                            | StateGraphOutcome::Undefined { .. }
+                        StateGraphOutcome::WitnessedUnchecked { .. }
+                            | StateGraphOutcome::HoldsUnchecked {
+                                witnesses: Some(_),
+                                ..
+                            }
                     )
-                }));
+                });
+            let confirm_finding = used_symbolic
+                || confirm_packed_witness
+                || (search.fingerprint.is_some()
+                    && run.items.iter().flatten().any(|instance| {
+                        matches!(
+                            instance.outcome,
+                            StateGraphOutcome::Trapped { .. }
+                                | StateGraphOutcome::PathPair { .. }
+                                | StateGraphOutcome::Undefined { .. }
+                        )
+                    }));
             if !read.evidence_mode.is_checked() && !confirm_finding {
                 return crate::model_check::settle_state_graph_run_unchecked(
-                    run, &method, initial_count, owner, exec, Some(accounting),
+                    run,
+                    &method,
+                    initial_count,
+                    owner,
+                    exec,
+                    Some(accounting),
                 );
             }
-            let proof_bounds = copy_proof_bounds(&form.proof_bounds, exec)
-                .map_err(|stop| StateGraphPipelineRefusal::Engine(
+            let proof_bounds = copy_proof_bounds(&form.proof_bounds, exec).map_err(|stop| {
+                StateGraphPipelineRefusal::Engine(
                     crate::model_check::refusal::ModelCheckRefusal::Admission(Box::new(
                         fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
                     )),
-                ))?;
+                )
+            })?;
             let subject = fsl_replay::checked_subject(&read.simulation(), proof_bounds)
                 .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
             let mut replay = Vec::new();
@@ -2277,6 +2313,7 @@ impl<'a> PackageStateGraphSubject<'a> {
                     },
                     owner,
                     cancel,
+                    None,
                 )
             },
         )

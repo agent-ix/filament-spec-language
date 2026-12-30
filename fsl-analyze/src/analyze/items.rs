@@ -280,8 +280,14 @@ pub(crate) fn kernel_stop_refusal(stop: impl KernelStopRefusal) -> Refusal {
 
 impl super::Engine {
     pub(super) fn bind_model_request(&self, request: &mut ModelCheckRequest<'_>) {
+        self.bind_model_input(&mut request.subject.simulation.input);
+    }
+
+    pub(super) fn bind_model_input(
+        &self,
+        input: &mut fsl_eval::simulation::model::ModelCheckInput<'_>,
+    ) {
         if let Some(compiler) = &self.native_compiler {
-            let input = &mut request.subject.simulation.input;
             if input.native_kernel_compiler().is_none() {
                 *input = input.clone().with_native_kernel_compiler(compiler.clone());
             }

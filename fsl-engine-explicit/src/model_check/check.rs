@@ -1924,7 +1924,7 @@ fn native_scalar_invariant(
     }))
 }
 
-fn native_scalar_plan_refusal(
+pub(super) fn native_scalar_plan_refusal(
     error: fsl_eval::simulation::model::ModelKeyExpansionError,
 ) -> ModelCheckRefusal {
     match error {
@@ -3712,7 +3712,7 @@ pub(super) fn stopped_refusal(stop: filament_exact::Stop) -> ModelCheckRefusal {
     ModelCheckRefusal::StateUnobservable(ExpansionFailure::from_stop(stop))
 }
 
-fn native_preparation_refusal(error: NativePreparationError) -> ModelCheckRefusal {
+pub(super) fn native_preparation_refusal(error: NativePreparationError) -> ModelCheckRefusal {
     let failure = match error {
         NativePreparationError::Stopped(stop) => {
             return ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop));

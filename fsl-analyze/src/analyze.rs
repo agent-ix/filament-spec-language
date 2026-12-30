@@ -6617,8 +6617,12 @@ pub enum AnalyzePhase {
     Intake,
     /// Prepare and negotiate the admitted request.
     Preparation,
+    /// Compile the native state-graph provider or lower its scalar actions.
+    NativeCompilation,
     /// Execute one native item adapter.
     Evaluation,
+    /// Explore the compiled packed state graph through the shared exact store.
+    PackedStateGraph,
     /// Construct and prepare an EN-5 probabilistic product.
     ExactProductConstruction,
     /// Repeated sparse transition-row times probability-vector work.
@@ -7358,15 +7362,27 @@ fn run(
     let report = match work {
         ItemWork::Engine(work) | ItemWork::ReportOnly(work) => {
             notify_native(AnalyzeRouteStage::NativeEntry);
-            let evaluation = AnalyzePhase::Evaluation.begin(phases.filter(|_| invokes_native));
+            let mut evaluation = AnalyzePhase::Evaluation.begin(phases.filter(|_| invokes_native));
+            let compiled = std::cell::Cell::new(std::time::Duration::ZERO);
+            let observed = |event: AnalyzePhaseObservation| {
+                if event.phase == AnalyzePhase::NativeCompilation {
+                    compiled.set(compiled.get().saturating_add(event.elapsed));
+                }
+                if let Some(phases) = phases {
+                    phases(event);
+                }
+            };
             let outcome = work(
                 cancel,
                 engine,
                 claim.as_ref(),
                 diagnostic_execution.filter(|_| diagnostic_route),
                 output_admission,
-                phases,
+                phases.map(|_| &observed as AnalyzePhaseObserver<'_>),
             );
+            if let Some(evaluation) = &mut evaluation {
+                evaluation.exclude(compiled.get());
+            }
             drop(evaluation);
             notify_native(AnalyzeRouteStage::NativeReturned {
                 refused: matches!(&outcome, Err(_) | Ok(EngineReport::Refused(_))),

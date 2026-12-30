@@ -30,6 +30,8 @@
 //! contract conjunction undefined, or that is deadlocked, is its violation,
 //! with the canonical breadth-first path to it.
 
+mod packed;
+
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
@@ -220,6 +222,7 @@ pub(super) fn empty(end: RunEnd) -> ExploredStateGraph {
         initial: Vec::new(),
         subject_undefined: None,
         fingerprint: None,
+        packed_discovery: false,
     }
 }
 
@@ -706,7 +709,7 @@ impl Exploration<'_, '_, '_> {
                 .canonical_state_key(&state, ctx)
                 .map_err(key_refusal)?,
         };
-        if let Err(halt) = self.label_node(walk, at, &state, ctx)? {
+        if let Err(halt) = self.label_node(&mut walk.graph, at, &state, ctx)? {
             return Ok(Err(halt));
         }
         if let Some(name) = self.constraint {
@@ -982,7 +985,7 @@ impl Exploration<'_, '_, '_> {
     )]
     fn label_node(
         &self,
-        walk: &mut Walk,
+        graph: &mut ExploredStateGraph,
         at: usize,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
@@ -1001,7 +1004,7 @@ impl Exploration<'_, '_, '_> {
             Ok(readings) => readings,
             Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
         };
-        walk.graph.nodes[at].labels = keys
+        graph.nodes[at].labels = keys
             .into_iter()
             .zip(readings)
             .map(|((item, instance, role), reading)| PredicateLabel {
@@ -1056,19 +1059,7 @@ impl Exploration<'_, '_, '_> {
         mut walk: Walk,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Explored, ModelCheckRefusal> {
-        walk.graph.stats = GraphStats {
-            #[cfg(feature = "test-support")]
-            generated_model_initial_states: self.system.generated_initial_count(),
-            nodes: widen(walk.graph.nodes.len()),
-            edges: widen(walk.transitions),
-            depth: walk
-                .graph
-                .nodes
-                .iter()
-                .map(|node| node.depth)
-                .max()
-                .unwrap_or(0),
-        };
+        walk.graph.stats = self.stats(&walk.graph, walk.transitions);
         let replay = self.fingerprint.map(|fingerprint| StateReplay {
             roots: std::mem::take(&mut walk.roots),
             symmetry: self.symmetry.clone(),
@@ -1088,6 +1079,16 @@ impl Exploration<'_, '_, '_> {
             fingerprint_key_inputs: walk.fingerprint_key_inputs,
             replay,
         })
+    }
+
+    fn stats(&self, graph: &ExploredStateGraph, transitions: usize) -> GraphStats {
+        GraphStats {
+            #[cfg(feature = "test-support")]
+            generated_model_initial_states: self.system.generated_initial_count(),
+            nodes: widen(graph.nodes.len()),
+            edges: widen(transitions),
+            depth: graph.nodes.iter().map(|node| node.depth).max().unwrap_or(0),
+        }
     }
 
     #[implements("FR-126-AC-33")]

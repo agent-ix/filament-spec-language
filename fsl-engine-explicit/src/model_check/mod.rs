@@ -127,7 +127,8 @@ pub(crate) use scc::component_visits;
 #[cfg(unix)]
 pub use state_graph::check_symbolic_possible;
 pub use state_graph::{
-    check_state_graph, check_state_graph_with_accounting, check_state_graph_with_evidence,
-    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, PredicateLabel, StateGraphItem,
-    StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
+    check_state_graph, check_state_graph_observing, check_state_graph_with_accounting,
+    check_state_graph_with_evidence, ExploredStateGraph, GraphEdge, GraphNode, GraphStats,
+    PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphPhase, StateGraphRequest,
+    StateGraphRun,
 };

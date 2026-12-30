@@ -184,9 +184,23 @@ fn select(
     if !eligible(request, system) || system.input().native_kernel_compiler().is_none() {
         return Ok(NativePreparationRoute::Reference);
     }
-    match system.prepare_native_successors_with_profile(ctx, meter, |ir| {
-        supports_narrow_safety_profile(ir, request, system, retained)
-    }) {
+    prepare_profile(
+        system,
+        meter,
+        ctx,
+        |ir| supports_narrow_safety_profile(ir, request, system, retained),
+        None,
+    )
+}
+
+pub(super) fn prepare_profile(
+    system: &ModelSystem<'_>,
+    meter: &mut PreparationMeter<'_>,
+    ctx: &EvalContext<'_>,
+    admits: impl FnOnce(&NativeModelIr) -> bool,
+    compiled: Option<&dyn Fn(std::time::Duration)>,
+) -> Result<NativePreparationRoute, NativePreparationError> {
+    match system.prepare_native_successors_observing_compile(ctx, meter, admits, compiled) {
         Ok(true) => Ok(NativePreparationRoute::Native),
         Ok(false) => Ok(NativePreparationRoute::Reference),
         Err(NativeModelPreparationError::Export(error)) => match error {

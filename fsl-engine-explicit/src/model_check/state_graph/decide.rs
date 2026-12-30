@@ -864,6 +864,7 @@ mod tests {
             initial: vec![StateGraphNodeIndex(0)],
             subject_undefined: None,
             fingerprint: None,
+            packed_discovery: false,
         };
         let form = StateGraphFormKind::Possible;
         let paths = vec![GraphWitness {
@@ -959,6 +960,7 @@ mod tests {
             initial: vec![StateGraphNodeIndex(0)],
             subject_undefined: None,
             fingerprint: None,
+            packed_discovery: false,
         }
     }
 

@@ -73,9 +73,11 @@ pub struct UnavailablePhase {
 
 /// Resolve and observe one example through its command's native path.
 ///
-/// Missing intervals stay absent. Evaluation covers native Analyze adapters
-/// and snapshot-lasso Run clauses. Provider internals and standalone simulation
-/// work remain outside these intervals.
+/// Missing intervals stay absent. Preparation covers command admission and
+/// negotiation after intake. Evaluation covers native Analyze adapters and
+/// snapshot-lasso Run clauses. Native compilation is timed separately when
+/// the state-graph path compiles a provider or lowers its scalar actions.
+/// Packed graph exploration is a recorded subinterval of Evaluation.
 ///
 /// # Errors
 /// Returns an error on manifest resolution or canonical output encoding failure.
@@ -98,7 +100,9 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
         let phase = match event.phase {
             AnalyzePhase::Intake => Phase::Intake,
             AnalyzePhase::Preparation => Phase::Preparation,
+            AnalyzePhase::NativeCompilation => Phase::NativeCompilation,
             AnalyzePhase::Evaluation => Phase::Evaluation,
+            AnalyzePhase::PackedStateGraph => Phase::PackedStateGraph,
             AnalyzePhase::ExactProductConstruction => Phase::ExactProductConstruction,
             AnalyzePhase::SparseRepeatedMatrix => Phase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve => Phase::ExactRationalSolve,
@@ -114,6 +118,7 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
                 && matches!(
                     phase,
                     Phase::Evaluation
+                        | Phase::PackedStateGraph
                         | Phase::ExactProductConstruction
                         | Phase::SparseRepeatedMatrix
                         | Phase::ExactRationalSolve
@@ -289,6 +294,14 @@ fn missing_phases(phases: &[PhaseObservation]) -> Vec<UnavailablePhase> {
         (
             Preparation,
             "the observed preparation boundary was not reached",
+        ),
+        (
+            NativeCompilation,
+            "the state-graph native compiler did not run",
+        ),
+        (
+            PackedStateGraph,
+            "packed state-graph exploration did not run",
         ),
         (
             Enumeration,

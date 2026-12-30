@@ -305,9 +305,15 @@ pub struct ExploredStateGraph {
     subject_undefined: Option<(StateGraphNodeIndex, GraphUndefined)>,
     /// The identity mode used to explore this graph.
     pub fingerprint: Option<super::FingerprintOptions>,
+    packed_discovery: bool,
 }
 
 impl ExploredStateGraph {
+    /// Whether exact packed rows supplied this run's discoveries.
+    pub const fn used_packed_discovery(&self) -> bool {
+        self.packed_discovery
+    }
+
     /// The interned transition identity of a retained edge.
     ///
     /// Returns `None` when `edge` has an invalid transition index.
@@ -812,7 +818,28 @@ pub fn check_state_graph_with_accounting(
 pub fn check_state_graph_with_evidence(
     request: StateGraphRequest<'_>,
     evidence: EvidenceMode,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<StateGraphRun, ModelCheckRefusal> {
+    check_state_graph_observing(request, evidence, accounting, None, ctx)
+}
+
+/// Directly observed intervals within a bounded state-graph item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StateGraphPhase {
+    /// The native transition compiler or its scalar action lowering ran.
+    Compilation,
+    /// The shared exact store explored the compiled packed relation.
+    PackedExploration,
+}
+
+/// Decide a state graph with optional native compilation and execution observations.
+#[implements("FR-167-AC-2", "FR-1070-AC-1")]
+pub fn check_state_graph_observing(
+    request: StateGraphRequest<'_>,
+    evidence: EvidenceMode,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    observe: Option<&dyn Fn(StateGraphPhase, std::time::Duration)>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
     if request.workers == 0 {
@@ -824,6 +851,16 @@ pub fn check_state_graph_with_evidence(
         max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
+    let try_packed = request.max_depth.is_some()
+        && request.items.iter().all(is_possible)
+        && request.subject.proof_bounds.is_empty()
+        && request.reductions.is_empty()
+        && request.temporal_clock_selections.is_empty()
+        && request.workers == 1
+        && !request.deadlock_freedom
+        && request.limits.witness_samples == 0
+        && request.fingerprint.is_none()
+        && request.spill_memory_ceiling_bytes.is_none();
     let system = match ModelSystem::new(request.subject.simulation, ctx) {
         Ok(system) => system,
         Err(failure) => match failure
@@ -1071,7 +1108,7 @@ pub fn check_state_graph_with_evidence(
         .retained
         .cloned()
         .unwrap_or_else(|| published_item_budget(ctx.bounds().cancel()));
-    let explored = explore::Exploration {
+    let exploration = explore::Exploration {
         system: &system,
         evidence,
         limits: &request.limits,
@@ -1086,8 +1123,16 @@ pub fn check_state_graph_with_evidence(
         retained: &retained,
         fingerprint,
         spill_memory_ceiling_bytes: ceiling,
-    }
-    .run(initial, accounting, ctx)?;
+    };
+    let packed = if try_packed {
+        exploration.try_packed(&initial, observe, accounting.as_deref_mut(), ctx)?
+    } else {
+        None
+    };
+    let explored = match packed {
+        Some(explored) => explored,
+        None => exploration.run(initial, accounting, ctx)?,
+    };
     let items = views
         .iter()
         .zip(&request.items)

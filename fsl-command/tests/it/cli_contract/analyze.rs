@@ -1020,6 +1020,68 @@ invariant Safe using values on Queue::Counter at current { self.value = 0 }
     );
 }
 
+#[test]
+#[trace("FR-1070-AC-1", "FR-167-AC-2", "FR-168-AC-4", "FR-1097-AC-8")]
+fn bounded_possible_uses_packed_discovery_and_preserves_the_concrete_path() {
+    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+    use std::cell::RefCell;
+
+    let source = r#"language "ix:native" edition "1-draft";
+profile values = "filament.model.complete/v1";
+model Queue = "test/counter";
+post SetOne using values on Queue::Counter::inc { self.value = 1 }
+possible ReachesOne using values over (q: Queue::Counter) { q.value = 1 }
+"#;
+    let observe = |source: &str, horizon: u32| {
+        let (_case, path) = counter(
+            source.as_bytes(),
+            &request(json!([{"claim": "ReachesOne", "temporal": {
+                "max_depth": horizon, "witness_samples": 0
+            }}])),
+        );
+        let events = RefCell::new(Vec::new());
+        let record_phase = |event: AnalyzePhaseObservation| events.borrow_mut().push(event.phase);
+        let result = command::with_analyze_execution_observing_phases(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            &record_phase,
+            |execution| {
+                execution.execute_observing_routes_and_phases(&mut |_| {}, &record_phase)
+            },
+        )
+        .expect("checked Possible request")
+        .expect("ordinary Analyze result");
+        (result.value.as_value()["items"][0].clone(), events.into_inner())
+    };
+    let (open, early_phases) = observe(source, 0);
+    assert!(early_phases.contains(&AnalyzePhase::NativeCompilation));
+    assert!(early_phases.contains(&AnalyzePhase::PackedStateGraph));
+    assert_eq!(open["record"]["cause"]["kind"], "bound-reached");
+    assert_eq!(open["record"]["cause"]["depth"], 0);
+    assert_eq!(open["exploration"]["states"], "1");
+    assert_eq!(open["exploration"]["transitions"], "0");
+
+    let (hit, hit_phases) = observe(source, 1);
+    assert!(hit_phases.contains(&AnalyzePhase::PackedStateGraph));
+    assert_eq!(hit["record"]["cause"]["kind"], "well-definedness-unchecked");
+    assert_eq!(hit["exploration"]["states"], "2");
+    assert_eq!(hit["exploration"]["transitions"], "1");
+    let unsupported = source.replace("self.value = 1", "self.value = 1 or false");
+    let (reference, reference_phases) = observe(&unsupported, 1);
+    assert!(reference_phases.contains(&AnalyzePhase::Evaluation));
+    assert!(!reference_phases.contains(&AnalyzePhase::PackedStateGraph));
+    let steps = |item: &Value| item["record"]["evidence"]["paths"][0]["path"]["steps"].clone();
+    let path = steps(&hit);
+    assert_eq!(path.as_array().map(Vec::len), Some(1), "{hit}");
+    assert_eq!(path, steps(&reference));
+    assert_eq!(path[0]["transition"]["operation"], "ix://test/counter/Counter/inc");
+}
+
 /// FR-620-AC-7 and FR-285-AC-2: an item over its `max_states` budget is
 /// incomplete, and a refuted item beside it gives exit 22, not 10.
 #[test]

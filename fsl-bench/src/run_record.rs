@@ -175,10 +175,14 @@ pub enum Phase {
     Intake,
     /// Prepare models, packages, plans, or backend code.
     Preparation,
+    /// Compile the native state-graph provider or lower its scalar actions.
+    NativeCompilation,
     /// Generate candidate transitions, edges, or work items.
     Enumeration,
     /// Evaluate properties, calls, or clause bodies.
     Evaluation,
+    /// Explore the native packed state graph through the shared exact store.
+    PackedStateGraph,
     /// Construct and prepare the EN-5 exact probabilistic product.
     ExactProductConstruction,
     /// Evaluate repeated sparse transition rows against the current vector.
