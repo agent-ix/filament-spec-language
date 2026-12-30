@@ -488,42 +488,6 @@ pub(crate) fn violated(index: u64) -> TemporalOutcome {
     }
 }
 
-#[test]
-fn sampled_open_safety_admits_only_the_original_direct_atom() {
-    use filament_checked::model::temporal::FormulaNode;
-    use fsl_eval::temporal::{observed_root_atom, sampled_open_safety_atom};
-
-    let source = "always holds(c.level >= 2 implies c.level = 2)";
-    let open = fixture(INFINITE, "c: Counter", "on origin", source);
-    let atom = sampled_open_safety_atom(&open.clause).expect("direct origin atom");
-    let formula = open.clause.formula();
-    let FormulaNode::Unary { operand, .. } = &formula.nodes()[formula.root().index()] else {
-        panic!("the checked root is the authored unary operator");
-    };
-    assert_eq!(atom, *operand);
-    assert!(matches!(formula.nodes()[atom.index()], FormulaNode::Holds));
-
-    let each = fixture(INFINITE, "c: Counter", "on each (q: Counter)", source);
-    let bounded = fixture(
-        INFINITE,
-        "c: Counter",
-        "on origin",
-        "always[0,2] holds(c.level = 2)",
-    );
-    let nested = fixture(
-        INFINITE,
-        "c: Counter",
-        "on origin",
-        "always not holds(c.level = 2)",
-    );
-    for wrong in [each, bounded, nested] {
-        assert_eq!(sampled_open_safety_atom(&wrong.clause), None);
-    }
-    let finite = fixture(EVENT, "c: Counter", "on origin", source);
-    assert_eq!(sampled_open_safety_atom(&finite.clause), None);
-    assert!(observed_root_atom(&finite.clause).is_some());
-}
-
 /// The closed `Counter` trace `c.level` 0, 1, 2 under event-position.
 fn closed(body: &str) -> TemporalOutcome {
     outcome(&counter(EVENT, body), finite(3), counters(&[0, 1, 2]))

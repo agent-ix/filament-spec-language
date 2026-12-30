@@ -1841,6 +1841,87 @@ mod walk_tests {
 
     const DEPTH: usize = 100_000;
 
+    #[test]
+    fn sampled_open_safety_admits_only_the_original_direct_atom() {
+        use filament_checked::model::temporal::CheckedInterval;
+        use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
+
+        use super::{observed_root_atom, sampled_open_safety_atom};
+
+        let bounds = crate::temporal::testing::bounds();
+        crate::temporal::testing::with_context(&bounds, |ctx| {
+            let key = NodeKey::construct(
+                "fixture".to_owned(),
+                vec![PathSegment::Text("c".into())],
+                0,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("a key");
+            let id = FormulaNodeId::from_arena_index;
+            let make = |profile, activation, interval, nested| {
+                let mut nodes = vec![
+                    FormulaNode::Unary {
+                        operator: UnaryTemporal::Always,
+                        interval,
+                        operand: id(1),
+                    },
+                    FormulaNode::Holds,
+                ];
+                if nested {
+                    nodes[1] = FormulaNode::Not(id(2));
+                    nodes.push(FormulaNode::Holds);
+                }
+                construct::checked_temporal_clause(
+                    "Safety".into(),
+                    profile,
+                    ("c".into(), ValueType::Composite(key.clone())),
+                    "events".into(),
+                    key.clone(),
+                    None,
+                    construct::checked_formula(nodes, id(0)),
+                    activation,
+                    matches!(activation, Activation::Each { .. })
+                        .then(|| ("old".into(), ValueType::Composite(key.clone()))),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    construct::temporal_claim(
+                        BTreeMap::new(),
+                        false,
+                        Vec::new(),
+                        BTreeSet::new(),
+                        false,
+                    ),
+                    CaptureSite::Never,
+                    Default::default(),
+                    None,
+                    false,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("a clause")
+            };
+            let infinite = TemporalProfile::InfiniteTrace;
+            let origin = Activation::Origin;
+            let open = make(infinite, origin, None, false);
+            assert_eq!(sampled_open_safety_atom(&open), Some(id(1)));
+            let bounded = CheckedInterval::Steps(
+                TemporalInterval::new(0, TemporalUpper::Finite(2)).unwrap(),
+            );
+            for wrong in [
+                make(infinite, Activation::Each { guarded: false }, None, false),
+                make(infinite, origin, Some(bounded), false),
+                make(infinite, origin, None, true),
+            ] {
+                assert_eq!(sampled_open_safety_atom(&wrong), None);
+            }
+            let finite = make(TemporalProfile::EventPositionFalseExtension, origin, None, false);
+            assert_eq!(sampled_open_safety_atom(&finite), None);
+            assert_eq!(observed_root_atom(&finite), Some(id(1)));
+        });
+    }
+
     fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
