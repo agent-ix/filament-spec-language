@@ -393,10 +393,24 @@ For the named invariant comparison, use `safety-qsl two-phase-commit 3`
 or `safety-qsl mutex 3` as a small control. Both families also accept 5 and 7.
 Use the same release executable for each arm. The default arm supplies the
 linked native compiler. Set `QSL_SAFETY_ROUTE=reference` for the interpreter
-control. A completed native proof requires successful preparation and nonzero
-native parent and candidate counts. The compiler is prepared within the
-request, so `check_excluding_prepare_s` includes search and certificate
-construction and excludes preparation. It is not a separate warm request.
+control. A completed native run requires successful preparation and measured
+work from the selected provider. The compiler is prepared within the request.
+`check_excluding_prepare_s` subtracts the measured compiler preparation time
+from that same run. Compare `parent_arm_wall_s` for the full invocation through
+receipt of the child output, including startup, intake and preparation.
+
+For packed invariant comparisons, build the release binary with
+`--features heap-probe` and set `QSL_SAFETY_REQUIRE_PACKED=1`. Run
+`safety-controls` before the paired `safety two-phase-commit 12` and
+`safety two-phase-commit 14` cases. The gate rejects a generic expansion,
+any transition serialization after preparation and any successor unpack
+on a completed graph. It checks attempted operations against the prepared
+actions times expanded parents, membership probes against all edges plus
+the single initial row, and invariant evaluations against distinct states.
+The preparation counts include fixed action labels and a worst-case state
+identity check. A violation can decode its selected witness. The heap
+counter covers the calling thread during `check_model`, including preparation
+and result construction. Use process peak RSS for the whole child.
 
 Use `QSL_SAFETY_ENCODING=full-frame` on a baseline item to measure the
 single disjunctive operation separately from the default split actions.
