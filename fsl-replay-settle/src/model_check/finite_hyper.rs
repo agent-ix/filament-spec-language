@@ -13,7 +13,8 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_replay_base::model_check::finite_hyper_replay::data::vocabulary::PopulationDocument;
-use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalRecord};
+use fsl_replay_base::proof_result::InconclusiveCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::model_check::finite_hyper_replay::{
     reproduce_finite_hyper_refutation, FiniteHyperReplayFailure, FiniteHyperReplayRequest,
@@ -25,6 +26,7 @@ use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
 use crate::settle::TerminalRecordSettlement;
+use crate::TerminalRecord;
 
 #[derive(Debug)]
 struct FiniteRecord {
