@@ -5,29 +5,43 @@ use super::*;
 use crate::simulation::runtime_contract::{row_field, RowLayoutErrorCode};
 use crate::simulation::sampled::world::BOOLEAN;
 use fsl_eval_kernel::row_view::{
-    RowBuffer, RowField, RowRef, RowSchema, RowSchemaId, ValueChild, ValueSelector,
+    FieldId, RowBuffer, RowField, RowRef, RowSchema, ValueChild, ValueSelector,
 };
 
 #[derive(Default)]
 struct Flags(std::sync::atomic::AtomicUsize);
 
 impl RowLayout for Flags {
-    type State = [bool; 2];
-    type Input = ();
+    type State<'a>
+        = [bool; 2]
+    where
+        Self: 'a;
+    type Input<'a>
+        = ()
+    where
+        Self: 'a;
 
-    fn try_new(_: &()) -> Result<Self, RowLayoutError> {
+    fn try_new(_: &(), _: &filament_exact::Bounds) -> Result<Self, RowLayoutError> {
         Ok(Self::default())
     }
     fn schema(&self) -> RowSchema {
-        RowSchema::new(RowSchemaId(11), 1, 2)
+        RowSchema::try_new(1, 2).expect("two Boolean test slots")
     }
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
+        if field.schema_id() != self.schema().id() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
         if field.ordinal() >= 2 {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         }
-        Ok(row_field(self.schema().id, field, 0, 1))
+        Ok(row_field(self.schema().id(), field, 0, 1))
     }
-    fn encode_fields(&self, state: &[bool; 2], out: &mut RowBuffer) -> Result<(), RowLayoutError> {
+    fn encode_fields(
+        &self,
+        state: &[bool; 2],
+        out: &mut RowBuffer,
+        _: &filament_exact::Bounds,
+    ) -> Result<(), RowLayoutError> {
         Ok(out.try_extend_from_slice(&[u8::from(state[0]) | (u8::from(state[1]) << 1)])?)
     }
     fn read<'a>(&'a self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError> {
@@ -72,20 +86,22 @@ fn direct_checked_field_reads_only_the_bound_observation() {
     with_ctx(|ctx| {
         let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
         let receiver = &rows[0].reference;
+        let bounds = crate::simulation::test_route::bounds();
         let layout = Flags::default();
+        let field_id = layout.schema().field_id(0);
         let prepared = DirectRowPredicate::prepare(
             &system,
             &layout,
             &occurrence,
             receiver,
             ObservationPhase::Parent,
-            |_, _| Ok(FieldId::new(0)),
+            |_, _| Ok(field_id),
         )
         .unwrap()
         .expect("direct Boolean field");
         let mut bytes = RowBuffer::new();
         for ready in [false, true] {
-            layout.encode(&[ready, false], &mut bytes).unwrap();
+            layout.encode(&[ready, false], &mut bytes, &bounds).unwrap();
             let observation = Observation {
                 owner: &system.observation_owner,
                 row: layout.validate(bytes.as_slice()).unwrap(),
@@ -185,6 +201,7 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
     let system = world.system();
     let state = initial(&system);
     let layout = Flags::default();
+    let bounds = crate::simulation::test_route::bounds();
     with_ctx(|ctx| {
         let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
         let receiver = &rows[0].reference;
@@ -210,7 +227,7 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
             .expect("checked direct connective");
             let mut bytes = RowBuffer::new();
             for [ready, done] in [[false, false], [false, true], [true, false], [true, true]] {
-                layout.encode(&[ready, done], &mut bytes).unwrap();
+                layout.encode(&[ready, done], &mut bytes, &bounds).unwrap();
                 let observation = Observation {
                     owner: &system.observation_owner,
                     row: layout.validate(bytes.as_slice()).unwrap(),

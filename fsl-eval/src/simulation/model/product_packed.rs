@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Value, ValueType};
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, ProductKey};
-use fsl_eval_kernel::row_view::{RowBuffer, RowRef, RowSchema, RowSchemaId};
+use fsl_eval_kernel::row_view::{RowBuffer, RowRef, RowSchema};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -146,11 +146,8 @@ impl ModelSystem<'_> {
         {
             return Ok(None);
         }
-        let schema = RowSchema::new(
-            product_row_schema_id(&schema_bytes),
-            PRODUCT_RECORD_BYTES,
-            PRODUCT_RECORD_BYTES * 8,
-        );
+        let schema = RowSchema::try_new(PRODUCT_RECORD_BYTES, PRODUCT_RECORD_BYTES * 8)
+            .map_err(|_| ModelRowError::InvalidSchema)?;
         let mut buffer = RowBuffer::new();
         buffer
             .try_extend_from_slice(&record)
@@ -214,17 +211,6 @@ impl ModelSystem<'_> {
         }
         Some(())
     }
-}
-
-fn product_row_schema_id(bytes: &[u8]) -> RowSchemaId {
-    use std::hash::{Hash, Hasher};
-
-    let mut first = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut first);
-    let mut second = std::collections::hash_map::DefaultHasher::new();
-    1_u8.hash(&mut second);
-    bytes.hash(&mut second);
-    RowSchemaId((u128::from(first.finish()) << 64) | u128::from(second.finish()))
 }
 
 #[implements("FR-101-AC-21")]
