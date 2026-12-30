@@ -278,6 +278,7 @@ impl PartialEq for PackedSchema {
             && self.row.bit_len() == other.row.bit_len()
             && self.bit_len == other.bit_len
             && self.has_reference_fields == other.has_reference_fields
+            && Arc::ptr_eq(&self.model_owner, &other.model_owner)
     }
 }
 
