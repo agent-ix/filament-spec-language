@@ -74,6 +74,7 @@ const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 /// A result's canonical key is retained in `keys`; this compact descriptor
 /// owns no secondary key allocation. The open-addressed duplicate table stores
 /// its descriptor index plus one.
+#[derive(Debug)]
 struct ResultOrderEntry {
     start: usize,
     length: usize,
@@ -81,24 +82,20 @@ struct ResultOrderEntry {
     value: Value,
 }
 
-/// The sorted result values and the storage admission for their backing array.
+/// The sorted result entries and the storage admission for their backing array.
 #[derive(Debug)]
 struct OrderedValues {
-    values: Vec<Value>,
+    entries: Vec<ResultOrderEntry>,
     _lease: Option<StorageLease>,
 }
 
 impl OrderedValues {
     fn len(&self) -> usize {
-        self.values.len()
+        self.entries.len()
     }
 
     fn get(&self, index: usize) -> Option<&Value> {
-        self.values.get(index)
-    }
-
-    fn as_slice(&self) -> &[Value] {
-        &self.values
+        self.entries.get(index).map(|entry| &entry.value)
     }
 }
 
@@ -443,41 +440,26 @@ fn order_result_candidates(
         return Err(stop(BROKEN));
     }
 
-    let count = workspace.entries.len();
-    let output_bytes = count
-        .checked_mul(std::mem::size_of::<Value>())
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| stop(EXHAUSTED))?;
-    let mut output_lease = if output_bytes == 0 {
-        None
-    } else {
-        Some(
-            storage
-                .reserve(output_bytes)
-                .map_err(ExpansionFailure::from_stop)?,
-        )
-    };
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(count)
-        .map_err(|_| stop(EXHAUSTED))?;
-    let actual_output_bytes = values
+    let entries = std::mem::take(&mut workspace.entries);
+    let mut lease = workspace.lease.take();
+    drop(workspace);
+    let output_bytes = entries
         .capacity()
-        .checked_mul(std::mem::size_of::<Value>())
+        .checked_mul(std::mem::size_of::<ResultOrderEntry>())
         .and_then(|bytes| u64::try_from(bytes).ok())
         .ok_or_else(|| stop(EXHAUSTED))?;
-    if let Some(lease) = output_lease
-        .as_mut()
-        .filter(|lease| lease.bytes() != actual_output_bytes)
-    {
-        lease
-            .resize(actual_output_bytes)
-            .map_err(ExpansionFailure::from_stop)?;
+    if let Some(lease) = lease.as_mut() {
+        if lease.bytes() != output_bytes {
+            lease
+                .resize(output_bytes)
+                .map_err(ExpansionFailure::from_stop)?;
+        }
+    } else if output_bytes != 0 {
+        return Err(stop(BROKEN));
     }
-    values.extend(workspace.entries.into_iter().map(|entry| entry.value));
     Ok(OrderedValues {
-        values,
-        _lease: output_lease,
+        entries,
+        _lease: lease,
     })
 }
 
@@ -569,9 +551,9 @@ mod result_order_tests {
             let ordered = order_result_candidates(values, Typing::none(), &ctx)
                 .expect("the finite IEEE values are comparable");
             let bits: Vec<_> = ordered
-                .values
+                .entries
                 .into_iter()
-                .map(|value| match value {
+                .map(|entry| match entry.value {
                     Value::Float(value) => value.bits(),
                     other => panic!("expected Float result, got {other:?}"),
                 })
@@ -628,13 +610,9 @@ mod result_order_tests {
         let ctx = test_context::root(&bounds);
         let ordered = order_result_candidates(source, Typing::none(), &ctx)
             .expect("two distinct results fit however often they repeat");
-        assert!(
-            matches!(
-                ordered.as_slice(),
-                [Value::Boolean(false), Value::Boolean(true)]
-            ),
-            "{ordered:?}"
-        );
+        assert_eq!(ordered.len(), 2);
+        assert!(matches!(ordered.get(0), Some(Value::Boolean(false))));
+        assert!(matches!(ordered.get(1), Some(Value::Boolean(true))));
     }
 
     #[trace("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
@@ -652,8 +630,9 @@ mod result_order_tests {
 
         assert_eq!(ordered.len(), 12);
         assert!(ordered
-            .as_slice()
+            .entries
             .iter()
+            .map(|entry| &entry.value)
             .zip(0_i64..12)
             .all(|(value, expected)| matches!(value, Value::Integer(value) if value == &Integer::from(expected))));
     }
