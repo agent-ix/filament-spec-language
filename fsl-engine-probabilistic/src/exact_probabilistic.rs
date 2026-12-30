@@ -927,29 +927,43 @@ mod prob_key_hash_tests {
         hasher.finish()
     }
 
-    fn key(model: Vec<u8>, certificate_state: Option<ProbabilityProductKey>) -> ProbKey {
+    fn key(
+        model: Vec<u8>,
+        accumulator: Option<Accumulator>,
+        certificate_state: Option<ProbabilityProductKey>,
+    ) -> ProbKey {
         ProbKey {
             binding: None,
             activation_binding: None,
             model,
             monitor: None,
-            accumulator: None,
+            accumulator,
             pending: None,
             certificate_state,
         }
     }
 
     #[test]
+    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-875-AC-11")]
     fn custom_identity_hash_ignores_certificate_state_and_distinguishes_model() {
-        let left = key(vec![1, 2], None);
+        let item = item::fixture::item();
+        let rational = item.small(1, 2).expect("small rational");
+        let accumulator = || {
+            Some(Accumulator::WeightedFraction {
+                true_sum: rational.clone(),
+                total_sum: rational.clone(),
+            })
+        };
+        let left = key(vec![1, 2], accumulator(), None);
         let same_identity = key(
             vec![1, 2],
+            accumulator(),
             Some(ProbabilityProductKey::from_canonical_bytes(vec![9])),
         );
         assert_eq!(left, same_identity);
         assert_eq!(hash(&left), hash(&same_identity));
 
-        let distinct = key(vec![1, 3], None);
+        let distinct = key(vec![1, 3], accumulator(), None);
         assert_ne!(left, distinct);
     }
 }
