@@ -1669,7 +1669,7 @@ fn admission_failure_exits_by_its_record_code_category() {
     use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     let record = |code: Code| AdmissionRecord {
         catalog: filament_semantic_value::catalog::CatalogCode::new(code.as_str(), "any-cause"),
-        fields: BTreeMap::new(),
+        fields: BTreeMap::new().into(),
         path: Vec::new(),
         kernel: None,
     };

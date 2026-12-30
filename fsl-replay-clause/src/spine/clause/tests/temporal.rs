@@ -13,6 +13,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::model::observation::AdmissionFailure;
+use filament_semantic_value::admission::AdmissionFields;
 
 use super::receiver_frames::{counter, fixture, snapshot, unit_and_packages};
 use super::*;
@@ -2619,7 +2620,7 @@ fn progressed_binding_dimensions_are_each_authenticated_and_retained() {
         assert_eq!(record.catalog.cause(), "invalid-value");
         record.fields
     };
-    let field = |fields: &BTreeMap<&'static str, String>, name: &str| {
+    let field = |fields: &AdmissionFields, name: &str| {
         fields.get(name).cloned().unwrap_or_default()
     };
 

@@ -5117,7 +5117,7 @@ mod absent_member_tests {
                 ("object", "c".to_owned()),
                 ("member", member.to_owned()),
                 ("missing", member.to_owned()),
-            ]),
+            ]).into(),
             path: Vec::new(),
             kernel: None,
         }))
@@ -5151,7 +5151,13 @@ mod absent_member_tests {
         let AdmissionFailure::Refused(mut value_level) = missing("text", "missing-member") else {
             unreachable!("the helper builds a refusal")
         };
-        value_level.fields.remove("missing");
+        value_level.fields = filament_semantic_value::admission::AdmissionFields::from_map(
+            BTreeMap::from([
+                ("member", "text".to_owned()),
+                ("object", "c".to_owned()),
+                ("population", "ix://t/b/changes".to_owned()),
+            ]),
+        );
         assert!(!incomplete(absent_member_incomplete(
             &[(snapshot_ref(), SNAPSHOT)],
             AdmissionFailure::Refused(value_level)
