@@ -8555,6 +8555,36 @@ mod tests {
         );
     }
 
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_reads_fixed_enum_owner_and_ordinal() {
+        let red = crate::test_ids::variant_id("row-red");
+        let blue = crate::test_ids::variant_id("row-blue");
+        let enum_type = roomy(|bounds, storage| {
+            ValueType::Enum(
+                filament_exact::EnumShape::construct(
+                    true,
+                    vec![red.clone(), blue.clone()],
+                    bounds,
+                    storage,
+                )
+                .expect("checked enum shape"),
+            )
+        });
+        let layout = layout(enum_type);
+        let row_bytes = [0b0000_0011, 0, 0, 0, 0, 0, 0, 0];
+        let row = RowLayout::validate(&layout, &row_bytes).expect("enum row validates");
+        let field = RowLayout::field(&layout, layout.schema().field_id(0))
+            .expect("layout issues field handle");
+        let family = layout
+            .enum_family_bytes(red.owner())
+            .expect("enum owner identity is prepared");
+        assert_eq!(
+            RowLayout::read(&layout, row, &field).expect("enum field reads"),
+            fsl_eval_kernel::row_view::ValueRef::Enumeration { family, ordinal: 1 }
+        );
+    }
+
     #[trace("FR-101-AC-21")]
     #[test]
     fn equivalent_layout_owners_compare_rows_by_exact_schema_and_bytes() {
