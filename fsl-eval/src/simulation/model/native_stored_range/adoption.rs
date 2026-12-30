@@ -45,7 +45,7 @@ pub enum NativeAdoptionError {
 }
 
 fn validate_inactive_bits(
-    layout: &super::NativeStateLayout,
+    layout: &super::super::native_ir::NativeStateLayout,
     row: &[u8],
 ) -> Result<(), NativeAdoptionError> {
     use super::super::native_expansion::read_packed_bits;

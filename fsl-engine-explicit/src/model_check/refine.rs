@@ -68,7 +68,6 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem,
-    PackedProductDirectory,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
@@ -271,7 +270,10 @@ struct Evidence<'a> {
 
 impl From<EvidenceMode> for Evidence<'_> {
     fn from(mode: EvidenceMode) -> Self {
-        Self { mode, project: None }
+        Self {
+            mode,
+            project: None,
+        }
     }
 }
 
@@ -321,7 +323,13 @@ pub fn check_refinement_with_accounting(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
-    check_refinement_accounted(request, evidence_mode.into(), packing_workspace_bytes, accounting, ctx)
+    check_refinement_accounted(
+        request,
+        evidence_mode.into(),
+        packing_workspace_bytes,
+        accounting,
+        ctx,
+    )
 }
 
 /// Visit an ordinary exact model safety finding while its original systems
@@ -331,16 +339,25 @@ pub fn check_refinement_projecting(
     request: RefinementCheckRequest<'_>,
     evidence_mode: EvidenceMode,
     mut project: impl FnMut(
-        &ModelSystem<'_>, &ModelSystem<'_>, &TemporalCounterexample<ConcreteTransition>,
-        &[ModelState], &EvalContext<'_>,
+        &ModelSystem<'_>,
+        &ModelSystem<'_>,
+        &TemporalCounterexample<ConcreteTransition>,
+        &[ModelState],
+        &EvalContext<'_>,
     ),
     packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     check_refinement_accounted(
-        request, Evidence { mode: evidence_mode, project: Some(&mut project) },
-        packing_workspace_bytes, accounting, ctx,
+        request,
+        Evidence {
+            mode: evidence_mode,
+            project: Some(&mut project),
+        },
+        packing_workspace_bytes,
+        accounting,
+        ctx,
     )
 }
 
@@ -374,7 +391,13 @@ pub fn check_refinement_with_probe_counters(
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let result = check_with_probe(
-        request, abstract_classes, EvidenceMode::Checked.into(), None, None, Some(probe), ctx,
+        request,
+        abstract_classes,
+        EvidenceMode::Checked.into(),
+        None,
+        None,
+        Some(probe),
+        ctx,
     );
     settle_refinement_stop(result, ctx)
 }
@@ -416,7 +439,12 @@ fn check_with(
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     check_with_evidence(
-        request, classes_of, EvidenceMode::Checked.into(), packing_workspace_bytes, accounting, ctx,
+        request,
+        classes_of,
+        EvidenceMode::Checked.into(),
+        packing_workspace_bytes,
+        accounting,
+        ctx,
     )
 }
 
@@ -504,7 +532,10 @@ fn check_with_inner(
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 #[implements("FR-126-AC-34")]
-#[allow(clippy::too_many_arguments, reason = "Bind evidence policy alongside the selected world")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Bind evidence policy alongside the selected world"
+)]
 fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn RefinementWorld,
@@ -605,7 +636,10 @@ fn check_with_world(
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 #[implements("FR-137-AC-3", "FR-136-AC-15")]
 #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
-#[allow(clippy::too_many_arguments, reason = "Bind evidence policy alongside the admitted systems")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Bind evidence policy alongside the admitted systems"
+)]
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
@@ -669,19 +703,6 @@ fn check_opened(
             .cloned()
             .unwrap_or_else(|| published_item_budget(ctx.bounds().cancel())),
         nodes: Vec::new(),
-        packing: packing_workspace_bytes
-            .filter(|_| {
-                request.spill_memory_ceiling_bytes.is_none()
-                    && request.fingerprint.is_none()
-                    && systems.concrete_protocol.is_none()
-                    && protocol_system.is_none()
-            })
-            .map(|bytes| usize::try_from(bytes).unwrap_or(usize::MAX))
-            .and_then(|bytes| bytes.checked_sub(size_of::<Option<RefinementPacking>>()))
-            .map(|bytes| RefinementPacking {
-                bytes,
-                retained: None,
-            }),
         known: SeenSet::new(),
         resident: Resident::new(request.spill_memory_ceiling_bytes),
         queue: Frontier::new(request.spill_memory_ceiling_bytes),
@@ -801,7 +822,13 @@ fn check_opened(
                 let project = evidence.project.take().filter(|_| ordinary_exact);
                 let (counterexample, mapped) = run.safety_finding(*failure, project.is_some());
                 if let (Some(project), Some(mapped)) = (project, mapped) {
-                    project(run.concrete, run.abstract_system, &counterexample, &mapped, ctx);
+                    project(
+                        run.concrete,
+                        run.abstract_system,
+                        &counterexample,
+                        &mapped,
+                        ctx,
+                    );
                 }
                 SafetyOutcome::Violated {
                     counterexample: Box::new(counterexample),
@@ -1044,7 +1071,6 @@ struct Run<'r, 'a> {
     /// The item's `analysis.retained_bytes` allowance.
     retained: Budget,
     nodes: Vec<Node>,
-    packing: Option<RefinementPacking>,
     /// Each product state's index by its key: the concrete state's key
     /// bytes, its history values' key and its candidates' sorted state
     /// keys.
@@ -1066,13 +1092,6 @@ struct Run<'r, 'a> {
     classes_of: ClassesOf,
 }
 
-/// The first ordinary node is a donor for one retained directory. Both
-/// nodes are live until the phase ends, including during terminal stutter.
-struct RefinementPacking {
-    bytes: usize,
-    retained: Option<(usize, PackedProductDirectory)>,
-}
-
 impl Run<'_, '_> {
     #[implements("FR-101-AC-22")]
     fn with_concrete_state<R>(
@@ -1080,21 +1099,6 @@ impl Run<'_, '_> {
         at: usize,
         use_state: impl FnOnce(&ModelSimState) -> R,
     ) -> R {
-        if let Some((packed_at, directory)) = self
-            .packing
-            .as_mut()
-            .and_then(|packing| packing.retained.as_mut())
-        {
-            if *packed_at == at {
-                let (first, rest) = self.nodes.split_at_mut(1);
-                return self.concrete.with_restored_product_state(
-                    &mut rest[at - 1].state,
-                    &mut first[0].state,
-                    directory,
-                    use_state,
-                );
-            }
-        }
         #[cfg(feature = "test-support")]
         fsl_eval::simulation::model::record_native_product_state(&self.nodes[at].state);
         use_state(&self.nodes[at].state)
@@ -2824,7 +2828,8 @@ impl Run<'_, '_> {
             let (state, candidate) = state.split();
             let mut failed_image = None;
             let verdict = self.abstract_initial(index, &state, &mut failed_image, ctx)?;
-            let (mut position, _) = self.judge(verdict, None, None, index, &key, failed_image, ctx)?;
+            let (mut position, _) =
+                self.judge(verdict, None, None, index, &key, failed_image, ctx)?;
             position.concrete_protocol = candidate;
             let at = self.create(key, state, position, 0, None, index, ctx)?;
             let mut cursor = index;
@@ -3188,7 +3193,10 @@ impl Run<'_, '_> {
     /// The position and `Taken` a passing verdict gives, or the end the
     /// verdict is.
     #[implements("FR-142-AC-9")]
-    #[allow(clippy::too_many_arguments, reason = "Pair the failure with its original visible image")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Pair the failure with its original visible image"
+    )]
     fn judge(
         &self,
         verdict: StepVerdict,
@@ -3353,17 +3361,6 @@ impl Run<'_, '_> {
             CandidateAdmission::New(node) => node,
         };
         let at = self.nodes.len();
-        if let (Some(packing), Some(donor)) = (&mut self.packing, self.nodes.first()) {
-            if packing.retained.is_none() {
-                if let Some(prepared) = self.concrete.prepare_product_directory(
-                    &node.state,
-                    &donor.state,
-                    packing.bytes,
-                ) {
-                    packing.retained = Some((at, prepared.retain(&mut node.state)));
-                }
-            }
-        }
         self.nodes.push(node);
         self.known
             .insert(
@@ -3452,11 +3449,14 @@ impl Run<'_, '_> {
         &self,
         failure: Failure,
         project: bool,
-    ) -> (TemporalCounterexample<ConcreteTransition>, Option<Vec<ModelState>>) {
+    ) -> (
+        TemporalCounterexample<ConcreteTransition>,
+        Option<Vec<ModelState>>,
+    ) {
         let mut prefix = Vec::new();
         let needs_final_image = matches!(&failure.kind, CounterexampleKind::Formula);
-        let carries_final_image = failure.failed_image.is_some()
-            && (failure.from.is_none() || failure.edge.is_some());
+        let carries_final_image =
+            failure.failed_image.is_some() && (failure.from.is_none() || failure.edge.is_some());
         let mut mapped = (project && (!needs_final_image || carries_final_image)).then(Vec::new);
         let mut cursor = failure.from;
         while let Some(index) = cursor {
