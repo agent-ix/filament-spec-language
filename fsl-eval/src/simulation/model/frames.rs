@@ -230,10 +230,12 @@ struct ResultOrderWorkspace {
     reserved: u64,
 }
 
-/// Eight bytes of stack-local key scratch cover common scalar keys without a
-/// shared storage admission. Larger keys spill into an admitted reusable Vec.
+/// Stack-local key scratch covers Boolean and safe-integer canonical tokens
+/// without a shared storage admission. Larger keys spill into an admitted Vec.
+const INLINE_KEY_BYTES: usize = 16;
+
 struct KeyScratch {
-    inline: [u8; 8],
+    inline: [u8; INLINE_KEY_BYTES],
     inline_len: usize,
     spill: Vec<u8>,
 }
@@ -241,7 +243,7 @@ struct KeyScratch {
 impl Default for KeyScratch {
     fn default() -> Self {
         Self {
-            inline: [0; 8],
+            inline: [0; INLINE_KEY_BYTES],
             inline_len: 0,
             spill: Vec::new(),
         }

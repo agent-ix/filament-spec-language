@@ -1168,10 +1168,16 @@ pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
     // at their actual growth sites; this ephemeral writer must not take the
     // shared storage lock for every tiny scalar scratch growth.
     let mut writer = Writer::new(sink, Limits::new(identity.input_bytes));
-    if let Value::Boolean(value) = value {
-        writer
-            .bool(*value)
-            .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))?;
+    let inline = match value {
+        Value::Boolean(value) => Some(writer.bool(*value)),
+        Value::Integer(value) => value
+            .to_u64()
+            .filter(|value| *value <= (1_u64 << 53))
+            .map(|value| writer.integer(i128::from(value))),
+        _ => None,
+    };
+    if let Some(result) = inline {
+        result.map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))?;
     } else {
         write_value_into(value, typing, identity, ctx, &mut writer)?;
     }
