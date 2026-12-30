@@ -11,6 +11,7 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 use fsl_engine_kernel::model_check::store::ExactStateStore;
 use fsl_eval::simulation::model::{
     AdmittedRoot, BorrowedRelation, ModelFinding, ModelKeyExpansionError, ModelSimState,
+    ModelSystem,
 };
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, BorrowedRelationKey, ExpansionEvent, ExpansionScratch,
@@ -18,6 +19,7 @@ use fsl_eval::simulation::runtime_contract::{
 };
 use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, InitialStateRefusal, InitialStream, NativeParentOrdinal,
+    SubjectSystem,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema};
 use fsl_foundation::stop_record::StopRecord;
@@ -26,7 +28,7 @@ use fsl_replay_base::model_check::counterexample::{ModelStep, TemporalCounterexa
 use super::super::{ModelDiscoveryHistory, ModelWitnessError};
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
 use super::ordered_witness::{self, OrderedWitnessError};
-use super::{widen, EvalContext, ModelCheckLimit, RunStats};
+use super::{widen, EvalContext, ModelCheckLimit, ModelCheckLimits, RunStats};
 
 trait RetainedKey: Borrow<[u8]> + Eq + Hash {
     fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure>
@@ -122,23 +124,50 @@ impl From<ExpansionFailure> for RootStreamError {
     }
 }
 
-/// Publish the root used for preparation, then continue the same admitted stream.
-/// The publisher receives the whole C3 loan so C1 can retain its payload
-/// directory and C2 can defer the typed finding until after exact deduplication.
-fn publish_admitted_roots(
-    relation: &BorrowedRelation<'_, '_>,
+/// The first admitted root prepares C3. The remainder is the stream that issued
+/// it, so preparation and discovery cannot advance separate initial domains.
+struct SearchRoots<'s> {
     first: ModelSimState,
-    rest: &mut impl InitialStream<ModelSimState, InitialStateRefusal>,
-    ctx: &mut EvalContext<'_>,
-    mut publish: impl for<'loan> FnMut(AdmittedRoot<'loan>) -> Result<(), ExpansionFailure>,
-) -> Result<(), RootStreamError> {
-    let mut next = Some(Ok(first));
-    while let Some(initial) = next {
-        // Carry the callback result separately from failures issuing the C3 loan.
-        relation.with_admitted_root(&initial?, ctx, |root| Ok(publish(root)))??;
-        next = rest.next_with(ctx);
+    remaining: Box<dyn InitialStream<ModelSimState, InitialStateRefusal> + 's>,
+}
+
+impl<'s> SearchRoots<'s> {
+    fn open(
+        system: &'s ModelSystem<'_>,
+        limits: ModelCheckLimits,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<Self>, InitialStateRefusal> {
+        let mut remaining =
+            system.initial_for_search(limits.limits.max_states, None, Some(limits.identity), None);
+        Ok(remaining
+            .next_with(ctx)
+            .transpose()?
+            .map(|first| Self { first, remaining }))
     }
-    Ok(())
+
+    /// Publish the root used for preparation, then continue the same admitted
+    /// stream. C1 receives the full row and the original evaluation context.
+    fn publish(
+        self,
+        relation: &BorrowedRelation<'_, '_>,
+        ctx: &mut EvalContext<'_>,
+        mut publish: impl for<'loan> FnMut(
+            AdmittedRoot<'loan>,
+            &EvalContext<'_>,
+        ) -> Result<(), RootStreamError>,
+    ) -> Result<(), RootStreamError> {
+        let Self {
+            first,
+            mut remaining,
+        } = self;
+        let mut next = Some(Ok(first));
+        while let Some(initial) = next {
+            // Keep publisher failures separate from failures issuing the C3 loan.
+            relation.with_admitted_root(&initial?, ctx, |root| Ok(publish(root, ctx)))??;
+            next = remaining.next_with(ctx);
+        }
+        Ok(())
+    }
 }
 
 struct SelectedDiscovery<K> {
@@ -154,6 +183,7 @@ where
     /// projections are lent by the semantic owner of the original relation.
     fn into_history<'a>(
         self,
+        bounds: filament_exact::Bounds,
         lift: impl Fn(
                 &ExactStateStore<K>,
                 StoreProductStateId,
@@ -180,6 +210,7 @@ where
                     store,
                     end,
                     selection.end.depth,
+                    || poll_witness(&bounds),
                     |root, _, child, step| lift(store, root, child, step),
                 )
                 .map_err(witness_error)?;
@@ -187,6 +218,13 @@ where
             },
         )
     }
+}
+
+fn poll_witness(bounds: &filament_exact::Bounds) -> Result<(), ModelWitnessError> {
+    bounds
+        .poll()
+        .map_err(ModelKeyExpansionError::from)
+        .map_err(ModelWitnessError::from)
 }
 
 fn witness_error(error: OrderedWitnessError<ModelWitnessError>) -> ModelWitnessError {
@@ -219,13 +257,18 @@ impl<K: RetainedKey> RootPublisher<'_, K> {
         &mut self,
         root: AdmittedRoot<'_>,
         invariant: &str,
-        insert: impl FnOnce(&mut OrderedFrontier<K>, RowRef<'_>) -> Result<Insertion, ExpansionFailure>,
-    ) -> Result<(), ExpansionFailure> {
+        ctx: &EvalContext<'_>,
+        insert: impl FnOnce(
+            &mut OrderedFrontier<K>,
+            RowRef<'_>,
+            &EvalContext<'_>,
+        ) -> Result<Insertion, RootStreamError>,
+    ) -> Result<(), RootStreamError> {
         let row = root.row();
         if root.discovery_key() != self.relation || row.schema() != self.schema {
-            return Err(checkpoint_fault("borrowed-discovery-foreign-root"));
+            return Err(checkpoint_fault("borrowed-discovery-foreign-root").into());
         }
-        if let Insertion::New(id) = insert(self.frontier, row)? {
+        if let Insertion::New(id) = insert(self.frontier, row, ctx)? {
             if let Some(finding) = root.first_finding(invariant)? {
                 if self.selected.is_none() {
                     self.selected = Some(PendingFinding {
@@ -389,8 +432,7 @@ impl<K: RetainedKey> Successors<'_, '_, '_, K> {
 
 fn search<K: RetainedKey>(
     relation: &BorrowedRelation<'_, '_>,
-    first: ModelSimState,
-    rest: &mut impl InitialStream<ModelSimState, InitialStateRefusal>,
+    roots: SearchRoots<'_>,
     schema: RowSchema,
     invariant: &str,
     limits: ExplorationLimits,
@@ -399,7 +441,8 @@ fn search<K: RetainedKey>(
     mut insert_root: impl FnMut(
         &mut OrderedFrontier<K>,
         RowRef<'_>,
-    ) -> Result<Insertion, ExpansionFailure>,
+        &EvalContext<'_>,
+    ) -> Result<Insertion, RootStreamError>,
 ) -> Result<DiscoveryRun<K>, ExpansionFailure> {
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
@@ -409,8 +452,8 @@ fn search<K: RetainedKey>(
         schema,
         selected: None,
     };
-    let admission = publish_admitted_roots(relation, first, rest, ctx, |root| {
-        publisher.observe(root, invariant, &mut insert_root)
+    let admission = roots.publish(relation, ctx, |root, ctx| {
+        publisher.observe(root, invariant, ctx, &mut insert_root)
     });
     let mut selected = publisher.selected;
     let mut stats = RunStats {
@@ -540,6 +583,34 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use std::hash::DefaultHasher;
+
+    #[test]
+    #[trace("FR-127-AC-22")]
+    fn ordered_witness_keeps_cancellation_distinct_from_corruption() {
+        let mut store = ExactStateStore::<Box<[u8]>>::new(1);
+        let Insertion::New(root) = store
+            .discover_root(&b"root"[..], || Ok(Box::from(&b"root"[..])))
+            .unwrap()
+        else {
+            panic!("root did not publish");
+        };
+        let cancel = filament_exact::Cancel::new();
+        let bounds =
+            filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel.clone());
+        let resolve = |_, _, _, _: PredecessorStep<'_>| -> Result<ModelStep, ModelWitnessError> {
+            panic!("a root has no edge to resolve");
+        };
+        let interrupted = filament_exact::CancelCause::Requested;
+        cancel.cancel(interrupted);
+        let failure = ordered_witness::fold(&store, root, 0, || poll_witness(&bounds), resolve)
+            .map_err(witness_error);
+        assert!(matches!(failure, Err(ModelWitnessError::Stopped(stop))
+            if stop == StopRecord::interruption(interrupted)));
+        assert!(matches!(
+            ordered_witness::fold(&store, root, 1, || Ok(()), resolve).map_err(witness_error),
+            Err(ModelWitnessError::CorruptHistory)
+        ));
+    }
 
     #[test]
     #[trace("FR-1097-AC-8")]

@@ -52,6 +52,7 @@ pub(super) fn fold<K, Step, E>(
     store: &impl StateStore<K>,
     end: StoreProductStateId,
     retained_depth: usize,
+    mut poll: impl FnMut() -> Result<(), E>,
     mut resolve_step: impl FnMut(
         StoreProductStateId,
         RootOrdinal,
@@ -66,6 +67,7 @@ where
     let mut children = Vec::new();
 
     for observed in 0..retained_depth {
+        poll().map_err(OrderedWitnessError::Lift)?;
         children
             .try_reserve(1)
             .map_err(OrderedWitnessError::Allocation)?;
@@ -84,6 +86,7 @@ where
     }
 
     let root_id = current;
+    poll().map_err(OrderedWitnessError::Lift)?;
     let root_ordinal = store.with_predecessor(root_id, |predecessor| {
         predecessor
             .root_ordinal()
@@ -97,6 +100,7 @@ where
     let mut expected_parent = root_id;
     let mut steps = Vec::new();
     for child in children {
+        poll().map_err(OrderedWitnessError::Lift)?;
         steps
             .try_reserve(1)
             .map_err(OrderedWitnessError::Allocation)?;
@@ -135,11 +139,11 @@ mod tests {
             panic!("a root has no edge to resolve");
         };
         assert_eq!(
-            fold(&store, root, 0, &mut resolve).unwrap(),
+            fold(&store, root, 0, || Ok(()), &mut resolve).unwrap(),
             (root, RootOrdinal(0), vec![]),
         );
         assert!(matches!(
-            fold(&store, root, 1, &mut resolve),
+            fold(&store, root, 1, || Ok(()), &mut resolve),
             Err(OrderedWitnessError::DepthMismatch {
                 expected: 1,
                 found: 0
