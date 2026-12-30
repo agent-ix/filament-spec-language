@@ -233,25 +233,18 @@ fn fixed_sparse_population_enumerates_only_the_live_receiver() {
 #[test]
 #[trace("FR-1000-AC-4", "FR-120-AC-5", "FR-1097-AC-10")]
 fn a_vacant_reference_literal_cannot_be_folded_to_a_distinct_receiver() {
-    use filament_semantic_value::catalog::UndefinedReason;
-    use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding};
-
     let source = world_with_predicate(Frame::WriteSelf, r#"self != M::Cell#"y""#);
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let system = ModelSystem::new(source.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
     let start = &system.initial_states(&ctx).unwrap()[0];
-    let oracle = system.successors(start, &mut ctx).unwrap();
-    assert!(
-        matches!(
-            oracle.findings.as_slice(),
-            [ModelFinding::InvariantUndetermined { clause, self_object, evaluation, .. }]
-                if clause == "Live" && self_object.object().as_str() == "x"
-                    && matches!(evaluation.as_ref(), ClauseOutcome::FamilyUndefined(UndefinedReason::AbsentKey))
-        ),
-        "{:?}",
-        oracle.findings
-    );
+    // Direct expansion propagates a failed clause call as a model fault.
+    // A universe key alone cannot turn that failure into a true predicate.
+    let Err(ExpansionFailure::Fault(code)) = system.successors(start, &mut ctx) else {
+        panic!("expected the direct expansion fault for a vacant reference")
+    };
+    assert_eq!(code.code(), "runtime_invariant");
+    assert_eq!(code.cause(), "established-invariant-broken");
     assert!(system
         .borrowed_relation(start, "Live", &mut ctx)
         .unwrap()
