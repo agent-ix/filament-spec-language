@@ -40,6 +40,53 @@ fn native_result_member_uses_the_fr181_type_tag() {
     );
 }
 
+#[trace("FR-120-AC-42")]
+#[test]
+fn signed_safe_integer_key_tokens_preserve_canonical_bytes() {
+    use filament_exact::Integer;
+
+    let bounds = test_route::bounds(Cancel::new());
+    let inline_ctx = test_route::context(&bounds, 0);
+    for value in [Integer::from(-1_i64), Integer::from(-(1_i128 << 53))] {
+        let expected = value.to_string();
+        let mut bytes = Vec::new();
+        write_key_value_into(
+            &Value::Integer(value),
+            Typing::none(),
+            IdentityLimits::default(),
+            &inline_ctx,
+            &mut bytes,
+        )
+        .expect("signed safe-integer tokens do not need builder storage");
+        assert_eq!(bytes, expected.as_bytes());
+    }
+
+    let fallback_ctx = test_route::context(&bounds, 1 << 20);
+    for value in [
+        Integer::from(-((1_i128 << 53) + 1)),
+        Integer::from(i128::MIN),
+    ] {
+        let value = Value::Integer(value);
+        let expected = value_bytes(
+            &value,
+            Typing::none(),
+            IdentityLimits::default(),
+            &fallback_ctx,
+        )
+        .expect("the checked fallback remains available for larger negatives");
+        let mut bytes = Vec::new();
+        write_key_value_into(
+            &value,
+            Typing::none(),
+            IdentityLimits::default(),
+            &fallback_ctx,
+            &mut bytes,
+        )
+        .expect("the checked fallback encodes larger negative keys");
+        assert_eq!(bytes, expected);
+    }
+}
+
 fn clock_place_fixture() -> (
     filament_exact::ObjectReference,
     DeclarationKey,

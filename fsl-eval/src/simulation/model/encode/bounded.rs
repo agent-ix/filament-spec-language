@@ -1167,6 +1167,7 @@ pub(crate) fn value_bytes<'k>(
 /// Project one typed value through the bounded arena and stream its canonical
 /// bytes into the caller's already-owned sink. No intermediate owned `Enc`
 /// tree or returned `Vec` is created.
+#[implements("FR-120-AC-42")]
 pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
     value: &Value,
     typing: Typing<'_>,
@@ -1182,9 +1183,9 @@ pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
     let inline = match value {
         Value::Boolean(value) => Some(writer.bool(*value)),
         Value::Integer(value) => value
-            .to_u64()
-            .filter(|value| *value <= (1_u64 << 53))
-            .map(|value| writer.integer(i128::from(value))),
+            .to_i128()
+            .filter(|value| value.unsigned_abs() <= (1_u128 << 53))
+            .map(|value| writer.integer(value)),
         _ => None,
     };
     if let Some(result) = inline {
