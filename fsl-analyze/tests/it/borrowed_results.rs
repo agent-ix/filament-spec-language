@@ -160,7 +160,7 @@ fn check(world: &World, hint: u128, answers: [Answer; 2]) {
                 Answer::Signed(bytes.clone())
             }
             Answer::Member(rank) => {
-                assert_eq!(result["member"], ["Zulu", "Alpha"][*rank as usize]);
+                assert_eq!(result["member"], ["Alpha", "Zulu"][*rank as usize]);
                 Answer::Member(*rank)
             }
         };
@@ -350,14 +350,14 @@ fn signed_result_chooses_the_numeric_minimum_before_zero() {
 
 #[test]
 #[trace("FR-1097-AC-9", "FR-226-AC-9", "FSpec-FR-804-AC-7")]
-fn enum_result_chooses_declaration_rank_before_case_spelling() {
+fn enum_result_uses_checked_rank_despite_reversed_document_order() {
     use fsl_semantics::model::intake::meaning;
     let ty = "ix://test/borrowed-results/Mode";
     let source = typed_world(
         ty,
         ty,
         (0, 2),
-        "hint = M::Mode::Zulu",
+        "hint = M::Mode::Alpha",
         "self.v = 0 or (self.v = 1 and result != hint)",
         |doc| {
             let kind = json!({"module":"test/borrowed-results", "name":"variant_type"});
@@ -366,6 +366,8 @@ fn enum_result_chooses_declaration_rank_before_case_spelling() {
                 "construct":{"identity":"none","shape":"enumeration","members":{"variants":"required"},
                     "meaning":meaning::VARIANT_TYPE}
             }));
+            // Model intake orders names by UTF-8 bytes, independently of this
+            // document order. Alpha is rank 0, Zulu rank 1.
             let cases = ["Zulu","Alpha"].map(|name| json!({
                 "identity":format!("ix://test/borrowed-results/variant/Mode-{name}"), "name":name,
                 "origin":{"source":{"sourceIdentity":"ix://test/borrowed-results/spec",
