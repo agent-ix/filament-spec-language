@@ -714,7 +714,7 @@ fn checked_write(
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     layout
-        .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
+        .apply_updates(parent, effects, out, eval.bounds())
         .map_err(|error| match error.code {
             RowLayoutErrorCode::Stopped => error
                 .stop
