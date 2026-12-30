@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Owner-scoped exact model rows and product keys.
 
+mod segments;
+
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -77,7 +79,9 @@ pub trait CanonicalSegments {
         visit: impl FnOnce(&[u8]) -> R,
     ) -> Result<R, ModelRowError>;
 
-    /// Intern the exact semantic value and issue an owner-scoped location.
+    /// Intern a complete layout-issued payload and return its storage location.
+    /// The layout retains semantic type identity in the containing row. A
+    /// projected child cannot independently authorize publication.
     #[implements("FR-1097-AC-7")]
     fn intern_value(
         &mut self,
@@ -173,9 +177,7 @@ impl ExactSizeIterator for RowTiles<'_> {}
 #[derive(Debug)]
 struct RowRecord {
     schema: RowSchema,
-    segment: usize,
-    offset: usize,
-    length: usize,
+    header: crate::row_view::SegmentSlice,
     payload_start: usize,
     payload_count: usize,
 }
@@ -189,6 +191,7 @@ pub struct ModelRowArena {
     owner: u64,
     rows: Vec<RowRecord>,
     segments: Vec<Vec<u8>>,
+    values: segments::ValueIndex,
     payloads: Vec<crate::row_view::SegmentSlice>,
     buckets: HashMap<u64, Vec<u64>>,
     hash: fn(&[u8]) -> u64,
@@ -219,6 +222,7 @@ impl ModelRowArena {
             owner,
             rows: Vec::new(),
             segments: Vec::new(),
+            values: segments::ValueIndex::default(),
             payloads: Vec::new(),
             buckets: HashMap::new(),
             hash,
@@ -238,9 +242,9 @@ impl ModelRowArena {
     /// been reserved.
     #[implements("FR-1097-AC-7")]
     pub fn intern(&mut self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
-        let bytes = row.bytes();
+        row.check_publication()?;
         let schema = row.schema();
-        let hash = (self.hash)(bytes);
+        let hash = self.row_hash(row);
         if let Some(index) = self.buckets.get(&hash).and_then(|indices| {
             indices.iter().copied().find(|index| {
                 self.rows.get(*index as usize).is_some_and(|stored| {
@@ -255,70 +259,7 @@ impl ModelRowArena {
         }
 
         let index = u64::try_from(self.rows.len()).map_err(|_| ModelRowError::OffsetOverflow)?;
-        let mut payload_bytes = 0usize;
-        for ordinal in 0..row.payload_count() {
-            payload_bytes = payload_bytes
-                .checked_add(row.payload_at(ordinal)?.len())
-                .ok_or(ModelRowError::OffsetOverflow)?;
-        }
-        let appended_bytes = bytes
-            .len()
-            .checked_add(payload_bytes)
-            .ok_or(ModelRowError::OffsetOverflow)?;
-        let mut staged = Vec::new();
-        staged
-            .try_reserve_exact(appended_bytes)
-            .map_err(|_| ModelRowError::Allocation)?;
-        staged.extend_from_slice(bytes);
-        for ordinal in 0..row.payload_count() {
-            staged.extend_from_slice(row.payload_at(ordinal)?);
-        }
-        let needs_segment = self.segments.last().is_none_or(|segment| {
-            segment.capacity().saturating_sub(segment.len()) < appended_bytes
-        });
-        let segment_index = if needs_segment {
-            self.segments.len()
-        } else {
-            self.segments.len().saturating_sub(1)
-        };
-        let segment_offset = if needs_segment {
-            0
-        } else {
-            self.segments.last().map_or(0, Vec::len)
-        };
         let payload_start = self.payloads.len();
-        let mut pending_locations = Vec::new();
-        pending_locations
-            .try_reserve_exact(row.payload_count())
-            .map_err(|_| ModelRowError::Allocation)?;
-        let segment_id = crate::row_view::SegmentId::new(
-            self.owner,
-            u64::try_from(segment_index).map_err(|_| ModelRowError::OffsetOverflow)?,
-        );
-        let mut next_offset = segment_offset
-            .checked_add(bytes.len())
-            .ok_or(ModelRowError::OffsetOverflow)?;
-        for ordinal in 0..row.payload_count() {
-            let value = row.payload_at(ordinal)?;
-            pending_locations.push(crate::row_view::SegmentSlice {
-                segment: segment_id,
-                offset: u64::try_from(next_offset).map_err(|_| ModelRowError::OffsetOverflow)?,
-                length: u64::try_from(value.len()).map_err(|_| ModelRowError::OffsetOverflow)?,
-            });
-            next_offset = next_offset
-                .checked_add(value.len())
-                .ok_or(ModelRowError::OffsetOverflow)?;
-        }
-
-        let mut new_segment = if needs_segment {
-            let mut segment = Vec::new();
-            segment
-                .try_reserve_exact(appended_bytes.max(ROW_SEGMENT_BYTES))
-                .map_err(|_| ModelRowError::Allocation)?;
-            Some(segment)
-        } else {
-            None
-        };
         self.rows
             .try_reserve(1)
             .map_err(|_| ModelRowError::Allocation)?;
@@ -340,33 +281,10 @@ impl ModelRowArena {
                 .map_err(|_| ModelRowError::Allocation)?;
             Some(indices)
         };
-        if needs_segment {
-            self.segments
-                .try_reserve(1)
-                .map_err(|_| ModelRowError::Allocation)?;
-        } else {
-            self.segments
-                .last_mut()
-                .ok_or(ModelRowError::UnknownRow)?
-                .try_reserve(appended_bytes)
-                .map_err(|_| ModelRowError::Allocation)?;
-        }
-
-        let target = if let Some(segment) = new_segment.as_mut() {
-            segment
-        } else {
-            self.segments.last_mut().ok_or(ModelRowError::UnknownRow)?
-        };
-        target.extend_from_slice(&staged);
-        if let Some(segment) = new_segment.take() {
-            self.segments.push(segment);
-        }
-        self.payloads.extend_from_slice(&pending_locations);
+        let header = self.append_row(row)?;
         self.rows.push(RowRecord {
             schema,
-            segment: segment_index,
-            offset: segment_offset,
-            length: bytes.len(),
+            header,
             payload_start,
             payload_count: row.payload_count(),
         });
@@ -390,7 +308,7 @@ impl ModelRowArena {
             .rows
             .get(usize::try_from(id.index).map_err(|_| ModelRowError::UnknownRow)?)
             .ok_or(ModelRowError::UnknownRow)?;
-        let bytes = self.row_bytes(record);
+        let bytes = record.header.resolve(self.owner, &self.segments)?;
         let payload_end = record
             .payload_start
             .checked_add(record.payload_count)
@@ -399,16 +317,22 @@ impl ModelRowArena {
             .payloads
             .get(record.payload_start..payload_end)
             .ok_or(ModelRowError::UnknownRow)?;
-        RowRef::try_from_parts(bytes, record.schema, self.owner, &self.segments, payloads)
-            .map_err(Into::into)
+        RowRef::try_from_parts(
+            bytes,
+            record.schema,
+            self.owner,
+            &self.segments,
+            payloads,
+            true,
+        )
+        .map_err(Into::into)
     }
 
     /// Test exact membership without allocating an ID.
     #[implements("FR-1097-AC-7")]
     pub fn contains(&self, row: RowRef<'_>) -> bool {
-        let bytes = row.bytes();
         let schema = row.schema();
-        let hash = (self.hash)(bytes);
+        let hash = self.row_hash(row);
         self.buckets.get(&hash).is_some_and(|indices| {
             indices.iter().any(|index| {
                 self.rows.get(*index as usize).is_some_and(|stored| {
@@ -469,6 +393,7 @@ impl ModelRowArena {
             .fold(0usize, |total, segment| {
                 total.saturating_add(segment.capacity())
             })
+            .saturating_add(self.values.capacity_bytes())
             .saturating_add(
                 self.rows
                     .capacity()
@@ -493,18 +418,22 @@ impl ModelRowArena {
             )
     }
 
-    fn row_bytes(&self, record: &RowRecord) -> &[u8] {
-        let Some(segment) = self.segments.get(record.segment) else {
-            return &[];
-        };
-        let Some(end) = record.offset.checked_add(record.length) else {
-            return &[];
-        };
-        segment.get(record.offset..end).unwrap_or_default()
+    fn row_hash(&self, row: RowRef<'_>) -> u64 {
+        let mut hash = (self.hash)(row.bytes());
+        // Variable rows often have identical inline directories. Include their
+        // ordered contents so they do not all land in a single collision chain.
+        for ordinal in 0..row.payload_count() {
+            if let Ok(bytes) = row.payload_at(ordinal) {
+                hash = hash.rotate_left(13) ^ (self.hash)(bytes);
+            }
+        }
+        hash
     }
 
     fn record_matches(&self, record: &RowRecord, row: RowRef<'_>) -> bool {
-        if self.row_bytes(record) != row.bytes() || record.payload_count != row.payload_count() {
+        if record.header.resolve(self.owner, &self.segments) != Ok(row.bytes())
+            || record.payload_count != row.payload_count()
+        {
             return false;
         }
         let Some(end) = record.payload_start.checked_add(record.payload_count) else {
@@ -514,22 +443,9 @@ impl ModelRowArena {
             return false;
         };
         payloads.iter().enumerate().all(|(ordinal, stored)| {
-            let Some(segment_index) = usize::try_from(stored.segment.index()).ok() else {
-                return false;
-            };
-            let Some(segment) = self.segments.get(segment_index) else {
-                return false;
-            };
-            let Some(start) = usize::try_from(stored.offset).ok() else {
-                return false;
-            };
-            let Some(length) = usize::try_from(stored.length).ok() else {
-                return false;
-            };
-            let Some(end) = start.checked_add(length) else {
-                return false;
-            };
-            segment.get(start..end) == row.payload_at(ordinal).ok()
+            stored
+                .resolve(self.owner, &self.segments)
+                .is_ok_and(|bytes| row.payload_at(ordinal) == Ok(bytes))
         })
     }
 
@@ -560,7 +476,7 @@ impl ProductKey {
         schema: Vec<u8>,
     ) -> Result<Self, ModelRowError> {
         for row in &rows {
-            let row_schema = arena.with_row_view(row, RowRef::schema)?;
+            let row_schema = arena.with_row_view(row, |view| view.schema())?;
             if row_schema != arena.schema() {
                 return Err(ModelRowError::WrongSchema);
             }
@@ -681,8 +597,8 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn collision_checks_schema_and_full_row_bytes_across_owners() {
-        let schema = schema(2, 16);
         let other_schema = schema(2, 16);
+        let schema = schema(2, 16);
         let left = ModelRowArena::with_hash(|_| 0);
         let right = ModelRowArena::with_hash(|_| 0);
         let mut left = left;
@@ -724,9 +640,9 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn payload_content_not_owner_local_segment_identity_defines_rows() {
-        use crate::row_view::RowBuffer;
+        use crate::row_view::{PayloadIssuer, RowBuffer};
 
-        let schema = schema(1, 8);
+        let (schema, issuer) = PayloadIssuer::try_new(1, 8).unwrap();
         let mut left_buffer = RowBuffer::new();
         let mut right_buffer = RowBuffer::new();
         left_buffer.try_extend_from_slice(&[0]).unwrap();
@@ -740,6 +656,8 @@ mod tests {
 
         let mut left = ModelRowArena::new();
         let mut right = ModelRowArena::new();
+        issuer.finish(&mut left_buffer).unwrap();
+        issuer.finish(&mut right_buffer).unwrap();
         let left_id = left.intern(left_buffer.try_row(schema).unwrap()).unwrap();
         let right_id = right.intern(right_buffer.try_row(schema).unwrap()).unwrap();
         assert!(left.structurally_eq(&left_id, &right, &right_id).unwrap());
@@ -750,15 +668,17 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn payload_collision_confirmation_checks_ordered_contents() {
-        use crate::row_view::RowBuffer;
+        use crate::row_view::{PayloadIssuer, RowBuffer};
 
-        let schema = schema(1, 8);
+        let (schema, issuer) = PayloadIssuer::try_new(1, 8).unwrap();
         let mut first = RowBuffer::new();
         first.try_extend_from_slice(&[0]).unwrap();
         first.try_push_payload(b"left").unwrap();
         let mut second = RowBuffer::new();
         second.try_extend_from_slice(&[0]).unwrap();
         second.try_push_payload(b"right").unwrap();
+        issuer.finish(&mut first).unwrap();
+        issuer.finish(&mut second).unwrap();
         let mut arena = ModelRowArena::with_hash(|_| 0);
         let left = arena.intern(first.try_row(schema).unwrap()).unwrap();
         let right = arena.intern(second.try_row(schema).unwrap()).unwrap();
@@ -769,9 +689,9 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn retained_payload_locator_is_scoped_to_its_row() {
-        use crate::row_view::RowBuffer;
+        use crate::row_view::{PayloadIssuer, RowBuffer};
 
-        let schema = schema(1, 8);
+        let (schema, issuer) = PayloadIssuer::try_new(1, 8).unwrap();
         let mut first = RowBuffer::new();
         first.try_extend_from_slice(&[0]).unwrap();
         first.try_push_payload(b"first").unwrap();
@@ -779,6 +699,8 @@ mod tests {
         second.try_extend_from_slice(&[0]).unwrap();
         second.try_push_payload(b"second").unwrap();
         let mut arena = ModelRowArena::new();
+        issuer.finish(&mut first).unwrap();
+        issuer.finish(&mut second).unwrap();
         let first_id = arena.intern(first.try_row(schema).unwrap()).unwrap();
         let second_id = arena.intern(second.try_row(schema).unwrap()).unwrap();
 
@@ -849,9 +771,9 @@ mod tests {
         let reversed = ProductKey::new(&right, vec![right_b, right_a]).unwrap();
         assert!(left_key.structurally_eq(&left, &right_key, &right).unwrap());
         assert!(!left_key.structurally_eq(&left, &reversed, &right).unwrap());
-        assert_eq!(
+        assert!(matches!(
             ProductKey::new(&right, vec![left_a]),
             Err(ModelRowError::WrongOwner)
-        );
+        ));
     }
 }
