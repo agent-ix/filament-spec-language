@@ -1394,6 +1394,7 @@ dependencies = [
  "fsl-package-base",
  "fsl-proptest-policy",
  "fsl-replay",
+ "fsl-replay-base",
  "fsl-replay-clause",
  "fsl-replay-spine",
  "fsl-route",
@@ -1584,6 +1585,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
+ "nix",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1591,6 +1593,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smallvec",
+ "tempfile",
  "thiserror",
 ]
 
@@ -2050,6 +2053,7 @@ dependencies = [
 name = "fsl-monitor"
 version = "0.4.3"
 dependencies = [
+ "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",

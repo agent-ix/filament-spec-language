@@ -26,17 +26,18 @@ mod progress;
 mod refusal;
 mod snapshot;
 
-pub use progress::ClauseProgress;
+pub use progress::{ClauseProgress, ClauseProgressMark};
 pub use refusal::ClauseRefusal;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::model::temporal::{Activation, BinaryTemporal, FormulaNode, UnaryTemporal};
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::{Activation, BinaryTemporal, FormulaNode, UnaryTemporal};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
@@ -58,12 +59,12 @@ use serde_json::{json, Value as Json};
 
 use super::package_authentication::PackageAuthentication;
 use super::temporal::{
-    run_package_temporal_with_readers, with_subject_counterexample_from, ValueActivations,
-    ValueReaders,
-};
-use super::temporal::{
     clause_trace_binding, run_package_temporal_over, streamed_sample_report, AdmissionMark,
     CarriedAdmission, PackageTemporalRequest, TapeInput, TemporalBounds,
+};
+use super::temporal::{
+    run_package_temporal_with_readers, run_package_temporal_with_timestamped_view,
+    with_subject_counterexample_from, ValueActivations, ValueReaders,
 };
 use super::trace_subject::{
     decisive_reach, push_subject_sample, read_subject_letter, reread_subject_stop, subject_report,
@@ -72,15 +73,16 @@ use super::trace_subject::{
 use super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, TemporalVerdict,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::progress::{
     ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLowerBoundary,
 };
-use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, sample_position, LateInputs, OverObject, TimedObservation,
     TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
-    TimestampedWindow, TraceInput,
+    TimestampedObservationRef, TimestampedObservationSource, TimestampedObservationSourceRef,
+    TimestampedReadView, TimestampedWindow, TraceInput,
 };
 
 /// The format member of [`ClauseState::to_bytes`].
@@ -109,7 +111,9 @@ struct TimedCheckpoint<Stamps> {
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum TimedPrimary {
-    False { at: u64 },
+    False {
+        at: u64,
+    },
     Undefined {
         at: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -306,6 +310,11 @@ impl Reading {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Seen {
+    /// Stable key for position-keyed side tables. `reference` is cited at its
+    /// current logical position; this slot follows the observation on reorder.
+    slot: u64,
+    /// Cached content fingerprint for timestamped sample identities.
+    fingerprint: Option<String>,
     reference: DocumentRef,
     stamp: u64,
     order_key: Option<TimestampedOrderKey>,
@@ -314,15 +323,144 @@ struct Seen {
     absent: Vec<u64>,
 }
 
+/// A disposable canonical listing for provisional timestamped evaluations.
+/// It survives semantic rollback because it is derived from the retained
+/// pending-order index and cached observation fingerprints.
+struct ProvisionalTraceCache {
+    trace: TraceInput,
+    dirty_from: usize,
+    canonical_identities: Vec<(usize, String)>,
+}
+
+struct SeenTimestampedReadSource<'a> {
+    seen: &'a [Seen],
+    from: usize,
+    pending_order: &'a [usize],
+    canonical_identities: &'a [(usize, String)],
+    projection_cursor: Cell<Option<usize>>,
+    #[cfg(feature = "test-support")]
+    fail_progress_reservation: bool,
+}
+
+impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
+    fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    fn get(&self, index: usize) -> Option<TimestampedObservationRef<'_>> {
+        let source = if index < self.from {
+            index
+        } else {
+            *self.pending_order.get(index.checked_sub(self.from)?)?
+        };
+        let position = self.seen.get(source)?;
+        let cursor = self.projection_cursor.get();
+        let projected = if cursor.is_none_or(|cursor| {
+            self.canonical_identities
+                .get(cursor)
+                .is_some_and(|(at, _)| *at > index)
+        }) {
+            let slot = self
+                .canonical_identities
+                .partition_point(|(at, _)| *at < index);
+            self.projection_cursor.set(Some(slot));
+            self.canonical_identities.get(slot).filter(|(at, _)| *at == index)
+        } else {
+            let mut slot = cursor.expect("the cursor was checked as present");
+            while self
+                .canonical_identities
+                .get(slot)
+                .is_some_and(|(at, _)| *at < index)
+            {
+                slot = slot.saturating_add(1);
+            }
+            self.projection_cursor.set(Some(slot));
+            self.canonical_identities
+                .get(slot)
+                .filter(|(at, _)| *at == index)
+        }
+        .map(|(_, identity)| identity.as_str());
+        Some(TimestampedObservationRef {
+            authority: projected.map_or(position.reference.authority.as_str(), |_| {
+                fsl_replay_spine::spine::SAMPLE_AUTHORITY
+            }),
+            identity: projected.unwrap_or(position.reference.identity.as_str()),
+            stamp: position.stamp,
+            order_key: position.order_key.as_ref(),
+        })
+    }
+
+    fn fail_progress_reservation(&self, _requested_bytes: usize) -> bool {
+        #[cfg(feature = "test-support")]
+        {
+            self.fail_progress_reservation
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            false
+        }
+    }
+}
+
+/// A read-only logical order over the stable tape. Provisional timestamped
+/// runs address the canonical tail through `pending_order` while checkpoints
+/// continue to serialize `seen` and the tape in arrival order.
+#[derive(Debug)]
+struct PendingTapeReadView<'a> {
+    tape: &'a LetterTape,
+    identity_base: u64,
+    pending_from: usize,
+    pending_order: &'a [usize],
+    ordered: bool,
+}
+
+impl PendingTapeReadView<'_> {
+    fn source_position(&self, position: u64) -> Option<u64> {
+        let offset = usize::try_from(position.checked_sub(self.identity_base)?).ok()?;
+        if self.ordered && offset >= self.pending_from {
+            return self
+                .pending_order
+                .get(offset - self.pending_from)
+                .and_then(|source| self.identity_base.checked_add(u64::try_from(*source).ok()?));
+        }
+        Some(position)
+    }
+}
+
+impl fsl_eval::temporal::TapeReadView for PendingTapeReadView<'_> {
+    fn entry(&self, position: u64) -> Option<&TapeEntry> {
+        self.tape.entry(self.source_position(position)?)
+    }
+
+    fn position_base(&self) -> usize {
+        self.tape.position_base()
+    }
+
+    fn len(&self) -> usize {
+        self.tape.len()
+    }
+
+    fn letter(&self, position: u64) -> Option<&TapeLetter> {
+        self.tape.letter(self.source_position(position)?)
+    }
+
+    fn object(
+        &self,
+        position: u64,
+    ) -> Option<&fsl_semantics::model::object_environment::ObjectEnvironment> {
+        self.tape.object(self.source_position(position)?)
+    }
+}
+
 /// FR-501 "Canonical order" of two positions, as the batch run orders a
 /// `Timestamped` trace: ascending stamp, then order authority and key (a
 /// keyed position before an unkeyed one), then identity.
 fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
-    let key = |seen: &Seen| {
+    fn key(seen: &Seen) -> Option<(&str, i64)> {
         seen.order_key
             .as_ref()
-            .map(|order| (order.authority.clone(), order.key))
-    };
+            .map(|order| (order.authority.as_str(), order.key))
+    }
     left.stamp
         .cmp(&right.stamp)
         .then_with(|| match (key(left), key(right)) {
@@ -334,13 +472,257 @@ fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
         .then_with(|| left.reference.cmp(&right.reference))
 }
 
+#[implements("FR-501-AC-18", "FR-643-AC-29")]
+fn position_precedes_seen(position: &AdmittedPosition<'_>, seen: &Seen) -> bool {
+    fn key(order: Option<&TimestampedOrderKey>) -> Option<(&str, i64)> {
+        order.map(|order| (order.authority.as_str(), order.key))
+    };
+    position
+        .stamp
+        .cmp(&seen.stamp)
+        .then_with(|| {
+            match (
+                key(position.order_key.as_ref()),
+                key(seen.order_key.as_ref()),
+            ) {
+                (Some(left), Some(right)) => left.cmp(&right),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+        })
+        .then_with(|| position.reference.cmp(&seen.reference))
+        .is_lt()
+}
+
+#[implements("FR-643-AC-29")]
+fn pending_read_dirty_watermark(current: Option<u64>, dirty: u64) -> Option<u64> {
+    current.map(|watermark| watermark.min(dirty))
+}
+
+trait LogicalSlotLookup<T> {
+    fn logical_get(&self, slot: &u64) -> Option<&T>;
+}
+
+impl<T> LogicalSlotLookup<T> for snapshot::SlotRows<T> {
+    fn logical_get(&self, slot: &u64) -> Option<&T> {
+        self.get(slot)
+    }
+}
+
+impl<T> LogicalSlotLookup<T> for BTreeMap<u64, T> {
+    fn logical_get(&self, slot: &u64) -> Option<&T> {
+        self.get(slot)
+    }
+}
+
+#[implements("FR-643-AC-29")]
+fn logical_map_entries<'a, T>(
+    values: &'a impl LogicalSlotLookup<T>,
+    positions: impl Iterator<Item = &'a Seen>,
+    base: u64,
+) -> Vec<(u64, &'a T)> {
+    positions
+        .enumerate()
+        .filter_map(|(offset, position)| {
+            values.logical_get(&position.slot).map(|value| {
+                (
+                    base.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
+                    value,
+                )
+            })
+        })
+        .collect()
+}
+
+fn allocation_refusal(requested: usize) -> ClauseRefusal {
+    ClauseRefusal::NativeConstruction(super::NativeConstructionFailure::Allocation {
+        requested,
+        location: None,
+    })
+}
+
+#[cfg(feature = "test-support")]
+fn document_reference_payload_capacity_bytes(reference: &DocumentRef) -> usize {
+    reference
+        .authority
+        .capacity()
+        .saturating_add(reference.identity.capacity())
+}
+
+/// Undo storage for a canonicalized sample's only changed field.
+struct SeenReferenceUndoJournal {
+    entries: Vec<(usize, DocumentRef)>,
+    #[cfg(feature = "test-support")]
+    profiled_capacity_bytes: usize,
+    #[cfg(feature = "test-support")]
+    profiled_payload_capacity_bytes: usize,
+}
+
+impl SeenReferenceUndoJournal {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            #[cfg(feature = "test-support")]
+            profiled_capacity_bytes: 0,
+            #[cfg(feature = "test-support")]
+            profiled_payload_capacity_bytes: 0,
+        }
+    }
+
+    fn try_reserve_exact(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.entries.try_reserve_exact(additional)?;
+        #[cfg(feature = "test-support")]
+        if fsl_replay_base::transactions::capacity_profile_enabled() {
+            let outer_bytes = self
+                .entries
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
+            let total_bytes = outer_bytes.saturating_add(self.profiled_payload_capacity_bytes);
+            fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+                self.profiled_capacity_bytes,
+                total_bytes,
+            );
+            self.profiled_capacity_bytes = total_bytes;
+            fsl_replay_base::transactions::record_reference_undo_capacity(
+                outer_bytes,
+                self.profiled_payload_capacity_bytes,
+            );
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, at: usize, reference: DocumentRef) {
+        #[cfg(feature = "test-support")]
+        let payload_bytes = document_reference_payload_capacity_bytes(&reference);
+        self.entries.push((at, reference));
+        #[cfg(feature = "test-support")]
+        if fsl_replay_base::transactions::capacity_profile_enabled() {
+            let outer_bytes = self
+                .entries
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
+            self.profiled_payload_capacity_bytes = self
+                .profiled_payload_capacity_bytes
+                .checked_add(payload_bytes)
+                .expect("profiled reference payload capacity does not overflow");
+            let total_bytes = outer_bytes
+                .checked_add(self.profiled_payload_capacity_bytes)
+                .expect("profiled reference undo capacity does not overflow");
+            fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+                self.profiled_capacity_bytes,
+                total_bytes,
+            );
+            self.profiled_capacity_bytes = total_bytes;
+            fsl_replay_base::transactions::record_reference_undo_capacity(
+                outer_bytes,
+                self.profiled_payload_capacity_bytes,
+            );
+        }
+    }
+}
+
+impl Drop for SeenReferenceUndoJournal {
+    fn drop(&mut self) {
+        #[cfg(feature = "test-support")]
+        fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+            self.profiled_capacity_bytes,
+            0,
+        );
+    }
+}
+
+#[implements("FR-643-AC-29")]
+fn fallible_clone_text(text: &str) -> Result<String, ClauseRefusal> {
+    let mut cloned = String::new();
+    cloned
+        .try_reserve_exact(text.len())
+        .map_err(|_| allocation_refusal(text.len()))?;
+    cloned.push_str(text);
+    Ok(cloned)
+}
+
+#[implements("FR-501-AC-21", "FR-643-AC-29")]
+fn fallible_sample_reference(index: u64, fingerprint: &str) -> Result<DocumentRef, ClauseRefusal> {
+    Ok(DocumentRef {
+        authority: fallible_clone_text(fsl_replay_spine::spine::SAMPLE_AUTHORITY)?,
+        identity: fallible_sample_identity(index, fingerprint)?,
+    })
+}
+
+fn fallible_sample_identity(index: u64, fingerprint: &str) -> Result<String, ClauseRefusal> {
+    let requested = 20_usize.saturating_add(1).saturating_add(fingerprint.len());
+    let mut identity = String::new();
+    identity
+        .try_reserve_exact(requested)
+        .map_err(|_| allocation_refusal(requested))?;
+    write!(&mut identity, "{index}#{fingerprint}")
+        .map_err(|_| refusal::fault("sample-reference-is-formattable"))?;
+    Ok(identity)
+}
+
+#[implements("FR-501-AC-21", "FR-643-AC-29")]
+fn fingerprint_refusal(failure: super::temporal::SampleFingerprintFailure) -> ClauseRefusal {
+    match failure {
+        super::temporal::SampleFingerprintFailure::Allocation(requested) => {
+            allocation_refusal(requested)
+        }
+        super::temporal::SampleFingerprintFailure::Fault(fault) => ClauseRefusal::Fault(fault),
+    }
+}
+
+fn journal_refusal(error: fsl_replay_base::transactions::JournalError) -> ClauseRefusal {
+    match error {
+        fsl_replay_base::transactions::JournalError::Allocation {
+            requested_bytes, ..
+        } => allocation_refusal(requested_bytes),
+        fsl_replay_base::transactions::JournalError::InvalidRange => {
+            refusal::fault("canonical-seen-permutation-in-range")
+        }
+    }
+}
+
+fn tape_journal_refusal(error: fsl_eval::temporal::TapeJournalError) -> ClauseRefusal {
+    match error {
+        fsl_eval::temporal::TapeJournalError::Allocation { requested_bytes } => {
+            allocation_refusal(requested_bytes)
+        }
+        fsl_eval::temporal::TapeJournalError::InvalidRange => {
+            refusal::fault("canonical-tape-permutation-in-range")
+        }
+    }
+}
+
 /// FR-820's carried state of one clause over one trace.
 pub struct ClauseState<'a> {
     package: &'a fsl_package::CheckedPackage,
     node: &'a CheckedTemporalClauseNode,
+    /// Named model populations used by snapshot admission, prepared once at open.
+    named_populations: Vec<String>,
     open: ClauseOpen<'a>,
     reading: Reading,
     seen: Vec<Seen>,
+    /// Pending positions in stable canonical order, as absolute seen indices.
+    pending_order: Vec<usize>,
+    /// The earliest canonical position changed by the newest pending
+    /// insertion. `None` means the current suffix is already admitted.
+    pending_dirty_from: Option<usize>,
+    /// Whether the pending canonical permutation is currently the identity.
+    pending_identity: bool,
+    /// Cached inverse swaps for the pending tail's canonical order. Provisional
+    /// reads reuse them until a late insertion changes that order.
+    pending_swaps: Vec<(usize, usize)>,
+    pending_swaps_dirty: bool,
+    /// A restored legacy tail needs one full normalization; later insertions
+    /// move only the newly appended row across its affected span.
+    pending_requires_full_normalization: bool,
+    temporary_permutation: Option<(usize, usize, usize)>,
+    /// Snapshot provisional runs resolve pending positions through the
+    /// canonical index instead of physically sorting their tape.
+    snapshot_order_view: bool,
     timed_stamps: Vec<ExactRational>,
     /// The trace origin after the timed reader has forgotten its first stamp.
     timed_origin: Option<ExactRational>,
@@ -396,7 +778,7 @@ pub struct ClauseState<'a> {
     stream_following: bool,
     /// The canonical text of each record sample held by value, by
     /// position, for a state that cites its samples by index.
-    texts: BTreeMap<u64, String>,
+    texts: snapshot::SlotRows<String>,
     /// FR-820: the carried finite-window evaluation of the report's run over
     /// a `Progressed` or `Timestamped` trace.
     window: RefCell<fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow>,
@@ -412,7 +794,16 @@ pub struct ClauseState<'a> {
     objects: snapshot::SnapshotRead,
     /// The decisive atom of a snapshot state's activation violated for
     /// good, once its descent found it.
-    snapshot_cache: RefCell<Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>>,
+    snapshot_cache: RefCell<
+        Option<(
+            u64,
+            Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
+        )>,
+    >,
+    /// First seen position whose snapshot bytes may need a policy update.
+    snapshot_prune_cursor: usize,
+    /// The floor/decisive-position policy used by the prior byte-prune pass.
+    snapshot_prune_policy: Option<(Option<u64>, Option<Option<u64>>)>,
     /// FR-820: what the report's runs admitted of the trace and the ledger.
     admission: RefCell<CarriedAdmission>,
     /// FR-820: what FR-504's open-scope runs admitted of the trace.
@@ -423,6 +814,9 @@ pub struct ClauseState<'a> {
     open_timed: RefCell<fsl_eval::temporal::TimedCarry>,
     /// FR-820: the trace the report's runs read, listed once per position.
     trace: RefCell<Option<TraceInput>>,
+    /// Canonical timestamped listing for provisional reads. `dirty_from` is
+    /// the first output offset changed by a new or reordered pending row.
+    provisional_trace: RefCell<Option<ProvisionalTraceCache>>,
     /// FR-820: the trace FR-504's open-scope runs read, listed the same way.
     open_trace: RefCell<Option<TraceInput>>,
     /// The clause's emitted binding used by each open-scope reading.
@@ -430,7 +824,7 @@ pub struct ClauseState<'a> {
 }
 
 /// FR-820 "No partial state": what [`ClauseState::restore`] puts back, the
-/// state before one call. The positions and letters the state appends are
+/// state before mutations made with this mark. The positions and letters the state appends are
 /// kept as their counts, so a mark costs the bounded part of the state, not
 /// the trace. The values it holds are copies reserved under the call's
 /// bounds.
@@ -461,26 +855,92 @@ pub struct ClauseMark {
     atom_values: BTreeMap<(usize, u64), Option<bool>>,
     undefined_atom: Option<usize>,
     first_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
-    texts: BTreeMap<u64, String>,
-    /// A `Timestamped` state's positions since the last evaluation, which an
-    /// evaluation puts in canonical order.
-    tail: Option<(
-        usize,
-        Vec<Seen>,
-        Vec<fsl_replay_spine::spine_eval_api::SpineEvalTapeEntry>,
-    )>,
+    text_journal: fsl_replay_base::transactions::VecJournal<(u64, String)>,
+    /// Reversible in-place ordering and append edits for the seen positions.
+    seen_journal: fsl_replay_base::transactions::VecJournal<Seen>,
+    /// Previous document references for canonicalized seen rows. These are
+    /// restored before `seen_journal` reverses the row permutation.
+    seen_reference_journal: SeenReferenceUndoJournal,
+    /// Reversible tape ordering and replacements for this transaction.
+    tape_journal: fsl_eval::temporal::TapeJournal,
+    /// Inverse edits to the stable pending-tail index.
+    pending_order_journal: fsl_replay_base::transactions::VecJournal<usize>,
+    pending_identity: bool,
+    pending_dirty_from: Option<usize>,
+    pending_requires_full_normalization: bool,
     window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     open_window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     monitor_window: Option<fsl_eval::temporal::WindowMonitor>,
-    objects: snapshot::SnapshotRead,
+    objects_over: Option<Result<filament_exact::ObjectReference, snapshot::OverMiss>>,
+    objects_stop: Option<u64>,
+    snapshot_bytes_journal: fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+    snapshot_bytes_counts: (usize, usize),
+    snapshot_failed_journal: fsl_replay_base::transactions::VecJournal<(
+        u64,
+        fsl_semantics::model::observation::AdmissionFailure,
+    )>,
+    snapshot_environment_journal: fsl_replay_base::transactions::VecJournal<(
+        u64,
+        fsl_semantics::model::object_environment::ObjectEnvironment,
+    )>,
+    /// Snapshot admission and row reservations prepared before any monitor
+    /// clause advances its semantic state.
+    prepared_snapshot: Option<Option<snapshot::PreparedSnapshot>>,
+    prepared_position_failure: Option<(
+        u64,
+        Box<fsl_semantics::model::observation::AdmissionFailure>,
+    )>,
     snapshot_cache: Option<(
         u64,
         Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
     )>,
+    snapshot_prune_cursor: usize,
+    snapshot_prune_policy: Option<(Option<u64>, Option<Option<u64>>)>,
+    #[cfg(feature = "test-support")]
+    fail_snapshot_environment_reservation: bool,
+    #[cfg(feature = "test-support")]
+    fail_tape_append_reservation: bool,
+    #[cfg(feature = "test-support")]
+    fail_timestamped_progress_reservation: bool,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
     timed: fsl_eval::temporal::TimedCarryMark,
     open_timed: fsl_eval::temporal::TimedCarryMark,
+}
+
+#[cfg(feature = "test-support")]
+impl ClauseMark {
+    /// Inject a failure at the next snapshot environment row reservation.
+    #[doc(hidden)]
+    pub fn fail_snapshot_environment_reservation(&mut self) {
+        self.fail_snapshot_environment_reservation = true;
+    }
+
+    /// Inject a failure at the next tape append reservation.
+    #[doc(hidden)]
+    pub fn fail_tape_append_reservation(&mut self) {
+        self.fail_tape_append_reservation = true;
+    }
+
+    /// Inject a failure at the borrowed progress-position reservation.
+    #[doc(hidden)]
+    pub fn fail_timestamped_progress_reservation(&mut self) {
+        self.fail_timestamped_progress_reservation = true;
+    }
+}
+
+impl ClauseMark {
+    /// Take the failure row prepared for one stable snapshot slot.
+    #[doc(hidden)]
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    pub fn take_prepared_position_failure(
+        &mut self,
+    ) -> Option<(
+        u64,
+        Box<fsl_semantics::model::observation::AdmissionFailure>,
+    )> {
+        self.prepared_position_failure.take()
+    }
 }
 
 /// The `pending` report of a clause no evaluation has read yet.
@@ -564,8 +1024,12 @@ fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, C
     }
     if let ClauseDisposition::TemporalRefusal(
         fsl_replay_spine::spine::TemporalTraceRefusal::PopulationRefused { position, refusal },
-    ) = &report.disposition {
-        return Err(ClauseRefusal::PopulationRefused { position: *position, refusal: refusal.clone() });
+    ) = &report.disposition
+    {
+        return Err(ClauseRefusal::PopulationRefused {
+            position: *position,
+            refusal: refusal.clone(),
+        });
     }
     match report.disposition.take_native_construction() {
         Some(failure) => Err(ClauseRefusal::NativeConstruction(failure)),
@@ -577,11 +1041,11 @@ fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, C
 fn report_stop(report: &ClauseRunReport) -> Option<ClauseRefusal> {
     match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record)) => {
-            Some(ClauseRefusal::Stopped(record.clone()))
+            Some(ClauseRefusal::Stopped((**record).clone()))
         }
         ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
             fsl_replay_spine::spine::RunRefusal::Stopped(record) => {
-                Some(ClauseRefusal::Stopped(record.clone()))
+                Some(ClauseRefusal::Stopped((**record).clone()))
             }
             fsl_replay_spine::spine::RunRefusal::KernelStop(stop) => {
                 Some(ClauseRefusal::NativeConstruction(
@@ -666,6 +1130,78 @@ fn decisive_window(report: &ClauseRunReport) -> bool {
 }
 
 impl<'a> ClauseState<'a> {
+    /// Return the stable side-table key for the current logical position.
+    /// Timestamped canonicalization moves the `Seen` row, not its key.
+    #[implements("FR-643-AC-29")]
+    fn position_slot(&self, position: u64) -> u64 {
+        let offset = position
+            .checked_sub(self.identity_base)
+            .and_then(|offset| usize::try_from(offset).ok());
+        offset
+            .and_then(|offset| self.seen.get(offset))
+            .map_or(position, |seen| seen.slot)
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn first_text_position(&self) -> Option<u64> {
+        self.streamed_identities
+            .iter()
+            .chain(self.seen.iter())
+            .enumerate()
+            .find_map(|(offset, seen)| {
+                self.texts.contains_key(&seen.slot).then(|| {
+                    self.identity_base
+                        .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX))
+                })
+            })
+            .or_else(|| self.texts.keys().min().copied())
+    }
+
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    fn first_failed_position(&self) -> Option<u64> {
+        if self.objects.failed.is_empty() {
+            return None;
+        }
+        if self.snapshot_order_view {
+            let from = self.evaluated.map_or(0, |(seen, _)| seen);
+            for offset in 0..from.min(self.seen.len()) {
+                if self
+                    .seen
+                    .get(offset)
+                    .is_some_and(|seen| self.objects.failed.contains_key(&seen.slot))
+                {
+                    return Some(
+                        self.identity_base
+                            .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
+                    );
+                }
+            }
+            for (rank, source) in self.pending_order.iter().copied().enumerate() {
+                if self
+                    .seen
+                    .get(source)
+                    .is_some_and(|seen| self.objects.failed.contains_key(&seen.slot))
+                {
+                    return Some(self.identity_base.saturating_add(
+                        u64::try_from(from.saturating_add(rank)).unwrap_or(u64::MAX),
+                    ));
+                }
+            }
+            return None;
+        }
+        self.streamed_identities
+            .iter()
+            .chain(self.seen.iter())
+            .enumerate()
+            .find_map(|(offset, seen)| {
+                self.objects.failed.contains_key(&seen.slot).then(|| {
+                    self.identity_base
+                        .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX))
+                })
+            })
+            .or_else(|| self.objects.failed.keys().min().copied())
+    }
+
     /// FR-820: open the carried state of `clause` over a trace of
     /// `request.kind`.
     ///
@@ -701,12 +1237,25 @@ impl<'a> ClauseState<'a> {
             let binding_refusal = || ClauseRefusal::ClockBinding {
                 clause: clause.clause().name().to_owned(),
             };
-            let authentication = request.authentication.as_deref().ok_or_else(binding_refusal)?;
+            let authentication = request
+                .authentication
+                .as_deref()
+                .ok_or_else(binding_refusal)?;
             let authority = clause_trace_binding(
-                package, clause.clause().name(), authentication.temporal(), ctx,
-            ).map_err(|stop| refusal::stopped(ctx, stop))?.ok_or_else(binding_refusal)?;
-            if !matches!(authority.parameters, fsl_package::ClockConfiguration::EventPosition { .. })
-                || request.binding.as_ref().is_some_and(|given| given != &authority)
+                package,
+                clause.clause().name(),
+                authentication.temporal(),
+                ctx,
+            )
+            .map_err(|stop| refusal::stopped(ctx, stop))?
+            .ok_or_else(binding_refusal)?;
+            if !matches!(
+                authority.parameters,
+                fsl_package::ClockConfiguration::EventPosition { .. }
+            ) || request
+                .binding
+                .as_ref()
+                .is_some_and(|given| given != &authority)
                 || (request.kind == ClauseTraceKind::Progressed && request.binding.is_none())
             {
                 return Err(binding_refusal());
@@ -782,9 +1331,12 @@ impl<'a> ClauseState<'a> {
         let reading = match reading {
             Reading::Streamed if reads_captures => Reading::Values,
             Reading::Subject if per_activation => Reading::Values,
-            Reading::Snapshot if reads_captures
-                && !(request.kind == ClauseTraceKind::Timed && Self::timed_capture_frontier(clause)
-                    || request.kind.carries_progress() && Self::future_capture_activations(clause)) =>
+            Reading::Snapshot
+                if reads_captures
+                    && !(request.kind == ClauseTraceKind::Timed
+                        && Self::timed_capture_frontier(clause)
+                        || request.kind.carries_progress()
+                            && Self::future_capture_activations(clause)) =>
             {
                 Reading::Values
             }
@@ -823,9 +1375,18 @@ impl<'a> ClauseState<'a> {
             stop: None,
             package,
             node: clause,
+            named_populations: fsl_semantics::source::named_populations(clause),
             open: request.clone(),
             reading,
             seen: Vec::new(),
+            pending_order: Vec::new(),
+            pending_dirty_from: None,
+            pending_identity: true,
+            pending_swaps: Vec::new(),
+            pending_swaps_dirty: false,
+            pending_requires_full_normalization: false,
+            temporary_permutation: None,
+            snapshot_order_view: false,
             timed_stamps: Vec::new(),
             timed_origin: None,
             timed_searching: false,
@@ -855,25 +1416,28 @@ impl<'a> ClauseState<'a> {
             newest_stamp: None,
             streamed_identities: std::collections::VecDeque::new(),
             stream_following: false,
-            texts: BTreeMap::new(),
+            texts: snapshot::SlotRows::default(),
             fresh_snapshot: None,
             window: RefCell::new(window),
             open_window: RefCell::new(CarriedWindow::default()),
             monitor_window: RefCell::new(None),
             objects: snapshot::SnapshotRead::default(),
             snapshot_cache: RefCell::new(None),
+            snapshot_prune_cursor: 0,
+            snapshot_prune_policy: None,
             admission: RefCell::new(CarriedAdmission::default()),
             open_admission: RefCell::new(CarriedAdmission::default()),
             timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
             open_timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
             trace: RefCell::new(None),
+            provisional_trace: RefCell::new(None),
             open_trace: RefCell::new(None),
             open_binding: OnceCell::new(),
         })
     }
 
     /// FR-820 "No partial state": the state as it is now, for
-    /// [`Self::restore`] to put back after a later call. The values it
+    /// [`Self::restore`] to put back after later marked mutations. The values it
     /// holds are copied under the state's value limits and `cancel`.
     ///
     /// # Errors
@@ -881,11 +1445,27 @@ impl<'a> ClauseState<'a> {
     /// The stop of a copy; the state is unchanged.
     #[implements("FR-820-AC-3")]
     pub fn mark(&self, ctx: &EvalContext<'_>) -> Result<ClauseMark, ClauseRefusal> {
-        self.mark_in(ctx)
+        self.mark_in(ctx, true)
+    }
+
+    /// Mark an observation transaction. Pending timestamped order and tape
+    /// edits are retained as inverse journals, including late arrivals.
+    #[implements("FR-643-AC-29")]
+    pub fn mark_for_observation(
+        &self,
+        _stamp: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ClauseMark, ClauseRefusal> {
+        self.mark_in(ctx, false)
     }
 
     /// [`Self::mark`] under the call's route context.
-    fn mark_in(&self, ctx: &EvalContext<'_>) -> Result<ClauseMark, ClauseRefusal> {
+    #[implements("FR-820-AC-3", "FR-643-AC-29")]
+    fn mark_in(
+        &self,
+        ctx: &EvalContext<'_>,
+        _preserve_timestamped_tail: bool,
+    ) -> Result<ClauseMark, ClauseRefusal> {
         let values = self
             .values
             .iter()
@@ -900,7 +1480,7 @@ impl<'a> ClauseState<'a> {
             Some((index, value)) => Some((*index, copy_value(ctx, value)?)),
             None => None,
         };
-        Ok(ClauseMark {
+        let mark = ClauseMark {
             seen: self.seen.len(),
             newest_stamp: self.newest_stamp,
             streamed_identities: self.streamed_identities.len(),
@@ -920,53 +1500,101 @@ impl<'a> ClauseState<'a> {
             stream_following: self.stream_following,
             progress_following: self.progress_following,
             progress_checkpoint: self.progress_checkpoint.clone(),
-            value_activations: self.value_activations.as_ref().map(|scan| scan.borrow().clone()),
+            value_activations: self
+                .value_activations
+                .as_ref()
+                .map(|scan| scan.borrow().clone()),
             evaluated: self.evaluated,
             stream: self.stream.clone(),
             stop,
             atom_values: self.atom_values.clone(),
             undefined_atom: self.undefined_atom,
             first_undefined: self.first_undefined.clone(),
-            texts: self.texts.clone(),
-            tail: (self.open.kind == ClauseTraceKind::Timestamped
-                && matches!(self.reading, Reading::Observed | Reading::Snapshot))
-            .then(|| {
-                let from = self
-                    .evaluated
-                    .map_or(0, |(seen, _)| seen)
-                    .min(self.seen.len());
-                (
-                    from,
-                    self.seen.get(from..).unwrap_or(&[]).to_vec(),
-                    self.tape.entries().get(from..).unwrap_or(&[]).to_vec(),
-                )
-            }),
+            text_journal: fsl_replay_base::transactions::VecJournal::new(self.texts.as_slice()),
+            seen_journal: fsl_replay_base::transactions::VecJournal::new(&self.seen),
+            seen_reference_journal: SeenReferenceUndoJournal::new(),
+            tape_journal: fsl_eval::temporal::TapeJournal::new(&self.tape),
+            pending_order_journal: fsl_replay_base::transactions::VecJournal::new(
+                &self.pending_order,
+            ),
+            pending_identity: self.pending_identity,
+            pending_dirty_from: self.pending_dirty_from,
+            pending_requires_full_normalization: self.pending_requires_full_normalization,
             window: self.window.borrow().clone(),
             open_window: self.open_window.borrow().clone(),
             monitor_window: self.monitor_window.borrow().clone(),
-            objects: self.objects.clone(),
+            objects_over: self.objects.over.clone(),
+            objects_stop: self.objects.stop,
+            snapshot_bytes_journal: fsl_replay_base::transactions::VecJournal::new(
+                self.objects.bytes.as_slice(),
+            ),
+            snapshot_bytes_counts: self.objects.bytes.counts(),
+            snapshot_failed_journal: fsl_replay_base::transactions::VecJournal::new(
+                self.objects.failed.as_slice(),
+            ),
+            snapshot_environment_journal: fsl_replay_base::transactions::VecJournal::new(
+                self.objects.environments.as_slice(),
+            ),
+            prepared_snapshot: None,
+            prepared_position_failure: None,
             snapshot_cache: *self.snapshot_cache.borrow(),
+            snapshot_prune_cursor: self.snapshot_prune_cursor,
+            snapshot_prune_policy: self.snapshot_prune_policy,
+            #[cfg(feature = "test-support")]
+            fail_snapshot_environment_reservation: false,
+            #[cfg(feature = "test-support")]
+            fail_tape_append_reservation: false,
+            #[cfg(feature = "test-support")]
+            fail_timestamped_progress_reservation: false,
             admission: self.admission.borrow().mark(),
             open_admission: self.open_admission.borrow().mark(),
             timed: self.timed.borrow().mark(),
             open_timed: self.open_timed.borrow().mark(),
-        })
+        };
+        Ok(mark)
     }
 
     /// FR-820 "No partial state": put back the state `mark` was taken of,
-    /// undoing the one call made since.
-    #[implements("FR-820-AC-3")]
+    /// undoing marked advance and assertion calls that received this mark.
+    #[implements("FR-820-AC-3", "FR-643-AC-29")]
     pub fn restore(&mut self, mark: ClauseMark) {
+        self.restore_mark(mark, false);
+    }
+
+    fn restore_mark(&mut self, mark: ClauseMark, preserve_provisional_cache: bool) {
+        let invalidated_pending_suffix = self.pending_dirty_from.is_some();
+        let pending_requires_full_normalization = self.pending_requires_full_normalization;
         self.fresh_undefined = None;
-        if let Some((from, seen, entries)) = mark.tail {
-            self.seen.truncate(from);
-            self.seen.extend(seen);
-            self.tape
-                .truncate(self.tape.position_base().saturating_add(from));
-            for entry in entries {
-                self.tape.push(entry);
+        let mut mark = mark;
+        self.snapshot_order_view = false;
+        let temporarily_permuted = self.temporary_permutation.take();
+        if let Some((from, tape_from, length)) = temporarily_permuted {
+            // First undo tape replacements performed against canonical slots,
+            // then reverse the reusable permutation without allocating.
+            mark.tape_journal.rollback(&mut self.tape);
+            for &(left, right) in self.pending_swaps.iter().rev() {
+                self.seen.swap(from + left, from + right);
+                let result = self
+                    .tape
+                    .swap_positions(tape_from, length, &[(left, right)]);
+                debug_assert!(result.is_ok());
             }
         }
+        // Canonicalization changes references after applying the seen/tape
+        // permutation. Restore those references in canonical coordinates
+        // first, then let the journal move the rows back to arrival order.
+        for (at, reference) in mark.seen_reference_journal.entries.drain(..).rev() {
+            if let Some(position) = self.seen.get_mut(at) {
+                position.reference = reference;
+            } else {
+                debug_assert!(false, "reference undo index remains in seen rows");
+            }
+        }
+        mark.seen_journal.rollback(&mut self.seen);
+        if temporarily_permuted.is_none() {
+            mark.tape_journal.rollback(&mut self.tape);
+        }
+        mark.pending_order_journal.rollback(&mut self.pending_order);
         self.seen.truncate(mark.seen);
         self.newest_stamp = mark.newest_stamp;
         self.streamed_identities.truncate(mark.streamed_identities);
@@ -992,21 +1620,64 @@ impl<'a> ClauseState<'a> {
         self.progress_checkpoint = mark.progress_checkpoint;
         self.value_activations = mark.value_activations.map(RefCell::new);
         self.evaluated = mark.evaluated;
+        self.pending_identity = mark.pending_identity;
+        self.pending_dirty_from = mark.pending_dirty_from;
+        self.pending_requires_full_normalization = if preserve_provisional_cache {
+            pending_requires_full_normalization
+        } else {
+            mark.pending_requires_full_normalization
+        };
         self.stream = mark.stream;
         self.stop = mark.stop;
         self.atom_values = mark.atom_values;
         self.undefined_atom = mark.undefined_atom;
         self.first_undefined = mark.first_undefined;
-        self.texts = mark.texts;
+        mark.text_journal.rollback(&mut self.texts.rows);
         self.window.replace(mark.window);
         self.open_window.replace(mark.open_window);
         self.monitor_window.replace(mark.monitor_window);
-        self.objects = mark.objects;
+        self.objects
+            .bytes
+            .rollback(mark.snapshot_bytes_journal, mark.snapshot_bytes_counts);
+        mark.snapshot_failed_journal
+            .rollback(&mut self.objects.failed.rows);
+        mark.snapshot_environment_journal
+            .rollback(&mut self.objects.environments.rows);
+        if !preserve_provisional_cache {
+            self.objects.over = mark.objects_over;
+            self.objects.provisional_reads.rows.clear();
+            self.objects.provisional_read_watermark = None;
+        }
+        self.objects.stop = mark.objects_stop;
         self.snapshot_cache.replace(mark.snapshot_cache);
-        self.admission.get_mut().restore(mark.admission);
-        self.open_admission.get_mut().restore(mark.open_admission);
+        self.snapshot_prune_cursor = mark.snapshot_prune_cursor;
+        self.snapshot_prune_policy = mark.snapshot_prune_policy;
+        if preserve_provisional_cache {
+            let keep = self.provisional_trace.borrow().as_ref().map_or(0, |cache| {
+                usize::try_from(self.identity_base)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(cache.dirty_from)
+            });
+            self.admission.get_mut().restore_trace_prefix(
+                mark.admission,
+                keep,
+                !invalidated_pending_suffix,
+            );
+            self.open_admission.get_mut().restore_trace_prefix(
+                mark.open_admission,
+                keep,
+                !invalidated_pending_suffix,
+            );
+        } else {
+            self.admission.get_mut().restore(mark.admission);
+            self.open_admission.get_mut().restore(mark.open_admission);
+        }
         self.timed.get_mut().restore(mark.timed);
         self.open_timed.get_mut().restore(mark.open_timed);
+        if !preserve_provisional_cache {
+            drop(self.provisional_trace.replace(None));
+            self.pending_swaps_dirty = true;
+        }
         truncate_listing(&mut self.trace, self.seen.len());
         truncate_listing(&mut self.open_trace, self.seen.len());
     }
@@ -1053,8 +1724,25 @@ impl<'a> ClauseState<'a> {
     /// [`Self::advance`] under the call's route context.
     fn advance_in(
         &mut self,
+        position: AdmittedPosition<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Advance, ClauseRefusal> {
+        let mut mark = self.mark_in(ctx, false)?;
+        let result = self.advance_marked(position, ctx, &mut mark);
+        if result.is_err() {
+            self.restore(mark);
+        }
+        result
+    }
+
+    /// Advance under the monitor's retained transaction mark. The mark owns
+    /// the seen and tape undo journals until the monitor commits or rolls back.
+    #[implements("FR-643-AC-10", "FR-820-AC-2", "FR-820-AC-3", "FR-643-AC-29")]
+    pub fn advance_marked(
+        &mut self,
         mut position: AdmittedPosition<'_>,
         ctx: &mut EvalContext<'_>,
+        mark: &mut ClauseMark,
     ) -> Result<Advance, ClauseRefusal> {
         cancelled(ctx)?;
         if self.open.kind == ClauseTraceKind::Timed
@@ -1067,11 +1755,22 @@ impl<'a> ClauseState<'a> {
         if !position.absent.is_empty() && self.open.kind != ClauseTraceKind::Timestamped {
             return Err(refusal::fault("absent-valuations-need-a-timestamped-trace"));
         }
+        let mut prepared_snapshot = match mark.prepared_snapshot.take() {
+            Some(prepared) => prepared,
+            None => self.prepare_snapshot_advance(&position, ctx, mark)?,
+        };
         if self.reading == Reading::Streamed {
-            return self.advance_streamed(position, ctx);
+            return self.advance_streamed(position, ctx, mark);
         }
+        #[cfg(feature = "test-support")]
+        mark.tape_journal
+            .reserve_append_with_test_failure(&mut self.tape, 1, mark.fail_tape_append_reservation)
+            .map_err(tape_journal_refusal)?;
+        #[cfg(not(feature = "test-support"))]
+        mark.tape_journal
+            .reserve_append(&mut self.tape, 1)
+            .map_err(tape_journal_refusal)?;
         let index = self.position_count();
-        let mark = self.mark_in(ctx)?;
         self.fresh_snapshot = match &position.value {
             AdmittedValue::Snapshot(_) if self.reading == Reading::Snapshot => None,
             AdmittedValue::Snapshot(bytes) => {
@@ -1082,36 +1781,74 @@ impl<'a> ClauseState<'a> {
             }
             AdmittedValue::Sample(_) => None,
         };
-        let document = position.reference.clone();
         let mut absent = std::mem::take(&mut position.absent);
         absent.sort_unstable();
         absent.dedup();
-        let reference = match self.cite(index, position.reference, &absent) {
-            Ok(reference) => reference,
-            Err(refusal) => {
-                self.restore(mark);
-                return Err(refusal);
-            }
+        let fingerprint = if self.open.kind == ClauseTraceKind::Timestamped
+            && self.reading == Reading::Observed
+            && position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
+        {
+            Some(
+                super::temporal::sample_fingerprint_with_fallible(
+                    &position.reference.identity,
+                    &absent,
+                )
+                .map_err(fingerprint_refusal)?,
+            )
+        } else {
+            None
         };
-        self.seen.push(Seen {
-            reference,
-            stamp: position.stamp,
-            order_key: position.order_key,
-            absent,
-        });
+        let reference = match self.cite(index, position.reference, &absent, mark) {
+            Ok(reference) => reference,
+            Err(refusal) => return Err(refusal),
+        };
+        mark.seen_journal
+            .push(
+                &mut self.seen,
+                Seen {
+                    slot: index,
+                    fingerprint,
+                    reference,
+                    stamp: position.stamp,
+                    order_key: position.order_key,
+                    absent,
+                },
+            )
+            .map_err(journal_refusal)?;
+        if self.open.kind == ClauseTraceKind::Timestamped
+            && matches!(self.reading, Reading::Observed | Reading::Snapshot)
+        {
+            self.queue_pending_order(self.seen.len() - 1, mark)?;
+        }
         self.newest_stamp = Some(
             self.newest_stamp
                 .map_or(position.stamp, |stamp| stamp.max(position.stamp)),
         );
         let read = (|| {
             match position.value {
-                AdmittedValue::Sample(sample) => self.read(index, sample, ctx)?,
-                AdmittedValue::Snapshot(bytes) if self.reading == Reading::Snapshot => {
-                    self.push_snapshot(index, &document, bytes, ctx)?;
+                AdmittedValue::Sample(sample) => self.read(index, sample, ctx, mark)?,
+                AdmittedValue::Snapshot(_) if self.reading == Reading::Snapshot => {
+                    if let Some(prepared) = prepared_snapshot.take() {
+                        self.push_snapshot(
+                            index,
+                            prepared,
+                            &mut mark.snapshot_bytes_journal,
+                            &mut mark.snapshot_failed_journal,
+                            &mut mark.snapshot_environment_journal,
+                        )?;
+                    }
                     // A `Timestamped` trace's positions are read once progress
                     // covers them, in canonical order (`order_covered`).
                     if self.open.kind != ClauseTraceKind::Timestamped {
-                        self.read_pending(index, ctx)?;
+                        self.read_pending(
+                            index,
+                            ctx,
+                            &mut mark.tape_journal,
+                            &mut mark.snapshot_bytes_journal,
+                            &mut mark.snapshot_failed_journal,
+                            &mut mark.snapshot_environment_journal,
+                            false,
+                        )?;
                     }
                 }
                 AdmittedValue::Snapshot(_) => {}
@@ -1120,20 +1857,215 @@ impl<'a> ClauseState<'a> {
         })();
         let evaluated = read
             .and_then(|()| cancelled(ctx))
-            .and_then(|()| self.evaluate(self.progress, false, ctx));
-        if evaluated.is_err() {
-            self.restore(mark);
-        } else {
-            self.drop_position_window_samples(index);
+            .and_then(|()| self.evaluate(self.progress, false, ctx, mark));
+        if evaluated.is_ok() {
+            self.drop_position_window_samples(index, mark)?;
         }
         evaluated
+    }
+
+    /// Prepare snapshot admissions and every side-table append before a
+    /// monitor advances any clause state.
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    pub fn preflight_snapshot_marked(
+        &mut self,
+        position: &AdmittedPosition<'_>,
+        ctx: &EvalContext<'_>,
+        mark: &mut ClauseMark,
+    ) -> Result<(), ClauseRefusal> {
+        let prepared = self.prepare_snapshot_advance(position, ctx, mark)?;
+        mark.prepared_position_failure = prepared.as_ref().and_then(|prepared| {
+            prepared
+                .position_failure(self.position_count())
+                .map(|(slot, failure)| (slot, Box::new(failure.clone())))
+        });
+        mark.prepared_snapshot = Some(prepared);
+        Ok(())
+    }
+
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    fn prepare_snapshot_advance(
+        &mut self,
+        position: &AdmittedPosition<'_>,
+        ctx: &EvalContext<'_>,
+        mark: &mut ClauseMark,
+    ) -> Result<Option<snapshot::PreparedSnapshot>, ClauseRefusal> {
+        match (&position.value, self.reading) {
+            (AdmittedValue::Snapshot(bytes), Reading::Snapshot)
+                if self.open.kind == ClauseTraceKind::Timestamped
+                    || self.objects.failed.is_empty() =>
+            {
+                let from = self
+                    .evaluated
+                    .map_or(0, |(evaluated, _)| evaluated)
+                    .min(self.seen.len());
+                let pending_tail = self.seen.get(from..).unwrap_or_default();
+                let insertion = if self.pending_order.len() == pending_tail.len() {
+                    self.pending_order.partition_point(|source| {
+                        !position_precedes_seen(position, &self.seen[*source])
+                    })
+                } else {
+                    pending_tail
+                        .iter()
+                        .filter(|seen| !position_precedes_seen(position, seen))
+                        .count()
+                };
+                let pending_scan_from =
+                    (insertion < pending_tail.len()).then_some(from.saturating_add(insertion));
+                let origin_override = self.open.kind == ClauseTraceKind::Timestamped
+                    && self.identity_base == 0
+                    && from == 0
+                    && insertion == 0
+                    && !self.seen.is_empty();
+                let prepared = self.prepare_snapshot(
+                    bytes,
+                    ctx,
+                    position,
+                    origin_override,
+                    pending_scan_from,
+                )?;
+                self.objects.bytes.reserve_one()?;
+                let additional_failures = usize::from(prepared.failure.is_some())
+                    .saturating_add(prepared.pending_failures.len());
+                self.objects
+                    .failed
+                    .reserve_additional(additional_failures)?;
+                #[cfg(feature = "test-support")]
+                self.objects
+                    .environments
+                    .reserve_one_with_test_failure(mark.fail_snapshot_environment_reservation)?;
+                #[cfg(not(feature = "test-support"))]
+                self.objects.environments.reserve_one()?;
+                mark.snapshot_bytes_journal
+                    .reserve_edits(1)
+                    .map_err(journal_refusal)?;
+                mark.snapshot_failed_journal
+                    .reserve_edits(additional_failures)
+                    .map_err(journal_refusal)?;
+                mark.snapshot_environment_journal
+                    .reserve_edits(1)
+                    .map_err(journal_refusal)?;
+                Ok(Some(prepared))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Maintain the canonical index for the unevaluated suffix. The ordinary
+    /// monotone append inserts at the end; late rows move indices only.
+    #[implements("FR-501-AC-20", "FR-501-AC-21", "FR-643-AC-29")]
+    fn queue_pending_order(
+        &mut self,
+        index: usize,
+        mark: &mut ClauseMark,
+    ) -> Result<(), ClauseRefusal> {
+        let from = self.evaluated.map_or(0, |(seen, _)| seen).min(index);
+        let expected = index.saturating_sub(from);
+        if self.pending_order.len() != expected {
+            if !self.pending_order.is_empty() {
+                return Err(refusal::fault("pending-order-index-matches-tail"));
+            }
+            let requested = expected.saturating_mul(std::mem::size_of::<usize>());
+            self.pending_order
+                .try_reserve_exact(expected)
+                .map_err(|_| allocation_refusal(requested))?;
+            self.pending_order.extend(from..index);
+            self.pending_order.sort_unstable_by(|left, right| {
+                canonical_order(&self.seen[*left], &self.seen[*right]).then_with(|| left.cmp(right))
+            });
+            self.pending_identity = self
+                .pending_order
+                .iter()
+                .enumerate()
+                .all(|(offset, position)| *position == from + offset);
+            self.pending_requires_full_normalization = !self.pending_identity;
+            self.pending_swaps_dirty = !self.pending_identity;
+        }
+        let insertion = self.pending_order.partition_point(|other| {
+            canonical_order(&self.seen[*other], &self.seen[index])
+                .then_with(|| other.cmp(&index))
+                .is_le()
+        });
+        let was_end = insertion == self.pending_order.len();
+        mark.pending_order_journal
+            .insert(&mut self.pending_order, insertion, index)
+            .map_err(journal_refusal)?;
+        if !was_end {
+            self.pending_identity = false;
+            self.pending_swaps_dirty = true;
+            let dirty = from.saturating_add(insertion);
+            self.pending_dirty_from = Some(
+                self.pending_dirty_from
+                    .map_or(dirty, |previous| previous.min(dirty)),
+            );
+            if self.reading == Reading::Snapshot {
+                let dirty = self
+                    .streamed_identities
+                    .len()
+                    .saturating_add(from)
+                    .saturating_add(insertion);
+                self.snapshot_prune_cursor = self.snapshot_prune_cursor.min(dirty);
+            }
+            if self.identity_base == 0
+                && from == 0
+                && insertion == 0
+                && self.reading == Reading::Snapshot
+            {
+                self.objects.over = None;
+                self.objects.provisional_reads.rows.clear();
+            }
+            let dirty = self
+                .identity_base
+                .saturating_add(u64::try_from(from.saturating_add(insertion)).unwrap_or(u64::MAX));
+            self.objects.provisional_read_watermark =
+                pending_read_dirty_watermark(self.objects.provisional_read_watermark, dirty);
+        }
+        if let Some(cache) = self.provisional_trace.borrow_mut().as_mut() {
+            cache.dirty_from = cache.dirty_from.min(from.saturating_add(insertion));
+        }
+        Ok(())
+    }
+
+    /// Prepare the pending-tail permutation once after a late insertion.
+    /// End-only appends keep the old swaps valid because the new row remains
+    /// at the end of canonical order.
+    #[implements("FR-501-AC-20", "FR-643-AC-29")]
+    fn prepare_pending_swaps(&mut self, from: usize, tail_len: usize) -> Result<(), ClauseRefusal> {
+        let mut journal = fsl_replay_base::transactions::VecJournal::new(&self.seen);
+        let prepared = if self.pending_requires_full_normalization {
+            journal.prepare_permutation(&self.seen, from..from + tail_len, &self.pending_order)
+        } else {
+            let destination = self
+                .pending_dirty_from
+                .map(|dirty| dirty.saturating_sub(from))
+                .filter(|destination| *destination < tail_len)
+                .ok_or_else(|| refusal::fault("pending-insertion-rank-is-recorded"))?;
+            journal.prepare_move_to(
+                &self.seen,
+                from..from + tail_len,
+                tail_len.saturating_sub(1),
+                destination,
+            )
+        }
+        .map_err(journal_refusal)?;
+        let swaps = prepared.swaps();
+        let requested = swaps
+            .len()
+            .saturating_mul(std::mem::size_of::<(usize, usize)>());
+        self.pending_swaps
+            .try_reserve_exact(swaps.len().saturating_sub(self.pending_swaps.len()))
+            .map_err(|_| allocation_refusal(requested))?;
+        self.pending_swaps.clear();
+        self.pending_swaps.extend_from_slice(swaps);
+        self.pending_swaps_dirty = false;
+        Ok(())
     }
 
     /// Advance a timed clause with the observation's exact stamp.
     ///
     /// # Errors
     /// A cancelled or refused evaluation leaves the state unchanged.
-    #[implements("FR-643-AC-10", "FR-643-AC-4")]
+    #[implements("FR-643-AC-10", "FR-643-AC-4", "FR-643-AC-29")]
     pub fn advance_timed(
         &mut self,
         position: AdmittedPosition<'_>,
@@ -1143,18 +2075,31 @@ impl<'a> ClauseState<'a> {
         if self.open.kind != ClauseTraceKind::Timed {
             return Err(refusal::fault("timed-stamp-needs-timed-state"));
         }
-        let mark = self.mark_in(ctx)?;
+        let mut mark = self.mark_in(ctx, false)?;
+        let result = self.advance_timed_marked(position, stamp, ctx, &mut mark);
+        if result.is_err() {
+            self.restore(mark);
+        }
+        result
+    }
+
+    /// Advance a timed clause under a monitor-owned transaction mark.
+    #[implements("FR-643-AC-10", "FR-643-AC-4", "FR-643-AC-29")]
+    pub fn advance_timed_marked(
+        &mut self,
+        position: AdmittedPosition<'_>,
+        stamp: ExactRational,
+        ctx: &mut EvalContext<'_>,
+        mark: &mut ClauseMark,
+    ) -> Result<Advance, ClauseRefusal> {
+        if self.open.kind != ClauseTraceKind::Timed {
+            return Err(refusal::fault("timed-stamp-needs-timed-state"));
+        }
         self.timed_stamps.push(stamp);
         // A newer observation covers the old boundary strictly, without
         // claiming that all observations at the new stamp are recorded.
         self.through = None;
-        match self.advance_in(position, ctx) {
-            Ok(advance) => Ok(advance),
-            Err(refusal) => {
-                self.restore(mark);
-                Err(refusal)
-            }
-        }
+        self.advance_marked(position, ctx, mark)
     }
 
     /// Read the timed prefix under a new completeness boundary.
@@ -1171,9 +2116,9 @@ impl<'a> ClauseState<'a> {
             return Err(refusal::fault("through-needs-timed-state"));
         }
         cancelled(ctx)?;
-        let mark = self.mark_in(ctx)?;
+        let mut mark = self.mark_in(ctx, true)?;
         self.through = Some(through);
-        match self.evaluate(None, false, ctx) {
+        match self.evaluate(None, false, ctx, &mut mark) {
             Ok(advance) => Ok(advance),
             Err(refusal) => {
                 self.restore(mark);
@@ -1232,27 +2177,32 @@ impl<'a> ClauseState<'a> {
     fn timed_capture_frontier(node: &CheckedTemporalClauseNode) -> bool {
         let formula = node.clause().formula();
         (matches!(node.clause().activation(), Activation::Each { .. })
-            || matches!(formula.nodes().get(formula.root().index()),
-                Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. })))
+            || matches!(
+                formula.nodes().get(formula.root().index()),
+                Some(FormulaNode::Unary {
+                    operator: UnaryTemporal::Always,
+                    ..
+                })
+            ))
             && Self::future_formula(node)
     }
 
     fn future_formula(node: &CheckedTemporalClauseNode) -> bool {
         let clause = node.clause();
         clause.formula().nodes().iter().all(|node| {
-                !matches!(
-                    node,
-                    FormulaNode::Aggregate
-                        | FormulaNode::Unary {
-                            operator: UnaryTemporal::Once | UnaryTemporal::Historically,
-                            ..
-                        }
-                        | FormulaNode::Binary {
-                            operator: BinaryTemporal::Since | BinaryTemporal::Triggered,
-                            ..
-                        }
-                )
-            })
+            !matches!(
+                node,
+                FormulaNode::Aggregate
+                    | FormulaNode::Unary {
+                        operator: UnaryTemporal::Once | UnaryTemporal::Historically,
+                        ..
+                    }
+                    | FormulaNode::Binary {
+                        operator: BinaryTemporal::Since | BinaryTemporal::Triggered,
+                        ..
+                    }
+            )
+        })
     }
 
     fn timed_local_captures(&self) -> bool {
@@ -1279,12 +2229,20 @@ impl<'a> ClauseState<'a> {
     /// The identity the state keeps for the position `index` the caller names
     /// `reference`: its index, keeping the sample's text while it is held, for
     /// an indexed state.
+    #[implements(
+        "FR-501-AC-18",
+        "FR-501-AC-19",
+        "FR-501-AC-20",
+        "FR-501-AC-21",
+        "FR-643-AC-29"
+    )]
     #[ix_trace_rs::string_edge]
     fn cite(
         &mut self,
         index: u64,
         reference: DocumentRef,
         absent: &[u64],
+        mark: &mut ClauseMark,
     ) -> Result<DocumentRef, ClauseRefusal> {
         if !self.indexed() || reference.authority != fsl_replay_spine::spine::SAMPLE_AUTHORITY {
             return Ok(reference);
@@ -1302,7 +2260,9 @@ impl<'a> ClauseState<'a> {
         let cited = sample_index(index, fingerprint.as_deref());
         // A refused run reads no sample, so its text is never needed.
         if self.reading != Reading::Refused {
-            self.texts.insert(index, reference.identity);
+            let slot = self.position_slot(index);
+            self.texts
+                .insert_journaled(&mut mark.text_journal, slot, reference.identity)?;
         }
         Ok(cited)
     }
@@ -1316,7 +2276,11 @@ impl<'a> ClauseState<'a> {
         &mut self,
         position: AdmittedPosition<'_>,
         ctx: &mut EvalContext<'_>,
+        mark: &mut ClauseMark,
     ) -> Result<Advance, ClauseRefusal> {
+        mark.tape_journal
+            .reserve_append(&mut self.tape, 1)
+            .map_err(tape_journal_refusal)?;
         let index = self.position_count();
         if index == u64::MAX {
             return Err(refusal::fault("position-count-in-u64"));
@@ -1368,6 +2332,8 @@ impl<'a> ClauseState<'a> {
             self.tape.push(entry);
         }
         self.push_streamed_identity(Seen {
+            slot: index,
+            fingerprint: None,
             reference,
             stamp: position.stamp,
             order_key: position.order_key,
@@ -1418,10 +2384,14 @@ impl<'a> ClauseState<'a> {
             self.stop = Some(fresh);
         }
         if let (Some((at, _)), Some(text)) = (self.stop.as_ref(), stop_text) {
-            self.texts.insert(*at, text);
+            let slot = self.position_slot(*at);
+            self.texts
+                .insert_journaled(&mut mark.text_journal, slot, text)?;
         }
         if let Some(text) = held_text {
-            self.texts.insert(index, text);
+            let slot = self.position_slot(index);
+            self.texts
+                .insert_journaled(&mut mark.text_journal, slot, text)?;
         }
         self.report = Arc::clone(&advance.report);
         self.evaluated = Some((self.seen.len(), None));
@@ -1508,18 +2478,23 @@ impl<'a> ClauseState<'a> {
         index: u64,
         sample: Value,
         ctx: &mut EvalContext<'_>,
+        mark: &mut ClauseMark,
     ) -> Result<(), ClauseRefusal> {
         match self.reading {
             Reading::Values | Reading::Streamed | Reading::Snapshot | Reading::Refused => {}
             Reading::Observed => {
                 let entry = if index == 0 && self.timed_origin_captures() {
-                    TapeEntry::Held(fsl_eval::temporal::share_value(ctx, &sample).map_err(refusal::letter)?)
+                    TapeEntry::Held(
+                        fsl_eval::temporal::share_value(ctx, &sample).map_err(refusal::letter)?,
+                    )
                 } else {
-                    read_sample_letter(self.package, self.node, &sample, ctx).map_err(refusal::letter)?
+                    read_sample_letter(self.package, self.node, &sample, ctx)
+                        .map_err(refusal::letter)?
                 };
                 // A sample read into its letter is not held, nor its text.
                 if matches!(entry, TapeEntry::Read(_)) {
-                    self.texts.remove(&index);
+                    let slot = self.position_slot(index);
+                    self.texts.remove_journaled(&mut mark.text_journal, &slot)?;
                 }
                 self.tape.push(entry);
             }
@@ -1570,8 +2545,20 @@ impl<'a> ClauseState<'a> {
                 self.values
                     .retain(|position, _| *position >= keep_from || pinned.contains(position));
                 let values = &self.values;
-                self.texts
-                    .retain(|position, _| values.contains_key(position));
+                for (offset, position) in self
+                    .streamed_identities
+                    .iter()
+                    .chain(self.seen.iter())
+                    .enumerate()
+                {
+                    let logical = self
+                        .identity_base
+                        .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+                    if !values.contains_key(&logical) {
+                        self.texts
+                            .remove_journaled(&mut mark.text_journal, &position.slot)?;
+                    }
+                }
             }
         }
         Ok(())
@@ -1603,10 +2590,14 @@ impl<'a> ClauseState<'a> {
 
     /// Drop window members only after the call succeeds: a refused or cancelled
     /// call must leave the preceding tape's values available for rollback.
-    #[implements("FR-820-AC-2", "FR-820-AC-3")]
-    fn drop_position_window_samples(&mut self, index: u64) {
+    #[implements("FR-820-AC-2", "FR-820-AC-3", "FR-643-AC-29")]
+    fn drop_position_window_samples(
+        &mut self,
+        index: u64,
+        mark: &mut ClauseMark,
+    ) -> Result<(), ClauseRefusal> {
         if !self.position_windows() {
-            return;
+            return Ok(());
         }
         let keep_from = index.saturating_sub(self.window_reach().unwrap_or(0));
         let base = self.tape.position_base();
@@ -1614,19 +2605,29 @@ impl<'a> ClauseState<'a> {
             .tape
             .entries()
             .iter()
-            .take(usize::try_from(keep_from).unwrap_or(usize::MAX).saturating_sub(base))
+            .take(
+                usize::try_from(keep_from)
+                    .unwrap_or(usize::MAX)
+                    .saturating_sub(base),
+            )
             .enumerate()
             .filter(|(_, entry)| matches!(entry, TapeEntry::Anchored(..)))
             .map(|(position, _)| base.saturating_add(position))
             .collect();
         for position in dropped {
-            if let Some(TapeEntry::Anchored(_, letter)) = self.tape.entry(u64::try_from(position).unwrap_or(u64::MAX)) {
+            if let Some(TapeEntry::Anchored(_, letter)) =
+                self.tape.entry(u64::try_from(position).unwrap_or(u64::MAX))
+            {
                 let letter = letter.clone();
-                self.tape.replace(position, TapeEntry::Read(letter));
-                self.texts
-                    .remove(&u64::try_from(position).unwrap_or(u64::MAX));
+                mark.tape_journal
+                    .replace(&mut self.tape, position, TapeEntry::Read(letter))
+                    .map_err(tape_journal_refusal)?;
+                let logical = u64::try_from(position).unwrap_or(u64::MAX);
+                let slot = self.position_slot(logical);
+                self.texts.remove_journaled(&mut mark.text_journal, &slot)?;
             }
         }
+        Ok(())
     }
 
     /// FR-820: read the sample at `index`, which `values` holds, into the
@@ -1727,9 +2728,16 @@ impl<'a> ClauseState<'a> {
                 TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. }
             )
         ) {
-            let trace = TraceInput::Finite(self.retained_evidence(0)
-                .map(|position| position.reference.clone()).collect());
-            let prefix = self.monitor_prefix(self.first_undefined.as_ref().map(|value| value.position.index()));
+            let trace = TraceInput::Finite(
+                self.retained_evidence(0)
+                    .map(|position| position.reference.clone())
+                    .collect(),
+            );
+            let prefix = self.monitor_prefix(
+                self.first_undefined
+                    .as_ref()
+                    .map(|value| value.position.index()),
+            );
             with_subject_counterexample_from(
                 self.node,
                 &trace,
@@ -1752,13 +2760,29 @@ impl<'a> ClauseState<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
         cancelled(ctx)?;
-        let mark = self.mark_in(ctx)?;
-        let advance = match self.evaluate(Some(*progress), true, ctx) {
-            Ok(advance) => advance,
+        let mut mark = self.mark_in(ctx, true)?;
+        match self.assert_progress_marked(progress, ctx, &mut mark) {
+            Ok(advance) => Ok(advance),
             Err(refusal) => {
                 self.restore(mark);
-                return Err(refusal);
+                Err(refusal)
             }
+        }
+    }
+
+    /// Apply progress under the surrounding monitor transaction mark.
+    /// The caller retains the mark until the whole monitor call commits.
+    #[implements("FR-820-AC-3", "FR-643-AC-29")]
+    pub fn assert_progress_marked(
+        &mut self,
+        progress: &ProgressAssertion,
+        ctx: &mut EvalContext<'_>,
+        mark: &mut ClauseMark,
+    ) -> Result<Advance, ClauseRefusal> {
+        cancelled(ctx)?;
+        let advance = match self.evaluate(Some(*progress), true, ctx, mark) {
+            Ok(advance) => advance,
+            Err(refusal) => return Err(refusal),
         };
         self.progress = Some(*progress);
         Ok(advance)
@@ -1835,7 +2859,9 @@ impl<'a> ClauseState<'a> {
                                 .absent
                                 .iter()
                                 .map(move |atom| TimestampedMissingValuation {
-                                    position: self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX)),
+                                    position: self
+                                        .identity_base
+                                        .saturating_add(u64::try_from(index).unwrap_or(u64::MAX)),
                                     atom: *atom,
                                 })
                         })
@@ -1867,13 +2893,15 @@ impl<'a> ClauseState<'a> {
                     let listed = prefix.len();
                     let last_is_current = match listed.checked_sub(1) {
                         None => true,
-                        Some(at) => match (prefix.get(at), positions.get(at), self.timed_stamps.get(at)) {
-                            (Some(kept), Some(position), Some(stamp)) => {
-                                kept.document == position.reference
-                                    && kept.stamp == timed_value(*stamp, ctx)?
+                        Some(at) => {
+                            match (prefix.get(at), positions.get(at), self.timed_stamps.get(at)) {
+                                (Some(kept), Some(position), Some(stamp)) => {
+                                    kept.document == position.reference
+                                        && kept.stamp == timed_value(*stamp, ctx)?
+                                }
+                                _ => false,
                             }
-                            _ => false,
-                        },
+                        }
                     };
                     let keep = if listed <= positions.len() && last_is_current {
                         listed
@@ -1881,11 +2909,7 @@ impl<'a> ClauseState<'a> {
                         0
                     };
                     prefix.truncate(keep);
-                    for (position, stamp) in positions
-                        .iter()
-                        .zip(&self.timed_stamps)
-                        .skip(keep)
-                    {
+                    for (position, stamp) in positions.iter().zip(&self.timed_stamps).skip(keep) {
                         prefix.push(TimedObservation {
                             document: position.reference.clone(),
                             stamp: timed_value(*stamp, ctx)?,
@@ -1898,6 +2922,175 @@ impl<'a> ClauseState<'a> {
         }
         std::cell::Ref::filter_map(cell.borrow(), Option::as_ref)
             .map_err(|_| refusal::fault("carried-trace-is-held"))
+    }
+
+    /// The provisional timestamped trace is a derived cache over stable
+    /// pending-order indices. A monotone append adds one observation; a late
+    /// insertion invalidates only the canonical suffix it shifts.
+    #[implements("FR-501-AC-20", "FR-501-AC-21", "FR-643-AC-29")]
+    fn provisional_timestamped_trace(
+        &mut self,
+        assertion: ProgressAssertion,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ClauseRefusal> {
+        let seen = self.seen.len();
+        let from = self.evaluated.map_or(0, |(count, _)| count).min(seen);
+        let expected = seen.saturating_sub(from);
+        if self.pending_order.len() != expected {
+            if !self.pending_order.is_empty() {
+                return Err(refusal::fault("pending-order-index-matches-tail"));
+            }
+            let requested = expected.saturating_mul(std::mem::size_of::<usize>());
+            self.pending_order
+                .try_reserve_exact(expected)
+                .map_err(|_| allocation_refusal(requested))?;
+            self.pending_order.extend(from..seen);
+            self.pending_order.sort_unstable_by(|left, right| {
+                canonical_order(&self.seen[*left], &self.seen[*right]).then_with(|| left.cmp(right))
+            });
+            self.pending_identity = self
+                .pending_order
+                .iter()
+                .enumerate()
+                .all(|(offset, position)| *position == from + offset);
+            self.pending_requires_full_normalization = !self.pending_identity;
+            self.pending_swaps_dirty = !self.pending_identity;
+        }
+        let mut cached = self.provisional_trace.borrow_mut();
+        if cached.is_none() {
+            *cached = Some(ProvisionalTraceCache {
+                trace: self.trace_shape(assertion, ctx)?,
+                dirty_from: 0,
+                canonical_identities: Vec::new(),
+            });
+        }
+        let cache = cached
+            .as_mut()
+            .ok_or_else(|| refusal::fault("provisional-trace-cache-is-present"))?;
+        let TraceInput::Timestamped {
+            progress, window, ..
+        } = &mut cache.trace
+        else {
+            return Err(refusal::fault("provisional-trace-is-timestamped"));
+        };
+        *progress = assertion;
+        let dirty = cache.dirty_from.min(seen);
+        let projection_keep = cache
+            .canonical_identities
+            .partition_point(|(at, _)| *at < dirty);
+        cache.canonical_identities.truncate(projection_keep);
+
+        let missing = &mut window.missing_valuations;
+        let missing_keep = missing.partition_point(|entry| {
+            entry.position
+                < self
+                    .identity_base
+                    .saturating_add(u64::try_from(dirty).unwrap_or(u64::MAX))
+        });
+        missing.truncate(missing_keep);
+        let mut missing_additional = 0_usize;
+        let mut projected_additional = 0_usize;
+        for offset in dirty..seen {
+            let source = self.provisional_source_index(from, offset);
+            let position = self
+                .seen
+                .get(source)
+                .ok_or_else(|| refusal::fault("provisional-order-index-in-seen"))?;
+            missing_additional = missing_additional.saturating_add(position.absent.len());
+            let absolute = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
+                && !indexed_sample(&position.reference).is_some_and(
+                    |(index, fingerprint)| {
+                        index == absolute && fingerprint == position.fingerprint.as_deref()
+                    },
+                )
+            {
+                projected_additional = projected_additional.saturating_add(1);
+            }
+        }
+        if projected_additional != 0 {
+            cache
+                .canonical_identities
+                .try_reserve(projected_additional)
+                .map_err(|_| {
+                    allocation_refusal(projected_additional.saturating_mul(std::mem::size_of::<(
+                        usize, String,
+                    )>()))
+                })?;
+        }
+        missing.try_reserve(missing_additional).map_err(|_| {
+            allocation_refusal(
+                missing_additional
+                    .saturating_mul(std::mem::size_of::<TimestampedMissingValuation>()),
+            )
+        })?;
+        for offset in dirty..seen {
+            let source = self.provisional_source_index(from, offset);
+            let position = self
+                .seen
+                .get(source)
+                .ok_or_else(|| refusal::fault("provisional-order-index-in-seen"))?;
+            let absolute = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
+                && !indexed_sample(&position.reference).is_some_and(
+                    |(index, fingerprint)| {
+                        index == absolute && fingerprint == position.fingerprint.as_deref()
+                    },
+                )
+            {
+                let fingerprint = position.fingerprint.as_deref().ok_or_else(|| {
+                    refusal::fault("timestamped-sample-fingerprint-is-cached")
+                })?;
+                let identity = fallible_sample_identity(absolute, fingerprint)?;
+                cache.canonical_identities.push((offset, identity));
+            }
+            let logical = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            missing.extend(
+                position
+                    .absent
+                    .iter()
+                    .map(|atom| TimestampedMissingValuation {
+                        position: logical,
+                        atom: *atom,
+                    }),
+            );
+        }
+        cache.dirty_from = seen;
+        #[cfg(feature = "test-support")]
+        if fsl_replay_base::transactions::capacity_profile_enabled() {
+            let outer_bytes = cache
+                .canonical_identities
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(usize, String)>());
+            let payload_bytes = cache
+                .canonical_identities
+                .iter()
+                .map(|(_, identity)| identity.capacity())
+                .fold(0_usize, usize::saturating_add);
+            fsl_replay_base::transactions::record_canonical_identity_capacity(
+                outer_bytes,
+                payload_bytes,
+            );
+        }
+        drop(cached);
+        Ok(())
+    }
+
+    fn provisional_source_index(&self, from: usize, output: usize) -> usize {
+        if output < from {
+            output
+        } else {
+            self.pending_order
+                .get(output - from)
+                .copied()
+                .unwrap_or(usize::MAX)
+        }
     }
 
     /// The trace of the first `seen` positions under `assertion`, as the
@@ -1967,7 +3160,10 @@ impl<'a> ClauseState<'a> {
     /// live prefix. The temporary reading inherits closure and supplies no
     /// completeness beyond the observed samples.
     #[implements("FR-643-AC-20")]
-    fn live_sample_prefix(&self, assertion: Option<ProgressAssertion>) -> Option<ProgressAssertion> {
+    fn live_sample_prefix(
+        &self,
+        assertion: Option<ProgressAssertion>,
+    ) -> Option<ProgressAssertion> {
         if self.open.kind != ClauseTraceKind::Progressed
             || (self.node.clause().profile() != TemporalProfile::FixedSampleFalseExtension
                 && !self.progressed_observed_root())
@@ -2028,7 +3224,7 @@ impl<'a> ClauseState<'a> {
         open: bool,
         ctx: &mut EvalContext<'_>,
     ) -> ClauseRunReport {
-        self.run_with_activation_close(trace, seen, open, false, ctx)
+        self.run_with_activation_close(trace, seen, open, false, None, ctx)
     }
 
     fn run_with_activation_close(
@@ -2037,12 +3233,13 @@ impl<'a> ClauseState<'a> {
         seen: usize,
         open: bool,
         closing: bool,
+        timestamped_view: Option<&TimestampedReadView<'_>>,
         ctx: &mut EvalContext<'_>,
     ) -> ClauseRunReport {
         let value_suffix;
         let mut value_base = 0;
         let trace = if self.bounded_future_capture_samples() {
-            let Some((&first, _)) = self.texts.first_key_value() else {
+            let Some(first) = self.first_text_position() else {
                 let mut report = pending_report();
                 if !self.stream_following {
                     let verdict = if self
@@ -2060,8 +3257,14 @@ impl<'a> ClauseState<'a> {
                 return report;
             };
             value_base = first;
+            let from =
+                usize::try_from(first.saturating_sub(self.identity_base)).unwrap_or(usize::MAX);
             value_suffix = TraceInput::Finite(
-                self.texts.values().map(|text| sample_position(text)).collect(),
+                self.seen[from..]
+                    .iter()
+                    .filter_map(|position| self.texts.get(&position.slot))
+                    .map(|text| sample_position(text))
+                    .collect(),
             );
             &value_suffix
         } else {
@@ -2098,17 +3301,12 @@ impl<'a> ClauseState<'a> {
         } else {
             &self.admission
         };
-        let timed = if open {
-            &self.open_timed
-        } else {
-            &self.timed
-        };
+        let timed = if open { &self.open_timed } else { &self.timed };
         if self.reading == Reading::Snapshot {
             let mut report = self.with_snapshot_tape(|snapshot| {
-                run_package_temporal_over(
-                    &request,
-                    Some(TapeInput {
+                let tape = Some(TapeInput {
                         tape: &self.tape,
+                        view: None,
                         values: &self.values,
                         captures: &self.captures,
                         open_aggregates: open,
@@ -2120,9 +3318,13 @@ impl<'a> ClauseState<'a> {
                         origin_stamp: self.progress_origin.unwrap_or(0),
                         evidence_base: self.evidence_base(),
                         monitor_progress: self.monitor_progress,
-                    }),
-                    ctx,
-                )
+                    });
+                match timestamped_view {
+                    Some(view) => run_package_temporal_with_timestamped_view(
+                        &request, tape, None, view, ctx,
+                    ),
+                    None => run_package_temporal_over(&request, tape, ctx),
+                }
             });
             self.expire_observed_prefix(&mut report);
             return report;
@@ -2142,22 +3344,31 @@ impl<'a> ClauseState<'a> {
                 } else {
                     &self.tape
                 };
-                Some(TapeInput {
-                    tape,
-                    values: &self.values,
-                    captures: &self.captures,
-                    open_aggregates: open,
-                    window: Some(window),
-                    snapshot: None,
-                    admission: Some(admission),
-                    timed: Some(timed),
-                    listing_base: self.identity_base,
-                    origin_stamp: self.progress_origin.unwrap_or(0),
-                    evidence_base: self.evidence_base(),
-                    monitor_progress: self.monitor_progress,
-                })
+                Some(tape)
             }
         };
+        let tape_view = tape.map(|tape| PendingTapeReadView {
+            tape,
+            identity_base: self.identity_base,
+            pending_from: self.evaluated.map_or(0, |(seen, _)| seen),
+            pending_order: &self.pending_order,
+            ordered: self.snapshot_order_view,
+        });
+        let tape_input = tape_view.as_ref().map(|tape| TapeInput {
+            tape: tape.tape,
+            view: Some(tape),
+            values: &self.values,
+            captures: &self.captures,
+            open_aggregates: open,
+            window: Some(window),
+            snapshot: None,
+            admission: Some(admission),
+            timed: Some(timed),
+            listing_base: self.identity_base,
+            origin_stamp: self.progress_origin.unwrap_or(0),
+            evidence_base: self.evidence_base(),
+            monitor_progress: self.monitor_progress,
+        });
         let values = (self.reading == Reading::Values).then(|| ValueReaders {
             window,
             admission,
@@ -2172,7 +3383,18 @@ impl<'a> ClauseState<'a> {
             closing,
             settled: self.stream_following,
         });
-        let mut report = run_package_temporal_with_readers(&request, tape, values, ctx);
+        let timestamped_view = timestamped_view
+            .filter(|_| matches!(trace, TraceInput::Timestamped { .. }));
+        let mut report = match timestamped_view {
+            Some(view) => run_package_temporal_with_timestamped_view(
+                &request,
+                tape_input,
+                values,
+                view,
+                ctx,
+            ),
+            None => run_package_temporal_with_readers(&request, tape_input, values, ctx),
+        };
         if self.bounded_future_capture_samples() {
             self.publish_value_suffix(&mut report, value_base);
         } else {
@@ -2201,7 +3423,10 @@ impl<'a> ClauseState<'a> {
                     *at = at.saturating_add(base);
                 }
                 TemporalVerdict::Inactive
-                    if self.value_activations.as_ref().is_some_and(|scan| scan.borrow().active()) =>
+                    if self
+                        .value_activations
+                        .as_ref()
+                        .is_some_and(|scan| scan.borrow().active()) =>
                 {
                     *verdict = TemporalVerdict::Holds;
                 }
@@ -2213,14 +3438,18 @@ impl<'a> ClauseState<'a> {
         };
         let at = evidence.trace_position.index().saturating_add(base);
         evidence.trace_position = fsl_eval::temporal::TemporalPosition::new(at);
-        let undefined = matches!(evidence.kind, ObservedTemporalKind::UndefinedEvaluation { .. });
+        let undefined = matches!(
+            evidence.kind,
+            ObservedTemporalKind::UndefinedEvaluation { .. }
+        );
         let end = if undefined {
             at.saturating_add(1)
         } else {
             self.position_count()
         };
         let first = self.evidence_base().min(end);
-        evidence.prefix = self.retained_evidence(first)
+        evidence.prefix = self
+            .retained_evidence(first)
             .take(usize::try_from(end - first).unwrap_or(usize::MAX))
             .map(|entry| ObservedTemporalStep {
                 document: entry.reference.clone(),
@@ -2261,7 +3490,8 @@ impl<'a> ClauseState<'a> {
             }
         }
         evidence.prefix.drain(..removed);
-        evidence.omitted_prefix = std::num::NonZeroU64::new(u64::try_from(removed).unwrap_or(u64::MAX));
+        evidence.omitted_prefix =
+            std::num::NonZeroU64::new(u64::try_from(removed).unwrap_or(u64::MAX));
     }
 
     fn run_with_monitor_window(
@@ -2279,7 +3509,31 @@ impl<'a> ClauseState<'a> {
         carry
             .borrow_mut()
             .replace_monitor(self.monitor_window.replace(None));
-        let report = self.run(trace, seen, open, ctx);
+        let report = self.run_with_activation_close(trace, seen, open, false, None, ctx);
+        self.monitor_window
+            .replace(carry.borrow_mut().replace_monitor(None));
+        report
+    }
+
+    fn run_with_monitor_window_view(
+        &self,
+        trace: &TraceInput,
+        seen: usize,
+        timestamped_view: &TimestampedReadView<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> ClauseRunReport {
+        let carry = &self.window;
+        carry
+            .borrow_mut()
+            .replace_monitor(self.monitor_window.replace(None));
+        let report = self.run_with_activation_close(
+            trace,
+            seen,
+            false,
+            false,
+            Some(timestamped_view),
+            ctx,
+        );
         self.monitor_window
             .replace(carry.borrow_mut().replace_monitor(None));
         report
@@ -2287,19 +3541,26 @@ impl<'a> ClauseState<'a> {
 
     /// Read the current prefix without freezing the still-uncovered tail's
     /// canonical order or discarding values a later observation can read.
-    #[implements("FR-643-AC-12", "FR-820-AC-3")]
+    #[implements("FR-643-AC-12", "FR-820-AC-3", "FR-643-AC-29")]
     fn provisional_advance(
         &mut self,
         assertion: Option<ProgressAssertion>,
         asserting_progress: bool,
         ctx: &mut EvalContext<'_>,
+        _transaction: &mut ClauseMark,
     ) -> Result<Advance, ClauseRefusal> {
         let sample_prefix = self.live_sample_prefix(assertion);
         let reading = sample_prefix.or(assertion);
-        let mark = self.mark_in(ctx)?;
-        let committed = self.evaluated.map_or(0, |(seen, _)| seen);
+        // The provisional timestamped evaluation calls `order_covered` and
+        // then restores its input order; preserve the tail for that rollback.
+        let mut mark = self.mark_in(ctx, false)?;
+        #[cfg(feature = "test-support")]
+        {
+            mark.fail_timestamped_progress_reservation =
+                _transaction.fail_timestamped_progress_reservation;
+        }
         let evaluated = (|| {
-            self.order_covered(ctx)?;
+            let provisional_assertion = reading.unwrap_or_else(Self::open_assertion);
             let report = {
                 // Observing an uncovered prefix asserts no progress. In
                 // particular, the default open assertion must not regress a
@@ -2312,14 +3573,47 @@ impl<'a> ClauseState<'a> {
                         .take()
                         .or_else(|| sample_prefix.and_then(|_| self.report.ledger.clone()))
                 };
-                let trace = self.trace_of(
-                    self.seen.len(),
-                    reading.unwrap_or_else(Self::open_assertion),
-                    ctx,
-                )?;
                 let mut report = if self.open.kind == ClauseTraceKind::Timestamped {
-                    self.run_with_monitor_window(&trace, self.seen.len(), false, ctx)
+                    let validated_prefix = self
+                        .provisional_trace
+                        .borrow()
+                        .as_ref()
+                        .map_or(0, |cache| cache.dirty_from.min(self.seen.len()));
+                    // Seed the canonical index before a resumed state uses it,
+                    // then build the cache while it addresses source slots.
+                    self.provisional_timestamped_trace(provisional_assertion, ctx)?;
+                    self.order_covered(ctx, &mut mark, false)?;
+                    self.provisional_timestamped_trace(provisional_assertion, ctx)?;
+                    let cached = self.provisional_trace.borrow();
+                    let cache = cached
+                        .as_ref()
+                        .ok_or_else(|| refusal::fault("provisional-trace-cache-is-present"))?;
+                    let TraceInput::Timestamped {
+                        progress, window, ..
+                    } = &cache.trace
+                    else {
+                        return Err(refusal::fault("provisional-trace-is-timestamped"));
+                    };
+                    let from = self.evaluated.map_or(0, |(count, _)| count).min(self.seen.len());
+                    let source = SeenTimestampedReadSource {
+                        seen: &self.seen,
+                        from,
+                        pending_order: &self.pending_order,
+                        canonical_identities: &cache.canonical_identities,
+                        projection_cursor: Cell::new(None),
+                        #[cfg(feature = "test-support")]
+                        fail_progress_reservation: mark.fail_timestamped_progress_reservation,
+                    };
+                    let view = TimestampedReadView {
+                        source: TimestampedObservationSourceRef::Borrowed(&source),
+                        progress: *progress,
+                        validated_prefix,
+                        window,
+                    };
+                    self.run_with_monitor_window_view(&cache.trace, self.seen.len(), &view, ctx)
                 } else {
+                    self.order_covered(ctx, &mut mark, false)?;
+                    let trace = self.trace_of(self.seen.len(), provisional_assertion, ctx)?;
                     self.run(&trace, self.seen.len(), false, ctx)
                 };
                 if sample_prefix.is_some() || (assertion.is_none() && ledger.is_some()) {
@@ -2341,12 +3635,17 @@ impl<'a> ClauseState<'a> {
         let monitor_window = self.monitor_window.replace(None);
         let root = (self.progressed_observed_root() && evaluated.is_ok())
             .then(|| self.window.borrow().clone());
-        self.restore(mark);
-        // A temporary canonical ordering can differ even when its last
-        // identity is unchanged. Re-list the entire uncommitted tail next time.
-        truncate_listing(&mut self.trace, committed);
-        truncate_listing(&mut self.open_trace, committed);
+        self.restore_mark(
+            mark,
+            self.open.kind == ClauseTraceKind::Timestamped && evaluated.is_ok(),
+        );
+        // Keep the derived canonical listing across the semantic rollback;
+        // pending-order edits invalidate only their changed output suffix.
         let advance = evaluated?;
+        // `provisional_timestamped_trace` has rebuilt and admitted this
+        // changed suffix. Consume this insertion's dirty rank so a later
+        // append does not repeatedly invalidate the same prefix.
+        self.pending_dirty_from = None;
         if let Some(root) = root {
             self.window.replace(root);
         }
@@ -2357,19 +3656,20 @@ impl<'a> ClauseState<'a> {
 
     /// Evaluate the clause over every position seen under `assertion`, and
     /// keep the report.
-    #[implements("FR-643-AC-12", "FR-820-AC-3")]
+    #[implements("FR-643-AC-12", "FR-820-AC-3", "FR-643-AC-29")]
     fn evaluate(
         &mut self,
         assertion: Option<ProgressAssertion>,
         asserting_progress: bool,
         ctx: &mut EvalContext<'_>,
+        transaction: &mut ClauseMark,
     ) -> Result<Advance, ClauseRefusal> {
         if !asserting_progress && self.live_sample_prefix(assertion).is_some() {
-            return self.provisional_advance(assertion, false, ctx);
+            return self.provisional_advance(assertion, false, ctx, transaction);
         }
         if !self.evaluable(assertion) {
             if self.open.kind == ClauseTraceKind::Timestamped && !self.seen.is_empty() {
-                return self.provisional_advance(assertion, asserting_progress, ctx);
+                return self.provisional_advance(assertion, asserting_progress, ctx, transaction);
             }
             // FR-643 "Settling": an event-position verdict needs no
             // watermark, so a position past the last assertion is read now.
@@ -2403,7 +3703,7 @@ impl<'a> ClauseState<'a> {
                 finished: false,
             });
         }
-        self.order_covered(ctx)?;
+        self.order_covered(ctx, transaction, true)?;
         let seen = self.seen.len();
         let report = match self.reading {
             Reading::Subject => self.subject_stream_report(ctx),
@@ -2430,7 +3730,8 @@ impl<'a> ClauseState<'a> {
             return Err(ClauseRefusal::Contradiction(refusal));
         }
         let following = self.timed.borrow().reads_breaches();
-        let decided = if following || self.stream_following || self.bounded_future_capture_samples() {
+        let decided = if following || self.stream_following || self.bounded_future_capture_samples()
+        {
             None
         } else {
             self.decided(&report, assertion, ctx)?
@@ -2450,16 +3751,19 @@ impl<'a> ClauseState<'a> {
             // Every operand of an origin always uses the same captures.
             // If an initializer was undefined, no later operand can run.
             let origin_capture_failed = self.timed_origin_captures()
-                && advance.breaches.iter().any(|breach| match &breach.counterexample {
-                    Some(ClauseRunCounterexample::Observed(evidence)) => matches!(
-                        evidence.kind,
-                        ObservedTemporalKind::UndefinedEvaluation {
-                            locus: ObservedLocus::Capture(_),
-                            ..
-                        }
-                    ),
-                    _ => false,
-                });
+                && advance
+                    .breaches
+                    .iter()
+                    .any(|breach| match &breach.counterexample {
+                        Some(ClauseRunCounterexample::Observed(evidence)) => matches!(
+                            evidence.kind,
+                            ObservedTemporalKind::UndefinedEvaluation {
+                                locus: ObservedLocus::Capture(_),
+                                ..
+                            }
+                        ),
+                        _ => false,
+                    });
             advance.finished = matches!(
                 advance.report.disposition,
                 ClauseDisposition::Temporal(TemporalVerdict::Holds)
@@ -2467,28 +3771,44 @@ impl<'a> ClauseState<'a> {
             if self.timed_searching {
                 if let Some(first) = advance.breaches.first() {
                     self.timed_primary = match first.disposition {
-                        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => Some(TimedPrimary::False { at }),
+                        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
+                            Some(TimedPrimary::False { at })
+                        }
                         ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, .. }) => {
-                            let activation = self.timed.borrow().undefined_activation(at)
-                                .map(|anchor| if matches!(self.node.clause().activation(), Activation::Origin) { 0 } else { anchor });
+                            let activation =
+                                self.timed.borrow().undefined_activation(at).map(|anchor| {
+                                    if matches!(self.node.clause().activation(), Activation::Origin)
+                                    {
+                                        0
+                                    } else {
+                                        anchor
+                                    }
+                                });
                             let atom = match first.counterexample.as_ref() {
                                 Some(ClauseRunCounterexample::Observed(evidence)) => {
                                     match &evidence.kind {
                                         ObservedTemporalKind::UndefinedEvaluation {
-                                            locus: ObservedLocus::Atom(atom), ..
+                                            locus: ObservedLocus::Atom(atom),
+                                            ..
                                         } => Some(atom.index()),
                                         _ => None,
                                     }
                                 }
                                 _ => None,
                             };
-                            Some(TimedPrimary::Undefined { at, activation, atom })
+                            Some(TimedPrimary::Undefined {
+                                at,
+                                activation,
+                                atom,
+                            })
                         }
                         _ => None,
                     };
                     if let Some(primary) = self.timed_primary {
                         let report = match primary {
-                            TimedPrimary::False { at } => Arc::new(self.first_timed_violation(at, first)),
+                            TimedPrimary::False { at } => {
+                                Arc::new(self.first_timed_violation(at, first))
+                            }
                             TimedPrimary::Undefined { .. } => Arc::clone(first),
                         };
                         advance.report = Arc::clone(&report);
@@ -2515,21 +3835,38 @@ impl<'a> ClauseState<'a> {
         self.window_breaches(&mut advance, ctx);
         for (index, entry) in cache {
             if matches!(entry, TapeEntry::Read(_)) {
-                self.texts.remove(&u64::try_from(index).unwrap_or(u64::MAX));
+                let position = u64::try_from(index).unwrap_or(u64::MAX);
+                let slot = self.position_slot(position);
+                self.texts
+                    .remove_journaled(&mut transaction.text_journal, &slot)?;
             }
-            self.tape.replace(index, entry);
+            transaction
+                .tape_journal
+                .replace(&mut self.tape, index, entry)
+                .map_err(tape_journal_refusal)?;
         }
         if self.position_windows() {
             if let Some(index) = self.position_count().checked_sub(1) {
-                self.drop_position_window_samples(index);
+                self.drop_position_window_samples(index, transaction)?;
             }
         }
         if self.reading == Reading::Snapshot && self.objects.failed.is_empty() {
             // The report found the decisive atom of a violation for good.
-            self.drop_unread_bytes();
+            self.drop_unread_bytes(&mut transaction.snapshot_bytes_journal)?;
         }
         self.report = Arc::clone(&advance.report);
         self.evaluated = Some((seen, assertion));
+        if !self.pending_order.is_empty() {
+            let length = self.pending_order.len();
+            transaction
+                .pending_order_journal
+                .remove(&mut self.pending_order, 0..length)
+                .map_err(journal_refusal)?;
+        }
+        self.pending_identity = true;
+        self.pending_dirty_from = None;
+        self.pending_swaps.clear();
+        self.pending_swaps_dirty = false;
         Ok(advance)
     }
 
@@ -2561,13 +3898,15 @@ impl<'a> ClauseState<'a> {
             .retained_evidence(at)
             .enumerate()
             .map(|(index, position)| {
-                let document = if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
-                    let absolute = at.max(self.evidence_base())
-                        .saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
-                    sample_index(absolute, None)
-                } else {
-                    position.reference.clone()
-                };
+                let document =
+                    if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
+                        let absolute = at
+                            .max(self.evidence_base())
+                            .saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
+                        sample_index(absolute, None)
+                    } else {
+                        position.reference.clone()
+                    };
                 ObservedTemporalStep { document }
             })
             .collect();
@@ -2596,11 +3935,20 @@ impl<'a> ClauseState<'a> {
     }
 
     fn first_timed_violation(&self, at: u64, report: &ClauseRunReport) -> ClauseRunReport {
-        let origin = matches!(self.node.clause().activation(), filament_checked::model::temporal::Activation::Origin);
+        let origin = matches!(
+            self.node.clause().activation(),
+            filament_checked::model::temporal::Activation::Origin
+        );
         let position = if origin { 0 } else { at };
         let mut report = self.breach_report(0, report);
-        report.disposition = ClauseDisposition::Temporal(TemporalVerdict::Violated { at: position });
-        if let Some(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(evidence)) = &mut report.counterexample {
+        report.disposition =
+            ClauseDisposition::Temporal(TemporalVerdict::Violated { at: position });
+        if let Some(
+            fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(
+                evidence,
+            ),
+        ) = &mut report.counterexample
+        {
             evidence.trace_position = fsl_eval::temporal::TemporalPosition::new(position);
         }
         report
@@ -2624,8 +3972,11 @@ impl<'a> ClauseState<'a> {
         } else {
             return;
         };
-        advance.breaches.extend(found.into_iter()
-            .map(|breach| Arc::new(self.observed_breach(breach, &advance.report, ctx))));
+        advance.breaches.extend(
+            found
+                .into_iter()
+                .map(|breach| Arc::new(self.observed_breach(breach, &advance.report, ctx))),
+        );
         if advance.decided.is_none() && !self.progressed_observed_root() {
             if let Some(first) = advance.breaches.first() {
                 let primary = match first.disposition {
@@ -2710,16 +4061,20 @@ impl<'a> ClauseState<'a> {
         if let Some(scan) = &self.value_activations {
             let old = scan.borrow().clone();
             let trace = self.trace_of(self.seen.len(), Self::open_assertion(), ctx)?;
-            let report = self.run_with_activation_close(&trace, self.seen.len(), false, true, ctx);
+            let report =
+                self.run_with_activation_close(&trace, self.seen.len(), false, true, None, ctx);
             let found = scan.replace(old).take_breaches();
             let report = construction_result(report)?;
-            return Ok(found.into_iter().map(|breach| self.observed_breach(breach, &report, ctx)).collect());
+            return Ok(found
+                .into_iter()
+                .map(|breach| self.observed_breach(breach, &report, ctx))
+                .collect());
         }
         let Some(stream) = &self.stream else {
             return Ok(Vec::new());
         };
         let positions = stream.finish_breaches(ctx).map_err(|error| match error {
-            fsl_eval::temporal::TemporalRefusal::Stopped(record) => ClauseRefusal::Stopped(record),
+            fsl_eval::temporal::TemporalRefusal::Stopped(record) => ClauseRefusal::Stopped(*record),
             fsl_eval::temporal::TemporalRefusal::Fault(fault) => ClauseRefusal::Fault(fault),
             _ => refusal::fault("finite-monitor-close-uses-checked-operands"),
         })?;
@@ -2740,9 +4095,7 @@ impl<'a> ClauseState<'a> {
             if let Some(stream) = &mut self.stream {
                 stream.track_breaches();
             }
-            if self.reading == Reading::Values
-                && self.tracks_value_activations()
-            {
+            if self.reading == Reading::Values && self.tracks_value_activations() {
                 self.value_activations.get_or_insert_with(Default::default);
             }
         }
@@ -2759,8 +4112,14 @@ impl<'a> ClauseState<'a> {
         let clause = self.node.clause();
         matches!(clause.activation(), Activation::Each { .. })
             || matches!(
-                clause.formula().nodes().get(clause.formula().root().index()),
-                Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. })
+                clause
+                    .formula()
+                    .nodes()
+                    .get(clause.formula().root().index()),
+                Some(FormulaNode::Unary {
+                    operator: UnaryTemporal::Always,
+                    ..
+                })
             )
     }
 
@@ -2832,7 +4191,9 @@ impl<'a> ClauseState<'a> {
         }
         if let Some(primary) = self.timed_primary.take() {
             self.timed_searching = false;
-            let at = match primary { TimedPrimary::False { at } | TimedPrimary::Undefined { at, .. } => at };
+            let at = match primary {
+                TimedPrimary::False { at } | TimedPrimary::Undefined { at, .. } => at,
+            };
             return Ok(Some(LaterBreaches {
                 first: Some(at),
                 reports: advance.breaches.iter().skip(1).cloned().collect(),
@@ -3006,7 +4367,9 @@ impl<'a> ClauseState<'a> {
             .iter()
             .enumerate()
             .flat_map(|(index, position)| {
-                            let index = self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
+                let index = self
+                    .identity_base
+                    .saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
                 position.absent.iter().map(move |atom| (index, *atom))
             })
             .collect();
@@ -3015,7 +4378,9 @@ impl<'a> ClauseState<'a> {
             let Some(position) = self.seen.get(index) else {
                 continue;
             };
-            let at = self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
+            let at = self
+                .identity_base
+                .saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
             let absolute = usize::try_from(at).unwrap_or(usize::MAX);
             match self.tape.entries().get(index) {
                 // The atoms of an anchor no activation reads again are read
@@ -3132,8 +4497,23 @@ impl<'a> ClauseState<'a> {
     /// order on the tape and in the positions seen, so the carried evaluation
     /// reads them at the positions the batch run gives them. Every earlier
     /// position is stamped below them (FR-643 "Order").
+    #[implements(
+        "FR-501-AC-18",
+        "FR-501-AC-19",
+        "FR-501-AC-20",
+        "FR-501-AC-21",
+        "FR-643-AC-29"
+    )]
     #[ix_trace_rs::string_edge]
-    fn order_covered(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ClauseRefusal> {
+    fn order_covered(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+        mark: &mut ClauseMark,
+        canonicalize_samples: bool,
+    ) -> Result<(), ClauseRefusal> {
+        if canonicalize_samples {
+            drop(self.provisional_trace.replace(None));
+        }
         if self.open.kind != ClauseTraceKind::Timestamped
             || !matches!(self.reading, Reading::Observed | Reading::Snapshot)
         {
@@ -3146,92 +4526,208 @@ impl<'a> ClauseState<'a> {
         let Some(tail) = self.seen.get(from..) else {
             return Ok(());
         };
-        let mut tail = tail.to_vec();
-        let mut order: Vec<usize> = (0..tail.len()).collect();
-        order.sort_by(|left, right| match (tail.get(*left), tail.get(*right)) {
-            (Some(left), Some(right)) => canonical_order(left, right),
-            _ => std::cmp::Ordering::Equal,
-        });
-        let first = self.identity_base.saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
-        // FR-330-AC-18: an observed sample is cited by its canonical index from
-        // here on, as the batch run names it, and its text is dropped. The
-        // evaluator orders index identities as the indices
-        // (`observation_identity`), so the order stays.
-        let mut texts = vec![None; tail.len()];
-        if self.reading == Reading::Observed {
-            for (at, index) in order.iter().enumerate() {
-                let Some(position) = tail.get_mut(*index) else {
-                    continue;
-                };
-                if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
-                    let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
-                    // FR-993: a `Timestamped` trace carries progress, so its
-                    // ledger entry carries the fingerprint.
-                    let fingerprint = super::temporal::sample_fingerprint_with(
-                        &position.reference.identity,
-                        &position.absent,
-                    )
-                    .map_err(ClauseRefusal::Fault)?;
-                    let cited = sample_index(place, Some(&fingerprint));
-                    let named = std::mem::replace(&mut position.reference, cited);
-                    if let Some(text) = texts.get_mut(*index) {
-                        *text = Some(named.identity);
-                    }
-                }
+        let tail_len = tail.len();
+        if self.pending_order.len() != tail_len {
+            if !self.pending_order.is_empty() {
+                return Err(refusal::fault("pending-order-index-matches-tail"));
             }
-            self.seen.truncate(from);
-            self.seen.extend(tail.iter().cloned());
-        }
-        if order.iter().enumerate().any(|(at, index)| at != *index) {
-            let reordered: Vec<Seen> = order
+            let requested = tail_len.saturating_mul(std::mem::size_of::<usize>());
+            self.pending_order
+                .try_reserve_exact(tail_len)
+                .map_err(|_| allocation_refusal(requested))?;
+            self.pending_order.extend(from..self.seen.len());
+            self.pending_order.sort_unstable_by(|left, right| {
+                canonical_order(&self.seen[*left], &self.seen[*right]).then_with(|| left.cmp(right))
+            });
+            self.pending_identity = self
+                .pending_order
                 .iter()
-                .filter_map(|index| tail.get(*index).cloned())
-                .collect();
-            self.seen.truncate(from);
-            self.seen.extend(reordered);
-            self.tape.reorder_tail(from, &order);
+                .enumerate()
+                .all(|(offset, position)| *position == from + offset);
+            self.pending_requires_full_normalization = !self.pending_identity;
+        }
+        let first = self
+            .identity_base
+            .saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
+        self.snapshot_order_view =
+            !canonicalize_samples && matches!(self.reading, Reading::Observed | Reading::Snapshot);
+        let changed = !self.pending_identity;
+        let mut replacement_count = 0_usize;
+        if canonicalize_samples && self.reading == Reading::Observed {
+            for at in 0..tail_len {
+                let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
+                let old = *self
+                    .pending_order
+                    .get(at)
+                    .ok_or_else(|| refusal::fault("pending-order-has-every-tail-index"))?;
+                let Some(position) = self.seen.get(old) else {
+                    return Err(refusal::fault("pending-order-index-in-seen"));
+                };
+                if position.reference.authority != fsl_replay_spine::spine::SAMPLE_AUTHORITY {
+                    continue;
+                }
+                if self.pending_identity
+                    && indexed_sample(&position.reference)
+                        .is_some_and(|(index, fingerprint)| index == place && fingerprint.is_some())
+                {
+                    continue;
+                }
+                if position.fingerprint.is_none() {
+                    return Err(refusal::fault("timestamped-sample-fingerprint-is-cached"));
+                }
+                replacement_count = replacement_count.saturating_add(1);
+            }
+            let reference_undo_bytes =
+                replacement_count.saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
+            mark.seen_reference_journal
+                .try_reserve_exact(replacement_count)
+                .map_err(|_| allocation_refusal(reference_undo_bytes))?;
+        }
+        // Both journals reserve their inverse swaps before either vector is
+        // touched. Their apply methods cannot allocate or fail.
+        if changed {
+            if canonicalize_samples {
+                mark.pending_order_journal
+                    .reserve_edits(tail_len)
+                    .map_err(journal_refusal)?;
+                #[cfg(feature = "test-support")]
+                let seen_permutation = mark
+                    .seen_journal
+                    .prepare_permutation_with_external_scratch(
+                        &self.seen,
+                        from..self.seen.len(),
+                        &self.pending_order,
+                        0,
+                    )
+                    .map_err(journal_refusal)?;
+                #[cfg(not(feature = "test-support"))]
+                let seen_permutation = mark
+                    .seen_journal
+                    .prepare_permutation(&self.seen, from..self.seen.len(), &self.pending_order)
+                    .map_err(journal_refusal)?;
+                #[cfg(feature = "test-support")]
+                let tape_permutation = mark
+                    .tape_journal
+                    .prepare_swaps_with_external_scratch(
+                        &self.tape,
+                        usize::try_from(first).unwrap_or(usize::MAX),
+                        tail_len,
+                        seen_permutation.swaps(),
+                        seen_permutation.scratch_capacity_bytes(),
+                    )
+                    .map_err(tape_journal_refusal)?;
+                #[cfg(not(feature = "test-support"))]
+                let tape_permutation = mark
+                    .tape_journal
+                    .prepare_swaps(
+                        &self.tape,
+                        usize::try_from(first).unwrap_or(usize::MAX),
+                        tail_len,
+                        seen_permutation.swaps(),
+                    )
+                    .map_err(tape_journal_refusal)?;
+                #[cfg(feature = "test-support")]
+                {
+                    fsl_replay_base::transactions::record_scratch_capacity(
+                        seen_permutation.scratch_capacity_bytes(),
+                    );
+                }
+                mark.seen_journal
+                    .apply_permutation(&mut self.seen, seen_permutation);
+                mark.tape_journal
+                    .apply_permutation(&mut self.tape, tape_permutation);
+            } else if self.reading != Reading::Snapshot && !self.snapshot_order_view {
+                if self.temporary_permutation.is_some() {
+                    return Err(refusal::fault("one-temporary-order-per-provisional-read"));
+                }
+                if self.pending_swaps_dirty {
+                    self.prepare_pending_swaps(from, tail_len)?;
+                }
+                let tape_from = usize::try_from(first)
+                    .map_err(|_| refusal::fault("timestamped-tape-position-fits-usize"))?;
+                self.tape
+                    .swap_positions(tape_from, tail_len, &self.pending_swaps)
+                    .map_err(tape_journal_refusal)?;
+                for &(left, right) in &self.pending_swaps {
+                    self.seen.swap(from + left, from + right);
+                }
+                self.temporary_permutation = Some((from, tape_from, tail_len));
+            }
             // The carried admission holds the positions before them only.
-            let absolute = usize::try_from(first).unwrap_or(usize::MAX);
-            self.admission.get_mut().truncate(absolute);
-            self.open_admission.get_mut().truncate(absolute);
+            if let Some(dirty) = self.pending_dirty_from {
+                let absolute = self
+                    .identity_base
+                    .saturating_add(u64::try_from(dirty).unwrap_or(u64::MAX));
+                let keep = usize::try_from(absolute).unwrap_or(usize::MAX);
+                self.admission.get_mut().truncate(keep);
+                self.open_admission.get_mut().truncate(keep);
+            }
             truncate_listing(&mut self.trace, from);
             truncate_listing(&mut self.open_trace, from);
-            // A snapshot's bytes and failed admission move with its position.
-            let moved = |position: u64| -> u64 {
-                let offset = usize::try_from(position.saturating_sub(first)).ok();
-                offset
-                    .and_then(|offset| order.iter().position(|index| *index == offset))
-                    .and_then(|at| u64::try_from(at).ok())
-                    .map_or(position, |at| first.saturating_add(at))
-            };
-            let remap = |position: u64| {
-                if position >= first {
-                    moved(position)
-                } else {
-                    position
-                }
-            };
-            self.objects.bytes = std::mem::take(&mut self.objects.bytes)
-                .into_iter()
-                .map(|(position, bytes)| (remap(position), bytes))
-                .collect();
-            self.objects.failed = std::mem::take(&mut self.objects.failed)
-                .into_iter()
-                .map(|(position, failure)| (remap(position), failure))
-                .collect();
         }
-        // A sample still held by value keeps its text, at its new place.
-        for (at, index) in order.iter().enumerate() {
-            let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
-            let held = self.tape
-                .entry(place)
-                .is_some_and(|entry| matches!(entry, TapeEntry::Held(_) | TapeEntry::Anchored(..)));
-            if let (true, Some(Some(text))) = (held, texts.get_mut(*index).map(Option::take)) {
-                self.texts.insert(place, text);
+        if canonicalize_samples && self.reading == Reading::Observed {
+            for at in 0..tail_len {
+                let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
+                let Some(position) = self.seen.get(from + at) else {
+                    return Err(refusal::fault("canonical-sample-position-in-seen"));
+                };
+                if position.reference.authority != fsl_replay_spine::spine::SAMPLE_AUTHORITY {
+                    continue;
+                }
+                if self.pending_identity
+                    && indexed_sample(&position.reference)
+                        .is_some_and(|(index, fingerprint)| index == place && fingerprint.is_some())
+                {
+                    continue;
+                }
+                let fingerprint = position
+                    .fingerprint
+                    .as_deref()
+                    .ok_or_else(|| refusal::fault("timestamped-sample-fingerprint-is-cached"))?;
+                let cited = fallible_sample_reference(place, fingerprint)?;
+                let slot = position.slot;
+                let old_position = self
+                    .identity_base
+                    .saturating_add(u64::try_from(from + at).unwrap_or(u64::MAX));
+                let held = self.tape.entry(old_position).is_some_and(|entry| {
+                    matches!(entry, TapeEntry::Held(_) | TapeEntry::Anchored(..))
+                });
+                if held {
+                    let text = fallible_clone_text(&position.reference.identity)?;
+                    self.texts
+                        .insert_journaled(&mut mark.text_journal, slot, text)?;
+                }
+                let position = self
+                    .seen
+                    .get_mut(from + at)
+                    .ok_or_else(|| refusal::fault("canonical-sample-position-in-seen"))?;
+                let previous = std::mem::replace(&mut position.reference, cited);
+                mark.seen_reference_journal.push(from + at, previous);
             }
         }
         if self.reading == Reading::Snapshot {
-            self.read_pending(first, ctx)?;
+            self.read_pending(
+                first,
+                ctx,
+                &mut mark.tape_journal,
+                &mut mark.snapshot_bytes_journal,
+                &mut mark.snapshot_failed_journal,
+                &mut mark.snapshot_environment_journal,
+                !canonicalize_samples,
+            )?;
+        }
+        if changed && canonicalize_samples {
+            for offset in 0..tail_len {
+                let canonical = from.saturating_add(offset);
+                mark.pending_order_journal
+                    .replace(&mut self.pending_order, offset, canonical)
+                    .map_err(journal_refusal)?;
+            }
+            self.pending_identity = true;
+            self.pending_requires_full_normalization = false;
+            self.pending_dirty_from = None;
+            self.pending_swaps.clear();
+            self.pending_swaps_dirty = false;
         }
         Ok(())
     }
@@ -3247,9 +4743,11 @@ impl<'a> ClauseState<'a> {
         if fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some() {
             return Ok(matches!(
                 report.disposition,
-                ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }
-                    | TemporalVerdict::Undefined { .. })
-            ).then_some(ClauseDecision::Current));
+                ClauseDisposition::Temporal(
+                    TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. }
+                )
+            )
+            .then_some(ClauseDecision::Current));
         }
         Ok(match self.node.clause().profile() {
             TemporalProfile::InfiniteTrace => matches!(
@@ -3397,7 +4895,13 @@ impl<'a> ClauseState<'a> {
     /// object). `None` for a state that holds no failed snapshot admission.
     #[implements("FR-350-AC-35")]
     pub fn failed_admission_position(&self) -> Option<u64> {
-        self.objects.failed.keys().next().copied()
+        self.first_failed_position()
+    }
+
+    /// Whether stable slot `slot` has its own FR-106 failure row.
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    pub fn failed_admission_at_slot(&self, slot: u64) -> bool {
+        self.objects.failed.contains_key(&slot)
     }
 
     /// The newest exact stamp and completeness boundary of a timed state.
@@ -3415,9 +4919,12 @@ impl<'a> ClauseState<'a> {
             return self.retained_capture_values(first);
         }
         match self.reading {
-            Reading::Values if self.bounded_future_capture_samples() => self.value_activations
-                .as_ref().map_or(self.position_count(), |scan| {
-                    self.position_count().saturating_sub(scan.borrow().needed_from())
+            Reading::Values if self.bounded_future_capture_samples() => self
+                .value_activations
+                .as_ref()
+                .map_or(self.position_count(), |scan| {
+                    self.position_count()
+                        .saturating_sub(scan.borrow().needed_from())
                 }),
             Reading::Values => u64::try_from(self.seen.len()).unwrap_or(u64::MAX),
             Reading::Observed => self.tape.held().saturating_add(self.uncovered_texts()),
@@ -3428,11 +4935,30 @@ impl<'a> ClauseState<'a> {
         }
     }
 
+    #[implements("FR-820-AC-3", "FR-643-AC-29")]
     fn retained_capture_values(&self, first: u64) -> u64 {
         let count = if self.reading == Reading::Snapshot {
-            self.objects.bytes.range(first..).count()
+            self.seen
+                .iter()
+                .enumerate()
+                .filter(|(offset, seen)| {
+                    self.identity_base
+                        .saturating_add(u64::try_from(*offset).unwrap_or(u64::MAX))
+                        >= first
+                        && self.objects.bytes.contains_key(&seen.slot)
+                })
+                .count()
         } else {
-            self.texts.range(first..).count()
+            self.seen
+                .iter()
+                .enumerate()
+                .filter(|(offset, seen)| {
+                    self.identity_base
+                        .saturating_add(u64::try_from(*offset).unwrap_or(u64::MAX))
+                        >= first
+                        && self.texts.contains_key(&seen.slot)
+                })
+                .count()
         };
         u64::try_from(count).unwrap_or(u64::MAX)
     }
@@ -3510,8 +5036,8 @@ impl<'a> ClauseState<'a> {
             self.monitor_progress = Some(limit);
             if self.progress_record_aggregates()
                 || matches!(self.reading, Reading::Observed | Reading::Snapshot)
-                && self.node.clause().aggregates().is_empty()
-                && (self.node.clause().captures().is_empty() || self.progress_local_captures())
+                    && self.node.clause().aggregates().is_empty()
+                    && (self.node.clause().captures().is_empty() || self.progress_local_captures())
             {
                 self.identity_limit = Some(limit);
             }
@@ -3521,7 +5047,10 @@ impl<'a> ClauseState<'a> {
     /// The monitor has retained the first report and resumes the live reader.
     pub fn resume_later_breaches(&mut self) {
         if self.identity_limit.is_some()
-            && matches!(self.reading, Reading::Streamed | Reading::Snapshot | Reading::Subject)
+            && matches!(
+                self.reading,
+                Reading::Streamed | Reading::Snapshot | Reading::Subject
+            )
             && self.open.kind == ClauseTraceKind::Finite
         {
             self.stream_following = true;
@@ -3566,16 +5095,16 @@ impl<'a> ClauseState<'a> {
         undefined: Option<u64>,
     ) -> fsl_replay_engine::observed_counterexample::MonitorPrefix {
         let first = self.evidence_base();
-        let undefined_document = undefined
-            .filter(|at| *at < first)
-            .and_then(|at| {
-                if self.reading == Reading::Snapshot {
-                    let offset = usize::try_from(at.checked_sub(self.identity_base)?).ok()?;
-                    self.seen.get(offset).map(|position| position.reference.clone())
-                } else {
-                    Some(sample_index(at, None))
-                }
-            });
+        let undefined_document = undefined.filter(|at| *at < first).and_then(|at| {
+            if self.reading == Reading::Snapshot {
+                let offset = usize::try_from(at.checked_sub(self.identity_base)?).ok()?;
+                self.seen
+                    .get(offset)
+                    .map(|position| position.reference.clone())
+            } else {
+                Some(sample_index(at, None))
+            }
+        });
         fsl_replay_engine::observed_counterexample::MonitorPrefix {
             first,
             undefined_document,
@@ -3584,12 +5113,14 @@ impl<'a> ClauseState<'a> {
     }
 
     /// Forget evicted identities after a monitor has committed the whole call.
-    #[implements("FSpec-FR-364-AC-30")]
+    #[implements("FSpec-FR-364-AC-30", "FR-643-AC-29")]
     pub fn evict_identities(&mut self) {
+        self.admission.get_mut().prune_committed_checkpoints();
+        self.open_admission.get_mut().prune_committed_checkpoints();
         if self.progressed_observed_root() {
             let floor = self.window.get_mut().position_base();
-            let newest = usize::try_from(self.position_count().saturating_sub(1))
-                .unwrap_or(usize::MAX);
+            let newest =
+                usize::try_from(self.position_count().saturating_sub(1)).unwrap_or(usize::MAX);
             self.evict_progress_positions(floor.min(newest));
             return;
         }
@@ -3599,10 +5130,21 @@ impl<'a> ClauseState<'a> {
             };
             let needed = scan.get_mut().needed_from();
             scan.get_mut().forget_undefined_before(needed);
-            self.texts = self.texts.split_off(&needed);
+            for (offset, position) in self.seen.iter().enumerate() {
+                let logical = self
+                    .identity_base
+                    .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+                if logical < needed {
+                    self.texts.remove(&position.slot);
+                }
+            }
             let base = self.evidence_base();
             let drop = usize::try_from(base - self.identity_base).unwrap_or(self.seen.len());
             if drop != 0 {
+                for position in self.seen.iter().take(drop) {
+                    self.texts.remove(&position.slot);
+                }
+                self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
                 self.seen.drain(..drop);
                 self.identity_base = base;
                 self.trace.replace(None);
@@ -3644,7 +5186,9 @@ impl<'a> ClauseState<'a> {
             }
         }
         let aggregates = self.progress_record_aggregates();
-        if self.monitor_progress.is_some() && (self.node.clause().aggregates().is_empty() || aggregates) {
+        if self.monitor_progress.is_some()
+            && (self.node.clause().aggregates().is_empty() || aggregates)
+        {
             let mut scan = self
                 .monitor_window
                 .borrow()
@@ -3654,13 +5198,17 @@ impl<'a> ClauseState<'a> {
             if aggregates {
                 // A reader can need aggregate windows older than the oldest
                 // formula anchor. Keep those observations and their timestamps.
-                let first_value = self.texts.first_key_value().map_or(usize::MAX, |(&at, _)| {
-                    usize::try_from(at).unwrap_or(usize::MAX)
-                });
+                let first_value = self
+                    .first_text_position()
+                    .map_or(usize::MAX, |at| usize::try_from(at).unwrap_or(usize::MAX));
                 scan = scan.min(first_value);
             } else {
-                self.admission.get_mut().forget_before(self.window.get_mut().position_base().min(scan));
-                self.open_admission.get_mut().forget_before(self.open_window.get_mut().position_base().min(scan));
+                self.admission
+                    .get_mut()
+                    .forget_before(self.window.get_mut().position_base().min(scan));
+                self.open_admission
+                    .get_mut()
+                    .forget_before(self.open_window.get_mut().position_base().min(scan));
             }
             if self.progress_following {
                 self.evict_progress_positions(scan);
@@ -3676,40 +5224,54 @@ impl<'a> ClauseState<'a> {
             return;
         }
         let base = self.evidence_base();
-        let drop =
+        let drop_count =
             usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
-        if drop == 0 {
+        if drop_count == 0 {
             return;
         }
-        self.streamed_identities.drain(..drop);
-        self.identity_base = base;
         let stopped = self.stop.as_ref().map(|(position, _)| *position);
-        self.texts
-            .retain(|index, _| *index >= base || Some(*index) == stopped);
+        for (offset, position) in self.streamed_identities.iter().take(drop_count).enumerate() {
+            let logical = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            if Some(logical) != stopped {
+                self.texts.remove(&position.slot);
+            }
+        }
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop_count);
+        self.streamed_identities.drain(..drop_count);
+        self.identity_base = base;
         self.evaluated = Some((self.streamed_identities.len(), None));
     }
 
+    #[implements("FR-820-AC-3", "FR-643-AC-29")]
     fn evict_timed_positions(&mut self) {
         let base = self
             .evidence_base()
             .min(u64::try_from(self.timed.get_mut().position_base()).unwrap_or(u64::MAX));
-        let drop =
+        let drop_count =
             usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
-        if drop == 0 {
+        if drop_count == 0 {
             return;
         }
+        self.objects.provisional_reads.rows.clear();
+        self.objects.provisional_read_watermark = None;
         if self.timed_origin.is_none() {
             self.timed_origin = self.timed_stamps.first().copied();
         }
-        self.seen.drain(..drop);
-        self.timed_stamps.drain(..drop);
+        for position in self.seen.iter().take(drop_count) {
+            self.texts.remove(&position.slot);
+            self.objects.bytes.remove(&position.slot);
+            self.objects.environments.remove(&position.slot);
+        }
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop_count);
+        self.seen.drain(..drop_count);
+        self.timed_stamps.drain(..drop_count);
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
-        self.texts.retain(|position, _| *position >= base);
-        self.objects.bytes.retain(|position, _| *position >= base);
         for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
             if let Some(TraceInput::Timed { prefix, .. }) = listing {
-                prefix.drain(..drop.min(prefix.len()));
+                prefix.drain(..drop_count.min(prefix.len()));
             }
         }
         self.identity_base = base;
@@ -3719,16 +5281,24 @@ impl<'a> ClauseState<'a> {
     /// The activation cursor never returns to these tape slots.
     fn evict_capture_values(&mut self, first: usize) {
         let first = u64::try_from(first).unwrap_or(u64::MAX);
-        let expired = if self.reading == Reading::Snapshot {
-            let retained = self.objects.bytes.split_off(&first);
-            std::mem::replace(&mut self.objects.bytes, retained).into_keys().collect::<Vec<_>>()
-        } else {
-            let retained = self.texts.split_off(&first);
-            std::mem::replace(&mut self.texts, retained).into_keys().collect::<Vec<_>>()
-        };
-        for at in expired {
-            if let Ok(at) = usize::try_from(at) {
-                self.tape.replace(at, TapeEntry::Read(TapeLetter::default()));
+        let position_count = self.seen.len();
+        for offset in 0..position_count {
+            let logical = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            if logical < first {
+                if let Some(position) = self.seen.get(offset) {
+                    if self.reading == Reading::Snapshot {
+                        self.objects.bytes.remove(&position.slot);
+                        self.objects.environments.remove(&position.slot);
+                    } else {
+                        self.texts.remove(&position.slot);
+                    }
+                }
+                if let Ok(at) = usize::try_from(logical) {
+                    self.tape
+                        .replace(at, TapeEntry::Read(TapeLetter::default()));
+                }
             }
         }
     }
@@ -3737,16 +5307,32 @@ impl<'a> ClauseState<'a> {
         // Prepare the independent activation reader while the original
         // prefix is still available, before the next call crosses the window.
         if self.timed.get_mut().reads_breaches()
-            || self.identity_limit.is_none_or(|limit| self.position_count() < limit)
+            || self
+                .identity_limit
+                .is_none_or(|limit| self.position_count() < limit)
         {
             return;
         }
-        if !matches!(self.report.disposition, ClauseDisposition::Temporal(TemporalVerdict::Pending)) {
+        if !matches!(
+            self.report.disposition,
+            ClauseDisposition::Temporal(TemporalVerdict::Pending)
+        ) {
             return;
         }
         let clause = self.node.clause();
-        let multiple = matches!(clause.activation(), filament_checked::model::temporal::Activation::Each { .. })
-            || matches!(clause.formula().nodes().get(clause.formula().root().index()), Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. }));
+        let multiple = matches!(
+            clause.activation(),
+            filament_checked::model::temporal::Activation::Each { .. }
+        ) || matches!(
+            clause
+                .formula()
+                .nodes()
+                .get(clause.formula().root().index()),
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Always,
+                ..
+            })
+        );
         if multiple {
             self.timed.get_mut().read_breaches();
             self.timed_searching = true;
@@ -3774,6 +5360,7 @@ impl<'a> ClauseState<'a> {
         }
     }
 
+    #[implements("FR-820-AC-3", "FR-643-AC-29")]
     fn evict_progress_positions(&mut self, scan: usize) -> bool {
         let established = if self.progressed_observed_root() {
             // The root summarizes actual observations as soon as they are
@@ -3784,30 +5371,71 @@ impl<'a> ClauseState<'a> {
                 u64::try_from(self.evaluated.map_or(0, |(seen, _)| seen)).unwrap_or(u64::MAX),
             )
         };
-        let base = self.evidence_base().min(u64::try_from(scan).unwrap_or(u64::MAX))
-            .min(established).min(self.position_count().saturating_sub(1));
-        let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
-        if drop == 0 {
+        let base = self
+            .evidence_base()
+            .min(u64::try_from(scan).unwrap_or(u64::MAX))
+            .min(established)
+            .min(self.position_count().saturating_sub(1));
+        let drop_count =
+            usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop_count == 0 {
             return false;
         }
+        self.objects.provisional_reads.rows.clear();
+        self.objects.provisional_read_watermark = None;
+        std::mem::drop(self.provisional_trace.replace(None));
         if self.progress_origin.is_none() {
             self.progress_origin = self.seen.first().map(|position| position.stamp);
         }
-        self.seen.drain(..drop);
-        self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
         let stopped = self.stop.as_ref().map(|(at, _)| *at);
-        self.texts.retain(|index, _| *index >= base || Some(*index) == stopped);
-        self.objects.bytes.retain(|index, _| *index >= base);
+        for (offset, position) in self.seen.iter().take(drop_count).enumerate() {
+            let logical = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            if Some(logical) != stopped {
+                self.texts.remove(&position.slot);
+            }
+            self.objects.bytes.remove(&position.slot);
+            self.objects.environments.remove(&position.slot);
+        }
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop_count);
+        self.seen.drain(..drop_count);
+        self.tape
+            .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
         for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
             match listing {
-                Some(TraceInput::Finite(trace)) => { trace.drain(..drop.min(trace.len())); }
-                Some(TraceInput::Progressed { trace, .. }) => { trace.drain(..drop.min(trace.len())); }
-                Some(TraceInput::Timestamped { observations, .. }) => { observations.drain(..drop.min(observations.len())); }
+                Some(TraceInput::Finite(trace)) => {
+                    trace.drain(..drop_count.min(trace.len()));
+                }
+                Some(TraceInput::Progressed { trace, .. }) => {
+                    trace.drain(..drop_count.min(trace.len()));
+                }
+                Some(TraceInput::Timestamped { observations, .. }) => {
+                    observations.drain(..drop_count.min(observations.len()));
+                }
                 _ => {}
             }
         }
         self.identity_base = base;
-        self.evaluated = self.evaluated.map(|(seen, assertion)| (seen.saturating_sub(drop), assertion));
+        self.evaluated = self
+            .evaluated
+            .map(|(seen, assertion)| (seen.saturating_sub(drop_count), assertion));
+        // Pending indices address the physical `seen` vector. Evicting a
+        // committed prefix shifts every retained pending row by the same
+        // amount; discard anything that was itself evicted.
+        self.pending_order
+            .retain(|position| *position >= drop_count);
+        for position in &mut self.pending_order {
+            *position -= drop_count;
+        }
+        let pending_start = self.evaluated.map_or(0, |(seen, _)| seen);
+        self.pending_identity = self
+            .pending_order
+            .iter()
+            .enumerate()
+            .all(|(offset, position)| *position == pending_start + offset);
+        self.pending_swaps.clear();
+        self.pending_swaps_dirty = true;
         let base = usize::try_from(base).unwrap_or(usize::MAX);
         for (window, admission) in [
             (self.window.get_mut(), self.admission.get_mut()),
@@ -3823,6 +5451,7 @@ impl<'a> ClauseState<'a> {
         true
     }
 
+    #[implements("FR-820-AC-3", "FR-643-AC-29")]
     fn evict_finite_snapshots(&mut self) {
         let Some(stream) = &self.stream else {
             return;
@@ -3839,15 +5468,25 @@ impl<'a> ClauseState<'a> {
             self.objects.stop.map_or(floor, |at| floor.min(at))
         };
         let base = self.evidence_base().min(floor);
-        let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        let drop =
+            usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
         if drop == 0 {
             return;
         }
+        self.objects.provisional_reads.rows.clear();
+        self.objects.provisional_read_watermark = None;
+        for position in self.seen.iter().take(drop) {
+            self.objects.bytes.remove(&position.slot);
+            self.objects.environments.remove(&position.slot);
+        }
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
         self.seen.drain(..drop);
-        self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
-        self.objects.bytes.retain(|position, _| *position >= base);
+        self.tape
+            .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
         self.identity_base = base;
-        self.evaluated = self.evaluated.map(|(seen, progress)| (seen.saturating_sub(drop), progress));
+        self.evaluated = self
+            .evaluated
+            .map(|(seen, progress)| (seen.saturating_sub(drop), progress));
     }
 
     /// FR-820: the state's bytes, read back by [`Self::from_bytes`].
@@ -3874,12 +5513,11 @@ impl<'a> ClauseState<'a> {
                     Some(TapeEntry::Read(letter) | TapeEntry::Anchored(_, letter)) => {
                         letter_json(letter)
                     }
-                    Some(TapeEntry::Held(_) | TapeEntry::Object(_)) | None => Json::Null,
+                    Some(TapeEntry::Held(_) | TapeEntry::Object(_) | TapeEntry::ObjectSlot(_))
+                    | None => Json::Null,
                 };
                 let document = match self.reading {
-                    Reading::Snapshot => u64::try_from(index)
-                        .ok()
-                        .and_then(|index| self.objects.bytes.get(&self.identity_base.saturating_add(index))),
+                    Reading::Snapshot => self.objects.bytes.get(&position.slot),
                     _ => self.snapshots.get(&position.reference),
                 };
                 // FR-993: a sample's identity is its index; its content
@@ -3908,24 +5546,27 @@ impl<'a> ClauseState<'a> {
         } else {
             &self.captures
         }
-            .iter()
-            .map(|value| {
-                capture_json(value, ctx)?.ok_or_else(|| refusal::fault("capture-has-a-state-form"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let observed_checkpoint = if self.progressed_observed_root() && self.identity_base != 0 {
-            Some(self.window.borrow().observed_checkpoint()
-                .ok_or_else(|| refusal::fault("observed-root-retains-its-progress-checkpoint"))?)
-        } else {
-            None
-        };
+        .iter()
+        .map(|value| {
+            capture_json(value, ctx)?.ok_or_else(|| refusal::fault("capture-has-a-state-form"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+        let observed_checkpoint =
+            if self.progressed_observed_root() && self.identity_base != 0 {
+                Some(self.window.borrow().observed_checkpoint().ok_or_else(|| {
+                    refusal::fault("observed-root-retains-its-progress-checkpoint")
+                })?)
+            } else {
+                None
+            };
         let stream = match &self.stream {
             Some(stream) => stream
                 .to_state()
                 .and_then(|bytes| stream_json(&bytes))
                 .ok_or_else(|| refusal::fault("stream-has-a-state-form"))?,
             None if observed_checkpoint.is_some() => {
-                let (_, bytes) = observed_checkpoint.as_ref()
+                let (_, bytes) = observed_checkpoint
+                    .as_ref()
                     .ok_or_else(|| refusal::fault("observed-root-has-a-state-form"))?;
                 stream_json(bytes).ok_or_else(|| refusal::fault("stream-has-a-state-form"))?
             }
@@ -3939,7 +5580,14 @@ impl<'a> ClauseState<'a> {
             "reading": self.reading.name(),
             "positions": positions,
             "values": self.values.keys().collect::<Vec<_>>(),
-            "texts": self.texts.iter().map(|(index, text)| json!([index, text])).collect::<Vec<_>>(),
+            "texts": logical_map_entries(
+                &self.texts,
+                self.streamed_identities.iter().chain(self.seen.iter()),
+                self.identity_base,
+            )
+            .into_iter()
+            .map(|(position, text)| json!([position, text]))
+            .collect::<Vec<_>>(),
             // A stop is refused, never carried in the state: the member is
             // always `null`.
             "exhausted": Json::Null,
@@ -3969,9 +5617,10 @@ impl<'a> ClauseState<'a> {
         if let Some(origin) = self.progress_origin {
             document["progress_origin"] = json!(origin);
         }
-        if self.reading == Reading::Snapshot && (self.identity_base > 0
-            || (self.timed_local_captures() || self.progress_local_captures())
-                && matches!(self.objects.over, Some(Ok(_))))
+        if self.reading == Reading::Snapshot
+            && (self.identity_base > 0
+                || (self.timed_local_captures() || self.progress_local_captures())
+                    && matches!(self.objects.over, Some(Ok(_))))
         {
             let Some(Ok(over)) = &self.objects.over else {
                 return Err(refusal::fault("snapshot-suffix-retains-its-binding"));
@@ -4007,7 +5656,9 @@ impl<'a> ClauseState<'a> {
                 cursor: {
                     let carry = self.timed.borrow();
                     let cursor = carry.activation_cursor();
-                    (carry.reads_breaches() && u64::try_from(cursor).ok() != Some(self.position_count())).then_some(cursor)
+                    (carry.reads_breaches()
+                        && u64::try_from(cursor).ok() != Some(self.position_count()))
+                    .then_some(cursor)
                 },
                 through: self.through,
                 open: {
@@ -4105,20 +5756,33 @@ impl<'a> ClauseState<'a> {
             }
             state.identity_base = base;
         }
-        if (request.kind.carries_progress() || state.finite_record_tape()) && state.identity_base > 0 {
-            if request.kind.carries_progress() && monitor_window.is_none()
+        if (request.kind.carries_progress() || state.finite_record_tape())
+            && state.identity_base > 0
+        {
+            if request.kind.carries_progress()
+                && monitor_window.is_none()
                 && !state.progressed_observed_root()
             {
                 return Err(mismatch());
             }
-            state.progress_origin = Some(progress_origin.and_then(Json::as_u64).ok_or_else(mismatch)?);
-            state.tape = LetterTape::starting_at(usize::try_from(state.identity_base).map_err(|_| mismatch())?);
+            state.progress_origin = Some(
+                progress_origin
+                    .and_then(Json::as_u64)
+                    .ok_or_else(mismatch)?,
+            );
+            state.tape = LetterTape::starting_at(
+                usize::try_from(state.identity_base).map_err(|_| mismatch())?,
+            );
         } else if progress_origin.is_some() {
             return Err(mismatch());
         }
-        if (state.reading == Reading::Snapshot && state.identity_base > 0 && snapshot_over.is_none())
-            || (snapshot_over.is_some() && (state.reading != Reading::Snapshot
-                || state.identity_base == 0 && !(state.timed_local_captures() || state.progress_local_captures())))
+        if (state.reading == Reading::Snapshot
+            && state.identity_base > 0
+            && snapshot_over.is_none())
+            || (snapshot_over.is_some()
+                && (state.reading != Reading::Snapshot
+                    || state.identity_base == 0
+                        && !(state.timed_local_captures() || state.progress_local_captures())))
         {
             return Err(mismatch());
         }
@@ -4126,7 +5790,11 @@ impl<'a> ClauseState<'a> {
             let Some(Value::Reference(over)) = capture_of(package, saved, ctx)? else {
                 return Err(mismatch());
             };
-            if request.over.as_ref().is_none_or(|object| over.object().as_str() != object.key) {
+            if request
+                .over
+                .as_ref()
+                .is_none_or(|object| over.object().as_str() != object.key)
+            {
                 return Err(mismatch());
             }
             state.objects.over = Some(Ok(over));
@@ -4141,7 +5809,9 @@ impl<'a> ClauseState<'a> {
             state.stream_following = true;
         }
         if request.kind == ClauseTraceKind::Finite && snapshot_over.is_some() {
-            state.tape = LetterTape::starting_at(usize::try_from(state.identity_base).map_err(|_| mismatch())?);
+            state.tape = LetterTape::starting_at(
+                usize::try_from(state.identity_base).map_err(|_| mismatch())?,
+            );
         }
         let mut open_activations = None;
         let mut timed_cursor = None;
@@ -4202,9 +5872,10 @@ impl<'a> ClauseState<'a> {
         for entry in object["texts"].as_array().ok_or_else(mismatch)? {
             let index = entry[0].as_u64().ok_or_else(mismatch)?;
             let text = entry[1].as_str().ok_or_else(mismatch)?;
-            texts.insert(index, text.to_owned());
+            let copied = fallible_clone_text(text)?;
+            texts.insert(index, copied.clone());
+            state.texts.insert_fallible(index, copied)?;
         }
-        state.texts = texts.clone();
         let admit = |index: u64,
                      reference: &DocumentRef,
                      ctx: &EvalContext<'_>|
@@ -4243,42 +5914,68 @@ impl<'a> ClauseState<'a> {
                 .identity_base
                 .checked_add(state.cited())
                 .ok_or_else(mismatch)?;
-            let text = |member: &str| position[member].as_str().map(str::to_owned);
             let mut reference = DocumentRef {
-                authority: text("authority").ok_or_else(mismatch)?,
-                identity: text("identity").ok_or_else(mismatch)?,
+                authority: fallible_clone_text(
+                    position["authority"].as_str().ok_or_else(mismatch)?,
+                )?,
+                identity: fallible_clone_text(position["identity"].as_str().ok_or_else(mismatch)?)?,
             };
+            let mut fingerprint = None;
             // FR-993: a sample cited by its index takes back its fingerprint.
             match &position["fingerprint"] {
                 Json::Null => {}
-                Json::String(fingerprint) => {
+                Json::String(saved_fingerprint) => {
                     let index = indexed_sample(&reference)
                         .filter(|(_, held)| held.is_none())
                         .map(|(index, _)| index)
                         .ok_or_else(mismatch)?;
-                    reference = sample_index(index, Some(fingerprint));
+                    reference = fallible_sample_reference(index, saved_fingerprint)?;
+                    fingerprint = Some(fallible_clone_text(saved_fingerprint)?);
                 }
                 _ => return Err(mismatch()),
             }
             let order_key = match &position["order_key"] {
                 Json::Null => None,
                 key => Some(TimestampedOrderKey {
-                    authority: key["authority"].as_str().ok_or_else(mismatch)?.to_owned(),
+                    authority: fallible_clone_text(
+                        key["authority"].as_str().ok_or_else(mismatch)?,
+                    )?,
                     key: key["key"].as_i64().ok_or_else(mismatch)?,
                 }),
             };
+            let absent_rows = position["absent"].as_array().ok_or_else(mismatch)?;
+            let mut absent = Vec::new();
+            absent
+                .try_reserve_exact(absent_rows.len())
+                .map_err(|_| allocation_refusal(absent_rows.len().saturating_mul(8)))?;
+            for atom in absent_rows {
+                absent.push(atom.as_u64().ok_or_else(mismatch)?);
+            }
+            if fingerprint.is_none()
+                && state.open.kind == ClauseTraceKind::Timestamped
+                && state.reading == Reading::Observed
+                && reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
+            {
+                fingerprint = Some(
+                    super::temporal::sample_fingerprint_with_fallible(&reference.identity, &absent)
+                        .map_err(fingerprint_refusal)?,
+                );
+            }
             if state.reading == Reading::Snapshot {
                 state.restore_snapshot_position(
                     seen,
-                    &reference,
-                    text("document"),
+                    position["document"]
+                        .as_str()
+                        .map(fallible_clone_text)
+                        .transpose()?,
                     &position["letter"],
                     ctx,
                 )?;
-            } else if let Some(document) = text("document") {
-                state
-                    .snapshots
-                    .insert(reference.clone(), document.into_bytes());
+            } else if let Some(document) = position.get("document").and_then(Json::as_str) {
+                state.snapshots.insert(
+                    reference.clone(),
+                    fallible_clone_text(document)?.into_bytes(),
+                );
             }
             if matches!(state.reading, Reading::Subject | Reading::Observed) || state.lettered() {
                 let entry = match &position["letter"] {
@@ -4299,21 +5996,16 @@ impl<'a> ClauseState<'a> {
             let stamp = position["stamp"].as_u64().ok_or_else(mismatch)?;
             state.newest_stamp = Some(state.newest_stamp.map_or(stamp, |latest| latest.max(stamp)));
             state.push_streamed_identity(Seen {
+                slot: seen,
+                fingerprint,
                 reference,
                 stamp,
                 order_key,
-                absent: {
-                    let absent: Vec<u64> = position["absent"]
-                        .as_array()
-                        .ok_or_else(mismatch)?
-                        .iter()
-                        .map(|atom| atom.as_u64().ok_or_else(mismatch))
-                        .collect::<Result<_, _>>()?;
-                    // Written ascending without repeats.
-                    if !absent.windows(2).all(|pair| pair[0] < pair[1]) {
-                        return Err(mismatch());
-                    }
+                // Written ascending without repeats.
+                absent: if absent.windows(2).all(|pair| pair[0] < pair[1]) {
                     absent
+                } else {
+                    return Err(mismatch());
                 },
             });
         }
@@ -4331,7 +6023,9 @@ impl<'a> ClauseState<'a> {
         } else {
             state.captures = captures;
         }
-        state.resume_timed(open_activations, timed_cursor).ok_or_else(mismatch)?;
+        state
+            .resume_timed(open_activations, timed_cursor)
+            .ok_or_else(mismatch)?;
         if let Some(saved) = value_activations {
             if state.reading != Reading::Values
                 || request.kind != ClauseTraceKind::Finite
@@ -4346,12 +6040,16 @@ impl<'a> ClauseState<'a> {
             }
             if state.bounded_future_capture_samples() {
                 let end = state.position_count();
-                let start = state.texts.first_key_value().map_or(end, |(&at, _)| at);
+                let start = state.first_text_position().unwrap_or(end);
                 if start > scan.needed_from()
                     || !state.texts.keys().copied().eq(start..end)
-                    || state.seen.iter().zip(state.identity_base..end).any(|(position, at)| {
-                        indexed_sample(&position.reference) != Some((at, None))
-                    })
+                    || state
+                        .seen
+                        .iter()
+                        .zip(state.identity_base..end)
+                        .any(|(position, at)| {
+                            indexed_sample(&position.reference) != Some((at, None))
+                        })
                 {
                     return Err(mismatch());
                 }
@@ -4364,32 +6062,68 @@ impl<'a> ClauseState<'a> {
             if !state.timed_searching || !state.timed.get_mut().reads_breaches() {
                 return Err(mismatch());
             }
+            if state.reading == Reading::Snapshot {
+                if state.validate_retained_snapshot_reads(state.seen.len(), ctx)? {
+                    return Err(mismatch());
+                }
+            }
             let read = state.seen.len();
             let report = {
                 let trace = state.trace_of(read, Self::open_assertion(), ctx)?;
                 state.run(&trace, read, false, ctx)
             };
             let verdict = match primary {
-                TimedPrimary::False { at } if at < state.position_count() => state.first_timed_violation(at, &report),
+                TimedPrimary::False { at } if at < state.position_count() => {
+                    state.first_timed_violation(at, &report)
+                }
                 TimedPrimary::False { .. } => return Err(mismatch()),
-                TimedPrimary::Undefined { at, activation: Some(activation), atom }
-                    if state.timed_local_captures() =>
-                {
+                TimedPrimary::Undefined {
+                    at,
+                    activation: Some(activation),
+                    atom,
+                } if state.timed_local_captures() => {
                     if at >= state.position_count() || activation > at {
                         return Err(mismatch());
                     }
-                    let positions = if state.reading == Reading::Snapshot {
+                    let timed = state.timed.borrow();
+                    let captures = timed.origin_captures();
+                    let undefined = if state.reading == Reading::Snapshot {
                         let Some(Ok(over)) = &state.objects.over else {
                             return Err(mismatch());
                         };
-                        fsl_eval::temporal::ObservedPositions::ObjectTape { tape: &state.tape, over, from: 0 }
+                        state.with_snapshot_read_view(|tape| {
+                            fsl_eval::temporal::read_timed_undefined(
+                                package,
+                                clause,
+                                fsl_eval::temporal::ObservedPositions::ObjectTape {
+                                    tape,
+                                    over,
+                                    from: 0,
+                                },
+                                state.position_count(),
+                                (activation, at, atom),
+                                captures,
+                                ctx,
+                            )
+                        })
                     } else {
-                        fsl_eval::temporal::ObservedPositions::Tape { tape: &state.tape, captures: &[] }
+                        fsl_eval::temporal::read_timed_undefined(
+                            package,
+                            clause,
+                            fsl_eval::temporal::ObservedPositions::Tape {
+                                tape: &state.tape,
+                                captures: &[],
+                            },
+                            state.position_count(),
+                            (activation, at, atom),
+                            captures,
+                            ctx,
+                        )
                     };
-                    let undefined = fsl_eval::temporal::read_timed_undefined(
-                        package, clause, positions, state.position_count(), (activation, at, atom),
-                        state.timed.get_mut().origin_captures(), ctx,
-                    ).map_err(refusal::letter)?.filter(|read| read.position.index() == at).ok_or_else(mismatch)?;
+                    let undefined = undefined
+                        .map_err(refusal::letter)?
+                        .filter(|read| read.position.index() == at)
+                        .ok_or_else(mismatch)?;
                     state.undefined_breach(undefined, ctx)
                 }
                 TimedPrimary::Undefined { at, .. } => {
@@ -4402,7 +6136,26 @@ impl<'a> ClauseState<'a> {
                                 return Err(mismatch());
                             };
                             fsl_eval::temporal::read_object_stop(
-                                package, clause, (environment, over), at, ctx,
+                                package,
+                                clause,
+                                (environment, over),
+                                at,
+                                ctx,
+                            )
+                        }
+                        Some(TapeEntry::ObjectSlot(slot)) => {
+                            let Some(environment) = state.objects.environments.get(slot) else {
+                                return Err(mismatch());
+                            };
+                            let Some(Ok(over)) = &state.objects.over else {
+                                return Err(mismatch());
+                            };
+                            fsl_eval::temporal::read_object_stop(
+                                package,
+                                clause,
+                                (environment, over),
+                                at,
+                                ctx,
                             )
                         }
                         _ => return Err(mismatch()),
@@ -4420,17 +6173,20 @@ impl<'a> ClauseState<'a> {
             if !matches!(state.reading, Reading::Observed | Reading::Snapshot)
                 || (!state.node.clause().captures().is_empty() && !state.timed_local_captures())
                 || (!state.timed_origin_captures() && !state.captures.is_empty())
-                || ["values", "pinned", "atoms"]
-                    .iter()
-                    .any(|member| {
-                        object[*member]
-                            .as_array()
-                            .is_none_or(|items| !items.is_empty())
-                    })
+                || ["values", "pinned", "atoms"].iter().any(|member| {
+                    object[*member]
+                        .as_array()
+                        .is_none_or(|items| !items.is_empty())
+                })
                 || !object["exhausted"].is_null()
                 || !object["stop"].is_null()
             {
                 return Err(mismatch());
+            }
+            if state.reading == Reading::Snapshot {
+                if state.validate_retained_snapshot_reads(state.seen.len(), ctx)? {
+                    return Err(mismatch());
+                }
             }
             state.evaluated = Some((state.seen.len(), None));
             cancelled(ctx)?;
@@ -4447,7 +6203,14 @@ impl<'a> ClauseState<'a> {
         for index in indices("values")? {
             let position = state
                 .seen
-                .get(usize::try_from(index.checked_sub(state.identity_base).ok_or_else(mismatch)?).map_err(|_| mismatch())?)
+                .get(
+                    usize::try_from(
+                        index
+                            .checked_sub(state.identity_base)
+                            .ok_or_else(mismatch)?,
+                    )
+                    .map_err(|_| mismatch())?,
+                )
                 .ok_or_else(mismatch)?;
             let value = admit(index, &position.reference, ctx)?;
             state.values.insert(index, value);
@@ -4464,7 +6227,10 @@ impl<'a> ClauseState<'a> {
             let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
             let origin = state.progress_origin.ok_or_else(mismatch)?;
             if summaries.iter().all(Option::is_none)
-                || !summaries.iter().flatten().all(|summary| summary.fits(base, positions, origin))
+                || !summaries
+                    .iter()
+                    .flatten()
+                    .all(|summary| summary.fits(base, positions, origin))
             {
                 return Err(mismatch());
             }
@@ -4488,7 +6254,11 @@ impl<'a> ClauseState<'a> {
                     None
                 };
                 cancelled(ctx)?;
-                if !state.window.get_mut().restore_observed_checkpoint(main, stream, positions, undefined) {
+                if !state
+                    .window
+                    .get_mut()
+                    .restore_observed_checkpoint(main, stream, positions, undefined)
+                {
                     return Err(mismatch());
                 }
             } else {
@@ -4498,19 +6268,25 @@ impl<'a> ClauseState<'a> {
                 state.progress_checkpoint = Some(summaries);
             }
         } else if state.progress_origin.is_some() && request.kind.carries_progress() {
-            if state.reading == Reading::Snapshot {
-                state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
-            }
             let evaluated = object["evaluated"].as_object().ok_or_else(mismatch)?;
-            let seen = evaluated.get("seen").and_then(Json::as_u64)
-                .and_then(|seen| usize::try_from(seen).ok()).filter(|seen| *seen <= state.seen.len()).ok_or_else(mismatch)?;
+            let seen = evaluated
+                .get("seen")
+                .and_then(Json::as_u64)
+                .and_then(|seen| usize::try_from(seen).ok())
+                .filter(|seen| *seen <= state.seen.len())
+                .ok_or_else(mismatch)?;
             let assertion = match evaluated.get("progress") {
                 None | Some(Json::Null) => None,
                 Some(value) => Some(assertion_of(value).ok_or_else(mismatch)?),
             };
+            state.evaluated = Some((seen, assertion));
+            if state.reading == Reading::Snapshot {
+                state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
+            }
             let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
             let monitor = monitor_window.cloned().ok_or_else(mismatch)?;
-            let monitor = fsl_eval::temporal::WindowMonitor::from_state(monitor, positions).ok_or_else(mismatch)?;
+            let monitor = fsl_eval::temporal::WindowMonitor::from_state(monitor, positions)
+                .ok_or_else(mismatch)?;
             state.monitor_window.replace(Some(monitor));
             state.evaluated = Some((seen, assertion));
             cancelled(ctx)?;
@@ -4567,9 +6343,26 @@ impl<'a> ClauseState<'a> {
             }
         }
         if state.reading == Reading::Snapshot {
+            if let Json::Object(evaluated) = &object["evaluated"] {
+                let seen = evaluated
+                    .get("seen")
+                    .and_then(Json::as_u64)
+                    .and_then(|seen| usize::try_from(seen).ok())
+                    .filter(|seen| *seen <= state.seen.len())
+                    .ok_or_else(mismatch)?;
+                let assertion = match evaluated.get("progress") {
+                    None | Some(Json::Null) => None,
+                    Some(value) => Some(assertion_of(value).ok_or_else(mismatch)?),
+                };
+                state.evaluated = Some((seen, assertion));
+            }
             state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
             if request.kind == ClauseTraceKind::Finite {
-                if state.stream.as_ref().is_some_and(|stream| stream.len() != state.position_count()) {
+                if state
+                    .stream
+                    .as_ref()
+                    .is_some_and(|stream| stream.len() != state.position_count())
+                {
                     return Err(mismatch());
                 }
                 if !state.seen.is_empty() {
@@ -4652,7 +6445,9 @@ impl<'a> ClauseState<'a> {
             };
             // The root's carry may include accepted observations above the
             // retained assertion. Rebuild its current prefix below.
-            if !(state.progressed_observed_root() && state.live_sample_prefix(state.progress).is_some()) {
+            if !(state.progressed_observed_root()
+                && state.live_sample_prefix(state.progress).is_some())
+            {
                 let mut report = if state.reading == Reading::Subject {
                     state.subject_stream_report(ctx)
                 } else if state.reading == Reading::Refused {
@@ -4665,7 +6460,11 @@ impl<'a> ClauseState<'a> {
                     )?;
                     state.run(&trace, seen, false, ctx)
                 };
-                if let Some(at) = state.value_activations.as_ref().and_then(|scan| scan.borrow().primary_false) {
+                if let Some(at) = state
+                    .value_activations
+                    .as_ref()
+                    .and_then(|scan| scan.borrow().primary_false)
+                {
                     report = state.first_timed_violation(at, &report);
                 }
                 // A read-back the call's bounds stopped is its refusal.
@@ -4685,14 +6484,16 @@ impl<'a> ClauseState<'a> {
             && !state.evaluable(state.progress))
             || state.live_sample_prefix(state.progress).is_some()
         {
-            state.provisional_advance(state.progress, false, ctx)?;
+            let mut transaction = state.mark_in(ctx, false)?;
+            state.provisional_advance(state.progress, false, ctx, &mut transaction)?;
         } else if state.open.kind == ClauseTraceKind::Progressed
             && state.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
             && !state.evaluable(state.progress)
         {
             // A deciding event-position observation does not need a progress
             // assertion. Recover the same open reading used for publication.
-            state.evaluate(state.progress, false, ctx)?;
+            let mut mark = state.mark_in(ctx, false)?;
+            state.evaluate(state.progress, false, ctx, &mut mark)?;
         }
         if let Some(monitor) = monitor_window {
             let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
@@ -4887,6 +6688,15 @@ mod tests {
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn late_insertion_never_moves_the_read_watermark_past_a_cached_stop() {
+        assert_eq!(pending_read_dirty_watermark(Some(7), 12), Some(7));
+        assert_eq!(pending_read_dirty_watermark(Some(12), 7), Some(7));
+        assert_eq!(pending_read_dirty_watermark(None, 7), None);
+    }
 
     fn package() -> fsl_package::CheckedPackage {
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
@@ -4895,10 +6705,8 @@ mod tests {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let bounds = fsl_replay_spine::route::test_bounds();
-        let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            1 << 24,
-        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
         declarations.types = TypeEnvironment::bounded(
             [CompositeDeclaration::new(
                 fsl_replay_base::test_support::fixture_node(8),
@@ -4924,6 +6732,248 @@ mod tests {
                 )
                 .expect("the empty fixture package checks"),
         )
+    }
+
+    /// FR-501's stable order may move positions, while the checkpoint's
+    /// logical text and snapshot rows must restore the same bytes after undo.
+    #[test]
+    fn stable_side_table_slots_round_trip_through_late_order_rollback() {
+        let seen = || {
+            (0..3)
+                .map(|slot| Seen {
+                    slot,
+                    fingerprint: None,
+                    reference: fsl_semantics::model::observation::DocumentRef {
+                        authority: "sample".to_owned(),
+                        identity: slot.to_string(),
+                    },
+                    stamp: slot,
+                    order_key: None,
+                    absent: Vec::new(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let texts = BTreeMap::from([
+            (0, "text-0".to_owned()),
+            (1, "text-1".to_owned()),
+            (2, "text-2".to_owned()),
+        ]);
+        let snapshots = BTreeMap::from([
+            (0, "bytes-0".to_owned()),
+            (1, "bytes-1".to_owned()),
+            (2, "bytes-2".to_owned()),
+        ]);
+        let failures = BTreeMap::from([(1, "failure-1".to_owned()), (2, "failure-2".to_owned())]);
+        let checkpoint = |positions: &[Seen]| {
+            let texts = logical_map_entries(&texts, positions.iter(), 0);
+            let snapshots = logical_map_entries(&snapshots, positions.iter(), 0);
+            let failures = logical_map_entries(&failures, positions.iter(), 0);
+            serde_json::to_vec(&json!({
+                "texts": texts,
+                "snapshots": snapshots,
+                "failures": failures,
+            }))
+            .expect("the checkpoint has a JSON form")
+        };
+        let mut positions = seen();
+        let original = checkpoint(&positions);
+        let mut journal = fsl_replay_base::transactions::VecJournal::new(&positions);
+        let prepared = journal
+            .prepare_permutation(&positions, 0..positions.len(), &[2, 1, 0])
+            .expect("the late order is admitted");
+        journal.apply_permutation(&mut positions, prepared);
+        assert_ne!(checkpoint(&positions), original);
+
+        journal.rollback(&mut positions);
+        assert_eq!(checkpoint(&positions), original);
+    }
+
+    #[test]
+    fn borrowed_timestamped_view_preserves_absolute_sample_identity() {
+        let fingerprint = "sha256:0123456789abcdef";
+        let seen = vec![Seen {
+            slot: 5,
+            fingerprint: Some(fingerprint.to_owned()),
+            reference: sample_index(5, Some(fingerprint)),
+            stamp: 12,
+            order_key: Some(TimestampedOrderKey {
+                authority: "fixture-order".to_owned(),
+                key: 7,
+            }),
+            absent: Vec::new(),
+        }];
+        let projected = vec![(0, format!("0#{fingerprint}"))];
+        let source = SeenTimestampedReadSource {
+            seen: &seen,
+            from: 0,
+            pending_order: &[0],
+            canonical_identities: &projected,
+            projection_cursor: Cell::new(None),
+            #[cfg(feature = "test-support")]
+            fail_progress_reservation: false,
+        };
+        let window = TimestampedWindow {
+            binding: None,
+            authoritative_origin: true,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: LateInputs::default(),
+        };
+        let view = TimestampedReadView {
+            source: TimestampedObservationSourceRef::Borrowed(&source),
+            progress: ProgressAssertion {
+                watermark: 12,
+                completeness: ProgressCompleteness::Incomplete,
+                scope: ProgressClosure::Open,
+                execution: ProgressClosure::Open,
+            },
+            validated_prefix: 0,
+            window: &window,
+        };
+        let row = view.source.get(0).expect("one canonical row is present");
+        let expected = sample_index(0, Some(fingerprint));
+
+        assert_eq!(row.authority, expected.authority);
+        assert_eq!(row.identity, expected.identity);
+        assert_eq!(row.stamp, 12);
+        assert_eq!(
+            row.order_key.map(|key| (key.authority.as_str(), key.key)),
+            Some(("fixture-order", 7)),
+        );
+        assert_eq!(source.projection_cursor.get(), Some(0));
+        let view_wire = serde_json::to_vec(&serde_json::json!({
+            "authority": row.authority,
+            "identity": row.identity,
+            "stamp": row.stamp,
+            "order_key": {"authority": "fixture-order", "key": 7},
+        }))
+        .expect("the borrowed view serializes");
+        let expected_wire = serde_json::to_vec(&serde_json::json!({
+            "authority": expected.authority,
+            "identity": expected.identity,
+            "stamp": 12,
+            "order_key": {"authority": "fixture-order", "key": 7},
+        }))
+        .expect("the canonical sample identity serializes");
+        assert_eq!(view_wire, expected_wire);
+    }
+
+    #[test]
+    fn borrowed_projection_cursor_seeds_by_partition_then_advances() {
+        let seen: Vec<_> = (0..100)
+            .map(|index| Seen {
+                slot: index as u64,
+                fingerprint: None,
+                reference: sample_index(index as u64, None),
+                stamp: index as u64,
+                order_key: None,
+                absent: Vec::new(),
+            })
+            .collect();
+        let pending_order: Vec<_> = (0..seen.len()).collect();
+        let canonical_identities: Vec<_> = (0..seen.len())
+            .step_by(10)
+            .map(|index| (index, format!("{index}#projection")))
+            .collect();
+        let source = SeenTimestampedReadSource {
+            seen: &seen,
+            from: 0,
+            pending_order: &pending_order,
+            canonical_identities: &canonical_identities,
+            projection_cursor: Cell::new(None),
+            #[cfg(feature = "test-support")]
+            fail_progress_reservation: false,
+        };
+
+        let row = source.get(90).expect("the high offset is present");
+        assert_eq!(row.identity, "90#projection");
+        assert_eq!(source.projection_cursor.get(), Some(9));
+
+        let next = source.get(91).expect("the next offset is present");
+        assert_eq!(next.identity, "91");
+        assert_eq!(source.projection_cursor.get(), Some(10));
+    }
+
+    /// FR-501's provisional canonical view reads late timestamped positions
+    /// through stable tape slots; the serialized tape remains in arrival order.
+    #[test]
+    fn pending_tape_view_maps_adjacent_inversions_without_mutating_arrival_order() {
+        let mut tape = LetterTape::new();
+        for _ in 0..5 {
+            tape.push(TapeEntry::Read(TapeLetter::default()));
+        }
+        let arrival = (0..5)
+            .map(|index| {
+                tape.entry(index).expect("the arrival tape holds each slot") as *const TapeEntry
+            })
+            .collect::<Vec<_>>();
+        let pending_order = [0, 2, 1, 4, 3];
+        let view = PendingTapeReadView {
+            tape: &tape,
+            identity_base: 0,
+            pending_from: 0,
+            pending_order: &pending_order,
+            ordered: true,
+        };
+
+        for (logical, source) in pending_order.into_iter().enumerate() {
+            let entry = fsl_eval::temporal::TapeReadView::entry(
+                &view,
+                u64::try_from(logical).expect("a small index"),
+            )
+            .expect("the logical tape holds each slot");
+            assert!(std::ptr::eq(entry, arrival[source]));
+        }
+        for (position, expected) in arrival.into_iter().enumerate() {
+            assert!(std::ptr::eq(
+                tape.entry(u64::try_from(position).expect("a small index"))
+                    .expect("the arrival tape holds each slot"),
+                expected
+            ));
+        }
+    }
+
+    /// A late held sample's text follows its source slot when the visible
+    /// timestamp order moves that sample ahead of a different observation.
+    #[test]
+    fn late_held_text_stays_with_its_source_slot() {
+        let reference = |identity: &str| fsl_semantics::model::observation::DocumentRef {
+            authority: "sample".to_owned(),
+            identity: identity.to_owned(),
+        };
+        let mut positions = vec![
+            Seen {
+                slot: 0,
+                fingerprint: None,
+                reference: reference("early"),
+                stamp: 1,
+                order_key: None,
+                absent: Vec::new(),
+            },
+            Seen {
+                slot: 1,
+                fingerprint: None,
+                reference: reference("late-held"),
+                stamp: 2,
+                order_key: None,
+                absent: Vec::new(),
+            },
+        ];
+        let mut texts = BTreeMap::from([
+            (0, "early-text".to_owned()),
+            (1, "late-held-text".to_owned()),
+        ]);
+        // This is the order_covered path: the replacement's stable source
+        // slot owns the retained text, even though it lands at index zero.
+        texts.insert(positions[1].slot, "late-held-text".to_owned());
+        positions.swap(0, 1);
+        positions[0].reference = reference("canonical-0");
+        let mapped = logical_map_entries(&texts, positions.iter(), 0);
+        let mapped = mapped
+            .iter()
+            .map(|(index, text)| (*index, text.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(mapped, [(0, "late-held-text"), (1, "early-text")]);
     }
 
     /// TC-902 (FR-356-AC-5): a clause state document whose stream member nests
@@ -4966,13 +7016,9 @@ mod tests {
         .expect("a variant has a name");
         let enum_member = EnumMember::construct(variant, 1, ctx.bounds(), ctx.builder())
             .expect("the enum member is admitted");
-        let decimal = Decimal::from_coefficient(
-            Integer::from(-1250_i64),
-            2,
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("the decimal is admitted");
+        let decimal =
+            Decimal::from_coefficient(Integer::from(-1250_i64), 2, ctx.bounds(), ctx.builder())
+                .expect("the decimal is admitted");
         let values = [
             Value::Enum(enum_member),
             Value::Decimal(decimal),

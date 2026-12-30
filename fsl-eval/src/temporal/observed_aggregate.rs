@@ -124,7 +124,7 @@ pub(super) fn magnitude(ctx: &EvalContext<'_>, value: Value) -> Result<Rational,
 #[derive(Clone, Copy)]
 pub(super) enum Held<'a> {
     Listed(&'a [Value]),
-    Tape(&'a super::tape::LetterTape),
+    Tape(&'a dyn super::tape::TapeReadView),
 }
 
 impl<'a> Held<'a> {
@@ -135,7 +135,9 @@ impl<'a> Held<'a> {
             Self::Tape(tape) => match tape.entry(u64::try_from(slot).ok()?)? {
                 super::tape::TapeEntry::Held(sample)
                 | super::tape::TapeEntry::Anchored(sample, _) => Some(sample),
-                super::tape::TapeEntry::Read(_) | super::tape::TapeEntry::Object(_) => None,
+                super::tape::TapeEntry::Read(_)
+                | super::tape::TapeEntry::Object(_)
+                | super::tape::TapeEntry::ObjectSlot(_) => None,
             },
         }
     }

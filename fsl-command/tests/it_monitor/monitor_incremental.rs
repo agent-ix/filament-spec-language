@@ -109,6 +109,57 @@ impl<'a> MonitorSession<'a> {
         })
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn step_with_slot_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        failed_slot: usize,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step_with_test_slot_allocation_failure(
+                observation,
+                cancel,
+                context,
+                failed_slot,
+            )
+        })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn step_with_test_later_slot_tape_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        failed_slot: usize,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step_with_test_later_slot_tape_allocation_failure(
+                observation,
+                cancel,
+                context,
+                failed_slot,
+            )
+        })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn step_with_test_timestamped_progress_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        failed_slot: usize,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step_with_test_timestamped_progress_allocation_failure(
+                observation,
+                cancel,
+                context,
+                failed_slot,
+            )
+        })
+    }
+
     pub(crate) fn assert_progress(
         &mut self,
         progress: impl AssertionArgument,
@@ -198,6 +249,7 @@ use filament_semantic_value::checking::CheckMode;
 
 mod limit_views;
 mod long_session;
+mod long_session_profile;
 mod timed;
 
 #[test]
@@ -664,6 +716,7 @@ fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
                     }
                     let closed = ProgressAssertion {
                         scope: ProgressClosure::Closed,
+                        execution: ProgressClosure::Closed,
                         ..progress(at)
                     };
                     reader.assert_progress(closed, &cancel).unwrap();
@@ -879,6 +932,104 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
     assert_eq!(updated.as_bytes(), resumed.checkpoint().unwrap().as_bytes());
     let updated: serde_json::Value = serde_json::from_slice(updated.as_bytes()).unwrap();
     assert_eq!(updated["ledger_window"][0]["boundary"]["first_position"], 2);
+}
+
+#[test]
+#[trace("FR-501-AC-20", "FR-643-AC-29")]
+fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on origin {{ always[0,19] holds(r.level < 2) }}"
+    ));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    let request = || MonitorOpen {
+        clauses: clauses(&["PendingWindow"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut original =
+        MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let sample = text(0);
+    for stamp in [0_u64, 2, 1, 4, 3] {
+        original.step(stamped(&sample, stamp), &cancel).unwrap();
+    }
+    original.assert_progress(progress(4), &cancel).unwrap();
+    let before = original.checkpoint().unwrap();
+    let state: serde_json::Value = serde_json::from_slice(before.as_bytes()).unwrap();
+    let clause: serde_json::Value =
+        serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(state["ledger_window"][0]["boundary"]["first_position"], 1);
+    assert_eq!(state["ledger_window"][0]["order"].as_array().unwrap().len(), 4);
+    assert!(
+        clause["positions"].as_array().is_some_and(|positions| !positions.is_empty()),
+        "the pending clause keeps later timestamped positions after ledger eviction"
+    );
+
+    let mut resumed =
+        MonitorSession::resume(world.unit.package(), &before, request(), &limits, &cancel).unwrap();
+    let appended = text(5);
+    let original_step = original.step(stamped(&appended, 5), &cancel).unwrap();
+    let resumed_step = resumed.step(stamped(&appended, 5), &cancel).unwrap();
+    assert_eq!(
+        original_step.statuses[0].1.record().category,
+        resumed_step.statuses[0].1.record().category
+    );
+    original.assert_progress(progress(5), &cancel).unwrap();
+    resumed.assert_progress(progress(5), &cancel).unwrap();
+    assert_eq!(
+        original.checkpoint().unwrap().as_bytes(),
+        resumed.checkpoint().unwrap().as_bytes()
+    );
+}
+
+/// FR-501's repeated adjacent late arrivals preserve the carried work bound:
+/// each newly covered position is read once, while order lookup stays on the
+/// incremental pending index instead of rebuilding a tape permutation.
+#[test]
+#[trace("FR-501-AC-20", "FR-501-AC-21", "FR-643-AC-29")]
+fn timestamped_adjacent_inversions_keep_carried_work_flat() {
+    let world = world();
+    let mut session = world
+        .open(
+            &["T"],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .expect("opens");
+    let cancel = Cancel::new();
+    let mut work = Vec::new();
+    for index in 0_u64..200 {
+        let stamp = match index {
+            0 => 0,
+            value if value % 2 == 1 => value.saturating_add(1),
+            value => value.saturating_sub(1),
+        };
+        let observed = text(0);
+        let step = session
+            .step(stamped(&observed, stamp), &cancel)
+            .expect("an adjacent inversion is admitted");
+        let usage = &step.statuses[0]
+            .1
+            .record()
+            .usage()
+            .expect("an open clause has step usage")
+            .step;
+        work.push(usage.temporal_visits.saturating_add(usage.trace_positions));
+    }
+    let early = work[1..11].iter().max().copied().unwrap_or(0);
+    let late = work[work.len() - 10..].iter().max().copied().unwrap_or(0);
+    assert!(late <= early.max(1) * 2, "per-step work grows: {work:?}");
 }
 
 #[test]
@@ -1912,12 +2063,12 @@ fn a_deadline_at_the_monitor_commit_retains_the_previous_checkpoint() {
 }
 
 #[test]
-#[trace("FR-643-AC-15")]
+#[trace("FR-643-AC-15", "FR-643-AC-29")]
 fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
     use filament_exact::CancelCause::Deadline;
     let world = world();
     let open = || MonitorOpen {
-        clauses: clauses(&["T"]),
+            clauses: clauses(&["T", "Counted"]),
         kind: MonitorTraceKind::Timestamped,
         lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
         binding: Some(stamped_binding()),
@@ -1972,6 +2123,356 @@ fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
         completed.statuses[0].1.record().verdict,
         restored_progress.statuses[0].1.record().verdict
     );
+}
+
+#[test]
+#[trace("FR-643-AC-29")]
+fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal First using e over (r: Reading) clock \"events\" on origin {{ eventually[0,2] holds(r.level = 2) }}\n\
+         temporal Second using e over (r: Reading) clock \"events\" on origin {{ eventually[0,2] holds(r.level = 1) }}"
+    ));
+    let names = ["First", "Second"];
+    let cancel = Cancel::new();
+    let base = limits(DEFAULT_RETAINED_POSITIONS);
+    let bounded = MonitorLimits {
+        retained_identities: 2,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            covered_positions: 2,
+            ..base.clause
+        },
+        ..base
+    };
+    let open = || {
+        MonitorSession::open(
+            world.unit.package(),
+            MonitorOpen {
+                clauses: clauses(&names),
+                kind: MonitorTraceKind::Progressed,
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: Some(events_binding()),
+                cover: None,
+                ledger: None,
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &bounded,
+            &cancel,
+        )
+        .expect("opens")
+    };
+    let mut failed = open();
+    let mut uninterrupted = open();
+    let first = failed.step(sample(&text(1)), &cancel).unwrap();
+    assert!(!first.statuses[0].1.is_settled());
+    assert!(first.statuses[1].1.is_settled());
+    let first = uninterrupted.step(sample(&text(1)), &cancel).unwrap();
+    assert!(!first.statuses[0].1.is_settled());
+    assert!(first.statuses[1].1.is_settled());
+    for session in [&mut failed, &mut uninterrupted] {
+        let step = session.step(sample(&text(0)), &cancel).unwrap();
+        assert!(!step.statuses[0].1.is_settled());
+        assert!(step.statuses[1].1.is_settled());
+    }
+    let before = failed.checkpoint().unwrap();
+    assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+
+    let Err(StageFailure::Limit(limit)) = failed.step(sample(&text(2)), &cancel) else {
+        panic!("the later settled clause reaches its progress-retention cap");
+    };
+    assert_eq!(limit.setting(), fsl_foundation::Setting::ProgressCoveredPositions);
+    assert_eq!(limit.configured_bound(), 2);
+    assert_eq!(limit.actual(), 3);
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+
+    failed.assert_progress(progress(1), &cancel).unwrap();
+    uninterrupted.assert_progress(progress(1), &cancel).unwrap();
+    let after_refusal = failed.step(sample(&text(2)), &cancel).unwrap();
+    let uninterrupted_step = uninterrupted.step(sample(&text(2)), &cancel).unwrap();
+    assert!(after_refusal.statuses[0].1.is_settled());
+    assert_eq!(
+        after_refusal.statuses[0].1.record().verdict,
+        uninterrupted_step.statuses[0].1.record().verdict
+    );
+    assert_eq!(
+        failed.checkpoint().unwrap().as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
+}
+
+#[test]
+#[trace("FR-643-AC-29")]
+fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
+    use filament_exact::CancelCause::Deadline;
+
+    fn assert_same_step(
+        resumed: fsl_analyze::monitor_session::MonitorStep,
+        uninterrupted: fsl_analyze::monitor_session::MonitorStep,
+    ) {
+        assert_eq!(resumed.changed, uninterrupted.changed);
+        assert_eq!(resumed.statuses.len(), uninterrupted.statuses.len());
+        for ((resumed_name, resumed_status), (control_name, control_status)) in
+            resumed.statuses.iter().zip(&uninterrupted.statuses)
+        {
+            assert_eq!(resumed_name, control_name);
+            assert_eq!(
+                resumed_status.record().category.exit_code(),
+                control_status.record().category.exit_code()
+            );
+            assert_eq!(
+                qsl_2750_report_fields(resumed_status.record().report()),
+                qsl_2750_report_fields(control_status.record().report())
+            );
+            assert_eq!(resumed_status.settlement(), control_status.settlement());
+        }
+    }
+
+    fn at(sample: &str, stamp: u64, key: i64) -> MonitorObservation<'_> {
+        MonitorObservation {
+            order_key: Some(spine::TimestampedOrderKey {
+                authority: "fixture".into(),
+                key,
+            }),
+            ..stamped(sample, stamp)
+        }
+    }
+
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal First using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}\n\
+         temporal Second using w over (r: Reading) clock \"plant-ms\" on origin {{ eventually[0,5] holds(r.level = 9) }}"
+    ));
+    let names = ["First", "Second"];
+    let cancel = Cancel::new();
+    let base = limits(DEFAULT_RETAINED_POSITIONS);
+    let request = || MonitorOpen {
+        clauses: clauses(&names),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let open = || {
+        MonitorSession::open(world.unit.package(), request(), &base, &cancel).expect("opens")
+    };
+    let zero = text(0);
+    let two = text(2);
+    let three = text(3);
+    let four = text(4);
+    let five = text(5);
+    let mut failed = open();
+    let mut uninterrupted = open();
+    for session in [&mut failed, &mut uninterrupted] {
+        let first = session.step(at(&zero, 0, 0), &cancel).unwrap();
+        assert!(first.statuses.iter().all(|(_, status)| !status.is_settled()));
+        let breach = session.step(at(&two, 2, 0), &cancel).unwrap();
+        assert!(!breach.statuses[1].1.is_settled());
+        session.step(at(&three, 3, 0), &cancel).unwrap();
+        session.assert_progress(progress(0), &cancel).unwrap();
+        let settled = session.assert_progress(progress(2), &cancel).unwrap();
+        assert!(settled.statuses[0].1.is_settled());
+        assert!(!settled.statuses[1].1.is_settled());
+        session.step(at(&four, 4, 9), &cancel).unwrap();
+        session.step(at(&five, 3, 1), &cancel).unwrap();
+        session.step(at(&three, 4, 0), &cancel).unwrap();
+        session.step(at(&five, 5, 0), &cancel).unwrap();
+    }
+    let before = failed.checkpoint().unwrap();
+    assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+    let before_state: serde_json::Value = serde_json::from_slice(before.as_bytes()).unwrap();
+    let progress_before: serde_json::Value = serde_json::from_str(
+        before_state["clauses"][0]["progress_state"]
+            .as_str()
+            .expect("settled timestamped clause retains progress metadata"),
+    )
+    .unwrap();
+    assert_eq!(progress_before["fixed"], 0);
+    let pending_before = progress_before["positions"].as_array().unwrap();
+    assert_eq!(
+        pending_before
+            .iter()
+            .map(|position| (
+                position["stamp"].as_u64().unwrap(),
+                position["order"]["key"].as_i64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (3_u64, 0_i64),
+            (4_u64, 9_i64),
+            (3_u64, 1_i64),
+            (4_u64, 0_i64),
+            (5_u64, 0_i64),
+        ]
+    );
+
+    // The progress checkpoint callback runs after canonical timestamp order
+    // and sample-reference replacement have been applied. Cancellation here
+    // therefore checks rollback of the reference-only undo journal too.
+    assert!(matches!(
+        failed.assert_progress_with_checkpoint(progress(3), &cancel, &|| {
+            cancel.cancel(Deadline)
+        }),
+        Err(StageFailure::Cancelled(Deadline))
+    ));
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+
+    // Progress through the newest stamp so canonicalization replaces sample
+    // references before cancellation. The failed call must restore both the
+    // row order and the reference identity byte-for-byte.
+    let canonical_cancel = Cancel::new();
+    assert!(matches!(
+        failed.assert_progress_with_checkpoint(progress(5), &canonical_cancel, &|| {
+            canonical_cancel.cancel(Deadline)
+        }),
+        Err(StageFailure::Cancelled(Deadline))
+    ));
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+    let canonical_retry_cancel = Cancel::new();
+    let mut canonical_control_session = MonitorSession::resume(
+        world.unit.package(),
+        &before,
+        request(),
+        &base,
+        &canonical_retry_cancel,
+    )
+    .unwrap_or_else(|failure| panic!("resume canonicalization control: {failure:?}"));
+    let canonical_recovered = failed
+        .assert_progress(progress(5), &canonical_retry_cancel)
+        .unwrap();
+    let canonical_control = canonical_control_session
+        .assert_progress(progress(5), &canonical_retry_cancel)
+        .unwrap();
+    assert_same_step(canonical_recovered, canonical_control);
+    assert_eq!(
+        failed.checkpoint().unwrap().as_bytes(),
+        canonical_control_session.checkpoint().unwrap().as_bytes()
+    );
+
+    let retry_cancel = Cancel::new();
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &before,
+        request(),
+        &base,
+        &retry_cancel,
+    )
+    .unwrap_or_else(|failure| panic!("resume after cancelled sorted drain: {failure:?}"));
+    assert_eq!(resumed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+    let recovered = resumed.assert_progress(progress(3), &retry_cancel).unwrap();
+    let control = uninterrupted.assert_progress(progress(3), &retry_cancel).unwrap();
+    assert_same_step(recovered, control);
+    let checkpoint = resumed.checkpoint().unwrap();
+    assert_eq!(checkpoint.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+    let state: serde_json::Value = serde_json::from_slice(checkpoint.as_bytes()).unwrap();
+    let progress_state: serde_json::Value = serde_json::from_str(
+        state["clauses"][0]["progress_state"]
+            .as_str()
+            .expect("settled timestamped clause retains progress metadata"),
+    )
+    .unwrap();
+    let retained = progress_state["positions"].as_array().unwrap();
+    assert_eq!(retained.len(), 3);
+    assert_eq!(retained[0]["stamp"], 4);
+    assert_eq!(retained[0]["order"]["key"], 0);
+    assert_eq!(retained[1]["stamp"], 4);
+    assert_eq!(retained[1]["order"]["key"], 9);
+    assert_eq!(retained[2]["stamp"], 5);
+
+    let next_failed = resumed.step(at(&zero, 6, 0), &retry_cancel).unwrap();
+    let next_control = uninterrupted.step(at(&zero, 6, 0), &retry_cancel).unwrap();
+    assert_same_step(next_failed, next_control);
+    assert_eq!(
+        resumed.checkpoint().unwrap().as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
+    let failed_outcome = resumed.finish(&retry_cancel).unwrap();
+    let control_outcome = uninterrupted.finish(&retry_cancel).unwrap();
+    assert_eq!(failed_outcome.records.len(), control_outcome.records.len());
+    for (resumed_record, control_record) in
+        failed_outcome.records.iter().zip(&control_outcome.records)
+    {
+        assert_eq!(resumed_record.clause, control_record.clause);
+        assert_eq!(resumed_record.verdict, control_record.verdict);
+        assert_eq!(
+            qsl_2750_report_fields(resumed_record.report()),
+            qsl_2750_report_fields(control_record.report())
+        );
+    }
+    assert_eq!(failed_outcome.settlements, control_outcome.settlements);
+    assert_eq!(failed_outcome.ledger, control_outcome.ledger);
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-643-AC-29")]
+fn timestamped_progress_allocation_refusal_rolls_back_session() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal First using w over (r: Reading) clock \"plant-ms\" on origin {{ eventually[0,5] holds(r.level > 0) }}"
+    ));
+    let names = ["First"];
+    let cancel = Cancel::new();
+    let open = || {
+        MonitorSession::open(
+            world.unit.package(),
+            MonitorOpen {
+                clauses: clauses(&names),
+                kind: MonitorTraceKind::Timestamped,
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: Some(stamped_binding()),
+                cover: None,
+                ledger: None,
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &limits(DEFAULT_RETAINED_POSITIONS),
+            &cancel,
+        )
+        .expect("opens")
+    };
+    let response = text(0);
+    let mut failed = open();
+    let mut control = open();
+    // Keep the clause live so the next carried step must reserve progress for
+    // the borrowed timestamped view.
+    failed.step(stamped(&response, 0), &cancel).unwrap();
+    control.step(stamped(&response, 0), &cancel).unwrap();
+    let before = failed.checkpoint().unwrap();
+    let Err(StageFailure::Refused(MonitorRefusal::NativeConstruction(
+        fsl_replay::spine::NativeConstructionFailure::Allocation {
+            requested,
+            location,
+        },
+    ))) = failed.step_with_test_timestamped_progress_allocation_failure(
+        stamped(&response, 1),
+        &cancel,
+        0,
+    )
+    else {
+        panic!("the borrowed progress reservation reports a native allocation refusal");
+    };
+    assert_eq!(
+        requested,
+        std::mem::size_of::<fsl_replay_spine::spine::progress::ObservedPosition>()
+    );
+    assert!(location.is_none());
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+
+    let retried = failed.step(stamped(&response, 1), &cancel).unwrap();
+    let uninterrupted = control.step(stamped(&response, 1), &cancel).unwrap();
+    assert_eq!(retried.statuses.len(), uninterrupted.statuses.len());
+    assert_eq!(
+        qsl_2750_report_fields(retried.statuses[0].1.record().report()),
+        qsl_2750_report_fields(uninterrupted.statuses[0].1.record().report())
+    );
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), control.checkpoint().unwrap().as_bytes());
 }
 
 fn refusal(failure: StageFailure<MonitorRefusal>) -> MonitorRefusal {
@@ -7028,10 +7529,22 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let mut observed = Vec::new();
     let mut missing = Vec::new();
     let mut inputs = Vec::new();
-    for (index, (stamp, value)) in [(2_u64, 6), (1, 1), (3, 7)].into_iter().enumerate() {
+    for (index, (stamp, value)) in [
+        (0_u64, 1),
+        (2, 4),
+        (2, 7),
+        (400_000, 1),
+        (300_000, 4),
+    ]
+        .into_iter()
+        .enumerate()
+    {
         let text = qsl_2750_response(value);
-        let entries = if index == 0 {
-            vec![spine::TimestampedMissingValuation { position: 0, atom }]
+        let entries = if index == 3 {
+            vec![spine::TimestampedMissingValuation {
+                position: index as u64,
+                atom,
+            }]
         } else {
             Vec::new()
         };
@@ -7100,8 +7613,8 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         );
     }
     let covered = ProgressAssertion {
-        watermark: 300000,
-        completeness: ProgressCompleteness::Complete { through: 300000 },
+        watermark: 400000,
+        completeness: ProgressCompleteness::Complete { through: 400000 },
         scope: ProgressClosure::Closed,
         execution: ProgressClosure::Closed,
     };
@@ -7109,18 +7622,250 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let batch = qsl_2750_batch_over(
         world,
         "MissingQuantile",
-        &qsl_2750_trace(observed, missing, covered),
+        &qsl_2750_trace(observed.clone(), missing.clone(), covered),
     );
     assert_eq!(
-        qsl_2750_report_fields(step.statuses[0].1.record().report()),
-        qsl_2750_report_fields(&batch),
-        "the real assertion canonicalizes all original evidence"
+        batch.disposition.category(),
+        filament_semantic_value::catalog::Category::Violation,
+        "the trace contains a planted aggregate breach"
     );
+    let counterexample = batch
+        .counterexample
+        .as_ref()
+        .expect("the breach retains an observed temporal counterexample");
+    let fsl_replay::ClauseRunCounterexample::Observed(counterexample) = counterexample
+    else {
+        panic!("the record-sample breach has an observed counterexample");
+    };
+    let first_breach = usize::try_from(counterexample.trace_position.index()).unwrap();
+    assert_eq!(first_breach, 0, "the cited position is the on-origin activation");
+    assert_eq!(
+        counterexample.prefix[first_breach].document.authority,
+        spine::SAMPLE_AUTHORITY
+    );
+    assert_eq!(counterexample.prefix[first_breach].document.identity, "0");
+    let finite_window = batch
+        .finite_window
+        .as_ref()
+        .expect("the closed finite window retains its support");
+    let support_positions = match finite_window {
+        fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
+            window
+                .support
+                .iter()
+                .map(|support| support.position)
+                .collect::<Vec<_>>()
+        }
+        fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
+            .evaluation
+            .support_positions()
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>(),
+    };
+    assert!(
+        support_positions == [3],
+        "the closed-window aggregate is supported at canonical final position 3: {support_positions:?}"
+    );
+    assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
+    for (name, status) in &step.statuses {
+        assert_eq!(name, "MissingQuantile");
+        assert_eq!(
+            qsl_2750_report_fields(status.record().report()),
+            qsl_2750_report_fields(&batch),
+            "the real assertion canonicalizes all original evidence"
+        );
+    }
     let finished = session.finish(&cancel).unwrap();
-    assert_eq!(
-        qsl_2750_report_fields(finished.records[0].report()),
-        qsl_2750_report_fields(&batch)
+    assert_eq!(finished.records.len(), 1);
+    for record in &finished.records {
+        assert_eq!(record.clause, "MissingQuantile");
+        assert_eq!(
+            qsl_2750_report_fields(record.report()),
+            qsl_2750_report_fields(&batch)
+        );
+    }
+
+    // Correct the late tied breach from seven to four. The incremental and
+    // batch reports first agree in full; then the same native correction
+    // chain replaces the sole over-threshold tied value and is checked for
+    // its predecessor, lineage and ledger.
+    let mut corrected = inputs.clone();
+    corrected[2].1 = qsl_2750_response(4);
+    corrected[1].1 = qsl_2750_response(4);
+    qsl_2750_correction_chain(world, inputs, missing, corrected, covered, &cancel);
+}
+
+fn qsl_2750_correction_chain(
+    world: &World,
+    original: Vec<(u64, String)>,
+    missing: Vec<spine::TimestampedMissingValuation>,
+    corrected: Vec<(u64, String)>,
+    assertion: ProgressAssertion,
+    cancel: &Cancel,
+) {
+    use fsl_foundation::identity_text::WireLimits;
+    use fsl_replay::spine::{settle_correction, RunRelation};
+
+    let observations = |inputs: &[(u64, String)]| {
+        inputs
+            .iter()
+            .map(|(stamp, text)| TimestampedObservation {
+                document: spine::sample_position(text),
+                stamp: *stamp,
+                order_key: None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let original_trace = qsl_2750_trace(observations(&original), missing.clone(), assertion);
+    let mut prior = qsl_2750_batch_over(world, "MissingQuantile", &original_trace);
+    let wire = WireLimits::new(
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     );
+    settle_correction(&mut prior, RunRelation::Original, None, false, &wire)
+        .expect("the original result starts the correction chain");
+    let prior_record = prior
+        .finite_window
+        .as_ref()
+        .and_then(|window| window.correction())
+        .expect("finite-window result records the original correction");
+    let predecessor = prior_record.result_identity.clone();
+    let ledger = fsl_replay::spine::read_evidence_ledger(
+        &serde_json::to_vec(&prior_record.ledger).expect("serializes the original ledger"),
+    )
+    .expect("reads the original correction ledger");
+
+    let corrected_trace = qsl_2750_trace(observations(&corrected), missing.clone(), assertion);
+    let mut batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
+    let mut incremental = MonitorSession::open(
+        world.unit.package(),
+        qsl_2750_open(world),
+        &limits(100),
+        cancel,
+    )
+    .unwrap();
+    for (index, (stamp, text)) in corrected.iter().enumerate() {
+        let entries = missing
+            .iter()
+            .filter(|entry| entry.position == index as u64)
+            .cloned()
+            .collect::<Vec<_>>();
+        let step = incremental
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(text),
+                    stamp: Some(MonitorStamp::Tick(*stamp)),
+                    order_key: None,
+                    missing: &entries,
+                },
+                cancel,
+            )
+            .unwrap();
+        let prefix_missing = missing
+            .iter()
+            .filter(|entry| entry.position <= index as u64)
+            .cloned()
+            .collect();
+        let prefix = qsl_2750_batch_over(
+            world,
+            "MissingQuantile",
+            &qsl_2750_trace(
+                observations(&corrected[..=index]),
+                prefix_missing,
+                ProgressAssertion {
+                    watermark: 0,
+                    completeness: ProgressCompleteness::Incomplete,
+                    scope: ProgressClosure::Open,
+                    execution: ProgressClosure::Open,
+                },
+            ),
+        );
+        assert_eq!(
+            step.statuses.len(),
+            1,
+            "all selected clause events are present"
+        );
+        for (name, status) in &step.statuses {
+            assert_eq!(name, "MissingQuantile");
+            assert_eq!(
+                qsl_2750_report_fields(status.record().report()),
+                qsl_2750_report_fields(&prefix),
+                "corrected prefix {index} event, first witness and report match batch"
+            );
+        }
+    }
+    let step = incremental.assert_progress(assertion, cancel).unwrap();
+    let final_batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
+    assert_eq!(
+        final_batch.disposition.category(),
+        filament_semantic_value::catalog::Category::Success,
+        "the correction removes the tied breach"
+    );
+    assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
+    for (name, status) in &step.statuses {
+        assert_eq!(name, "MissingQuantile");
+        assert_eq!(
+            qsl_2750_report_fields(status.record().report()),
+            qsl_2750_report_fields(&final_batch),
+            "corrected complete report preserves full events and first witness"
+        );
+    }
+    let outcome = incremental.finish(cancel).unwrap();
+    assert_eq!(
+        qsl_2750_report_fields(outcome.records[0].report()),
+        qsl_2750_report_fields(&final_batch),
+        "corrected finish matches batch"
+    );
+    assert_eq!(outcome.settlements.len(), 1);
+    if let Some(event_settlement) = step.statuses[0].1.settlement() {
+        assert_eq!(outcome.settlements[0], *event_settlement);
+    } else {
+        assert_eq!(
+            outcome.settlements[0].trigger,
+            fsl_analyze::monitor::SettleTrigger::Finish
+        );
+    }
+    let mut carried = qsl_2750_correction_copy(outcome.records[0].report());
+
+    let relation = RunRelation::Superseding(predecessor.clone());
+    settle_correction(
+        &mut batch,
+        relation.clone(),
+        Some(ledger.clone()),
+        false,
+        &wire,
+    )
+    .expect("corrected result supersedes the original");
+    settle_correction(&mut carried, relation.clone(), Some(ledger), false, &wire)
+        .expect("the carried result accepts the same correction chain");
+    assert_eq!(
+        qsl_2750_correction_fields(&carried),
+        qsl_2750_correction_fields(&batch),
+        "corrected carried and batch finite-window correction reports agree"
+    );
+    let correction = batch
+        .finite_window
+        .as_ref()
+        .and_then(|window| window.correction())
+        .expect("corrected result records its correction");
+    assert_eq!(correction.relation, relation);
+    assert_eq!(correction.lineage, 1);
+    assert!(correction.ledger["results"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty()));
+}
+
+/// `settle_correction` only mutates `finite_window`. Keep a test-owned copy of
+/// that field; the full carried verdict and witness were compared with batch
+/// immediately before applying the correction.
+fn qsl_2750_correction_copy(report: &ClauseRunReport) -> ClauseRunReport {
+    let mut copy = fsl_replay::spine::pending_report();
+    copy.finite_window = report.finite_window.clone();
+    copy
+}
+
+fn qsl_2750_correction_fields(report: &ClauseRunReport) -> String {
+    format!("{:?}", report.finite_window)
 }
 
 /// Every ClauseRunReport field except usage, which FR-643 explicitly excludes
@@ -7148,7 +7893,7 @@ fn qsl_2750_report_fields(report: &ClauseRunReport) -> String {
 fn qsl_2750_assert_status(
     status: &fsl_analyze::monitor_session::ClauseStatus,
     current: &ClauseRunReport,
-    frozen: &mut Option<String>,
+    frozen: &mut Option<(String, u64)>,
 ) {
     let record = status.record();
     assert_eq!(
@@ -7162,8 +7907,32 @@ fn qsl_2750_assert_status(
         "truth agrees over every extension"
     );
     let batch = qsl_2750_report_fields(current);
+    let settlement = status.settlement();
+    let later_event = settlement.is_some_and(|settlement| {
+        frozen
+            .as_ref()
+            .is_some_and(|(_, primary_step)| settlement.step > *primary_step)
+    });
+    if later_event {
+        let settlement = settlement.expect("later events have a settlement");
+        let report = status.record().report();
+        assert!(
+            matches!(
+                &report.disposition,
+                fsl_replay::spine::ClauseDisposition::Temporal(
+                    fsl_replay::spine::TemporalVerdict::Violated { at }
+                ) if settlement.reading.as_ref().and_then(|reading| reading.position) == Some(*at)
+            ),
+            "the later event retains its breach position and witness: {:?} {:?}",
+            report.disposition,
+            settlement.reading
+        );
+        assert!(report.ledger.is_none(), "a later event is not the frozen primary ledger");
+        return;
+    }
     let expected = if status.is_settled() {
-        frozen.get_or_insert(batch)
+        let settlement_step = settlement.expect("settled status has settlement").step;
+        &frozen.get_or_insert((batch, settlement_step)).0
     } else {
         assert!(frozen.is_none(), "a settled clause never becomes pending");
         &batch
@@ -7178,7 +7947,7 @@ fn qsl_2750_assert_status(
 fn qsl_2750_assert_finished(
     record: &fsl_analyze::monitor::MonitorRecord,
     current: &ClauseRunReport,
-    frozen: &Option<String>,
+    frozen: &Option<(String, u64)>,
 ) {
     assert_eq!(record.category, current.disposition.category());
     assert_eq!(
@@ -7188,7 +7957,7 @@ fn qsl_2750_assert_finished(
     let batch = qsl_2750_report_fields(current);
     assert_eq!(
         &qsl_2750_report_fields(record.report()),
-        frozen.as_ref().unwrap_or(&batch)
+        frozen.as_ref().map(|(report, _)| report).unwrap_or(&batch)
     );
 }
 
@@ -7198,7 +7967,7 @@ fn qsl_2750_restore_report<'a>(
     world: &'a World,
     session: MonitorSession<'a>,
     batch: &ClauseRunReport,
-    frozen: &Option<String>,
+    frozen: &Option<(String, u64)>,
     cancel: &Cancel,
 ) -> MonitorSession<'a> {
     let checkpoint = session.checkpoint().unwrap();

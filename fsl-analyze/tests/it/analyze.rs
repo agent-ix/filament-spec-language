@@ -447,7 +447,9 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
     ));
 
     let mut foreign = invariant.model_item(&world, ModelCheckLimits::default());
-    foreign.certificate = invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom);
+    foreign.certificate = Some(
+        invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom),
+    );
     let rejected = run(foreign);
     assert!(
         matches!(

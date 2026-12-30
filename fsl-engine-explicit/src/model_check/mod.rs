@@ -65,8 +65,7 @@ pub use check::{
 #[doc(hidden)]
 pub use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting, check_protocol_finalizing_with_evidence,
-    check_protocol_with_accounting,
+    check_protocol_finalizing_with_accounting, check_protocol_with_accounting,
 };
 #[cfg(feature = "test-support")]
 pub use check::{
@@ -88,9 +87,7 @@ pub use graph::{
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 #[doc(hidden)]
-pub use hyper::{
-    check_hyper_capturing_reductions, check_hyper_capturing_reductions_with_evidence,
-};
+pub use hyper::check_hyper_capturing_reductions;
 #[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
 pub use hyper::{
@@ -113,8 +110,6 @@ pub use reduce::{
 };
 #[doc(hidden)]
 pub use refine::check_refinement_with_accounting;
-#[doc(hidden)]
-pub use refine::check_refinement_projecting;
 #[cfg(feature = "engine-probe")]
 pub use refine::check_refinement_with_probe_counters;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
@@ -126,9 +121,10 @@ pub use relation::{
 };
 pub use request::{RequestRefusal, SubjectContext};
 pub(crate) use scc::component_visits;
+#[cfg(unix)]
+pub use state_graph::check_symbolic_possible;
 pub use state_graph::{
     check_state_graph, check_state_graph_with_accounting, check_state_graph_with_evidence,
-    ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphRequest,
-    StateGraphRun,
+    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, PredicateLabel, StateGraphItem,
+    StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
 };

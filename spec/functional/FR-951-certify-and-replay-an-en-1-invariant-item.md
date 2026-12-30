@@ -55,17 +55,44 @@ family's kind").
 
 ## Outputs
 
-- `proved` with basis `exhaustive` (or `reduced`, FR-623), with
+- `proved` with the mathematically established basis `exhaustive`,
+  `reduced` (FR-623), or `finite-induction`, with
   `certification` `uncertified` unless requested evidence is accepted, and
   `backend` `en-1`.
+- For this item, an established finite-induction proof settles `proved`,
+  `closed-scope`, with proof basis `ProofBasis::FiniteInduction` and
+  certification `uncertified` unless a requested check accepts its evidence.
+  This rule extends FR-127's settlement map for invariant items. The result carries no
+  induction depth or exploration statistics; FR-127 continues to govern typed
+  stops and requested evidence outcomes.
 - `refuted` with the finite-prefix counterexample; FR-128 replay evidence is
   present only when requested. The backend is `en-1`.
 
 ## Behavior
 
-- EN-1 SHALL explore the subject's reachable states, evaluating `I` at each
-  stored state, and SHALL report `Violated` at the first state in its search
-  order where `I` is false or undefined.
+- EN-1 SHALL establish an invariant by either reachable-state exploration or
+  finite-induction over a finite covering set `C` of product states. A valid
+  covering set SHALL contain every admitted initial product state, preserve
+  the complete invariant root, and include the exact subject transition
+  relation: every admitted checked action from a state in `C` has established
+  definedness and its exact transition outcomes, and each enabled transition
+  has its defined target in `C`. The proof SHALL establish that `I` is defined
+  and true at every state in `C`. If action definedness or complete transition
+  coverage cannot be established, EN-1 SHALL use reachable-state exploration;
+  it SHALL NOT treat an undecided action as absent. These obligations establish
+  the `finite-induction` basis; a finite prefix without transition closure does
+  not. When the request selects an explicit exploration ceiling, EN-1 SHALL use
+  reachable-state exploration and preserve its typed stop if that ceiling is
+  reached. A typed stop already returned by a route remains that route's typed
+  incomplete result; failed mathematical inference alone selects fallback
+  exploration.
+- Reachable-state exploration evaluates `I` at each stored state and reports
+  `Violated` at the first state in canonical search order where `I` is false
+  or undefined. A finite-induction result SHALL report its `finite-induction`
+  basis without inventing reachable-state counts or exploration completion
+  that the proof route did not compute. If exploration finds a counterexample,
+  the canonical first reached false or undefined state remains the semantic
+  refutation regardless of optional evidence work.
 - The closure checker SHALL resolve the invariant root in the recompiled
   package, rederive `I`, and reject the certificate with `BadState` at a
   product state whose model state makes `I` false or undefined.
@@ -76,11 +103,15 @@ family's kind").
 
 ## Acceptance Criteria
 
+Criteria that inspect certificate or replay evidence explicitly select the
+corresponding evidence work. Criteria without that selection assert the
+mathematical result and do not require those artifacts.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-951-AC-1 | Over FR-625-AC-4's Counter subject, `invariant AtMostThree using v on M::Counter at current { self.value <= 3 }` settles `proved`, basis `exhaustive`, `backend` `en-1`; when a certificate is produced and checked, its product states carry the root `["invariant",N,"claim",O]`, `N` and `O` being the clause's `state_clause` node and `claim` occurrence ordinal, and the binding `[]`, and FR-338's checker accepts it. | Test (TC-2661) |
-| FR-951-AC-2 | `invariant AtMostTwo` (`self.value <= 2`) over the same subject settles `refuted`, `backend` `en-1`; its counterexample's finite prefix ends at the state where `value = 3`, its `loop` is empty, its `over_binding` is `null` and its `fairness` is `[]` (FSpec FR-364-AC-2), and FR-128 replay settles `reproduced-with-evaluated-witness` with `trace_position` the last state's position. | Test (TC-2661) |
-| FR-951-AC-3 | Negative: AC-2's counterexample truncated to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed; AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state; and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
+| FR-951-AC-2 | `invariant AtMostTwo` (`self.value <= 2`) over the same subject settles `refuted`, `backend` `en-1`; its semantic counterexample's finite prefix ends at the state where `value = 3`, its `loop` is empty, its `over_binding` is `null` and its `fairness` is `[]` (FSpec FR-364-AC-2). When replay is explicitly requested, FR-128 settles `reproduced-with-evaluated-witness` with `trace_position` the last state's position. | Test (TC-2661) |
+| FR-951-AC-3 | With replay evidence requested, a negative control formed by truncating AC-2's counterexample to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed. With certificate checking requested, AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state, and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
 | FR-951-AC-4 | Over the Counter subject, the invariant `self.value <= 6 mod (3 - self.value)` checked under `CheckMode::Linked` refuses `undefined_expression`/`unproved-nonzero` at the `mod` at check, as every declared clause does whatever the check mode (FR-495, FR-952), so no item reaches EN-1; the invariant `self.value <= 7 mod 4`, whose divisor is a nonzero literal, checks and settles `proved`. | Test (TC-2661) |
 | FR-951-AC-5 | Over the Counter subject, an ordinary explicit-state proof of `invariant AtMostThree` settles `proved`, basis `exhaustive`, and certification `uncertified` when no certificate is produced and checked. The directly reached semantic result is unchanged; optional evidence work does not change it. | Test |
 

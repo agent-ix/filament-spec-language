@@ -75,7 +75,7 @@ impl ModelSystem<'_> {
         operation: &str,
         result_type: &ValueType,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<Vec<Value>>, PendingPackageForm> {
+    ) -> Result<Option<frames::CandidateValues>, PendingPackageForm> {
         use crate::value::plan_nodes::ReaderNode;
         let Some(input) = self.input.package_owner() else {
             return Ok(None);
@@ -129,7 +129,7 @@ pub(super) fn plan_transition(
     let limits = CanonicalLimits::new(identity.input_bytes);
     let admission = KeyAdmission::new(ctx);
     admission
-        .reserve(application.text.len())
+        .reserve_growth(application.text.len())
         .map_err(PolicyStateError::NativeKey)?;
     let operation = application.text.clone();
     let mut texts = Vec::new();
@@ -145,7 +145,7 @@ pub(super) fn plan_transition(
         );
     }
     ModelTransition::new_with_funding(operation, Some(receiver), texts, limits, &mut |requested| {
-        admission.reserve(requested)
+        admission.reserve_growth(requested)
     })
     .map_err(|original| {
         PolicyStateError::NativeKey(match original {

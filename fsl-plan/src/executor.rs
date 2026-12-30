@@ -719,9 +719,8 @@ impl<'a, 'e> Executor<'a, 'e> {
 
     /// Take one dispatch of the execution's step counter and poll
     /// cancellation: the entry of every shim call, and with it every compiled
-    /// backedge, since a loop iteration and a call both cross a shim. A
-    /// `stop-at-step` request or an observed cancel stops here, before the
-    /// operation's effects.
+    /// backedge, since a loop iteration and a call both cross a shim. An
+    /// observed cancellation stops here, before the operation's effects.
     ///
     /// # Errors
     /// The cancellation stop at this dispatch.

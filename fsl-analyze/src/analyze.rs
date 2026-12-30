@@ -2420,7 +2420,8 @@ impl ItemDetail {
                     .hyper_check
                     .as_ref()
                     .is_some_and(|record| record.basis() == EngineFinding)
-                || (record.finite_hyper_counterexample.is_some() && !record.finite_hyper_checked),
+                || (record.finite_hyper_counterexample.is_some() && !record.finite_hyper_checked)
+                || record.native_probabilistic_witness().is_some(),
             replay_completed: model.is_some_and(|model| model.counterexample().is_some())
                 || protocol.is_some_and(|protocol| protocol.counterexample().is_some())
                 || record
@@ -2432,7 +2433,9 @@ impl ItemDetail {
                     .as_ref()
                     .is_some_and(|zone| zone.replay_checked())
                 || refinement.is_some_and(|refinement| refinement.counterexample().is_some())
-                || record.finite_hyper_checked,
+                || record.finite_hyper_checked
+                || record.probabilistic_replay_completed()
+                || record.hybrid_counterexample.is_some(),
             authored_induction: record.authored_induction.take(),
             readmission_entered: record
                 .task_product
@@ -3113,8 +3116,7 @@ pub struct GraphReport {
     pub exploration: fsl_replay::RunStats,
     /// A refuted record's evidence in FSpec FR-393's spelling.
     pub counterexample: Option<serde_json::Value>,
-    /// A proved record's witnesses in FSpec FR-393's spelling, with the
-    /// sampled ones.
+    /// Replayed witness paths in FSpec FR-393's spelling, with their source.
     pub evidence: Option<serde_json::Value>,
     /// The accepted timed state-graph certificate's FR-712 document.
     pub certificate_document: Option<serde_json::Value>,
@@ -6766,6 +6768,7 @@ pub fn test_support_state_graph_item<'a>(
         target.index,
         target.form,
         target.method,
+        fsl_replay::CertificationPolicy::AdmitAny,
     ) else {
         return Ok(None);
     };

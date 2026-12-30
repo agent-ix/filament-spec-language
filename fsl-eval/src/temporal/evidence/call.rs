@@ -566,6 +566,9 @@ fn admit_progress(
         Err(crate::temporal::ledger::LedgerRefusal::LimitReached(limit)) => {
             Ok(ProgressAdmission::Limit(limit))
         }
+        Err(crate::temporal::ledger::LedgerRefusal::Allocation(_)) => {
+            Err(fault("progress-ledger-allocation"))
+        }
     }
 }
 

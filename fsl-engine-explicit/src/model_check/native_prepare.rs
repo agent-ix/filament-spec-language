@@ -107,7 +107,6 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
         && request.max_depth.is_none()
         && input.time_sources.is_empty()
         && input.timed_models.is_empty()
-        && !input.has_task_semantics()
         && input.terminals.as_ref().is_ok_and(Vec::is_empty)
         && probability.random_parameters().is_empty()
         && probability.rewards().is_empty()
@@ -240,7 +239,9 @@ fn supports_narrow_safety_profile(
         field.optional
             || !matches!(
                 field.domain,
-                NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+                NativeValueDomain::Boolean
+                    | NativeValueDomain::Integer { .. }
+                    | NativeValueDomain::Enumeration { .. }
             )
     }) {
         return false;
@@ -250,14 +251,12 @@ fn supports_narrow_safety_profile(
     }) else {
         return false;
     };
-    // Constant presence and variant bits do not enter this first dense key.
-    let Some(key_bits) = u32::try_from(key_bits).ok().filter(|bits| *bits <= 32) else {
+    // Constant presence and variant bits do not enter the membership key.
+    let Ok(key_bits) = u32::try_from(key_bits) else {
         return false;
     };
-    let Some(dense_bytes) = 1u64
-        .checked_shl(key_bits)
-        .and_then(|bits| bits.checked_add(7))
-        .map(|bits| bits / 8)
+    let Some(seen_bytes) =
+        super::check::scalar_seen::membership_bytes(key_bits, request.limits.limits.max_states)
     else {
         return false;
     };
@@ -266,7 +265,10 @@ fn supports_narrow_safety_profile(
         .bound(retained_setting)
         .unwrap_or(0)
         .saturating_sub(retained.consumed(retained_setting).unwrap_or(0));
-    if variant.fields.iter().any(|field| field.bit_width == 0) || dense_bytes > available_retained {
+    if ir.layout.bit_len > 64
+        || variant.fields.iter().any(|field| field.bit_width == 0)
+        || seen_bytes > available_retained
+    {
         return false;
     }
 
@@ -411,12 +413,13 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
     clause.nodes.iter().all(|node| {
         if !matches!(
             node.domain,
-            NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+            NativeValueDomain::Boolean | NativeValueDomain::Integer { .. } | NativeValueDomain::Enumeration { .. }
         ) && !matches!((&node.expression, receiver), (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver)
         {
             return false;
         }
         match &node.expression {
+            NativeExpression::Literal(NativeLiteral::EnumMember(rank)) => enum_code(*rank, &node.domain),
             NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {
                 true
             }
@@ -535,6 +538,9 @@ fn post_assignment_field(
                 NativeExpression::Literal(NativeLiteral::Integer(rank)) => {
                     integer_literal_in_domain(*rank, &node.domain, &layout.domain)
                 }
+                NativeExpression::Literal(NativeLiteral::EnumMember(rank)) => {
+                    node.domain == layout.domain && enum_code(*rank, &node.domain)
+                }
                 _ => pre_field_domain(clause, index, receiver_object) == Some(&layout.domain),
             })
     };
@@ -548,6 +554,11 @@ fn post_assignment_field(
         }
     }
     None
+}
+
+fn enum_code(rank: u32, domain: &NativeValueDomain) -> bool {
+    matches!(domain, NativeValueDomain::Enumeration { declaration, variants, .. }
+        if variants.get(rank as usize).is_some_and(|v| v.owner() == declaration))
 }
 
 fn integer_literal_in_domain(
@@ -635,7 +646,9 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
         };
         if !matches!(
             node.domain,
-            NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+            NativeValueDomain::Boolean
+                | NativeValueDomain::Integer { .. }
+                | NativeValueDomain::Enumeration { .. }
         ) {
             return false;
         }
@@ -648,6 +661,7 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
             true
         };
         let supported = match &node.expression {
+            NativeExpression::Literal(NativeLiteral::EnumMember(rank)) => enum_code(*rank, &node.domain),
             NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {
                 true
             }
@@ -665,7 +679,7 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
                             observation: NativeObservation::Post,
                             ..
                         },
-                        NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+                        NativeValueDomain::Boolean | NativeValueDomain::Integer { .. } | NativeValueDomain::Enumeration { .. }
                     ) if object_is_self(*object)
                 )
             }),

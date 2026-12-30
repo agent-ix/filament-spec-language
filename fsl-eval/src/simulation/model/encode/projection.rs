@@ -352,7 +352,7 @@ impl<'w, 'a> Retained<'w, 'a> {
 
     fn text_copy(&self, value: &str) -> Result<String, ModelKeyError> {
         if let Some(funded) = self.funded {
-            funded.admission().reserve(value.len())?;
+            funded.admission().reserve_growth(value.len())?;
         }
         let mut text = String::new();
         text.try_reserve_exact(value.len())

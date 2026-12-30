@@ -2148,8 +2148,15 @@ fn native_literal<E>(
             };
             NativeLiteral::Integer(ordinal)
         }
-        (Value::Enum(value), NativeValueDomain::Enumeration { variants, .. })
-            if (value.rank() as usize) < variants.len() =>
+        (
+            Value::Enum(value),
+            NativeValueDomain::Enumeration {
+                declaration,
+                variants,
+                ..
+            },
+        ) if value.variant().owner() == declaration
+            && variants.get(value.rank() as usize) == Some(value.variant()) =>
         {
             NativeLiteral::EnumMember(value.rank())
         }
@@ -3688,6 +3695,40 @@ pub struct NativeCandidateResult {
 mod packed_view_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn native_enum_literal_requires_the_exact_variant_at_its_rank() {
+        let (bounds, storage) = crate::test_support::context();
+        let declaration = crate::test_ids::node_key("Color");
+        let variant = |case: &str| {
+            VariantId::construct(declaration.clone(), case.into(), &bounds, &storage).unwrap()
+        };
+        let domain = NativeValueDomain::Enumeration {
+            declaration: declaration.clone(),
+            variants: vec![variant("Blue"), variant("Green")],
+            ordered: false,
+        };
+        let export = |id, rank| {
+            let value = Value::Enum(
+                filament_exact::EnumMember::construct(id, rank, &bounds, &storage).unwrap(),
+            );
+            native_literal::<()>(
+                &value,
+                &domain,
+                &mut |_| None,
+                &mut |_, _, _| unreachable!(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            export(variant("Green"), 1),
+            Some(NativeLiteral::EnumMember(1))
+        );
+        assert_eq!(export(variant("Green"), 0), None);
+        assert_eq!(export(variant("Green"), 2), None);
+        assert_eq!(export(crate::test_ids::variant_id("Other"), 1), None);
+    }
 
     #[test]
     #[trace("FR-1070-AC-16")]

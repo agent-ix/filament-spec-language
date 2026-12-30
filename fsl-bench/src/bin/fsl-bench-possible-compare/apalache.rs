@@ -46,18 +46,7 @@ impl Tool {
     pub(super) fn verified(home: &Path) -> Result<Self, String> {
         let java = path("QSL_APALACHE_JAVA")?;
         let jar = path("QSL_APALACHE_JAR")?;
-        let digest = Command::new("/usr/bin/sha256sum")
-            .arg(&jar)
-            .output()
-            .map_err(|error| format!("verify Apalache jar: {error}"))?;
-        if !digest.status.success()
-            || String::from_utf8_lossy(&digest.stdout)
-                .split_whitespace()
-                .next()
-                != Some(JAR_SHA256)
-        {
-            return Err(format!("expected Apalache jar SHA-256 {JAR_SHA256}"));
-        }
+        super::verify_digest(&jar, JAR_SHA256)?;
         let output = Command::new("/usr/bin/timeout")
             .args(["--kill-after=2s", "10s"])
             .arg(&java)
@@ -107,6 +96,7 @@ impl Tool {
         size: usize,
         horizon: usize,
         directory: &Path,
+        address_space_bytes: u64,
     ) -> Result<Command, String> {
         fs::write(directory.join("CommitPossible.tla"), SOURCE)
             .map_err(|error| error.to_string())?;
@@ -115,7 +105,7 @@ impl Tool {
             format!("CONSTANT N = {size}\nINIT Init\nNEXT Next\nINVARIANT NoCommit\n"),
         )
         .map_err(|error| error.to_string())?;
-        let mut command = super::bounded_command(directory);
+        let mut command = super::bounded_command(directory, address_space_bytes);
         command
             .arg(&self.java)
             .args(VM_OPTIONS)

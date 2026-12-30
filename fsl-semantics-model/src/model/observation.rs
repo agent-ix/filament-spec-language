@@ -3198,6 +3198,45 @@ pub fn admit_trace_snapshot<'a>(
     )
 }
 
+/// FR-330: admit the selected snapshot bytes directly, without constructing a
+/// one-entry provision map. This is the carried-state path, where the caller
+/// already owns the bytes and must keep every allocation fallible before its
+/// surrounding transaction edits state.
+#[implements("FR-350-AC-35", "FR-643-AC-29")]
+#[allow(clippy::too_many_arguments)]
+pub fn admit_trace_snapshot_bytes<'a>(
+    model_selections: impl Into<ModelSelections<'a>>,
+    types: &TypeEnvironment,
+    packages: &ModelPackageInput,
+    model_limits: ModelNormalizationLimits,
+    bytes: &[u8],
+    limits: ObservationLimits,
+    required: &[String],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
+    let views = model_views_retaining(
+        model_selections,
+        packages,
+        model_limits,
+        SnapshotProvenance::Omit,
+        bounds,
+        storage,
+    )?;
+    let read = document::read_document_bytes(DocumentKind::Snapshot, bytes, limits, &views)?;
+    admit_read_current_environment(
+        &views,
+        types,
+        &read,
+        &[],
+        required,
+        model_limits.ancestor_steps,
+        false,
+        bounds,
+        storage,
+    )
+}
+
 /// FR-098 step 3: a replayed function's object environment, admitted as
 /// [`admit_current_snapshot`] admits it, except that the populations holding
 /// an object that equals one of the converted `arguments` are required to be

@@ -6,12 +6,13 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use crate::{monitor, run_package_temporal};
 use filament_exact::{Cancel, CancelCause, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
-    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
-    MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal, MonitorRequest,
+    MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
@@ -19,9 +20,9 @@ use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompl
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
-    OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
-    TemporalVerdict, TimestampedMissingValuation, TimestampedObservation,
+    self, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput, OverObject, ParseRequest,
+    SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason, TemporalVerdict,
+    TimestampedMissingValuation, TimestampedObservation,
 };
 use fsl_replay::ItemLabel;
 use fsl_replay_base::test_support::prelude::*;
@@ -30,7 +31,6 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
-use crate::{monitor, run_package_temporal};
 
 use crate::counter::document;
 
@@ -798,7 +798,12 @@ fn timed_snapshot_capture_releases_expired_documents_and_resumes() {
 
     let mut documents = ModelDocuments::new(document(false));
     let refs: Vec<_> = (0..16)
-        .map(|at| documents.start(&format!("capture-{at}"), &[("c1", if at == 12 { 2 } else { 0 })]))
+        .map(|at| {
+            documents.start(
+                &format!("capture-{at}"),
+                &[("c1", if at == 12 { 2 } else { 0 })],
+            )
+        })
         .collect();
     let source = header("filament.temporal.timed/v1").replace(
         "model M =",
@@ -828,23 +833,44 @@ fn timed_snapshot_capture_releases_expired_documents_and_resumes() {
         temporal_selections: &[],
     };
     let mut session = crate::monitor_incremental::MonitorSession::open(
-        compiled.unit.package(), open(), &limits, &cancel,
-    ).unwrap();
+        compiled.unit.package(),
+        open(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
     for (at, reference) in refs.iter().enumerate() {
-        let step = session.step(MonitorObservation {
-            position: MonitorPosition::Snapshot(documents.snapshots.get(reference).unwrap()),
-            stamp: Some(MonitorStamp::Exact(
-                fsl_package::number::ExactRational::new(i64::try_from(at).unwrap(), 1).unwrap()
-            )),
-            order_key: None,
-            missing: &[],
-        }, &cancel).unwrap_or_else(|failure| panic!("snapshot {at}: {failure:?}"));
+        let step = session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Snapshot(
+                        documents.snapshots.get(reference).unwrap(),
+                    ),
+                    stamp: Some(MonitorStamp::Exact(
+                        fsl_package::number::ExactRational::new(i64::try_from(at).unwrap(), 1)
+                            .unwrap(),
+                    )),
+                    order_key: None,
+                    missing: &[],
+                },
+                &cancel,
+            )
+            .unwrap_or_else(|failure| panic!("snapshot {at}: {failure:?}"));
         let status = &step.statuses[0].1;
         if at < 15 {
             assert!(!status.is_settled(), "{at}: {status:?}");
         } else {
             assert_eq!(status.record().category, Category::Violation, "{status:?}");
-            assert_eq!(status.settlement().unwrap().reading.as_ref().unwrap().position, Some(12));
+            assert_eq!(
+                status
+                    .settlement()
+                    .unwrap()
+                    .reading
+                    .as_ref()
+                    .unwrap()
+                    .position,
+                Some(12)
+            );
         }
         if at == 12 {
             let saved = session.checkpoint().unwrap();
@@ -854,11 +880,347 @@ fn timed_snapshot_capture_releases_expired_documents_and_resumes() {
             assert_eq!(carried["identity_window"]["base"], 9);
             assert_eq!(carried["positions"].as_array().unwrap().len(), 4);
             session = crate::monitor_incremental::MonitorSession::resume(
-                compiled.unit.package(), &saved, open(), &limits, &cancel,
-            ).unwrap();
+                compiled.unit.package(),
+                &saved,
+                open(),
+                &limits,
+                &cancel,
+            )
+            .unwrap();
             assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
         }
     }
+}
+
+#[test]
+#[trace("FR-643-AC-29")]
+fn timestamped_snapshot_late_origin_cancellation_and_resume_keep_object_binding() {
+    use fsl_analyze::monitor_session::{
+        MonitorObservation, MonitorOpen, MonitorPosition, MonitorStamp, MonitorTraceKind,
+    };
+    use fsl_replay::spine::ProgressLowerBoundary;
+
+    let mut documents = ModelDocuments::new(document(false));
+    let later = documents.start("snapshot-later-c1", &[("c1", 0), ("c2", 0)]);
+    let middle = documents.start("snapshot-middle-c1", &[("c1", 0), ("c2", 0)]);
+    let late_origin = documents.start("snapshot-late-origin-c1", &[("c1", 0), ("c2", 2)]);
+    let foreign_origin = documents.start("snapshot-foreign-origin-c2", &[("c2", 3)]);
+    let compiled = compile(&documents, window_unit());
+    let cancel = Cancel::new();
+    let open = || MonitorOpen {
+        clauses: vec![
+            model_clause("Window"),
+            MonitorClause {
+                name: "Window2".to_owned(),
+                over: Some(over("c2")),
+            },
+        ],
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(binding("model-steps")),
+        cover: None,
+        ledger: None,
+        packages: &documents.packages,
+        sources: &compiled.sources,
+        temporal_selections: &compiled.selections,
+    };
+    let observation =
+        |reference: &fsl_semantics::model::observation::DocumentRef, stamp| MonitorObservation {
+            position: MonitorPosition::Snapshot(documents.snapshots.get(reference).unwrap()),
+            stamp: Some(MonitorStamp::Tick(stamp)),
+            order_key: Some(fsl_replay::spine::TimestampedOrderKey {
+                authority: "fixture".to_owned(),
+                key: 1,
+            }),
+            missing: &[],
+        };
+    let limits = limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES);
+    let mut cancelled = crate::monitor_incremental::MonitorSession::open(
+        compiled.unit.package(),
+        open(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
+    let mut uninterrupted = crate::monitor_incremental::MonitorSession::open(
+        compiled.unit.package(),
+        open(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
+    for session in [&mut cancelled, &mut uninterrupted] {
+        session.step(observation(&later, 10), &cancel).unwrap();
+        session.step(observation(&middle, 10), &cancel).unwrap();
+    }
+    let before_late_origin = cancelled.checkpoint().unwrap();
+    assert_eq!(
+        before_late_origin.as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
+
+    let interrupted = Cancel::new();
+    assert!(matches!(
+        cancelled.step_with_checkpoint(observation(&late_origin, 5), &interrupted, &|| interrupted
+            .cancel(CancelCause::Deadline),),
+        Err(StageFailure::Cancelled(CancelCause::Deadline))
+    ));
+    assert_eq!(
+        cancelled.checkpoint().unwrap().as_bytes(),
+        before_late_origin.as_bytes(),
+        "outer cancellation restores timestamp order, tape, object slots, and checkpoint bytes"
+    );
+
+    let retry = cancelled
+        .step(observation(&late_origin, 5), &Cancel::new())
+        .unwrap();
+    let control = uninterrupted
+        .step(observation(&late_origin, 5), &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        retry.statuses[0].1.record().verdict,
+        control.statuses[0].1.record().verdict
+    );
+    assert_eq!(
+        retry.statuses[0].1.record().category,
+        control.statuses[0].1.record().category
+    );
+    assert_eq!(
+        retry.statuses[1].1.record().verdict,
+        control.statuses[1].1.record().verdict
+    );
+    assert_eq!(
+        retry.statuses[1].1.record().category,
+        control.statuses[1].1.record().category
+    );
+    assert!(retry.statuses[0].1.record().report().witness.is_none());
+    assert!(retry.statuses[0]
+        .1
+        .record()
+        .report()
+        .counterexample
+        .is_none());
+    assert_eq!(
+        cancelled.checkpoint().unwrap().as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes(),
+        "late origin resolves its own distinct object environment"
+    );
+
+    let mut resumed = crate::monitor_incremental::MonitorSession::resume(
+        compiled.unit.package(),
+        &before_late_origin,
+        open(),
+        &limits,
+        &Cancel::new(),
+    )
+    .unwrap();
+    let resumed_step = resumed
+        .step(observation(&late_origin, 5), &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        resumed_step.statuses[0].1.record().verdict,
+        control.statuses[0].1.record().verdict
+    );
+    assert_eq!(
+        resumed_step.statuses[0].1.record().category,
+        control.statuses[0].1.record().category
+    );
+    assert_eq!(
+        resumed_step.statuses[1].1.record().verdict,
+        control.statuses[1].1.record().verdict
+    );
+    assert_eq!(
+        resumed_step.statuses[1].1.record().category,
+        control.statuses[1].1.record().category
+    );
+    assert_eq!(
+        resumed.checkpoint().unwrap().as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
+
+    let before_foreign_origin = cancelled.checkpoint().unwrap();
+    let Err(StageFailure::Refused(MonitorRefusal::ClauseRefused { clause, failure })) =
+        cancelled.step(observation(&foreign_origin, 4), &Cancel::new())
+    else {
+        panic!("the c2-only origin must be refused against the c1 clause");
+    };
+    assert_eq!(clause, "Window");
+    let AdmissionFailure::Refused(record) = *failure else {
+        panic!("the foreign origin must be refused by role mapping");
+    };
+    assert_eq!(record.catalog.cause(), "wrong-role-mapping");
+    assert_eq!(
+        cancelled.checkpoint().unwrap().as_bytes(),
+        before_foreign_origin.as_bytes(),
+        "a late origin with no c1 object leaves the timestamped state unchanged"
+    );
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-643-AC-29")]
+fn later_snapshot_slot_reservation_failures_restore_all_clauses() {
+    use fsl_analyze::monitor_session::{
+        MonitorObservation, MonitorOpen, MonitorPosition, MonitorStamp, MonitorTraceKind,
+    };
+    use fsl_replay::spine::ProgressLowerBoundary;
+
+    let mut documents = ModelDocuments::new(document(false));
+    let initial = documents.start("allocation-initial", &[("c1", 0)]);
+    let next = documents.start("allocation-next", &[("c1", 2)]);
+    let source = header("filament.temporal.timestamped-event.finite-window/v1")
+        + "temporal First using t over (c: M::Counter) clock \"model-steps\" on origin { eventually[0,5] holds(c.value > 0) }\n\
+           temporal Second using t over (c: M::Counter) clock \"model-steps\" on origin { eventually[0,5] holds(c.value > 1) }";
+    let compiled = compile(&documents, source);
+    let names = ["First", "Second"];
+    let cancel = Cancel::new();
+    let limits = limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES);
+    let open = || MonitorOpen {
+        clauses: names.iter().map(|name| model_clause(name)).collect(),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(binding("model-steps")),
+        cover: None,
+        ledger: None,
+        packages: &documents.packages,
+        sources: &compiled.sources,
+        temporal_selections: &compiled.selections,
+    };
+    let observation =
+        |reference: &fsl_semantics::model::observation::DocumentRef, stamp| MonitorObservation {
+            position: MonitorPosition::Snapshot(documents.snapshots.get(reference).unwrap()),
+            stamp: Some(MonitorStamp::Tick(stamp)),
+            order_key: None,
+            missing: &[],
+        };
+    let mut failed = crate::monitor_incremental::MonitorSession::open(
+        compiled.unit.package(),
+        open(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
+    let mut control = crate::monitor_incremental::MonitorSession::open(
+        compiled.unit.package(),
+        open(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
+    for session in [&mut failed, &mut control] {
+        session.step(observation(&initial, 0), &cancel).unwrap();
+    }
+    let before = failed.checkpoint().unwrap();
+    assert_eq!(before.as_bytes(), control.checkpoint().unwrap().as_bytes());
+    let Err(StageFailure::Refused(MonitorRefusal::NativeConstruction(
+        fsl_replay::spine::NativeConstructionFailure::Allocation {
+            requested,
+            location,
+        },
+    ))) = failed.step_with_slot_allocation_failure(observation(&next, 1), &cancel, 1)
+    else {
+        panic!("slot 1 must report its environment row reservation failure");
+    };
+    assert_eq!(
+        requested,
+        2 * std::mem::size_of::<(
+            u64,
+            fsl_semantics::model::object_environment::ObjectEnvironment,
+        )>()
+    );
+    assert!(location.is_none());
+    assert_eq!(
+        failed.checkpoint().unwrap().as_bytes(),
+        before.as_bytes(),
+        "later-slot preflight refusal leaves earlier clause, tape, and ledger unchanged"
+    );
+    let retried = failed.step(observation(&next, 1), &Cancel::new()).unwrap();
+    let expected = control.step(observation(&next, 1), &Cancel::new()).unwrap();
+    assert_eq!(
+        retried
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>(),
+        expected
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>()
+    );
+    assert!(expected.statuses[0].1.is_settled());
+    assert_eq!(
+        failed.checkpoint().unwrap().as_bytes(),
+        control.checkpoint().unwrap().as_bytes()
+    );
+
+    let mut phase_failed = crate::monitor_incremental::MonitorSession::open(
+        compiled.unit.package(),
+        open(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
+    let mut phase_control = crate::monitor_incremental::MonitorSession::open(
+        compiled.unit.package(),
+        open(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
+    for session in [&mut phase_failed, &mut phase_control] {
+        session.step(observation(&initial, 0), &cancel).unwrap();
+    }
+    let before_phase_failure = phase_failed.checkpoint().unwrap();
+    assert_eq!(
+        before_phase_failure.as_bytes(),
+        phase_control.checkpoint().unwrap().as_bytes()
+    );
+    let Err(StageFailure::Refused(MonitorRefusal::NativeConstruction(
+        fsl_replay::spine::NativeConstructionFailure::Allocation {
+            requested: tape_bytes,
+            location,
+        },
+    ))) = phase_failed.step_with_test_later_slot_tape_allocation_failure(
+        observation(&next, 1),
+        &cancel,
+        1,
+    )
+    else {
+        panic!("slot 1 must fail its phase-two tape append reservation");
+    };
+    assert_eq!(
+        tape_bytes,
+        2 * std::mem::size_of::<fsl_eval::temporal::TapeEntry>()
+    );
+    assert!(location.is_none());
+    assert_eq!(
+        phase_failed.checkpoint().unwrap().as_bytes(),
+        before_phase_failure.as_bytes(),
+        "slot 0's already-mutated state is restored when slot 1's reservation fails"
+    );
+    let phase_retry = phase_failed
+        .step(observation(&next, 1), &Cancel::new())
+        .unwrap();
+    let phase_expected = phase_control
+        .step(observation(&next, 1), &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        phase_retry
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>(),
+        phase_expected
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        phase_failed.checkpoint().unwrap().as_bytes(),
+        phase_control.checkpoint().unwrap().as_bytes()
+    );
 }
 
 #[test]
@@ -935,35 +1297,56 @@ fn admitted_model_snapshot_readings_report_every_breach() {
         let mut limit = limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES);
         limit.retained_identities = 4;
         let mut session = crate::monitor_incremental::MonitorSession::open(
-            compiled.unit.package(), open(), &limit, &cancel,
+            compiled.unit.package(),
+            open(),
+            &limit,
+            &cancel,
         )
         .unwrap_or_else(|failure| panic!("{kind:?} open: {failure:?}"));
         let mut breaches = Vec::new();
         for (at, reference) in refs.iter().enumerate() {
             let stamp = match kind {
                 MonitorTraceKind::Timed => Some(MonitorStamp::Exact(
-                    fsl_package::number::ExactRational::new(i64::try_from(at).unwrap(), 1).unwrap()
+                    fsl_package::number::ExactRational::new(i64::try_from(at).unwrap(), 1).unwrap(),
                 )),
                 MonitorTraceKind::Timestamped => Some(MonitorStamp::Tick(at as u64)),
                 _ => None,
             };
-            let observation = session.step(MonitorObservation {
-                position: MonitorPosition::Snapshot(documents.snapshots.get(reference).unwrap()),
-                stamp,
-                order_key: None,
-                missing: &[],
-            }, &cancel).unwrap_or_else(|failure| panic!("{kind:?} observation {at}: {failure:?}"));
-            let asserted = matches!(kind, MonitorTraceKind::Progressed | MonitorTraceKind::Timestamped).then(|| {
-                session.assert_progress(ProgressAssertion {
-                    watermark: at as u64,
-                    completeness: ProgressCompleteness::Complete { through: at as u64 },
-                    scope: ProgressClosure::Open,
-                    execution: ProgressClosure::Open,
-                }, &cancel).unwrap_or_else(|failure| panic!("{kind:?} assertion {at}: {failure:?}"))
+            let observation = session
+                .step(
+                    MonitorObservation {
+                        position: MonitorPosition::Snapshot(
+                            documents.snapshots.get(reference).unwrap(),
+                        ),
+                        stamp,
+                        order_key: None,
+                        missing: &[],
+                    },
+                    &cancel,
+                )
+                .unwrap_or_else(|failure| panic!("{kind:?} observation {at}: {failure:?}"));
+            let asserted = matches!(
+                kind,
+                MonitorTraceKind::Progressed | MonitorTraceKind::Timestamped
+            )
+            .then(|| {
+                session
+                    .assert_progress(
+                        ProgressAssertion {
+                            watermark: at as u64,
+                            completeness: ProgressCompleteness::Complete { through: at as u64 },
+                            scope: ProgressClosure::Open,
+                            execution: ProgressClosure::Open,
+                        },
+                        &cancel,
+                    )
+                    .unwrap_or_else(|failure| panic!("{kind:?} assertion {at}: {failure:?}"))
             });
             for step in std::iter::once(observation).chain(asserted) {
                 for (name, status) in step.statuses {
-                    if step.changed.contains(&name) && status.record().category == Category::Violation {
+                    if step.changed.contains(&name)
+                        && status.record().category == Category::Violation
+                    {
                         if let Some(settlement) = status.settlement() {
                             breaches.push(settlement.reading.as_ref().unwrap().position.unwrap());
                         }
@@ -973,36 +1356,54 @@ fn admitted_model_snapshot_readings_report_every_breach() {
             if at == 3 || at == 7 {
                 let saved = session.checkpoint().unwrap();
                 if at == 7 {
-                    let doc: serde_json::Value =
-                        serde_json::from_slice(saved.as_bytes()).unwrap();
+                    let doc: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
                     let live: serde_json::Value =
                         serde_json::from_str(doc["clauses"][0]["state"].as_str().unwrap()).unwrap();
-                    assert!(live["identity_window"]["base"].as_u64().unwrap() > 0, "{kind:?}");
+                    assert!(
+                        live["identity_window"]["base"].as_u64().unwrap() > 0,
+                        "{kind:?}"
+                    );
                     assert!(live["snapshot_over"].is_string(), "{kind:?}");
                 }
                 session = crate::monitor_incremental::MonitorSession::resume(
-                    compiled.unit.package(), &saved, open(), &limit, &cancel,
-                ).unwrap_or_else(|failure| panic!("{kind:?} resume: {failure:?}"));
-                assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes(), "{kind:?}");
+                    compiled.unit.package(),
+                    &saved,
+                    open(),
+                    &limit,
+                    &cancel,
+                )
+                .unwrap_or_else(|failure| panic!("{kind:?} resume: {failure:?}"));
+                assert_eq!(
+                    session.checkpoint().unwrap().as_bytes(),
+                    saved.as_bytes(),
+                    "{kind:?}"
+                );
             }
         }
         assert_eq!(breaches, [2, 5, 6], "{kind:?}");
-        assert_eq!(session.finish(&cancel).unwrap().records[0].category, Category::Violation);
+        assert_eq!(
+            session.finish(&cancel).unwrap().records[0].category,
+            Category::Violation
+        );
     }
 }
 
 #[test]
 #[trace("FR-643-AC-11", "FSpec-FR-364-AC-30")]
 fn a_late_finite_snapshot_decision_cites_the_retained_prefix_and_actual_atom() {
-    use fsl_analyze::monitor_session::{MonitorObservation, MonitorOpen, MonitorPosition, MonitorTraceKind};
+    use fsl_analyze::monitor_session::{
+        MonitorObservation, MonitorOpen, MonitorPosition, MonitorTraceKind,
+    };
     use fsl_replay::spine::ProgressLowerBoundary;
 
     let mut documents = ModelDocuments::new(document(false));
     let references: Vec<_> = (0..8)
-        .map(|position| documents.start(
-            &format!("late-{position}"),
-            &[("c1", if position == 6 { 2 } else { 0 })],
-        ))
+        .map(|position| {
+            documents.start(
+                &format!("late-{position}"),
+                &[("c1", if position == 6 { 2 } else { 0 })],
+            )
+        })
         .collect();
     let unit = compile(
         &documents,
@@ -1024,36 +1425,65 @@ fn a_late_finite_snapshot_decision_cites_the_retained_prefix_and_actual_atom() {
     let mut limits = limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES);
     limits.retained_identities = 4;
     let mut session = crate::monitor_incremental::MonitorSession::open(
-        unit.unit.package(), request(), &limits, &cancel,
-    ).unwrap();
+        unit.unit.package(),
+        request(),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
     let mut first = None;
     for (at, reference) in references.iter().enumerate() {
-        let step = session.step(MonitorObservation {
-            position: MonitorPosition::Snapshot(documents.snapshots.get(reference).unwrap()),
-            stamp: None,
-            order_key: None,
-            missing: &[],
-        }, &cancel).unwrap();
+        let step = session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Snapshot(
+                        documents.snapshots.get(reference).unwrap(),
+                    ),
+                    stamp: None,
+                    order_key: None,
+                    missing: &[],
+                },
+                &cancel,
+            )
+            .unwrap();
         if at == 6 {
             let status = &step.statuses[0].1;
             let reported = status.record().report();
-            assert_eq!(status.settlement().unwrap().reading.as_ref().unwrap().position, Some(6));
+            assert_eq!(
+                status
+                    .settlement()
+                    .unwrap()
+                    .reading
+                    .as_ref()
+                    .unwrap()
+                    .position,
+                Some(6)
+            );
             assert!(reported.decisive.is_some());
             let wire = fsl_replay::spine::write_clause_run_result(reported).unwrap();
             let wire: serde_json::Value = serde_json::from_slice(&wire).unwrap();
             let evidence = &wire["disposition"]["temporal"]["counterexample"];
             assert_eq!(evidence["omitted_prefix"], "3", "{wire}");
-            assert_eq!(evidence["prefix"][0]["document"]["identity"], "late-3", "{wire}");
+            assert_eq!(
+                evidence["prefix"][0]["document"]["identity"], "late-3",
+                "{wire}"
+            );
             first = Some(wire["disposition"].clone());
         }
         if at == 5 || at == 6 {
             let saved = session.checkpoint().unwrap();
             let doc: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
-            let live: serde_json::Value = serde_json::from_str(doc["clauses"][0]["state"].as_str().unwrap()).unwrap();
+            let live: serde_json::Value =
+                serde_json::from_str(doc["clauses"][0]["state"].as_str().unwrap()).unwrap();
             assert!(live["identity_window"]["base"].as_u64().unwrap() > 0);
             session = crate::monitor_incremental::MonitorSession::resume(
-                unit.unit.package(), &saved, request(), &limits, &cancel,
-            ).unwrap();
+                unit.unit.package(),
+                &saved,
+                request(),
+                &limits,
+                &cancel,
+            )
+            .unwrap();
             assert!(session.checkpoint().unwrap().as_bytes() == saved.as_bytes());
         }
     }
@@ -1550,14 +1980,13 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let mut another = fsl_semantics::model::intake::ModelPackageInput::new();
     let other_bytes = crate::litmus::document();
     let fixture = FixtureContext::new();
-    let other_document =
-        fsl_model_intake::parse_document(
-            &other_bytes,
-            fsl_model_intake::IntakeLimits::default(),
-            fixture.bounds(),
-            fixture.storage(),
-        )
-            .expect("the other model is a valid domain document");
+    let other_document = fsl_model_intake::parse_document(
+        &other_bytes,
+        fsl_model_intake::IntakeLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the other model is a valid domain document");
     assert_ne!(other_document.tree()["package"]["identity"], identity);
     another
         .insert(

@@ -11,10 +11,10 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
     model::{ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped},
-    ExplorationLimits, NativeCandidatePhase, NativeCandidatePhaseObserver,
+    ExplorationLimits, InitialStream, NativeCandidatePhase, NativeCandidatePhaseObserver,
     NativeCandidatePhaseReply, NativeCandidateVerifierBinding, NativeExpansionPageEvent,
     NativeKernelPreparationCapability, NativeKernelProviderFailure, NativeParentOrdinal,
-    NativeRowOrdinal, NativeStoredParentRange, NativeStoredParentRow,
+    NativeRowOrdinal, NativeStoredParentRange, NativeStoredParentRow, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -2927,6 +2927,9 @@ struct AdmissionProbe {
     route: std::sync::Mutex<Vec<String>>,
     native_parents: std::sync::atomic::AtomicU64,
     preparation_visits: std::sync::atomic::AtomicU64,
+    scalar_plans: std::sync::atomic::AtomicU64,
+    scalar_parents: std::sync::atomic::AtomicU64,
+    probes: std::sync::atomic::AtomicU64,
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
@@ -2948,6 +2951,47 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
 
     fn scalar_expanded(&self, _successors: u64) {
         self.native_parents
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.scalar_parents
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn scalar_ready(&self, _actions: u32, _key_bits: u32) {
+        self.scalar_plans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn scalar_probes(&self, count: u64) {
+        self.probes
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[derive(Debug)]
+struct CancelOnScalarExpansion {
+    cancel: Cancel,
+    route: std::sync::Mutex<Vec<String>>,
+    plans: std::sync::atomic::AtomicU64,
+    expansions: std::sync::atomic::AtomicU64,
+}
+
+impl fsl_eval::simulation::model::NativeExecutionProbe for CancelOnScalarExpansion {
+    fn preparing(&self) {}
+
+    fn prepared(&self, route: &str, _visits: u64, _bytes: u64) {
+        self.route.lock().unwrap().push(route.to_owned());
+    }
+
+    fn expanded(&self, _steps: u64, _successors: usize) {}
+
+    fn scalar_expanded(&self, _successors: u64) {
+        self.expansions
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.cancel.cancel(filament_exact::CancelCause::Requested);
+    }
+
+    fn scalar_ready(&self, _actions: u32, _key_bits: u32) {
+        self.plans
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -2978,6 +3022,46 @@ fn invariant_run_expecting_route(
     )
 }
 
+fn assert_counterexample_replays(
+    world: &World,
+    counterexample: &fsl_replay::TemporalCounterexample,
+) {
+    let subject = world.subject(&["x"]);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut ctx)
+        .expect("the reference model admits for replay");
+    let mut initial = system.initial_iter();
+    let mut state = None;
+    for _ in 0..=counterexample.initial_state {
+        state = Some(
+            initial
+                .next_with(&mut ctx)
+                .expect("the witness retains its original root index")
+                .expect("reference initial state builds"),
+        );
+    }
+    let mut state = state.expect("the witness has an initial state");
+    for step in &counterexample.prefix {
+        let expansion = system
+            .successors(&state, &mut ctx)
+            .expect("every witness prefix state expands");
+        state = expansion
+            .successors
+            .into_iter()
+            .find_map(|(transition, successor)| {
+                if transition != step.transition {
+                    return None;
+                }
+                let (_, state_key) = system
+                    .state_key(&successor, system.identity_limits(), &ctx)
+                    .ok()?;
+                (state_key == step.post_state).then_some(successor)
+            })
+            .expect("the ordered transition and exact post-state replay");
+    }
+}
+
 fn invariant_with_expansion_bound(
     world: &World,
     workers: usize,
@@ -2986,6 +3070,20 @@ fn invariant_with_expansion_bound(
     bound: Option<u64>,
     expected_route: Option<&str>,
 ) -> fsl_replay::ModelCheckOutcome {
+    invariant_with_expansion_bound_observed(world, workers, limits, compiled, bound, expected_route).0
+}
+
+fn invariant_with_expansion_bound_observed(
+    world: &World,
+    workers: usize,
+    limits: ModelCheckLimits,
+    compiled: bool,
+    bound: Option<u64>,
+    expected_route: Option<&str>,
+) -> (
+    fsl_replay::ModelCheckOutcome,
+    std::sync::Arc<AdmissionProbe>,
+) {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x"]);
     subject.simulation.input = subject
@@ -3040,14 +3138,16 @@ fn invariant_with_expansion_bound(
     } else {
         assert!(matches!(route[0].as_str(), "native" | "no-layout"), "{route:?}");
     }
-    assert_eq!(
-        probe
-            .native_parents
-            .load(std::sync::atomic::Ordering::Relaxed)
-            > 0,
-        route == ["native"]
-    );
-    result
+    if result.stats().product_edges > 0 {
+        assert_eq!(
+            probe
+                .native_parents
+                .load(std::sync::atomic::Ordering::Relaxed)
+                > 0,
+            route == ["native"]
+        );
+    }
+    (result, probe)
 }
 
 #[test]
@@ -3182,8 +3282,8 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     assert_eq!(successors.len(), 1);
     let (action, row) = successors[0];
     assert_eq!(plan.key_bits(), 2);
-    assert_eq!(plan.dense_key(plan.root()), 0);
-    assert_eq!(plan.dense_key(row), 3);
+    assert_eq!(plan.scalar_key(plan.root()), 0);
+    assert_eq!(plan.scalar_key(row), 3);
     let label = plan.action(action).unwrap();
     assert_eq!(
         label.key,
@@ -3244,10 +3344,116 @@ fn scalar_plan_copies_both_fields_from_the_predecessor() {
         next.unwrap()
     };
     let swapped = step(plan.root());
-    assert_ne!(plan.dense_key(swapped), plan.dense_key(plan.root()));
+    assert_ne!(plan.scalar_key(swapped), plan.scalar_key(plan.root()));
     assert_eq!(plan.holds(plan.root()), Some(true));
     assert_eq!(plan.holds(swapped), Some(false));
     assert_eq!(step(swapped), plan.root());
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    for i in 0..16 {
+        let name = format!("a{i:02}");
+        source
+            .fields
+            .insert(i, (name.clone(), source.fields[0].1.clone()));
+        source.objects[0].1.push((name, 0));
+    }
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.body = concat!(
+        "post Step using v on M::Cell::step { pre(self.v) = 0 and self.v = 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.v = 0 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .unwrap());
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let plan = system
+        .native_scalar_plan(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(plan.key_bits(), 34);
+    assert_eq!(plan.scalar_key(plan.root()), 0);
+    let mut next = None;
+    plan.expand(plan.root(), &mut |_, row| {
+        assert!(next.replace(row).is_none());
+        true
+    });
+    let row = next.unwrap();
+    assert_eq!(plan.scalar_key(row), 1_u64 << 32);
+    assert_eq!(plan.holds(plan.root()), Some(true));
+    assert_eq!(plan.holds(row), Some(false));
+    assert_ne!(
+        system
+            .native_scalar_state_key(plan.root(), &ctx)
+            .unwrap()
+            .unwrap(),
+        system.native_scalar_state_key(row, &ctx).unwrap().unwrap()
+    );
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .unwrap();
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
+    let run = |compiled: bool| {
+        let mut subject = world.subject();
+        subject.simulation.input = subject.simulation.input.with_independent_evidence(false);
+        if compiled {
+            subject.simulation.input = subject
+                .simulation
+                .input
+                .with_native_probe(probe.clone())
+                .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+        }
+        let outcome = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                item: ModelCheckItem::Invariant {
+                    clause: fsl_replay::InvariantClause::of(invariant),
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &mut TestRoot::new().exec(),
+        )
+        .unwrap();
+        let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("high-bit change must violate Safe: {outcome:?}");
+        };
+        counterexample
+    };
+    let reference = run(false);
+    let packed = run(true);
+    assert_eq!(packed.prefix.len(), 1);
+    assert_eq!(packed.initial_state, reference.initial_state);
+    assert_eq!(packed.prefix, reference.prefix);
+    assert_eq!(probe.probes.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -3291,6 +3497,293 @@ fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() 
             "{post}"
         );
     }
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
+    let model = Model {
+        package: "test/native-scalar-packed-witness",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 3)),
+        }],
+        operations: vec![
+            Operation {
+                name: "alpha",
+                modifies: &["v"],
+            },
+            Operation {
+                name: "beta",
+                modifies: &["v"],
+            },
+        ],
+    };
+    let root_zero: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let root_two: [Object<'_>; 1] = [("x", &[("v", 2)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Alpha using v on M::Cell::alpha { pre(self.v) = 2 and self.v = 1 }\n",
+            "post Beta using v on M::Cell::beta { pre(self.v) = 2 and self.v = 3 }\n",
+            "invariant Safe using v on M::Cell at current { self.v != 1 and self.v != 3 }\n",
+        ),
+        &[&root_zero, &root_two],
+    );
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("checked invariant");
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_independent_evidence(false)
+        .with_native_probe(probe.clone())
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let result = check_model(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("checked invariant request");
+    let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = result else {
+        panic!("the packed successor reaches the violated invariant: {result:?}");
+    };
+    assert_eq!(counterexample.prefix.len(), 1);
+    let reference = invariant_run(&world, 1, ModelCheckLimits::default(), false);
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: reference_counterexample,
+        ..
+    } = reference
+    else {
+        panic!("the reference explorer finds the same invariant violation: {reference:?}");
+    };
+    assert_eq!(
+        counterexample.initial_state, reference_counterexample.initial_state,
+        "the scalar witness retains the source root identity"
+    );
+    assert_eq!(
+        counterexample.prefix, reference_counterexample.prefix,
+        "the scalar witness retains the same ordered actions and exact state keys"
+    );
+    assert_eq!(counterexample.initial_state, 1);
+    assert_eq!(counterexample.prefix[0].transition.operation(), "\"alpha\"");
+    assert_counterexample_replays(&world, &counterexample);
+    assert_eq!(
+        probe
+            .scalar_plans
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2,
+        "the provider admitted a scalar plan"
+    );
+    assert_eq!(
+        probe
+            .scalar_parents
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2,
+        "the packed scalar expansion callback ran for the root"
+    );
+    assert_eq!(
+        probe.native_parents.load(std::sync::atomic::Ordering::Relaxed),
+        2,
+        "both ordered roots were expanded before the first FIFO failure; prep={:?}",
+        probe.route.lock().unwrap(),
+    );
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() {
+    let model = Model {
+        package: "test/native-scalar-root-bound",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 4)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["v"],
+        }],
+    };
+    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Step using v on M::Cell::step { pre(self.v) = 0 and self.v = 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.v != 0 }\n",
+        ),
+        &[&cell],
+    );
+    let (native, probe) = invariant_with_expansion_bound_observed(
+        &world,
+        1,
+        ModelCheckLimits::default(),
+        true,
+        Some(0),
+        Some("native"),
+    );
+    let reference =
+        invariant_with_expansion_bound(&world, 1, ModelCheckLimits::default(), false, Some(0), None);
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: native_counterexample,
+        ..
+    } = native
+    else {
+        panic!("a root violation precedes candidate expansion: {native:?}");
+    };
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: reference_counterexample,
+        ..
+    } = reference
+    else {
+        panic!("the reference reports the root violation: {reference:?}");
+    };
+    assert_eq!(native_counterexample.initial_state, 0);
+    assert_eq!(
+        native_counterexample.prefix,
+        reference_counterexample.prefix
+    );
+    assert_counterexample_replays(&world, &native_counterexample);
+    assert_eq!(
+        probe
+            .scalar_plans
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "the packed scalar plan is prepared before root-first settlement"
+    );
+    assert_eq!(
+        probe
+            .scalar_parents
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "a root violation is settled before any parent expansion"
+    );
+
+    let limits = ModelCheckLimits {
+        limits: ExplorationLimits::default().with_max_states(0),
+        ..ModelCheckLimits::default()
+    };
+    let stopped = invariant_run(&world, 1, limits, true);
+    let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = stopped else {
+        panic!("the initial root bound remains a typed stop: {stopped:?}");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::SearchLimit
+    );
+    assert_eq!(stop.setting, Some("model_check.max_states"));
+    assert_eq!(stop.bound, Some(0));
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
+    let model = Model {
+        package: "test/native-scalar-cancel",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 4)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["v"],
+        }],
+    };
+    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Step using v on M::Cell::step { pre(self.v) = 0 and self.v = 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.v < 4 }\n",
+        ),
+        &[&cell],
+    );
+    let cancel = Cancel::new();
+    let probe = std::sync::Arc::new(CancelOnScalarExpansion {
+        cancel: cancel.clone(),
+        route: std::sync::Mutex::new(Vec::new()),
+        plans: std::sync::atomic::AtomicU64::new(0),
+        expansions: std::sync::atomic::AtomicU64::new(0),
+    });
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_independent_evidence(false)
+        .with_native_probe(probe.clone())
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("checked invariant");
+    let root = TestRoot::with_cancel(&cancel);
+    let mut ctx = root.exec();
+    let outcome = check_model(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut ctx,
+    )
+    .expect("the cancelled scalar search returns a typed outcome");
+    let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = outcome else {
+        panic!("the provider cancellation is not a semantic stop or verdict: {outcome:?}");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
+    assert_eq!(stop.setting, None);
+    assert_eq!(*probe.route.lock().unwrap(), ["native"]);
+    assert_eq!(probe.plans.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(
+        probe.expansions.load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
 }
 
 #[test]

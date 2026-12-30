@@ -1,261 +1,146 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::time::Instant;
+use std::path::{Path, PathBuf};
 
-use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
-use fsl_bench::{
-    field_fixture::commit_possible,
-    route,
-    world::{World, AMPLE},
-};
-use fsl_eval::simulation::{
-    model::{ModelSimState, ModelSystem},
-    TransitionSystem,
-};
-use fsl_replay::spine::ModelTransitionRead;
-use fsl_replay::{
-    GraphWitness, ModelCheckLimits, OpenCause, OperationIdentities, RunEnd, StateGraphOutcome,
-};
-use serde::{Deserialize, Serialize};
+use fsl_bench::field_fixture::commit_possible;
 use serde_json::{json, Value};
 
-#[derive(Debug, Deserialize, Serialize)]
-struct Step {
-    transition: ModelTransitionRead,
-    post_state: String,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct Path {
-    initial: u32,
-    source: Value,
-    steps: Vec<Step>,
-}
-
-fn limits() -> ModelCheckLimits {
-    ModelCheckLimits {
-        witness_samples: 0,
-        ..ModelCheckLimits::default()
+pub(super) fn prepare_request(
+    directory: &Path,
+    size: usize,
+    horizon: usize,
+    required_symbolic: bool,
+) -> Result<PathBuf, String> {
+    let model = commit_possible(size);
+    write(directory, "commit.fsl", model.unit().as_bytes())?;
+    write(directory, "commit-model.json", &model.document())?;
+    write(directory, "commit-start.json", &model.snapshot())?;
+    let mut item = json!({"claim": "CommitReachable", "temporal": {
+        "max_depth": horizon, "witness_samples": 0
+    }});
+    if required_symbolic {
+        item["options"] = json!({"method": "symbolic-possible"});
+        item["backend"] = json!("en-1");
     }
-}
-
-pub(super) fn world(size: usize) -> Result<World, String> {
-    World::build_with_context(&commit_possible(size), &fsl_cst::ParserContext::new())
-        .map_err(|error| format!("QSL model admission: {error}"))
-}
-
-fn receipt(paths: &[GraphWitness]) -> Result<Vec<Path>, String> {
-    paths
-        .iter()
-        .map(|witness| {
-            let steps = witness
-                .path
-                .steps
-                .iter()
-                .map(|step| {
-                    if step.delay.is_some() {
-                        return Err("unexpected delay in untimed commit witness".to_owned());
-                    }
-                    Ok(Step {
-                        transition: ModelTransitionRead::Transition(step.transition.clone()),
-                        post_state: std::str::from_utf8(step.post_state.as_bytes())
-                            .map_err(|error| format!("QSL state key: {error}"))?
-                            .to_owned(),
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(Path {
-                initial: witness.path.initial,
-                source: serde_json::to_value(&witness.source).map_err(|error| error.to_string())?,
-                steps,
-            })
-        })
-        .collect()
-}
-
-pub(super) fn run(size: usize, horizon: usize) -> Result<Value, String> {
-    let setup = Instant::now();
-    let world = world(size)?;
-    let claim = world
-        .package
-        .checked()
-        .state_graph_claims()
-        .iter()
-        .find(|claim| claim.name() == "CommitReachable")
-        .ok_or("QSL model lacks CommitReachable")?;
-    let bounds = route::bounds(AMPLE);
-    let mut context = route::root(&bounds);
-    let limits = limits();
-    let setup_seconds = setup.elapsed().as_secs_f64();
-    let engine = Instant::now();
-    let result = check_state_graph(
-        StateGraphRequest {
-            subject: world.subject(),
-            temporal_clock_selections: Vec::new(),
-            items: vec![StateGraphItem::new(claim)],
-            reductions: Default::default(),
-            deadlock_freedom: false,
-            max_depth: Some(horizon),
-            limits,
-            workers: 1,
-            seed: None,
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            retained: None,
-        },
-        &mut context,
-    );
-    let search_seconds = engine.elapsed().as_secs_f64();
-    let run = match result {
-        Ok(run) => run,
-        Err(error) => {
-            return Ok(json!({
-                "outcome": "refused", "detail": format!("{error:?}"), "proof_strength": "none",
-                "setup_s": setup_seconds, "explicit_search_s": search_seconds,
-            }))
+    let request = json!({
+        "format": "native-analyze/1",
+        "request": {
+            "program": {"source": {"file": "commit.fsl", "authority": "bench",
+                "identity": source_identity(size, horizon),
+                "document": "CommitComparison", "formal_revision": 1}},
+            "models": [{"format": "semantic-ir/2.0.0", "source": {
+                "file": "commit-model.json", "authority": "bench",
+                "identity": format!("qsl-5084-commit-model-{size}"),
+                "document": "CommitDomain", "formal_revision": 1}}],
+            "documents": [{"file": "commit-start.json"}],
+            "items": [item]
         }
-    };
-    let [instances] = run.items.as_slice() else {
-        return Err("QSL did not return exactly the requested Possible item".into());
-    };
-    let [instance] = instances.as_slice() else {
-        return Err("QSL did not retain the one bound object instance".into());
-    };
-    let completed = matches!(&run.graph.end, RunEnd::Completed);
-    let mut value = match &instance.outcome {
-        StateGraphOutcome::NoDecision { end, open } => json!({
-            "outcome": "NoDecision", "open": format!("{open:?}"),
-            "horizon_only": matches!(end, RunEnd::Completed)
-                && open.len() == 1 && open.contains(&OpenCause::MaxDepth),
-            "proof_strength": "none",
-        }),
-        StateGraphOutcome::WitnessedUnchecked { paths, open, .. } => json!({
-            "outcome": "WitnessedUnchecked", "open": format!("{open:?}"),
-            "horizon_only": open.len() == 1 && open.contains(&OpenCause::MaxDepth),
-            "paths": receipt(paths)?, "proof_strength": "unchecked",
-        }),
-        StateGraphOutcome::Witnessed { paths, .. } => json!({
-            "outcome": "Witnessed", "paths": receipt(paths)?,
-            "proof_strength": "closed_graph_certificate",
-        }),
-        other => json!({
-            "outcome": "unexpected", "detail": format!("{other:?}"), "proof_strength": "none",
-        }),
-    };
-    value["completed"] = json!(completed);
-    value["end"] = json!(format!("{:?}", run.graph.end));
-    let stop = match &run.graph.end {
-        RunEnd::Stopped(stop) => Some(stop),
-        RunEnd::StoppedShared { stop } => Some(&***stop),
-        _ => None,
-    };
-    if let Some(stop) = stop {
-        value["stop"] = serde_json::to_value(stop.wire::<(), _>(|_| ()))
-            .map_err(|error| format!("serialize explicit stop: {error}"))?;
-    }
-    value["states"] = json!(run.graph.stats.nodes);
-    value["edges"] = json!(run.graph.stats.edges);
-    value["max_depth"] = json!(horizon);
-    value["max_states"] = json!(limits.limits.max_states);
-    value["max_transitions"] = json!(limits.limits.max_transitions);
-    value["setup_s"] = json!(setup_seconds);
-    value["explicit_search_s"] = json!(search_seconds);
-    Ok(value)
+    });
+    let request_path = directory.join("analyze.json");
+    let bytes =
+        serde_json::to_vec(&request).map_err(|error| format!("serialize request: {error}"))?;
+    write(directory, "analyze.json", &bytes)?;
+    Ok(request_path)
 }
 
-fn coordinator_committed(state: &ModelSimState) -> Result<bool, String> {
-    let mut objects = state
-        .state()
-        .populations
-        .values()
-        .filter_map(|objects| objects.get("system"));
-    let system = objects.next().ok_or("replay state lacks system object")?;
-    if objects.next().is_some() {
-        return Err("replay state has ambiguous system objects".into());
-    }
-    let mut values = system
-        .fields
-        .iter()
-        .filter(|(key, _)| key.node.rsplit('/').next() == Some("coordinator"));
-    let Some((_, value)) = values.next() else {
-        return Err("replay state lacks coordinator field".into());
-    };
-    if values.next().is_some() {
-        return Err("replay state has ambiguous coordinator fields".into());
-    }
-    match &**value {
-        filament_exact::Value::Integer(integer) => {
-            Ok(*integer == filament_exact::Integer::from(2_i64))
-        }
-        _ => Err("replay coordinator is not an integer phase".into()),
-    }
+fn source_identity(size: usize, horizon: usize) -> String {
+    format!("qsl-5084-commit-{size}-{horizon}")
+}
+
+fn write(directory: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(directory.join(name), bytes).map_err(|error| format!("write {name}: {error}"))
 }
 
 pub(super) fn validate(
-    world: &World,
-    value: &Value,
+    exit: Option<i32>,
+    outcome: &Value,
     size: usize,
     horizon: usize,
+    required_symbolic: bool,
 ) -> Result<(), String> {
-    if value["completed"] != true || value["horizon_only"] != true {
-        return Err("the explicit search did not complete with only horizon-open nodes".into());
+    let [item] = outcome["items"]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or("Driver result has no item array")?
+    else {
+        return Err("Driver did not return exactly one Possible item".into());
+    };
+    if item["claim_name"] != "CommitReachable"
+        || item["request_index"].as_u64() != Some(0)
+        || item["request"]["temporal"]["max_depth"].as_u64() != Some(horizon as u64)
+    {
+        return Err(
+            "Driver result does not identify the requested Possible item and horizon".into(),
+        );
     }
-    if horizon == size + 1 && value["outcome"] == "NoDecision" {
+    let record = &item["record"];
+    let method = item["accounting"]["tool"]["options"]["method"]
+        .as_str()
+        .or_else(|| item["accounting"]["method"].as_str())
+        .unwrap_or("missing-method");
+    let expected_method = if required_symbolic || size == 7 {
+        "symbolic-possible"
+    } else {
+        "exploration"
+    };
+    if method != expected_method {
+        return Err(format!(
+            "Possible selected method {method}, expected {expected_method}"
+        ));
+    }
+    if required_symbolic {
+        if item["request"]["backend"] != "en-1" {
+            return Err("required symbolic control lost its requested EN-1 backend".into());
+        }
+    } else if !item["request"]["options"]["method"].is_null()
+        || !item["request"]["backend"].is_null()
+    {
+        return Err("automatic Possible request unexpectedly names a method or backend".into());
+    }
+    const DRIVER_INCONCLUSIVE_EXIT: i32 = 22;
+    if exit != Some(DRIVER_INCONCLUSIVE_EXIT) || record["result"] != "inconclusive" {
+        return Err(format!(
+            "expected an inconclusive Driver result, received exit {exit:?}"
+        ));
+    }
+    if horizon == size + 1 {
+        if record["cause"]["kind"] != "bound-reached"
+            || record["cause"]["depth"].as_u64() != u64::try_from(horizon).ok()
+        {
+            return Err("shorter Possible did not return the completed bounded-open result".into());
+        }
         return Ok(());
     }
-    if horizon != size + 2 || value["outcome"] != "WitnessedUnchecked" {
-        return Err("QSL outcome differs from the required open prefix or first hit".into());
+    if record["cause"]["kind"] != "well-definedness-unchecked" || !record["certification"].is_null()
+    {
+        return Err(
+            "first-hit Possible lacks the required bounded unchecked-well-definedness result"
+                .into(),
+        );
     }
-    let paths: Vec<Path> = serde_json::from_value(value["paths"].clone())
-        .map_err(|error| format!("QSL witness receipt: {error}"))?;
-    let bounds = route::bounds(AMPLE);
-    let mut context = route::root(&bounds);
-    let system = ModelSystem::new(world.subject().simulation, &mut context)
-        .map_err(|error| format!("QSL replay setup: {error:?}"))?;
-    let operations = OperationIdentities::from_identity_texts(system.operation_identity_texts());
-    let initials = system
-        .try_initial(&mut context)
-        .map_err(|error| format!("QSL replay initial: {error:?}"))?;
-    if paths.len() != initials.len() || paths.is_empty() {
-        return Err("witness count did not match the original per-initial coverage".into());
+    if record["evidence"]["arm"] != "witness" {
+        return Err("first-hit Possible did not return production witness evidence".into());
     }
-    for (index, (path, mut state)) in paths.into_iter().zip(initials).enumerate() {
-        if usize::try_from(path.initial).ok() != Some(index) || path.steps.len() != horizon {
-            return Err("QSL witness has the wrong initial index or first-hit depth".into());
-        }
-        for (position, step) in path.steps.into_iter().enumerate() {
-            if coordinator_committed(&state)? {
-                return Err("QSL witness visits the target before its last state".into());
-            }
-            let ModelTransitionRead::Transition(expected) = step.transition else {
-                return Err("QSL witness did not name a source operation".into());
-            };
-            // FR-120 writes the operation's node URI. Restore its exact
-            // declaration identity from the checked subject before replay.
-            let expected = operations.restore(expected).map_err(|error| {
-                format!("QSL replay initial {index}, step {position}: operation identity {error:?}")
-            })?;
-            let successors = system
-                .successors(&state, &mut context)
-                .map_err(|error| format!("QSL replay expansion: {error:?}"))?;
-            let mut matched = None;
-            for (transition, successor) in successors.successors {
-                if transition == expected {
-                    let (_, key) = system
-                        .state_key(&successor, limits().identity, &context)
-                        .map_err(|error| format!("QSL replay state key: {error:?}"))?;
-                    if key.as_bytes() == step.post_state.as_bytes() {
-                        matched = Some(successor);
-                        break;
-                    }
-                }
-            }
-            state = matched.ok_or_else(|| {
-                format!("QSL replay initial {index}, step {position}: no successor with the received identity and key")
-            })?;
-        }
-        if !coordinator_committed(&state)? {
-            return Err("QSL replay did not reach the commit target".into());
+    let paths = record["evidence"]["paths"]
+        .as_array()
+        .ok_or("production Possible result has no witness paths")?;
+    if paths.len() != 1 || record["cause"]["sources"].as_array().map(Vec::len) != Some(paths.len())
+    {
+        return Err(
+            "production Possible result did not retain one replayed witness per initial state"
+                .into(),
+        );
+    }
+    for (index, path) in paths.iter().enumerate() {
+        let path = path.get("path").unwrap_or(path);
+        let steps = path["steps"]
+            .as_array()
+            .ok_or("production witness path has no step array")?;
+        let initial = path["initial"]
+            .as_str()
+            .and_then(|value| value.parse::<usize>().ok());
+        if initial != Some(index) || steps.len() != horizon {
+            return Err("production witness does not cover each initial at first-hit depth".into());
         }
     }
     Ok(())

@@ -12,7 +12,8 @@ relationships:
 ## Description
 
 When a qualified generator returns accelerated test candidates, the
-model-based tester SHALL select and replay them under the native test contract.
+model-based tester SHALL select them under the native test contract. Replay
+evidence is produced only when requested.
 
 ## Behavior
 
@@ -21,8 +22,9 @@ bounded state model. Those proposals enter after the existing boundary-partition
 follows the existing profile, FR-752 case index, invocation coordinates,
 root-selection rule and transition arguments. The CPU owner applies
 case, step, candidate and size-bound cuts, validates enabledness, interprets the native oracle and
-commits evidence in canonical case order. Only a replayed candidate may
-contribute coverage or a failure. The existing CPU shrinker operates on
+commits evidence in canonical case order. Local semantic execution validates
+actions, coverage and effects before a candidate contributes coverage or a
+failure. The existing CPU shrinker operates on
 the chosen failure under the current admissibility and causality conditions.
 
 For a separately qualified finite coverage suite, the suite owner derives the
@@ -55,11 +57,11 @@ Request-local expansion reuse may share only exact ordered expansion facts
 under the same subject, context and budget. Local execution still validates
 actions, coverage and effects; it observes cancellation and its own resource
 limits. A candidate that cannot beat the current best
-under the exact score may omit replay and effect construction only after its
+under the exact score may omit optional replay and effect construction only after its
 complete seeded native walk has been drawn and its score is known. That
 omission cannot alter the feasible denominator, an oracle result, or an earlier
 candidate's score. A chosen failing candidate SHALL replay natively before its
-witness is emitted; a stopped or disagreeing replay returns its original typed
+witness is emitted when replay evidence is requested; a stopped or disagreeing replay returns its original typed
 failure. Semantic scoring and coverage do not require replay. Ties retain the earliest ordinal. The scorer is separate from
 `run_model_based_test`: it does not suppress, reorder or replace that route's
 clause evaluations, first failure or native shrinking.

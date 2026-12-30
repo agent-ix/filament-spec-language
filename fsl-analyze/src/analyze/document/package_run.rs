@@ -4563,6 +4563,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         let time_lock_route = matches!(route.as_ref(), Some(Route::TimeLock(_)));
         let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
+        if super::super::state_graph_item::symbolic_requested(negotiated) {
+            return super::super::state_graph_item::refuse_symbolic_item(item, family);
+        }
         let stopped_item = |backend: &str, stop: filament_exact::Stop| {
             AnalyzeItem::new(
                 item.request_index,

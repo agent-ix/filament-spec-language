@@ -95,7 +95,7 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::Stop;
+use filament_exact::{Stop, StorageLease};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::InitialStream;
 use fsl_foundation::evidence::EvidenceMode;
@@ -140,7 +140,7 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::budget::Budget;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;
@@ -173,6 +173,7 @@ use smallvec::SmallVec;
 
 mod lanes;
 mod product;
+pub(super) mod scalar_seen;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
@@ -654,85 +655,6 @@ type Finding = (CounterexampleKind, usize);
 /// Each instance's monitor state and canonical bounded state after reading a
 /// position, and what the read found.
 type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
-
-/// Each instance's atom observations by canonical model state.
-type AtomReadings = BTreeMap<Vec<u8>, BTreeMap<usize, Vec<Option<AtomReading>>>>;
-
-const ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
-
-#[implements("FR-255-AC-40")]
-fn atom_reading_retained_bytes(reading: &AtomReading) -> usize {
-    let mut bytes = std::mem::size_of::<AtomReading>();
-    if let AtomReading::Undefined(cause) = reading {
-        bytes = bytes.saturating_add(match cause {
-            UndefinedCause::Kernel(_) => 0,
-            UndefinedCause::Family(record) => {
-                record.fields.iter().fold(0_usize, |total, (name, value)| {
-                    total
-                        .saturating_add(std::mem::size_of::<(&'static str, String)>())
-                        .saturating_add(name.len())
-                        .saturating_add(value.capacity())
-                        .saturating_add(64)
-                })
-            }
-            UndefinedCause::InsufficientData(_) => 0,
-        });
-    }
-    bytes
-}
-
-/// Charge and retain one atom reading before exposing it to a later cache
-/// lookup. A denied charge leaves `atom_readings` untouched.
-#[implements("FR-255-AC-40")]
-fn retain_atom_reading(
-    atom_readings: &mut AtomReadings,
-    retained: &Budget,
-    state_key: &[u8],
-    instance: usize,
-    index: usize,
-    atom_count: usize,
-    reading: AtomReading,
-) -> Result<AtomReading, AtomReadingCacheStop> {
-    let has_state = atom_readings.contains_key(state_key);
-    let has_instance = atom_readings
-        .get(state_key)
-        .is_some_and(|instances| instances.contains_key(&instance));
-    let bytes = ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES
-        .saturating_add(if has_state {
-            0
-        } else {
-            std::mem::size_of::<(Vec<u8>, AtomReadings)>().saturating_add(state_key.len())
-        })
-        .saturating_add(if has_instance {
-            0
-        } else {
-            std::mem::size_of::<(usize, Vec<Option<AtomReading>>)>().saturating_add(
-                atom_count.saturating_mul(std::mem::size_of::<Option<AtomReading>>()),
-            )
-        })
-        .saturating_add(atom_reading_retained_bytes(&reading));
-    #[cfg(feature = "test-support")]
-    fsl_eval::simulation::model::record_product_charge(
-        fsl_eval::simulation::model::ProductRouteCharge::RetainedBytes(widen(bytes)),
-    );
-    retained
-        .charge(Setting::AnalysisRetainedBytes, widen(bytes))
-        .map_err(AtomReadingCacheStop::Budget)?;
-    let slot = atom_readings
-        .entry(state_key.to_vec())
-        .or_default()
-        .entry(instance)
-        .or_insert_with(|| vec![None; atom_count])
-        .get_mut(index)
-        .ok_or(AtomReadingCacheStop::MissingSlot)?;
-    *slot = Some(reading.clone());
-    Ok(reading)
-}
-
-enum AtomReadingCacheStop {
-    Budget(BudgetStop),
-    MissingSlot,
-}
 
 /// One successor of an expansion: the transition identity's order bytes, the
 /// successor's state-key bytes, the transition (none for the
@@ -1529,11 +1451,12 @@ fn check_safety<'a>(
             max_candidates,
             #[cfg(feature = "engine-probe")]
             probe,
-            retained,
+            resident: Resident::capacity_owner(retained.held_bound(fsl_foundation::held_setting!(
+                Setting::AnalysisRetainedBytes
+            ))),
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            atom_readings: BTreeMap::new(),
             known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -1598,12 +1521,894 @@ fn check_safety<'a>(
                 // any model outside the admitted native profile.
             }
         }
+        if request.workers == 1
+            && request.max_depth.is_none()
+            && request.spill_memory_ceiling_bytes.is_none()
+            && request.fingerprint.is_none()
+            && limits == ModelCheckLimits::default()
+        {
+            if let Item::Invariant { name } = &item {
+                if let Some(outcome) = native_scalar_invariant(
+                    &system,
+                    name,
+                    limits.limits,
+                    request.subject.simulation.limits.expansion.max_candidates,
+                    ctx,
+                )? {
+                    return Ok(outcome);
+                }
+            }
+        }
         run.decide(&instances, ctx)
     })();
     outcome.map(|outcome| ModelCheckRun {
         outcome,
         system: Some(system),
     })
+}
+
+/// Consume the producer's one-worker packed scalar plan for the exact
+/// untimed, single-invariant profile. `Ok(None)` selects the general explorer
+/// before publishing any result; producer stops and allocations stay typed.
+fn native_scalar_invariant(
+    system: &ModelSystem<'_>,
+    invariant: &str,
+    limits: fsl_eval::simulation::ExplorationLimits,
+    candidate_limit: u64,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+    let mut roots = system.initial_for_search(limits.max_states, None, None, None);
+    let first_root = match roots.next_with(ctx) {
+        Some(Ok(root)) => root,
+        Some(Err(refusal)) => {
+            return native_scalar_initial_refusal(
+                refusal,
+                ctx,
+                system.max_candidates(),
+                initial_admission_stats(system),
+            )
+        }
+        None => {
+            return Ok(Some(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: RunStats::default(),
+            }));
+        }
+    };
+    let plan = match system.native_scalar_plan(&first_root, invariant, ctx) {
+        Ok(Some(plan)) => plan,
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(native_scalar_plan_refusal(error)),
+    };
+    let mut seen = scalar_seen::ScalarSeen::new(plan.key_bits(), limits.max_states, ctx.builder())?;
+    let mut rows = Vec::new();
+    let mut parents = Vec::new();
+    let mut actions = Vec::new();
+    let mut depths = Vec::new();
+    let mut root_indices = Vec::new();
+    let mut witness_path = Vec::new();
+    let mut witness_prefix = Vec::new();
+    let mut scratch = ScalarScratch::new(ctx)?;
+    let mut original_root_index = 0_usize;
+    let mut first_bad = None;
+    let mut pending_root = Some(first_root);
+    loop {
+        if let Some(outcome) = scalar_cancelled(
+            ctx,
+            RunStats {
+                product_states: widen(rows.len()),
+                ..RunStats::default()
+            },
+        ) {
+            return Ok(Some(outcome));
+        }
+        let root = match pending_root.take() {
+            Some(root) => root,
+            None => match roots.next_with(ctx) {
+                Some(Ok(root)) => root,
+                Some(Err(refusal)) => {
+                    return native_scalar_initial_refusal(
+                        refusal,
+                        ctx,
+                        system.max_candidates(),
+                        RunStats {
+                            product_states: widen(rows.len()),
+                            ..RunStats::default()
+                        },
+                    )
+                }
+                None => break,
+            },
+        };
+        let root_plan = if rows.is_empty() {
+            None
+        } else {
+            match system.native_scalar_plan(&root, invariant, ctx) {
+                Ok(Some(plan)) => Some(plan),
+                Ok(None) => return Err(fault("admitted-native-scalar-root-has-no-plan")),
+                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
+                    return native_scalar_expansion_outcome(
+                        failure,
+                        ctx,
+                        system.max_candidates(),
+                        RunStats {
+                            product_states: widen(rows.len()),
+                            ..RunStats::default()
+                        },
+                    )
+                }
+                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(record),
+                )) => {
+                    return Ok(Some(native_scalar_key_stop(
+                        record,
+                        RunStats {
+                            product_states: widen(rows.len()),
+                            ..RunStats::default()
+                        },
+                    )))
+                }
+                Err(error) => return Err(native_scalar_plan_refusal(error)),
+            }
+        };
+        let root_word = root_plan.as_ref().map_or_else(|| plan.root(), |p| p.root());
+        if root_plan.as_ref().is_some_and(|p| {
+            p.key_bits() != plan.key_bits() || p.action_count() != plan.action_count()
+        }) {
+            return Err(fault("native-scalar-root-profile-mismatch"));
+        }
+        let key = plan.scalar_key(root_word);
+        let fresh = seen.fresh(key)?;
+        if let Some(probe) = system.input().native_probe() {
+            probe.scalar_probes(1);
+        }
+        if fresh {
+            if rows.len() >= limits.max_states {
+                return Ok(Some(scalar_limit_outcome(
+                    ModelCheckLimit::MaxStates,
+                    widen(limits.max_states),
+                    RunStats::default(),
+                )));
+            }
+            scratch.grow_one(&mut rows, limits.max_states)?;
+            scratch.grow_one(&mut parents, limits.max_states)?;
+            scratch.grow_one(&mut actions, limits.max_states)?;
+            scratch.grow_one(&mut depths, limits.max_states)?;
+            scratch.grow_one(&mut root_indices, limits.max_states)?;
+            seen.mark(key)?;
+            let index = rows.len();
+            rows.push(root_word);
+            parents.push(usize::MAX);
+            actions.push(u32::MAX);
+            depths.push(0_u64);
+            root_indices.push(original_root_index);
+            match plan.holds(root_word) {
+                Some(true) => {}
+                Some(false) => {
+                    first_bad = Some(index);
+                    break;
+                }
+                None => return Err(fault("native-scalar-invariant-provider-failed")),
+            }
+        }
+        original_root_index = original_root_index
+            .checked_add(1)
+            .ok_or_else(|| fault("native-scalar-root-index-overflow"))?;
+    }
+    if rows.is_empty() {
+        return Err(fault("admitted-native-scalar-search-has-a-root"));
+    }
+
+    let mut edges = 0_u64;
+    let mut deepest = 0_u64;
+    let mut at = 0_usize;
+    while at < rows.len() {
+        if let Some(outcome) = scalar_cancelled(
+            ctx,
+            RunStats {
+                product_states: widen(rows.len()),
+                product_edges: edges,
+                depth: deepest,
+                ..RunStats::default()
+            },
+        ) {
+            return Ok(Some(outcome));
+        }
+        if first_bad == Some(at) {
+            return scalar_invariant_violation(
+                system,
+                &*plan,
+                &rows,
+                &parents,
+                &depths,
+                &actions,
+                &root_indices,
+                at,
+                edges,
+                deepest,
+                &mut witness_path,
+                &mut witness_prefix,
+                &mut scratch,
+                limits.max_states,
+                ctx,
+            );
+        }
+        // Root and prior FIFO findings precede work limits. The producer's
+        // action count is the complete operation-position ceiling; check it
+        // only when that parent's turn is reached.
+        if u64::from(plan.action_count()) > candidate_limit {
+            return Ok(Some(scalar_limit_outcome(
+                ModelCheckLimit::MaxCandidates,
+                candidate_limit,
+                RunStats {
+                    product_states: widen(rows.len()),
+                    product_edges: edges,
+                    depth: deepest,
+                    ..RunStats::default()
+                },
+            )));
+        }
+        // The sole admitted invariant is a total state finding and was
+        // evaluated at discovery. Once pending, finish the ordered producer
+        // walk without admitting later successors; the FIFO prefix decides.
+        let parent = rows[at];
+        let mut search_stop = None;
+        let mut provider_fault = false;
+        let mut scratch_failure = None;
+        let mut cancelled = None;
+        let positions = plan.expand(parent, &mut |action, successor| {
+            if cancelled.is_some()
+                || search_stop.is_some()
+                || provider_fault
+                || scratch_failure.is_some()
+            {
+                return false;
+            }
+            if let Some(source) = scalar_cancel_cause(ctx) {
+                cancelled = Some(source);
+                return false;
+            }
+            let candidate = match scalar_validate_pending_candidate(
+                &*plan,
+                &seen,
+                action,
+                successor,
+                first_bad.is_some(),
+            ) {
+                Ok(candidate) => candidate,
+                Err(_) => {
+                    provider_fault = true;
+                    return false;
+                }
+            };
+            if let Some(probe) = system.input().native_probe() {
+                probe.scalar_probes(1);
+            }
+            let key = candidate.key;
+            let fresh = candidate.fresh;
+            // Continue checking the complete producer row sequence after a
+            // bad state is pending, but do not admit any later discoveries.
+            if !fresh {
+                if first_bad.is_none() {
+                    if edges >= limits.max_transitions as u64 {
+                        search_stop = Some((
+                            ModelCheckLimit::MaxTransitions,
+                            widen(limits.max_transitions),
+                        ));
+                        return false;
+                    }
+                    edges += 1;
+                }
+                return true;
+            }
+            if !candidate.admit {
+                return true;
+            }
+            if edges >= limits.max_transitions as u64 {
+                search_stop = Some((
+                    ModelCheckLimit::MaxTransitions,
+                    widen(limits.max_transitions),
+                ));
+                return false;
+            }
+            edges += 1;
+            if rows.len() >= limits.max_states {
+                search_stop = Some((ModelCheckLimit::MaxStates, widen(limits.max_states)));
+                return false;
+            }
+            for result in [
+                scratch.grow_one(&mut rows, limits.max_states),
+                scratch.grow_one(&mut parents, limits.max_states),
+                scratch.grow_one(&mut actions, limits.max_states),
+                scratch.grow_one(&mut depths, limits.max_states),
+                scratch.grow_one(&mut root_indices, limits.max_states),
+            ] {
+                if let Err(error) = result {
+                    scratch_failure = Some(error);
+                    return false;
+                }
+            }
+            if let Err(error) = seen.mark(key) {
+                scratch_failure = Some(error);
+                return false;
+            }
+            let index = rows.len();
+            let depth = depths[at].saturating_add(1);
+            rows.push(successor);
+            parents.push(at);
+            actions.push(action);
+            depths.push(depth);
+            root_indices.push(root_indices[at]);
+            deepest = deepest.max(depth);
+            match plan.holds(successor) {
+                Some(true) => {}
+                Some(false) => first_bad = Some(index),
+                None => provider_fault = true,
+            }
+            !provider_fault
+        });
+        if let Some(source) = cancelled {
+            return Ok(Some(scalar_cancelled_outcome(
+                source,
+                RunStats {
+                    product_states: widen(rows.len()),
+                    product_edges: edges,
+                    depth: deepest,
+                    ..RunStats::default()
+                },
+            )));
+        }
+        if let Some(source) = scalar_cancel_cause(ctx) {
+            return Ok(Some(scalar_cancelled_outcome(
+                source,
+                RunStats {
+                    product_states: widen(rows.len()),
+                    product_edges: edges,
+                    depth: deepest,
+                    ..RunStats::default()
+                },
+            )));
+        }
+        if let Some(error) = scratch_failure {
+            return Err(error);
+        }
+        if provider_fault {
+            return Err(fault("native-scalar-provider-returned-malformed-row"));
+        }
+        if let Some((limit, bound)) = search_stop {
+            return Ok(Some(scalar_limit_outcome(
+                limit,
+                bound,
+                RunStats {
+                    product_states: widen(rows.len()),
+                    product_edges: edges,
+                    depth: deepest,
+                    ..RunStats::default()
+                },
+            )));
+        }
+        if first_bad.is_none() && u64::from(positions) > candidate_limit {
+            return Ok(Some(scalar_limit_outcome(
+                ModelCheckLimit::MaxCandidates,
+                candidate_limit,
+                RunStats {
+                    product_states: widen(rows.len()),
+                    product_edges: edges,
+                    depth: deepest,
+                    ..RunStats::default()
+                },
+            )));
+        }
+        at += 1;
+    }
+
+    if let Some(outcome) = scalar_cancelled(
+        ctx,
+        RunStats {
+            product_states: widen(rows.len()),
+            product_edges: edges,
+            depth: deepest,
+            ..RunStats::default()
+        },
+    ) {
+        return Ok(Some(outcome));
+    }
+    Ok(Some(ModelCheckOutcome::HoldsReduced {
+        reductions: Vec::new(),
+        stats: RunStats {
+            product_states: widen(rows.len()),
+            product_edges: edges,
+            depth: deepest,
+            ..RunStats::default()
+        },
+    }))
+}
+
+fn native_scalar_plan_refusal(
+    error: fsl_eval::simulation::model::ModelKeyExpansionError,
+) -> ModelCheckRefusal {
+    match error {
+        fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure) => {
+            ModelCheckRefusal::StateUnobservable(failure)
+        }
+        fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => {
+            ModelCheckRefusal::KeyConstruction(error)
+        }
+    }
+}
+
+fn native_scalar_initial_refusal(
+    refusal: InitialStateRefusal,
+    ctx: &EvalContext<'_>,
+    max_candidates: u64,
+    stats: RunStats,
+) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+    match refusal {
+        InitialStateRefusal::OverBudget(limit) => Ok(Some(scalar_limit_outcome(
+            ModelCheckLimit::MaxStates,
+            widen(limit),
+            stats,
+        ))),
+        InitialStateRefusal::Encoding(refusal) => Err(refusal.into()),
+        InitialStateRefusal::Construction(refusal) => Err(ModelCheckRefusal::Protocol(refusal)),
+        InitialStateRefusal::Expansion(failure) => {
+            native_scalar_expansion_outcome(failure, ctx, max_candidates, stats)
+        }
+    }
+}
+
+fn native_scalar_expansion_outcome(
+    failure: ExpansionFailure,
+    ctx: &EvalContext<'_>,
+    max_candidates: u64,
+    stats: RunStats,
+) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+    match expansion_stopped(failure.clone(), ctx, max_candidates)? {
+        Some(stop) => Ok(Some(ModelCheckOutcome::Stopped { stop, stats })),
+        None => Err(ModelCheckRefusal::StateUnobservable(failure)),
+    }
+}
+
+fn native_scalar_key_stop(record: StopRecord, stats: RunStats) -> ModelCheckOutcome {
+    ModelCheckOutcome::Stopped {
+        stop: record,
+        stats,
+    }
+}
+
+struct ScalarScratch {
+    lease: StorageLease,
+    bytes: u64,
+}
+
+impl ScalarScratch {
+    fn new(ctx: &EvalContext<'_>) -> Result<Self, ModelCheckRefusal> {
+        Ok(Self {
+            lease: ctx.builder().reserve(0).map_err(stopped_refusal)?,
+            bytes: 0,
+        })
+    }
+
+    /// Grow one retained vector under a single live-storage lease. The lease
+    /// changes before `try_reserve_exact`; allocator failure releases the
+    /// just-admitted increment and remains a typed allocation refusal.
+    fn grow_one<T>(&mut self, items: &mut Vec<T>, maximum: usize) -> Result<(), ModelCheckRefusal> {
+        let needed = items
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
+        if needed <= items.capacity() {
+            return Ok(());
+        }
+        if needed > maximum {
+            return Err(fault("native-scalar-retained-capacity-exceeded"));
+        }
+        let old_capacity = items.capacity();
+        let doubled = old_capacity.checked_mul(2).unwrap_or(maximum);
+        let target_capacity = needed
+            .max(if old_capacity == 0 { 4 } else { doubled })
+            .min(maximum);
+        let additional_capacity = target_capacity
+            .checked_sub(old_capacity)
+            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
+        let requested_bytes = additional_capacity
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
+        let planned_total = self
+            .bytes
+            .checked_add(
+                u64::try_from(requested_bytes)
+                    .map_err(|_| fault("native-scalar-retained-overflow"))?,
+            )
+            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
+        self.lease.resize(planned_total).map_err(stopped_refusal)?;
+        if items
+            .try_reserve_exact(target_capacity.saturating_sub(items.len()))
+            .is_err()
+        {
+            self.lease.resize(self.bytes).map_err(stopped_refusal)?;
+            return Err(ModelCheckRefusal::StateUnobservable(
+                ExpansionFailure::allocation(requested_bytes),
+            ));
+        }
+        let actual_capacity = items.capacity();
+        let actual_bytes = actual_capacity
+            .checked_sub(old_capacity)
+            .and_then(|capacity| capacity.checked_mul(std::mem::size_of::<T>()))
+            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
+        let actual_total = self
+            .bytes
+            .checked_add(
+                u64::try_from(actual_bytes)
+                    .map_err(|_| fault("native-scalar-retained-overflow"))?,
+            )
+            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
+        self.lease.resize(actual_total).map_err(stopped_refusal)?;
+        self.bytes = actual_total;
+        Ok(())
+    }
+}
+
+fn scalar_validate_candidate(
+    plan: &dyn fsl_eval::simulation::NativeScalarPlan,
+    seen: &scalar_seen::ScalarSeen,
+    action: u32,
+    successor: u64,
+) -> Result<(u64, bool), ModelCheckRefusal> {
+    if plan.action(action).is_none() {
+        return Err(fault("native-scalar-action-out-of-range"));
+    }
+    let key = plan.scalar_key(successor);
+    Ok((key, seen.fresh(key)?))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ValidatedScalarCandidate {
+    key: u64,
+    fresh: bool,
+    admit: bool,
+}
+
+fn scalar_validate_pending_candidate(
+    plan: &dyn fsl_eval::simulation::NativeScalarPlan,
+    seen: &scalar_seen::ScalarSeen,
+    action: u32,
+    successor: u64,
+    pending_bad: bool,
+) -> Result<ValidatedScalarCandidate, ModelCheckRefusal> {
+    let (key, fresh) = scalar_validate_candidate(plan, seen, action, successor)?;
+    Ok(ValidatedScalarCandidate {
+        key,
+        fresh,
+        admit: fresh && !pending_bad,
+    })
+}
+
+fn scalar_limit_outcome(limit: ModelCheckLimit, bound: u64, stats: RunStats) -> ModelCheckOutcome {
+    ModelCheckOutcome::Stopped {
+        stop: limit.stop_record(bound, None),
+        stats,
+    }
+}
+
+fn scalar_cancel_cause(ctx: &EvalContext<'_>) -> Option<filament_exact::CancelCause> {
+    let cancel = ctx.bounds().cancel();
+    cancel.poll().then(|| cancel.cause()).flatten()
+}
+
+fn scalar_cancelled_outcome(
+    source: filament_exact::CancelCause,
+    stats: RunStats,
+) -> ModelCheckOutcome {
+    ModelCheckOutcome::Stopped {
+        stop: *cancelled_stop(source),
+        stats,
+    }
+}
+
+fn scalar_cancelled(ctx: &EvalContext<'_>, stats: RunStats) -> Option<ModelCheckOutcome> {
+    scalar_cancel_cause(ctx).map(|source| scalar_cancelled_outcome(source, stats))
+}
+
+fn scalar_invariant_violation(
+    system: &ModelSystem<'_>,
+    plan: &dyn fsl_eval::simulation::NativeScalarPlan,
+    rows: &[u64],
+    parents: &[usize],
+    depths: &[u64],
+    actions: &[u32],
+    root_indices: &[usize],
+    at: usize,
+    edges: u64,
+    deepest: u64,
+    path: &mut Vec<usize>,
+    prefix: &mut Vec<ModelStep>,
+    scratch: &mut ScalarScratch,
+    max_states: usize,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+    if let Some(outcome) = scalar_cancelled(
+        ctx,
+        RunStats {
+            product_states: widen(rows.len()),
+            product_edges: edges,
+            depth: deepest,
+            ..RunStats::default()
+        },
+    ) {
+        return Ok(Some(outcome));
+    }
+    let witness_depth = *depths
+        .get(at)
+        .ok_or_else(|| fault("native-scalar-witness-depth-missing"))?;
+    path.clear();
+    let mut index = at;
+    loop {
+        if let Some(outcome) = scalar_cancelled(
+            ctx,
+            RunStats {
+                product_states: widen(rows.len()),
+                product_edges: edges,
+                depth: witness_depth,
+                ..RunStats::default()
+            },
+        ) {
+            return Ok(Some(outcome));
+        }
+        let parent = parents
+            .get(index)
+            .copied()
+            .ok_or_else(|| fault("native-scalar-witness-parent-missing"))?;
+        if parent == usize::MAX {
+            break;
+        }
+        scratch.grow_one(path, max_states)?;
+        path.push(index);
+        index = parent;
+    }
+    let initial_state = *root_indices
+        .get(index)
+        .ok_or_else(|| fault("native-scalar-witness-root-missing"))?;
+    path.reverse();
+    prefix.clear();
+    if path.len() > max_states {
+        return Err(fault("native-scalar-witness-capacity-exceeded"));
+    }
+    for index in path.iter().copied() {
+        if let Some(outcome) = scalar_cancelled(
+            ctx,
+            RunStats {
+                product_states: widen(rows.len()),
+                product_edges: edges,
+                depth: witness_depth,
+                ..RunStats::default()
+            },
+        ) {
+            return Ok(Some(outcome));
+        }
+        let action_index = *actions
+            .get(index)
+            .ok_or_else(|| fault("native-scalar-witness-action-missing"))?;
+        let action = plan
+            .action(action_index)
+            .ok_or_else(|| fault("native-scalar-witness-action-invalid"))?;
+        let row = *rows
+            .get(index)
+            .ok_or_else(|| fault("native-scalar-witness-row-missing"))?;
+        let post_state = match system.native_scalar_state_key(row, ctx) {
+            Ok(Some(key)) => key,
+            Ok(None) => return Err(fault("native-scalar-witness-key-missing")),
+            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
+                match native_scalar_expansion_outcome(
+                    failure,
+                    ctx,
+                    system.max_candidates(),
+                    RunStats {
+                        product_states: widen(rows.len()),
+                        product_edges: edges,
+                        depth: witness_depth,
+                        ..RunStats::default()
+                    },
+                )? {
+                    Some(outcome) => return Ok(Some(outcome)),
+                    None => return Err(fault("native-scalar-witness-key-not-a-stop")),
+                }
+            }
+            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                fsl_eval::simulation::model::ModelKeyError::Stopped(record),
+            )) => {
+                return Ok(Some(native_scalar_key_stop(
+                    record,
+                    RunStats {
+                        product_states: widen(rows.len()),
+                        product_edges: edges,
+                        depth: witness_depth,
+                        ..RunStats::default()
+                    },
+                )))
+            }
+            Err(error) => return Err(native_scalar_plan_refusal(error)),
+        };
+        scratch.grow_one(prefix, max_states.saturating_sub(1))?;
+        prefix.push(ModelStep {
+            transition: action.transition.clone(),
+            post_state,
+            delay: None,
+        });
+    }
+    if let Some(outcome) = scalar_cancelled(
+        ctx,
+        RunStats {
+            product_states: widen(rows.len()),
+            product_edges: edges,
+            depth: witness_depth,
+            ..RunStats::default()
+        },
+    ) {
+        return Ok(Some(outcome));
+    }
+    Ok(Some(ModelCheckOutcome::Violated {
+        counterexample: Box::new(TemporalCounterexample {
+            initial_state,
+            prefix: std::mem::take(prefix),
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: CounterexampleKind::Formula,
+            lasso: None,
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        }),
+        stats: RunStats {
+            product_states: widen(rows.len()),
+            product_edges: edges,
+            depth: witness_depth,
+            ..RunStats::default()
+        },
+    }))
+}
+
+#[cfg(test)]
+mod native_scalar_contract_tests {
+    use super::*;
+
+    struct Plan {
+        key: u32,
+        action: Option<fsl_eval::simulation::model::NativeScalarAction>,
+    }
+
+    impl fsl_eval::simulation::NativeScalarPlan for Plan {
+        fn root(&self) -> u64 {
+            0
+        }
+
+        fn key_bits(&self) -> u32 {
+            3
+        }
+
+        fn scalar_key(&self, _row: u64) -> u64 {
+            self.key.into()
+        }
+
+        fn action_count(&self) -> u32 {
+            1
+        }
+
+        fn expand(&self, _parent: u64, _emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
+            0
+        }
+
+        fn holds(&self, _state: u64) -> Option<bool> {
+            Some(true)
+        }
+
+        fn action(&self, index: u32) -> Option<&fsl_eval::simulation::model::NativeScalarAction> {
+            (index == 0).then_some(self.action.as_ref()).flatten()
+        }
+    }
+
+    fn action() -> fsl_eval::simulation::model::NativeScalarAction {
+        fsl_eval::simulation::model::NativeScalarAction {
+            key: Arc::from([]),
+            transition: ModelTransition::new(
+                "\"Step\"".to_owned(),
+                None,
+                Vec::new(),
+                filament_canonical::Limits::default(),
+            )
+            .expect("canonical test transition"),
+        }
+    }
+
+    fn seen(bits: u32) -> scalar_seen::ScalarSeen {
+        let budget =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1024);
+        scalar_seen::ScalarSeen::new(bits, 64, &budget).unwrap()
+    }
+    #[test]
+    fn native_scalar_dense_keys_reject_machine_word_padding() {
+        assert!(seen(2).fresh(4).is_err());
+        assert!(seen(6).fresh(63).is_ok());
+        assert!(seen(6).fresh(64).is_err());
+        assert!(seen(7).fresh(63).is_ok());
+    }
+
+    #[test]
+    fn native_scalar_pending_finding_still_validates_action_and_key() {
+        let valid = Plan {
+            key: 0,
+            action: Some(action()),
+        };
+        let candidate = scalar_validate_pending_candidate(&valid, &seen(3), 0, 1, true)
+            .expect("pending bad still validates a well-formed candidate");
+        assert!(candidate.fresh);
+        assert!(
+            !candidate.admit,
+            "a pending FIFO finding suppresses admission"
+        );
+
+        let missing_action = Plan {
+            key: 0,
+            action: None,
+        };
+        assert!(scalar_validate_pending_candidate(&missing_action, &seen(3), 0, 1, true).is_err());
+
+        let padded_key = Plan {
+            key: 7,
+            action: Some(action()),
+        };
+        assert!(scalar_validate_pending_candidate(&padded_key, &seen(2), 0, 1, true).is_err());
+    }
+
+    #[test]
+    fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel);
+        let mut ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
+            },
+        );
+        let mut scratch = ScalarScratch::new(&ctx).expect("zero-sized lease is admitted");
+        let mut retained = Vec::<u64>::new();
+        let refusal = scratch
+            .grow_one(&mut retained, 1)
+            .expect_err("the first capacity growth exceeds the builder budget");
+        assert!(matches!(
+            refusal,
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+        ));
+        assert_eq!(
+            retained.capacity(),
+            0,
+            "storage is refused before allocation"
+        );
+    }
+
+    #[test]
+    fn native_scalar_key_stop_keeps_admitted_run_stats() {
+        let record = StopRecord::interruption(filament_exact::CancelCause::Requested);
+        let outcome = native_scalar_key_stop(
+            record.clone(),
+            RunStats {
+                product_states: 4,
+                product_edges: 3,
+                depth: 2,
+                ..RunStats::default()
+            },
+        );
+        let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
+            panic!("a key stop remains a stopped outcome");
+        };
+        assert_eq!(stop, record);
+        assert_eq!(stats.product_states, 4);
+        assert_eq!(stats.product_edges, 3);
+        assert_eq!(stats.depth, 2);
+    }
 }
 
 /// FR-215 "Model checking a protocol subject" (ADR-027 TS-6): one EN-1 run
@@ -2800,11 +3605,12 @@ impl ProtocolRun<'_> {
             max_candidates: self.max_candidates,
             #[cfg(feature = "engine-probe")]
             probe: None,
-            retained: self.retained,
+            resident: Resident::capacity_owner(self.retained.held_bound(
+                fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes),
+            )),
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            atom_readings: BTreeMap::new(),
             known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -3191,11 +3997,12 @@ fn check_reduced<'a>(
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
                 probe: None,
-                retained,
+                resident: Resident::capacity_owner(retained.held_bound(
+                    fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes),
+                )),
                 nodes: Vec::new(),
                 reconstructions: Vec::new(),
                 canonical: Vec::new(),
-                atom_readings: BTreeMap::new(),
                 known: SeenSet::new(),
                 uncounted_edges: Vec::new(),
                 enabled: BTreeMap::new(),
@@ -4420,8 +5227,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'r super::probe::ModelCheckProbe>,
-    /// The item's allowance for the states this run stores.
-    retained: &'r Budget,
+    resident: Resident,
     nodes: Vec<Node<S::State, S::TransitionId>>,
     packing: Option<FrontierPacking<S, S::State>>,
     /// Compact state snapshots used to restore spill-mode nodes without
@@ -4430,8 +5236,6 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// For each node, each instance's canonical bounded state after reading
     /// its position; empty unless the item has canonical translations.
     canonical: Vec<Vec<BoundedState>>,
-    /// Atom values already read, by model state and instance.
-    atom_readings: AtomReadings,
     /// Each product state's index by its key: the model state's key bytes
     /// and the monitor state of each instance.
     known: SeenSet,
@@ -5107,6 +5911,37 @@ where
         Ok(())
     }
 
+    fn retained_capacity_stop(&self) -> Halt {
+        Self::stopped(
+            ModelCheckLimit::AnalysisRetainedBytes,
+            self.resident.ceiling().unwrap_or(u64::MAX),
+        )
+        .into()
+    }
+
+    fn allocation_refusal(requested: u64) -> Halt {
+        EncodingRefusal::Allocation {
+            requested: usize::try_from(requested).unwrap_or(usize::MAX),
+        }
+        .into()
+    }
+
+    fn reserve_frontier_push(&mut self) -> Step<()> {
+        match self.queue.reserve_memory_push(&self.resident) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(self.retained_capacity_stop()),
+            Err(requested) => Err(Self::allocation_refusal(requested)),
+        }
+    }
+
+    fn reserve_seen_insert(&mut self, key_len: usize) -> Step<()> {
+        match self.known.reserve_memory_insert(key_len, &self.resident) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(self.retained_capacity_stop()),
+            Err(requested) => Err(Self::allocation_refusal(requested)),
+        }
+    }
+
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
         Finish::Stopped(Box::new(limit.stop_record(value, None)))
     }
@@ -5123,48 +5958,6 @@ where
         match exec::record(ctx, stop) {
             Ok(record) => Self::stopped_by(record).into(),
             Err(stop) => stopped_refusal(stop).into(),
-        }
-    }
-
-    /// Retain an atom reading only after charging its key, map nodes, slot
-    /// vector, and owned undefined cause to the run's shared byte budget.
-    #[implements("FR-126-AC-7", "FR-255-AC-40")]
-    fn retain_atom_reading(
-        &mut self,
-        state_key: &[u8],
-        instance: usize,
-        index: usize,
-        atom_count: usize,
-        reading: AtomReading,
-    ) -> Step<AtomReading> {
-        match retain_atom_reading(
-            &mut self.atom_readings,
-            self.retained,
-            state_key,
-            instance,
-            index,
-            atom_count,
-            reading,
-        ) {
-            Ok(reading) => Ok(reading),
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit))) => Err(Self::stopped(
-                ModelCheckLimit::AnalysisRetainedBytes,
-                limit.configured_bound(),
-            )
-            .into()),
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
-                Err(Finish::Stopped(cancelled_stop(source)).into())
-            }
-            // A kernel stop stays the stop it is; the entry settles it.
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Kernel(stop))) => {
-                Err(stopped_refusal(stop).into())
-            }
-            Err(AtomReadingCacheStop::Budget(BudgetStop::NotHeld(_))) => {
-                Err(fault("a-byte-charge-names-a-held-setting").into())
-            }
-            Err(AtomReadingCacheStop::MissingSlot) => {
-                Err(fault("a-clause-atom-has-a-cache-slot").into())
-            }
         }
     }
 
@@ -5575,7 +6368,7 @@ where
                 permutation,
                 boundary: false,
             };
-            self.create(key, node, &before, None, 0, ctx)?;
+            self.create(key, node, &before, None, ctx)?;
         }
         Ok(())
     }
@@ -5863,7 +6656,7 @@ where
                         permutation,
                         boundary: false,
                     };
-                    self.create(key, node, &before, reads.next().flatten(), order.len(), ctx)?;
+                    self.create(key, node, &before, reads.next().flatten(), ctx)?;
                     if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                         break;
                     }
@@ -6446,7 +7239,6 @@ where
         mut node: Node<S::State, S::TransitionId>,
         before: &[StateId],
         read: Option<Reading>,
-        transition_bytes: usize,
         ctx: &mut EvalContext<'_>,
     ) -> Step<()> {
         let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
@@ -6567,20 +7359,6 @@ where
                 }
             }
         }
-        // Charge the logical entry before any spill record is written: the
-        // identity's width and the parent evidence do not change when their
-        // physical copies become a file range or a reconstruction path, so
-        // the retained-bytes limit is the same with spill on and off.
-        let state_identity_len = self
-            .fingerprint
-            .map_or(key.len(), |options| options.bits.byte_len());
-        self.retain(
-            widen(state_identity_len),
-            self.product_identity.len(),
-            &node,
-            &canonical,
-            transition_bytes,
-        )?;
         if spill_exact_key {
             let scratch = match &mut self.scratch {
                 Some(scratch) => scratch,
@@ -6636,6 +7414,11 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
             node.state = None;
         }
+        if self.spill_memory_ceiling_bytes.is_none() && add_known && bad.is_none() {
+            let key_len = usize::try_from(self.product_identity.len()).unwrap_or(usize::MAX);
+            self.reserve_seen_insert(key_len)?;
+        }
+        self.reserve_frontier_push()?;
         #[cfg(feature = "test-support")]
         if let Some(observe) = DISCOVERY.with(std::cell::Cell::get) {
             observe(
@@ -6678,73 +7461,6 @@ where
             None => {}
         }
         Ok(())
-    }
-
-    /// Charge the bytes of a state about to be stored (FR-255 "Retained
-    /// bytes"): the fixed overhead of an EN-1 state, then the buffers the
-    /// stored node and its coalescing entry own.
-    #[implements("FR-255-AC-40")]
-    #[implements("FR-259-AC-7")]
-    fn retain(
-        &self,
-        state_identity_len: u64,
-        product_identity_len: u64,
-        node: &Node<S::State, S::TransitionId>,
-        canonical: &[BoundedState],
-        transition_bytes: usize,
-    ) -> Step<()> {
-        let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
-        // Count the logical discovery edge even when the physical node
-        // reconstructs it. The encoded transition supplies the payload
-        // length; a root or terminal stutter has no such edge.
-        let parent_evidence = if matches!(
-            node.parent,
-            Some((_, ParentStep::Stored(_) | ParentStep::Reconstruct { .. }))
-        ) {
-            widen(transition_bytes).saturating_add(widen(size_of::<S::TransitionId>()))
-        } else {
-            0
-        };
-        let bytes = [
-            parent_evidence,
-            // The node's state identity and its composite coalescing key.
-            state_identity_len,
-            product_identity_len,
-            // The resident node and the equivalent product retain the same
-            // monitor and bounded-state widths, even when one is on disk.
-            sequence(node.monitor.len() * 2, size_of::<StateId>()),
-            sequence(canonical.len() * 2, size_of::<BoundedState>()),
-        ]
-        .into_iter()
-        .fold(EN1_STATE_OVERHEAD_BYTES, u64::saturating_add);
-        #[cfg(feature = "engine-probe")]
-        if let Some(probe) = self.probe {
-            probe.stored_state_bytes(bytes);
-            probe.stored_identity_bytes(state_identity_len.saturating_add(product_identity_len));
-        }
-        self.charge_retained(bytes)
-    }
-
-    /// Charge `bytes` against the run's retained-bytes allowance.
-    pub(super) fn charge_retained(&self, bytes: u64) -> Step<()> {
-        #[cfg(feature = "test-support")]
-        fsl_eval::simulation::model::record_product_charge(
-            fsl_eval::simulation::model::ProductRouteCharge::RetainedBytes(bytes),
-        );
-        match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
-            Ok(()) => Ok(()),
-            Err(BudgetStop::Limit(limit)) => Err(Self::stopped(
-                ModelCheckLimit::AnalysisRetainedBytes,
-                limit.configured_bound(),
-            )
-            .into()),
-            Err(BudgetStop::Cancelled(source)) => {
-                Err(Finish::Stopped(cancelled_stop(source)).into())
-            }
-            // A kernel stop stays the stop it is; the entry settles it.
-            Err(BudgetStop::Kernel(stop)) => Err(stopped_refusal(stop).into()),
-            Err(BudgetStop::NotHeld(_)) => Err(fault("a-byte-charge-names-a-held-setting").into()),
-        }
     }
 
     /// Each instance's monitor state after reading `node`'s position from
@@ -6972,60 +7688,25 @@ where
         for (index, formula_atom) in read.iter().enumerate() {
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
             self.poll(ctx)?;
-            // Spill mode already has the state's identity in its node and
-            // disk-backed seen set. Avoid retaining another full exact key
-            // per model state as an atom-reading cache key; reads are pure
-            // and can be recomputed for the spilled run.
-            let cached = if self.spill_memory_ceiling_bytes.is_none() && !reads_steps {
-                node.identity
-                    .memory()
-                    .and_then(|identity| self.atom_readings.get(identity))
-                    .and_then(|instances| instances.get(&instance))
-                    .and_then(|readings| readings.get(index))
-                    .and_then(Option::as_ref)
-                    .cloned()
-            } else {
-                None
-            };
-            let reading = match cached {
-                Some(reading) => reading,
-                None => {
-                    #[cfg(feature = "engine-probe")]
-                    if let Some(probe) = self.probe {
-                        probe.safety_atom();
-                    }
-                    let reading = letters
-                        .atom(
-                            EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
-                            binding,
-                            &self.system.atom_state(
-                                node.state
-                                    .as_ref()
-                                    .expect("new nodes retain their state while read"),
-                            ),
-                            ctx,
-                        )
-                        .map_err(|stop| match atom_refusal(stop, ctx) {
-                            Ok(refusal) => Halt::Refusal(refusal),
-                            Err(record) => Self::stopped_by(record).into(),
-                        })?;
-                    // A step read depends on the step into the node, which the
-                    // state-keyed cache does not hold.
-                    if self.spill_memory_ceiling_bytes.is_some() || reads_steps {
-                        reading
-                    } else {
-                        self.retain_atom_reading(
-                            node.identity
-                                .memory()
-                                .expect("non-spilled atom-cache keys are resident"),
-                            instance,
-                            index,
-                            atoms.len(),
-                            reading,
-                        )?
-                    }
-                }
-            };
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.probe {
+                probe.safety_atom();
+            }
+            let reading = letters
+                .atom(
+                    EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
+                    binding,
+                    &self.system.atom_state(
+                        node.state
+                            .as_ref()
+                            .expect("new nodes retain their state while read"),
+                    ),
+                    ctx,
+                )
+                .map_err(|stop| match atom_refusal(stop, ctx) {
+                    Ok(refusal) => Halt::Refusal(refusal),
+                    Err(record) => Self::stopped_by(record).into(),
+                })?;
             match reading {
                 AtomReading::True => {
                     letter = letter.with(atom);

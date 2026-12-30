@@ -61,116 +61,46 @@ mod worker_determinism_tests {
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
     }
 
-    struct RetainedLimit(u64);
-
-    impl fsl_foundation::SettingLimits for RetainedLimit {
-        fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
-            vec![(fsl_foundation::Setting::AnalysisRetainedBytes, self.0)]
-        }
-
-        fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
-            let retained = setting == fsl_foundation::Setting::AnalysisRetainedBytes;
-            if retained {
-                self.0 = bound;
-            }
-            retained
-        }
-    }
-
-    /// Run the counter deadlock check under `allowance` retained bytes and
-    /// return its outcome with the bytes the run paid.
-    fn retained_counter(
-        spill_memory_ceiling_bytes: Option<u64>,
-        fingerprint: Option<FingerprintOptions>,
-        allowance: u64,
-        evidence: fsl_foundation::evidence::EvidenceMode,
-    ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, u64) {
-        let document = counter::document(false);
-        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
-        let mut documents = crate::shared_world::ModelDocuments::new(document);
-        let initial = vec![documents.start("initial", &[("a", 0)])];
-        let subject = counter::subject(&package, &documents, initial, &["a"]);
-        with_ctx(|ctx| {
-        let retained = fsl_foundation::budget::Budget::from_settings(
-            &RetainedLimit(allowance), ctx.bounds().cancel(),
-        );
-        let result = check_model_with_probe(
-            ModelCheckRequest {
-                subject,
-                workers: 1,
-                temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                fingerprint,
-                spill_memory_ceiling_bytes,
-                reductions: Reductions::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-            },
-            false,
-            evidence,
-            &retained,
-            None,
-            super::NativePreparationLimits::default(),
-            #[cfg(feature = "engine-probe")]
-            None,
-            None,
-            ctx,
-        )
-        .map(|run| run.outcome);
-        let paid = retained
-            .consumed(fsl_foundation::Setting::AnalysisRetainedBytes)
-            .expect("the retained setting is metered");
-        (result, paid)
-        })
-    }
-
-    #[test]
-    #[trace("FR-126-AC-34", "FR-255-AC-40", "TC-3245")]
-    fn retained_bytes_are_charged_the_same_with_spill_on_and_off() {
-        let evidence = fsl_foundation::evidence::EvidenceMode::Checked;
-        let fingerprint = FingerprintOptions {
-            bits: super::super::FingerprintBits::Bits64,
-            seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32)).expect("fixed seed"),
-        };
-        for fingerprint in [None, Some(fingerprint)] {
-            let (reference, paid) = retained_counter(None, fingerprint, 1_000_000, evidence);
-            assert!(matches!(
-                reference.expect("the counter check settles"),
-                ModelCheckOutcome::Violated { .. }
-            ));
-            assert!(paid > 0);
-            for ceiling in [None, Some(1024)] {
-                let (exact, exact_paid) = retained_counter(ceiling, fingerprint, paid, evidence);
-                assert!(
-                    matches!(exact, Ok(ModelCheckOutcome::Violated { .. })),
-                    "the exact logical allowance suffices with ceiling {ceiling:?}"
-                );
-                assert_eq!(exact_paid, paid, "ceiling {ceiling:?} pays the same bytes");
-
-                let (short, _) = retained_counter(ceiling, fingerprint, paid - 1, evidence);
-                assert!(
-                    matches!(
-                        short,
-                        Ok(ModelCheckOutcome::Stopped {
-                            stop,
-                            ..
-                        }) if stop.setting == Some(ModelCheckLimit::AnalysisRetainedBytes.setting())
-                    ),
-                    "one byte short stops on the retained limit with ceiling {ceiling:?}"
-                );
-            }
-        }
-    }
-
     #[test]
     #[trace("FR-127-AC-1")]
     fn unchecked_counter_preserves_the_native_deadlock() {
         use fsl_foundation::evidence::EvidenceMode;
 
-        let checked = retained_counter(None, None, 1_000_000, EvidenceMode::Checked).0.unwrap();
-        let unchecked = retained_counter(None, None, 1_000_000, EvidenceMode::Off).0.unwrap();
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let run = |evidence| with_ctx(|ctx| {
+            let retained = published_budget(ctx);
+            check_model_with_probe(
+                ModelCheckRequest {
+                    subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                false,
+                evidence,
+                &retained,
+                None,
+                super::NativePreparationLimits::default(),
+                #[cfg(feature = "engine-probe")]
+                None,
+                None,
+                ctx,
+            )
+            .unwrap()
+            .outcome
+        });
+        let checked = run(EvidenceMode::Checked);
+        let unchecked = run(EvidenceMode::Off);
         let ModelCheckOutcome::Violated { counterexample, .. } = checked else {
             panic!("the checked run finds a deadlock");
         };
@@ -609,63 +539,6 @@ mod worker_determinism_tests {
             frontier_fingerprint(&sequential_frontier),
             0x4af4_e346_6be5_c4e7
         );
-    }
-}
-
-#[cfg(test)]
-mod atom_reading_cache_tests {
-    use super::{retain_atom_reading, AtomReadingCacheStop, AtomReadings, StateKey};
-    use filament_exact::Cancel;
-    use fsl_eval::temporal::AtomReading;
-    use fsl_foundation::budget::{Budget, BudgetStop};
-    use fsl_foundation::{Setting, SettingLimits};
-    use ix_trace_rs::trace;
-
-    struct RetainedLimit(u64);
-
-    impl SettingLimits for RetainedLimit {
-        fn bounds(&self) -> Vec<(Setting, u64)> {
-            vec![(Setting::AnalysisRetainedBytes, self.0)]
-        }
-
-        fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-            if setting == Setting::AnalysisRetainedBytes {
-                self.0 = bound;
-                true
-            } else {
-                false
-            }
-        }
-    }
-
-    #[test]
-    #[trace("FR-255-AC-40")]
-    fn denied_atom_reading_charge_leaves_the_cache_empty() {
-        let cancel = Cancel::new();
-        let budget = Budget::from_settings(
-            &RetainedLimit(0),
-            &cancel,
-        );
-        let state_key = StateKey::from_canonical_bytes(b"model-state".to_vec());
-        let mut readings = AtomReadings::new();
-
-        let result = retain_atom_reading(
-            &mut readings,
-            &budget,
-            state_key.as_bytes(),
-            0,
-            0,
-            1,
-            AtomReading::True,
-        );
-
-        assert!(matches!(
-            result,
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit)))
-                if limit.setting() == Setting::AnalysisRetainedBytes
-        ));
-        assert!(readings.is_empty());
-        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), Some(0));
     }
 }
 

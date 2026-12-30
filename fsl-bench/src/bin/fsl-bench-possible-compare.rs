@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Compare explicit bounded Possible to pinned incremental Apalache.
+//! Compare the ordinary native Possible route to pinned incremental Apalache.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
@@ -14,6 +14,53 @@ mod apalache;
 mod native;
 
 const PAIRS: usize = 5;
+const CVC5_VERSION: &str = "1.4.2";
+const CVC5_SHA256: &str = "6aecddf466552b83bb5883756c7955e0c9d5ddcc6d7f45b48c2f6e06a741b102";
+
+fn verify_digest(path: &Path, expected: &str) -> Result<(), String> {
+    let output = Command::new("/usr/bin/sha256sum")
+        .arg(path)
+        .output()
+        .map_err(|error| format!("hash {}: {error}", path.display()))?;
+    if !output.status.success()
+        || String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .next()
+            != Some(expected)
+    {
+        return Err(format!(
+            "expected {} to have SHA-256 {expected}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn verified_cvc5(path: &str) -> Result<PathBuf, String> {
+    let path = std::fs::canonicalize(path).map_err(|error| format!("resolve cvc5: {error}"))?;
+    verify_digest(&path, CVC5_SHA256)?;
+    let output = Command::new("/usr/bin/timeout")
+        .args(["--kill-after=2s", "10s"])
+        .arg(&path)
+        .arg("--version")
+        .env_clear()
+        .output()
+        .map_err(|error| format!("probe pinned cvc5: {error}"))?;
+    let version = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success()
+        || version
+            .split_whitespace()
+            .take(2)
+            .ne(["cvc5", CVC5_VERSION])
+    {
+        return Err(format!("expected cvc5 {CVC5_VERSION}, received: {version}"));
+    }
+    Ok(path)
+}
+
+fn cvc5_identity(path: &Path) -> Value {
+    json!({"path": path, "version": CVC5_VERSION, "sha256": CVC5_SHA256})
+}
 
 #[derive(Serialize)]
 struct Process {
@@ -21,13 +68,12 @@ struct Process {
     process_wall_s: f64,
     peak_rss_kib: Option<u64>,
     stdout: String,
-    stderr: String,
     stop: Option<&'static str>,
     #[serde(skip)]
     trace: Option<Result<Vec<u8>, String>>,
 }
 
-fn bounded_command(directory: &Path) -> Command {
+fn bounded_command(directory: &Path, address_space_bytes: u64) -> Command {
     let mut command = Command::new("/usr/bin/time");
     command
         .args([
@@ -39,6 +85,9 @@ fn bounded_command(directory: &Path) -> Command {
             "--kill-after=5s",
             "600s",
         ])
+        .arg("/usr/bin/prlimit")
+        .arg(format!("--as={address_space_bytes}:{address_space_bytes}"))
+        .arg("--")
         .current_dir(directory);
     command
 }
@@ -67,7 +116,6 @@ fn measure(mut command: Command, directory: &Path, apalache: bool) -> Result<Pro
         process_wall_s,
         peak_rss_kib,
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         stop,
         trace,
     })
@@ -96,22 +144,28 @@ fn observed<T>(value: Result<T, String>, received: impl FnOnce(T) -> Value) -> (
 fn row(
     tool: &apalache::Tool,
     root: &Path,
+    driver: &Path,
+    cvc5: &Path,
+    address_space_bytes: u64,
+    required_symbolic: bool,
     size: usize,
     horizon: usize,
     shorter_matched: Option<bool>,
 ) -> Result<Value, String> {
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let replay_world = native::world(size);
     let mut pairs = Vec::with_capacity(PAIRS);
     for pair in 0..PAIRS {
         let qsl_dir = root.join(format!("qsl-{size}-{horizon}-{pair}"));
         let apalache_dir = root.join(format!("apalache-{size}-{horizon}-{pair}"));
         std::fs::create_dir(&qsl_dir).map_err(|error| error.to_string())?;
         std::fs::create_dir(&apalache_dir).map_err(|error| error.to_string())?;
-        let mut qsl = bounded_command(&qsl_dir);
-        qsl.arg(&exe)
-            .args(["--native-child", &size.to_string(), &horizon.to_string()]);
-        let apalache = tool.prepare(size, horizon, &apalache_dir)?;
+        let request = native::prepare_request(&qsl_dir, size, horizon, required_symbolic)?;
+        let mut qsl = bounded_command(&qsl_dir, address_space_bytes);
+        qsl.arg(driver)
+            .arg("analyze")
+            .arg(request)
+            .env("FSL_CVC5", cvc5)
+            .args(["--format", "json"]);
+        let apalache = tool.prepare(size, horizon, &apalache_dir, address_space_bytes)?;
         let qsl_first = (size + horizon + pair) % 2 == 0;
         let (qsl, apalache) = if qsl_first {
             let qsl = measure(qsl, &qsl_dir, false);
@@ -120,17 +174,12 @@ fn row(
             let apalache = measure(apalache, &apalache_dir, true);
             (measure(qsl, &qsl_dir, false), apalache)
         };
-        let replay = Instant::now();
+        let result_check = Instant::now();
         let qsl_result = qsl.as_ref().map_err(Clone::clone).and_then(|process| {
-            if process.exit != Some(0) {
-                return Err("QSL process did not complete".into());
-            }
             let outcome: Value = serde_json::from_str(&process.stdout)
                 .map_err(|error| format!("QSL raw result: {error}"))?;
-            let validation = replay_world
-                .as_ref()
-                .map_err(Clone::clone)
-                .and_then(|world| native::validate(world, &outcome, size, horizon));
+            let validation =
+                native::validate(process.exit, &outcome, size, horizon, required_symbolic);
             Ok((outcome, validation))
         });
         let (qsl_passed, qsl_result) = match qsl_result {
@@ -140,8 +189,8 @@ fn row(
             ),
             Err(error) => (false, json!({"unmatched_reason": error})),
         };
-        let qsl_replay_s = replay.elapsed().as_secs_f64();
-        let replay = Instant::now();
+        let qsl_result_check_s = result_check.elapsed().as_secs_f64();
+        let apalache_result_check = Instant::now();
         let (apalache_passed, apalache_result) = observed(
             apalache
                 .as_ref()
@@ -149,14 +198,14 @@ fn row(
                 .and_then(|process| apalache::validate(process, size, horizon, &apalache_dir)),
             |value| value,
         );
-        let apalache_replay_s = replay.elapsed().as_secs_f64();
+        let apalache_result_check_s = apalache_result_check.elapsed().as_secs_f64();
         pairs.push(json!({
             "pair": pair + 1,
             "first": if qsl_first { "qsl" } else { "apalache" },
             "qsl": {"process": qsl.as_ref().ok(), "launch_error": qsl.as_ref().err(),
-                "receipt": qsl_result, "replay_s": qsl_replay_s, "workers": 1},
+                "receipt": qsl_result, "result_check_s": qsl_result_check_s, "workers": 1},
             "apalache": {"process": apalache.as_ref().ok(), "launch_error": apalache.as_ref().err(),
-                "receipt": apalache_result, "replay_s": apalache_replay_s, "workers": 1},
+                "receipt": apalache_result, "result_check_s": apalache_result_check_s, "workers": 1},
             "outcomes_agree": qsl_passed && apalache_passed,
         }));
     }
@@ -183,9 +232,43 @@ fn row(
         "outcomes_agree": outcomes_agree, "shorter_horizon_matched": shorter_matched,
         "first_hit_depth": (!is_shorter && matched).then_some(horizon),
         "qsl_process_median_s": qsl_median, "apalache_process_median_s": apalache_median,
-        "qsl_over_apalache": ratio, "target_met": ratio.map(|ratio| ratio <= 1.5),
+        "qsl_over_apalache": ratio, "target_met": ratio.map(|ratio| ratio <= 1.0),
         "pairs": pairs,
     }))
+}
+
+fn required_symbolic_control(
+    root: &Path,
+    driver: &Path,
+    cvc5: &Path,
+    address_space_bytes: u64,
+) -> Result<bool, String> {
+    let directory = root.join("qsl-required-symbolic-7-9");
+    std::fs::create_dir(&directory).map_err(|error| error.to_string())?;
+    let request = native::prepare_request(&directory, 7, 9, true)?;
+    let mut command = bounded_command(&directory, address_space_bytes);
+    command
+        .arg(driver)
+        .arg("analyze")
+        .arg(request)
+        .env("FSL_CVC5", cvc5)
+        .args(["--format", "json"]);
+    let process = measure(command, &directory, false)?;
+    let result = serde_json::from_str::<Value>(&process.stdout)
+        .map_err(|error| format!("symbolic control raw result: {error}"))
+        .and_then(|outcome| native::validate(process.exit, &outcome, 7, 9, true).map(|()| outcome));
+    let (matched, receipt) = match result {
+        Ok(outcome) => (true, json!({"outcome": outcome})),
+        Err(error) => (false, json!({"unmatched_reason": error})),
+    };
+    println!(
+        "{}",
+        json!({"format": "qsl.field.possible-control/v1",
+            "control": "required-symbolic-possible", "participants": 7, "horizon": 9,
+            "timing_credit": false, "matched": matched, "cvc5": cvc5_identity(cvc5),
+            "process": process, "receipt": receipt})
+    );
+    Ok(matched)
 }
 
 fn axis(size: &str, horizon: &str) -> Result<(usize, usize), String> {
@@ -200,21 +283,44 @@ fn axis(size: &str, horizon: &str) -> Result<(usize, usize), String> {
 }
 
 fn execute(arguments: &[String]) -> Result<bool, String> {
-    if let [flag, size, horizon] = arguments {
-        if flag == "--native-child" {
-            let (size, horizon) = axis(size, horizon)?;
-            println!("{}", native::run(size, horizon)?);
-            return Ok(true);
+    if let [control, driver, cvc5, address_space_bytes] = arguments {
+        if control == "required-symbolic-control" {
+            let driver = std::fs::canonicalize(driver)
+                .map_err(|error| format!("resolve Driver executable: {error}"))?;
+            let cvc5 = verified_cvc5(cvc5)?;
+            let address_space_bytes = address_space_bytes
+                .parse::<u64>()
+                .map_err(|error| format!("invalid address-space cap: {error}"))?;
+            if address_space_bytes == 0 {
+                return Err("address-space cap must be positive".into());
+            }
+            let temporary = tempfile::tempdir().map_err(|error| error.to_string())?;
+            return required_symbolic_control(
+                temporary.path(),
+                &driver,
+                &cvc5,
+                address_space_bytes,
+            );
         }
     }
-    let axes = match arguments {
-        [matrix] if matrix == "matrix" => [3, 5, 7]
+    let (axes, driver, cvc5, address_space_bytes) = match arguments {
+        [matrix, driver, cvc5, address_space_bytes] if matrix == "matrix" => ([3, 5, 7]
             .into_iter()
             .flat_map(|size| [(size, size + 1), (size, size + 2)])
-            .collect(),
-        [case, size, horizon] if case == "case" => vec![axis(size, horizon)?],
-        _ => return Err("usage: fsl-bench-possible-compare matrix | case <size> <horizon>".into()),
+            .collect(), driver, cvc5, address_space_bytes),
+        [case, size, horizon, driver, cvc5, address_space_bytes] if case == "case" =>
+            (vec![axis(size, horizon)?], driver, cvc5, address_space_bytes),
+        _ => return Err("usage: fsl-bench-possible-compare matrix <Driver fsl> <cvc5> <address-space-bytes> | case <size> <horizon> <Driver fsl> <cvc5> <address-space-bytes> | required-symbolic-control <Driver fsl> <cvc5> <address-space-bytes>".into()),
     };
+    let driver = std::fs::canonicalize(driver)
+        .map_err(|error| format!("resolve Driver executable: {error}"))?;
+    let cvc5 = verified_cvc5(cvc5)?;
+    let address_space_bytes = address_space_bytes
+        .parse::<u64>()
+        .map_err(|error| format!("invalid address-space cap: {error}"))?;
+    if address_space_bytes == 0 {
+        return Err("address-space cap must be positive".into());
+    }
     let temporary = tempfile::tempdir().map_err(|error| error.to_string())?;
     let tool = apalache::Tool::verified(temporary.path())?;
     let standalone = axes.len() == 1;
@@ -224,7 +330,17 @@ fn execute(arguments: &[String]) -> Result<bool, String> {
         let shorter_matched = shorter
             .filter(|(measured_size, _)| *measured_size == size)
             .map(|(_, matched)| matched);
-        let value = row(&tool, temporary.path(), size, horizon, shorter_matched)?;
+        let value = row(
+            &tool,
+            temporary.path(),
+            &driver,
+            &cvc5,
+            address_space_bytes,
+            false,
+            size,
+            horizon,
+            shorter_matched,
+        )?;
         if horizon == size + 1 {
             shorter = Some((size, value["matched"] == true));
         }
@@ -232,8 +348,12 @@ fn execute(arguments: &[String]) -> Result<bool, String> {
             value["matched"] == true || (standalone && value["kind"] == "witness_replay_only");
         println!(
             "{}",
-            json!({"format": "qsl.field.possible/v1", "reference": tool.identity(),
-            "caps": {"wall_seconds": 600, "kill_grace_seconds": 5}, "row": value})
+            json!({"format": "qsl.field.possible/v2", "reference": tool.identity(),
+            "qsl": {"driver": driver.display().to_string(),
+                "cvc5": cvc5_identity(&cvc5)},
+            "caps": {"wall_seconds": 600, "kill_grace_seconds": 5,
+                "qsl_address_space_bytes": address_space_bytes,
+                "apalache_address_space_bytes": address_space_bytes}, "row": value})
         );
     }
     Ok(all_valid)

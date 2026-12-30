@@ -189,112 +189,183 @@ impl<'a> super::ModelSystem<'a> {
             }
         }
 
-        let mut field_index = |field: &filament_semantic_value::declaration::FieldRef| {
-            layout
-                .objects
-                .iter()
-                .flat_map(|object| &object.variants)
-                .flat_map(|variant| &variant.fields)
-                .find(|candidate| {
-                    candidate.owner.as_ref() == Some(&field.owner) && candidate.name == field.name
-                })
-                .map(|candidate| candidate.index)
-        };
-        let mut field_domain =
-            |field: &filament_semantic_value::declaration::FieldRef,
-             meter: &mut dyn FnMut() -> Result<(), E>| {
-                let Some(candidate) = layout
-                    .objects
-                    .iter()
-                    .flat_map(|object| &object.variants)
-                    .flat_map(|variant| &variant.fields)
-                    .find(|candidate| {
-                        candidate.owner.as_ref() == Some(&field.owner)
-                            && candidate.name == field.name
-                    })
-                else {
-                    return Ok(None);
-                };
-                native_ir::clone_value_domain_metered(&candidate.domain, meter).map(Some)
-            };
-        let mut reference_index = |object_type: &EffectiveId, key: &[u8]| {
-            let mut found = None;
-            for (index, candidate) in layout.references.iter().enumerate() {
-                if candidate.reference.object_type() == object_type
-                    && candidate.reference.object().as_str().as_bytes() == key
-                {
-                    if found.is_some() {
-                        return None;
-                    }
-                    found = u32::try_from(index).ok();
-                }
-            }
-            found
-        };
-        let mut reference_value_index = |reference: &ObjectReference| {
-            layout
-                .references
-                .iter()
-                .position(|candidate| candidate.reference == *reference)
-                .and_then(|index| u32::try_from(index).ok())
-        };
-        let value_domain = |value_type: &filament_exact::ValueType,
-                            meter: &mut dyn FnMut() -> Result<(), E>| {
-            native_ir::native_value_domain_metered(
-                value_type,
-                layout,
-                &mut |integer| native_integer_bound(integer, ctx),
-                meter,
-            )
-        };
-        let mut integer_ordinal = |value: &Integer, lower: &Integer, upper: &Integer| {
-            if value < lower || value > upper {
-                return Ok(None);
-            }
-            let offset = integer_arithmetic(IntegerArithmetic::Subtract(value, lower), ctx)
-                .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?;
-            Ok(offset.to_u64())
-        };
-        match source {
-            native_ir::NativeClauseSource::Checked(body) => NativeClause::from_checked_body(
-                body,
-                entry.name.clone(),
-                entry.identity.clone(),
-                declaration,
-                parameters,
-                observation,
-                None,
-                None,
-                &mut field_index,
-                &mut field_domain,
-                &mut reference_index,
-                &mut reference_value_index,
-                value_domain,
-                &mut |value| native_integer_bound(value, ctx),
-                &mut integer_ordinal,
-                meter,
-            ),
-            native_ir::NativeClauseSource::Package(clause) => NativeClause::from_projection(
-                clause.projection(),
-                entry.name.clone(),
-                entry.identity.clone(),
-                declaration,
-                parameters,
-                observation,
-                None,
-                None,
-                &mut field_index,
-                &mut field_domain,
-                &mut reference_index,
-                &mut reference_value_index,
-                value_domain,
-                &mut |value| native_integer_bound(value, ctx),
-                &mut integer_ordinal,
-                meter,
-            ),
-        }
+        native_clause_body(
+            source,
+            (entry.name.clone(), entry.identity.clone(), declaration),
+            parameters,
+            observation,
+            layout,
+            ctx,
+            meter,
+        )
     }
 
+    /// Export a source Possible target using the same finite scalar lowering
+    /// as the checked transition clauses. Its sole local is the over object.
+    #[implements("FR-628-AC-6")]
+    pub fn native_possible_target<E>(
+        &self,
+        claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
+        layout: &NativeStateLayout,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<NativeClause>, NativeIrExportError<E>> {
+        use filament_checked::model::state_graph::StateGraphFormView;
+
+        let StateGraphFormView::Possible { target } = claim.form().view() else {
+            return Ok(None);
+        };
+        let (Some(body), Some(occurrence), Some(over)) =
+            (target.predicate_body(), claim.occurrence(), claim.over())
+        else {
+            return Ok(None);
+        };
+        let [(name, value_type)] = body.parameters() else {
+            return Ok(None);
+        };
+        let Some(declaration) = self.model.type_key(over.object().clone()).cloned() else {
+            return Ok(None);
+        };
+        let identity = occurrence.node().clone();
+        let locus = NativeSourceLocus {
+            declaration: declaration.clone(),
+            node: NativeIrNodeIdentity::Clause(identity.clone()),
+            artifact_id: None,
+            coordinates: None,
+        };
+        let parameter = NativeParameter {
+            name: Some(name.clone()),
+            declaration: None,
+            slot: 0,
+            domain: native_domain_at(value_type, layout, ctx, locus, meter)?,
+        };
+        native_clause_body(
+            native_ir::NativeClauseSource::Checked(body.body().body()),
+            (claim.name().to_owned(), identity, declaration),
+            vec![parameter],
+            NativeObservation::Current,
+            layout,
+            ctx,
+            meter,
+        )
+        .map(Some)
+    }
+}
+
+fn native_clause_body<E>(
+    source: native_ir::NativeClauseSource<'_>,
+    (name, identity, declaration): (String, NodeKey, DeclarationKey),
+    parameters: Vec<NativeParameter>,
+    observation: NativeObservation,
+    layout: &NativeStateLayout,
+    ctx: &EvalContext<'_>,
+    meter: &mut impl FnMut() -> Result<(), E>,
+) -> Result<NativeClause, NativeIrExportError<E>> {
+    let mut field_index = |field: &filament_semantic_value::declaration::FieldRef| {
+        layout
+            .objects
+            .iter()
+            .flat_map(|object| &object.variants)
+            .flat_map(|variant| &variant.fields)
+            .find(|candidate| {
+                candidate.owner.as_ref() == Some(&field.owner) && candidate.name == field.name
+            })
+            .map(|candidate| candidate.index)
+    };
+    let mut field_domain = |field: &filament_semantic_value::declaration::FieldRef,
+                            meter: &mut dyn FnMut() -> Result<(), E>| {
+        let Some(candidate) = layout
+            .objects
+            .iter()
+            .flat_map(|object| &object.variants)
+            .flat_map(|variant| &variant.fields)
+            .find(|candidate| {
+                candidate.owner.as_ref() == Some(&field.owner) && candidate.name == field.name
+            })
+        else {
+            return Ok(None);
+        };
+        native_ir::clone_value_domain_metered(&candidate.domain, meter).map(Some)
+    };
+    let mut reference_index = |object_type: &EffectiveId, key: &[u8]| {
+        let mut found = None;
+        for (index, candidate) in layout.references.iter().enumerate() {
+            if candidate.reference.object_type() == object_type
+                && candidate.reference.object().as_str().as_bytes() == key
+            {
+                if found.is_some() {
+                    return None;
+                }
+                found = u32::try_from(index).ok();
+            }
+        }
+        found
+    };
+    let mut reference_value_index = |reference: &ObjectReference| {
+        layout
+            .references
+            .iter()
+            .position(|candidate| candidate.reference == *reference)
+            .and_then(|index| u32::try_from(index).ok())
+    };
+    let value_domain = |value_type: &filament_exact::ValueType,
+                        meter: &mut dyn FnMut() -> Result<(), E>| {
+        native_ir::native_value_domain_metered(
+            value_type,
+            layout,
+            &mut |integer| native_integer_bound(integer, ctx),
+            meter,
+        )
+    };
+    let mut integer_ordinal = |value: &Integer, lower: &Integer, upper: &Integer| {
+        if value < lower || value > upper {
+            return Ok(None);
+        }
+        let offset = integer_arithmetic(IntegerArithmetic::Subtract(value, lower), ctx)
+            .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?;
+        Ok(offset.to_u64())
+    };
+    match source {
+        native_ir::NativeClauseSource::Checked(body) => NativeClause::from_checked_body(
+            body,
+            name,
+            identity,
+            declaration,
+            parameters,
+            observation,
+            None,
+            None,
+            &mut field_index,
+            &mut field_domain,
+            &mut reference_index,
+            &mut reference_value_index,
+            value_domain,
+            &mut |value| native_integer_bound(value, ctx),
+            &mut integer_ordinal,
+            meter,
+        ),
+        native_ir::NativeClauseSource::Package(clause) => NativeClause::from_projection(
+            clause.projection(),
+            name,
+            identity,
+            declaration,
+            parameters,
+            observation,
+            None,
+            None,
+            &mut field_index,
+            &mut field_domain,
+            &mut reference_index,
+            &mut reference_value_index,
+            value_domain,
+            &mut |value| native_integer_bound(value, ctx),
+            &mut integer_ordinal,
+            meter,
+        ),
+    }
+}
+
+impl<'a> super::ModelSystem<'a> {
     /// Export one checked operation, its ordered clauses, and its complete
     /// finite-universe frame description for the native transition compiler.
     #[implements("FR-1070-AC-5")]

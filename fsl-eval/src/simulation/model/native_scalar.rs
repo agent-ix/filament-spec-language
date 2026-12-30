@@ -23,8 +23,8 @@ pub trait NativeScalarPlan: Send + Sync {
     fn root(&self) -> u64;
     /// Variable field bits, excluding fixed membership and variant.
     fn key_bits(&self) -> u32;
-    /// Exact dense membership key of a root or successor from this plan.
-    fn dense_key(&self, row: u64) -> u32;
+    /// Exact variable bits. Narrow only after checking the dense table width.
+    fn scalar_key(&self, row: u64) -> u64;
     /// Number of prepared, distinct canonical labels.
     fn action_count(&self) -> u32;
     /// Emit (action index, post-state) in canonical order until false.
@@ -46,8 +46,8 @@ impl NativeScalarPlan for Observed<'_> {
     fn key_bits(&self) -> u32 {
         self.inner.key_bits()
     }
-    fn dense_key(&self, row: u64) -> u32 {
-        self.inner.dense_key(row)
+    fn scalar_key(&self, row: u64) -> u64 {
+        self.inner.scalar_key(row)
     }
     fn root(&self) -> u64 {
         self.inner.root()

@@ -2613,6 +2613,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         if let Err(original) = self.push_task(Task::Eval(root)) {
             return Err(self.diagnostic_root_stop(root, original)?);
         }
+        const CANCELLATION_POLL_INTERVAL: usize = 256;
+        let mut tasks_since_poll = CANCELLATION_POLL_INTERVAL;
         while let Some(task) = self.tasks.pop() {
             // The task's node, borrowed from the checked tree, not
             // its `Location`: a location is cloned only when a halt reports
@@ -2652,10 +2654,23 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             let on_clause_frame = self.trail.is_some() && self.frames.len() == 1;
             let stepped = match self.entry_stop.take() {
                 Some(stop) => Err(Halt::Stop(stop)),
-                None => match self.ctx.begin_dispatch() {
-                    Ok(_) => self.step(task),
-                    Err(stop) => Err(Halt::Stop(stop)),
-                },
+                None => {
+                    self.ctx
+                        .begin_dispatch()
+                        .expect("diagnostic dispatch count");
+                    let result = if tasks_since_poll >= CANCELLATION_POLL_INTERVAL {
+                        tasks_since_poll = 0;
+                        self.ctx
+                            .bounds()
+                            .poll()
+                            .map_err(Halt::Stop)
+                            .and_then(|()| self.step(task))
+                    } else {
+                        self.step(task)
+                    };
+                    tasks_since_poll += 1;
+                    result
+                }
             };
             // FR-269 (TC-3121): a call the clause's own frame makes into a
             // function body, kept so a stop inside it names the clause's call.
@@ -7989,9 +8004,9 @@ pub use named_sum::{NamedSumObserver, NamedSumSite};
 pub use named_sum::PreparedNamedPopulation;
 pub(super) use named_sum::NamedSumObservation;
 #[cfg(test)]
-mod invariants;
-#[cfg(test)]
 mod reference_lookup_tests;
+#[cfg(test)]
+mod invariants;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
 

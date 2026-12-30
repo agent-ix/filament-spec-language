@@ -13,6 +13,7 @@ use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
@@ -50,8 +51,11 @@ use fsl_replay_spine::spine::temporal_verdict::{
     trace_refusal, verdict, FiniteWindowAssessment, SharedWindowEvaluation,
 };
 use fsl_replay_spine::spine::trace_input::{
-    observation_identity, ordered_timestamped_positions, sample_index, OverObject, Timestamped,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TraceInput,
+    observation_identity, observation_identity_labels, ordered_timestamped_positions,
+    ordered_timestamped_read_positions, sample_index, OverObject, Timestamped, TimestampedCover,
+    TimestampedMissingValuation,
+    TimestampedObservation, TimestampedObservationRef, TimestampedObservationSourceRef,
+    TimestampedReadView, TraceInput,
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 
@@ -62,6 +66,35 @@ use fsl_replay_engine::source_atom as source_render;
 pub use package_selection::{
     run_package_snapshots, PackageSelectionNotRead, PackageSnapshotRequest,
 };
+
+struct TemporalInput<'a> {
+    trace: &'a TraceInput,
+    timestamped: Option<&'a TimestampedReadView<'a>>,
+}
+
+impl TemporalInput<'_> {
+    fn listed(&self) -> usize {
+        self.timestamped
+            .map_or_else(|| self.trace.listed(), TimestampedReadView::len)
+    }
+
+    fn carries_progress(&self) -> bool {
+        self.timestamped.is_some() || self.trace.carries_progress()
+    }
+
+    fn shape(&self) -> Option<TemporalTrace> {
+        self.timestamped
+            .map_or_else(|| self.trace.shape(), TimestampedReadView::shape)
+    }
+
+    fn progress(&self) -> Result<Option<(ProgressAssertion, Vec<ObservedPosition>)>, usize> {
+        match self.timestamped {
+            Some(view) => view.progress_from(0),
+            None => Ok(self.trace.progress()),
+        }
+    }
+
+}
 
 /// FR-993: the content fingerprint of the record sample whose canonical JSON
 /// text is `text`: `sha256:` and the 64 lowercase hexadecimal digits of the
@@ -107,6 +140,100 @@ pub fn sample_fingerprint_with(
         fingerprint.push_str(&format!("{byte:02x}"));
     }
     Ok(fingerprint)
+}
+
+/// A fingerprint failure with native allocation distinguished from invalid
+/// canonical input.
+pub(super) enum SampleFingerprintFailure {
+    /// The allocator refused a requested buffer size.
+    Allocation(usize),
+    /// The sample could not be read or canonically encoded.
+    Fault(filament_semantic_value::catalog::InternalFault),
+}
+
+/// Build a sample fingerprint with fallible scratch and output reservations.
+pub(super) fn sample_fingerprint_with_fallible(
+    text: &str,
+    absent: &[u64],
+) -> Result<String, SampleFingerprintFailure> {
+    let failed = || {
+        SampleFingerprintFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "temporal",
+            "content-fingerprint-failed",
+        ))
+    };
+    let mut wrapped = String::new();
+    let input = if absent.is_empty() {
+        text
+    } else {
+        let requested_atoms = absent.len().saturating_mul(std::mem::size_of::<u64>());
+        let mut atoms = Vec::new();
+        atoms
+            .try_reserve_exact(absent.len())
+            .map_err(|_| SampleFingerprintFailure::Allocation(requested_atoms))?;
+        atoms.extend_from_slice(absent);
+        atoms.sort_unstable();
+        atoms.dedup();
+        let atom_bytes = atoms.iter().fold(0_usize, |total, atom| {
+            total
+                .saturating_add(decimal_digits(*atom))
+                .saturating_add(2)
+        });
+        let requested = "{\"absent\":["
+            .len()
+            .saturating_add(atom_bytes.saturating_sub(2))
+            .saturating_add("],\"sample\":".len())
+            .saturating_add(text.len())
+            .saturating_add(1);
+        wrapped
+            .try_reserve_exact(requested)
+            .map_err(|_| SampleFingerprintFailure::Allocation(requested))?;
+        wrapped.push_str("{\"absent\":[");
+        for (index, atom) in atoms.iter().enumerate() {
+            if index != 0 {
+                wrapped.push_str(", ");
+            }
+            write!(&mut wrapped, "{atom}").map_err(|_| failed())?;
+        }
+        wrapped.push_str("],\"sample\":");
+        wrapped.push_str(text);
+        wrapped.push('}');
+        wrapped.as_str()
+    };
+    let document =
+        filament_canonical::read(input.as_bytes(), u64::MAX).map_err(|error| match error {
+            filament_canonical::ReadError::Allocation { requested } => {
+                SampleFingerprintFailure::Allocation(requested)
+            }
+            _ => failed(),
+        })?;
+    let digest = filament_canonical::sha256(&document, filament_canonical::Limits::new(u64::MAX))
+        .map_err(|error| match error {
+        filament_canonical::Error::Allocation { requested } => {
+            SampleFingerprintFailure::Allocation(requested)
+        }
+        _ => failed(),
+    })?;
+    let mut fingerprint = String::new();
+    fingerprint
+        .try_reserve_exact(71)
+        .map_err(|_| SampleFingerprintFailure::Allocation(71))?;
+    fingerprint.push_str("sha256:");
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in digest.as_bytes() {
+        fingerprint.push(char::from(HEX[usize::from(byte >> 4)]));
+        fingerprint.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    Ok(fingerprint)
+}
+
+fn decimal_digits(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
 }
 
 /// FR-330-AC-18, FR-643 Decision: a progress-carrying trace of record samples
@@ -261,6 +388,12 @@ pub(crate) fn progress_refusal(
         Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
             TemporalVerdict::ProgressLimitReached(reached),
         )),
+        Refusal::Allocation(requested) => Box::new(ClauseDisposition::TemporalRefusal(
+            TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                requested,
+                location: None,
+            }),
+        )),
     }
 }
 
@@ -287,6 +420,8 @@ pub(super) struct TemporalRun<'a> {
     pub(super) tape: Option<TapeInput<'a>>,
     /// Carried readers over observations still admitted by value.
     pub(super) values: Option<ValueReaders<'a>>,
+    /// Borrowed timestamped rows for a provisional carried run.
+    pub(super) timestamped_view: Option<&'a TimestampedReadView<'a>>,
     pub(super) model_activation: Option<&'a super::ModelActivationProbe>,
 }
 
@@ -362,7 +497,12 @@ impl ValueActivations {
         for index in self.open.iter().copied().chain(self.next..end) {
             let at = fsl_eval::temporal::TemporalPosition::new(index - base);
             let outcome = fsl_eval::temporal::evaluate_monitor_activation(
-                run.package, node, positions, shape, (at, !closing), ctx,
+                run.package,
+                node,
+                positions,
+                shape,
+                (at, !closing),
+                ctx,
             );
             self.active |= !outcome.inactive;
             match &outcome.result {
@@ -399,6 +539,9 @@ impl ValueActivations {
 pub(crate) struct TapeInput<'a> {
     /// The letters read at admission, one per position.
     pub(crate) tape: &'a fsl_eval::temporal::LetterTape,
+    /// A provisional logical order over `tape`, when the carried timestamped
+    /// state keeps its wire tape in arrival order.
+    pub(crate) view: Option<&'a dyn fsl_eval::temporal::TapeReadView>,
     /// The samples the state holds by value, by position.
     pub(crate) values: &'a BTreeMap<u64, Value>,
     /// The captures fixed at the origin activation.
@@ -452,6 +595,8 @@ pub(crate) type SnapshotRecord<'a> =
 /// admitting every snapshot again.
 #[derive(Clone, Copy)]
 pub(crate) struct SnapshotTape<'a> {
+    /// Stable-slot read view used for this provisional or committed run.
+    pub(crate) tape: &'a dyn fsl_eval::temporal::TapeReadView,
     /// The first snapshot whose admission failed, in trace order.
     pub(crate) failure: Option<&'a AdmissionFailure>,
     /// The position of the first failed snapshot admission.
@@ -474,9 +619,18 @@ pub(crate) struct CarriedAdmission {
     trace: Option<TimestampedTrace>,
     /// The ledger the last admission returned.
     ledger: Option<LedgerCarry>,
+    /// Preconstructed journal storage for canonical ledger checkpoints.
+    checkpoints: std::rc::Rc<std::cell::RefCell<Vec<Option<LedgerCheckpoint>>>>,
+    /// Branches abandoned before a later admission could attach its pruning
+    /// range to a reusable prefix.
+    pending_prune: Option<(usize, Option<usize>)>,
     /// The immutable clock selection for this clause state's package and
     /// occurrence, shared by readings of the same trace kind and binding.
-    clock: Option<(&'static str, TraceBinding, super::AuthenticatedTemporalSelection)>,
+    clock: Option<(
+        &'static str,
+        TraceBinding,
+        super::AuthenticatedTemporalSelection,
+    )>,
 }
 
 /// The ledger a carried admission returned, and what it was admitted from.
@@ -487,10 +641,83 @@ struct LedgerCarry {
     /// The binding's entry in the ledger the run returned: `start`'s covered
     /// positions with the trace's first `admitted` positions added.
     output: LedgerEntry,
+    /// Deduplication state before identity-window trimming. Reusing this is
+    /// safe only while its completeness boundary still matches `start`.
+    working: LedgerEntry,
     /// How many of the trace's positions `output` covers.
     admitted: usize,
     /// The last of them.
     last: Option<ObservedPosition>,
+    /// The latest checkpoint in the canonical branch for this carry.
+    checkpoint_tail: Option<usize>,
+    /// A discarded branch to reclaim after the enclosing monitor commit.
+    pending_prune: Option<(usize, Option<usize>)>,
+}
+
+/// One exact canonical prefix of a carried monitor admission.
+#[derive(Clone, Debug)]
+struct LedgerCheckpoint {
+    /// Number of canonical positions included in `entry`.
+    ordinal: usize,
+    /// Number of live checkpoints in this branch through this row.
+    depth: usize,
+    /// The ledger entry after admitting the prefix through `ordinal`.
+    entry: LedgerEntry,
+    /// The prefix's externally published view after its retention window.
+    output: LedgerEntry,
+    /// The last observed position in that prefix.
+    last: Option<ObservedPosition>,
+    /// Prior canonical checkpoint, allowing a late insertion to branch from
+    /// the unaffected prefix without copying checkpoint history.
+    previous: Option<usize>,
+}
+
+impl LedgerCarry {
+    /// Keep the exact checkpoint at `len`, or report that no validated prefix
+    /// exists there and the caller must perform full admission.
+    #[implements("FR-643-AC-29")]
+    fn truncate_to(
+        &mut self,
+        len: usize,
+        checkpoints: &std::rc::Rc<std::cell::RefCell<Vec<Option<LedgerCheckpoint>>>>,
+    ) -> bool {
+        if self.admitted <= len {
+            return true;
+        }
+        let Some((index, ordinal, entry, output, last)) = (|| {
+            let rows = checkpoints.borrow();
+            let mut index = self.checkpoint_tail;
+            loop {
+                let at = index?;
+                let row = rows.get(at)?.as_ref()?;
+                if row.ordinal == len {
+                    return Some((
+                        at,
+                        row.ordinal,
+                        row.entry.clone(),
+                        row.output.clone(),
+                        row.last.clone(),
+                    ));
+                }
+                if row.ordinal < len {
+                    return None;
+                }
+                index = row.previous;
+            }
+        })() else {
+            return false;
+        };
+        let old_tail = self.checkpoint_tail;
+        if self.pending_prune.is_none() && old_tail != Some(index) {
+            self.pending_prune = old_tail.map(|tail| (tail, Some(index)));
+        }
+        self.output = output;
+        self.working = entry;
+        self.admitted = ordinal;
+        self.last = last;
+        self.checkpoint_tail = Some(index);
+        true
+    }
 }
 
 /// FR-820 "No partial state": a [`CarriedAdmission`] before one call, kept
@@ -499,13 +726,18 @@ struct LedgerCarry {
 pub(crate) struct AdmissionMark {
     positions: Option<usize>,
     ledger: Option<LedgerCarry>,
+    checkpoints: std::rc::Rc<std::cell::RefCell<Vec<Option<LedgerCheckpoint>>>>,
+    checkpoint_len: usize,
+    pending_prune: Option<(usize, Option<usize>)>,
 }
 
 /// Whether `left` and `right` are one version of one entry.
+#[implements("FSpec-FR-094-AC-14", "FR-643-AC-29")]
 fn same_entry(left: Option<&LedgerEntry>, right: Option<&LedgerEntry>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => {
             left.assertion() == right.assertion()
+                && left.monitor_boundary() == right.monitor_boundary()
                 && left.covered_list().shares(right.covered_list())
         }
         (None, None) => true,
@@ -522,6 +754,65 @@ impl CarriedAdmission {
         if let Some(trace) = self.trace.as_mut() {
             trace.forget_before(first.min(trace.observed().saturating_sub(1)));
         }
+        self.prune_committed_checkpoints();
+    }
+
+    /// Release checkpoint rows made unreachable by a committed late-order
+    /// branch. The outer clause mark keeps rollback rows alive until commit.
+    #[implements("FR-643-AC-29")]
+    pub(crate) fn prune_committed_checkpoints(&mut self) {
+        if std::rc::Rc::strong_count(&self.checkpoints) != 1 {
+            return;
+        }
+        let inherited_prune = self.pending_prune.take();
+        let Some(held) = self.ledger.as_mut() else {
+            self.checkpoints.borrow_mut().clear();
+            return;
+        };
+        let held_prune = held.pending_prune.take();
+        let mut arena = self.checkpoints.borrow_mut();
+        for (mut cursor, prefix) in [held_prune, inherited_prune].into_iter().flatten() {
+            while Some(cursor) != prefix {
+                let Some(Some(row)) = arena.get_mut(cursor).map(Option::take) else {
+                    break;
+                };
+                let Some(previous) = row.previous else {
+                    break;
+                };
+                cursor = previous;
+            }
+        }
+        let live = held
+            .checkpoint_tail
+            .and_then(|tail| arena.get(tail).and_then(Option::as_ref))
+            .map_or(0, |row| row.depth);
+        if arena.len() > live.saturating_mul(2).max(16) {
+            let mut indices = Vec::new();
+            if indices.try_reserve_exact(live).is_ok() {
+                let mut index = held.checkpoint_tail;
+                while let Some(at) = index {
+                    let Some(row) = arena.get(at).and_then(Option::as_ref) else {
+                        break;
+                    };
+                    indices.push(at);
+                    index = row.previous;
+                }
+                let mut compacted = Vec::new();
+                if compacted.try_reserve_exact(indices.len()).is_ok() {
+                    let mut previous = None;
+                    for at in indices.into_iter().rev() {
+                        let Some(Some(mut row)) = arena.get_mut(at).map(Option::take) else {
+                            continue;
+                        };
+                        row.previous = previous;
+                        compacted.push(Some(row));
+                        previous = Some(compacted.len().saturating_sub(1));
+                    }
+                    held.checkpoint_tail = previous;
+                    *arena = compacted;
+                }
+            }
+        }
     }
     /// The finite-window trace the last run admitted.
     pub(super) fn trace_ref(&self) -> Option<&TimestampedTrace> {
@@ -533,6 +824,9 @@ impl CarriedAdmission {
         AdmissionMark {
             positions: self.trace.as_ref().map(TimestampedTrace::observed),
             ledger: self.ledger.clone(),
+            checkpoints: self.checkpoints.clone(),
+            checkpoint_len: self.checkpoints.borrow().len(),
+            pending_prune: self.pending_prune,
         }
     }
 
@@ -543,17 +837,53 @@ impl CarriedAdmission {
             (None, _) => self.trace = None,
             (Some(_), None) => {}
         }
+        mark.checkpoints.borrow_mut().truncate(mark.checkpoint_len);
+        self.checkpoints = mark.checkpoints;
         self.ledger = mark.ledger;
+        self.pending_prune = mark.pending_prune;
+    }
+
+    /// Keep a validated trace prefix while restoring the ledger from the
+    /// surrounding provisional transaction. This separates reusable source
+    /// custody from ledger results that must follow the caller's next input.
+    #[implements("FR-501-AC-20", "FR-643-AC-29")]
+    pub(crate) fn restore_trace_prefix(
+        &mut self,
+        mark: AdmissionMark,
+        keep: usize,
+        keep_prior_ledger: bool,
+    ) {
+        if let Some(trace) = self.trace.as_mut() {
+            trace.truncate(keep);
+        }
+        let current = self.ledger.take().and_then(|mut ledger| {
+            ledger
+                .truncate_to(keep, &self.checkpoints)
+                .then_some(ledger)
+        });
+        let prior = keep_prior_ledger
+            .then_some(mark.ledger)
+            .flatten()
+            .filter(|ledger| ledger.admitted <= keep);
+        self.ledger = current.or(prior);
     }
 
     /// Keep only the first `len` positions: the positions after them take
     /// another order (FR-501 "Canonical order").
+    #[implements("FR-643-AC-29")]
     pub(crate) fn truncate(&mut self, len: usize) {
         if let Some(trace) = self.trace.as_mut() {
             trace.truncate(len);
         }
-        if self.ledger.as_ref().is_some_and(|held| held.admitted > len) {
-            self.ledger = None;
+        if let Some(held) = self.ledger.as_mut() {
+            if held.admitted > len {
+                if !held.truncate_to(len, &self.checkpoints) {
+                    if let Some(tail) = held.checkpoint_tail {
+                        self.pending_prune = Some((tail, None));
+                    }
+                    self.ledger = None;
+                }
+            }
         }
     }
 
@@ -570,7 +900,9 @@ impl CarriedAdmission {
     ) -> (&mut TimestampedTrace, usize) {
         let end = base.saturating_add(listed);
         let from = match self.trace.as_ref() {
-            Some(trace) if (base..=end).contains(&trace.observed()) && held(trace, trace.observed()) => {
+            Some(trace)
+                if (base..=end).contains(&trace.observed()) && held(trace, trace.observed()) =>
+            {
                 trace.observed()
             }
             _ => base,
@@ -594,6 +926,7 @@ impl CarriedAdmission {
 /// one it started from, only the positions after the ones it admitted are
 /// checked and added; the result equals the whole trace's admission.
 /// Returns the ledger and the number of positions admitted.
+#[implements("FSpec-FR-094-AC-14", "FR-643-AC-29")]
 fn admit_carried_progress(
     ledger: &ProgressLedger,
     binding: &LedgerBinding,
@@ -602,90 +935,350 @@ fn admit_carried_progress(
     covered_positions: u64,
     monitor: Option<u64>,
     base: usize,
-) -> Result<(ProgressLedger, usize), Box<ClauseDisposition>> {
+    timestamped_view: Option<&TimestampedReadView<'_>>,
+) -> Result<(ProgressLedger, usize), ClauseDisposition> {
     let retained = ledger.entry(binding);
-    let listed = base.saturating_add(trace.listed());
+    let listed = base.saturating_add(timestamped_view.map_or_else(|| trace.listed(), |view| view.len()));
     let position_at = |absolute: usize| {
-        let mut position = absolute.checked_sub(base).and_then(|offset| trace.position_at(offset))?;
+        let mut position = absolute
+            .checked_sub(base)
+            .and_then(|offset| {
+                timestamped_view.map_or_else(|| trace.position_at(offset), |view| view.position_at(offset))
+            })?;
         if matches!(trace, TraceInput::Progressed { .. }) {
             position.stamp = u64::try_from(absolute).ok()?;
         }
         Some(position)
     };
-    let (mut from, covered) = match carry.ledger.as_ref() {
-        Some(held)
-            if (monitor.is_some()
-                || same_entry(retained, Some(&held.output))
-                || same_entry(retained, held.start.as_ref()))
-                && (base..=listed).contains(&held.admitted)
-                && held
-                    .admitted
-                    .checked_sub(1)
-                    .map_or(held.last.is_none(), |at| {
-                        position_at(at).as_ref() == held.last.as_ref()
-                    }) =>
-        {
-            (held.admitted, held.output.covered_list().clone())
+    let current_assertion = if let Some(view) = timestamped_view {
+        view.progress
+    } else {
+        match trace {
+        TraceInput::Progressed { progress, .. } | TraceInput::Timestamped { progress, .. } => {
+            *progress
         }
-        _ => (
-            base,
-            retained
-                .map(|entry| entry.covered_list().clone())
-                .unwrap_or_default(),
-        ),
+        _ => return Err(refused("invalid-value", BTreeMap::new())),
+        }
     };
-    if monitor.is_some() && base > 0 && carry.ledger.is_none() {
+    let prior_carry = carry.ledger.take();
+    let (mut from, covered, validated_prefix, reused_prefix, mut working) =
+        match prior_carry.as_ref() {
+            Some(held)
+                if ((same_entry(retained, held.start.as_ref())
+                    && held.working.monitor_boundary()
+                        == held.start.as_ref().and_then(LedgerEntry::monitor_boundary))
+                    || same_entry(retained, Some(&held.output)))
+                    && (base..=listed).contains(&held.admitted)
+                    && held
+                        .admitted
+                        .checked_sub(1)
+                        .map_or(held.last.is_none(), |at| {
+                            position_at(at).as_ref() == held.last.as_ref()
+                        }) =>
+            {
+                (
+                    held.admitted,
+                    held.working.covered_list().clone(),
+                    monitor.map(|_| held.working.clone()),
+                    true,
+                    held.working.clone(),
+                )
+            }
+            _ => (
+                base,
+                retained
+                    .map(|entry| entry.covered_list().clone())
+                    .unwrap_or_default(),
+                None,
+                false,
+                retained
+                    .cloned()
+                    .unwrap_or_else(|| LedgerEntry::new(current_assertion, Default::default())),
+            ),
+        };
+    let checkpoints = carry.checkpoints.clone();
+    let mut checkpoint_tail = prior_carry
+        .as_ref()
+        .filter(|_| reused_prefix)
+        .and_then(|held| held.checkpoint_tail);
+    if monitor.is_some() && !reused_prefix {
         if let Some(entry) = retained {
-            let first = entry.monitor_boundary().map_or(0, |boundary| boundary.first_position);
-            let retained_end = entry.monitor_positions().map(|(_, ordinal)| ordinal.saturating_add(1)).max().unwrap_or(first);
-            from = from.max(usize::try_from(retained_end).unwrap_or(usize::MAX)).min(listed);
+            let first = entry
+                .monitor_boundary()
+                .map_or(0, |boundary| boundary.first_position);
+            let retained_end = entry
+                .monitor_positions()
+                .map(|(_, ordinal)| ordinal.saturating_add(1))
+                .max()
+                .unwrap_or(first);
+            let retained_end = usize::try_from(retained_end).unwrap_or(usize::MAX);
+            if listed >= retained_end {
+                let candidate = base.max(retained_end).min(listed);
+                from = candidate;
+                for ((position, ordinal), order) in
+                    entry.monitor_positions().zip(entry.monitor_order())
+                {
+                    let Ok(absolute) = usize::try_from(ordinal) else {
+                        continue;
+                    };
+                    if !(base..candidate).contains(&absolute) {
+                        continue;
+                    }
+                    let same_position = position_at(absolute).as_ref() == Some(position);
+                    let listed_order = timestamped_view
+                        .and_then(|view| view.source.get(absolute.saturating_sub(base)))
+                        .and_then(|observation| observation.order_key)
+                        .map(|key| (key.authority.as_str(), key.key))
+                        .or_else(|| match trace {
+                            TraceInput::Timestamped { observations, .. } => observations
+                                .get(absolute.saturating_sub(base))
+                                .and_then(|observation| observation.order_key.as_ref())
+                                .map(|key| (key.authority.as_str(), key.key)),
+                            _ => None,
+                        });
+                    let same_order = listed_order
+                        == order.order_key.as_ref().map(|key| (key.authority.as_str(), key.key));
+                    if !same_position || !same_order {
+                        from = from.min(absolute);
+                    }
+                }
+            }
         }
     }
-    let Some((assertion, mut positions)) = trace.progress_from(from.saturating_sub(base)) else {
-        return Err(Box::new(refused("invalid-value", BTreeMap::new())));
+    let progress = match timestamped_view {
+        Some(view) => view
+            .progress_from(from.saturating_sub(base))
+            .map_err(native_allocation_disposition),
+        None => Ok(trace.progress_from(from.saturating_sub(base))),
+    };
+    let progress = progress?;
+    let Some((assertion, mut positions)) = progress else {
+        return Err(refused("invalid-value", BTreeMap::new()));
     };
     if base != 0 && matches!(trace, TraceInput::Progressed { .. }) {
         for position in &mut positions {
-            position.stamp = position.stamp.saturating_add(u64::try_from(base).unwrap_or(u64::MAX));
+            position.stamp = position
+                .stamp
+                .saturating_add(u64::try_from(base).unwrap_or(u64::MAX));
         }
     }
+    let mut suffix_checkpoints = Vec::new();
+    let mut published_suffix_checkpoints = Vec::new();
+    if monitor.is_some() {
+        suffix_checkpoints
+            .try_reserve_exact(positions.len())
+            .map_err(|_| {
+                let requested_bytes = positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<LedgerEntry>());
+                ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                    NativeConstructionFailure::Allocation {
+                        requested: requested_bytes,
+                        location: None,
+                    },
+                ))
+            })?;
+        checkpoints
+            .borrow_mut()
+            .try_reserve(positions.len())
+            .map_err(|_| {
+                let requested = positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<LedgerCheckpoint>());
+                ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                    NativeConstructionFailure::Allocation {
+                        requested,
+                        location: None,
+                    },
+                ))
+            })?;
+        published_suffix_checkpoints
+            .try_reserve_exact(positions.len())
+            .map_err(|_| {
+                let requested_bytes = positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<LedgerEntry>());
+                ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                    NativeConstructionFailure::Allocation {
+                        requested: requested_bytes,
+                        location: None,
+                    },
+                ))
+            })?;
+    }
     let updated = match monitor {
-        Some(limit) => ledger.admit_monitor_window(
+        Some(limit) => ledger.admit_monitor_window_with_fallible_order_key(
             binding,
             assertion,
             u64::try_from(from).unwrap_or(u64::MAX),
             &positions,
-            |offset| match trace {
-                TraceInput::Timestamped { observations, .. } => observations
-                    .get(from.saturating_sub(base).saturating_add(offset))?
-                    .order_key
-                    .as_ref()
-                    .map(|key| fsl_eval::temporal::OrderKey {
-                        authority: key.authority.clone(),
-                        key: key.key,
-                    }),
-                _ => None,
+            |offset| {
+                let at = from.saturating_sub(base).saturating_add(offset);
+                let key = timestamped_view
+                    .and_then(|view| view.source.get(at))
+                    .and_then(|observation| observation.order_key)
+                    .or_else(|| match trace {
+                        TraceInput::Timestamped { observations, .. } => observations
+                            .get(at)
+                            .and_then(|observation| observation.order_key.as_ref()),
+                        _ => None,
+                    });
+                let Some(key) = key else {
+                    return Ok(None);
+                };
+                let mut authority = String::new();
+                authority
+                    .try_reserve_exact(key.authority.len())
+                    .map_err(|_| key.authority.len())?;
+                authority.push_str(&key.authority);
+                Ok(Some(fsl_eval::temporal::OrderKey {
+                    authority,
+                    key: key.key,
+                }))
             },
             (limit, covered_positions),
+            validated_prefix,
+            prior_carry
+                .as_ref()
+                .filter(|_| reused_prefix)
+                .map(|held| held.output.clone()),
+            Some(&mut suffix_checkpoints),
+            Some(&mut published_suffix_checkpoints),
         ),
         None => ledger.admit_continued(binding, assertion, covered, &positions, covered_positions),
     }
     .map_err(Refusal::from)
     .map_err(|refusal| match refusal {
-        Refusal::Contradiction(contradiction) => Box::new(
-            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
+        Refusal::Contradiction(contradiction) => {
+            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into()))
+        }
+        Refusal::LimitReached(reached) => {
+            ClauseDisposition::Temporal(TemporalVerdict::ProgressLimitReached(reached))
+        }
+        Refusal::Allocation(requested) => ClauseDisposition::TemporalRefusal(
+            TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                requested,
+                location: None,
+            }),
         ),
-        Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
-            TemporalVerdict::ProgressLimitReached(reached),
-        )),
     })?;
+    if monitor.is_some() {
+        let mut arena = checkpoints.borrow_mut();
+        for (offset, (entry, output)) in suffix_checkpoints
+            .into_iter()
+            .zip(published_suffix_checkpoints)
+            .enumerate()
+        {
+            let ordinal = from.saturating_add(offset).saturating_add(1);
+            working = entry.clone();
+            let depth = checkpoint_tail
+                .and_then(|previous| arena.get(previous).and_then(Option::as_ref))
+                .map_or(0, |previous| previous.depth)
+                .saturating_add(1);
+            let index = arena.len();
+            arena.push(Some(LedgerCheckpoint {
+                ordinal,
+                depth,
+                entry,
+                output,
+                last: ordinal.checked_sub(1).and_then(position_at),
+                previous: checkpoint_tail,
+            }));
+            checkpoint_tail = Some(index);
+        }
+    } else if let Some(updated_entry) = updated.entry(binding) {
+        working = updated_entry.clone();
+    }
     carry.ledger = updated.entry(binding).map(|output| LedgerCarry {
         start: retained.cloned(),
         output: output.clone(),
+        working,
         admitted: listed,
         last: listed.checked_sub(1).and_then(position_at),
+        checkpoint_tail,
+        pending_prune: prior_carry
+            .as_ref()
+            .and_then(|held| {
+                if reused_prefix {
+                    held.pending_prune
+                } else {
+                    held.checkpoint_tail.map(|tail| (tail, None))
+                }
+            })
+            .or_else(|| carry.pending_prune.take()),
     });
     Ok((updated, positions.len()))
+}
+
+fn native_allocation_disposition(requested: usize) -> ClauseDisposition {
+    ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+        NativeConstructionFailure::Allocation {
+            requested,
+            location: None,
+        },
+    ))
+}
+
+fn materialize_timestamped_view(
+    view: &TimestampedReadView<'_>,
+) -> Result<TraceInput, ClauseDisposition> {
+    let mut observations = Vec::new();
+    let requested = view
+        .len()
+        .saturating_mul(std::mem::size_of::<TimestampedObservation>());
+    observations
+        .try_reserve_exact(view.len())
+        .map_err(|_| native_allocation_disposition(requested))?;
+    for index in 0..view.len() {
+        let observation = view
+            .source
+            .get(index)
+            .ok_or_else(|| {
+                ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal",
+                        "timestamped-view-index-is-present",
+                    ),
+                )
+            })?;
+        let mut authority = String::new();
+        authority
+            .try_reserve_exact(observation.authority.len())
+            .map_err(|_| native_allocation_disposition(observation.authority.len()))?;
+        authority.push_str(observation.authority);
+        let mut identity = String::new();
+        identity
+            .try_reserve_exact(observation.identity.len())
+            .map_err(|_| native_allocation_disposition(observation.identity.len()))?;
+        identity.push_str(observation.identity);
+        let order_key = observation
+            .order_key
+            .map(|key| {
+                let mut authority = String::new();
+                authority
+                    .try_reserve_exact(key.authority.len())
+                    .map_err(|_| native_allocation_disposition(key.authority.len()))?;
+                authority.push_str(&key.authority);
+                Ok::<_, ClauseDisposition>(fsl_replay_spine::spine::trace_input::TimestampedOrderKey {
+                    authority,
+                    key: key.key,
+                })
+            })
+            .transpose()?;
+        observations.push(TimestampedObservation {
+            document: DocumentRef {
+                authority,
+                identity,
+            },
+            stamp: observation.stamp,
+            order_key,
+        });
+    }
+    Ok(TraceInput::Timestamped {
+        observations,
+        progress: view.progress,
+        window: Box::new(view.window.clone()),
+    })
 }
 
 /// Why `over` did not resolve in the observation at position 0.
@@ -798,11 +1391,8 @@ pub(crate) fn complete_population_over_failure_from_resolution(
         Ok(_) | Err(OverMiss::NotReference) => None,
         Err(OverMiss::Universe(failure)) => Some(failure),
         Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
-            let disposition = OverMiss::Missing.disposition(over);
-            let ClauseDisposition::Admit(failure) = &disposition else {
-                unreachable!("a missing over object has an admission disposition")
-            };
-            Some(failure.clone())
+            let mut disposition = OverMiss::Missing.disposition(over);
+            disposition.take_admission()
         }
         Err(OverMiss::Missing) => None,
     }
@@ -1042,11 +1632,17 @@ fn authenticate_bare_trace(
             clock_name: clock.clock_name.to_string().into(),
             parameters: clock.clock.clone(),
         });
-    if observed_root && !derived.as_ref().is_some_and(|binding| {
-        matches!(binding.parameters, fsl_package::ClockConfiguration::EventPosition { .. })
-    }) {
+    if observed_root
+        && !derived.as_ref().is_some_and(|binding| {
+            matches!(
+                binding.parameters,
+                fsl_package::ClockConfiguration::EventPosition { .. }
+            )
+        })
+    {
         return Err(Box::new(refused(
-            "invalid-value", BTreeMap::from([("member", "binding".to_owned())]),
+            "invalid-value",
+            BTreeMap::from([("member", "binding".to_owned())]),
         )));
     }
     authenticate_binding(
@@ -1080,9 +1676,12 @@ fn authenticate_trace(
             site.kind_mismatch(trace.kind()),
         ))));
     }
-    let missing_binding = || Box::new(refused(
-        "invalid-value", BTreeMap::from([("member", "binding".to_owned())]),
-    ));
+    let missing_binding = || {
+        Box::new(refused(
+            "invalid-value",
+            BTreeMap::from([("member", "binding".to_owned())]),
+        ))
+    };
     if observed_root && authentication.is_none() {
         return Err(missing_binding());
     }
@@ -1091,12 +1690,11 @@ fn authenticate_trace(
             clause_trace_binding(site.package, clause.name(), authentication, ctx)
                 .map_err(|stop| Box::new(carried_stop(ctx, stop)))?
         }
-        (TraceInput::Finite(_), Some(authentication)) if observed_root =>
-        {
-            Some(clause_trace_binding(site.package, clause.name(), authentication, ctx)
+        (TraceInput::Finite(_), Some(authentication)) if observed_root => Some(
+            clause_trace_binding(site.package, clause.name(), authentication, ctx)
                 .map_err(|stop| Box::new(carried_stop(ctx, stop)))?
-                .ok_or_else(missing_binding)?)
-        }
+                .ok_or_else(missing_binding)?,
+        ),
         _ => None,
     };
     let binding = match trace {
@@ -1346,6 +1944,26 @@ pub(super) fn run_package_temporal_with_readers(
     values: Option<ValueReaders<'_>>,
     ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
+    run_package_temporal_with_view(request, tape, values, None, ctx)
+}
+
+pub(super) fn run_package_temporal_with_timestamped_view(
+    request: &PackageTemporalRequest<'_>,
+    tape: Option<TapeInput<'_>>,
+    values: Option<ValueReaders<'_>>,
+    timestamped_view: &TimestampedReadView<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> ClauseRunReport {
+    run_package_temporal_with_view(request, tape, values, Some(timestamped_view), ctx)
+}
+
+fn run_package_temporal_with_view(
+    request: &PackageTemporalRequest<'_>,
+    tape: Option<TapeInput<'_>>,
+    values: Option<ValueReaders<'_>>,
+    timestamped_view: Option<&TimestampedReadView<'_>>,
+    ctx: &mut EvalContext<'_>,
+) -> ClauseRunReport {
     let provisions = Provisions {
         snapshots: request.snapshots,
         invocations: &DocumentProvision::default(),
@@ -1377,6 +1995,7 @@ pub(super) fn run_package_temporal_with_readers(
             valuation: false,
             tape,
             values,
+            timestamped_view,
             model_activation: None,
         },
         ctx,
@@ -1708,9 +2327,15 @@ fn evaluate_sampled(
             site.kind_mismatch(request.trace.kind()),
         )));
     }
-    let package = if observed_root { Some(request.package.package()) } else { package };
+    let package = if observed_root {
+        Some(request.package.package())
+    } else {
+        package
+    };
     let authenticated = match package
-        .map(|package| authenticate_bare_trace(package, request.name, request.trace, observed_root, ctx))
+        .map(|package| {
+            authenticate_bare_trace(package, request.name, request.trace, observed_root, ctx)
+        })
         .transpose()
     {
         Ok(value) => value.flatten(),
@@ -1958,11 +2583,16 @@ fn finish_sampled(
     finished.counterexample = counterexample.map(Into::into);
     finished.refused_at = refused_at;
     finished.authenticated_temporal_selection = authenticated;
-    if let (Some(_), Some(Ok(Some(decisive)))) =
-        (fsl_eval::temporal::observed_root_atom(clause), observed.decisive)
-    {
+    if let (Some(_), Some(Ok(Some(decisive)))) = (
+        fsl_eval::temporal::observed_root_atom(clause),
+        observed.decisive,
+    ) {
         super::trace_subject::observed_root_decisive_at(
-            context.key, decisive.atom, &mut finished, decisive.position.index(), ctx,
+            context.key,
+            decisive.atom,
+            &mut finished,
+            decisive.position.index(),
+            ctx,
         );
     }
     Ok(finished)
@@ -2239,9 +2869,11 @@ fn admit_and_evaluate(
         valuation,
         tape,
         values,
+        timestamped_view: supplied_view,
         model_activation,
     } = *request;
-    let carried_admission = tape.and_then(|tape| tape.admission)
+    let carried_admission = tape
+        .and_then(|tape| tape.admission)
         .or_else(|| values.map(|readers| readers.admission));
     // A trace is evidence for that trace only: it settles no item and
     // derives no witness (FR-332).
@@ -2318,34 +2950,60 @@ fn admit_and_evaluate(
             Ok(selection) => selection,
             Err(disposition) => return early(*disposition),
         };
+    let mut owned_timestamped = None;
+    let mut timestamped_view = supplied_view;
+    if let Some(view) = supplied_view.filter(|view| {
+        view.window.late.cutoff.is_some() || !view.window.late.admit_late.is_empty()
+    }) {
+        owned_timestamped = match materialize_timestamped_view(view) {
+            Ok(trace) => Some(trace),
+            Err(disposition) => return early(disposition),
+        };
+        timestamped_view = None;
+    }
+    let source_trace = owned_timestamped.as_ref().unwrap_or(trace);
+
     // FR-330-AC-18: past admission a record sample is its index. A carried
     // state names its samples by index already.
-    let listed = trace;
-    let renamed =
-        (tape.is_none() && over.is_none() && matches!(clause.over().1, ValueType::Composite(_)))
-            .then(|| indexed_samples(trace))
-            .transpose();
+    let listed = source_trace;
+    let renamed = (supplied_view.is_none()
+        && tape.is_none()
+        && over.is_none()
+        && matches!(clause.over().1, ValueType::Composite(_)))
+        .then(|| indexed_samples(trace))
+        .transpose();
     let renamed = match renamed {
         Ok(renamed) => renamed.flatten(),
         Err(fault) => return early(ClauseDisposition::EvaluateFault(fault)),
     };
     let trace = renamed.as_ref().unwrap_or(listed);
 
-    if let TraceInput::Timestamped {
-        observations,
-        window,
-        ..
-    } = trace
-    {
+    if let Some(view) = timestamped_view.map(|view| *view).or_else(|| {
+        match trace {
+            TraceInput::Timestamped {
+                observations,
+                progress,
+                window,
+            } => Some(TimestampedReadView {
+                source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
+                progress: *progress,
+                validated_prefix: 0,
+                window,
+            }),
+            _ => None,
+        }
+    }) {
         // FR-645 keeps the empty timestamped trace refusal at admission.
-        if observations.is_empty() {
+        if view.is_empty() {
             return early(refused("invalid-value", BTreeMap::new()));
         }
         let base = tape.map_or(0, |tape| tape.listing_base);
-        if window.missing_valuations.iter().any(|missing| {
-            missing.position.checked_sub(base)
+        if view.window.missing_valuations.iter().any(|missing| {
+            missing
+                .position
+                .checked_sub(base)
                 .and_then(|offset| usize::try_from(offset).ok())
-                .is_none_or(|position| position >= observations.len())
+                .is_none_or(|position| position >= view.len())
                 || usize::try_from(missing.atom).ok().is_none_or(|atom| {
                     !matches!(
                         clause.formula().nodes().get(atom),
@@ -2355,28 +3013,60 @@ fn admit_and_evaluate(
         }) {
             return early(refused("invalid-value", BTreeMap::new()));
         }
-        if let Err(refusal) = super::late_data::admit_intervals(observations, &window.late) {
-            return early(*refusal);
+        for (index, interval) in view
+            .window
+            .late
+            .intervals
+            .iter()
+            .enumerate()
+            .skip(view.validated_prefix)
+            .filter_map(|(index, interval)| interval.map(|interval| (index, interval)))
+        {
+            let Some(observation) = view.source.get(index) else {
+                return early(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal",
+                        "timestamped-view-index-is-present",
+                    ),
+                ));
+            };
+            if !interval.admits(observation.stamp) {
+                return early(refused(
+                    "invalid-value",
+                    BTreeMap::from([
+                        ("member", "interval".to_owned()),
+                        ("position", index.to_string()),
+                    ]),
+                ));
+            }
         }
     }
     // FR-501 "Late-data cutoff": the evaluator reads the on-time
     // observations only.
-    let screened = match trace {
-        TraceInput::Timestamped {
-            observations,
-            progress,
-            window,
-        } => match super::late_data::screen(observations, *progress, window) {
-            Ok(screened) => screened,
-            Err(refusal) => return early(*refusal),
-        },
-        _ => None,
+    let screened = if timestamped_view.is_some() {
+        None
+    } else {
+        match trace {
+            TraceInput::Timestamped {
+                observations,
+                progress,
+                window,
+            } => match super::late_data::screen(observations, *progress, window) {
+                Ok(screened) => screened,
+                Err(refusal) => return early(*refusal),
+            },
+            _ => None,
+        }
     };
     let trace = screened.as_ref().map_or(trace, |screened| &screened.trace);
+    let input = TemporalInput {
+        trace,
+        timestamped: timestamped_view,
+    };
 
     // A ledger retains progress; a trace that asserts none has nothing to
     // retain (FR-502 Behavior).
-    if ledger.is_some() && !trace.carries_progress() {
+    if ledger.is_some() && !input.carries_progress() {
         return early(ClauseDisposition::TraceRefused(Box::new(
             site.ledger_without_progress(),
         )));
@@ -2396,13 +3086,17 @@ fn admit_and_evaluate(
             .map(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model);
         return finished;
     }
-    let Some(shape) = trace.shape() else {
+    let Some(shape) = input.shape() else {
         return early(refused("invalid-value", BTreeMap::new()));
     };
 
     // FR-645: a trace with no position, or a lasso with no loop position, has
     // no observation to evaluate over.
-    let empty = empty_trace_refusal(&site, trace);
+    let empty = if timestamped_view.is_some() && input.listed() != 0 {
+        None
+    } else {
+        empty_trace_refusal(&site, trace)
+    };
     let empty_observed_prefix = empty.is_some()
         && fsl_eval::temporal::observed_root_atom(clause).is_some()
         && matches!(trace, TraceInput::Progressed { progress, .. } if progress.scope == ProgressClosure::Open);
@@ -2458,13 +3152,15 @@ fn admit_and_evaluate(
             // FR-820: a carried state's trace admits only the positions added
             // since its last run.
             let admission = carried_admission;
-            let base = tape.map_or(0, |tape| usize::try_from(tape.listing_base).unwrap_or(usize::MAX));
+            let base = tape.map_or(0, |tape| {
+                usize::try_from(tape.listing_base).unwrap_or(usize::MAX)
+            });
             let origin = tape.map_or(0, |tape| tape.origin_stamp);
             let mut carried = admission.map(std::cell::RefCell::borrow_mut);
             let admitted_trace = match carried.as_deref_mut() {
-                _ if empty_observed_prefix => {
-                    Ok(Ok(Some(TimestampedTrace::empty_observed_prefix(&facts, assertion))))
-                }
+                _ if empty_observed_prefix => Ok(Ok(Some(
+                    TimestampedTrace::empty_observed_prefix(&facts, assertion),
+                ))),
                 Some(carried) => {
                     let (held, count) = carried.continue_trace(
                         base,
@@ -2472,7 +3168,11 @@ fn admit_and_evaluate(
                         |held, observed| {
                             observed.checked_sub(1).is_none_or(|last| {
                                 held.position_at(last).map(|p| p.observation.as_str())
-                                    == last.checked_sub(base).and_then(|index| documents.get(index)).map(observation_identity).as_deref()
+                                    == last
+                                        .checked_sub(base)
+                                        .and_then(|index| documents.get(index))
+                                        .map(observation_identity)
+                                        .as_deref()
                             })
                         },
                         || TimestampedTrace::open_progressed(&facts).resume_suffix(base, origin),
@@ -2702,20 +3402,19 @@ fn admit_and_evaluate(
     let resolved_over;
     let observing = match (over, tape) {
         (None, Some(tape)) => ObservedPositions::Tape {
-            tape: tape.tape,
+            tape: tape.view.unwrap_or(tape.tape),
             captures: tape.captures,
         },
         (None, None) => ObservedPositions::Samples(&samples),
         (
             Some(over),
             Some(TapeInput {
-                tape,
                 snapshot: Some(snapshot),
                 ..
             }),
         ) => match snapshot.over {
             Ok(reference) => ObservedPositions::ObjectTape {
-                tape,
+                tape: snapshot.tape,
                 over: reference,
                 from: 0,
             },
@@ -2745,9 +3444,16 @@ fn admit_and_evaluate(
     if let Some(readers) = values {
         if let Some(finite) = readers.finite {
             if let Some(stopped) = finite.borrow_mut().evaluate(
-                run, node, observing, (shape, readers.base, readers.closing), ctx,
+                run,
+                node,
+                observing,
+                (shape, readers.base, readers.closing),
+                ctx,
             ) {
-                return late(observed_disposition(stopped.stopped, stopped.result, graph, run.sources, ctx).0);
+                return late(
+                    observed_disposition(stopped.stopped, stopped.result, graph, run.sources, ctx)
+                        .0,
+                );
             }
             if readers.settled || readers.closing {
                 return late(ClauseDisposition::Temporal(TemporalVerdict::Pending));
@@ -2814,7 +3520,14 @@ fn admit_and_evaluate(
         } else {
             disposition
         };
-        let (disposition, counterexample) = with_evidence_window(node.clause(), trace, tape, disposition, timed.undefined);
+        let (disposition, counterexample) = with_evidence_window(
+            node.clause(),
+            trace,
+            tape,
+            disposition,
+            timed.undefined,
+            timestamped_view,
+        );
         let usage = ClauseRunUsage::from_admission(admitted);
         let mut finished = report(disposition, usage, authenticated_temporal_selection.clone());
         finished.counterexample = counterexample.map(Into::into);
@@ -2934,10 +3647,10 @@ fn admit_and_evaluate(
     // A fresh ledger needs the package's source identity to bind to; a run
     // with no sources has none, and its atom naming then refuses with
     // `SourceNotSupplied`, so the fresh admission is skipped.
-    let fresh_ledger = trace.carries_progress() && !run.sources.is_empty();
+    let fresh_ledger = input.carries_progress() && !run.sources.is_empty();
     if let Some(ledger) = ledger.or_else(|| fresh_ledger.then_some(&fresh)) {
         // A trace whose positions have no stamp in `u64` lists no progress.
-        if !trace.carries_progress() || u64::try_from(trace.listed()).is_err() {
+        if !input.carries_progress() || u64::try_from(input.listed()).is_err() {
             return early(refused("invalid-value", BTreeMap::new()));
         }
         let Some(package_identity) = run.sources.first().map(|source| source.identity().clone())
@@ -2957,7 +3670,7 @@ fn admit_and_evaluate(
             profile: clause.profile().identity().to_owned(),
         };
         accepted_ledger = match carried_admission {
-            Some(admission) => match admit_carried_progress(
+                Some(admission) => match admit_carried_progress(
                 ledger,
                 &binding,
                 trace,
@@ -2965,17 +3678,22 @@ fn admit_and_evaluate(
                 run.progress_capacity,
                 tape.and_then(|tape| tape.monitor_progress)
                     .or_else(|| values.and_then(|readers| readers.identities)),
-                tape.map_or(0, |tape| usize::try_from(tape.listing_base).unwrap_or(usize::MAX)),
+                tape.map_or(0, |tape| {
+                    usize::try_from(tape.listing_base).unwrap_or(usize::MAX)
+                }),
+                timestamped_view,
             ) {
                 Ok((updated, count)) => {
                     ledger_positions = count;
                     Some(updated)
                 }
-                Err(disposition) => return late(*disposition),
+                Err(disposition) => return late(disposition),
             },
             None => {
-                let Some((assertion, positions)) = trace.progress() else {
-                    return early(refused("invalid-value", BTreeMap::new()));
+                let (assertion, positions) = match input.progress() {
+                    Ok(Some(progress)) => progress,
+                    Ok(None) => return early(refused("invalid-value", BTreeMap::new())),
+                    Err(requested) => return late(native_allocation_disposition(requested)),
                 };
                 ledger_positions = positions.len();
                 match admit_progress(
@@ -3012,14 +3730,21 @@ fn admit_and_evaluate(
             window_trace,
             (&[], silent_from, max_window_values),
             observing,
-            tape.and_then(|tape| tape.window).or_else(|| values.map(|readers| readers.window)),
+            tape.and_then(|tape| tape.window)
+                .or_else(|| values.map(|readers| readers.window)),
             ctx,
         );
         drop(held);
         // A violation carries its counterexample (FR-330 Outputs) over record
         // samples as over snapshots: the samples are its steps.
-        let (disposition, counterexample) =
-            with_evidence_window(node.clause(), trace, tape, window.disposition, window.undefined);
+        let (disposition, counterexample) = with_evidence_window(
+            node.clause(),
+            trace,
+            tape,
+            window.disposition,
+            window.undefined,
+            timestamped_view,
+        );
         // FR-504: a progressed trace's violation reads its decisive atom
         // through the finite-trace evaluator, over the supplied trace. A
         // record sample has none.
@@ -3095,9 +3820,7 @@ fn admit_and_evaluate(
         finished.counterexample = counterexample.map(Into::into);
         finished.decisive = decisive;
         if violated && fsl_eval::temporal::observed_root_atom(clause).is_some() {
-            if let Some(FiniteWindowReportView::Owned(window)) =
-                &finished.finite_window
-            {
+            if let Some(FiniteWindowReportView::Owned(window)) = &finished.finite_window {
                 if let Some(at) = window.support.first().map(|entry| entry.position) {
                     super::trace_subject::observed_root_decisive(node, &mut finished, at, ctx);
                 }
@@ -3108,35 +3831,52 @@ fn admit_and_evaluate(
         }
         return finished;
     }
-    if let TraceInput::Timestamped {
-        observations,
-        progress,
-        window,
-    } = trace
-    {
-        let view = Timestamped {
-            observations,
-            progress: *progress,
-            window,
-        };
+    let timestamped_read = timestamped_view.map(|view| *view).or_else(|| {
+        match trace {
+            TraceInput::Timestamped {
+                observations,
+                progress,
+                window,
+            } => Some(TimestampedReadView {
+                source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
+                progress: *progress,
+                validated_prefix: 0,
+                window,
+            }),
+            _ => None,
+        }
+    });
+    if let Some(view) = timestamped_read {
         let window = run_finite_window(
             run,
             node,
             (&view, screened.as_ref()),
             observing,
             (
-                tape.and_then(|tape| tape.window).or_else(|| values.map(|readers| readers.window)),
+                tape.and_then(|tape| tape.window)
+                    .or_else(|| values.map(|readers| readers.window)),
                 carried_admission,
                 max_window_values,
             ),
-            tape.map_or((0, 0), |tape| (usize::try_from(tape.listing_base).unwrap_or(usize::MAX), tape.origin_stamp)),
+            tape.map_or((0, 0), |tape| {
+                (
+                    usize::try_from(tape.listing_base).unwrap_or(usize::MAX),
+                    tape.origin_stamp,
+                )
+            }),
             &mut trace_positions,
             ctx,
         );
         // A violation carries its counterexample (FR-330 Outputs) over record
         // samples as over snapshots: the samples are its steps.
-        let (disposition, counterexample) =
-            with_evidence_window(node.clause(), trace, tape, window.disposition, window.undefined);
+        let (disposition, counterexample) = with_evidence_window(
+            node.clause(),
+            trace,
+            tape,
+            window.disposition,
+            window.undefined,
+            timestamped_view,
+        );
         let accepted = !matches!(
             disposition.category(),
             filament_semantic_value::catalog::Category::Refusal
@@ -3342,7 +4082,7 @@ pub(super) fn refused_disposition(
 fn run_finite_window(
     run: &CompiledRun<'_>,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-    (input, screened): (&Timestamped<'_>, Option<&super::late_data::Screened>),
+    (input, screened): (&TimestampedReadView<'_>, Option<&super::late_data::Screened>),
     observing: ObservedPositions<'_>,
     (carried, admission, max_window_values): (
         Option<&std::cell::RefCell<fsl_eval::temporal::CarriedWindow>>,
@@ -3386,7 +4126,7 @@ fn run_finite_window_core<E>(
         &filament_checked::model::temporal::CheckedTemporalClause,
         &filament_exact::NodeKey,
     ),
-    (input, screened): (&Timestamped<'_>, Option<&super::late_data::Screened>),
+    (input, screened): (&TimestampedReadView<'_>, Option<&super::late_data::Screened>),
     classes: &[usize],
     admission: Option<&std::cell::RefCell<CarriedAdmission>>,
     (base, origin): (usize, u64),
@@ -3421,16 +4161,13 @@ fn run_finite_window_core<E>(
             }
         },
     };
-    let window_observation = |position: &TimestampedObservation| WindowObservation {
+    let window_observation = |position: TimestampedObservationRef<'_>| WindowObservation {
         stamp: position.stamp,
-        order_key: position
-            .order_key
-            .as_ref()
-            .map(|order| fsl_eval::temporal::OrderKey {
+        order_key: position.order_key.map(|order| fsl_eval::temporal::OrderKey {
                 authority: order.authority.clone(),
                 key: order.key,
             }),
-        observation: observation_identity(&position.document),
+        observation: observation_identity_labels(position.authority, position.identity),
     };
     let progress = WindowProgress {
         watermark: Watermark::Inclusive(input.progress.watermark),
@@ -3480,28 +4217,32 @@ fn run_finite_window_core<E>(
         && input.window.late.intervals.iter().all(Option::is_none)
         && input.window.late.arrivals.iter().all(Option::is_none);
     if let (Some(admission), true) = (admission, plain) {
-        let observations = input.observations;
         let mut held = admission.borrow_mut();
         let (trace, count) = held.continue_trace(
             base,
-            observations.len(),
+            input.len(),
             |held, observed| {
                 observed.checked_sub(1).is_none_or(|last| {
-                    match (held.position_at(last), last.checked_sub(base).and_then(|index| observations.get(index))) {
+                    match (
+                        held.position_at(last),
+                        last.checked_sub(base)
+                            .and_then(|index| input.source.get(index)),
+                    ) {
                         (Some(held), Some(listed)) => *held == window_observation(listed),
                         _ => false,
                     }
                 })
             },
-            || TimestampedTrace::open(clause_identity.clone(), clock.clone(), progress).resume_suffix(base, origin),
+            || {
+                TimestampedTrace::open(clause_identity.clone(), clock.clone(), progress)
+                    .resume_suffix(base, origin)
+            },
         );
         *trace_positions = count;
-        let from = observations.len().saturating_sub(count);
+        let from = input.len().saturating_sub(count);
         trace.extend(
-            observations
-                .get(from..)
-                .unwrap_or(&[])
-                .iter()
+            (from..input.len())
+                .filter_map(|index| input.source.get(index))
                 .map(window_observation)
                 .collect(),
             progress,
@@ -3523,8 +4264,8 @@ fn run_finite_window_core<E>(
         );
         return evaluate(trace, &absent, ctx);
     }
-    *trace_positions = input.observations.len();
-    let ordered = ordered_timestamped_positions(input);
+    *trace_positions = input.len();
+    let ordered = ordered_timestamped_read_positions(input);
     let late = &input.window.late;
     let trace = match TimestampedTrace::admit_uncertain(
         clause_identity,
@@ -3533,7 +4274,7 @@ fn run_finite_window_core<E>(
             .iter()
             .map(|(index, position)| {
                 (
-                    window_observation(position),
+                    window_observation(*position),
                     fsl_replay_spine::spine::trace_input::interval_at(late, *index),
                 )
             })
@@ -3627,11 +4368,18 @@ fn run_window(
         silent_from,
     };
     let observed = match carried {
-        Some(carried) => carried
-            .borrow_mut()
-            .evaluate(run.package, node, observing, trace, valuations, ctx),
+        Some(carried) => {
+            carried
+                .borrow_mut()
+                .evaluate(run.package, node, observing, trace, valuations, ctx)
+        }
         None => fsl_eval::temporal::evaluate_positions_finite_window(
-            run.package, node, observing, trace, valuations, ctx,
+            run.package,
+            node,
+            observing,
+            trace,
+            valuations,
+            ctx,
         ),
     };
     let undefined = observed.undefined;
@@ -4190,21 +4938,74 @@ fn with_evidence_window(
     tape: Option<TapeInput<'_>>,
     disposition: ClauseDisposition,
     undefined: Option<FirstUndefined>,
-) -> (ClauseDisposition, Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>) {
-    let Some(tape) = tape.filter(|tape| tape.evidence_base > 0) else {
-        return with_counterexample(clause, trace, disposition, undefined);
-    };
-    if !matches!(disposition, ClauseDisposition::Temporal(
-        TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. } | TemporalVerdict::SharedWindowUndefined(_)
-    )) {
+    timestamped_view: Option<&TimestampedReadView<'_>>,
+) -> (
+    ClauseDisposition,
+    Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
+) {
+    let needs_counterexample = matches!(
+        disposition,
+        ClauseDisposition::Temporal(
+            TemporalVerdict::Violated { .. }
+                | TemporalVerdict::Undefined { .. }
+                | TemporalVerdict::SharedWindowUndefined(_)
+        )
+    );
+    if !needs_counterexample {
         return (disposition, None);
     }
+    let tape = tape.filter(|tape| tape.evidence_base > 0);
+    if let Some(view) = timestamped_view {
+        let monitor = tape.map_or_else(Default::default, |tape| {
+            let first = tape.evidence_base;
+            let skip = usize::try_from(first.saturating_sub(tape.listing_base))
+                .unwrap_or(usize::MAX);
+            let undefined_document = undefined
+                .as_ref()
+                .filter(|reading| reading.position.index() < first)
+                .and_then(|reading| {
+                    let offset = usize::try_from(
+                        reading.position.index().checked_sub(tape.listing_base)?,
+                    )
+                    .ok()?;
+                    let row = view.source.get(offset)?;
+                    Some(DocumentRef {
+                        authority: row.authority.to_owned(),
+                        identity: row.identity.to_owned(),
+                    })
+                });
+            fsl_replay_engine::observed_counterexample::MonitorPrefix {
+                first,
+                skip: Some(skip),
+                undefined_document,
+            }
+        });
+        return match fsl_replay_engine::observed_counterexample::
+            with_timestamped_monitor_counterexample(
+                clause,
+                view,
+                match &disposition {
+                    ClauseDisposition::Temporal(verdict) => Some(verdict),
+                    _ => None,
+                },
+                undefined,
+                monitor,
+            ) {
+            Ok(counterexample) => (disposition, counterexample),
+            Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
+        };
+    }
+    let Some(tape) = tape else {
+        return with_counterexample(clause, trace, disposition, undefined);
+    };
     let first = tape.evidence_base;
     let skip = usize::try_from(first.saturating_sub(tape.listing_base)).unwrap_or(usize::MAX);
-    let undefined_document = undefined.as_ref()
+    let undefined_document = undefined
+        .as_ref()
         .filter(|reading| reading.position.index() < first)
         .and_then(|reading| {
-            let offset = usize::try_from(reading.position.index().checked_sub(tape.listing_base)?).ok()?;
+            let offset =
+                usize::try_from(reading.position.index().checked_sub(tape.listing_base)?).ok()?;
             trace.documents().nth(offset).cloned()
         });
     let monitor = fsl_replay_engine::observed_counterexample::MonitorPrefix {
@@ -4651,7 +5452,7 @@ pub struct FiniteWindowReport {
 }
 
 /// A finite-window report that retains a carried terminal instead of copying it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum FiniteWindowReportView {
     /// The report produced by an ordinary evaluation.
     Owned(FiniteWindowReport),
@@ -4660,7 +5461,7 @@ pub enum FiniteWindowReportView {
 }
 
 /// Attribution beside the original retained finite-window evaluation.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SharedFiniteWindowReport {
     /// The original support, premises, identity and terminal cause.
     pub evaluation: SharedWindowEvaluation,
@@ -4895,5 +5696,75 @@ mod package_admission_tests {
                 fsl_replay_spine::spine::read_native_run_result(&bytes).expect("the result reads");
             }
         }
+    }
+
+    /// A fresh caller ledger on each progressed append still receives the
+    /// carried prefix when no monitor window is selected.
+    #[ix_trace_rs::trace("FR-643-AC-29")]
+    #[test]
+    fn direct_carried_progress_reuses_the_updated_non_monitor_entry() {
+        let binding = LedgerBinding {
+            package: "fixture".to_owned(),
+            clause: fsl_replay_base::test_support::fixture_node(1),
+            occurrence: 0,
+            clock: "events".to_owned(),
+            profile: "open".to_owned(),
+        };
+        let trace_binding = TraceBinding {
+            profile: "open".into(),
+            clock_name: "events".into(),
+            parameters: fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "fixture".into(),
+            },
+        };
+        let progress = |through| ProgressAssertion {
+            watermark: through,
+            completeness: ProgressCompleteness::Complete { through },
+            scope: ProgressClosure::Open,
+            execution: ProgressClosure::Open,
+        };
+        let trace = |samples: &[&str], through| TraceInput::Progressed {
+            trace: samples
+                .iter()
+                .map(|sample| fsl_replay_spine::spine::sample_position(sample))
+                .collect(),
+            progress: progress(through),
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: trace_binding.clone(),
+        };
+
+        let mut carry = CarriedAdmission::default();
+        let (first, _) = admit_carried_progress(
+            &ProgressLedger::new(),
+            &binding,
+            &trace(&[r#"{"level":1}"#], 0),
+            &mut carry,
+            16,
+            None,
+            0,
+            None,
+        )
+        .expect("the first no-monitor append is admitted");
+        let (second, _) = admit_carried_progress(
+            &first,
+            &binding,
+            &trace(&[r#"{"level":1}"#, r#"{"level":2}"#], 1),
+            &mut carry,
+            16,
+            None,
+            0,
+            None,
+        )
+        .expect("the second no-monitor append is admitted");
+
+        assert_eq!(
+            second
+                .entry(&binding)
+                .expect("the carried binding remains present")
+                .covered()
+                .map(|position| position.identity.as_str())
+                .collect::<Vec<_>>(),
+            [r#"{"level":1}"#, r#"{"level":2}"#]
+        );
     }
 }

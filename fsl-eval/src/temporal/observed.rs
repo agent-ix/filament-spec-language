@@ -740,7 +740,7 @@ pub enum ObservedPositions<'a> {
     /// tape holds by value is read as a sample.
     Tape {
         /// The tape.
-        tape: &'a super::tape::LetterTape,
+        tape: &'a dyn super::tape::TapeReadView,
         /// The captures the origin activation fixed when its position was
         /// read, which the letters were read with (FR-860). Empty when no
         /// letter reads a capture.
@@ -753,7 +753,7 @@ pub enum ObservedPositions<'a> {
     /// of the tape.
     ObjectTape {
         /// The tape.
-        tape: &'a super::tape::LetterTape,
+        tape: &'a dyn super::tape::TapeReadView,
         /// The object bound to `over`.
         over: &'a ObjectReference,
         /// The tape entry of the run's position 0.
@@ -1854,13 +1854,16 @@ impl<'a> ObservedLetters<'a> {
     fn taped(&self, position: TemporalPosition) -> Option<&'a TapeLetter> {
         let (tape, from) = match self.positions {
             ObservedPositions::Tape { tape, .. } => (tape, 0),
-            ObservedPositions::ObjectTape { tape, from, .. } => (tape, from),
+            ObservedPositions::ObjectTape { tape, from, .. } => {
+                let index = u64::try_from(represented_slot(self.trace, position.index())?).ok()?;
+                return tape.letter(index.checked_add(from)?);
+            }
             ObservedPositions::Objects { .. } | ObservedPositions::Samples(_) => return None,
         };
         let index = u64::try_from(represented_slot(self.trace, position.index())?).ok()?;
         match tape.entry(index.checked_add(from)?)? {
             TapeEntry::Read(letter) | TapeEntry::Anchored(_, letter) => Some(letter),
-            TapeEntry::Held(_) | TapeEntry::Object(_) => None,
+            TapeEntry::Held(_) | TapeEntry::Object(_) | TapeEntry::ObjectSlot(_) => None,
         }
     }
 }
@@ -1919,15 +1922,12 @@ impl ObservedLetters<'_> {
                     TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _) => {
                         Some((&self.empty, Over::Sample(sample)))
                     }
-                    TapeEntry::Read(_) | TapeEntry::Object(_) => None,
+                    TapeEntry::Read(_) | TapeEntry::Object(_) | TapeEntry::ObjectSlot(_) => None,
                 }),
             ObservedPositions::ObjectTape { tape, over, from } => slot
                 .and_then(|slot| u64::try_from(slot).ok()?.checked_add(from))
-                .and_then(|slot| tape.entry(slot))
-                .and_then(|entry| match entry {
-                    TapeEntry::Object(environment) => Some((&**environment, Over::Reference(over))),
-                    TapeEntry::Read(_) | TapeEntry::Held(_) | TapeEntry::Anchored(..) => None,
-                }),
+                .and_then(|slot| tape.object(slot))
+                .map(|environment| (environment, Over::Reference(over))),
         };
         let (environment, over) = found.ok_or_else(|| {
             LetterStop::Fault(InternalFault::new(
@@ -2006,10 +2006,7 @@ impl TemporalLetters for ObservedLetters<'_> {
             }
             ObservedPositions::ObjectTape { tape, from, .. } => slot()
                 .and_then(|slot| u64::try_from(slot).ok()?.checked_add(from))
-                .and_then(|slot| match tape.entry(slot) {
-                    Some(TapeEntry::Object(environment)) => Some(&**environment),
-                    _ => None,
-                }),
+                .and_then(|slot| tape.object(slot)),
             ObservedPositions::Samples(_) | ObservedPositions::Tape { .. } => return Ok(()),
         }
         .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
@@ -2727,7 +2724,7 @@ fn read_position_stop(
 #[derive(Clone, Copy, Debug)]
 pub struct DescentSlice<'a> {
     /// The tape.
-    pub tape: &'a super::tape::LetterTape,
+    pub tape: &'a dyn super::tape::TapeReadView,
     /// The object bound to `over`.
     pub over: &'a ObjectReference,
     /// The first tape entry the descent reads.

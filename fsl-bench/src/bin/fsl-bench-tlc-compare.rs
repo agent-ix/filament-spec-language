@@ -11,8 +11,8 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
-use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::field_fixture::{fixture, Family, Variant};
+use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::world::World;
 use fsl_cst::ParserContext;
 use fsl_replay::{ModelCheckLimits, RunEnd};

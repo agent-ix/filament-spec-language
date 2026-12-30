@@ -64,6 +64,27 @@ item carry its verdict, witness or counterexample and certificate.
 
 ## Behavior
 
+- **Bounded Possible.** For an ordinary untimed bounded source request with
+  sampling disabled and automatic method selection, EN-1 uses packed
+  exploration below depth 8. At depth 8 or more, EN-1 attempts the complete
+  symbolic encoding when the finite checked subject is in its fragment and
+  the primary solver is configured. EN-1 searches transition depths from
+  zero through the requested horizon and covers every initial state. It
+  may report a completed horizon-open result only when the missing witness
+  obligations reach an open frontier. When the checked fragment establishes
+  definedness and each initial has a witness, EN-1 selects the shortest
+  witness, breaking ties by FR-168 edge order, and replays each path before
+  settling. A bounded-open result retains the replayed witness as evidence
+  of the hit and reports the item as inconclusive. The record identifies the
+  actual method. Automatic selection uses the existing state-graph route for
+  requests requiring independent certification, unavailable or inconclusive
+  symbolic executions, and rejected symbolic witness proposals. Typed
+  resource stops during concrete replay retain their existing settlement.
+- A source request can require this method using backend `en-1` and
+  `options.method` `symbolic-possible`. If the method cannot establish the
+  outcome, EN-1 reports the unavailability of that selection. The host
+  selects the local primary solver through an absolute executable path in
+  `FSL_CVC5`; the symbolic method starts it with a hard memory limit.
 - **Budgets.** An exploration stopped by a limit with open nodes settles
   `incomplete` with `LimitReached{limit}`, unless the explored graph already
   decides the claim (FR-169), which settles it, or the item is a `possible`
@@ -99,6 +120,7 @@ item carry its verdict, witness or counterexample and certificate.
 | FR-628-AC-3 | `temporal.witness_samples` 3 with seed 7 on `possible (value = 3)` over the Counter fixture (one instance, one initial state) gives exactly one sampled witness, whose source names seed 7 and a trace index below 3; the record names `witness_samples` 3 and seed 7; two runs give equal evidence. | Test (TC-1588) |
 | FR-628-AC-4 | The evidence of AC-1's proof has `instance` `{"type": "instance", "parameter": "c", "key": K}`, `K` counter `a`'s universe key in FSpec FR-181 typed canonical form, an object reference with `identity` `"61"` and never a bare string; the evidence validates against FSpec's `ItemEvidence`; the claim-level item carries the selected instance in the same shape even when its selected non-proved record has no evidence. A `possible` claim whose target calls `r(3 - c.value)`, where `function r using v(x: Integer): Integer pure { 1 div x }` is checked under `CheckMode::Kernel` (the unit checked under `CheckMode::Kernel` through the library compile entry and its package bytes selected through the analyze request's `package` member, FR-850, FR-952) and the Linked target calls it (a bare division by `3 - c.value` in the target is refused `undefined_expression`/`unproved-nonzero` at S3, FR-495-AC-3, FR-952), settles `refuted` with an `undefined` arm whose `where` carries `position`, `state_key`, `predicate` `"P"` and the `locus` of the division in `r`'s body, reached at `value = 3`. | Test (TC-2291) |
 | FR-628-AC-5 | With `temporal.limits.max_states` 2, `possible (value = 3)` with the default `witness_samples` settles `inconclusive` `well-definedness-unchecked`, never `proved` and never `incomplete`; `always possible (value = 0)` under the same limit settles `incomplete` `LimitReached{max_states}`. | Test (TC-2291) |
+| FR-628-AC-6 | With the primary solver configured and sampling disabled, automatic selection identifies packed exploration for the split-action commit fixture at participant count and horizon pairs `(3,4)`, `(3,5)`, `(5,6)`, and `(5,7)`, and `symbolic-possible` at `(7,8)` and `(7,9)`. The pre-hit horizon settles `inconclusive` with `bound-reached` for an open frontier. At the first-hit horizon with an open frontier the shortest canonically ordered path from every admitted initial state replays and the record settles `inconclusive` with `well-definedness-unchecked` and witness evidence. On a closed-graph Possible request that the symbolic method cannot decide, automatic selection gives the replayed packed refutation. Explicitly requiring `symbolic-possible` for that request or an unsupported form yields `unsupported_construct` with the method in its detail. | Test (TC-1588) |
 
 ## Dependencies
 

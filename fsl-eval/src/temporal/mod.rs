@@ -56,6 +56,8 @@ mod position;
 mod steps;
 mod stream;
 mod tape;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 #[cfg(test)]
 pub(crate) mod testing;
 mod tick_monitor;
@@ -117,7 +119,8 @@ pub use outcome::{
 pub use position::{PositionRefusal, TemporalPosition};
 pub use stream::{evaluate_observed_root, observed_root_atom, ClauseStream, StreamStop};
 pub use tape::{
-    read_object_letter, read_sample_letter, share_value, LetterTape, TapeEntry, TapeLetter,
+    read_object_letter, read_object_letter_view, read_sample_letter, share_value, LetterTape,
+    PreparedTapePermutation, TapeEntry, TapeJournal, TapeJournalError, TapeLetter, TapeReadView,
     TapeReading,
 };
 pub use tick_monitor::{

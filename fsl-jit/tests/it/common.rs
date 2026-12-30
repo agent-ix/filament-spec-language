@@ -200,8 +200,7 @@ pub fn copied(arguments: &[Value]) -> Vec<Value> {
 pub struct Run {
     pub result: Rendered,
     pub stop: Option<Box<StopRecord>>,
-    /// The call stopped at a cancellation (a cancel or a stop-at-step), which
-    /// is never a verdict.
+    /// The call stopped at a cancellation, which is never a verdict.
     pub cancelled: bool,
 }
 

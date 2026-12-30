@@ -25,6 +25,9 @@ fn release_monitor_session_retention() {
         .parse()
         .unwrap();
     let (expected, early_start, measured) = match length {
+        4_000 => ([512, 2_048, length - 96], 1_000, 1_000),
+        8_000 => ([1_024, 4_096, length - 96], 2_000, 2_000),
+        16_000 => ([2_048, 8_192, length - 96], 4_000, 4_000),
         // A throughput probe crosses the default identity window without
         // committing the host to a full acceptance run.
         12_000 => ([4096, 6144, length - 4096], 4096, 2048),
@@ -45,11 +48,23 @@ fn release_monitor_session_retention() {
             MonitorTraceKind::Progressed,
             Some(events_binding()),
         ),
-        "timestamped" => (
+        "timestamp-increasing-end" | "timestamp-increasing-128" => (
             format!("{UNIT}\ntemporal LongTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"),
             &["LongTime"][..],
             MonitorTraceKind::Timestamped,
             Some(stamped_binding()),
+        ),
+        "timestamp-tied-end" | "timestamp-tied-128" => (
+            format!("{UNIT}\ntemporal LongTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"),
+            &["LongTime"][..],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+        ),
+        "progress-end" | "progress-128" => (
+            format!("{UNIT}\ntemporal LongEvent using e over (r: Reading) clock \"events\" on each (q: Reading) {{ holds(r.level < 2) }}"),
+            &["LongEvent"][..],
+            MonitorTraceKind::Progressed,
+            Some(events_binding()),
         ),
         _ => panic!("unknown monitor scenario {scenario}"),
     };
@@ -59,12 +74,17 @@ fn release_monitor_session_retention() {
     let violating = text(2);
     let timed_healthy = r#"{"req":{"boolean":false},"ack":{"boolean":false}}"#;
     let timed_request = r#"{"req":{"boolean":true},"ack":{"boolean":false}}"#;
-    let mut actual = vec![Vec::new(); names.len()];
+    let mut actual: Vec<Vec<u64>> = (0..names.len()).map(|_| Vec::with_capacity(3)).collect();
     let mut session = world
         .open(names, kind, binding, DEFAULT_RETAINED_POSITIONS)
         .unwrap();
     let mut early = Duration::ZERO;
     let mut late = Duration::ZERO;
+    let wall_start = Instant::now();
+    let mut allocation_requests = 0_u64;
+    let mut allocation_bytes = 0_u64;
+    let mut transient_delta_peak_bytes = 0_u64;
+    let mut net_residual_delta_peak_bytes = 0_u64;
     for position in 0..length {
         let violates = expected.contains(&position);
         let letters = if violates { &violating } else { &healthy };
@@ -85,18 +105,66 @@ fn release_monitor_session_retention() {
                 order_key: None,
                 missing: &[],
             },
+            MonitorTraceKind::Timestamped if scenario.starts_with("timestamp-tied-") => {
+                let mut tied = stamped(letters, position / 2);
+                tied.order_key = Some(spine::TimestampedOrderKey {
+                    authority: "measurement".into(),
+                    key: i64::try_from(position).expect("bounded fixture position fits i64"),
+                });
+                tied
+            }
             MonitorTraceKind::Timestamped => stamped(letters, position),
             _ => sample(letters),
         };
+        let should_assert = match scenario.as_str() {
+            "progressed" => true,
+            "timestamp-increasing-128" | "timestamp-tied-128" => {
+                (position + 1) % 128 == 0 || position + 1 == length
+            }
+            "progress-128" => (position + 1) % 128 == 0 || position + 1 == length,
+            _ => false,
+        };
+        let progress_through = if scenario.starts_with("timestamp-tied-") {
+            position / 2
+        } else {
+            position
+        };
         let start = Instant::now();
-        let first = session.step(observation, &cancel).unwrap();
-        let asserted = (kind == MonitorTraceKind::Progressed
-            || kind == MonitorTraceKind::Timestamped)
-            .then(|| {
+        let operation = || {
+            let first = session.step(observation, &cancel).unwrap();
+            let asserted = should_assert.then(|| {
                 session
-                    .assert_progress(progress(position), &cancel)
+                    .assert_progress(progress(progress_through), &cancel)
                     .unwrap()
             });
+            for step in std::iter::once(first).chain(asserted) {
+                for (name, status) in step.statuses {
+                    let category = status.record().category.exit_code();
+                    assert_ne!(category, 22, "{scenario} at {position}");
+                    if category == 10 && step.changed.contains(&name) {
+                        let clause = names.iter().position(|name_at| *name_at == name).unwrap();
+                        actual[clause].push(
+                            status
+                                .settlement()
+                                .unwrap()
+                                .reading
+                                .as_ref()
+                                .unwrap()
+                                .position
+                                .unwrap(),
+                        );
+                    }
+                }
+            }
+        };
+        let allocation = allocation_counter::measure(operation);
+        record_allocation_marks(
+            allocation,
+            &mut allocation_requests,
+            &mut allocation_bytes,
+            &mut transient_delta_peak_bytes,
+            &mut net_residual_delta_peak_bytes,
+        );
         let elapsed = start.elapsed();
         if (early_start..early_start + measured).contains(&position) {
             early += elapsed;
@@ -104,10 +172,22 @@ fn release_monitor_session_retention() {
         if position >= length - measured {
             late += elapsed;
         }
-        for step in std::iter::once(first).chain(asserted) {
+    }
+    if scenario == "progress-end"
+        || scenario == "timestamp-increasing-end"
+        || scenario == "timestamp-tied-end"
+    {
+        let started = Instant::now();
+        let through = if scenario == "timestamp-tied-end" {
+            (length - 1) / 2
+        } else {
+            length - 1
+        };
+        let mut operation = || {
+            let step = session.assert_progress(progress(through), &cancel).unwrap();
             for (name, status) in step.statuses {
                 let category = status.record().category.exit_code();
-                assert_ne!(category, 22, "{scenario} at {position}");
+                assert_ne!(category, 22, "{scenario} at end");
                 if category == 10 && step.changed.contains(&name) {
                     let clause = names.iter().position(|name_at| *name_at == name).unwrap();
                     actual[clause].push(
@@ -122,9 +202,30 @@ fn release_monitor_session_retention() {
                     );
                 }
             }
-        }
+        };
+        let allocation = allocation_counter::measure(operation);
+        record_allocation_marks(
+            allocation,
+            &mut allocation_requests,
+            &mut allocation_bytes,
+            &mut transient_delta_peak_bytes,
+            &mut net_residual_delta_peak_bytes,
+        );
+        late += started.elapsed();
     }
-    let outcome = session.finish(&cancel).unwrap();
+    let mut outcome = None;
+    let finish = || {
+        outcome = Some(session.finish(&cancel).unwrap());
+    };
+    let allocation = allocation_counter::measure(finish);
+    record_allocation_marks(
+        allocation,
+        &mut allocation_requests,
+        &mut allocation_bytes,
+        &mut transient_delta_peak_bytes,
+        &mut net_residual_delta_peak_bytes,
+    );
+    let outcome = outcome.expect("session finishes");
     assert!(outcome
         .records
         .iter()
@@ -133,8 +234,36 @@ fn release_monitor_session_retention() {
         assert_eq!(positions.as_slice(), expected);
     }
     println!(
-        "scenario={scenario} records={length} scope=MonitorSession early_mean_ns={} late_mean_ns={} breaches={actual:?}",
+        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
+        wall_start.elapsed().as_nanos(),
         early.as_nanos() / u128::from(measured),
         late.as_nanos() / u128::from(measured),
+        peak_rss_kib(),
+        outcome.records.iter().map(|record| record.category).collect::<Vec<_>>(),
     );
+}
+
+/// Record allocator-counter deltas around one call. These are process
+/// allocation marks, not separate journal scratch or residual profiles.
+fn record_allocation_marks(
+    info: allocation_counter::AllocationInfo,
+    requests: &mut u64,
+    bytes: &mut u64,
+    transient_delta_peak_bytes: &mut u64,
+    net_residual_delta_peak_bytes: &mut u64,
+) {
+    *requests = requests.saturating_add(info.count_total);
+    *bytes = bytes.saturating_add(info.bytes_total);
+    let residual = u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX);
+    *net_residual_delta_peak_bytes = (*net_residual_delta_peak_bytes).max(residual);
+    *transient_delta_peak_bytes =
+        (*transient_delta_peak_bytes).max(info.bytes_max.saturating_sub(residual));
+}
+
+fn peak_rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        let value = line.strip_prefix("VmHWM:")?.split_whitespace().next()?;
+        value.parse().ok()
+    })
 }

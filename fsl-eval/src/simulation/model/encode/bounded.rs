@@ -56,15 +56,18 @@ impl<'a> Scope<'a> {
         self.admission.grow(values, extra)
     }
 
-    /// Reserve `bytes` of builder storage for as long as the lease lives.
+    /// Keep retained fragment storage bounded by the original builder owner.
     fn retain(&self, bytes: usize) -> Result<filament_exact::StorageLease, ModelKeyError> {
-        self.admission.lease(bytes)
+        self.admission
+            .storage()
+            .reserve(u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)
+            .map_err(ModelKeyError::from)
     }
 
     /// Reserve `bytes` of builder storage for the scope's lifetime.
     #[implements("FR-226-AC-13")]
     fn admit(&self, bytes: usize) -> Result<(), ModelKeyError> {
-        self.admission.reserve(bytes)
+        self.admission.reserve_growth(bytes)
     }
 
     fn bytes(&self, size: usize) -> Result<(), ModelKeyError> {
@@ -322,8 +325,12 @@ fn write_arena_using<S: Sink + ?Sized>(
     let mut pending = Vec::new();
     scope.reserve(&mut pending, 1).map_err(refuse)?;
     pending.push(Emit::Node(root));
+    let mut work = 0_u64;
     while let Some(event) = pending.pop() {
-        scope.poll().map_err(refuse)?;
+        if work % 256 == 0 {
+            scope.poll().map_err(refuse)?;
+        }
+        work = work.saturating_add(1);
         match event {
             Emit::Name(name) => writer.name(name)?,
             Emit::EndArray => writer.end_array()?,
@@ -356,7 +363,10 @@ fn write_arena_using<S: Sink + ?Sized>(
                             for at in 1..ordered_members.len() {
                                 let mut next = at;
                                 while next > 0 {
-                                    scope.poll().map_err(refuse)?;
+                                    if work % 256 == 0 {
+                                        scope.poll().map_err(refuse)?;
+                                    }
+                                    work = work.saturating_add(1);
                                     let left = ordered_members[next - 1]
                                         .name
                                         .ok_or_else(|| unsupported("object member"))?;
@@ -1152,6 +1162,40 @@ pub(crate) fn value_bytes<'k>(
     value_bytes_normalized(value, typing, identity, ctx, false)
 }
 
+/// Project one typed value through the bounded arena and stream its canonical
+/// bytes into the caller's already-owned sink. No intermediate owned `Enc`
+/// tree or returned `Vec` is created.
+pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
+    value: &Value,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    ctx: &impl KeyRoute<'k>,
+    sink: &mut S,
+) -> Result<(), ModelKeyError> {
+    // The canonical writer is one-shot scratch bounded by the existing input
+    // limit. Retained/reusable projection and result-order buffers are admitted
+    // at their actual growth sites; this ephemeral writer must not take the
+    // shared storage lock for every tiny scalar scratch growth.
+    let mut writer = Writer::new(sink, Limits::new(identity.input_bytes));
+    let inline = match value {
+        Value::Boolean(value) => Some(writer.bool(*value)),
+        Value::Integer(value) => value
+            .to_u64()
+            .filter(|value| *value <= (1_u64 << 53))
+            .map(|value| writer.integer(i128::from(value))),
+        _ => None,
+    };
+    if let Some(result) = inline {
+        result.map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))?;
+    } else {
+        write_value_into(value, typing, identity, ctx, &mut writer)?;
+    }
+    writer
+        .finish()
+        .map(|_| ())
+        .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))
+}
+
 /// The same native projection with its caller's original normalization mode.
 /// Sort keys use the flag already selected by the retained projection recipe.
 pub(super) fn value_bytes_normalized<'k>(
@@ -1395,7 +1439,6 @@ fn pending_document(
 ) -> Result<filament_canonical::Document, ModelKeyError> {
     scope.bytes(bytes.len())?;
     scope.poll()?;
-    scope.admit(bytes.len())?;
     let parsed = filament_canonical::read_with_reservation(
         bytes,
         scope.identity.input_bytes,

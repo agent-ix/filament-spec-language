@@ -12,6 +12,8 @@
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
+#[cfg(feature = "test-support")]
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -45,7 +47,8 @@ use fsl_replay::spine::{
 };
 use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay_clause::spine::clause::{
-    authenticate_package_trace, ClauseMark, ClauseOpen, ClauseProgress, ClauseState,
+    authenticate_package_trace, ClauseMark, ClauseOpen, ClauseProgress, ClauseProgressMark,
+    ClauseState,
 };
 use fsl_replay_spine::spine::{read_ledger, write_ledger, TimestampedWindow, TraceInput};
 
@@ -68,6 +71,117 @@ const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState
 const LEGACY_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
 const RETAINED_POSITIONS_SETTING: &str = Setting::MonitorRetainedPositions.name();
 const NODE_COUNT_LIMIT: &str = "node count";
+
+/// Allocator evidence from isolated mark/Prior construction scopes. Counts
+/// include nested payloads and allocator overhead as observed by
+/// `allocation-counter`; they do not claim live ownership after values move or
+/// drop.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MarkPriorAllocationProfile {
+    /// Largest positive net allocation sum across isolated mark/Prior
+    /// construction scopes for one monitor advance.
+    pub peak_mark_prior_net_construction_bytes: u64,
+    /// Largest `bytes_max` observed inside one construction scope.
+    pub peak_construction_scope_bytes: u64,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default)]
+struct MarkPriorProfileState {
+    profile: MarkPriorAllocationProfile,
+    operation_net_bytes: i64,
+    enabled: bool,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static MARK_PRIOR_PROFILE: Cell<MarkPriorProfileState> = const {
+        Cell::new(MarkPriorProfileState {
+            profile: MarkPriorAllocationProfile {
+                peak_mark_prior_net_construction_bytes: 0,
+                peak_construction_scope_bytes: 0,
+            },
+            operation_net_bytes: 0,
+            enabled: false,
+        })
+    };
+}
+
+/// Reset and enable isolated mark/Prior allocation profiling.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn reset_mark_prior_allocation_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        state.set(MarkPriorProfileState {
+            profile: MarkPriorAllocationProfile::default(),
+            operation_net_bytes: 0,
+            enabled: true,
+        })
+    });
+}
+
+/// Disable isolated mark/Prior allocation profiling.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn disable_mark_prior_allocation_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.enabled = false;
+        state.set(current);
+    });
+}
+
+/// Read the mark/Prior allocation profile for this thread.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn mark_prior_allocation_profile() -> MarkPriorAllocationProfile {
+    MARK_PRIOR_PROFILE.with(|state| state.get().profile)
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn begin_mark_prior_construction_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.operation_net_bytes = 0;
+        state.set(current);
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn finish_mark_prior_construction_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.profile.peak_mark_prior_net_construction_bytes = current
+            .profile
+            .peak_mark_prior_net_construction_bytes
+            .max(u64::try_from(current.operation_net_bytes.max(0)).unwrap_or(u64::MAX));
+        current.operation_net_bytes = 0;
+        state.set(current);
+    });
+}
+
+#[cfg(feature = "test-support")]
+fn with_mark_prior_allocations(operation: impl FnOnce()) {
+    if MARK_PRIOR_PROFILE.with(|state| !state.get().enabled) {
+        operation();
+        return;
+    }
+    let info = allocation_counter::measure(operation);
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.operation_net_bytes = current
+            .operation_net_bytes
+            .saturating_add(info.bytes_current);
+        current.profile.peak_construction_scope_bytes = current
+            .profile
+            .peak_construction_scope_bytes
+            .max(info.bytes_max);
+        state.set(current);
+    });
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -345,7 +459,8 @@ impl MonitorCounts {
 /// until the call commits (FR-643: a refused or cancelled call leaves the
 /// session unchanged).
 struct Prior<'a> {
-    record: MonitorRecord,
+    /// The original record is moved here only if this call replaces it.
+    record: Option<MonitorRecord>,
     settlement: Option<MonitorSettlement>,
     limited: Option<&'static str>,
     usage: MonitorUsage,
@@ -353,7 +468,15 @@ struct Prior<'a> {
     mark: Option<ClauseMark>,
     /// The state of a clause the call settled, which it would drop.
     dropped: Option<ClauseState<'a>>,
-    progress: Option<ClauseProgress>,
+    progress: Option<ClauseProgressMark>,
+}
+
+fn replace_record(current: &mut MonitorRecord, prior: &mut Prior<'_>, record: MonitorRecord) {
+    if prior.record.is_some() {
+        *current = record;
+    } else {
+        prior.record = Some(std::mem::replace(current, record));
+    }
 }
 
 /// FR-643's stepping monitor.
@@ -675,7 +798,7 @@ fn stopped(context: &fsl_eval::context::EvalContext<'_>, stop: Stop) -> Failure 
         return StageFailure::Cancelled(cause);
     }
     match context.portable_stop(stop, None) {
-        Ok(record) => StageFailure::Refused(MonitorRefusal::Stopped(record)),
+        Ok(record) => StageFailure::Refused(MonitorRefusal::Stopped(*record)),
         Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
             StageFailure::Refused(MonitorRefusal::NativeConstruction(
                 NativeConstructionFailure::Allocation {
@@ -738,11 +861,16 @@ fn clause_failure(
         ClauseRefusal::Contradiction(refusal) => {
             StageFailure::Refused(MonitorRefusal::Contradiction(refusal))
         }
-        ClauseRefusal::ClockBinding { clause } => StageFailure::Refused(MonitorRefusal::ClauseRefused {
-            clause,
-            failure: Box::new(refused(Code::InvalidRuntimeInput, "invalid-value",
-                BTreeMap::from([("member", "binding".to_owned())]))),
-        }),
+        ClauseRefusal::ClockBinding { clause } => {
+            StageFailure::Refused(MonitorRefusal::ClauseRefused {
+                clause,
+                failure: Box::new(refused(
+                    Code::InvalidRuntimeInput,
+                    "invalid-value",
+                    BTreeMap::from([("member", "binding".to_owned())]),
+                )),
+            })
+        }
         ClauseRefusal::StateMismatch => state_mismatch(),
         ClauseRefusal::Fault(fault) => StageFailure::Fault(fault),
     }
@@ -828,21 +956,23 @@ impl<'a> MonitorSession<'a> {
         let first = request.clauses[0].name.clone();
         // The observed-position root needs its configured clock even when its
         // finite trace carries no separate clock assertion.
-        let authentication =
-            if observed_root || request.kind.carries_progress() || request.kind == MonitorTraceKind::Timed {
-                Some(Arc::new(
-                    authenticate_emission(
-                        package,
-                        request.temporal_selections,
-                        request.packages,
-                        &limits.spine,
-                        cancel,
-                    )
-                    .map_err(|failure| Runs::emission_failure(&request.clauses, failure, &first))?,
-                ))
-            } else {
-                None
-            };
+        let authentication = if observed_root
+            || request.kind.carries_progress()
+            || request.kind == MonitorTraceKind::Timed
+        {
+            Some(Arc::new(
+                authenticate_emission(
+                    package,
+                    request.temporal_selections,
+                    request.packages,
+                    &limits.spine,
+                    cancel,
+                )
+                .map_err(|failure| Runs::emission_failure(&request.clauses, failure, &first))?,
+            ))
+        } else {
+            None
+        };
         let mut session = Self {
             package,
             samples: samples.unwrap_or(false),
@@ -1139,9 +1269,11 @@ impl<'a> MonitorSession<'a> {
             if stamp <= assertion.watermark {
                 if let Some(ledger) = &self.ledger {
                     let identity = match observation_in.position {
-                        MonitorPosition::Snapshot(bytes) => document_reference(bytes).map(|document| {
-                            fsl_replay_spine::spine::trace_input::document_identity(&document)
-                        }),
+                        MonitorPosition::Snapshot(bytes) => {
+                            document_reference(bytes).map(|document| {
+                                fsl_replay_spine::spine::trace_input::document_identity(&document)
+                            })
+                        }
                         MonitorPosition::Sample(_) => None,
                     };
                     let order = observation_in
@@ -1155,13 +1287,24 @@ impl<'a> MonitorSession<'a> {
                                 return false;
                             }
                             match observation_in.position {
-                                MonitorPosition::Snapshot(_) => identity.as_ref() == Some(&retained.identity),
+                                MonitorPosition::Snapshot(_) => {
+                                    identity.as_ref() == Some(&retained.identity)
+                                }
                                 MonitorPosition::Sample(text) => {
                                     let supplied = fingerprint.get_or_init(|| {
-                                        let absent = observation_in.missing.iter().map(|entry| entry.atom).collect::<Vec<_>>();
-                                        fsl_replay_clause::spine::clause::sample_fingerprint_with(text, &absent).ok()
+                                        let absent = observation_in
+                                            .missing
+                                            .iter()
+                                            .map(|entry| entry.atom)
+                                            .collect::<Vec<_>>();
+                                        fsl_replay_clause::spine::clause::sample_fingerprint_with(
+                                            text, &absent,
+                                        )
+                                        .ok()
                                     });
-                                    supplied.as_ref().is_some_and(|fingerprint| retained.fingerprint.as_ref() == Some(fingerprint))
+                                    supplied.as_ref().is_some_and(|fingerprint| {
+                                        retained.fingerprint.as_ref() == Some(fingerprint)
+                                    })
                                 }
                             }
                         }) else {
@@ -1298,6 +1441,75 @@ impl<'a> MonitorSession<'a> {
         context: &mut fsl_eval::context::EvalContext<'_>,
         checkpoint: &dyn Fn(),
     ) -> Result<MonitorStep, Failure> {
+        self.step_with_slot_reservation(observation, cancel, context, checkpoint, &mut |_, _| {})
+    }
+
+    /// Test-support entry point for a deterministic later-slot allocation refusal.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    #[implements("FR-643-AC-29")]
+    pub fn step_with_test_slot_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        failed_slot: usize,
+    ) -> Result<MonitorStep, Failure> {
+        self.step_with_slot_reservation(observation, cancel, context, &|| {}, &mut |slot, mark| {
+            if slot == failed_slot {
+                mark.fail_snapshot_environment_reservation();
+            }
+        })
+    }
+
+    /// Test-support failure at a later clause's phase-two tape reservation.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    #[implements("FR-643-AC-29")]
+    pub fn step_with_test_later_slot_tape_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        failed_slot: usize,
+    ) -> Result<MonitorStep, Failure> {
+        self.step_with_slot_reservation(observation, cancel, context, &|| {}, &mut |slot, mark| {
+            if slot == failed_slot {
+                mark.fail_tape_append_reservation();
+            }
+        })
+    }
+
+    /// Test-support failure of a timestamped carried-progress reservation.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    #[implements("FR-643-AC-29")]
+    pub fn step_with_test_timestamped_progress_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        failed_slot: usize,
+    ) -> Result<MonitorStep, Failure> {
+        self.step_with_slot_reservation(observation, cancel, context, &|| {}, &mut |slot, mark| {
+            if slot == failed_slot {
+                mark.fail_timestamped_progress_reservation();
+            }
+        })
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn step_with_slot_reservation<F>(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        checkpoint: &dyn Fn(),
+        reserve_slot: &mut F,
+    ) -> Result<MonitorStep, Failure>
+    where
+        F: FnMut(usize, &mut ClauseMark),
+    {
         cancelled(cancel)?;
         let timed_stamp = self.timed_stamp(observation.stamp.as_ref())?;
         let position = self.admit_observation(&observation, context)?;
@@ -1314,7 +1526,7 @@ impl<'a> MonitorSession<'a> {
             self.timed_newest = timed_stamp;
             self.through = None;
         }
-        let advanced = self.advance(
+        let advanced = self.advance_with_slot_reservation(
             seen,
             self.assertion,
             false,
@@ -1322,7 +1534,8 @@ impl<'a> MonitorSession<'a> {
             cancel,
             context,
             checkpoint,
-            |index, state, _, context| {
+            reserve_slot,
+            |index, state, mark, _, context| {
                 let Some(position) = positions.get_mut(index).and_then(Option::take) else {
                     return Err(ClauseRefusal::Fault(InternalFault::new(
                         "monitor",
@@ -1330,8 +1543,8 @@ impl<'a> MonitorSession<'a> {
                     )));
                 };
                 match timed_stamp {
-                    Some(stamp) => state.advance_timed(position, stamp, context),
-                    None => state.advance(position, context),
+                    Some(stamp) => state.advance_timed_marked(position, stamp, context, mark),
+                    None => state.advance_marked(position, context, mark),
                 }
             },
         );
@@ -1343,9 +1556,20 @@ impl<'a> MonitorSession<'a> {
                 return Err(failure);
             }
         };
+        let previous_newest = self.newest;
+        let previous_seen = self.seen;
         self.seen = seen;
         self.newest = Some(self.newest.map_or(stamp, |newest| newest.max(stamp)));
-        let step = self.commit(priors, ledger)?;
+        let step = match self.commit(priors, ledger) {
+            Ok(step) => step,
+            Err(failure) => {
+                self.seen = previous_seen;
+                self.newest = previous_newest;
+                self.timed_newest = previous;
+                self.through = previous_through;
+                return Err(failure);
+            }
+        };
         if !observation.missing.is_empty() {
             self.gaps = self.gaps.saturating_add(1);
         }
@@ -1421,9 +1645,15 @@ impl<'a> MonitorSession<'a> {
             cancel,
             context,
             checkpoint,
-            |_, state, _, context| state.assert_through(through, context),
+            |_, state, _, _, context| state.assert_through(through, context),
         ) {
-            Ok((priors, ledger)) => self.commit(priors, ledger),
+            Ok((priors, ledger)) => match self.commit(priors, ledger) {
+                Ok(step) => Ok(step),
+                Err(failure) => {
+                    self.through = previous;
+                    Err(failure)
+                }
+            },
             Err(failure) => {
                 self.through = previous;
                 Err(failure)
@@ -1464,6 +1694,7 @@ impl<'a> MonitorSession<'a> {
                 Box::new(ProgressRefusal::from(contradiction)),
             )));
         }
+        let previous_assertion = self.assertion;
         let (priors, ledger) = self.advance(
             self.seen,
             Some(progress),
@@ -1472,10 +1703,16 @@ impl<'a> MonitorSession<'a> {
             cancel,
             context,
             checkpoint,
-            |_, state, _, context| state.assert_progress(&progress, context),
+            |_, state, mark, _, context| state.assert_progress_marked(&progress, context, mark),
         )?;
         self.assertion = Some(progress);
-        self.commit(priors, ledger)
+        match self.commit(priors, ledger) {
+            Ok(step) => Ok(step),
+            Err(failure) => {
+                self.assertion = previous_assertion;
+                Err(failure)
+            }
+        }
     }
 
     /// Advance every unsettled clause's state by `call`, settling each clause
@@ -1492,17 +1729,60 @@ impl<'a> MonitorSession<'a> {
         cancel: &Cancel,
         context: &mut fsl_eval::context::EvalContext<'_>,
         checkpoint: &dyn Fn(),
+        call: F,
+    ) -> Result<(Vec<Prior<'a>>, Option<ProgressLedger>), Failure>
+    where
+        F: FnMut(
+            usize,
+            &mut ClauseState<'a>,
+            &mut ClauseMark,
+            &Cancel,
+            &mut fsl_eval::context::EvalContext<'_>,
+        ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
+    {
+        self.advance_with_slot_reservation(
+            seen,
+            assertion,
+            retain_ledger,
+            position,
+            cancel,
+            context,
+            checkpoint,
+            &mut |_, _| {},
+            call,
+        )
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn advance_with_slot_reservation<F, R>(
+        &mut self,
+        seen: u64,
+        assertion: Option<ProgressAssertion>,
+        retain_ledger: bool,
+        position: Option<&AdmittedPosition<'_>>,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        checkpoint: &dyn Fn(),
+        reserve_slot: &mut R,
         mut call: F,
     ) -> Result<(Vec<Prior<'a>>, Option<ProgressLedger>), Failure>
     where
         F: FnMut(
             usize,
             &mut ClauseState<'a>,
+            &mut ClauseMark,
             &Cancel,
             &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
+        R: FnMut(usize, &mut ClauseMark),
     {
-        let mut priors = Vec::with_capacity(self.slots.len());
+        #[cfg(feature = "test-support")]
+        begin_mark_prior_construction_profile();
+        let mut priors = Vec::new();
+        #[cfg(feature = "test-support")]
+        with_mark_prior_allocations(|| priors.reserve_exact(self.slots.len()));
+        #[cfg(not(feature = "test-support"))]
+        priors.reserve_exact(self.slots.len());
         let mut ledger = self.ledger.clone();
         let advanced = self
             .advance_slots(
@@ -1513,11 +1793,14 @@ impl<'a> MonitorSession<'a> {
                 position,
                 &mut priors,
                 &mut ledger,
+                reserve_slot,
             )
             .and_then(|_| {
                 checkpoint();
                 cancelled(cancel)
             });
+        #[cfg(feature = "test-support")]
+        finish_mark_prior_construction_profile();
         match advanced {
             Ok(()) => Ok((priors, ledger)),
             Err(failure) => {
@@ -1528,14 +1811,21 @@ impl<'a> MonitorSession<'a> {
     }
 
     /// Put back the members each slot had before the call `priors` records.
+    #[implements("FR-643-AC-29")]
     fn rollback(&mut self, priors: Vec<Prior<'a>>) {
         for (slot, prior) in self.slots.iter_mut().zip(priors) {
-            slot.record = prior.record;
+            if let Some(record) = prior.record {
+                slot.record = record;
+            }
             slot.settlement = prior.settlement;
             slot.limited = prior.limited;
             slot.usage = prior.usage;
-            slot.progress = prior.progress;
             slot.later.clear();
+            match (prior.progress, slot.progress.as_mut()) {
+                (Some(mark), Some(progress)) => progress.restore(mark),
+                (Some(_), None) => unreachable!("a marked progress tracker remains in its slot"),
+                (None, _) => slot.progress = None,
+            }
             if let Some(state) = prior.dropped {
                 slot.state = Some(state);
             }
@@ -1552,9 +1842,9 @@ impl<'a> MonitorSession<'a> {
 
     /// [`Self::advance`]'s pass over the slots, recording each slot's prior
     /// members in `priors` before it changes the slot.
-    #[implements("FR-643-AC-10", "FR-643-AC-11", "FR-350-AC-35")]
+    #[implements("FR-643-AC-10", "FR-643-AC-11", "FR-350-AC-35", "FR-643-AC-29")]
     #[implements("FR-255-AC-62", "FR-643-AC-16")]
-    fn advance_slots<F>(
+    fn advance_slots<F, R>(
         &mut self,
         (seen, assertion, retain_ledger): (u64, Option<ProgressAssertion>, bool),
         cancel: &Cancel,
@@ -1563,16 +1853,21 @@ impl<'a> MonitorSession<'a> {
         position: Option<&AdmittedPosition<'_>>,
         priors: &mut Vec<Prior<'a>>,
         ledger: &mut Option<ProgressLedger>,
+        reserve_slot: &mut R,
     ) -> Result<(), Failure>
     where
         F: FnMut(
             usize,
             &mut ClauseState<'a>,
+            &mut ClauseMark,
             &Cancel,
             &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
+        R: FnMut(usize, &mut ClauseMark),
     {
-        let step = self.calls.checked_add(1)
+        let step = self
+            .calls
+            .checked_add(1)
             .ok_or_else(|| state_fault("counted-calls-fit-in-u64"))?;
         let last = seen.saturating_sub(1);
         let closed_event_positions = retain_ledger
@@ -1583,6 +1878,72 @@ impl<'a> MonitorSession<'a> {
                 completeness: ProgressCompleteness::Complete { through },
                 ..
             }) if through >= last);
+        // Prepare every state-owned snapshot payload and row reservation
+        // before any clause state advances. A later slot's refusal can then
+        // roll back the transaction without following an earlier clause's
+        // semantic mutation with an unprepared snapshot allocation.
+        for index in 0..self.slots.len() {
+            cancelled(cancel)?;
+            let slot = &mut self.slots[index];
+            let mut mark_result = None;
+            #[cfg(feature = "test-support")]
+            with_mark_prior_allocations(|| {
+                mark_result = Some(
+                    slot.state
+                        .as_ref()
+                        .map(|state| match position {
+                            Some(position) => state.mark_for_observation(position.stamp, context),
+                            None => state.mark(context),
+                        })
+                        .transpose()
+                        .map_err(|refusal| clause_failure(refusal, context)),
+                );
+            });
+            #[cfg(not(feature = "test-support"))]
+            {
+                mark_result = Some(
+                    slot.state
+                        .as_ref()
+                        .map(|state| match position {
+                            Some(position) => state.mark_for_observation(position.stamp, context),
+                            None => state.mark(context),
+                        })
+                        .transpose()
+                        .map_err(|refusal| clause_failure(refusal, context)),
+                );
+            }
+            let mark = mark_result.expect("mark construction was measured or executed")?;
+            #[cfg(feature = "test-support")]
+            with_mark_prior_allocations(|| {
+                priors.push(Prior {
+                    record: None,
+                    settlement: slot.settlement.clone(),
+                    limited: slot.limited,
+                    usage: slot.usage.clone(),
+                    mark,
+                    dropped: None,
+                    progress: slot.progress.as_ref().map(ClauseProgress::mark),
+                });
+            });
+            #[cfg(not(feature = "test-support"))]
+            priors.push(Prior {
+                record: None,
+                settlement: slot.settlement.clone(),
+                limited: slot.limited,
+                usage: slot.usage.clone(),
+                mark,
+                dropped: None,
+                progress: slot.progress.as_ref().map(ClauseProgress::mark),
+            });
+            if let Some(mark) = priors.last_mut().and_then(|prior| prior.mark.as_mut()) {
+                reserve_slot(index, mark);
+                if let (Some(state), Some(position)) = (slot.state.as_mut(), position) {
+                    state
+                        .preflight_snapshot_marked(position, context, mark)
+                        .map_err(|refusal| clause_failure(refusal, context))?;
+                }
+            }
+        }
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
             let name = self.request.clauses[index].name.as_str();
@@ -1594,22 +1955,12 @@ impl<'a> MonitorSession<'a> {
             let observed_root = self.request.kind == MonitorTraceKind::Progressed
                 && fsl_eval::temporal::observed_root_atom(clause).is_some();
             let slot = &mut self.slots[index];
-            priors.push(Prior {
-                record: slot.record.clone(),
-                settlement: slot.settlement.clone(),
-                limited: slot.limited,
-                usage: slot.usage.clone(),
-                mark: slot
-                    .state
-                    .as_ref()
-                    .map(|state| state.mark(context))
-                    .transpose()
-                    .map_err(|refusal| clause_failure(refusal, context))?,
-                dropped: None,
-                progress: slot.progress.clone(),
-            });
             let reading_ledger = ledger.clone();
             if let Some(progress) = slot.progress.as_mut() {
+                let progress_mark = priors
+                    .get_mut(index)
+                    .and_then(|prior| prior.progress.as_mut())
+                    .ok_or_else(|| state_fault("progress-tracker-has-transaction-mark"))?;
                 if let Some(position) = position {
                     let capacity = self.limits.clause.covered_positions;
                     if progress.retained() >= capacity {
@@ -1620,10 +1971,13 @@ impl<'a> MonitorSession<'a> {
                         )));
                     }
                     if observed_root {
-                        progress.observe_record_position(position)
+                        progress
+                            .observe_record_position(position, progress_mark)
                             .map_err(|refusal| clause_failure(refusal, context))?;
                     } else {
-                        progress.observe(position);
+                        progress
+                            .observe(position, progress_mark)
+                            .map_err(|refusal| clause_failure(refusal, context))?;
                     }
                 }
                 if let Some(assertion) = assertion.filter(|_| retain_ledger) {
@@ -1647,7 +2001,11 @@ impl<'a> MonitorSession<'a> {
                             ledger.as_ref().unwrap_or(&fresh),
                             &binding,
                             assertion,
-                            (self.limits.retained_identities, self.limits.clause.covered_positions),
+                            (
+                                self.limits.retained_identities,
+                                self.limits.clause.covered_positions,
+                            ),
+                            progress_mark,
                         )
                         .map_err(|disposition| match &*disposition {
                             ClauseDisposition::ProgressContradiction(_) => {
@@ -1663,6 +2021,18 @@ impl<'a> MonitorSession<'a> {
                                 Setting::ProgressCoveredPositions,
                                 limit.value,
                                 u128::from(limit.value) + 1,
+                            )),
+                            ClauseDisposition::TemporalRefusal(
+                                fsl_replay::spine::TemporalTraceRefusal::NativeConstruction(
+                                    NativeConstructionFailure::KernelStop(stop),
+                                ),
+                            ) => StageFailure::Stopped(stop.clone()),
+                            ClauseDisposition::TemporalRefusal(
+                                fsl_replay::spine::TemporalTraceRefusal::NativeConstruction(
+                                    outcome,
+                                ),
+                            ) => StageFailure::Refused(MonitorRefusal::NativeConstruction(
+                                outcome.clone(),
                             )),
                             ClauseDisposition::EvaluateFault(_) => StageFailure::Fault(
                                 (*disposition)
@@ -1685,11 +2055,17 @@ impl<'a> MonitorSession<'a> {
             } else {
                 reading_ledger
             });
-            let advanced = call(index, state, cancel, context)
+            let mark = priors
+                .get_mut(index)
+                .and_then(|prior| prior.mark.as_mut())
+                .ok_or_else(|| state_fault("live-clause-has-transaction-mark"))?;
+            let advanced = call(index, state, mark, cancel, context)
                 .map_err(|refusal| clause_failure(refusal, context))?;
+            let prepared_position_failure = mark.take_prepared_position_failure();
             let snapshot_failed = position.is_some()
-                && seen > 0
-                && state.failed_admission_position() == Some(seen - 1);
+                && prepared_position_failure
+                    .as_ref()
+                    .is_some_and(|(slot, _)| state.failed_admission_at_slot(*slot));
             slot.usage = slot.usage.charged(advanced.report.usage.clone());
             if seen == 0 {
                 continue;
@@ -1706,13 +2082,22 @@ impl<'a> MonitorSession<'a> {
             // run reports it, not a clause-level refusal.
             // The clause's own admit refusal (an `over` that names no object,
             // FR-330-AC-3) stays a clause refusal.
-            if let (true, ClauseDisposition::Admit(failure)) =
-                (snapshot_failed, &advanced.report.disposition)
+            if snapshot_failed
+                && matches!(
+                    &advanced.report.disposition,
+                    ClauseDisposition::Admit(failure)
+                        if !matches!(failure, AdmissionFailure::Fault(_))
+                )
             {
-                if !matches!(failure, AdmissionFailure::Fault(_)) {
+                if let Some((_, failure)) = prepared_position_failure {
                     return Err(StageFailure::Refused(MonitorRefusal::Admission {
-                        position: usize::try_from(last).unwrap_or(usize::MAX),
-                        failure: Box::new(failure.clone()),
+                        position: usize::try_from(
+                            state
+                                .failed_admission_position()
+                                .unwrap_or_else(|| u64::try_from(last).unwrap_or(u64::MAX)),
+                        )
+                        .unwrap_or(usize::MAX),
+                        failure,
                     }));
                 }
             }
@@ -1776,18 +2161,23 @@ impl<'a> MonitorSession<'a> {
                     ));
                 }
                 if ended {
-                    if let Some(prior) = priors.last_mut() {
+                    if let Some(prior) = priors.get_mut(index) {
                         prior.dropped = slot.state.take();
                     }
                 }
                 continue;
             }
-            slot.record = record_of(
+            let record = record_of(
                 self.package,
                 self.request.sources,
                 name,
                 Arc::clone(&advanced.report),
             )?;
+            replace_record(
+                &mut slot.record,
+                priors.get_mut(index).expect("slot prior was pushed"),
+                record,
+            );
             // Explicit closure can decide a whole clause from its closed B(k)
             // report. The carried evaluator also supplies open-scope decisions.
             let decided = if closed_event_clause
@@ -1839,12 +2229,17 @@ impl<'a> MonitorSession<'a> {
                 // `incomplete`, and its state is dropped.
                 match over_limit(&self.limits, state) {
                     Some((setting, value)) => {
-                        slot.record = record_of(
+                        let record = record_of(
                             self.package,
                             self.request.sources,
                             name,
                             limit_report(setting, value),
                         )?;
+                        replace_record(
+                            &mut slot.record,
+                            priors.get_mut(index).expect("slot prior was pushed"),
+                            record,
+                        );
                         slot.limited = Some(setting);
                         Some((SettleTrigger::Limit, None))
                     }
@@ -1870,7 +2265,7 @@ impl<'a> MonitorSession<'a> {
                     reading,
                 });
                 if !follows {
-                    if let Some(prior) = priors.last_mut() {
+                    if let Some(prior) = priors.get_mut(index) {
                         prior.dropped = slot.state.take();
                     }
                 }
@@ -1987,22 +2382,37 @@ impl<'a> MonitorSession<'a> {
         priors: Vec<Prior<'a>>,
         ledger: Option<ProgressLedger>,
     ) -> Result<MonitorStep, Failure> {
-        let mut changed = Vec::new();
-        for (index, slot) in self.slots.iter().enumerate() {
-            let same = match priors.get(index) {
-                Some(before)
-                    if slot.announced
-                        && slot.later.is_empty()
-                        && before.settlement == slot.settlement =>
-                {
-                    same_disposition(before.record.report(), slot.record.report())?
+        let comparison = (|| {
+            let mut changed = Vec::new();
+            for (index, slot) in self.slots.iter().enumerate() {
+                let before_record = priors
+                    .get(index)
+                    .and_then(|before| before.record.as_ref())
+                    .unwrap_or(&slot.record);
+                let same = match priors.get(index) {
+                    Some(before)
+                        if slot.announced
+                            && slot.later.is_empty()
+                            && before.settlement == slot.settlement =>
+                    {
+                        same_disposition(before_record.report(), slot.record.report())?
+                    }
+                    _ => false,
+                };
+                if !same {
+                    changed.push(slot.record.clause.clone());
                 }
-                _ => false,
-            };
-            if !same {
-                changed.push(slot.record.clause.clone());
             }
-        }
+            Ok::<_, Failure>(changed)
+        })();
+        let changed = match comparison {
+            Ok(changed) => changed,
+            Err(failure) => {
+                self.rollback(priors);
+                return Err(failure);
+            }
+        };
+        drop(priors);
         if ledger.is_some() {
             self.ledger = ledger;
         }
@@ -2589,7 +2999,8 @@ impl<'a> MonitorSession<'a> {
             newest => Some(newest.as_u64().ok_or_else(state_mismatch)?),
         };
         session.calls = object["calls"].as_u64().ok_or_else(state_mismatch)?;
-        if session.calls == u64::MAX || session.calls < session.seen
+        if session.calls == u64::MAX
+            || session.calls < session.seen
             || (session.request.kind == MonitorTraceKind::Finite && session.calls != session.seen)
         {
             return Err(state_mismatch());
@@ -2652,12 +3063,22 @@ impl<'a> MonitorSession<'a> {
         for (index, saved) in clauses.iter().enumerate() {
             cancelled(cancel)?;
             const SLOT_MEMBERS: &[&str] = &[
-                "state", "decided_state", "progress_state", "settled_step", "trigger",
-                "reading", "limited", "incomplete", "announced", "counts",
+                "state",
+                "decided_state",
+                "progress_state",
+                "settled_step",
+                "trigger",
+                "reading",
+                "limited",
+                "incomplete",
+                "announced",
+                "counts",
             ];
             let members = saved.as_object().ok_or_else(state_mismatch)?;
             if members.len() != SLOT_MEMBERS.len()
-                || SLOT_MEMBERS.iter().any(|member| !members.contains_key(*member))
+                || SLOT_MEMBERS
+                    .iter()
+                    .any(|member| !members.contains_key(*member))
             {
                 return Err(state_mismatch());
             }
@@ -2666,15 +3087,16 @@ impl<'a> MonitorSession<'a> {
             let open = session.clause_open(&clause);
             let step = saved["settled_step"].as_u64();
             let trigger = saved["trigger"].as_str();
-            if (trigger.is_none() && (!saved["trigger"].is_null() || !saved["settled_step"].is_null()))
+            if (trigger.is_none()
+                && (!saved["trigger"].is_null() || !saved["settled_step"].is_null()))
                 || (trigger.is_some() && step.is_none_or(|step| step == 0 || step > session.calls))
             {
                 return Err(state_mismatch());
             }
             let slot = &mut session.slots[index];
             slot.announced = saved["announced"].as_bool().ok_or_else(state_mismatch)?;
-            slot.counts = serde_json::from_value(saved["counts"].clone())
-                .map_err(|_| state_mismatch())?;
+            slot.counts =
+                serde_json::from_value(saved["counts"].clone()).map_err(|_| state_mismatch())?;
             if trigger.is_none() && (slot.counts.breaches != 0 || !slot.counts.breaches_complete) {
                 return Err(state_mismatch());
             }

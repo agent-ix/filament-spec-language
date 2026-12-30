@@ -37,7 +37,7 @@ pub enum ClauseRefusal {
     StateMismatch,
     /// The call's value limits, storage or deadline stopped it; the stop
     /// is carried as its portable record and the state is unchanged.
-    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// The original allocation failure of a letter's own work; no
     /// partially advanced state is retained.
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
@@ -56,7 +56,7 @@ pub(super) fn stopped(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> Clau
     match stop {
         filament_exact::Stop::Cancelled { cause } => ClauseRefusal::Cancelled(cause),
         other => match ctx.portable_stop(other, None) {
-            Ok(record) => ClauseRefusal::Stopped(record),
+            Ok(record) => ClauseRefusal::Stopped(*record),
             Err(_) => fault("a-stop-of-the-call-is-portable"),
         },
     }
@@ -68,15 +68,16 @@ pub(super) fn stream(stop: StreamStop) -> ClauseRefusal {
         StreamStop::NativeConstruction(outcome) => {
             ClauseRefusal::NativeConstruction(NativeConstructionFailure::from_outcome(*outcome))
         }
-        StreamStop::Incomplete(record) => ClauseRefusal::Stopped(record),
+        StreamStop::Incomplete(record) => ClauseRefusal::Stopped(*record),
         StreamStop::FamilyRetention {
             record: Some(record),
             ..
-        } => ClauseRefusal::Stopped(record),
+        } => ClauseRefusal::Stopped(*record),
         StreamStop::FamilyRetention {
-            stop: filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::Allocation { requested_bytes },
-            ),
+            stop:
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes,
+                }),
             ..
         } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
             requested: requested_bytes,
@@ -102,7 +103,13 @@ pub(super) fn letter(stop: LetterStop) -> ClauseRefusal {
         LetterStop::NativeConstruction(outcome) => {
             ClauseRefusal::NativeConstruction(NativeConstructionFailure::from_outcome(*outcome))
         }
-        LetterStop::Incomplete(record) => ClauseRefusal::Stopped(record),
+        LetterStop::Incomplete(record) => ClauseRefusal::Stopped(*record),
+        LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested,
+        }) => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+            requested,
+            location: None,
+        }),
         LetterStop::Encoding(refusal) => ClauseRefusal::Encoding(refusal),
         LetterStop::Fault(fault) => ClauseRefusal::Fault(fault),
         LetterStop::FamilyIncomplete(_)

@@ -1644,7 +1644,10 @@ fn prove_source_expansion_keeps_each_authored_options_owner() {
 #[test]
 #[trace("FSpec-FR-833-AC-1", "FSpec-FR-833-AC-20", "FSpec-FR-520-AC-14")]
 fn prove_source_route_writes_the_shared_request_and_terminal_document() {
-    let (_case, path) = prepare_source_case();
+    let (case, _) = prepare_source_case();
+    let mut request = prove_request(false);
+    request["request"]["evidence"] = json!("checked");
+    let path = case.json("prove-source-checked.json", &request);
     let result = command::prove_with_providers_and_limits_and_certification(
         &path,
         RunLimits::default(),
@@ -1660,9 +1663,8 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
     .expect("native prove reads the FR-520 members and settles the claim");
     assert_prove_result(&result);
 
-    let mut explicit = prove_request(false);
-    explicit["request"]["require_certified"] = json!(true);
-    let explicit_path = _case.json("prove-source-require-certified.json", &explicit);
+    request["request"]["require_certified"] = json!(true);
+    let explicit_path = case.json("prove-source-require-certified.json", &request);
     let explicit = command::prove(&explicit_path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("the explicit certification request is admitted");
     assert_eq!(result.exit_code, explicit.exit_code);
@@ -1694,6 +1696,7 @@ fn authenticated_native_prove_retains_en1_closure_summaries() {
     for package in [false, true] {
         let mut request = prove_request(package);
         request["request"]["require_certified"] = true.into();
+        request["request"]["evidence"] = json!("checked");
         let path = case.json(&format!("closure-{package}.json"), &request);
         let cancel = Cancel::new();
         let bounds = fsl_replay_spine::route::route_bounds(
@@ -1887,7 +1890,9 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect("source emits a checked package handoff");
 
-    let prove_path = case.json("prove-package.json", &prove_request(true));
+    let mut request = prove_request(true);
+    request["request"]["evidence"] = json!("checked");
+    let prove_path = case.json("prove-package.json", &request);
     let result = command::prove_with_providers_and_limits_and_certification(
         &prove_path,
         RunLimits::default(),
@@ -1906,9 +1911,8 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         result.sources.is_empty(),
         "package route has no program source"
     );
-    let mut explicit = prove_request(true);
-    explicit["request"]["require_certified"] = json!(true);
-    let explicit_path = case.json("prove-package-require-certified.json", &explicit);
+    request["request"]["require_certified"] = json!(true);
+    let explicit_path = case.json("prove-package-require-certified.json", &request);
     let explicit = command::prove_with_providers_and_limits(
         &explicit_path,
         RunLimits::default(),
@@ -2038,6 +2042,7 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
     case.write("workflow.fsl", source.as_bytes());
     let mut request = prove_request(false);
     request["request"]["require_certified"] = false.into();
+    request["request"]["evidence"] = json!("checked");
     request["request"]["items"] =
         json!([{"claim":"SetRule","kind":"value-validity","backend":"smt"}]);
     let path = case.json("cross-check-proof.json", &request);

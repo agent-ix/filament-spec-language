@@ -53,6 +53,7 @@ pub(crate) use footprints::universe::UniverseError;
 mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
+pub use frames::CandidateValues;
 mod initial_domain;
 mod input;
 mod native_expansion;
@@ -3444,7 +3445,7 @@ impl<'a> ModelSystem<'a> {
         &self.populations
     }
 
-    /// Whether the admitted universe contains one fixed root object.
+    /// Whether every admitted root has one fixed object in one population.
     ///
     /// This reads only the universes and original admitted state already
     /// retained by this system; it performs no model export or metered work.
@@ -3454,21 +3455,23 @@ impl<'a> ModelSystem<'a> {
         let Some((population, keys)) = universe.next() else {
             return false;
         };
-        if universe.next().is_some() || keys.len() != 1 || self.initial_base.len() != 1 {
+        if universe.next().is_some() || keys.len() != 1 || self.initial_base.is_empty() {
             return false;
         }
-        let state = self.initial_base[0].state();
-        if !state.extents.is_empty() || state.populations.len() != 1 {
-            return false;
-        }
-        let Some(objects) = state.populations.get(population) else {
-            return false;
-        };
-        objects.len() == 1
-            && objects
-                .keys()
-                .next()
-                .is_some_and(|key| key.as_ref() == keys[0])
+        self.initial_base.iter().all(|initial| {
+            let state = initial.state();
+            if !state.extents.is_empty() || state.populations.len() != 1 {
+                return false;
+            }
+            let Some(objects) = state.populations.get(population) else {
+                return false;
+            };
+            objects.len() == 1
+                && objects
+                    .keys()
+                    .next()
+                    .is_some_and(|key| key.as_ref() == keys[0])
+        })
     }
 
     /// The first population overlapping `over` that the initial snapshot did
@@ -6073,7 +6076,7 @@ impl<'a> ModelSystem<'a> {
         operation: &str,
         result_type: &ValueType,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Vec<Value>>, ExpansionFailure> {
+    ) -> Result<Option<frames::CandidateValues>, ExpansionFailure> {
         let operation_clauses = package
             .checked()
             .operation_clauses()
@@ -6216,8 +6219,6 @@ impl<'a> ModelSystem<'a> {
     }
 
     pub(super) fn reset_value_bound_cuts(&self) {
-        // A remembered stop would skip the expansion that records the cuts.
-        self.forget_bounded_expansions();
         if let Ok(mut cuts) = self.value_bound_cuts.lock() {
             cuts.clear();
         }
