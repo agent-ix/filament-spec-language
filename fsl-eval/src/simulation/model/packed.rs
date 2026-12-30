@@ -17,7 +17,9 @@ use filament_semantic_value::relationship_extent::TypeEnvironmentOwner;
 #[cfg(test)]
 use fsl_eval_kernel::model_rows::ModelRowArena;
 use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
-use fsl_eval_kernel::row_view::{FieldId, PayloadIssuer, RowBuffer, RowRef, RowSchema};
+use fsl_eval_kernel::row_view::{
+    FieldId, PayloadIssuer, RowBuffer, RowRef, RowReference, RowReferenceUniverse, RowSchema,
+};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
@@ -63,13 +65,55 @@ struct PackedSchema {
     composites: CompositeDescriptors,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
-    reference_universe_bytes: Vec<(EffectiveId, Vec<u8>)>,
+    reference_universes: Vec<PreparedReferenceUniverse>,
     composite_record_bases: HashMap<filament_exact::NodeKey, u32>,
     row: RowSchema,
     payload_issuer: PayloadIssuer,
     bit_len: usize,
     has_reference_fields: bool,
     model_owner: Arc<()>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct PreparedReferenceUniverse {
+    target: EffectiveId,
+    root: ReferenceUniverseRoot,
+    bytes: Vec<u8>,
+}
+
+impl PreparedReferenceUniverse {
+    fn from_admitted(
+        reference: &ObjectReference,
+        bounds: &Bounds,
+    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
+        let root = reference.universe().root_type();
+        Ok(Self {
+            target: reference.object_type().clone(),
+            root: ReferenceUniverseRoot::Admitted(root.clone()),
+            bytes: PackedLayout::node_identity_bytes(root, bounds)?,
+        })
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum ReferenceUniverseRoot {
+    Admitted(filament_exact::NodeKey),
+    Model(OriginalDeclarationKey),
+}
+
+impl ReferenceUniverseRoot {
+    fn borrow(&self) -> Option<RowReferenceUniverse<'_>> {
+        match self {
+            Self::Admitted(node) => Some(RowReferenceUniverse::Node(node)),
+            Self::Model(root) => fsl_foundation::node_wire::TextNodeIdentity::new(
+                root.package(),
+                ["model", "object_type", root.node()],
+                0,
+            )
+            .ok()
+            .map(RowReferenceUniverse::Model),
+        }
+    }
 }
 
 /// Keep the original checked declarations alive. No copies of member types,
@@ -228,7 +272,7 @@ impl PartialEq for PackedSchema {
             && self.composites == other.composites
             && self.composite_node_bytes == other.composite_node_bytes
             && self.enum_family_bytes == other.enum_family_bytes
-            && self.reference_universe_bytes == other.reference_universe_bytes
+            && self.reference_universes == other.reference_universes
             && self.composite_record_bases == other.composite_record_bases
             && self.row.byte_len() == other.row.byte_len()
             && self.row.bit_len() == other.row.bit_len()
@@ -1019,7 +1063,7 @@ fn checked_type_owner_facts(
     system: &ModelSystem<'_>,
     bounds: &Bounds,
     declarations: &mut Vec<filament_exact::NodeKey>,
-    references: &mut Vec<(EffectiveId, Vec<u8>)>,
+    references: &mut Vec<PreparedReferenceUniverse>,
 ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
     use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
     use filament_semantic_value::declaration::CompositeShape;
@@ -1085,17 +1129,28 @@ fn checked_type_owner_facts(
                     .root_types
                     .first()
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let identity =
-                    PackedLayout::original_declaration_identity_bytes(root.original(), bounds)?;
-                if let Some((_, existing)) = references.iter().find(|(known, _)| known == target) {
-                    if existing != &identity {
+                if let Some(existing) = references.iter().find(|known| &known.target == target) {
+                    if !matches!(&existing.root, ReferenceUniverseRoot::Model(known) if known == root.original())
+                    {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                     }
                 } else {
+                    let identity = universe
+                        .identity_view()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let bytes = PackedLayout::model_universe_identity_bytes(
+                        identity,
+                        root.original(),
+                        bounds,
+                    )?;
                     references
                         .try_reserve(1)
                         .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                    references.push((target.clone(), identity));
+                    references.push(PreparedReferenceUniverse {
+                        target: target.clone(),
+                        root: ReferenceUniverseRoot::Model(root.original().clone()),
+                        bytes,
+                    });
                 }
             }
             ValueType::Composite(key) if !visited.contains(key) => {
@@ -1374,7 +1429,7 @@ impl PackedLayout {
             composite_node_bytes.push((declaration, bytes));
         }
         let mut enum_declarations = Vec::new();
-        let mut reference_universe_bytes = Vec::new();
+        let mut reference_universes = Vec::new();
         for declared_fields in system.fields.values() {
             for field in declared_fields.iter() {
                 checked_type_owner_facts(
@@ -1382,7 +1437,7 @@ impl PackedLayout {
                     system,
                     bounds,
                     &mut enum_declarations,
-                    &mut reference_universe_bytes,
+                    &mut reference_universes,
                 )?;
             }
         }
@@ -1406,7 +1461,7 @@ impl PackedLayout {
             composites,
             composite_node_bytes,
             enum_family_bytes,
-            reference_universe_bytes,
+            reference_universes,
             composite_record_bases,
             row,
             payload_issuer,
@@ -1501,36 +1556,30 @@ impl PackedLayout {
         Ok(bytes)
     }
 
-    fn original_declaration_identity_bytes(
+    fn model_universe_identity_bytes(
+        identity: fsl_semantics::model::key::ModelNodeIdentity<'_>,
         key: &OriginalDeclarationKey,
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let mut bytes = Vec::new();
-        let package = key.package().as_bytes();
-        let node = key.node().as_bytes();
-        let total = package
+        let max_bytes = key
+            .package()
             .len()
-            .checked_add(node.len())
-            .and_then(|length| length.checked_add(16))
+            .checked_add(key.node().len())
+            .and_then(|length| length.checked_mul(6))
+            .and_then(|length| length.checked_add(128))
+            .and_then(|length| u64::try_from(length).ok())
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        bytes
-            .try_reserve_exact(total)
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-        bounds
-            .poll()
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-        let package_len = u64::try_from(package.len())
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        bytes.extend_from_slice(&package_len.to_le_bytes());
-        bytes.extend_from_slice(package);
-        bounds
-            .poll()
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-        let node_len = u64::try_from(node.len())
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        bytes.extend_from_slice(&node_len.to_le_bytes());
-        bytes.extend_from_slice(node);
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        let bytes =
+            filament_canonical::to_vec(&identity, filament_canonical::Limits::new(max_bytes))
+                .map_err(|error| match error {
+                    filament_canonical::Error::Allocation { .. } => {
+                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                    }
+                    _ => RowLayoutError::new(RowLayoutErrorCode::InvalidSchema),
+                })?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
         Ok(bytes)
     }
 
@@ -1978,59 +2027,48 @@ impl PackedLayout {
         Some(cursor)
     }
 
-    fn reference_payload_matches(&self, body: &[u8], target: &EffectiveId) -> bool {
+    fn read_reference_payload<'a>(
+        &'a self,
+        body: &'a [u8],
+        target: &EffectiveId,
+    ) -> Option<RowReference<'a>> {
         let mut cursor = 0usize;
-        let Some(object) = Self::read_sized(body, &mut cursor) else {
-            return false;
-        };
-        if object.is_empty() || std::str::from_utf8(object).is_err() {
-            return false;
+        let object = std::str::from_utf8(Self::read_sized(body, &mut cursor)?).ok()?;
+        if object.is_empty() {
+            return None;
         }
-        let Some(universe_end) = Self::node_end(body, cursor) else {
-            return false;
-        };
-        let Some((_, expected_universe)) = self
+        let universe = Self::read_sized(body, &mut cursor)?;
+        let known = self
             .schema
-            .reference_universe_bytes
+            .reference_universes
             .iter()
-            .find(|(known, _)| known == target)
-        else {
-            return false;
-        };
-        if body.get(cursor..universe_end) != Some(expected_universe.as_slice()) {
-            return false;
-        }
-        cursor = universe_end;
-        let Some(package) = Self::read_sized(body, &mut cursor) else {
-            return false;
-        };
-        let Some(node) = Self::read_sized(body, &mut cursor) else {
-            return false;
-        };
-        let original = target.original();
+            .find(|known| &known.target == target && known.bytes.as_slice() == universe)?;
+        let package = Self::read_sized(body, &mut cursor)?;
+        let node = Self::read_sized(body, &mut cursor)?;
+        let original = known.target.original();
         if package != original.package().as_bytes() || node != original.node().as_bytes() {
-            return false;
+            return None;
         }
-        let Some(owner_count) =
-            Self::read_u64(body, &mut cursor).and_then(|count| usize::try_from(count).ok())
-        else {
-            return false;
-        };
-        if owner_count != target.owner_chain().len() {
-            return false;
+        let owner_count = usize::try_from(Self::read_u64(body, &mut cursor)?).ok()?;
+        if owner_count != known.target.owner_chain().len() {
+            return None;
         }
-        for owner in target.owner_chain() {
-            let Some(package) = Self::read_sized(body, &mut cursor) else {
-                return false;
-            };
-            let Some(node) = Self::read_sized(body, &mut cursor) else {
-                return false;
-            };
+        for owner in known.target.owner_chain() {
+            let package = Self::read_sized(body, &mut cursor)?;
+            let node = Self::read_sized(body, &mut cursor)?;
             if package != owner.package().as_bytes() || node != owner.node().as_bytes() {
-                return false;
+                return None;
             }
         }
-        cursor == body.len()
+        if cursor != body.len() {
+            return None;
+        }
+        let universe = known.root.borrow()?;
+        Some(
+            self.schema
+                .payload_issuer
+                .reference(object, &known.target, universe, body),
+        )
     }
 
     fn composite_shape(&self, key: &filament_exact::NodeKey) -> Option<&PackedCompositeShape> {
@@ -2062,7 +2100,7 @@ impl PackedLayout {
     }
 
     fn payload_value<'a>(
-        &self,
+        &'a self,
         payload: &'a [u8],
         expected: &ValueType,
     ) -> Result<
@@ -2227,10 +2265,10 @@ impl PackedLayout {
                     ordinal: u128::from(ordinal_value),
                 })
             }
-            (12, ValueType::Reference(target)) if self.reference_payload_matches(body, target) => {
-                Ok(ValueRef::Reference(body))
-            }
-            (12, ValueType::Reference(_)) => Err(fail()),
+            (12, ValueType::Reference(target)) => self
+                .read_reference_payload(body, target)
+                .map(ValueRef::Reference)
+                .ok_or_else(fail),
             (13, ValueType::Option(_)) => match body.first() {
                 Some(0) if body.len() == 1 => Ok(ValueRef::Optional(&[])),
                 Some(1) => {
@@ -2329,7 +2367,7 @@ impl PackedLayout {
     }
 
     fn visit_payload_children<'a>(
-        &self,
+        &'a self,
         value: fsl_eval_kernel::row_view::ValueRef<'a>,
         expected: &ValueType,
         path: &[fsl_eval_kernel::row_view::ValueSelector],
@@ -3913,7 +3951,30 @@ impl PackedLayout {
                 })
             })?;
         let mut population_references = BTreeMap::new();
+        let mut reference_universes = Vec::<PreparedReferenceUniverse>::new();
         for reference in references.values().flatten() {
+            let root = reference.universe().root_type();
+            if !reference_universes.iter().any(|known| {
+                &known.target == reference.object_type()
+                    && matches!(&known.root, ReferenceUniverseRoot::Admitted(node) if node == root)
+            }) {
+                reference_universes.try_reserve(1).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: std::mem::size_of::<PreparedReferenceUniverse>(),
+                    })
+                })?;
+                reference_universes.push(
+                    PreparedReferenceUniverse::from_admitted(reference, bounds).map_err(
+                        |error| {
+                            error
+                                .stop
+                                .unwrap_or(Stop::Physical(PhysicalStop::Allocation {
+                                    requested_bytes: usize::MAX,
+                                }))
+                        },
+                    )?,
+                );
+            }
             let original = reference.object_type().original();
             let object_key = reference.object().as_str();
             let mut owner = None;
@@ -4185,7 +4246,7 @@ impl PackedLayout {
             composites: CompositeDescriptors::default(),
             composite_node_bytes: Vec::new(),
             enum_family_bytes,
-            reference_universe_bytes: Vec::new(),
+            reference_universes,
             composite_record_bases: HashMap::new(),
             row,
             payload_issuer,
@@ -4921,13 +4982,18 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                         .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
                 )
                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-                let _reference = references
+                let reference = references
                     .get(ordinal)
                     .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
                 let identity = identity_bytes
                     .get(ordinal)
                     .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
-                Ok(ValueRef::Reference(identity))
+                Ok(ValueRef::Reference(self.schema.payload_issuer.reference(
+                    reference.object().as_str(),
+                    reference.object_type(),
+                    RowReferenceUniverse::Node(reference.universe().root_type()),
+                    identity,
+                )))
             }
             PackedValueType::Dynamic(value_type) => {
                 let ordinal = usize::try_from(
@@ -6657,6 +6723,7 @@ mod tests {
     use super::super::RowUpdate;
     use super::*;
     use filament_exact::FloatType;
+    use fsl_eval_kernel::row_view::ValueRef;
     use ix_trace_rs::trace;
 
     /// Runs `run` under the fixture bounds and storage.
@@ -6910,31 +6977,30 @@ mod tests {
         roomy(|bounds, _storage| {
             let reference = object_reference_to("actual-reference-type");
             let mut layout = semantic_dynamic_layout(bounds);
-            let universe =
-                PackedLayout::node_identity_bytes(reference.universe().root_type(), bounds)
-                    .expect("reference universe encodes");
             SharedArc::get_mut(&mut layout.schema)
                 .expect("test schema has one owner")
-                .reference_universe_bytes
-                .push((reference.object_type().clone(), universe));
+                .reference_universes
+                .push(
+                    PreparedReferenceUniverse::from_admitted(&reference, bounds)
+                        .expect("reference universe prepares"),
+                );
             let wrong_type = object_reference_to("other-reference-type")
                 .object_type()
                 .clone();
             let payload = layout
                 .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
                 .expect("reference payload encodes");
-            let body = payload.get(4..).expect("field ordinal prefix");
+            let expected_type = ValueType::Reference(reference.object_type().clone());
+            assert!(matches!(
+                layout.payload_value(&payload, &expected_type),
+                Ok(ValueRef::Reference(_))
+            ));
             assert!(layout
-                .payload_value(body, &ValueType::Reference(wrong_type))
+                .payload_value(&payload, &ValueType::Reference(wrong_type))
                 .is_err());
 
-            let truncated = body.get(..body.len().saturating_sub(1)).unwrap_or_default();
-            assert!(layout
-                .payload_value(
-                    truncated,
-                    &ValueType::Reference(reference.object_type().clone()),
-                )
-                .is_err());
+            let truncated = &payload[..payload.len() - 1];
+            assert!(layout.payload_value(truncated, &expected_type).is_err());
         });
     }
     fn pack(layout: &PackedLayout, state: &ModelState) -> Option<PackedModelState> {
@@ -8317,7 +8383,7 @@ mod tests {
             composites: Vec::new(),
             composite_node_bytes: Vec::new(),
             enum_family_bytes: Vec::new(),
-            reference_universe_bytes: Vec::new(),
+            reference_universes: Vec::new(),
             composite_record_bases: HashMap::new(),
             row,
             payload_issuer,
@@ -8445,7 +8511,7 @@ mod tests {
             composites,
             composite_node_bytes,
             enum_family_bytes,
-            reference_universe_bytes: Vec::new(),
+            reference_universes: Vec::new(),
             composite_record_bases,
             row,
             payload_issuer,
@@ -8952,24 +9018,82 @@ mod tests {
             ValueType::Reference(target.clone()),
             &BTreeMap::from([(target, vec![reference.clone()])]),
         );
-        let state = state_with_value(Value::Reference(reference.clone()));
-        let packed = pack(&layout, &state).expect("reference state packs");
         roomy(|bounds, _storage| {
+            let state = ModelSimState::new(
+                state_with_value(Value::Reference(reference.clone())),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let mut buffer = RowBuffer::new();
+            layout
+                .encode(&state, &mut buffer, bounds)
+                .expect("reference row encodes");
+            let row = buffer
+                .try_row(layout.row_schema())
+                .expect("borrow reference row");
+            let field = RowLayout::field(&layout, layout.schema().field_id(0))
+                .expect("field handle resolves");
+            let ValueRef::Reference(identity) =
+                RowLayout::read(&layout, row, &field).expect("reference reads")
+            else {
+                panic!("reference reads retain the canonical identity");
+            };
             let expected = layout
-                .payload_for_value(&Value::Reference(reference), 0, bounds)
+                .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
                 .expect("reference identity encodes");
-            packed
-                .with_row_view(|row| {
-                    let field = RowLayout::field(&layout, layout.schema().field_id(0))
-                        .expect("field handle resolves");
-                    let ValueRef::Reference(identity) =
-                        RowLayout::read(&layout, row, &field).expect("reference reads")
-                    else {
-                        panic!("reference reads retain the canonical identity");
-                    };
-                    assert_eq!(identity, &expected[5..]);
-                })
-                .expect("reference row remains retained");
+            assert_eq!(identity.identity_bytes(), &expected[5..]);
+            assert_eq!(identity.schema_id(), row.schema_id());
+            assert_eq!(identity.object(), reference.object().as_str());
+            assert_eq!(identity.object_type(), reference.object_type());
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_lends_a_typed_reference_from_an_optional_child() {
+        use fsl_eval_kernel::row_view::ValueSelector;
+
+        let reference = object_reference_named("object-type", "another member");
+        let target = reference.object_type().clone();
+        let reference_type = ValueType::Reference(target.clone());
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(reference_type.clone(), bounds, storage)
+                .expect("the optional reference type is admitted")
+        });
+        let layout = layout_with_references(
+            option_type,
+            &BTreeMap::from([(target, vec![reference.clone()])]),
+        );
+        roomy(|bounds, _storage| {
+            let state = ModelSimState::new(
+                state_with_value(option_value(
+                    &reference_type,
+                    Some(Value::Reference(reference.clone())),
+                )),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let mut buffer = RowBuffer::new();
+            layout
+                .encode(&state, &mut buffer, bounds)
+                .expect("optional reference encodes");
+            let row = buffer
+                .try_row(layout.row_schema())
+                .expect("borrow reference row");
+            let field = RowLayout::field(&layout, layout.schema().field_id(0))
+                .expect("the prepared field resolves");
+            let mut selected = None;
+            RowLayout::visit_children(&layout, row, &field, &[], |child| {
+                assert_eq!(child.selector, ValueSelector::Payload);
+                let ValueRef::Reference(view) = child.value else {
+                    panic!("the payload is a checked reference")
+                };
+                selected = Some(view);
+                Ok(())
+            })
+            .expect("the optional child is lent");
+            let view = selected.expect("the present option has a child");
+            assert_eq!(view.schema_id(), row.schema_id());
+            assert_eq!(view.object(), reference.object().as_str());
+            assert_eq!(view.object_type(), reference.object_type());
         });
     }
 
@@ -8985,16 +9109,23 @@ mod tests {
                 .expect("fixed reference identity prepares")
         });
         let schema = SharedArc::get_mut(&mut layout.schema).expect("test layout has one owner");
-        let field = &mut schema.populations[0].objects[0].variants[0].fields[0];
+        let object = &mut schema.populations[0].objects[0];
+        let variant = &mut object.variants[0];
+        let field = &mut variant.fields[0];
         field.bit_len = 1;
         field.value = PackedValueType::Reference {
             target,
             references: vec![reference.clone()],
-            identity_bytes,
+            identity_bytes: vec![identity_bytes],
             bits: 1,
         };
-        schema.populations[0].objects[0].payload_bits = 1;
+        variant.bit_len = 1;
+        object.payload_bits = 1;
         schema.field_descriptors[0].bit_len = 1;
+        schema.bit_len = 2;
+        let (row, issuer) = PayloadIssuer::try_new(8, 2).expect("fixed reference schema issues");
+        schema.row = row;
+        schema.payload_issuer = issuer;
 
         let packed = pack(
             &layout,
@@ -9014,7 +9145,10 @@ mod tests {
                     PackedLayout::reference_identity_bytes(&reference, bounds)
                         .expect("canonical reference identity encodes")
                 });
-                assert_eq!(identity, expected);
+                assert_eq!(identity.identity_bytes(), expected);
+                assert_eq!(identity.schema_id(), row.schema_id());
+                assert_eq!(identity.object(), reference.object().as_str());
+                assert_eq!(identity.object_type(), reference.object_type());
             })
             .expect("fixed reference row remains retained");
     }
@@ -9148,10 +9282,15 @@ mod tests {
 
             let reference = object_reference();
             let reference_value = Value::Reference(reference.clone());
-            let reference_bytes = layout
+            let target = reference.object_type().clone();
+            let reference_layout = layout_with_references(
+                ValueType::Reference(target.clone()),
+                &BTreeMap::from([(target, vec![reference.clone()])]),
+            );
+            let reference_bytes = reference_layout
                 .payload_for_value(&reference_value, 0, bounds)
                 .expect("reference payload encodes its checked identity");
-            let ValueRef::Reference(reference_bytes_view) = layout
+            let ValueRef::Reference(reference_bytes_view) = reference_layout
                 .payload_value(
                     &reference_bytes,
                     &ValueType::Reference(reference.object_type().clone()),
@@ -9160,7 +9299,8 @@ mod tests {
             else {
                 panic!("reference retains its typed view");
             };
-            assert!(!reference_bytes_view.is_empty());
+            assert_eq!(reference_bytes_view.object(), reference.object().as_str());
+            assert_eq!(reference_bytes_view.object_type(), reference.object_type());
 
             let clock = crate::test_clock_reference::clock_reference();
             let Value::ClockReference(clock_value) = &clock else {
