@@ -2134,6 +2134,10 @@ fn shared_verdicts<'graph>(
         cutoff: (target == TlTarget::OnlinePrefix).then_some(last),
         active: true,
     };
+    #[cfg(test)]
+    if let Some(control) = residual_parity::CONTROL.take() {
+        return Ok(residual_parity::evaluate(property, stream, anchors, control, &mut host));
+    }
     let mut state = host.start_state(property, stream, required_carry.max(minimum_past_carry))?;
     for (cursor, _) in owned_values.iter().enumerate() {
         let position = u64::try_from(cursor).map_err(|_| TlLoweringError::TraceTooLong)?;
@@ -2304,6 +2308,9 @@ fn shared_verdicts<'graph>(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod residual_parity;
 
 fn infinite_interval(
     interval: TemporalInterval,
