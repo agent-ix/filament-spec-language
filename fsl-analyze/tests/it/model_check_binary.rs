@@ -65,6 +65,7 @@ mod model_instances;
 )]
 mod model_intake_support;
 mod model_settle;
+mod model_runtime_settlement;
 mod model_settle_support;
 mod model_trace_run;
 mod model_world;
