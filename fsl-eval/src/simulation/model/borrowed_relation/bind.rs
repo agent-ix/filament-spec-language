@@ -168,7 +168,7 @@ impl Fields<'_> {
             for clause in &operation.postconditions {
                 residual.bind(
                     clause,
-                    Phase::Residual(&ids),
+                    Phase::Residual(&ids, None),
                     &operation.parameters,
                     |slot| self.field(slot),
                     |_, _| None,

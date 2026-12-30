@@ -16,7 +16,7 @@ use fsl_eval_kernel::row_view::{FieldId, RowRef};
 pub(super) enum Phase<'a> {
     Guard,
     Relation,
-    Residual(&'a [FieldId]),
+    Residual(&'a [FieldId], Option<&'a NativeValueDomain>),
     Invariant,
 }
 
@@ -211,6 +211,17 @@ impl Expression {
                 Expr::Local(slot) => {
                     let local = clause.parameters.iter().find(|p| p.slot == slot)?;
                     let name = local.name.as_deref()?;
+                    if name == "result" {
+                        let Phase::Residual(frame, Some(result)) = phase else {
+                            return None;
+                        };
+                        if result != &local.domain || before {
+                            return None;
+                        }
+                        // The result follows all simultaneous frame values.
+                        code.push(Op::Candidate(frame.len()));
+                        continue;
+                    }
                     let index = parameters.iter().position(|p| {
                         p.name.as_deref() == Some(name) && p.domain == local.domain
                     })?;
@@ -234,12 +245,12 @@ impl Expression {
                     match (phase, observation) {
                         (Phase::Invariant, NativeObservation::Current)
                         | (
-                            Phase::Guard | Phase::Relation | Phase::Residual(_),
+                            Phase::Guard | Phase::Relation | Phase::Residual(..),
                             NativeObservation::Pre,
                         ) => {}
-                        (Phase::Relation | Phase::Residual(_), NativeObservation::Post)
+                        (Phase::Relation | Phase::Residual(..), NativeObservation::Post)
                             if before => {}
-                        (Phase::Residual(frame), NativeObservation::Post) => {
+                        (Phase::Residual(frame, _), NativeObservation::Post) => {
                             let id = field(slot)?;
                             if let Some(pos) = frame.iter().position(|f| *f == id) {
                                 code.push(Op::Candidate(pos));
@@ -252,7 +263,7 @@ impl Expression {
                     code.push(Op::Field(field(slot)?));
                     continue;
                 }
-                Expr::Pre(child) if matches!(phase, Phase::Relation | Phase::Residual(_)) => {
+                Expr::Pre(child) if matches!(phase, Phase::Relation | Phase::Residual(..)) => {
                     pending.push(Pending::Node(child, true));
                     continue;
                 }
