@@ -218,18 +218,18 @@ mod tests {
         let mut owner = ExactStateStore::new(1);
         let mut foreign = ExactStateStore::new(1);
         let Insertion::New(selected) = owner
-            .discover_root("same", || Ok(String::from("same")))
+            .discover_root(b"same", || Ok(*b"same"))
             .unwrap()
         else {
             panic!("the root must publish");
         };
         let Insertion::New(other) = foreign
-            .discover_root("same", || Ok(String::from("same")))
+            .discover_root(b"same", || Ok(*b"same"))
             .unwrap()
         else {
             panic!("the foreign root must publish");
         };
-        let history = ModelDiscoveryHistory::for_selected_state::<String, ExactStateStore<String>>(
+        let history = ModelDiscoveryHistory::for_selected_state::<[u8; 4], ExactStateStore<[u8; 4]>>(
             owner,
             selected,
             |store, id| {
@@ -255,7 +255,7 @@ mod tests {
             Err(ModelWitnessError::ForeignSelection)
         ));
         assert!(matches!(
-            ModelDiscoveryHistory::for_selected_state::<String, ExactStateStore<String>>(
+            ModelDiscoveryHistory::for_selected_state::<[u8; 4], ExactStateStore<[u8; 4]>>(
                 &foreign,
                 selected,
                 |_, _| unreachable!()
