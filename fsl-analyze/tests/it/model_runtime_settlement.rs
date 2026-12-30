@@ -29,6 +29,23 @@ fn invariant_run(name: &str, invariant: &str, claim: &str, checked: bool) -> Val
     analyze(&path).document()
 }
 
+fn assert_counterexample_binding(item: &Value, result: &Value) {
+    let counterexample = &item["counterexample"];
+    let binding = &counterexample["over_binding"];
+    assert_eq!(binding["type"], "reference", "{result}");
+    assert_eq!(binding["identity"], "61", "{result}");
+    assert_eq!(
+        binding["object_type"]["original"],
+        json!({"package": "test/counter", "node": "ix://test/counter/Counter"}),
+        "{result}"
+    );
+    assert_eq!(
+        counterexample["prefix"].as_array().map(Vec::len),
+        Some(3),
+        "{result}"
+    );
+}
+
 /// Ordinary holds keep the exact proof uncertified; checked holds retain a
 /// certificate, and a violated invariant keeps its concrete witness in both
 /// modes while replay is reported only for CheckAndWrite.
@@ -116,7 +133,7 @@ fn ordinary_fingerprint_candidate_is_exactly_confirmed() {
     let ws = Workspace::new("qsl5118-fingerprint-candidate-confirmation");
     let path = counter_request(
         &ws,
-        "invariant AtMostTwo using v on M::Counter at current { self.value <= 2 }\n",
+        &clause("AtMostTwo", "", "always holds(c.value <= 2)"),
         json!([{"claim": "AtMostTwo"}]),
     );
     let run = native_with_search_checkpoint_evidence(
@@ -134,8 +151,19 @@ fn ordinary_fingerprint_candidate_is_exactly_confirmed() {
     );
     let item = &run["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
-    assert_eq!(item["checking"], "checked", "{item}");
-    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    assert_eq!(
+        item["axes"]["settlement"], "decisive-counterexample",
+        "{item}"
+    );
+    assert_eq!(item["checking"], "not-checked", "{item}");
+    assert!(item.get("replay").is_none(), "{item}");
+    assert!(item["accounting"]["fingerprint"].is_object(), "{item}");
+    assert!(
+        item["counterexample"]["prefix"]
+            .as_array()
+            .is_some_and(|path| !path.is_empty()),
+        "{item}"
+    );
     fsl_replay::read_outcome_document(&serde_json::to_vec(&run).expect("outcome encodes"))
         .expect("confirmed fingerprint candidate has an admitted result shape");
 }
@@ -157,8 +185,9 @@ fn ordinary_temporal_refutation_keeps_source_and_package_projection() {
     assert_eq!(source_item["checking"], "not-checked", "{source_result}");
     assert!(source_item.get("replay").is_none(), "{source_result}");
     assert!(source_item["counterexample"].is_object(), "{source_result}");
+    assert_counterexample_binding(source_item, &source_result);
     assert_eq!(
-        source_item["axes"]["settlement"], "decisive-counterexample",
+        source_item["axes"]["settlement"], "engine-finding",
         "{source_result}"
     );
     fsl_replay::read_outcome_document(
@@ -184,8 +213,9 @@ fn ordinary_temporal_refutation_keeps_source_and_package_projection() {
         package_item["counterexample"].is_object(),
         "{package_result}"
     );
+    assert_counterexample_binding(package_item, &package_result);
     assert_eq!(
-        package_item["axes"]["settlement"], "decisive-counterexample",
+        package_item["axes"]["settlement"], "engine-finding",
         "{package_result}"
     );
     fsl_replay::read_outcome_document(
