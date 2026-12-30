@@ -16,7 +16,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
 };
-use fsl_eval_kernel::row_view::{RowRef, ValueRef};
+use fsl_eval_kernel::row_view::{RowRef, ValueChild, ValueRef, ValueSelector};
 use ix_trace_rs::implements;
 use thiserror::Error;
 
@@ -37,6 +37,8 @@ pub enum RowLayoutErrorCode {
     WrongSchema,
     /// The requested field does not exist in this layout.
     UnknownField,
+    /// An invalid selector, absent payload or position outside a collection.
+    InvalidPath,
 }
 
 /// Typed row-layout failure envelope.
@@ -123,7 +125,19 @@ pub trait RowLayout: Send + Sync {
 
     /// Read one typed scalar or nested value from a row validated against this layout.
     #[implements("FR-1097-AC-7")]
-    fn read<'a>(&self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError>;
+    fn read<'a>(&'a self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError>;
+
+    /// Visit immediate children of a checked field or nested path in declared
+    /// or canonical order. Empty values emit nothing. Invalid paths fail
+    /// before the first child. Propagate the first visitor failure.
+    #[implements("FR-1097-AC-7")]
+    fn visit_children<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        field: FieldId,
+        path: &[ValueSelector],
+        visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
+    ) -> Result<(), RowLayoutError>;
 }
 
 /// Construct a field range bound to one schema identity.
@@ -185,16 +199,23 @@ pub struct ClockObservation<'a> {
 }
 
 /// Reusable worker-owned scratch for one action expansion.
-#[derive(Debug, Default)]
-pub struct ExpansionScratch {
-    bytes: Vec<u8>,
+#[derive(Debug)]
+pub struct ExpansionScratch<'a> {
+    bytes: &'a mut [u8],
 }
 
-impl ExpansionScratch {
-    /// Borrow scratch bytes for a producer that needs temporary row encoding.
+impl<'a> ExpansionScratch<'a> {
+    /// Borrow an already admitted worker allocation. The caller retains
+    /// the lease for the entire expansion or product visit.
     #[must_use]
-    pub fn bytes(&mut self) -> &mut Vec<u8> {
-        &mut self.bytes
+    pub fn new(bytes: &'a mut [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// The fixed slice cannot grow beyond the caller's allocation.
+    #[must_use]
+    pub fn bytes(&mut self) -> &mut [u8] {
+        self.bytes
     }
 }
 
@@ -291,7 +312,7 @@ pub trait ActionKernel: Send + Sync {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
-        scratch: &mut ExpansionScratch,
+        scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, ExpansionFailure>;
 }
@@ -315,7 +336,7 @@ impl<I: ActionKernel, C: ActionKernel> ActionKernel for PreparedAction<I, C> {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
-        scratch: &mut ExpansionScratch,
+        scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, ExpansionFailure> {
         match self {
@@ -383,7 +404,7 @@ mod compile_controls {
             _parent: RowRef<'_>,
             _context: &ObservationContext<'_>,
             _eval: &mut EvalContext<'_>,
-            _scratch: &mut ExpansionScratch,
+            _scratch: &mut ExpansionScratch<'_>,
             _sink: &mut S,
         ) -> Result<ExpansionSummary, ExpansionFailure> {
             Ok(ExpansionSummary::default())
@@ -397,7 +418,7 @@ mod compile_controls {
             _parent: RowRef<'_>,
             _context: &ObservationContext<'_>,
             _eval: &mut EvalContext<'_>,
-            _scratch: &mut ExpansionScratch,
+            _scratch: &mut ExpansionScratch<'_>,
             _sink: &mut S,
         ) -> Result<ExpansionSummary, ExpansionFailure> {
             Ok(ExpansionSummary::default())
@@ -443,8 +464,18 @@ mod compile_controls {
             Ok(row_field(self.schema().id, field, 0, 0))
         }
 
+        fn visit_children<'a>(
+            &'a self,
+            _row: RowRef<'a>,
+            _field: FieldId,
+            _path: &[ValueSelector],
+            _visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
+        ) -> Result<(), RowLayoutError> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+        }
+
         fn read<'a>(
-            &self,
+            &'a self,
             _row: RowRef<'a>,
             _field: FieldId,
         ) -> Result<ValueRef<'a>, RowLayoutError> {
@@ -462,7 +493,10 @@ mod compile_controls {
         fn scratch<S: Send>() {}
         action::<PreparedAction<Interpreted, Compiled>>();
         predicate::<PreparedPredicate<DirectRead, DirectRead, DirectRead>>();
-        scratch::<ExpansionScratch>();
+        scratch::<ExpansionScratch<'_>>();
+        let mut allocation = [0; 4];
+        let mut worker = ExpansionScratch::new(&mut allocation);
+        assert!(worker.bytes().get_mut(..5).is_none());
         let _action: PreparedAction<Interpreted, Compiled> = PreparedAction::Interpreted {
             kernel: Interpreted,
             decline: None,

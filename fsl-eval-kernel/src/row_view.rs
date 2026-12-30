@@ -274,6 +274,34 @@ pub enum ValueRef<'a> {
     },
 }
 
+/// One selector in a checked path from a field to a nested value.
+/// Collection indices are in canonical order, never hash bucket order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ValueSelector {
+    /// Record member identified by the checked schema.
+    Field(FieldId),
+    /// Zero-based tuple, sequence, set or bag position.
+    Element(u64),
+    /// Key at an ordered map position.
+    Key(u64),
+    /// Value paired with the key at this map position.
+    Mapped(u64),
+    /// Present optional, active variant, or dynamic payload.
+    Payload,
+}
+
+/// A typed child lent by the layout owner, including enough information
+/// to descend another level without parsing a private byte encoding.
+#[derive(Clone, Copy, Debug)]
+pub struct ValueChild<'a> {
+    /// Append this selector to the parent path to visit this child's children.
+    pub selector: ValueSelector,
+    /// Checked value at the selected position.
+    pub value: ValueRef<'a>,
+    /// Positive count for a bag member, absent for every other member.
+    pub multiplicity: Option<std::num::NonZeroU64>,
+}
+
 /// A checked row-view failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RowReadError {

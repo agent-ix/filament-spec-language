@@ -117,18 +117,7 @@ pub trait StateStore<K> {
 }
 
 /// Worker-owned scratch for advancing one property product.
-#[derive(Debug, Default)]
-pub struct ProductScratch {
-    bytes: Vec<u8>,
-}
-
-impl ProductScratch {
-    /// Borrow the product's temporary encoding buffer.
-    #[must_use]
-    pub fn bytes(&mut self) -> &mut Vec<u8> {
-        &mut self.bytes
-    }
-}
+pub use fsl_eval::simulation::runtime_contract::ExpansionScratch as ProductScratch;
 
 /// A state identity combining a retained model row and property state.
 pub type Position<P> = super::product::ProductState<ModelRowId, P>;
@@ -153,7 +142,7 @@ pub trait RowProduct: Send + Sync {
         &self,
         root: fsl_eval::simulation::runtime_contract::Observation<'_>,
         context: &ObservationContext<'_>,
-        scratch: &mut ProductScratch,
+        scratch: &mut ProductScratch<'_>,
         sink: &mut S,
     ) -> Result<(), Self::Error>;
 
@@ -164,7 +153,7 @@ pub trait RowProduct: Send + Sync {
         state: &Self::State,
         step: StepRef<'_>,
         context: &ObservationContext<'_>,
-        scratch: &mut ProductScratch,
+        scratch: &mut ProductScratch<'_>,
         sink: &mut S,
     ) -> Result<(), Self::Error>;
 }
@@ -224,7 +213,7 @@ mod compile_controls {
                     &self,
                     _root: fsl_eval::simulation::runtime_contract::Observation<'_>,
                     _context: &ObservationContext<'_>,
-                    _scratch: &mut ProductScratch,
+                    _scratch: &mut ProductScratch<'_>,
                     _sink: &mut S,
                 ) -> Result<(), Self::Error> {
                     Ok(())
@@ -235,7 +224,7 @@ mod compile_controls {
                     _state: &Self::State,
                     _step: StepRef<'_>,
                     _context: &ObservationContext<'_>,
-                    _scratch: &mut ProductScratch,
+                    _scratch: &mut ProductScratch<'_>,
                     _sink: &mut S,
                 ) -> Result<(), Self::Error> {
                     Ok(())
