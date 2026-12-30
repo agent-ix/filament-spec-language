@@ -362,7 +362,12 @@ fn resolve_clause<'a>(
     match selection {
         ClauseSelector::Name(name) => {
             let graph = package.checker_record();
-            if let Some(clause) = graph.checked().state_clause(name) {
+            if let Some(clause) = graph
+                .checked()
+                .state_clauses()
+                .iter()
+                .find(|clause| clause.name() == name)
+            {
                 Some((package, clause.identity().clone(), true))
             } else if let Some(clause) = graph
                 .checked()
