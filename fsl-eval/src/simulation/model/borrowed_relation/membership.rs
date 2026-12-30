@@ -119,7 +119,7 @@ impl super::ModelSystem<'_> {
 
     // A single staged base can vary its fields, but only separate snapshots
     // or a domain generator can introduce another initial membership.
-    pub(super) fn single_initial_membership(&self) -> bool {
+    pub(in crate::simulation::model) fn single_initial_membership(&self) -> bool {
         !self.initial_domain && self.initial_base.len() == 1
     }
 }
