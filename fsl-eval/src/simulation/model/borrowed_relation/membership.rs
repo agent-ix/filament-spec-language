@@ -16,6 +16,109 @@ use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 
 impl super::ModelSystem<'_> {
+    // A declared base type can admit concrete subtypes that the packed
+    // layout does not contain. Check the same grant and population predicates
+    // as frames::slots before relying on any exported creation dimension.
+    #[implements("FR-120-AC-3", "FR-1097-AC-9")]
+    pub(super) fn prepare_membership(
+        &self,
+        model: &NativeModelIr,
+        plan: &mut super::bind::Plan,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        let Some((population, keys)) = self.universes.iter().next() else {
+            return Ok(false);
+        };
+        for operation in &model.operations {
+            let Some(application) = self
+                .applications
+                .values()
+                .flatten()
+                .find(|entry| entry.key == operation.declaration)
+            else {
+                return Ok(false);
+            };
+            let effect = application.declaration.effect();
+            if effect.creates.is_empty() {
+                continue;
+            }
+            let mut legal = None;
+            for candidate in self
+                .creatable_types(effect, ctx.bounds(), ctx.builder())
+                .map_err(ExpansionFailure::from_stop)?
+            {
+                let Some(identity) = self.model.type_identity(&candidate) else {
+                    return Ok(false);
+                };
+                for member in self
+                    .populations
+                    .iter()
+                    .filter(|p| p.key == *population)
+                    .flat_map(|p| p.member_types.iter())
+                    .filter_map(|key| self.model.type_identity(key))
+                {
+                    if self
+                        .types
+                        .conforms(&identity, &member, ctx.bounds(), ctx.builder())
+                        .map_err(ExpansionFailure::from_stop)?
+                    {
+                        if legal.replace(candidate).is_some() {
+                            return Ok(false);
+                        }
+                        break;
+                    }
+                }
+            }
+            for (index, slot) in model.layout.objects.iter().enumerate() {
+                let exported = operation.frame.iter().find_map(|item| match item {
+                    NativeFrameAction::Create {
+                        object, variants, ..
+                    } if *object as usize == index => variants.first().map(|v| &v.declaration),
+                    _ => None,
+                });
+                if slot.identity.population != *population || exported != legal.as_ref() {
+                    return Ok(false);
+                }
+            }
+        }
+        for frame in plan
+            .actions
+            .iter_mut()
+            .filter_map(|a| a.membership.as_mut())
+        {
+            if !frame.slots.iter().any(|s| s.create) {
+                continue;
+            }
+            // The creation odometer follows supplied universe order. Final
+            // field dimensions still follow canonical object order.
+            frame
+                .creation_order
+                .try_reserve_exact(keys.len())
+                .map_err(|_| {
+                    ExpansionFailure::allocation(
+                        keys.len().saturating_mul(std::mem::size_of::<usize>()),
+                    )
+                })?;
+            for key in keys {
+                let Some(index) = frame
+                    .slots
+                    .iter()
+                    .position(|s| model.layout.objects[s.object].identity.key == key.as_bytes())
+                else {
+                    return Ok(false);
+                };
+                if frame.creation_order.contains(&index) {
+                    return Ok(false);
+                }
+                frame.creation_order.push(index);
+            }
+            if frame.creation_order.len() != frame.slots.len() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn borrowed_universe(&self) -> bool {
         let mut universe = self.universes.iter();
         let Some((population, keys)) = universe.next() else {
@@ -51,8 +154,6 @@ impl super::BorrowedRelation<'_, '_> {
         if let Some(frame) = &action.membership {
             let base = positions.start - (positions.start - action.positions.start) % action.width;
             positions.end = positions.end.min(base + frame.count(row)?);
-        } else if !active(row, self.model.layout.objects[action.object].presence_bit)? {
-            positions.end = positions.start;
         }
         Ok(positions)
     }
@@ -68,6 +169,7 @@ struct Slot {
 
 pub(super) struct Membership {
     slots: Vec<Slot>,
+    creation_order: Vec<usize>,
     receiver: usize,
     fields: Vec<Domain>,
     variants: usize,
@@ -171,6 +273,7 @@ impl Membership {
         })?;
         Some(Self {
             slots,
+            creation_order: Vec::new(),
             receiver,
             fields,
             variants,
@@ -298,7 +401,8 @@ impl Membership {
                 }
             }
         }
-        for slot in &self.slots {
+        for &index in &self.creation_order {
+            let slot = &self.slots[index];
             let bit = 1 << slot.object;
             if slot.create && live & bit == 0 {
                 count /= 1 + self.variants;
@@ -353,6 +457,7 @@ mod tests {
     fn delete_then_create_then_fields_in_key_order_without_reusing_deleted_keys() {
         // Canonical key order differs from physical slot order.
         let frame = Membership {
+            creation_order: vec![0, 1, 2],
             slots: [2, 1, 0]
                 .into_iter()
                 .map(|object| Slot {

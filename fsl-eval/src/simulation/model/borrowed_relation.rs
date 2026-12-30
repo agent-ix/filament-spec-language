@@ -89,7 +89,13 @@ impl<'m> ModelSystem<'m> {
             Ok(None) | Err(NativeIrExportError::Unsupported { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(plan) = bind::Plan::bind(&model, &layout, invariant, &domains) else {
+        let Some(mut plan) = bind::Plan::bind(&model, &layout, invariant, &domains) else {
+            return Ok(None);
+        };
+        if !self
+            .prepare_membership(&model, &mut plan, ctx)
+            .map_err(NativeIrExportError::Model)?
+        {
             return Ok(None);
         };
         // All receivers have the same effective type and clause table.
