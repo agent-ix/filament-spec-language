@@ -8,7 +8,11 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "ADR-040 layer A1: runtime monitor engine."
 
+[features]
+test-support = ["fsl-replay-clause/test-support", "dep:allocation-counter"]
+
 [dependencies]
+allocation-counter = { version = "0.8.1", optional = true }
 filament-canonical = { workspace = true, features = ["std", "serde_json"] }
 filament-checked = { workspace = true }
 filament-exact = { workspace = true }

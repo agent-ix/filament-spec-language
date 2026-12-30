@@ -2051,6 +2051,7 @@ dependencies = [
 name = "fsl-monitor"
 version = "0.4.3"
 dependencies = [
+ "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",

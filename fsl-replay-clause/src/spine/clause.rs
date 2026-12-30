@@ -51,7 +51,8 @@ mod trace_refusal;
 mod trace_subject;
 pub use clause_state::{
     assertion_json, assertion_of, pending_report, AdmittedPosition, AdmittedValue, Advance,
-    CarriedClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal, ClauseState,
+    CarriedClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseProgressMark, ClauseRefusal,
+    ClauseState,
     ClauseTraceKind, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use correction::run_correction;
@@ -2086,6 +2087,7 @@ fn run_compiling(
                     valuation,
                     tape: None,
                     values: None,
+                    timestamped_view: None,
                     model_activation: None,
                 },
                 &mut ctx,
@@ -2122,6 +2124,7 @@ fn run_compiling(
                     valuation,
                     tape: None,
                     values: None,
+                    timestamped_view: None,
                     model_activation,
                 },
                 &mut ctx,
@@ -3145,6 +3148,7 @@ fn evaluate_compiled_selection(
                     valuation: false,
                     tape: None,
                     values: None,
+                    timestamped_view: None,
                     model_activation: None,
                 },
                 &mut ctx,
@@ -3179,6 +3183,7 @@ fn evaluate_compiled_selection(
                     valuation: false,
                     tape: None,
                     values: None,
+                    timestamped_view: None,
                     model_activation: None,
                 },
                 &mut ctx,

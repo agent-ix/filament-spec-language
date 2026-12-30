@@ -204,12 +204,11 @@ fn evaluate_snapshots(
             site.kind_mismatch(trace.kind()),
         )));
     }
-    let authenticated = match super::authenticate_bare_trace(
-        package.package(), name, trace, false, ctx,
-    ) {
-        Ok(selection) => selection,
-        Err(disposition) => return early(*disposition),
-    };
+    let authenticated =
+        match super::authenticate_bare_trace(package.package(), name, trace, false, ctx) {
+            Ok(selection) => selection,
+            Err(disposition) => return early(*disposition),
+        };
     let screened = match super::package_window::screen(clause, trace) {
         Ok(screened) => screened,
         Err(disposition) => return early(*disposition),
