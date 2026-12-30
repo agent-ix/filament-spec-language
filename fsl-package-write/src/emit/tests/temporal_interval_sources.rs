@@ -294,6 +294,7 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                         .expect("a role"),
                         name.occurrence,
                     ),
+                );
                 let form = bare.temporal_clause_run_form_for_use(&claim, &bounds, &storage).unwrap();
                 let record = fixture.package.checker_record();
                 let source = record.checked().temporal_clauses()[clause_index].clause();
