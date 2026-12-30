@@ -206,6 +206,7 @@ const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficien
 #[implements("FR-126-AC-34", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-126-AC-35")]
+#[implements("FR-127-AC-23")]
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
@@ -213,11 +214,15 @@ pub(super) fn check<'a>(
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: &mut Option<
+        fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass,
+    >,
     ctx: &mut EvalContext<'_>,
 ) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
     let without_system = |outcome| super::check::ModelCheckRun {
         outcome,
         system: None,
+        execution_class: None,
     };
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
@@ -363,12 +368,14 @@ pub(super) fn check<'a>(
                 _probe: std::marker::PhantomData,
             },
             accounting,
+            Some(execution_class),
             ctx,
         )
     })();
     settle_stop(outcome, ctx).map(|outcome| super::check::ModelCheckRun {
         outcome,
         system: Some(system),
+        execution_class: *execution_class,
     })
 }
 
@@ -579,6 +586,7 @@ where
             _probe: std::marker::PhantomData,
         },
         accounting,
+        None,
         ctx,
     )
 }
@@ -627,11 +635,15 @@ struct Certify<'r> {
 /// instance.
 #[implements("FR-126-AC-26", "FR-126-AC-3")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-127-AC-23")]
 fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
     request: RunRequest<'_>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: Option<
+        &mut Option<fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass>,
+    >,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
     let totals = Totals::default();
@@ -691,6 +703,11 @@ fn decide_bindings<S: LiveSubject>(
         dead_message_limited: RefCell::new(StateKeySet::default()),
         certify: bound.certify,
     };
+    if let Some(execution_class) = execution_class {
+        *execution_class = Some(
+            fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General,
+        );
+    }
     run.decide(totals, accounting, ctx)
 }
 

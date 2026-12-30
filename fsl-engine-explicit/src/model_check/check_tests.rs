@@ -62,6 +62,82 @@ mod worker_determinism_tests {
     }
 
     #[test]
+    #[trace("FR-127-AC-23")]
+    fn general_route_class_matches_the_ordinary_completed_search() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(
+            &document,
+            &format!(
+                "{0}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+                counter::CONTRACT
+            ),
+            CheckMode::Linked,
+        );
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let request = || {
+            ModelCheckRequest {
+                subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            }
+        };
+        let ordinary = with_ctx(|ctx| {
+            let retained = published_budget(ctx);
+            let mut accounting = fsl_replay_base::outcome::accounting::ItemAccounting::new(
+                fsl_foundation::RequestIndex::new(0),
+                fsl_replay_base::outcome::accounting::AccountingSettlement::Result,
+            );
+            check_model_with_stutter_closure_with_accounting(
+                request(),
+                false,
+                fsl_foundation::evidence::EvidenceMode::Off,
+                &retained,
+                None,
+                &mut accounting,
+                ctx,
+            )
+        })
+        .expect("ordinary general exploration completes");
+        let (routed, execution_class) = with_ctx(|ctx| {
+            let retained = published_budget(ctx);
+            let mut accounting = fsl_replay_base::outcome::accounting::ItemAccounting::new(
+                fsl_foundation::RequestIndex::new(0),
+                fsl_replay_base::outcome::accounting::AccountingSettlement::Result,
+            );
+            let mut execution_class = None;
+            let result = check_model_with_stutter_closure_with_accounting_and_route(
+                request(),
+                false,
+                fsl_foundation::evidence::EvidenceMode::Off,
+                &retained,
+                None,
+                &mut accounting,
+                &mut execution_class,
+                ctx,
+            );
+            (result, execution_class)
+        });
+        let routed = routed.expect("route-observed general exploration completes");
+        assert_eq!(
+            format!("{:?}", routed.outcome),
+            format!("{ordinary:?}")
+        );
+        assert_eq!(
+            execution_class,
+            Some(fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General)
+        );
+    }
+
+    #[test]
     #[trace("FR-127-AC-1")]
     fn unchecked_counter_preserves_the_native_deadlock() {
         use fsl_foundation::evidence::EvidenceMode;
@@ -94,6 +170,7 @@ mod worker_determinism_tests {
                 #[cfg(feature = "engine-probe")]
                 None,
                 None,
+                &mut None,
                 ctx,
             )
             .unwrap()
@@ -152,6 +229,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(earlier),
+                    execution_class: None,
                 },
                 ModelCheckRun {
                     outcome: ModelCheckOutcome::BoundReached {
@@ -159,6 +237,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(kept),
+                    execution_class: None,
                 },
             )
             .expect("the native fold settles");

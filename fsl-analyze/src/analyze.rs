@@ -4474,6 +4474,11 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    /// Producer-owned execution class carried to the shared route observer.
+    ExecutionClass {
+        original: Box<EngineReport>,
+        class: ExecutedRouteClass,
+    },
     /// A native protocol item already settled by the shared producer path.
     Settled(Box<AnalyzeRecord>),
     /// Actual route parameters captured before their original report is consumed.
@@ -4597,6 +4602,28 @@ pub(crate) struct FiniteHyperReport {
 }
 
 impl EngineReport {
+    #[implements("FR-127-AC-23")]
+    pub(crate) fn with_execution_class(
+        self,
+        class: Option<ExecutedRouteClass>,
+    ) -> Self {
+        match class {
+            Some(class) => Self::ExecutionClass {
+                original: Box::new(self),
+                class,
+            },
+            None => self,
+        }
+    }
+
+    #[implements("FR-127-AC-23")]
+    fn take_execution_class(self) -> (Self, Option<ExecutedRouteClass>) {
+        match self {
+            Self::ExecutionClass { original, class } => (*original, Some(class)),
+            report => (report, None),
+        }
+    }
+
     pub(crate) fn with_smt_cross_check(self, run: fsl_replay::CrossCheckRun) -> Self {
         Self::SmtCrossChecked {
             original: Box::new(self),
@@ -4662,6 +4689,23 @@ impl EngineReport {
             None => self,
         }
     }
+}
+
+/// Split a native engine report into its ordinary result and the producer's
+/// independent route observation before settlement consumes the report.
+#[implements("FR-127-AC-23")]
+fn take_native_return_observation<E>(
+    outcome: Result<EngineReport, E>,
+) -> (Result<EngineReport, E>, bool, Option<ExecutedRouteClass>) {
+    let (outcome, execution_class) = match outcome {
+        Ok(report) => {
+            let (report, class) = report.take_execution_class();
+            (Ok(report), class)
+        }
+        Err(refusal) => (Err(refusal), None),
+    };
+    let refused = matches!(&outcome, Err(_) | Ok(EngineReport::Refused(_)));
+    (outcome, refused, execution_class)
 }
 
 /// The FR-281 "Engine refusals" table's rows.
@@ -7176,6 +7220,32 @@ mod terminal_from_settlement_tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-127-AC-23")]
+    fn refused_report_keeps_its_ordinary_result_and_general_route_observation() {
+        let report = EngineReport::Refused(Refusal::NotEmitted);
+        let observed = report.with_execution_class(Some(ExecutedRouteClass::General));
+        let (observed_result, refused, class) =
+            take_native_return_observation(Ok::<_, AnalyzeRefusal>(observed));
+
+        assert!(refused);
+        assert_eq!(class, Some(ExecutedRouteClass::General));
+        assert!(matches!(
+            observed_result,
+            Ok(EngineReport::Refused(Refusal::NotEmitted))
+        ));
+
+        let ordinary = EngineReport::Refused(Refusal::NotEmitted);
+        let (ordinary_result, ordinary_refused, ordinary_class) =
+            take_native_return_observation(Ok::<_, AnalyzeRefusal>(ordinary));
+        assert_eq!(ordinary_refused, refused);
+        assert_eq!(ordinary_class, None);
+        assert!(matches!(
+            ordinary_result,
+            Ok(EngineReport::Refused(Refusal::NotEmitted))
+        ));
+    }
+
+    #[test]
     #[trace("FR-621-AC-10")]
     fn disposition_projection_preserves_the_deciding_backend_only_when_present() {
         let backend = BackendId::new("engine-that-refused");
@@ -7219,6 +7289,7 @@ mod terminal_from_settlement_tests {
 #[implements("FSpec-FR-520-AC-12")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-895-AC-58", "FR-621-AC-42")]
+#[implements("FR-127-AC-23")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
@@ -7334,17 +7405,17 @@ fn run(
         return disposed(DispositionKind::Unsupported, Some(unsupported_kind(kind)));
     };
     let invokes_native = matches!(&work, ItemWork::Engine(_));
-    let mut notify_native = |stage| {
+    let mut notify_native = |stage, execution_class| {
         if let Some(observe) = observer.as_mut().filter(|_| invokes_native) {
             observe(AnalyzeRouteObservation {
                 request_index: index,
                 backend: Some(&backend),
                 stage,
-                execution_class: None,
+                execution_class,
             });
         }
     };
-    notify_native(AnalyzeRouteStage::Admitted);
+    notify_native(AnalyzeRouteStage::Admitted, None);
     // Sample a frontend deadline before entering this item's work. The
     // settlement vector may contain provider answers for every item already,
     // but those answers are not terminal records until this item is projected.
@@ -7366,7 +7437,7 @@ fn run(
     }
     let report = match work {
         ItemWork::Engine(work) | ItemWork::ReportOnly(work) => {
-            notify_native(AnalyzeRouteStage::NativeEntry);
+            notify_native(AnalyzeRouteStage::NativeEntry, None);
             let evaluation = AnalyzePhase::Evaluation.begin(phases.filter(|_| invokes_native));
             let outcome = work(
                 cancel,
@@ -7377,9 +7448,11 @@ fn run(
                 phases,
             );
             drop(evaluation);
-            notify_native(AnalyzeRouteStage::NativeReturned {
-                refused: matches!(&outcome, Err(_) | Ok(EngineReport::Refused(_))),
-            });
+            let (outcome, refused, execution_class) = take_native_return_observation(outcome);
+            notify_native(
+                AnalyzeRouteStage::NativeReturned { refused },
+                execution_class,
+            );
             outcome?
         }
         ItemWork::Provider(work) => crate::provider::finish(
@@ -7969,6 +8042,7 @@ enum Overlay {
 #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
 #[implements("FR-104-AC-20")]
 #[implements("FR-356-AC-9")]
+#[implements("FR-127-AC-23")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -7983,6 +8057,9 @@ fn settle(
     let mut pending_report = report;
     let report = loop {
         match pending_report {
+            EngineReport::ExecutionClass { original, .. } => {
+                pending_report = *original;
+            }
             EngineReport::Accounted {
                 original,
                 accounting,
@@ -8035,6 +8112,7 @@ fn settle(
             unreachable!("pre-settled protocol records return through run")
         }
         EngineReport::Accounted { .. }
+        | EngineReport::ExecutionClass { .. }
         | EngineReport::RecordingIdentity { .. }
         | EngineReport::SmtCrossChecked { .. }
         | EngineReport::Clause(..) => {
