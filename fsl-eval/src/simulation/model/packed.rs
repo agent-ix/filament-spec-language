@@ -4381,10 +4381,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                             let ordinal = u32::try_from(field_index)
                                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
                             let payload = self.payload_for_value(value, ordinal, bounds)?;
-                            let encoded_value = payload
-                                .get(4..)
-                                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
-                            let decoded = self.payload_value(encoded_value, value_type)?;
+                            let decoded = self.payload_value(&payload, value_type)?;
                             self.validate_payload_tree(decoded, value_type)?;
                             let location = out
                                 .try_push_payload(&payload)
@@ -4509,13 +4506,9 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                         .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
                 )
                 .map_err(|_| fail(RowLayoutErrorCode::InvalidLength))?;
-                let location = row.payload_locator(ordinal).map_err(Self::row_error)?;
                 let payload = row.payload_at(ordinal).map_err(Self::row_error)?;
                 let type_identity = payload
                     .get(..4)
-                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
-                let value = payload
-                    .get(4..)
                     .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
                 let encoded_field = u32::from_le_bytes(
                     type_identity
@@ -4528,7 +4521,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 {
                     return Err(fail(RowLayoutErrorCode::InvalidSchema));
                 }
-                let value = self.payload_value(value, value_type)?;
+                let value = self.payload_value(payload, value_type)?;
                 self.validate_payload_tree(value, value_type)?;
                 Ok(value)
             }
@@ -7908,7 +7901,7 @@ mod tests {
             model_owner: Arc::new(()),
         };
         PackedLayout {
-            schema: Arc::new(schema),
+            schema: SharedArc::new(schema),
             probe: None,
         }
     }
