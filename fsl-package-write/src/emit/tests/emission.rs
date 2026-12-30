@@ -67,11 +67,11 @@ pub(super) fn emit_checked_with_reset_region_index(
     };
     let probe = crate::test_support::EmissionProbe::new(&mut observer);
     let probe = if duplicate_source_region_ties && reverse_source_map {
-        probe.with_source_map_override(duplicate_and_reverse_source_regions)
+        probe.with_source_map_override(unordered_tied_reset_regions)
     } else if duplicate_source_region_ties {
         probe.with_source_map_override(duplicate_source_regions)
     } else if reverse_source_map {
-        probe.with_source_map_override(reverse_source_regions)
+        probe.with_source_map_override(unordered_reset_regions)
     } else {
         probe
     };
@@ -82,42 +82,76 @@ pub(super) fn emit_checked_with_reset_region_index(
     (emission, events)
 }
 
-fn reverse_source_regions(
+fn unordered_reset_regions(
     keys: &[filament_exact::NodeKey],
+    excluded_keys: &std::collections::BTreeSet<filament_exact::NodeKey>,
     rows: &[filament_contract_model::CheckedSourceMapEntry],
 ) -> Option<(
     Vec<filament_exact::NodeKey>,
     Vec<filament_contract_model::CheckedSourceMapEntry>,
 )> {
-    let mut keys = keys.to_vec();
     let mut rows = rows.to_vec();
-    keys.reverse();
-    rows.reverse();
-    Some((keys, rows))
+    let mut changed = false;
+    for (key, row) in keys.iter().zip(&mut rows) {
+        if excluded_keys.contains(key) {
+            let mut regions = Vec::new();
+            for region in &row.regions {
+                let mut inner = region.clone();
+                inner.end = inner.end.checked_sub(1)?;
+                if inner.end <= inner.start {
+                    return None;
+                }
+                regions.push(region.clone());
+                regions.push(inner);
+                changed = true;
+            }
+            row.regions = regions;
+        }
+    }
+    changed.then(|| (keys.to_vec(), rows))
 }
 
-fn duplicate_and_reverse_source_regions(
+fn unordered_tied_reset_regions(
     keys: &[filament_exact::NodeKey],
+    excluded_keys: &std::collections::BTreeSet<filament_exact::NodeKey>,
     rows: &[filament_contract_model::CheckedSourceMapEntry],
 ) -> Option<(
     Vec<filament_exact::NodeKey>,
     Vec<filament_contract_model::CheckedSourceMapEntry>,
 )> {
-    let (mut keys, mut rows) = duplicate_source_regions(keys, rows)?;
-    keys.reverse();
-    rows.reverse();
-    Some((keys, rows))
+    let mut rows = rows.to_vec();
+    let mut changed = false;
+    for (key, row) in keys.iter().zip(&mut rows) {
+        if excluded_keys.contains(key) {
+            let mut regions = Vec::new();
+            for region in &row.regions {
+                let mut inner = region.clone();
+                inner.end = inner.end.checked_sub(1)?;
+                if inner.end <= inner.start {
+                    return None;
+                }
+                regions.extend([region.clone(), inner.clone(), region.clone(), inner]);
+                changed = true;
+            }
+            row.regions = regions;
+        }
+    }
+    changed.then(|| (keys.to_vec(), rows))
 }
 
 fn duplicate_source_regions(
     keys: &[filament_exact::NodeKey],
+    excluded_keys: &std::collections::BTreeSet<filament_exact::NodeKey>,
     rows: &[filament_contract_model::CheckedSourceMapEntry],
 ) -> Option<(
     Vec<filament_exact::NodeKey>,
     Vec<filament_contract_model::CheckedSourceMapEntry>,
 )> {
     let mut rows = rows.to_vec();
-    for row in &mut rows {
+    for (key, row) in keys.iter().zip(&mut rows) {
+        if !excluded_keys.contains(key) {
+            continue;
+        }
         let duplicate = row.regions.clone();
         row.regions.extend(duplicate);
     }

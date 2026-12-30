@@ -354,9 +354,10 @@ impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
     fn override_consuming_source_map(
         &mut self,
         keys: &[NodeKey],
+        excluded_keys: &BTreeSet<NodeKey>,
         rows: &[CheckedSourceMapEntry],
     ) -> Option<(Vec<NodeKey>, Vec<CheckedSourceMapEntry>)> {
-        (**self).override_consuming_source_map(keys, rows)
+        (**self).override_consuming_source_map(keys, excluded_keys, rows)
     }
     fn event(&mut self, event: EmitProbeEvent<'_>) {
         (**self).event(event);
@@ -4758,7 +4759,11 @@ fn checked_term_data(
     meter.charge(&term_data.clause_population_bounds)?;
     meter.charge(&term_data.clause_population_domains)?;
     #[cfg(test)]
-    let override_rows = _probe.override_consuming_source_map(use_source_keys, source_map);
+    let override_rows = _probe.override_consuming_source_map(
+        use_source_keys,
+        excluded_reset_equality_keys,
+        source_map,
+    );
     #[cfg(test)]
     let (use_source_keys, source_map) = override_rows
         .as_ref()

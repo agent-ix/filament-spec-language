@@ -818,6 +818,7 @@ fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_sec
         fn override_consuming_source_map(
             &mut self,
             keys: &[filament_exact::NodeKey],
+            _excluded_keys: &std::collections::BTreeSet<filament_exact::NodeKey>,
             rows: &[filament_contract_model::CheckedSourceMapEntry],
         ) -> Option<(
             Vec<filament_exact::NodeKey>,
