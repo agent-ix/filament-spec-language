@@ -28,6 +28,7 @@ pub struct ModelSimState {
     state: ModelState,
     provenance: ModelStateProvenance,
     /// Original admitted indices. These are custody metadata, never key data.
+    admission: Option<Arc<()>>,
     origin_indices: Option<ReferenceOriginIndices>,
     /// Exact native writes shadow only their own prior evidence.
     origin_writes: Option<Arc<ReferenceOriginWrites>>,
@@ -48,6 +49,7 @@ struct KeyMemo {
 /// Native identity custody that a packed snapshot must preserve verbatim.
 #[derive(Clone, Debug)]
 pub(super) struct PackedStateMetadata {
+    admission: Option<Arc<()>>,
     origin_indices: Option<ReferenceOriginIndices>,
     origin_writes: Option<Arc<ReferenceOriginWrites>>,
     canonical_key: Arc<KeyMemo>,
@@ -88,6 +90,7 @@ impl ModelSimState {
         Self {
             state,
             provenance,
+            admission: None,
             origin_indices: None,
             origin_writes: None,
             canonical_key: Arc::default(),
@@ -102,6 +105,7 @@ impl ModelSimState {
 
     pub(super) fn packed_metadata(&self) -> PackedStateMetadata {
         PackedStateMetadata {
+            admission: self.admission.clone(),
             origin_indices: self.origin_indices.clone(),
             origin_writes: self.origin_writes.clone(),
             canonical_key: Arc::clone(&self.canonical_key),
@@ -116,6 +120,7 @@ impl ModelSimState {
         Self {
             state,
             provenance,
+            admission: metadata.admission,
             origin_indices: metadata.origin_indices,
             origin_writes: metadata.origin_writes,
             canonical_key: metadata.canonical_key,
@@ -130,6 +135,17 @@ impl ModelSimState {
                 effect: None,
             },
         )
+    }
+
+    pub(super) fn bind_initial_owner(&mut self, owner: &Arc<()>) {
+        debug_assert!(self.admission.is_none());
+        self.admission = Some(owner.clone());
+    }
+
+    pub(super) fn admitted_by(&self, owner: &Arc<()>) -> bool {
+        self.admission
+            .as_ref()
+            .is_some_and(|source| Arc::ptr_eq(source, owner))
     }
 
     /// The original admission is the only source of initial custody. No
@@ -268,6 +284,7 @@ impl ModelSimState {
 
     pub(super) fn reached(
         &self,
+        owner: &Arc<()>,
         state: ModelState,
         anchor: SelectedAnchor,
         effect: StepEffect,
@@ -281,19 +298,22 @@ impl ModelSimState {
                 effect: Some(effect),
             },
         };
-        Self::new(state, provenance)
+        let mut next = Self::new(state, provenance);
+        next.admission = self.admitted_by(owner).then(|| owner.clone());
+        next
     }
 
     /// Native assignments only add empty-origin overrides. Preserve the
     /// independent mask from generated roots even after unrelated writes.
     pub(super) fn reached_native(
         &self,
+        owner: &Arc<()>,
         state: ModelState,
         anchor: SelectedAnchor,
         effect: StepEffect,
         indices: ReferenceOriginIndices,
     ) -> Self {
-        let mut next = self.reached_with_origins(state, anchor, effect, indices);
+        let mut next = self.reached_with_origins(owner, state, anchor, effect, indices);
         next.origin_writes = self.origin_writes.clone();
         next
     }
@@ -303,12 +323,13 @@ impl ModelSimState {
     #[implements("FR-226-AC-9")]
     pub(super) fn reached_with_origins(
         &self,
+        owner: &Arc<()>,
         state: ModelState,
         anchor: SelectedAnchor,
         effect: StepEffect,
         indices: ReferenceOriginIndices,
     ) -> Self {
-        let mut next = self.reached(state, anchor, effect);
+        let mut next = self.reached(owner, state, anchor, effect);
         next.origin_indices = Some(indices);
         next
     }
@@ -323,7 +344,9 @@ impl ModelSimState {
                 ModelStateProvenance::RestoredFromKey { effect: None }
             }
         };
-        Self::new(state, provenance)
+        let mut next = Self::new(state, provenance);
+        next.admission = self.admission.clone();
+        next
     }
 
     /// The population state, to write. The key memoized for the state before
@@ -331,6 +354,7 @@ impl ModelSimState {
     #[cfg(test)]
     #[implements("FR-226-AC-9")]
     pub(super) fn state_mut(&mut self) -> &mut ModelState {
+        self.admission = None;
         self.origin_indices = None;
         self.origin_writes = None;
         self.canonical_key = Arc::default();

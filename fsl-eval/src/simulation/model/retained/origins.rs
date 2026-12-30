@@ -47,25 +47,6 @@ pub(in crate::simulation::model) fn origin_custody(
     }
 }
 
-/// Only the newly built overlay is distinct from the retained parent roots.
-#[implements("FR-226-AC-13")]
-pub(in crate::simulation::model) fn origin_overlay(
-    indices: &ReferenceOriginIndices,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<usize>, Stop> {
-    let mut measured = Storage {
-        bytes: 0,
-        bounds,
-        storage,
-    };
-    match indices.visit_delta_storage(&mut measured) {
-        Ok(()) => Ok(Some(measured.bytes)),
-        Err(Declined::Unmeasurable) => Ok(None),
-        Err(Declined::Stopped(stop)) => Err(stop),
-    }
-}
-
 /// Why a custody was not measured.
 enum Declined {
     Unmeasurable,

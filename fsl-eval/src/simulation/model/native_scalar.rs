@@ -259,6 +259,18 @@ impl ModelSystem<'_> {
         receiver_index: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
+        self.zero_argument_label(ir, index, receiver_index, ctx)
+    }
+
+    /// Shared label construction for a checked operation with no arguments.
+    /// This does not search, run a guard, or re-enumerate any frame.
+    pub(super) fn zero_argument_label(
+        &self,
+        ir: &NativeModelIr,
+        index: usize,
+        receiver_index: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
         use super::ModelKeyError;
         let malformed = || ModelKeyError::Unsupported("malformed scalar action binding");
         let Some(object) = ir.layout.objects.get(receiver_index) else {

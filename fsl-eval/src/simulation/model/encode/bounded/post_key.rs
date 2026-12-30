@@ -2,22 +2,19 @@
 //! One bounded writer for contiguous and segmented canonical successor keys.
 
 use super::{
-    write_arena_using, Bounded, Error, KeyAdmission, Limits, ModelKeyError, Provision, Scope, Sink,
-    Writer,
+    write_arena_using, Bounded, Error, Limits, ModelKeyError, Provision, Scope, Sink, Writer,
 };
 use crate::simulation::model::NativeCandidateId;
 use crate::simulation::StateKeyError;
-use filament_exact::StorageLease;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 const CHUNK: usize = 4096;
 
-/// Canonical RFC 8785 output, retained under the caller's storage bound.
+/// Canonical RFC 8785 output, owned in bounded fragments.
 #[derive(Debug)]
 pub struct NativeKeyProjection {
     candidate: NativeCandidateId,
     parts: Vec<Vec<u8>>,
-    _lease: StorageLease,
 }
 
 impl NativeKeyProjection {
@@ -46,7 +43,7 @@ mod tests {
     use filament_exact::{Cancel, CancelCause};
 
     #[test]
-    fn stored_session_segmented_key_keeps_exact_jcs_order_and_releases_storage() {
+    fn stored_session_segmented_key_outlives_writer_with_exact_jcs_order() {
         let cancel = Cancel::new();
         let bounds = test_route::bounds(cancel.clone());
         let ctx = test_route::context(&bounds, 1 << 24);
@@ -80,8 +77,6 @@ mod tests {
             (key, expected)
         };
         assert!(key.bytes().eq(expected));
-        assert_eq!(ctx.builder().live(), key._lease.bytes());
-        drop(key);
         assert_eq!(ctx.builder().live(), 0);
     }
 }
@@ -101,7 +96,6 @@ pub enum NativePostKeyOutcome {
 
 struct Fragments<'s, 'a> {
     scope: &'s Scope<'a>,
-    output: KeyAdmission<'a>,
     parts: Vec<Vec<u8>>,
     len: usize,
 }
@@ -116,12 +110,20 @@ impl Fragments<'_, '_> {
         while !bytes.is_empty() {
             self.scope.poll()?;
             if self.parts.last().is_none_or(|part| part.len() == CHUNK) {
-                self.output.grow(&mut self.parts, 1)?;
+                self.parts
+                    .try_reserve(1)
+                    .map_err(|_| EncodingRefusal::Allocation {
+                        requested: (self.parts.len() + 1)
+                            .saturating_mul(std::mem::size_of::<Vec<u8>>()),
+                    })?;
                 self.parts.push(Vec::new());
             }
             let part = self.parts.last_mut().ok_or(ModelKeyError::SizeOverflow)?;
             let count = bytes.len().min(CHUNK - part.len());
-            self.output.grow(part, count)?;
+            part.try_reserve(count)
+                .map_err(|_| EncodingRefusal::Allocation {
+                    requested: part.len() + count,
+                })?;
             part.extend_from_slice(&bytes[..count]);
             bytes = &bytes[count..];
         }
@@ -145,7 +147,6 @@ impl Bounded<'_, '_> {
             .ok_or(ModelKeyError::Unsupported("identity root"))?;
         let mut fragments = Fragments {
             scope: self.scope,
-            output: KeyAdmission::new(&self.scope.admission.kernel()),
             parts: Vec::new(),
             len: 0,
         };
@@ -158,14 +159,12 @@ impl Bounded<'_, '_> {
         let result = write_arena_using(self.scope, &self.nodes, root, &mut writer, true)
             .and_then(|()| writer.finish().map(|_| ()));
         self.scope.encoding_result(result, true)?;
-        let parts = fragments.parts;
+        if fragments.parts.is_empty() {
+            return Err(ModelKeyError::Unsupported("empty canonical key"));
+        }
         let projection = NativeKeyProjection {
             candidate,
-            parts,
-            _lease: fragments
-                .output
-                .into_output_lease()
-                .ok_or(ModelKeyError::Unsupported("empty canonical key"))?,
+            parts: fragments.parts,
         };
         Ok(if projection.parts.len() == 1 {
             NativePostKeyOutcome::Encoded(projection)

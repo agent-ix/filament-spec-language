@@ -209,6 +209,55 @@ fn integer_of(value: &Value) -> i64 {
     }
 }
 
+#[test]
+#[trace("FR-188-AC-4", "FR-193-AC-7")]
+fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_choices() {
+    use super::{ChoicePoint, ChoiceSource, DrawError, Numbers, StepAt};
+    crate::simulation::test_route::with_ctx(|ctx| {
+        let numbers = Numbers::under(ctx.bounds(), ctx.builder());
+        let weights = [
+            numbers.rational(&Integer::one()).unwrap(),
+            numbers.rational(&Integer::from(3_u64)).unwrap(),
+        ];
+        let mut source = ChoiceSource::seeded(StepAt {
+            seed: 5,
+            trace: 2,
+            step: 7,
+        });
+        assert_eq!(source.choose(&weights[..1], ctx).unwrap(), 0);
+        let selected = source.choose(&weights, ctx).unwrap();
+        let draws = source.finish().unwrap();
+        assert_eq!(draws.len(), 1);
+        assert_eq!(draws[0].choice, Some(0));
+        let at = ChoicePoint {
+            seed: 5,
+            trace: 2,
+            step: 7,
+            choice: 0,
+        };
+        let mut replay = ChoiceSource::recorded(at, &draws);
+        for value in [0_i64, -1] {
+            let invalid = numbers.rational(&Integer::from(value)).unwrap();
+            assert!(replay.choose(&[invalid], ctx).is_err());
+        }
+        assert_eq!(replay.choose(&weights[..1], ctx).unwrap(), 0);
+        assert_eq!(replay.choose(&weights, ctx).unwrap(), selected);
+        assert!(replay.finish().unwrap().is_empty());
+        assert!(matches!(
+            ChoiceSource::recorded(at, &draws).finish(),
+            Err(DrawError::Parity(_))
+        ));
+        assert!(matches!(
+            ChoiceSource::recorded(at, &[]).choose(&weights, ctx),
+            Err(DrawError::Parity(_))
+        ));
+        assert!(matches!(
+            ChoiceSource::recorded(ChoicePoint { choice: 1, ..at }, &draws).choose(&weights, ctx),
+            Err(DrawError::Parity(_))
+        ));
+    });
+}
+
 /// FR-188-AC-3 (TC-623 step 4): `Service` (`Phase` as `Int[0, 2]`,
 /// `outcome` a `Boolean`, `d` typed `Millis`) under `Steady` from its initial
 /// state, seed 7, trace 12, 11 positions, sampled twice, gives equal

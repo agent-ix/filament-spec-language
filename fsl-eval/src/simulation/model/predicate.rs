@@ -21,17 +21,18 @@ use crate::simulation::runtime_contract::{
     Observation, ObservationContext, ObservationPhase, RowLayout, RowLayoutError, RowPredicate,
 };
 
-/// A checked Boolean field read or optional-field presence test bound to
+mod boolean;
+
+/// Checked Boolean decisions and optional-field presence tests bound to
 /// one concrete live receiver. The layout owns all decoding, including
 /// optional payloads whose representation spans more than one word.
 pub struct DirectRowPredicate<'a, L> {
+    owner: std::sync::Arc<()>,
     layout: &'a L,
     occurrence: &'a OccurrenceKey,
     receiver: &'a ObjectReference,
     phase: ObservationPhase,
-    field: FieldId,
-    presence: bool,
-    negated: bool,
+    reads: boolean::BooleanReads,
 }
 
 impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
@@ -42,13 +43,13 @@ impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
     /// # Errors
     /// A checked field could not be resolved in the supplied layout.
     #[implements("FR-1097-AC-10")]
-    pub fn prepare(
+    fn prepare(
         system: &super::ModelSystem<'_>,
         layout: &'a L,
         occurrence: &'a OccurrenceKey,
         receiver: &'a ObjectReference,
         phase: ObservationPhase,
-        resolve: impl FnOnce(&ObjectReference, &FieldRef) -> Result<FieldId, RowLayoutError>,
+        mut resolve: impl FnMut(&ObjectReference, &FieldRef) -> Result<FieldId, RowLayoutError>,
     ) -> Result<Option<Self>, RowLayoutError> {
         use filament_checked::model::observation::Observation as Site;
         let Some(entry) = system.input().state_clauses.iter().find(|entry| {
@@ -79,43 +80,21 @@ impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
         else {
             return Ok(None);
         };
-        let mut node = clause.body().root();
-        if !matches!(node.value_type(), ValueType::Boolean) {
-            return Ok(None);
-        }
-        let mut negated = false;
-        while let NodeKind::Not(child) = node.kind() {
-            negated = !negated;
-            node = node.at(*child);
-        }
-        let presence = if let NodeKind::Present(child) = node.kind() {
-            node = node.at(*child);
-            true
-        } else {
-            false
-        };
-        let NodeKind::Attribute {
-            reference,
-            field,
-            optional,
-            ..
-        } = node.kind()
+        let Some(reads) = boolean::BooleanReads::bind(clause.body().root(), |field| {
+            let id = resolve(receiver, field)?;
+            layout.field(id)?;
+            Ok(id)
+        })?
         else {
             return Ok(None);
         };
-        if *optional != presence || !matches!(node.at(*reference).kind(), NodeKind::Local(0)) {
-            return Ok(None);
-        }
-        let field = resolve(receiver, field)?;
-        layout.field(field)?;
         Ok(Some(Self {
+            owner: system.observation_owner.clone(),
             layout,
             occurrence,
             receiver,
             phase,
-            field,
-            presence,
-            negated,
+            reads,
         }))
     }
 }
@@ -126,32 +105,20 @@ impl<L: RowLayout> RowPredicate for DirectRowPredicate<'_, L> {
         &self,
         observation: Observation<'_>,
         eval: &mut EvalContext<'_>,
-        _context: &ObservationContext<'_>,
+        context: &ObservationContext<'_>,
     ) -> Result<PredicateReading, ExpansionFailure> {
         eval.poll()
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
-        if observation.occurrence != self.occurrence
+        if !std::sync::Arc::ptr_eq(&self.owner, observation.owner)
+            || !std::sync::Arc::ptr_eq(&self.owner, context.owner)
+            || observation.occurrence != self.occurrence
             || observation.receiver != Some(self.receiver)
             || observation.phase != self.phase
             || observation.row.schema() != self.layout.schema()
         {
             return Err(stop(BROKEN));
         }
-        let value = self
-            .layout
-            .read(observation.row, self.field)
-            .map_err(|_| stop(BROKEN))?;
-        let truth = match (self.presence, value) {
-            (false, ValueRef::Bool(value)) => value,
-            (true, ValueRef::Absent) => false,
-            (true, ValueRef::Optional(_)) => true,
-            _ => return Err(stop(BROKEN)),
-        };
-        Ok(if truth != self.negated {
-            PredicateReading::True
-        } else {
-            PredicateReading::False
-        })
+        self.reads.evaluate(self.layout, observation, eval)
     }
 }
 

@@ -239,9 +239,9 @@ mod map_order_tests {
     }
 
     fn whole(value: &Value) -> Integer {
-        let (bounds, storage) = context();
+        let (bounds, _) = context();
         match value {
-            Value::Integer(value) => built(value.checked_copy(&bounds, &storage)),
+            Value::Integer(value) => built(value.checked_copy(&bounds)),
             other => panic!("an Integer, not {other:?}"),
         }
     }

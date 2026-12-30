@@ -175,8 +175,11 @@ impl From<SampleStop> for SampledReplayRefusal {
 }
 
 /// How a replayed step departs from its record: a parity, or a refusal.
-pub(crate) enum Departs {
+#[derive(Debug)]
+pub enum Departs {
+    /// A supplied draw did not match its step, choice, or selected value.
     Parity(SampledDisagreement),
+    /// The original sampling or replay operation refused the choice.
     Refused(SampledReplayRefusal),
 }
 

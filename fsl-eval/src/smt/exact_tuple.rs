@@ -352,13 +352,13 @@ mod tests {
     #[trace("TC-900", "FR-315-AC-66")]
     #[test]
     fn wide_exact_domain_stops_at_script_limit_under_tight_builder() {
-        let (bounds, roomy) = crate::test_support::context();
+        let (bounds, _) = crate::test_support::context();
         let interval = |lower: i64, upper: i64| {
-            IntegerInterval::construct(Integer::from(lower), Integer::from(upper), &bounds, &roomy)
+            IntegerInterval::construct(Integer::from(lower), Integer::from(upper), &bounds)
                 .expect("checked interval")
         };
         let domain =
-            RationalDomain::construct(interval(-1024, 1024), interval(1, 2), &bounds, &roomy)
+            RationalDomain::construct(interval(-1024, 1024), interval(1, 2), &bounds)
                 .expect("checked exact domain");
         let storage = StorageBudget::new(StorageClass::Workspace, 4096);
         let limits = SmtEncodingLimits {

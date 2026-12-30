@@ -4777,7 +4777,6 @@ mod tests {
                         Integer::from(0_i64),
                         Integer::from(7_i64),
                         bounds,
-                        storage,
                     )
                     .expect("nonempty integer range"),
                 )

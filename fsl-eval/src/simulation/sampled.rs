@@ -39,6 +39,7 @@ use crate::simulation::ExpansionFailure;
 use crate::temporal::Numbers;
 
 mod replay;
+pub use replay::Departs as DrawError;
 mod timed;
 
 pub use replay::{
@@ -358,6 +359,62 @@ impl StepDraws {
         let (index, record) = selected.map_err(ItemDrawRefusal::sample_stop)?;
         self.draws.extend(record);
         Ok(index)
+    }
+}
+
+/// A single step's weighted choices. Exhaustive expansion takes no draw source.
+pub struct ChoiceSource<'a>(ChoiceInput<'a>);
+
+enum ChoiceInput<'a> {
+    Seeded(StepDraws),
+    Recorded(replay::RecordedDraws<'a>),
+}
+
+impl<'a> ChoiceSource<'a> {
+    /// Start an ordinary seeded step at choice zero.
+    pub fn seeded(at: StepAt) -> Self {
+        Self(ChoiceInput::Seeded(StepDraws::new(at)))
+    }
+
+    /// Check supplied draws starting at the exact choice point in this step.
+    pub fn recorded(at: ChoicePoint, draws: &'a [Draw]) -> Self {
+        Self(ChoiceInput::Recorded(replay::RecordedDraws::new(at, draws)))
+    }
+
+    /// Select in canonical order. Singleton alternatives consume no draw.
+    #[implements("FR-188-AC-4", "FR-193-AC-7")]
+    pub fn choose(
+        &mut self,
+        weights: &[Rational],
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, DrawError> {
+        // The internal sampler only receives admitted weights. Public callers
+        // can also supply a singleton, which skips the weighted sampler entirely.
+        if let [weight] = weights {
+            if weight.is_zero() || weight.numerator().is_negative() {
+                return Err(
+                    ItemDrawRefusal::Weights(WeightsRefusal::NotPositive { index: 0 })
+                        .sample_stop()
+                        .into(),
+                );
+            }
+            ctx.bounds().poll().map_err(DrawError::from)?;
+        }
+        match &mut self.0 {
+            ChoiceInput::Seeded(source) => source.choose(weights, ctx).map_err(Into::into),
+            ChoiceInput::Recorded(source) => source.choose(weights, ctx),
+        }
+    }
+
+    /// Return the newly generated record, or reject unused supplied draws.
+    pub fn finish(self) -> Result<Vec<Draw>, DrawError> {
+        match self.0 {
+            ChoiceInput::Seeded(source) => Ok(source.draws),
+            ChoiceInput::Recorded(source) => match source.excess() {
+                Some(mismatch) => Err(DrawError::Parity(mismatch)),
+                None => Ok(Vec::new()),
+            },
+        }
     }
 }
 

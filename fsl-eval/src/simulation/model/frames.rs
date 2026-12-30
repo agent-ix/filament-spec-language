@@ -9,7 +9,7 @@
 //! and a product too large to hold is never materialized.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::rc::Rc;
@@ -1917,7 +1917,8 @@ fn apply_argument(
         application,
         args: &args,
         transition: &transition,
-        transition_bytes: transition_bytes.as_deref(),
+        transition_bytes: transition_bytes
+            .map_or_else(OnceCell::new, |bytes| OnceCell::from(Ok(bytes))),
         postconditions,
         operation_postconditions: &clauses.operation_postconditions,
         footprint: footprint.as_ref(),
@@ -2615,7 +2616,9 @@ struct Run<'w, 's, 'a, 'b> {
     argument_origins: Option<&'w [ReferenceOrigins]>,
     self_population: Option<NodeKey>,
     transition: &'w ModelTransition,
-    transition_bytes: Option<&'w [u8]>,
+    // All post-state candidates of an invocation have the same transition.
+    // Only diagnostic requests and retained undecided findings need its bytes.
+    transition_bytes: OnceCell<Result<Vec<u8>, ExpansionFailure>>,
     postconditions: &'w [&'w ClauseInfo],
     operation_postconditions: &'w [crate::value::OperationClause<'w>],
     /// The footprint the clauses are held to, when the expansion enforces
@@ -4957,6 +4960,7 @@ impl Run<'_, '_, '_, '_> {
                                     .map_err(preparation_stop)?
                             };
                             self.walk.state.reached_with_origins(
+                                &self.walk.system.observation_owner,
                                 candidate.clone(),
                                 handler_anchor(&self.application.text),
                                 effect.clone(),
@@ -4964,6 +4968,7 @@ impl Run<'_, '_, '_, '_> {
                             )
                         } else {
                             self.walk.state.reached(
+                                &self.walk.system.observation_owner,
                                 candidate.clone(),
                                 handler_anchor(&self.application.text),
                                 effect.clone(),
@@ -4993,14 +4998,13 @@ impl Run<'_, '_, '_, '_> {
                 Conjunction::False(_) => {}
                 Conjunction::Undecided(undecided) => {
                     // Only retained findings are sorted by transition bytes.
-                    let encoded;
-                    let transition_bytes = match self.transition_bytes {
-                        Some(bytes) => bytes,
-                        None if self.walk.candidate_visitor.is_some() => &[][..],
-                        None => {
-                            encoded = key_findings::bytes(self.walk, self.transition)?;
-                            &encoded
-                        }
+                    let transition_bytes = if self.walk.candidate_visitor.is_some() {
+                        &[][..]
+                    } else {
+                        self.transition_bytes
+                            .get_or_init(|| key_findings::bytes(self.walk, self.transition))
+                            .as_deref()
+                            .map_err(Clone::clone)?
                     };
                     let state_key = if self.walk.diagnostic_value_constructor.is_some() {
                         key_findings::candidate_key(self.walk, &candidate)?

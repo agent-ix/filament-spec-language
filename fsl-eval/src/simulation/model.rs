@@ -59,6 +59,8 @@ mod frames;
 pub use frames::CandidateValues;
 mod initial_domain;
 mod input;
+mod borrowed_relation;
+pub use borrowed_relation::BorrowedRelation;
 mod native_expansion;
 mod native_scalar;
 pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
@@ -4340,6 +4342,9 @@ impl<'a> ModelSystem<'a> {
             clock_candidates: Default::default(),
             bounded: std::sync::OnceLock::new(),
         };
+        for state in &mut system.initial_base {
+            state.bind_initial_owner(&system.observation_owner);
+        }
         system.bind_applications(applications, bounds, storage)?;
         Ok(system)
     }

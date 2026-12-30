@@ -1516,6 +1516,11 @@ impl<'a> ModelSystem<'a> {
             ctx.bounds(),
             ctx.builder(),
         )?;
+        // Replacing the root population invalidates bindings to the old admission.
+        self.observation_owner = std::sync::Arc::new(());
+        for state in &mut self.initial_base {
+            state.bind_initial_owner(&self.observation_owner);
+        }
         self.admitted_types = admitted_types;
         self.split_identities = split_identities;
         if !self.split_identities.is_empty() {

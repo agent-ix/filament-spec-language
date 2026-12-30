@@ -873,14 +873,23 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
     let recomputed_key = system
         .native_transition_key_for_candidate(&emitted_successor, &mut key_ctx)
         .expect("the real candidate descriptor encodes canonically");
-    let fsl_eval::simulation::NativeTransitionKeyOutcome::Encoded(emitted_key) = emitted_successor
-        .transition_key
-        .as_ref()
-        .expect("successor carries its canonical key")
-    else {
-        panic!("successor key is encoded");
-    };
-    assert_eq!(recomputed_key.as_ref(), emitted_key.as_ref());
+    assert!(emitted_successor.transition_key.is_none());
+    // Only x is live in the synthetic predecessor. Compare the selected
+    // descriptor with the ordinary evaluator's x transition, independently
+    // of the inactive y slot and the provider's candidate enumeration.
+    let reference = fsl_eval::simulation::model::ModelSystem::new(
+        world.subject(&["x", "y"]).simulation,
+        &mut key_ctx,
+    )
+    .unwrap();
+    let initial = &reference.initial_states(&key_ctx).unwrap()[0];
+    let ordinary = reference.successors(initial, &mut key_ctx).unwrap();
+    let (label, _) = ordinary
+        .successors
+        .iter()
+        .find(|(_, state)| world.value(state, "x", "f0") == 1)
+        .expect("the reference operation on x is enabled");
+    assert_eq!(recomputed_key, reference.shared_transition_key(label).unwrap());
 
     for split in 0..=expected.len() {
         let mut cursor_ctx = root.exec();
@@ -1199,7 +1208,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
         .rows()
         .iter()
         .zip(&stored_ids)
-        .map(|(parent, row)| fsl_eval::simulation::NativeStoredParentRow::new(parent.ordinal, row))
+        .map(|(parent, row)| {
+            fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+                &system,
+                parent.ordinal,
+                row,
+            )
+        })
         .collect::<Vec<_>>();
     let mut stored_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
@@ -1311,10 +1326,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     let wrong_owner_id = wrong_owner_arena
         .intern(&wrong_owner_padded)
         .expect("the wrong-owner row is interned");
-    let wrong_owner_rows = [fsl_eval::simulation::NativeStoredParentRow::new(
-        parents.rows()[0].ordinal,
-        &wrong_owner_id,
-    )];
+    let wrong_owner_rows = [
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            parents.rows()[0].ordinal,
+            &wrong_owner_id,
+        ),
+    ];
     let mut wrong_owner_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &row_arena,
@@ -1341,10 +1359,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     let nonzero_padding_id = row_arena
         .intern(&nonzero_padding)
         .expect("the malformed padded row is interned");
-    let nonzero_padding_rows = [fsl_eval::simulation::NativeStoredParentRow::new(
-        parents.rows()[0].ordinal,
-        &nonzero_padding_id,
-    )];
+    let nonzero_padding_rows = [
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            parents.rows()[0].ordinal,
+            &nonzero_padding_id,
+        ),
+    ];
     let mut nonzero_padding_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &row_arena,
@@ -1572,10 +1593,13 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     let row = arena
         .intern(&padded)
         .expect("the packed parent is interned");
-    let rows = [fsl_eval::simulation::NativeStoredParentRow::new(
-        NativeParentOrdinal(41),
-        &row,
-    )];
+    let rows = [
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            NativeParentOrdinal(41),
+            &row,
+        ),
+    ];
     let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &arena,
@@ -1617,14 +1641,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
             };
             assert_eq!(key.candidate().global_ordinal, candidate.global_ordinal);
             let adopted = stored
-                .adopt_successor(
-                    candidate,
-                    &key,
-                    None,
-                    NativeParentOrdinal(42),
-                    &arena,
-                    setup_ctx.builder(),
-                )
+                .adopt_successor(candidate, &key, None, NativeParentOrdinal(42), &arena)
                 .unwrap();
             arena
                 .with_row(adopted.row(), |row| {
@@ -1636,14 +1653,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
                 .unwrap();
             let foreign = fsl_eval::simulation::ModelRowArena::new();
             assert!(matches!(
-                stored.adopt_successor(
-                    candidate,
-                    &key,
-                    None,
-                    NativeParentOrdinal(42),
-                    &foreign,
-                    setup_ctx.builder()
-                ),
+                stored.adopt_successor(candidate, &key, None, NativeParentOrdinal(42), &foreign,),
                 Err(fsl_eval::simulation::NativeAdoptionError::Row(
                     fsl_eval::simulation::ModelRowError::WrongOwner
                 ))
@@ -1704,7 +1714,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
                         assert_eq!(candidate.writes.len(), 1);
                         assert_eq!(candidate.writes[0].object, 0);
                         assert_eq!(candidate.writes[0].field, 0);
-                        assert!(candidate.transition_key.is_some());
+                        assert!(candidate.transition_key.is_none());
                         successors.push(candidate);
                     }
                     other => panic!("the operation emits only accepted invocations and successors: {other:?}"),
@@ -1955,7 +1965,11 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let next_row = parent.row().clone();
     let rows = [
         parent,
-        fsl_eval::simulation::NativeStoredParentRow::new(NativeParentOrdinal(92), &next_row),
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            NativeParentOrdinal(92),
+            &next_row,
+        ),
     ];
     let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
@@ -2047,7 +2061,6 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                         Some(&origin_page),
                         NativeParentOrdinal(102),
                         &arena,
-                        delta_ctx.builder(),
                     )
                     .unwrap();
                 assert_eq!(adopted.row(), rows[0].row());
@@ -2067,26 +2080,14 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                 use fsl_eval::simulation::model::NativeAdoptionError;
                 let candidate = row;
                 let next = NativeParentOrdinal(101);
-                let adopt = |row, storage| {
-                    page.adopt_successor(row, &key, Some(&origin_page), next, &arena, storage)
-                };
-                let empty =
-                    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
-                assert!(matches!(
-                    adopt(candidate, &empty),
-                    Err(NativeAdoptionError::Storage(_))
-                ));
+                let adopt = |row| page.adopt_successor(row, &key, Some(&origin_page), next, &arena);
                 let foreign = candidate.clone();
+                assert!(matches!(adopt(&foreign), Err(NativeAdoptionError::Binding)));
                 assert!(matches!(
-                    adopt(&foreign, delta_ctx.builder()),
+                    page.adopt_successor(candidate, &key, None, next, &arena),
                     Err(NativeAdoptionError::Binding)
                 ));
-                assert!(matches!(
-                    page.adopt_successor(candidate, &key, None, next, &arena, delta_ctx.builder()),
-                    Err(NativeAdoptionError::Binding)
-                ));
-                let adopted =
-                    adopt(candidate, delta_ctx.builder()).expect("adopt checked successor");
+                let adopted = adopt(candidate).expect("adopt checked successor");
                 arena
                     .with_row(adopted.row(), |row| {
                         assert_eq!(
@@ -2598,7 +2599,11 @@ fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
     let row = arena
         .intern(&padded_parent)
         .expect("the CPU-owned packed row is retained once");
-    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
+    let stored_rows = [NativeStoredParentRow::product_test_raw(
+        &system,
+        NativeParentOrdinal(41),
+        &row,
+    )];
 
     let mut gpu = fsl_gpu_plan::NativeCandidateGpuVerifier::new(
         binding.clone(),
@@ -2884,7 +2889,11 @@ fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop()
     let row = arena
         .intern(&padded_parent)
         .expect("the parent row is stored once");
-    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
+    let stored_rows = [NativeStoredParentRow::product_test_raw(
+        &system,
+        NativeParentOrdinal(41),
+        &row,
+    )];
 
     let mut foreign_observer = ForeignBindingObserver {
         binding: foreign_binding,
@@ -4244,18 +4253,22 @@ fn linked_invariant_selects_native_or_checked_reference_route() {
             });
         let item = ModelItem {
             request,
-            independent_evidence,
+            evidence_mode: if independent_evidence {
+                fsl_foundation::evidence::EvidenceMode::Checked
+            } else {
+                fsl_foundation::evidence::EvidenceMode::Off
+            },
             certificate,
             stutter_closure: false,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             engines: Default::default(),
             value: crate::route::value_limits(),
-            replay: Err(fsl_replay::ReplayRefusal::Fault(
+            replay: Some(Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
                     "proof-replay-not-demanded",
                 ),
-            )),
+            ))),
         };
         let root = TestRoot::new();
         let mut admission = crate::analyze_cli_support::output_admission_for_limits(
@@ -4458,4 +4471,219 @@ fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
             0
         );
     }
+}
+
+/// Exercise every reachable parent using the ordinary evaluator as the oracle.
+/// No native compiler is installed. Capture labels only because this test
+/// explicitly retains and compares every edge.
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
+    use fsl_bench::field_fixture::{fixture, Family, Variant};
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    };
+    use fsl_eval::simulation::ExpansionFailure;
+    use std::collections::{BTreeSet, VecDeque};
+
+    struct Edges<'a, 'b> {
+        ctx: &'a EvalContext<'b>,
+        edges: Vec<(Vec<u8>, Vec<u8>)>,
+        positions: u128,
+        disabled: Vec<fsl_eval::simulation::runtime_contract::ActionOccurrence>,
+    }
+    impl SuccessorSink for Edges<'_, '_> {
+        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+            let occurrence = match event {
+                ExpansionEvent::Disabled { occurrence } => {
+                    self.disabled.push(occurrence);
+                    occurrence
+                }
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                    self.edges.push((
+                        step.encode_transition(self.ctx).unwrap().to_vec(),
+                        step.post_state().bytes().to_vec(),
+                    ));
+                    step.occurrence()
+                }
+                other => panic!("unexpected Commit event {other:?}"),
+            };
+            assert_eq!(occurrence.ordinal().0, self.positions);
+            self.positions += 1;
+            Ok(())
+        }
+    }
+    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let keys = root.exec();
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let relation = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let other = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let mut scratch = ExpansionScratch::new(&mut []);
+    let mut seen = BTreeSet::new();
+    let mut queue = VecDeque::from([initial]);
+    while let Some(parent) = queue.pop_front() {
+        let packed = system.pack_state(&parent, &ctx).unwrap().unwrap();
+        let bytes = packed.with_row_bytes(|b| b.to_vec()).unwrap();
+        if !seen.insert(bytes) {
+            continue;
+        }
+        let ordinal = NativeParentOrdinal(seen.len() as u128);
+        let oracle = system.successors(&parent, &mut ctx).unwrap();
+        let mut actual = Edges {
+            ctx: &keys,
+            edges: Vec::new(),
+            disabled: Vec::new(),
+            positions: 0,
+        };
+        packed
+            .with_row_view(|row| {
+                assert_eq!(relation.holds(row).unwrap(), oracle.findings.is_empty());
+                assert!(relation
+                    .expand(
+                        row,
+                        &other.context(ordinal, row).unwrap(),
+                        &mut ctx,
+                        &mut scratch,
+                        &mut actual
+                    )
+                    .is_err());
+                if seen.len() == 2 {
+                    relation
+                        .root()
+                        .with_row_view(|first| {
+                            assert_ne!(first.bytes(), row.bytes());
+                            let stale = relation.context(ordinal, first).unwrap();
+                            assert!(relation
+                                .expand(row, &stale, &mut ctx, &mut scratch, &mut actual)
+                                .is_err());
+                        })
+                        .unwrap();
+                }
+                assert_eq!(actual.positions, 0);
+                let context = relation.context(ordinal, row).unwrap();
+                let mut choices = Vec::new();
+                relation
+                    .visit_choices(&context, &ctx, |_, choice| {
+                        choices.push(choice);
+                        Ok(())
+                    })
+                    .unwrap();
+                let summary = relation
+                    .expand(row, &context, &mut ctx, &mut scratch, &mut actual)
+                    .unwrap();
+                for disabled in &actual.disabled {
+                    assert!(relation.retained_label(*disabled, ordinal, &keys).is_err());
+                }
+                assert_eq!(summary.candidates, source.operations.len() as u64);
+                assert_eq!(actual.positions, source.operations.len() as u128);
+                assert_eq!(summary.enabled, !oracle.successors.is_empty());
+                assert_eq!(choices.len(), actual.edges.len());
+                for (choice, expected) in choices.into_iter().zip(&actual.edges) {
+                    let mut single = Edges {
+                        ctx: &keys,
+                        edges: Vec::new(),
+                        disabled: Vec::new(),
+                        positions: choice.occurrence().ordinal().0,
+                    };
+                    let selected = relation
+                        .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut single)
+                        .unwrap();
+                    assert_eq!(selected.candidates, 1);
+                    assert_eq!(single.edges.as_slice(), std::slice::from_ref(expected));
+                    let retained = relation
+                        .retained_label(choice.occurrence(), ordinal, &keys)
+                        .unwrap();
+                    assert_eq!(retained.key.as_ref(), expected.0.as_slice());
+                    let other_visit = relation.context(ordinal, row).unwrap();
+                    assert!(relation
+                        .execute_choice(choice, &other_visit, &mut ctx, &mut scratch, &mut single)
+                        .is_err());
+                }
+            })
+            .unwrap();
+        let mut expected = Vec::new();
+        for (label, state) in oracle.successors {
+            let post = system.pack_state(&state, &ctx).unwrap().unwrap();
+            expected.push((
+                system.shared_transition_key(&label).unwrap().to_vec(),
+                post.with_row_bytes(|b| b.to_vec()).unwrap(),
+            ));
+            queue.push_back(state);
+        }
+        expected.sort();
+        actual.edges.sort();
+        assert_eq!(actual.edges, expected);
+    }
+    assert_eq!(seen.len(), 18);
+
+    let original = system.initial_states(&ctx).unwrap()[0].clone();
+    let independent =
+        fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let foreign = independent.successors(&original, &mut ctx).unwrap();
+    let foreign_post = &foreign.successors[0].1;
+    for owner in [&system, &independent] {
+        assert!(owner
+            .borrowed_relation(foreign_post, "TypeSafety", &mut ctx)
+            .unwrap()
+            .is_none());
+    }
+    let replaced = system
+        .with_initial_states(
+            [(
+                original.state().clone(),
+                original.required_anchor().unwrap().clone(),
+            )],
+            &ctx,
+        )
+        .unwrap();
+    assert!(replaced
+        .borrowed_relation(&original, "TypeSafety", &mut ctx)
+        .unwrap()
+        .is_none());
+    let new_root = &replaced.initial_states(&ctx).unwrap()[0];
+    assert!(replaced
+        .borrowed_relation(new_root, "TypeSafety", &mut ctx)
+        .unwrap()
+        .is_some());
+
+    let mut invalid = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let participant = invalid.objects[0]
+        .1
+        .iter_mut()
+        .find(|(field, _)| field == "participant0")
+        .unwrap();
+    participant.1 = 2;
+    let bad_world =
+        fsl_bench::world::World::build_with_context(&invalid, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let bad =
+        fsl_eval::simulation::model::ModelSystem::new(bad_world.simulation(), &mut ctx).unwrap();
+    let initial = bad.initial_states(&ctx).unwrap()[0].clone();
+    let relation = bad
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert!(!relation
+        .root()
+        .with_row_view(|row| relation.holds(row))
+        .unwrap()
+        .unwrap());
+    assert!(!bad
+        .successors(&initial, &mut ctx)
+        .unwrap()
+        .findings
+        .is_empty());
 }

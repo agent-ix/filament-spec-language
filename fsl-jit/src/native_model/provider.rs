@@ -20,7 +20,7 @@ use fsl_eval::simulation::{
     NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
     NativeParentOrdinal, NativePostconditionIdentity, NativePreconditionIdentity,
     NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout,
-    NativeSuccessorKernel, NativeTransitionKeyError, NativeTransitionKeyOutcome, NativeValueDomain,
+    NativeSuccessorKernel, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -656,7 +656,7 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
             }
             _ => return Err(broken()),
         };
-        let mut candidate = NativeExpansionCandidate {
+        let candidate = NativeExpansionCandidate {
             parent: NativeParentOrdinal(0),
             ordinal,
             global_ordinal: NativeRowOrdinal(ordinal.0),
@@ -671,22 +671,8 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
             invariants: Vec::new(),
             transition_key: None,
         };
-        if disposition == NativeExpansionCandidateDisposition::Successor {
-            candidate.transition_key = Some(
-                match self
-                    .system
-                    .native_transition_key_for_candidate(&candidate, self.ctx)
-                {
-                    Ok(key) => NativeTransitionKeyOutcome::Encoded(key),
-                    Err(NativeTransitionKeyError::Encoding(refusal)) => {
-                        NativeTransitionKeyOutcome::Refused(refusal)
-                    }
-                    Err(NativeTransitionKeyError::Stop(stop)) => {
-                        NativeTransitionKeyOutcome::DeferredStop(stop)
-                    }
-                },
-            );
-        }
+        // The typed occurrence is sufficient until a retained edge or witness
+        // actually needs its canonical label.
         Ok(candidate)
     }
 
@@ -807,18 +793,12 @@ impl PreparedCandidateCursor<'_, '_, '_> {
             .saturating_add(
                 field_count.saturating_mul(std::mem::size_of::<NativeCandidateWrite>() as u64),
             );
-        let key_limit = self
-            .system
-            .identity_limits()
-            .input_bytes
-            .max(self.system.native_transition_text_limit_bytes());
         let output = (std::mem::size_of::<NativeExpansionCandidate>() as u64)
             .saturating_add(parameter_count.saturating_mul(16))
             .saturating_add(packed_bytes)
             .saturating_add(
                 field_count.saturating_mul(std::mem::size_of::<NativeCandidateWrite>() as u64),
-            )
-            .saturating_add(key_limit);
+            );
         let ranks = parameter_count
             .saturating_mul(object_count.saturating_add(1))
             .saturating_mul(16)
@@ -861,7 +841,6 @@ impl PreparedCandidateCursor<'_, '_, '_> {
             .saturating_add(ranks)
             .saturating_add(frame)
             .saturating_add(packed_bytes)
-            .saturating_add(key_limit.saturating_mul(3))
             .saturating_add(observer_row_bytes)
             .saturating_add(
                 (object_count + parameter_count + action_count)

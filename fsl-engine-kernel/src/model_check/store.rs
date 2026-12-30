@@ -489,7 +489,7 @@ mod tests {
             left.discover(&b"probe"[..], |store| {
                 let predecessor = store.step_predecessor(
                     left_root,
-                    fsl_eval::simulation::runtime_contract::ActionOccurrence(
+                    fsl_eval::simulation::runtime_contract::ActionOccurrence::store_fixture(
                         fsl_eval::simulation::model::native_ir::NativeRowOrdinal(1),
                     ),
                     fsl_eval::simulation::model::native_ir::NativeRank::Absent,
@@ -506,7 +506,7 @@ mod tests {
             .discover(&b"child"[..], |store| {
                 let predecessor = store.step_predecessor(
                     left_root,
-                    fsl_eval::simulation::runtime_contract::ActionOccurrence(
+                    fsl_eval::simulation::runtime_contract::ActionOccurrence::store_fixture(
                         fsl_eval::simulation::model::native_ir::NativeRowOrdinal(0),
                     ),
                     fsl_eval::simulation::model::native_ir::NativeRank::Absent,
@@ -569,7 +569,7 @@ mod tests {
                     .discover(&key, |store| {
                         let predecessor = store.step_predecessor(
                             parent,
-                            fsl_eval::simulation::runtime_contract::ActionOccurrence(
+                            fsl_eval::simulation::runtime_contract::ActionOccurrence::store_fixture(
                                 fsl_eval::simulation::model::native_ir::NativeRowOrdinal(
                                     u128::from(index),
                                 ),

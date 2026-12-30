@@ -2,10 +2,8 @@
 //! Borrowed action and predicate contracts over canonical rows (FR-1097-AC-9, -10).
 
 use super::expansion::ExpansionFailure;
-use super::model::native_ir::{
-    NativeFrameAction, NativeIrUnsupported, NativeRank, NativeSourceLocus,
-};
-use super::model::NativeCandidateOriginDelta;
+use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
+use super::model::ModelKeyExpansionError;
 use super::model::{ModelFinding, PredicateReading};
 use super::NativeRowOrdinal;
 use crate::context::EvalContext;
@@ -13,6 +11,7 @@ use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
 };
@@ -196,56 +195,121 @@ pub enum ObservationPhase {
 /// One borrowed observation used to bind a predicate.
 #[derive(Clone, Copy, Debug)]
 pub struct Observation<'a> {
+    pub(super) owner: &'a std::sync::Arc<()>,
     /// The row being observed.
-    pub row: RowRef<'a>,
+    pub(super) row: RowRef<'a>,
     /// Stable occurrence within the checked source.
-    pub occurrence: &'a OccurrenceKey,
+    pub(super) occurrence: &'a OccurrenceKey,
     /// Receiver identity, when bound to an object.
-    pub receiver: Option<&'a ObjectReference>,
+    pub(super) receiver: Option<&'a ObjectReference>,
     /// Ordered typed argument values.
-    pub arguments: &'a [ValueRef<'a>],
+    pub(super) arguments: &'a [ValueRef<'a>],
     /// A selected return value, distinct from a resultless operation.
-    pub result: Option<ValueRef<'a>>,
+    pub(super) result: Option<ValueRef<'a>>,
     /// Selected candidate when observing a particular choice.
-    pub choice: Option<NativeRank>,
+    pub(super) choice: Option<NativeRank>,
     /// Observation phase.
-    pub phase: ObservationPhase,
+    pub(super) phase: ObservationPhase,
 }
 
 /// Complete borrowed context that can affect action or predicate semantics.
 #[derive(Clone, Copy, Debug)]
 pub struct ObservationContext<'a> {
+    pub(super) owner: &'a std::sync::Arc<()>,
+    pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
     /// Complete ordered set of participating rows.
-    pub observations: &'a [Observation<'a>],
+    pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
-    pub history: &'a [Observation<'a>],
+    pub(super) history: &'a [Observation<'a>],
     /// Current clock observations required by timed consumers.
-    pub clocks: &'a [ClockObservation<'a>],
+    pub(super) clocks: &'a [ClockObservation<'a>],
     /// The actual per-parent candidate limit. Zero admits no candidate.
-    pub candidate_limit: u64,
+    pub(super) candidate_limit: u64,
 }
 
 /// One typed clock read carried with a complete observation context.
 #[derive(Clone, Copy, Debug)]
 pub struct ClockObservation<'a> {
     /// Checked clock identity.
-    pub clock: &'a DeclarationKey,
+    pub(super) clock: &'a DeclarationKey,
     /// Exact current clock value.
-    pub value: ValueRef<'a>,
+    pub(super) value: ValueRef<'a>,
+}
+
+impl<'a> Observation<'a> {
+    /// Current owner-validated row.
+    pub fn row(self) -> RowRef<'a> {
+        self.row
+    }
+    /// Original claim and syntax occurrence.
+    pub fn occurrence(self) -> &'a OccurrenceKey {
+        self.occurrence
+    }
+    /// Applicable checked receiver.
+    pub fn receiver(self) -> Option<&'a ObjectReference> {
+        self.receiver
+    }
+    /// Arguments in source order.
+    pub fn arguments(self) -> &'a [ValueRef<'a>] {
+        self.arguments
+    }
+    /// Result in the observed operation scope.
+    pub fn result(self) -> Option<ValueRef<'a>> {
+        self.result
+    }
+    /// Selected alternative in that scope.
+    pub fn choice(self) -> Option<NativeRank> {
+        self.choice
+    }
+    /// Point in the transition where this observation is applicable.
+    pub fn phase(self) -> ObservationPhase {
+        self.phase
+    }
+}
+
+impl<'a> ObservationContext<'a> {
+    /// Participating observations in their original order.
+    pub fn observations(&self) -> &[Observation<'a>] {
+        self.observations
+    }
+    /// Search limit for the current parent.
+    pub fn candidate_limit(&self) -> u64 {
+        self.candidate_limit
+    }
+    /// Select one clause's earlier occurrence, counting from the latest.
+    pub fn historical(&self, key: &OccurrenceKey, offset: usize) -> Option<Observation<'a>> {
+        self.history
+            .iter()
+            .rev()
+            .filter(|o| {
+                o.phase == ObservationPhase::Historical
+                    && std::sync::Arc::ptr_eq(o.owner, self.owner)
+                    && o.occurrence == key
+            })
+            .nth(offset)
+            .copied()
+    }
+    /// Select a checked clock in this environment.
+    pub fn clock(&self, key: &DeclarationKey) -> Option<ValueRef<'a>> {
+        self.clocks.iter().find(|c| c.clock == key).map(|c| c.value)
+    }
 }
 
 /// Reusable worker-owned scratch for one action expansion.
 #[derive(Debug)]
 pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
+    pub(super) successor: RowBuffer,
 }
 
 impl<'a> ExpansionScratch<'a> {
-    /// Borrow an already admitted worker allocation. The caller retains
-    /// the lease for the entire expansion or product visit.
+    /// Borrow worker scratch and reuse one successor buffer across visits.
     #[must_use]
     pub fn new(bytes: &'a mut [u8]) -> Self {
-        Self { bytes }
+        Self {
+            bytes,
+            successor: RowBuffer::new(),
+        }
     }
 
     /// The fixed slice cannot grow beyond the caller's allocation.
@@ -255,35 +319,220 @@ impl<'a> ExpansionScratch<'a> {
     }
 }
 
-/// Identity of one canonical action candidate.
+/// Identity of one position issued by the owner of the prepared relation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ActionOccurrence(pub NativeRowOrdinal);
+pub struct ActionOccurrence(OccurrenceSource);
 
-/// A checked operation yielded from a borrowed parent row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OccurrenceSource {
+    Stored(super::NativeCandidateId),
+    General {
+        relation: u64,
+        parent: super::NativeParentOrdinal,
+        visit: u64,
+        enabled: bool,
+        ordinal: NativeRowOrdinal,
+    },
+}
+
+impl ActionOccurrence {
+    /// Synthetic store-test position. Relation IDs start at one, so no
+    /// prepared producer will accept this as a selectable witness.
+    #[cfg(feature = "test-support")]
+    pub fn store_fixture(ordinal: NativeRowOrdinal) -> Self {
+        Self::general(0, super::NativeParentOrdinal(0), 0, ordinal).disabled()
+    }
+
+    /// Bind a native occurrence only through its producer-validated post-key.
+    pub fn from_projection(key: &super::NativeKeyProjection) -> Self {
+        Self(OccurrenceSource::Stored(key.candidate()))
+    }
+
+    pub(super) fn disabled(mut self) -> Self {
+        if let OccurrenceSource::General { enabled, .. } = &mut self.0 {
+            *enabled = false;
+        }
+        self
+    }
+
+    pub(super) fn general(
+        relation: u64,
+        parent: super::NativeParentOrdinal,
+        visit: u64,
+        ordinal: NativeRowOrdinal,
+    ) -> Self {
+        Self(OccurrenceSource::General {
+            relation,
+            parent,
+            visit,
+            enabled: true,
+            ordinal,
+        })
+    }
+
+    pub(super) fn issued_for(self, session: u64) -> bool {
+        matches!(self.0, OccurrenceSource::General { visit, .. } if visit == session)
+    }
+
+    pub(super) fn index_in(
+        self,
+        binding: u64,
+        parent_id: super::NativeParentOrdinal,
+    ) -> Option<usize> {
+        match self.0 {
+            OccurrenceSource::General {
+                relation,
+                parent,
+                ordinal,
+                enabled: true,
+                ..
+            } if relation == binding && parent == parent_id => usize::try_from(ordinal.0).ok(),
+            _ => None,
+        }
+    }
+
+    /// Original position for ordered publication. This alone is not an identity.
+    pub fn ordinal(self) -> NativeRowOrdinal {
+        match self.0 {
+            OccurrenceSource::Stored(id) => id.global_ordinal,
+            OccurrenceSource::General { ordinal, .. } => ordinal,
+        }
+    }
+}
+
+/// Lazy label encoder borrowed from the exact producer of a successful step.
+pub(super) trait TransitionLabel {
+    fn encode(&self, ctx: &EvalContext<'_>)
+        -> Result<std::sync::Arc<[u8]>, ModelKeyExpansionError>;
+}
+
+/// A selected deterministic choice, issued only for a legal successor.
 #[derive(Clone, Copy, Debug)]
+pub struct BoundChoice<'a> {
+    pub(super) parent: RowRef<'a>,
+    pub(super) occurrence: ActionOccurrence,
+}
+
+impl BoundChoice<'_> {
+    /// Position of this legal alternative in the original parent expansion.
+    pub fn occurrence(self) -> ActionOccurrence {
+        self.occurrence
+    }
+}
+
+/// A retained reference-free row with its original typed occurrence.
+#[derive(Clone, Debug)]
+pub struct RetainedStep {
+    row: ModelRowId,
+    occurrence: ActionOccurrence,
+}
+
+impl RetainedStep {
+    /// Exact row in the original C1 owner.
+    pub fn row(&self) -> &ModelRowId {
+        &self.row
+    }
+
+    /// Resolve the selected transition through the issuing relation.
+    pub fn occurrence(&self) -> ActionOccurrence {
+        self.occurrence
+    }
+}
+
+/// One indivisible successful occurrence. All views borrow the same emission.
+#[derive(Clone, Copy)]
 pub struct StepRef<'a> {
-    /// Borrowed canonical successor bytes.
-    pub post_state: RowRef<'a>,
-    /// Checked operation identity.
-    pub operation: &'a DeclarationKey,
-    /// Checked receiver identity, when the operation has a receiver.
-    pub receiver: Option<&'a ObjectReference>,
-    /// Ordered typed operation arguments.
-    pub arguments: &'a [ValueRef<'a>],
-    /// Ordered argument ranks for the checked operation.
-    pub argument_ranks: &'a [NativeRank],
-    /// Canonical candidate occurrence, preserved even for equal transitions.
-    pub occurrence: ActionOccurrence,
-    /// Selected choice ordinal within the occurrence.
-    pub choice: NativeRank,
-    /// Borrowed typed operation result.
-    pub result: Option<ValueRef<'a>>,
-    /// Complete ordered frame, including empty and simultaneous writes.
-    pub effects: &'a [NativeFrameAction],
-    /// Canonical transition identity prepared by the source owner.
-    pub transition_key: &'a [u8],
-    /// Typed origin delta retained for witness construction.
-    pub origin_delta: Option<&'a NativeCandidateOriginDelta>,
+    pub(super) parent: RowRef<'a>,
+    pub(super) post_state: RowRef<'a>,
+    pub(super) operation: &'a DeclarationKey,
+    pub(super) receiver: Option<&'a ObjectReference>,
+    pub(super) arguments: &'a [ValueRef<'a>],
+    pub(super) argument_ranks: &'a [NativeRank],
+    pub(super) occurrence: ActionOccurrence,
+    pub(super) choice: NativeRank,
+    pub(super) result: Option<ValueRef<'a>>,
+    pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) label: &'a dyn TransitionLabel,
+}
+
+impl std::fmt::Debug for StepRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StepRef")
+            .field("occurrence", &self.occurrence)
+            .field("operation", self.operation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> StepRef<'a> {
+    /// Select this legal occurrence without exposing a constructor for arbitrary choices.
+    pub fn bound_choice(self) -> BoundChoice<'a> {
+        BoundChoice {
+            parent: self.parent,
+            occurrence: self.occurrence,
+        }
+    }
+
+    /// The current interpreted fragment is reference-free. Native pages with
+    /// origin custody continue to use their checked adopt_successor operation.
+    #[implements("FR-1097-AC-9")]
+    pub fn retain(self, owner: &mut impl SchemaRows) -> Result<RetainedStep, ModelRowError> {
+        if owner.schema() != self.post_state.schema() {
+            return Err(ModelRowError::WrongSchema);
+        }
+        Ok(RetainedStep {
+            row: owner.intern_row(self.post_state)?,
+            occurrence: self.occurrence,
+        })
+    }
+
+    /// Canonical successor row, valid for the duration of this visit.
+    pub fn post_state(self) -> RowRef<'a> {
+        self.post_state
+    }
+    /// Checked declaration selected by this occurrence.
+    pub fn operation(self) -> &'a DeclarationKey {
+        self.operation
+    }
+    /// Effective receiver from the admitted population.
+    pub fn receiver(self) -> Option<&'a ObjectReference> {
+        self.receiver
+    }
+    /// Typed values in checked argument order.
+    pub fn arguments(self) -> &'a [ValueRef<'a>] {
+        self.arguments
+    }
+    /// Ranks relative to this operation's typed parameter domains.
+    pub fn argument_ranks(self) -> &'a [NativeRank] {
+        self.argument_ranks
+    }
+    /// Producer-issued candidate identity, preserved across duplicates.
+    pub fn occurrence(self) -> ActionOccurrence {
+        self.occurrence
+    }
+    /// Choice within this occurrence.
+    pub fn choice(self) -> NativeRank {
+        self.choice
+    }
+    /// Typed return value, if any.
+    pub fn result(self) -> Option<ValueRef<'a>> {
+        self.result
+    }
+    /// Visit actual writes, including writes that leave a field unchanged.
+    pub fn visit_effects(
+        self,
+        visit: impl FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.effects.iter().copied().try_for_each(visit)
+    }
+    /// Only a selected witness, retained edge or requested evidence needs a label.
+    #[implements("FR-1097-AC-9")]
+    pub fn encode_transition(
+        self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<std::sync::Arc<[u8]>, ModelKeyExpansionError> {
+        self.label.encode(ctx)
+    }
 }
 
 /// One ordered semantic event observed during candidate enumeration.
