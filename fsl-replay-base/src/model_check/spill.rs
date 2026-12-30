@@ -2,8 +2,8 @@
 //! Private per-run storage for model-check frontier and seen-set spill files.
 
 use ix_trace_rs::implements;
-use std::collections::hash_map::RandomState;
 use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
@@ -14,7 +14,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fsl_eval::simulation::StateKey;
-use fsl_eval_kernel::state_key_index::StateKeyIndex;
+use fsl_eval_kernel::exact_key_index::{
+    ExactKeyFingerprint, ExactKeyFingerprintBuilder, ExactKeyIndex, ExactKeyIndexError,
+    ExactKeyIndexInsertError,
+};
 
 mod journal;
 mod resident;
@@ -104,7 +107,7 @@ impl Drop for SeenSet {
     fn drop(&mut self) {
         crate::measurement_support::record_spill_collection_capacity(
             "seen-set",
-            u64::try_from(self.memory.index.resident_capacity_bytes())
+            u64::try_from(self.memory.index.retained_capacity_bytes())
                 .unwrap_or(u64::MAX)
                 .saturating_add(usize_bytes(
                     self.memory.ranges.capacity(),
@@ -130,6 +133,34 @@ struct MemorySeenKey {
     offset: usize,
     len: usize,
     index: usize,
+    fingerprint: u64,
+}
+
+#[derive(Clone, Copy)]
+struct MemoryQuery<'a> {
+    bytes: &'a [u8],
+    fingerprint: u64,
+}
+
+impl<'a> MemoryQuery<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            fingerprint: bytes.exact_key_fingerprint(),
+        }
+    }
+}
+
+impl ExactKeyFingerprint for MemoryQuery<'_> {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+}
+
+impl ExactKeyFingerprint for MemorySeenKey {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
 }
 
 /// Exact in-memory identities use the shared handle index, a compact range
@@ -137,7 +168,7 @@ struct MemorySeenKey {
 /// collection growth without charging each `Vec<u8>` key separately.
 #[derive(Debug, Default)]
 struct MemorySeenSet {
-    index: StateKeyIndex,
+    index: ExactKeyIndex,
     ranges: Vec<MemorySeenKey>,
     keys: Vec<u8>,
 }
@@ -151,7 +182,7 @@ enum MemoryReserveFailure {
 
 impl MemorySeenSet {
     fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.ranges.is_empty()
     }
 
     fn clear(&mut self) {
@@ -169,16 +200,38 @@ impl MemorySeenSet {
     }
 
     fn get(&self, identity: &[u8]) -> Option<usize> {
-        let handle = self.index.get_by(identity, |handle, query| {
-            memory_key_matches(&self.keys, &self.ranges, handle, query)
-        })?;
+        let query = MemoryQuery::new(identity);
+        let handle = match self.index.get_by(
+            &query,
+            |handle| self.ranges.get(handle),
+            |stored, query| {
+                Ok::<_, Infallible>(
+                    stored.fingerprint == query.fingerprint
+                        && memory_key_matches(&self.keys, stored, query),
+                )
+            },
+        ) {
+            Ok(handle) => handle?,
+            Err(never) => match never {},
+        };
         self.ranges.get(handle).map(|range| range.index)
     }
 
     fn find_slot(&self, identity: &[u8]) -> Option<usize> {
-        self.index.get_by(identity, |handle, query| {
-            memory_key_matches(&self.keys, &self.ranges, handle, query)
-        })
+        let query = MemoryQuery::new(identity);
+        match self.index.get_by(
+            &query,
+            |handle| self.ranges.get(handle),
+            |stored, query| {
+                Ok::<_, Infallible>(
+                    stored.fingerprint == query.fingerprint
+                        && memory_key_matches(&self.keys, stored, query),
+                )
+            },
+        ) {
+            Ok(handle) => handle,
+            Err(never) => match never {},
+        }
     }
 
     fn reserve_insert(
@@ -189,22 +242,23 @@ impl MemorySeenSet {
         let next_index_capacity = self
             .index
             .planned_capacity_for(1)
-            .map_err(|_| MemoryReserveFailure::Capacity)?;
+            .ok_or(MemoryReserveFailure::Capacity)?;
         if next_index_capacity > self.index.capacity() {
             let indexed = self
                 .ranges
                 .len()
                 .checked_add(1)
                 .ok_or(MemoryReserveFailure::Capacity)?;
-            let requested =
-                StateKeyIndex::<RandomState>::resident_bytes_for_capacity(next_index_capacity)
-                    .map_err(|_| MemoryReserveFailure::Capacity)?;
-            let requested = u64::try_from(requested).map_err(|_| MemoryReserveFailure::Capacity)?;
+            let requested = self
+                .index
+                .planned_sparse_replacement_bytes(1)
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or(MemoryReserveFailure::Capacity)?;
             if resident.is_some_and(|owner| !owner.reserve_capacity(requested)) {
                 return Err(MemoryReserveFailure::Limit);
             }
-            let mut replacement = StateKeyIndex::default();
-            if replacement.try_reserve(indexed).is_err() {
+            let mut replacement = ExactKeyIndex::sparse();
+            if replacement.reserve_sparse_entries(indexed).is_err() {
                 if let Some(owner) = resident {
                     owner.release_capacity(requested);
                 }
@@ -212,35 +266,63 @@ impl MemorySeenSet {
             }
             for handle in 0..self.ranges.len() {
                 let range = self.ranges[handle];
-                let Some(key) = self
-                    .keys
-                    .get(range.offset..range.offset.saturating_add(range.len))
-                else {
+                let end = range
+                    .offset
+                    .checked_add(range.len)
+                    .ok_or(MemoryReserveFailure::Capacity)?;
+                let Some(key) = self.keys.get(range.offset..end) else {
                     if let Some(owner) = resident {
                         owner.release_capacity(requested);
                     }
                     return Err(MemoryReserveFailure::Capacity);
                 };
-                let inserted = match replacement.try_insert_by(key, handle, |stored, query| {
-                    memory_key_matches(&self.keys, &self.ranges, stored, query)
-                }) {
-                    Ok(inserted) => inserted,
-                    Err(_) => {
+                let query = MemoryQuery {
+                    bytes: key,
+                    fingerprint: range.fingerprint,
+                };
+                let inserted = replacement.try_insert_by(
+                    &query,
+                    handle,
+                    |candidate| {
+                        (candidate < handle)
+                            .then(|| self.ranges.get(candidate))
+                            .flatten()
+                    },
+                    |stored, query| {
+                        Ok::<_, Infallible>(
+                            stored.fingerprint == query.fingerprint
+                                && memory_key_matches(&self.keys, stored, query),
+                        )
+                    },
+                );
+                match inserted {
+                    Ok(true) => {}
+                    Ok(false) => {
                         if let Some(owner) = resident {
                             owner.release_capacity(requested);
                         }
-                        return Err(MemoryReserveFailure::Allocation(requested));
+                        return Err(MemoryReserveFailure::Capacity);
                     }
-                };
-                if !inserted {
-                    if let Some(owner) = resident {
-                        owner.release_capacity(requested);
+                    Err(ExactKeyIndexInsertError::Projection(never)) => match never {},
+                    Err(ExactKeyIndexInsertError::Index(ExactKeyIndexError::Allocation {
+                        requested_bytes,
+                    })) => {
+                        if let Some(owner) = resident {
+                            owner.release_capacity(requested);
+                        }
+                        return Err(MemoryReserveFailure::Allocation(
+                            u64::try_from(requested_bytes).unwrap_or(u64::MAX),
+                        ));
                     }
-                    return Err(MemoryReserveFailure::Capacity);
+                    Err(ExactKeyIndexInsertError::Index(ExactKeyIndexError::InvalidDomain)) => {
+                        if let Some(owner) = resident {
+                            owner.release_capacity(requested);
+                        }
+                        return Err(MemoryReserveFailure::Capacity);
+                    }
                 }
-                debug_assert!(inserted);
             }
-            let Ok(actual_bytes) = u64::try_from(replacement.resident_capacity_bytes()) else {
+            let Ok(actual_bytes) = u64::try_from(replacement.retained_capacity_bytes()) else {
                 if let Some(owner) = resident {
                     owner.release_capacity(requested);
                 }
@@ -259,7 +341,7 @@ impl MemorySeenSet {
                     owner.release_capacity(requested - actual_bytes);
                 }
             }
-            let Ok(old_bytes) = u64::try_from(self.index.resident_capacity_bytes()) else {
+            let Ok(old_bytes) = u64::try_from(self.index.retained_capacity_bytes()) else {
                 if let Some(owner) = resident {
                     owner.release_capacity(actual_bytes);
                 }
@@ -395,38 +477,56 @@ impl MemorySeenSet {
         let offset = self.keys.len();
         self.keys.extend_from_slice(identity);
         let handle = self.ranges.len();
+        let query = MemoryQuery::new(identity);
         self.ranges.push(MemorySeenKey {
             offset,
             len: identity.len(),
             index,
+            fingerprint: query.fingerprint,
         });
         let keys = &self.keys;
         let ranges = &self.ranges;
-        match self.index.try_insert_by(identity, handle, |stored, query| {
-            memory_key_matches(keys, ranges, stored, query)
-        }) {
+        match self.index.try_insert_by(
+            &query,
+            handle,
+            |candidate| ranges.get(candidate),
+            |stored, query| {
+                Ok::<_, Infallible>(
+                    stored.fingerprint == query.fingerprint
+                        && memory_key_matches(keys, stored, query),
+                )
+            },
+        ) {
             Ok(true) => Ok(()),
             Ok(false) => {
                 self.keys.truncate(offset);
                 self.ranges.pop();
                 Err(MemoryReserveFailure::Capacity)
             }
-            Err(_) => {
+            Err(ExactKeyIndexInsertError::Projection(never)) => match never {},
+            Err(ExactKeyIndexInsertError::Index(ExactKeyIndexError::Allocation {
+                requested_bytes,
+            })) => {
                 self.keys.truncate(offset);
                 self.ranges.pop();
                 Err(MemoryReserveFailure::Allocation(
-                    u64::try_from(self.index.resident_capacity_bytes()).unwrap_or(u64::MAX),
+                    u64::try_from(requested_bytes).unwrap_or(u64::MAX),
                 ))
+            }
+            Err(ExactKeyIndexInsertError::Index(ExactKeyIndexError::InvalidDomain)) => {
+                self.keys.truncate(offset);
+                self.ranges.pop();
+                Err(MemoryReserveFailure::Capacity)
             }
         }
     }
 }
 
-fn memory_key_matches(keys: &[u8], ranges: &[MemorySeenKey], handle: usize, query: &[u8]) -> bool {
-    let Some(range) = ranges.get(handle) else {
+fn memory_key_matches(keys: &[u8], stored: &MemorySeenKey, query: &MemoryQuery<'_>) -> bool {
+    let Some(end) = stored.offset.checked_add(stored.len) else {
         return false;
     };
-    keys.get(range.offset..range.offset.saturating_add(range.len)) == Some(query)
+    keys.get(stored.offset..end) == Some(query.bytes)
 }
 
 impl SeenSet {
@@ -1165,14 +1265,14 @@ impl Identity<'_> {
     }
 
     fn hash(self) -> Result<u64, SpillStorageError> {
-        let mut hash = 0xcbf29ce484222325_u64;
+        let mut fingerprint = ExactKeyFingerprintBuilder::default();
         self.chunks(|chunk| {
-            for byte in chunk {
-                hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
-            }
+            fingerprint
+                .update(chunk)
+                .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
             Ok(true)
         })?;
-        Ok(hash.max(1))
+        Ok(fingerprint.finish())
     }
 }
 

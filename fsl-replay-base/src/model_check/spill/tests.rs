@@ -40,6 +40,63 @@ fn unbounded_breadth_first_storage_never_creates_scratch() {
 }
 
 #[test]
+#[trace("FR-1097-AC-8", "FR-126-AC-34")]
+fn spill_memory_backend_uses_shared_exact_index_for_full_collision_checks() {
+    let fingerprint = b"left".exact_key_fingerprint();
+    let keys = b"leftright".to_vec();
+    let ranges = [
+        MemorySeenKey {
+            offset: 0,
+            len: 4,
+            index: 11,
+            fingerprint,
+        },
+        MemorySeenKey {
+            offset: 4,
+            len: 5,
+            index: 22,
+            fingerprint,
+        },
+    ];
+    let mut index = ExactKeyIndex::sparse();
+    for (handle, bytes) in [(0, b"left".as_slice()), (1, b"right".as_slice())] {
+        let query = MemoryQuery { bytes, fingerprint };
+        assert!(index
+            .try_insert_by(
+                &query,
+                handle,
+                |candidate| ranges.get(candidate),
+                |stored, query| {
+                    Ok::<_, Infallible>(
+                        stored.fingerprint == query.fingerprint
+                            && memory_key_matches(&keys, stored, query),
+                    )
+                },
+            )
+            .unwrap());
+    }
+    for (handle, bytes) in [(0, b"left".as_slice()), (1, b"right".as_slice())] {
+        let query = MemoryQuery { bytes, fingerprint };
+        assert_eq!(
+            index
+                .get_by(
+                    &query,
+                    |candidate| ranges.get(candidate),
+                    |stored, query| {
+                        Ok::<_, Infallible>(
+                            stored.fingerprint == query.fingerprint
+                                && memory_key_matches(&keys, stored, query),
+                        )
+                    },
+                )
+                .unwrap(),
+            Some(handle),
+            "the shared spill-memory index must resolve exact bytes after a fingerprint collision"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-126-AC-34", "FR-126-AC-35")]
 fn frontier_and_seen_growth_preflight_replacement_capacity() {
     let mut frontier = Frontier::new(None);
@@ -77,12 +134,16 @@ fn frontier_and_seen_growth_preflight_replacement_capacity() {
             .unwrap();
     }
     let old_seen_slots = seen.memory.index.capacity();
-    let old_seen_bytes = seen.memory.index.resident_capacity_bytes()
+    let old_seen_bytes = seen.memory.index.retained_capacity_bytes()
         + seen.memory.ranges.capacity() * size_of::<MemorySeenKey>()
         + seen.memory.keys.capacity();
     let replacement_seen_slots = seen.memory.index.planned_capacity_for(1).unwrap();
-    let replacement_seen_bytes =
-        StateKeyIndex::<RandomState>::resident_bytes_for_capacity(replacement_seen_slots).unwrap();
+    assert!(replacement_seen_slots > old_seen_slots);
+    let replacement_seen_bytes = seen
+        .memory
+        .index
+        .planned_sparse_replacement_bytes(1)
+        .unwrap();
     let seen_ceiling = u64::try_from(
         old_seen_bytes
             .saturating_add(replacement_seen_bytes)

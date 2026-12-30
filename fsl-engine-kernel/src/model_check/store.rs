@@ -2,11 +2,11 @@
 //! Exact, discovery-ordered state retention for EN-1 consumers.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::convert::Infallible;
-use std::hash::Hash;
 
-use fsl_eval_kernel::state_key_index::StateKeyIndex;
+pub use fsl_eval_kernel::exact_key_index::{
+    ExactKeyFingerprint, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
+};
 use ix_trace_rs::implements;
 
 use super::runtime_contract::{
@@ -14,24 +14,6 @@ use super::runtime_contract::{
     PredecessorRecord, PredecessorView, RootOrdinal, StateStore, StoreError, StoreErrorCode,
     StoreProductStateId,
 };
-
-/// Canonical semantic fingerprint used by every exact-store backend.
-///
-/// Implementations for stored keys and borrowed projections of the same
-/// semantic key must return the same value. This is an index accelerator;
-/// complete equality/comparison remains authoritative. Implementations must
-/// not use Rust's generic `Hash` feed, which can differ across borrowed and
-/// retained representations.
-pub trait ExactKeyFingerprint {
-    /// Return the stable fingerprint shared by equal stored and borrowed keys.
-    fn exact_key_fingerprint(&self) -> u64;
-}
-
-impl<T: ExactKeyFingerprint + ?Sized> ExactKeyFingerprint for &T {
-    fn exact_key_fingerprint(&self) -> u64 {
-        (**self).exact_key_fingerprint()
-    }
-}
 
 /// A discovery-store failure or a caller-owned borrowed-projection failure.
 #[derive(Debug, Eq, PartialEq)]
@@ -48,312 +30,30 @@ impl<E> From<StoreError> for ExactStoreError<E> {
     }
 }
 
-fn into_store_error(error: ExactStoreError<Infallible>) -> StoreError {
+impl<E> From<ExactKeyIndexInsertError<E>> for ExactStoreError<E> {
+    fn from(error: ExactKeyIndexInsertError<E>) -> Self {
+        match error {
+            ExactKeyIndexInsertError::Projection(error) => Self::Projection(error),
+            ExactKeyIndexInsertError::Index(ExactKeyIndexError::Allocation { requested_bytes }) => {
+                Self::Store(StoreError::allocation(requested_bytes))
+            }
+            ExactKeyIndexInsertError::Index(ExactKeyIndexError::InvalidDomain) => {
+                Self::Store(StoreError::new(StoreErrorCode::KeyMismatch))
+            }
+        }
+    }
+}
+
+fn into_store_error(error: ExactKeyIndexInsertError<Infallible>) -> StoreError {
     match error {
-        ExactStoreError::Store(error) => error,
-        ExactStoreError::Projection(never) => match never {},
-    }
-}
-
-fn bytes_fingerprint(bytes: &[u8]) -> u64 {
-    let mut fingerprint = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in bytes {
-        fingerprint ^= u64::from(*byte);
-        fingerprint = fingerprint.wrapping_mul(0x1000_0000_01b3);
-    }
-    fingerprint
-        ^ u64::try_from(bytes.len())
-            .unwrap_or(u64::MAX)
-            .rotate_left(32)
-}
-
-impl ExactKeyFingerprint for [u8] {
-    fn exact_key_fingerprint(&self) -> u64 {
-        bytes_fingerprint(self)
-    }
-}
-
-impl ExactKeyFingerprint for Vec<u8> {
-    fn exact_key_fingerprint(&self) -> u64 {
-        self.as_slice().exact_key_fingerprint()
-    }
-}
-
-impl ExactKeyFingerprint for Box<[u8]> {
-    fn exact_key_fingerprint(&self) -> u64 {
-        self.as_ref().exact_key_fingerprint()
-    }
-}
-
-impl<const N: usize> ExactKeyFingerprint for [u8; N] {
-    fn exact_key_fingerprint(&self) -> u64 {
-        self.as_slice().exact_key_fingerprint()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Fingerprint(u64);
-
-impl Hash for Fingerprint {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-    }
-}
-
-/// Collision-safe exact membership index shared by model and product stores.
-///
-/// Sparse mode indexes canonical semantic fingerprints. Dense mode is
-/// selected only when the caller has an admitted finite slot domain; slots
-/// derive from that same fingerprint and collisions remain distinct in a
-/// fallible exact-fingerprint collision buckets. A fingerprint is an accelerator only: complete
-/// borrowed comparison decides identity in either mode.
-#[derive(Debug)]
-pub struct ExactKeyIndex {
-    backend: ExactKeyIndexBackend,
-}
-
-#[derive(Debug)]
-enum ExactKeyIndexBackend {
-    Sparse(StateKeyIndex),
-    Dense {
-        slots: Vec<usize>,
-        overflow: HashMap<Fingerprint, Vec<usize>>,
-    },
-}
-
-impl Default for ExactKeyIndex {
-    fn default() -> Self {
-        Self {
-            backend: ExactKeyIndexBackend::Sparse(StateKeyIndex::default()),
+        ExactKeyIndexInsertError::Projection(never) => match never {},
+        ExactKeyIndexInsertError::Index(ExactKeyIndexError::Allocation { requested_bytes }) => {
+            StoreError::allocation(requested_bytes)
+        }
+        ExactKeyIndexInsertError::Index(ExactKeyIndexError::InvalidDomain) => {
+            StoreError::new(StoreErrorCode::KeyMismatch)
         }
     }
-}
-
-impl ExactKeyIndex {
-    /// Create an exact sparse index with fallible hash-table growth.
-    #[must_use]
-    pub fn sparse() -> Self {
-        Self::default()
-    }
-
-    /// Create an exact dense index for an explicitly admitted finite domain.
-    pub fn dense(domain_size: usize) -> Result<Self, StoreError> {
-        let mut slots = Vec::new();
-        slots.try_reserve_exact(domain_size).map_err(|_| {
-            StoreError::allocation(domain_size.saturating_mul(std::mem::size_of::<usize>()))
-        })?;
-        slots.resize(domain_size, 0);
-        Ok(Self {
-            backend: ExactKeyIndexBackend::Dense {
-                slots,
-                overflow: HashMap::new(),
-            },
-        })
-    }
-
-    /// Whether this index uses an explicitly admitted finite slot domain.
-    #[must_use]
-    pub const fn is_dense(&self) -> bool {
-        matches!(self.backend, ExactKeyIndexBackend::Dense { .. })
-    }
-
-    /// Bytes held by allocated index arrays, including unused capacity.
-    #[must_use]
-    pub fn retained_capacity_bytes(&self) -> usize {
-        match &self.backend {
-            ExactKeyIndexBackend::Sparse(index) => index.resident_capacity_bytes(),
-            ExactKeyIndexBackend::Dense { slots, overflow } => slots
-                .capacity()
-                .saturating_mul(std::mem::size_of::<usize>())
-                .saturating_add(
-                    overflow
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<(Fingerprint, Vec<usize>)>()),
-                )
-                .saturating_add(overflow.values().fold(0_usize, |bytes, bucket| {
-                    bytes.saturating_add(
-                        bucket
-                            .capacity()
-                            .saturating_mul(std::mem::size_of::<usize>()),
-                    )
-                })),
-        }
-    }
-
-    /// Current slot capacity of the selected exact-membership backend.
-    #[must_use]
-    pub fn capacity(&self) -> usize {
-        match &self.backend {
-            ExactKeyIndexBackend::Sparse(index) => index.capacity(),
-            ExactKeyIndexBackend::Dense { slots, .. } => slots.len(),
-        }
-    }
-
-    /// Look up a generic borrowed projection using exact caller comparison.
-    pub fn get_by<'a, K: ExactKeyFingerprint + 'a, Q: ExactKeyFingerprint + ?Sized, E>(
-        &self,
-        query: &Q,
-        key_at: impl Fn(usize) -> Option<&'a K>,
-        mut matches: impl FnMut(&K, &Q) -> Result<bool, E>,
-    ) -> Result<Option<usize>, E> {
-        match &self.backend {
-            ExactKeyIndexBackend::Sparse(index) => {
-                let fingerprint = Fingerprint(query.exact_key_fingerprint());
-                let mut projection_error = None;
-                let found = index.get_by(&fingerprint, |handle, _| {
-                    let Some(stored) = key_at(handle) else {
-                        return false;
-                    };
-                    match matches(stored, query) {
-                        Ok(equal) => equal,
-                        Err(error) => {
-                            projection_error = Some(error);
-                            true
-                        }
-                    }
-                });
-                match projection_error {
-                    Some(error) => Err(error),
-                    None => Ok(found),
-                }
-            }
-            ExactKeyIndexBackend::Dense { slots, overflow } => {
-                let query_fingerprint = query.exact_key_fingerprint();
-                let Some(slot) = dense_slot(query_fingerprint, slots.len()) else {
-                    return Ok(None);
-                };
-                let slot_entry = slots.get(slot).copied().filter(|handle| *handle != 0);
-                let fingerprint = Fingerprint(query_fingerprint);
-                if let Some(index) = slot_entry.map(|handle| handle - 1) {
-                    if let Some(stored) = key_at(index) {
-                        if stored.exact_key_fingerprint() == query_fingerprint
-                            && matches(stored, query)?
-                        {
-                            return Ok(Some(index));
-                        }
-                    }
-                }
-                let overflow_handles = overflow
-                    .get(&fingerprint)
-                    .into_iter()
-                    .flat_map(|bucket| bucket.iter().copied());
-                for index in overflow_handles {
-                    if let Some(stored) = key_at(index) {
-                        if stored.exact_key_fingerprint() == query_fingerprint
-                            && matches(stored, query)?
-                        {
-                            return Ok(Some(index));
-                        }
-                    }
-                }
-                Ok(None)
-            }
-        }
-    }
-
-    /// Insert a borrowed query and its stable external handle.
-    pub fn try_insert_by<'a, K: ExactKeyFingerprint + 'a, Q: ExactKeyFingerprint + ?Sized, E>(
-        &mut self,
-        query: &Q,
-        handle: usize,
-        key_at: impl Fn(usize) -> Option<&'a K>,
-        mut matches: impl FnMut(&K, &Q) -> Result<bool, E>,
-    ) -> Result<bool, ExactStoreError<E>> {
-        if self
-            .get_by(query, &key_at, |stored, query| matches(stored, query))
-            .map_err(ExactStoreError::Projection)?
-            .is_some()
-        {
-            return Ok(false);
-        }
-        match &mut self.backend {
-            ExactKeyIndexBackend::Sparse(index) => {
-                let mut projection_error = None;
-                let inserted = index.try_insert_by(
-                    &Fingerprint(query.exact_key_fingerprint()),
-                    handle,
-                    |candidate, _| {
-                        let Some(stored) = key_at(candidate) else {
-                            return false;
-                        };
-                        match matches(stored, query) {
-                            Ok(equal) => equal,
-                            Err(error) => {
-                                projection_error = Some(error);
-                                true
-                            }
-                        }
-                    },
-                );
-                if let Some(error) = projection_error {
-                    return Err(ExactStoreError::Projection(error));
-                }
-                inserted.map_err(|_| {
-                    let requested_bytes = index
-                        .planned_capacity_for(1)
-                        .ok()
-                        .and_then(|capacity| {
-                            StateKeyIndex::<std::collections::hash_map::RandomState>::
-                                    resident_bytes_for_capacity(capacity)
-                                    .ok()
-                        })
-                        .unwrap_or_else(|| std::mem::size_of::<usize>());
-                    ExactStoreError::Store(StoreError::allocation(requested_bytes))
-                })
-            }
-            ExactKeyIndexBackend::Dense { slots, overflow } => {
-                let slot =
-                    dense_slot(query.exact_key_fingerprint(), slots.len()).ok_or_else(|| {
-                        ExactStoreError::Store(StoreError::new(StoreErrorCode::KeyMismatch))
-                    })?;
-                let entry = slots.get_mut(slot).ok_or_else(|| {
-                    ExactStoreError::Store(StoreError::new(StoreErrorCode::KeyMismatch))
-                })?;
-                if *entry == 0 {
-                    *entry = handle.checked_add(1).ok_or_else(|| {
-                        ExactStoreError::Store(StoreError::new(StoreErrorCode::IdOverflow))
-                    })?;
-                    Ok(true)
-                } else {
-                    let fingerprint = Fingerprint(query.exact_key_fingerprint());
-                    if let Some(bucket) = overflow.get_mut(&fingerprint) {
-                        bucket.try_reserve(1).map_err(|_| {
-                            ExactStoreError::Store(StoreError::allocation(
-                                bucket
-                                    .len()
-                                    .saturating_add(1)
-                                    .saturating_mul(std::mem::size_of::<usize>()),
-                            ))
-                        })?;
-                        bucket.push(handle);
-                    } else {
-                        overflow.try_reserve(1).map_err(|_| {
-                            ExactStoreError::Store(StoreError::allocation(
-                                overflow.len().saturating_add(1).saturating_mul(
-                                    std::mem::size_of::<(Fingerprint, Vec<usize>)>(),
-                                ),
-                            ))
-                        })?;
-                        let mut bucket = Vec::new();
-                        bucket.try_reserve_exact(1).map_err(|_| {
-                            ExactStoreError::Store(StoreError::allocation(
-                                std::mem::size_of::<usize>(),
-                            ))
-                        })?;
-                        bucket.push(handle);
-                        overflow.insert(fingerprint, bucket);
-                    }
-                    Ok(true)
-                }
-            }
-        }
-    }
-}
-
-fn dense_slot(fingerprint: u64, domain_size: usize) -> Option<usize> {
-    (domain_size != 0)
-        .then(|| usize::try_from(fingerprint % u64::try_from(domain_size).ok()?).ok())
-        .flatten()
 }
 
 /// In-memory exact state store with stable discovery-order identifiers.
@@ -406,7 +106,12 @@ impl<K> ExactStateStore<K> {
     /// slot domain. Slot selection derives from the canonical key fingerprint.
     pub fn with_dense_domain(max_states: usize, domain_size: usize) -> Result<Self, StoreError> {
         let mut store = Self::new(max_states);
-        store.index = ExactKeyIndex::dense(domain_size)?;
+        store.index = ExactKeyIndex::dense(domain_size).map_err(|error| match error {
+            ExactKeyIndexError::Allocation { requested_bytes } => {
+                StoreError::allocation(requested_bytes)
+            }
+            ExactKeyIndexError::InvalidDomain => StoreError::new(StoreErrorCode::KeyMismatch),
+        })?;
         Ok(store)
     }
 
