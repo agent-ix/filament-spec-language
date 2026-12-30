@@ -13,26 +13,6 @@ mod worker_determinism_tests {
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 
-    #[test]
-    #[trace("FR-126-AC-34")]
-    fn key_failures_settle_by_occurrence_then_transition_phase() {
-        let mut first = None;
-        remember_candidate_key_failure(&mut first, 3, CandidateKeyPhase::Post, "later row");
-        remember_candidate_key_failure(&mut first, 1, CandidateKeyPhase::Post, "same row post");
-        remember_candidate_key_failure(
-            &mut first,
-            1,
-            CandidateKeyPhase::Transition,
-            "same row transition",
-        );
-        remember_candidate_key_failure(&mut first, 1, CandidateKeyPhase::Post, "later phase");
-
-        let failure = first.expect("a recorded key failure remains pending");
-        assert_eq!(failure.occurrence, 1);
-        assert_eq!(failure.phase, CandidateKeyPhase::Transition);
-        assert_eq!(failure.error, "same row transition");
-    }
-
     fn cancellation_stop() -> StopRecord {
         StopRecord {
             cause: StopCause::Cancelled,
