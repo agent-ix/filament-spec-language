@@ -540,6 +540,26 @@ fn finite_model_test_uses_guided_defaults_through_the_ordinary_run_route() {
         .is_some());
 }
 
+#[trace("FR-1074-AC-6")]
+#[test]
+fn finite_model_test_defaults_to_guided_through_the_ordinary_run_route() {
+    let directory = fixture();
+    let root = directory.path();
+    let request = model_test("Ready");
+
+    let actual = run(root, false, request, &BTreeMap::new());
+    assert_eq!(actual.0, 0, "{}", actual.1);
+    assert_eq!(actual.1["model_based_test"]["result"], "tested");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "finite state model request without a guided member did not use the guided tester: {}",
+        actual.1
+    );
+    assert!(actual.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .is_some());
+}
+
 #[trace("FR-1074-AC-8")]
 #[test]
 fn guided_catalog_is_rebuilt_when_program_source_changes() {

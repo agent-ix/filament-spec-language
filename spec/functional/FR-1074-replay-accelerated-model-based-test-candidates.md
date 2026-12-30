@@ -12,14 +12,14 @@ relationships:
 ## Description
 
 The ordinary released finite state model-based test product SHALL use guided
-coverage through its existing request and result route when the request selects
-the `guided` member. An empty `guided` object selects derived limits; a complete
-`guided` object supplies all limits. Omission retains the existing model-based
-route. Value and function model-based requests retain their existing route when
-`guided` is omitted. The guided tester SHALL use the
-request's existing seeded sampler and a request-local prepared transition
-catalog. It SHALL not require another draw source, a serialized catalog, or
-independent checking in the ordinary request.
+coverage through its existing request and result route by default. An omitted
+`guided` member or an empty `guided` object selects derived limits; a complete
+`guided` object supplies all limits. Value and function model-based requests
+retain their existing route when `guided` is omitted. An explicit `guided`
+member on a request without a finite state subject is refused. The guided
+tester SHALL use the request's existing seeded sampler and a request-local
+prepared transition catalog. It SHALL not require another draw source, a
+serialized catalog, or independent checking in the ordinary request.
 
 ## Behavior
 
@@ -53,11 +53,10 @@ adjacent on one admitted walk. Candidate walks have their own sampling bound.
 Sampling or bounded closure does not establish global unreachability; an
 unfinished closure remains undetermined outside its explicitly closed bound.
 
-The optional public JSON member is `model_based_test.guided`. An empty object
-selects derived defaults; a nonempty object is closed and has exactly
-`window_cases`, `walk_horizon`, and `coverage`. Omission keeps the existing
-model-based route. For an empty guided object on a finite state model-based
-request, the route uses `window_cases = 8`,
+The public JSON member is `model_based_test.guided`. An empty object selects
+derived defaults; a nonempty object is closed and has exactly `window_cases`,
+`walk_horizon`, and `coverage`. For a finite state model-based request with an
+omitted member or an empty guided object, the route uses `window_cases = 8`,
 `walk_horizon = min(max_trace_length, max_steps)`, and uses that same effective
 trace bound for `coverage.horizon` and `coverage.max_path_steps`. Its other
 defaults are `position_limit = model_based_test.position_limit`,
@@ -127,6 +126,6 @@ validation/replay from its timed campaign.
 | FR-1074-AC-3 | The selected walk's resulting trace and outcome match ordinary native execution, including required effects and its first finding or failure. | Test |
 | FR-1074-AC-4 | A selected failing case shrinks with the existing CPU shrinker and satisfies its existing admissibility and causality conditions; shrinking is measured outside the timed campaign. | Test |
 | FR-1074-AC-5 | A closure or selected walk stopped by its declared semantic search bound reports the actual bounded or incomplete disposition and makes no global unreachability claim. | Test |
-| FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer when a finite state model-based request selects derived defaults with an empty `guided` object or supplies complete guided limits; an unknown, ill-typed, or unsupported explicit guided request is refused before model execution. | Test: `guided_model_test_writes_its_result_through_the_ordinary_run_route`, `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`, `explicit_guided_defaults_without_a_state_subject_are_refused` |
+| FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer when a finite state model-based request omits `guided`, supplies an empty `guided` object, or supplies complete guided limits; an unknown, ill-typed, or unsupported explicit guided request is refused before model execution. | Test: `guided_model_test_writes_its_result_through_the_ordinary_run_route`, `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`, `finite_model_test_defaults_to_guided_through_the_ordinary_run_route`, `explicit_guided_defaults_without_a_state_subject_are_refused` |
 | FR-1074-AC-7 | Ordinary simulation, Possible/state-graph witness search and guided selection use the same prepared transition facts for a shared request-local relation. | Test: `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`; Possible/state-graph shared-consumer coverage remains pending its integration. |
 | FR-1074-AC-8 | A prepared transition fact is not reused when its request source or semantic context changes. | Test: `guided_catalog_is_rebuilt_when_program_source_changes` |

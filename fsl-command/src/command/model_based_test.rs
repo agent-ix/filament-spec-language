@@ -66,11 +66,11 @@ pub(super) fn effective_guided_request(
     request: &fsl_eval::simulation::model::ModelBasedTestRequest<'_>,
     selected: Option<&GuidedRequest>,
 ) -> Result<Option<EffectiveGuidedRequest>> {
-    let Some(selected) = selected else {
-        return Ok(None);
-    };
-    if request.subject.is_none() {
+    if request.subject.is_none() && selected.is_some() {
         return Err(refuse("guided", "unsupported-subject"));
+    }
+    if request.subject.is_none() {
+        return Ok(None);
     }
     let horizon = request
         .max_trace_length
@@ -97,8 +97,8 @@ pub(super) fn effective_guided_request(
         },
     };
     Ok(Some(match selected {
-        GuidedRequest::Defaults => defaults,
-        GuidedRequest::Limits(limits) => EffectiveGuidedRequest {
+        None | Some(GuidedRequest::Defaults) => defaults,
+        Some(GuidedRequest::Limits(limits)) => EffectiveGuidedRequest {
             window_cases: limits.window_cases,
             walk_horizon: limits.walk_horizon,
             coverage: limits.coverage,
