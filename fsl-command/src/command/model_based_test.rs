@@ -1482,8 +1482,11 @@ mod tests {
     fn guided_request_decodes_closed_limits_and_rejects_unknown_members() {
         let guided = guided_request();
         let request = decode_guided(&guided).expect("guided limits are admitted");
-        assert_eq!(request.window_cases.get(), 3);
-        assert_eq!(request.walk_horizon, 5);
+        let GuidedRequest::Limits(limits) = request else {
+            panic!("the supplied guided limits are retained");
+        };
+        assert_eq!(limits.window_cases.get(), 3);
+        assert_eq!(limits.walk_horizon, 5);
         let mut unknown = guided;
         unknown["draw_source"] = json!({"kind": "recorded"});
         assert!(decode_guided(&unknown).is_err());

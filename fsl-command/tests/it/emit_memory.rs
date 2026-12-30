@@ -38,6 +38,7 @@ impl PhaseStats {
             | Event::DocumentNodeDiagnostics(_)
             | Event::RetainedCounts(_)
             | Event::TypedGraph(_, _) => {}
+            Event::ResetRegionIndex { .. } => {}
             Event::OperandNodeBuffer(bytes) => {
                 self.operand_node_buffer_bytes += bytes as u64;
                 self.operand_node_buffer_max = self.operand_node_buffer_max.max(bytes);

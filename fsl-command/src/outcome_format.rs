@@ -298,7 +298,7 @@ mod tests {
         let record = || {
             AdmissionFailure::Refused(Box::new(AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                fields: BTreeMap::from([("member", "trace".to_owned())]),
+                fields: BTreeMap::from([("member", "trace".to_owned())]).into(),
                 path: Vec::new(),
                 kernel: None,
             }))
@@ -328,7 +328,7 @@ mod tests {
             bytes(MonitorRefusal::State {
                 failure: Box::new(AdmissionFailure::Refused(Box::new(AdmissionRecord {
                     catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                    fields: BTreeMap::new(),
+                    fields: BTreeMap::new().into(),
                     path: Vec::new(),
                     kernel: None,
                 }))),
@@ -345,7 +345,7 @@ mod tests {
         let failure = || {
             AdmissionFailure::Refused(Box::new(AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                fields: BTreeMap::from([("member", "items".to_owned())]),
+                fields: BTreeMap::from([("member", "items".to_owned())]).into(),
                 path: Vec::new(),
                 kernel: None,
             }))
@@ -364,7 +364,7 @@ mod tests {
         );
         let exhausted = AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
             catalog: CatalogCode::new("resource_exhausted", "allocation-failed"),
-            fields: BTreeMap::new(),
+            fields: BTreeMap::new().into(),
             path: Vec::new(),
             kernel: None,
         }));

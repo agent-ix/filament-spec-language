@@ -366,7 +366,7 @@ mod owned_failure_tests {
     fn record() -> Box<AdmissionRecord> {
         Box::new(AdmissionRecord {
             catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-            fields: BTreeMap::from([("original", "retained".into())]),
+            fields: BTreeMap::from([("original", "retained".into())]).into(),
             path: vec![],
             kernel: None,
         })
