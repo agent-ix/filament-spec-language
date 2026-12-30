@@ -503,7 +503,6 @@ fn qsl_inner(
     let packed_complete = matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. }
         if reductions.is_empty() && packed_parents != 0 && parents == 0);
     let complete = packed_complete || matches!(outcome, ModelCheckOutcome::Holds { .. });
-    let peak_rss_kib = peak_rss_kib();
     if native
         && (prep.routes.iter().any(|route| route != "native")
             || (complete && packed_parents == 0 && (parents == 0 || candidates == 0)))
@@ -533,7 +532,7 @@ fn qsl_inner(
         "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
         "size": size, "case": case.label(), "workers": 1, "wall_s": elapsed,
         "requested_workers": workers, "encoding": variant.label(),
-        "peak_rss_kib": peak_rss_kib, "wall_cap_s": WALL_SECONDS,
+        "peak_rss_kib": peak_rss_kib(), "wall_cap_s": WALL_SECONDS,
         "states": stats.product_states, "edges_including_explicit_noops": stats.product_edges,
         "depth": stats.depth, "limits": {
             "explore.states": limits.limits.max_states,
@@ -553,15 +552,6 @@ fn qsl_inner(
     {
         record["frontier_capacity_bytes"] = json!(capacities.frontier_bytes);
         record["seen_set_capacity_bytes"] = json!(capacities.seen_set_bytes);
-        record["unattributed_peak_rss_after_owner_capacities_bytes"] =
-            json!(peak_rss_kib.map(|kib| {
-                kib.saturating_mul(1024)
-                    .saturating_sub(capacities.frontier_bytes)
-                    .saturating_sub(capacities.seen_set_bytes)
-            }));
-        record["unattributed_peak_rss_scope"] = json!(
-            "process peak RSS minus end-of-owner Vec capacities; residual includes payload and allocator overhead and the samples may be from different instants"
-        );
     }
     record["work"] = json!({
         "prepared_actions": actions, "attempted_operations": attempted,
