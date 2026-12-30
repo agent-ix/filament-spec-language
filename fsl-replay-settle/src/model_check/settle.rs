@@ -2276,11 +2276,7 @@ fn settle_with_source<T: SubjectTransition>(
             EXPLICIT_STATE.to_owned()
         },
         depth,
-        if finite_induction {
-            Default::default()
-        } else {
-            limits.used()
-        },
+        limits.used(),
         None,
         hints,
         Vec::new().into(),
