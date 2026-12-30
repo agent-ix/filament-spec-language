@@ -724,9 +724,12 @@ mod result_order_tests {
             i128::from(u64::MAX),
         ];
         for (at, expected) in expected.into_iter().enumerate() {
+            let Some(Value::Integer(actual)) = ordered.get(at) else {
+                panic!("expected Integer result at index {at}");
+            };
             assert_eq!(
-                ordered.get(at),
-                Some(&Value::Integer(Integer::from(expected))),
+                actual,
+                &Integer::from(expected),
                 "integer order at index {at}"
             );
         }
