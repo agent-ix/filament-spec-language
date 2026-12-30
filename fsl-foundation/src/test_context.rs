@@ -39,11 +39,10 @@ pub(crate) fn node_key(
 pub(crate) fn origin(role: &str, ordinal: u64) -> Origin {
     let (bounds, storage) = context();
     let role = Role::construct(String::from(role), &bounds, &storage).expect("test role");
-    Origin::construct(role, ordinal, &bounds, &storage).expect("test origin")
+    Origin::construct(role, ordinal)
 }
 
 /// A location under the test limits.
 pub(crate) fn location(node: NodeKey, origin: Origin) -> Location {
-    let (bounds, storage) = context();
-    Location::construct(node, origin, &bounds, &storage).expect("test location")
+    Location::construct(node, origin)
 }
