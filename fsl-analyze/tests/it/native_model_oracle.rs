@@ -4244,18 +4244,22 @@ fn linked_invariant_selects_native_or_checked_reference_route() {
             });
         let item = ModelItem {
             request,
-            independent_evidence,
+            evidence_mode: if independent_evidence {
+                fsl_foundation::evidence::EvidenceMode::Checked
+            } else {
+                fsl_foundation::evidence::EvidenceMode::Off
+            },
             certificate,
             stutter_closure: false,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             engines: Default::default(),
             value: crate::route::value_limits(),
-            replay: Err(fsl_replay::ReplayRefusal::Fault(
+            replay: Some(Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
                     "proof-replay-not-demanded",
                 ),
-            )),
+            ))),
         };
         let root = TestRoot::new();
         let mut admission = crate::analyze_cli_support::output_admission_for_limits(

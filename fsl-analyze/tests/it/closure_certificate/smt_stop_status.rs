@@ -261,7 +261,7 @@ fn linked_temporal_result_in_world(
     letters: &dyn fsl_eval::model_subject::ModelLetters,
     max_candidates: Option<u64>,
 ) -> fsl_analyze::analyze::AnalyzeOutcome {
-    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
+    use fsl_analyze::analyze::{analyze_with_evidence, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
     use fsl_route::{
         BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
     };
@@ -340,7 +340,6 @@ fn linked_temporal_result_in_world(
             diagnostic: None,
         }],
         certification: Default::default(),
-        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         invocation: None,
     };
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -348,11 +347,12 @@ fn linked_temporal_result_in_world(
         fsl_foundation::Setting::CertificateCheckMaxCertificateBytes,
         4096
     ));
-    let result = analyze(
+    let result = analyze_with_evidence(
         &package,
         &request,
         &engines,
         &limits,
+        fsl_foundation::evidence::EvidenceMode::Checked,
         &filament_exact::Cancel::new(),
     )
     .unwrap()
