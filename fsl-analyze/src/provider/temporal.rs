@@ -570,7 +570,7 @@ impl BoundSmtProofRequest<'_> {
             return Ok(None);
         };
         let stop = |stop| TemporalSmtFailure::Subject(PolicyStateError::from(stop));
-        let Ok((entries, _parse_storage)) = read_smt_model(model, exec).map_err(stop)? else {
+        let Ok(entries) = read_smt_model(model, exec).map_err(stop)? else {
             return Ok(None);
         };
         let mut values = std::collections::BTreeMap::new();

@@ -693,7 +693,7 @@ fn decode_candidate(
     exec: &mut EvalContext<'_>,
 ) -> Result<Option<Box<TemporalCounterexample>>, ExactTemporalModelFailure> {
     use ExactTemporalModelFailure::{DecodeStopped, MalformedModel, Recovery};
-    let (entries, _tree) = read_smt_model(raw, exec)
+    let entries = read_smt_model(raw, exec)
         .map_err(DecodeStopped)?
         .map_err(|_| MalformedModel)?;
     let mut model = BTreeMap::new();
