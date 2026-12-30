@@ -517,8 +517,7 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
         let long = filament_exact::ObjectReference::construct(
             first.universe().clone(), first.object_type().clone(),
             filament_exact::ObjectId::construct(authored, &bounds, &storage).unwrap(),
-            &bounds, &storage,
-        ).unwrap();
+        );
         let long_refs = [second, &long];
         let long_members = populations.map(|membership| NativeSnapshotPopulation {
             members: &long_refs, ..membership
@@ -613,8 +612,8 @@ fn explicit_child_population_admits_compatible_ancestor_references() {
         assert_eq!(concrete.object_type(), &child);
         assert_eq!(concrete.universe(), universe);
         let unrelated = ObjectReference::construct(
-            universe.clone(), sibling.clone(), concrete.object().clone(), &bounds, &storage,
-        ).unwrap();
+            universe.clone(), sibling.clone(), concrete.object().clone(),
+        );
         assert_eq!(domain.admits(concrete, &bounds, &storage).unwrap(), Some(true));
         assert_eq!(domain.admits(&unrelated, &bounds, &storage).unwrap(), Some(false));
         assert!(proof.reference(&key, &sibling, &bounds, &storage).unwrap().is_none());
@@ -1688,8 +1687,8 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             assert_eq!(ranks, [(owner.object_type(), owner.universe())]);
             assert_eq!(domain.admits(owner, &bounds, &storage).unwrap(), Some(true));
             let foreign = ObjectReference::construct(
-                owner.universe().clone(), clock_target, owner.object().clone(), &bounds, &storage,
-            ).unwrap();
+                owner.universe().clone(), clock_target, owner.object().clone(),
+            );
             assert_eq!(domain.admits(&foreign, &bounds, &storage).unwrap(), Some(false));
             let no_provenance = ReferenceDomain::project(domain.target(), domain.population());
             assert!(!no_provenance.visit_concrete_members(&bounds, &storage, |_, _| {
