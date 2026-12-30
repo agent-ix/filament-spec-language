@@ -123,15 +123,16 @@ pub(super) fn plan_transition(
     ctx: &EvalContext<'_>,
 ) -> Result<ModelTransition, crate::automaton::PolicyStateError> {
     use crate::automaton::PolicyStateError;
-    use filament_semantic_value::model_transition::TransitionFundingRefusal;
-
     let identity = system.identity_limits();
     let limits = CanonicalLimits::new(identity.input_bytes);
     let admission = KeyAdmission::new(ctx);
+    let mut operation_bytes = Vec::new();
     admission
-        .reserve_growth(application.text.len())
+        .grow(&mut operation_bytes, application.text.len())
         .map_err(PolicyStateError::NativeKey)?;
-    let operation = application.text.clone();
+    operation_bytes.extend_from_slice(application.text.as_bytes());
+    let operation = String::from_utf8(operation_bytes)
+        .map_err(|_| PolicyStateError::NativeKey(ModelKeyError::Unsupported("operation UTF-8")))?;
     let mut texts = Vec::new();
     admission
         .grow(&mut texts, arguments.len())
@@ -144,16 +145,6 @@ pub(super) fn plan_transition(
                 .map_err(PolicyStateError::NativeKey)?,
         );
     }
-    ModelTransition::new_with_funding(operation, Some(receiver), texts, limits, &mut |requested| {
-        admission.reserve_growth(requested)
-    })
-    .map_err(|original| {
-        PolicyStateError::NativeKey(match original {
-            TransitionFundingRefusal::Caller(original) => original,
-            TransitionFundingRefusal::Invalid(original) => ModelKeyError::Transition(original),
-            TransitionFundingRefusal::Identity(original) => {
-                ModelKeyError::TransitionIdentity(original)
-            }
-        })
-    })
+    ModelTransition::new(operation, Some(receiver), texts, limits)
+        .map_err(|original| PolicyStateError::NativeKey(ModelKeyError::Transition(original)))
 }

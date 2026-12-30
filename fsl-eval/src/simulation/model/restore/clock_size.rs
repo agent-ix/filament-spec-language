@@ -132,12 +132,8 @@ fn scalar_type(
 ) -> Result<ValueType, ModelRestoreError> {
     Ok(match domain {
         ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
-            IntegerInterval::construct(
-                Integer::from(*lower),
-                Integer::from(*upper),
-                bounds,
-            )
-            .map_err(unreadable)?,
+            IntegerInterval::construct(Integer::from(*lower), Integer::from(*upper), bounds)
+                .map_err(unreadable)?,
         ),
         ScalarValueDomain::Text(text) => ValueType::Text(*text),
         ScalarValueDomain::Decimal(decimal) => {
@@ -332,11 +328,6 @@ impl Restore<'_, '_, '_> {
                 values = ordered;
             }
             let shape = self.shape_collection(CollectionKind::Sequence, element, values)?;
-            self.retain(
-                std::mem::size_of::<(DeclarationKey, Value)>() * 4
-                    + selected.cell.package.len()
-                    + selected.cell.node.len(),
-            )?;
             cells.insert(selected.cell.clone(), shape);
         }
         Ok(Some(formed))

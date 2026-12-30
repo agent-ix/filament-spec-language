@@ -10,9 +10,7 @@ use std::cell::RefCell;
 
 use ix_trace_rs::implements;
 
-use filament_exact::{
-    Bounds, Cancel, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits,
-};
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::stop_record::StopRecord;
 
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -252,22 +250,15 @@ impl OrdinaryBounds {
     }
 }
 
-/// The builder bytes one model identity construction holds while it is live.
-///
-/// Each growth reserves its bytes from the route's builder budget before the
-/// buffer grows, after polling cancellation. The reservations are released
-/// together when the admission drops, so the budget bounds what a construction
-/// holds at once.
+/// The checked scope used while constructing one model identity.
 pub(super) struct KeyAdmission<'a> {
     kernel: KeyBounds<'a>,
-    held: RefCell<Option<StorageLease>>,
 }
 
 impl<'a> KeyAdmission<'a> {
     pub(super) fn new(route: &impl KeyRoute<'a>) -> Self {
         Self {
             kernel: route.key_bounds(),
-            held: RefCell::new(None),
         }
     }
 
@@ -292,33 +283,10 @@ impl<'a> KeyAdmission<'a> {
         self.kernel.bounds.poll().map_err(ModelKeyError::from)
     }
 
-    /// Reserve actual allocation growth until this admission drops.
+    /// The text `value` displays as, built in a fallibly grown buffer.
     ///
     /// # Errors
-    /// The builder storage stop that names how much was needed.
-    #[implements("FR-226-AC-13")]
-    pub(super) fn reserve_growth(&self, bytes: usize) -> Result<(), ModelKeyError> {
-        let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
-        let lease = self.kernel.storage.reserve(bytes)?;
-        self.retain(lease)
-    }
-
-    fn retain(&self, lease: filament_exact::StorageLease) -> Result<(), ModelKeyError> {
-        let mut held = self.held.borrow_mut();
-        match held.as_mut() {
-            Some(held) => held.merge(lease).map_err(|_| ModelKeyError::SizeOverflow),
-            None => {
-                *held = Some(lease);
-                Ok(())
-            }
-        }
-    }
-
-    /// The text `value` displays as, built in a buffer whose growth is
-    /// reserved first.
-    ///
-    /// # Errors
-    /// The reservation's stop, a size overflow, or the allocator's refusal.
+    /// A size overflow or the allocator's refusal.
     pub(super) fn display(&self, value: impl std::fmt::Display) -> Result<String, ModelKeyError> {
         use std::fmt::Write;
         struct Text<'s, 'a> {
@@ -353,11 +321,10 @@ impl<'a> KeyAdmission<'a> {
         String::from_utf8(text.bytes).map_err(|_| ModelKeyError::Unsupported("scalar UTF-8"))
     }
 
-    /// Make room for `extra` more entries in `values`, reserving the new
-    /// capacity before the physical growth.
+    /// Make room for `extra` more entries in `values` with fallible growth.
     ///
     /// # Errors
-    /// The reservation's stop, a size overflow, or the allocator's refusal.
+    /// A size overflow or the allocator's refusal.
     #[implements("FR-226-AC-13")]
     pub(super) fn grow<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
         let needed = values
@@ -367,42 +334,13 @@ impl<'a> KeyAdmission<'a> {
         if needed <= values.capacity() {
             return Ok(());
         }
-        let old_capacity = values.capacity();
-        let target = old_capacity
-            .checked_mul(2)
-            .map_or(needed, |doubled| needed.max(doubled));
-        let target_bytes = target
+        let requested = needed
             .checked_mul(size_of::<T>())
             .ok_or(ModelKeyError::SizeOverflow)?;
-        let old_bytes = values
-            .capacity()
-            .checked_mul(size_of::<T>())
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        // The old and replacement allocations coexist during Vec growth. The
-        // admission held by this key already covers `old_bytes`; this scoped
-        // lease admits the replacement before allocation.
-        let mut replacement = self
-            .kernel
-            .storage
-            .reserve(u64::try_from(target_bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
         values
-            .try_reserve_exact(target - values.len())
-            .map_err(|_| {
-                ModelKeyError::from(EncodingRefusal::Allocation {
-                    requested: target_bytes,
-                })
-            })?;
-        let actual_bytes = values
-            .capacity()
-            .checked_mul(size_of::<T>())
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        let actual_bytes = u64::try_from(actual_bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
-        let actual_growth = actual_bytes
-            .checked_sub(u64::try_from(old_bytes).map_err(|_| ModelKeyError::SizeOverflow)?)
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        replacement.resize(actual_bytes)?;
-        replacement.resize(actual_growth)?;
-        self.retain(replacement)
+            .try_reserve_exact(extra)
+            .map_err(|_| ModelKeyError::from(EncodingRefusal::Allocation { requested }))?;
+        Ok(())
     }
 }
 
@@ -414,13 +352,9 @@ pub(super) trait KeyPolicy {
         system: &super::ModelSystem<'_>,
         value: &filament_exact::Value,
     ) -> Result<Vec<u8>, crate::simulation::ExpansionFailure>;
-    /// Accept logical metadata sizes without charging per operation.
+    /// Accept a logical metadata size without charging per operation.
     fn admit(&self, _bytes: usize) -> Result<(), crate::simulation::ExpansionFailure> {
         Ok(())
-    }
-    /// Reserve actual physical buffer growth.
-    fn reserve_growth(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionFailure> {
-        self.admit(bytes)
     }
     /// Observe cancellation at a key-construction loop boundary.
     fn poll(&self) -> Result<(), crate::simulation::ExpansionFailure>;
@@ -540,11 +474,6 @@ impl KeyPolicy for KeyScope<'_> {
         .map_err(|error| self.fail(error))
     }
 
-    fn reserve_growth(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionFailure> {
-        self.admission
-            .reserve_growth(bytes)
-            .map_err(|error| self.fail(error))
-    }
     fn poll(&self) -> Result<(), crate::simulation::ExpansionFailure> {
         self.admission.poll().map_err(|error| self.fail(error))
     }
@@ -595,18 +524,17 @@ pub(super) fn reserve<T>(
             .checked_add(extra)
             .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
         if needed > values.capacity() {
-            let added = (needed - values.capacity())
+            let requested = needed
                 .checked_mul(size_of::<T>())
                 .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
-            policy.reserve_growth(added)?;
             values
                 .try_reserve_exact(needed - values.len())
-                .map_err(|_| {
-                    policy.fail(EncodingRefusal::Allocation { requested: added }.into())
-                })?;
+                .map_err(|_| policy.fail(EncodingRefusal::Allocation { requested }.into()))?;
         }
     } else {
-        values.reserve(extra);
+        values.try_reserve(extra).map_err(|_| {
+            crate::simulation::ExpansionFailure::allocation(extra.saturating_mul(size_of::<T>()))
+        })?;
     }
     Ok(())
 }
@@ -640,8 +568,8 @@ pub(super) fn sort<T>(
     Ok(())
 }
 
-/// Borrowed admission of the current original owner's logical transfer.
-/// Each owned unit is builder storage reserved for the scope's lifetime.
+/// Walks an existing value to preserve coarse cancellation checks before a
+/// typed copy or key operation.
 pub(crate) struct OwnershipScope<'a> {
     admission: KeyAdmission<'a>,
 }
@@ -658,22 +586,13 @@ impl<'a> OwnershipScope<'a> {
     pub(crate) fn visit(&self) -> Result<(), ModelKeyError> {
         self.poll()
     }
-    #[implements("FR-895-AC-54", "FR-895-AC-57")]
-    pub(crate) fn owned(&self, units: u128) -> Result<(), ModelKeyError> {
-        let bytes = usize::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?;
-        self.admission.reserve_growth(bytes)
-    }
-    // A buffer is one owned container plus its initialized byte length.
-    // The closure is invoked only after its metadata inspection is admitted.
+    // These methods traverse original values to preserve loop-boundary
+    // cancellation checks; their sizes do not consume a storage allowance.
     #[implements("FR-895-AC-55")]
     pub(crate) fn text<'v>(&self, get: impl FnOnce() -> &'v str) -> Result<(), ModelKeyError> {
         self.visit()?;
-        let text = get();
-        self.owned(
-            1u128
-                .checked_add(text.len() as u128)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )
+        let _ = get();
+        Ok(())
     }
     #[implements("FR-895-AC-55")]
     pub(crate) fn optional_text<'v>(
@@ -681,44 +600,28 @@ impl<'a> OwnershipScope<'a> {
         get: impl FnOnce() -> Option<&'v str>,
     ) -> Result<(), ModelKeyError> {
         self.visit()?;
-        match get() {
-            Some(text) => self.owned(
-                1u128
-                    .checked_add(text.len() as u128)
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            ),
-            None => Ok(()),
-        }
+        let _ = get();
+        Ok(())
     }
     #[implements("FR-895-AC-55")]
     pub(crate) fn bytes(&self, value: &[u8]) -> Result<(), ModelKeyError> {
         self.visit()?;
-        self.owned(
-            1u128
-                .checked_add(value.len() as u128)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )
+        let _ = value;
+        Ok(())
     }
     #[implements("FR-895-AC-55")]
     pub(crate) fn shared(&self) -> Result<(), ModelKeyError> {
-        self.visit()?;
-        self.owned(1)
+        self.visit()
     }
     #[implements("FR-895-AC-54")]
     pub(crate) fn boxed(&self) -> Result<(), ModelKeyError> {
-        self.visit()?;
-        self.owned(1)
+        self.visit()
     }
     #[implements("FR-895-AC-55")]
     pub(crate) fn integer(&self, value: &filament_exact::Integer) -> Result<(), ModelKeyError> {
         self.visit()?;
-        let bits = u128::from(value.magnitude_bits());
-        let bytes = bits.checked_add(7).ok_or(ModelKeyError::SizeOverflow)? / 8;
-        self.owned(
-            1u128
-                .checked_add(bytes)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )
+        let _ = value;
+        Ok(())
     }
     #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub(crate) fn vector<T>(
@@ -727,14 +630,12 @@ impl<'a> OwnershipScope<'a> {
         mut entry: impl FnMut(&T) -> Result<(), ModelKeyError>,
     ) -> Result<(), ModelKeyError> {
         self.visit()?;
-        self.owned(1)?;
         let mut values = value.iter();
         loop {
             self.visit()?;
             let Some(value) = values.next() else {
                 break;
             };
-            self.owned(1)?;
             entry(value)?;
         }
         Ok(())
@@ -746,14 +647,12 @@ impl<'a> OwnershipScope<'a> {
         mut entry: impl FnMut(&K, &V) -> Result<(), ModelKeyError>,
     ) -> Result<(), ModelKeyError> {
         self.visit()?;
-        self.owned(1)?;
         let mut values = value.iter();
         loop {
             self.visit()?;
             let Some((key, value)) = values.next() else {
                 break;
             };
-            self.owned(1)?;
             entry(key, value)?;
         }
         Ok(())
@@ -765,14 +664,12 @@ impl<'a> OwnershipScope<'a> {
         mut entry: impl FnMut(&T) -> Result<(), ModelKeyError>,
     ) -> Result<(), ModelKeyError> {
         self.visit()?;
-        self.owned(1)?;
         let mut values = value.iter();
         loop {
             self.visit()?;
             let Some(value) = values.next() else {
                 break;
             };
-            self.owned(1)?;
             entry(value)?;
         }
         Ok(())

@@ -275,7 +275,6 @@ struct Restore<'s, 'm, 'b> {
     identity: IdentityLimits,
     ctx: &'b EvalContext<'b>,
     admission: KeyAdmission<'b>,
-    source_bytes: usize,
     value_nodes: usize,
 }
 impl Restore<'_, '_, '_> {
@@ -412,16 +411,12 @@ impl Restore<'_, '_, '_> {
         ty.checked_copy(self.ctx.bounds(), self.ctx.builder())
             .map_err(stopped)
     }
-    fn retain(&mut self, bytes: usize) -> Result<(), ModelRestoreError> {
-        Ok(self.admission.reserve_growth(bytes)?)
-    }
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), ModelRestoreError> {
         if values.len() == values.capacity() {
             let target = values.capacity().saturating_mul(2).max(1);
             let bytes = target
                 .checked_mul(size_of::<T>())
                 .ok_or(ModelKeyError::SizeOverflow)?;
-            self.retain(bytes)?;
             values
                 .try_reserve_exact(target - values.len())
                 .map_err(|_| {
@@ -439,14 +434,15 @@ impl Restore<'_, '_, '_> {
         let Node::Array(items) = node.node() else {
             return Err(bad());
         };
-        self.retain(
-            items
-                .len()
-                .checked_mul(size_of::<NodeRef<'_>>())
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
         self.tick()?;
-        Ok(items.collect())
+        let mut collected = Vec::new();
+        collected.try_reserve_exact(items.len()).map_err(|_| {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: items.len().saturating_mul(size_of::<NodeRef<'_>>()),
+            })
+        })?;
+        collected.extend(items);
+        Ok(collected)
     }
     fn map<'a>(
         &mut self,
@@ -454,19 +450,21 @@ impl Restore<'_, '_, '_> {
     ) -> Result<Vec<(NodeRef<'a>, NodeRef<'a>)>, ModelRestoreError> {
         tagged(node, "map")?;
         let rows = self.array(member(node, "entries")?)?;
-        self.retain(
-            rows.len()
-                .checked_mul(size_of::<(NodeRef<'_>, NodeRef<'_>)>())
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
-        rows.into_iter()
-            .map(|row| Ok((member(row, "key")?, member(row, "value")?)))
-            .collect()
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(rows.len()).map_err(|_| {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: rows
+                    .len()
+                    .saturating_mul(size_of::<(NodeRef<'_>, NodeRef<'_>)>()),
+            })
+        })?;
+        for row in rows {
+            entries.push((member(row, "key")?, member(row, "value")?));
+        }
+        Ok(entries)
     }
     fn integer(&mut self, node: NodeRef<'_>) -> Result<Integer, ModelRestoreError> {
         let spelling = text(node)?;
-        let n = spelling.len();
-        self.retain(n.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)?;
         self.tick()?;
         Integer::parse_canonical(spelling, self.ctx.bounds()).map_err(unreadable)
     }
@@ -496,12 +494,6 @@ impl Restore<'_, '_, '_> {
         tagged(node, "clock_reference")?;
         let place_id = text(member(node, "place_id")?)?;
         self.tick()?;
-        self.retain(
-            place_id
-                .len()
-                .checked_mul(4)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
         let candidates = self
             .system
             .clock_reference_candidates(None, self.ctx)
@@ -531,21 +523,10 @@ impl Restore<'_, '_, '_> {
     fn declaration(&mut self, node: NodeRef<'_>) -> Result<DeclarationKey, ModelRestoreError> {
         let spelling = text(node)?;
         self.tick()?;
-        self.retain(
-            spelling
-                .len()
-                .checked_mul(4)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
-        let document =
-            super::encode::bounded::with_reservation(self.identity, self.ctx, |reservation| {
-                filament_canonical::read_with_reservation(
-                    spelling.as_bytes(),
-                    self.identity.input_bytes,
-                    reservation,
-                )
-            })?
-            .map_err(|error| read_error(error, self.identity))?;
+        let document = super::encode::bounded::with_read(self.identity, self.ctx, || {
+            filament_canonical::read(spelling.as_bytes(), self.identity.input_bytes)
+        })?
+        .map_err(|error| read_error(error, self.identity))?;
         Ok(DeclarationKey {
             package: text(member(document.root(), "package")?)?.to_owned(),
             node: text(member(document.root(), "node")?)?.to_owned(),
@@ -603,7 +584,6 @@ impl Restore<'_, '_, '_> {
                 .checked_add(1)
                 .ok_or(ModelKeyError::SizeOverflow)?;
             self.tick()?;
-            self.retain(size_of::<Task<'_, '_>>().saturating_add(size_of::<FieldValue>()))?;
             match task {
                 Task::Finish(finish) => {
                     let count = match &finish {
@@ -614,11 +594,6 @@ impl Restore<'_, '_, '_> {
                         | Finish::Union(_, n) => *n,
                     };
                     let start = values.len().checked_sub(count).ok_or_else(bad)?;
-                    self.retain(
-                        count
-                            .checked_mul(size_of::<FieldValue>())
-                            .ok_or(ModelKeyError::SizeOverflow)?,
-                    )?;
                     let slots = values.split_off(start);
                     let present = |slots: Vec<FieldValue>| {
                         slots
@@ -694,12 +669,6 @@ impl Restore<'_, '_, '_> {
                     ] {
                         if let Ok(Node::String(value)) = member(node, name).map(|node| node.node())
                         {
-                            self.retain(
-                                value
-                                    .len()
-                                    .checked_mul(4)
-                                    .ok_or(ModelKeyError::SizeOverflow)?,
-                            )?;
                             self.tick()?;
                         }
                     }
@@ -1024,12 +993,6 @@ impl Restore<'_, '_, '_> {
         let mut field_index = BTreeMap::new();
         for (owner, fields) in &system.fields {
             self.tick()?;
-            self.retain(
-                fields
-                    .len()
-                    .checked_mul(4 * size_of::<(&DeclarationKey, &str, &super::StateField)>())
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            )?;
             for field in fields.iter() {
                 self.tick()?;
                 field_index.insert((owner, field.name.as_str()), field);
@@ -1038,11 +1001,6 @@ impl Restore<'_, '_, '_> {
         let mut universe_index = BTreeSet::new();
         for (population, keys) in &system.universes {
             self.tick()?;
-            self.retain(
-                keys.len()
-                    .checked_mul(4 * size_of::<(&DeclarationKey, &str)>())
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            )?;
             for key in keys {
                 self.tick()?;
                 universe_index.insert((population, key.as_str()));
@@ -1181,11 +1139,6 @@ impl Restore<'_, '_, '_> {
                 if rows.len() != fields.len() {
                     return Err(bad());
                 }
-                self.retain(
-                    rows.len()
-                        .checked_mul(4 * size_of::<&str>())
-                        .ok_or(ModelKeyError::SizeOverflow)?,
-                )?;
                 let mut values = BTreeMap::new();
                 let mut names = BTreeSet::new();
                 for row in rows {
@@ -1199,24 +1152,9 @@ impl Restore<'_, '_, '_> {
                     if matches!(raw.node(), Node::Null) && declared.optional {
                         continue;
                     }
-                    self.retain(
-                        size_of::<(DeclarationKey, Value)>()
-                            .saturating_mul(4)
-                            .saturating_add(
-                                declared
-                                    .key
-                                    .package
-                                    .len()
-                                    .saturating_add(declared.key.node.len())
-                                    .saturating_mul(2),
-                            ),
-                    )?;
                     let value = self.state_field(&object_type, declared, raw, &mut values)?;
                     values.insert(declared.key.clone(), value);
                 }
-                self.retain(
-                    size_of::<StateObject>().saturating_add(reference.object().as_str().len()),
-                )?;
                 let mut fields = BTreeMap::new();
                 for (key, value) in values {
                     let value = StorageBox::admitted(value, self.ctx.bounds(), self.ctx.builder())
@@ -1249,25 +1187,7 @@ impl Restore<'_, '_, '_> {
             populations,
             extents,
         };
-        // Architecture-authorized atomic interval: all work/storage is admitted
-        // before the existing owner clones slots and validates closure/extents.
-        // Input bytes cover nested payload/name sizes; declaration units include
-        // records not represented in the key. The cross-product also bounds the
-        // owner's name/type/reference searches and map comparison traversals.
-        // The existing owner remains authoritative. Pre-admit its atomic clone,
-        // checked-slot, reference-closure and extent-validation interval; cancellation
-        // is polled on both sides, never replaced by a fabricated observation.
-        let (_, declaration_bytes) = system.model.observation_work_size(|_| self.tick())?;
-        let units = self
-            .source_bytes
-            .checked_add(declaration_bytes)
-            .ok_or(ModelKeyError::SizeOverflow)?;
         self.tick()?;
-        self.retain(
-            units
-                .checked_mul(size_of::<Value>().max(size_of::<FieldValue>()))
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
         let observation = system.model.observation(
             &state,
             super::state_document(),
@@ -1297,8 +1217,8 @@ impl ModelSystem<'_> {
             filament_canonical::Limits::new(identity.input_bytes),
         )
         .map_err(|_| bad())?;
-        let document = super::encode::bounded::with_reservation(identity, ctx, |reservation| {
-            filament_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
+        let document = super::encode::bounded::with_read(identity, ctx, || {
+            filament_canonical::read(&bytes, identity.input_bytes)
         })?
         .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {
@@ -1306,7 +1226,6 @@ impl ModelSystem<'_> {
             identity,
             ctx,
             admission,
-            source_bytes: bytes.len(),
             value_nodes: 0,
         };
         restore.value(document.root(), expected)
@@ -1339,8 +1258,8 @@ impl ModelSystem<'_> {
     ) -> Result<ModelSimState, ModelRestoreError> {
         let admission = KeyAdmission::new(ctx);
         admission.poll()?;
-        let document = super::encode::bounded::with_reservation(identity, ctx, |reservation| {
-            filament_canonical::read_with_reservation(bytes, identity.input_bytes, reservation)
+        let document = super::encode::bounded::with_read(identity, ctx, || {
+            filament_canonical::read(bytes, identity.input_bytes)
         })?
         .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {
@@ -1348,7 +1267,6 @@ impl ModelSystem<'_> {
             identity,
             ctx,
             admission,
-            source_bytes: bytes.len(),
             value_nodes: 0,
         };
         let state = restore.state(document.root())?;
@@ -1367,56 +1285,18 @@ mod purpose_tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    /// Decorates the existing canonical permission only AFTER its complete
-    /// owner/poll prefix. The native reader's next action is its fallible reserve.
-    struct FailNative<'a>(&'a mut dyn filament_canonical::Reservation);
-    impl filament_canonical::Reservation for FailNative<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-            self.0.reserve(bytes)?;
-            fsv_failing_allocator::arm(0);
-            Ok(())
-        }
-    }
-
-    /// Component control of the actual restore reader/error bridge, not a full
-    /// Source/Bare restore allocation or native Clone/Box fallibility claim.
+    /// Component control of the actual native reader allocation error bridge.
     #[trace("FR-120-AC-42")]
     #[test]
-    fn native_restore_reader_allocation_preserves_requested_before_late_cancel() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds =
-            filament_exact::Bounds::new(crate::test_support::value_limits(), cancel.clone());
-        let ctx = EvalContext::route_root(
-            &bounds,
-            filament_eval::StorageLimits {
-                pending_bytes: 1 << 20,
-                builder_bytes: 1 << 20,
-            },
-            crate::context::StorageSettings {
-                builder: "storage.builder_bytes",
-                pending: "storage.session_bytes",
-            },
-        );
+    fn native_restore_reader_preserves_actual_allocation_failure() {
         let mut failed_request = None;
-        let result = super::super::encode::bounded::with_reservation(
-            IdentityLimits::default(),
-            &ctx,
-            |reservation| {
-                let native = filament_canonical::read_with_reservation(
-                    b"[]",
-                    100,
-                    &mut FailNative(reservation),
-                );
-                // No owner call, assertion, formatting or teardown while armed.
-                failed_request = fsv_failing_allocator::disarm();
-                cancel.cancel(filament_exact::CancelCause::Requested);
-                native
-            },
-        );
+        fsv_failing_allocator::arm(0);
+        let native = filament_canonical::read(b"[]", 100);
+        // No owner call, assertion, formatting or teardown while armed.
+        failed_request = fsv_failing_allocator::disarm();
         let requested = failed_request.expect("the native allocator genuinely failed");
-        let native = result
-            .expect("native read failure precedes later cancellation")
-            .expect_err("no partial document is returned after actual allocation failure");
+        let native =
+            native.expect_err("no partial document is returned after actual allocation failure");
         assert!(matches!(&native,
             filament_canonical::ReadError::Allocation { requested: actual } if *actual == requested));
         let error = read_error(native, IdentityLimits::default());

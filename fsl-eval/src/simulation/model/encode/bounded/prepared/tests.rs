@@ -165,7 +165,7 @@ fn preparation_reports_the_observed_cancellation_cause() {
 
 #[trace("FR-120-AC-42")]
 #[test]
-fn a_cached_fragment_keeps_its_builder_bytes_live_until_the_cache_drops() {
+fn a_cached_fragment_is_reused_after_its_projection_scope_drops() {
     let bounds = test_route::bounds(Cancel::new());
     let ctx = test_route::context(&bounds, 1 << 30);
     let fragments = RefCell::new(Fragments(Vec::new()));
@@ -174,12 +174,8 @@ fn a_cached_fragment_keeps_its_builder_bytes_live_until_the_cache_drops() {
         declaration(&scope, Some(&fragments), "first/package", "same/node").unwrap();
     }
     assert_eq!(fragments.borrow().0.len(), 1);
-    assert!(
-        ctx.builder().live() > 0,
-        "the entry holds the bytes it retains after the scope that built it"
-    );
-    drop(fragments);
-    assert_eq!(ctx.builder().live(), 0);
+    let scope = Scope::admitted(IdentityLimits::default(), &ctx);
+    assert!(declaration(&scope, Some(&fragments), "first/package", "same/node").is_ok());
 }
 
 #[trace("FR-120-AC-42")]

@@ -27,7 +27,7 @@ impl Scope<'_> {
         }
         // A stop or a physical failure retains precedence over later polling.
         // Ordinary semantic refusals retain their post-action cancellation order.
-        if !self.has_admission_or_allocation_refusal() && !native_allocation {
+        if !native_allocation {
             self.poll()?;
         }
         if let Some(error) = self.refused.borrow_mut().take() {
