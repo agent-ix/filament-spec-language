@@ -633,10 +633,12 @@ pub enum RuntimeOutcome<T: SubjectTransition = ModelTransition> {
     },
     /// Search with the statistics and witness or certificate it produced.
     Exploration(ModelCheckOutcome<T>),
-    /// Completed finite induction has no frontier or search counts.
+    /// Completed finite induction has proof-method counts and no search counts.
     FiniteInduction {
-        /// Positive depth of the established inductive argument.
-        depth: std::num::NonZeroU64,
+        /// Fixed-point propagation rounds reported by the proof method.
+        rounds: u64,
+        /// Cell/action obligations checked in the final closure pass.
+        final_obligations: usize,
     },
 }
 
@@ -711,14 +713,17 @@ mod verification_tests {
     fn ordinary_skips_verification_and_checked_uses_the_original_method() {
         assert_eq!(EvidenceMode::default(), EvidenceMode::Off);
         let proof: RuntimeOutcome = RuntimeOutcome::FiniteInduction {
-            depth: std::num::NonZeroU64::MIN,
+            rounds: 3,
+            final_obligations: 184,
         };
         assert!(proof.exploration_stats().is_none());
-        use crate::proof_result::ProofBasis;
-        assert_eq!(
-            ProofBasis::finite_induction(std::num::NonZeroU64::MIN),
-            ProofBasis::Inductive { depth: 1 }
-        );
+        assert!(matches!(
+            &proof,
+            RuntimeOutcome::FiniteInduction {
+                rounds: 3,
+                final_obligations: 184,
+            }
+        ));
         let search: RuntimeOutcome = RuntimeOutcome::Exploration(ModelCheckOutcome::BoundReached {
             depth: 1,
             stats: RunStats::default(),

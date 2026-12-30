@@ -16,7 +16,6 @@ use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal, ProtocolT
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
-use fsl_replay_base::model_check::outcome::{RuntimeOutcome, VerificationOptions};
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
@@ -179,6 +178,7 @@ pub(super) fn run_model_item(
     run_model_item_with_finite_induction(index, family, item, false)
 }
 
+#[implements("FR-951-AC-6")]
 pub(super) fn run_model_item_with_finite_induction(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
@@ -227,13 +227,23 @@ pub(super) fn run_model_item_with_finite_induction(
                             )));
                         }
                     };
-                    if proof.is_some() {
+                    if let Some(proof) = proof {
                         use fsl_replay::{FiniteInductionSettlement, RuntimeSettlement};
-                        let outcome = RuntimeOutcome::FiniteInduction {
-                            depth: std::num::NonZeroU64::MIN,
+                        let mut settlement = FiniteInductionSettlement::from(&item.request.limits);
+                        let bound = match settlement.bind(
+                            &item.request.subject,
+                            item.request.item,
+                            proof,
+                        ) {
+                            Ok(bound) => bound,
+                            Err(_) => {
+                                return Ok(EngineReport::Refused(Refusal::Failed(
+                                    InternalFault::new("analyze", "finite-induction-claim-binding")
+                                        .catalog_code(),
+                                )));
+                            }
                         };
-                        let mut settlement = FiniteInductionSettlement(&item.request.limits);
-                        let report = match settlement.settle(outcome, VerificationOptions::default()) {
+                        let report = match settlement.settle(bound, item.evidence_mode) {
                             Ok(record) => match record.into_canonical() {
                                 Ok(record) => {
                                     use fsl_replay::outcome::accounting::{

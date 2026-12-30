@@ -148,6 +148,8 @@ impl<T> DerefMut for Buffer<T> {
 /// Observations of the completed finite induction, separate from search counts.
 #[derive(Debug)]
 pub struct FiniteInductionObservation {
+    /// Checked invariant node this observation establishes.
+    invariant: NodeKey,
     /// Discriminator index in checked field order.
     pub discriminator: usize,
     /// Complete propagation rounds, including the last unchanged round.
@@ -166,6 +168,12 @@ pub struct FiniteInductionObservation {
 }
 
 impl FiniteInductionObservation {
+    /// The checked invariant node this observation establishes.
+    #[implements("FR-951-AC-6")]
+    pub fn invariant(&self) -> &NodeKey {
+        &self.invariant
+    }
+
     /// Verified masks in checked field order, grouped by discriminator value.
     pub fn cells(&self) -> impl Iterator<Item = (usize, &[u64])> {
         self.cells.iter().enumerate().filter_map(|(value, cell)| {
@@ -973,6 +981,7 @@ fn verify(
         total.checked_add(count)
     });
     Ok(Some(FiniteInductionObservation {
+        invariant: invariant.clone(),
         discriminator,
         rounds,
         initial_checks: roots.len(),

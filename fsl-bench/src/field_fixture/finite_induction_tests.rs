@@ -135,6 +135,7 @@ fn public_commit_finite_induction_measurement_cases() {
             .proves_finite_induction(&invariant.identity, &ctx)
             .unwrap()
             .unwrap();
+        assert_eq!(proof.invariant(), &invariant.identity);
         let cells: Vec<_> = proof.cells().collect();
         assert_eq!(cells.len(), 4);
         for ((cell, masks), expected) in cells.iter().copied().zip([1, 3, 6, 11]) {
@@ -159,8 +160,10 @@ fn public_commit_finite_induction_measurement_cases() {
                 "size": size,
                 "invariant": format!("{:?}", invariant.identity),
                 "discriminator": proof.discriminator,
+                "basis": "finite-induction",
                 "masks": cells,
                 "rounds": proof.rounds,
+                "final_obligations": proof.preservation_checks,
                 "admitted_actions": ir.operations.len(),
                 "initial_checks": proof.initial_checks,
                 "preservation_checks": proof.preservation_checks,
