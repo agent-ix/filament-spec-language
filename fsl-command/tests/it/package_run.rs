@@ -1349,6 +1349,10 @@ temporal Sample using ep over (r: Level) clock "events" on origin {
 temporal Wider using ep over (r: Level) clock "events" on origin {
     eventually[0,1] holds(convert<Integer>(r.valueLevel) >= 3)
 }
+record Counter { countValue: Int[0, 9]; }
+temporal Diagnostic using ep over (r: Counter) clock "events" on origin {
+    eventually[0,0] holds(r.countValue >= 3)
+}
 "#;
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     let clocks = json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
@@ -1445,9 +1449,9 @@ temporal Wider using ep over (r: Level) clock "events" on origin {
         "models": [],
         "program": {"source": source("unit.native")},
         "clocks": clocks,
-        "tl_lowering": {"clause": "Sample", "cross_evaluate": {
+        "tl_lowering": {"clause": "Diagnostic", "cross_evaluate": {
             "trace": {"finite": [{"sample": {
-                "valueLevel": {"kind": "string", "text": "5"}
+                "countValue": {"integer": "5"}
             }}]}
         }}
     });
