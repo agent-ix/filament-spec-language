@@ -469,34 +469,52 @@ impl Run<'_, '_, '_, '_> {
         let rows = rows_of(self.walk.system, request.post, &self.walk.ctx())?;
         let post_references: Vec<ObjectReference> =
             rows.into_iter().map(|row| row.reference).collect();
-        let results: Vec<Option<Value>> = match request.result {
-            Some(bound) => vec![Some(copied(self.walk, bound)?)],
-            None => match self.result_order(&post_references, None)? {
-                None => vec![None],
-                Some(OrderedResults::Ordinary(values)) => values.into_iter().map(Some).collect(),
-                Some(OrderedResults::Diagnostic(..)) => return Err(stop(BROKEN)),
-            },
-        };
         let mut evidence = None;
         let mut undecided = None;
-        for result in results {
-            match self.post_conjunction(
-                &mut evidence,
-                request.post,
-                &effect,
-                result.as_ref(),
-                None,
-                None,
-            )? {
-                Conjunction::True => return Ok(Judgement::Accepted),
-                Conjunction::False(_) => {}
-                Conjunction::DiagnosticUndecided(original) => {
-                    return Err(self.walk.stop_diagnostic_clause(original));
+        let accepted = {
+            let mut check_result = |result: Option<&Value>| -> Result<bool, ExpansionFailure> {
+                match self.post_conjunction(
+                    &mut evidence,
+                    request.post,
+                    &effect,
+                    result,
+                    None,
+                    None,
+                )? {
+                    Conjunction::True => Ok(true),
+                    Conjunction::False(_) => Ok(false),
+                    Conjunction::DiagnosticUndecided(original) => {
+                        Err(self.walk.stop_diagnostic_clause(original))
+                    }
+                    Conjunction::Undecided(found) => {
+                        undecided.get_or_insert(found);
+                        Ok(false)
+                    }
                 }
-                Conjunction::Undecided(found) => {
-                    undecided.get_or_insert(found);
+            };
+            match request.result {
+                Some(bound) => {
+                    let result = copied(self.walk, bound)?;
+                    check_result(Some(&result))?
                 }
+                None => match self.result_order(&post_references, None)? {
+                    None => check_result(None)?,
+                    Some(OrderedResults::Ordinary(values)) => {
+                        let mut accepted = false;
+                        for index in 0..values.len() {
+                            if check_result(values.get(index))? {
+                                accepted = true;
+                                break;
+                            }
+                        }
+                        accepted
+                    }
+                    Some(OrderedResults::Diagnostic(..)) => return Err(stop(BROKEN)),
+                },
             }
+        };
+        if accepted {
+            return Ok(Judgement::Accepted);
         }
         Ok(match undecided {
             Some(conjuncts) => Judgement::Undecided {
