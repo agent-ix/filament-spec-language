@@ -23,6 +23,7 @@ pub(super) enum Phase<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Domain {
     Boolean,
+    Enumeration(usize),
     Integer { lower: i128, upper: i128 },
 }
 
@@ -30,6 +31,9 @@ impl Domain {
     pub(super) fn bind(domain: &NativeValueDomain) -> Option<Self> {
         match domain {
             NativeValueDomain::Boolean => Some(Self::Boolean),
+            NativeValueDomain::Enumeration { variants, .. } if !variants.is_empty() => {
+                Some(Self::Enumeration(variants.len()))
+            }
             NativeValueDomain::Integer { lower, upper, .. } => {
                 // Native integer arithmetic proves its complete image fits i64.
                 // Keep the full u64 literal rank even across a signed origin.
@@ -45,6 +49,7 @@ impl Domain {
     pub(super) fn count(self) -> Option<usize> {
         match self {
             Self::Boolean => Some(2),
+            Self::Enumeration(count) => Some(count),
             Self::Integer { lower, upper } => usize::try_from(upper - lower + 1).ok(),
         }
     }
@@ -52,6 +57,7 @@ impl Domain {
     pub(super) fn decode(self, rank: u128) -> Option<i128> {
         match self {
             Self::Boolean => (rank <= 1).then_some(rank as i128),
+            Self::Enumeration(count) => (rank < count as u128).then_some(rank as i128),
             Self::Integer { lower, upper } => {
                 let value = lower.checked_add(i128::try_from(rank).ok()?)?;
                 (value <= upper).then_some(value)
@@ -62,15 +68,37 @@ impl Domain {
     pub(super) fn contains(self, value: i128) -> bool {
         match self {
             Self::Boolean => matches!(value, 0 | 1),
+            Self::Enumeration(count) => (0..count as i128).contains(&value),
             Self::Integer { lower, upper } => (lower..=upper).contains(&value),
         }
     }
 
-    pub(super) fn field_value(self, value: i128) -> FieldValue {
-        FieldValue::Present(match self {
+    pub(super) fn field_value(
+        self,
+        value: i128,
+        domain: &NativeValueDomain,
+        ctx: &crate::context::EvalContext<'_>,
+    ) -> Result<FieldValue, ExpansionFailure> {
+        Ok(FieldValue::Present(match self {
+            Self::Enumeration(_) => {
+                let NativeValueDomain::Enumeration { variants, .. } = domain else {
+                    return Err(stop(BROKEN));
+                };
+                let rank = u32::try_from(value).map_err(|_| stop(BROKEN))?;
+                let variant = variants.get(rank as usize).ok_or_else(|| stop(BROKEN))?;
+                Value::Enum(
+                    filament_exact::EnumMember::construct(
+                        variant.clone(),
+                        rank,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionFailure::from_stop)?,
+                )
+            }
             Self::Boolean => Value::Boolean(value != 0),
             Self::Integer { .. } => Value::Integer(Integer::from(value)),
-        })
+        }))
     }
 }
 
@@ -228,6 +256,10 @@ impl Expression {
                         p.name.as_deref() == Some(name) && p.domain == local.domain
                     })?;
                     code.push(Op::Argument(Argument::bind(parameters, index)?));
+                    continue;
+                }
+                Expr::Literal(NativeLiteral::EnumMember(rank)) => {
+                    code.push(Op::Literal(domain.decode(u128::from(rank))?));
                     continue;
                 }
                 Expr::Literal(NativeLiteral::Integer(rank)) => {

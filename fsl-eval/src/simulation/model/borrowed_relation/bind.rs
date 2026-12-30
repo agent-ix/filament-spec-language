@@ -26,7 +26,19 @@ enum Source {
     Dimension { stride: usize, count: usize },
 }
 
+struct Family<'a>(&'a filament_exact::NodeKey);
+
+impl filament_canonical::Encode for Family<'_> {
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
+        &self,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        fsl_foundation::node_wire::encode_node_key(self.0, writer)
+    }
+}
+
 pub(super) struct Action {
+    pub(super) families: Vec<Option<Vec<u8>>>,
     pub(super) positions: std::ops::Range<usize>,
     pub(super) arguments: Vec<Argument>,
     pub(super) width: usize,
@@ -129,6 +141,7 @@ impl Action {
             if holds {
                 let typed = match domain {
                     Domain::Boolean => ValueRef::Bool(value != 0),
+                    Domain::Enumeration(_) => return Err(stop(BROKEN)),
                     Domain::Integer { .. } => {
                         ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
                     }
@@ -165,10 +178,23 @@ impl Fields<'_> {
         start: usize,
     ) -> Option<Action> {
         let mut arguments = Vec::new();
+        let mut families = Vec::new();
         let mut bindings = 1usize;
         for slot in 0..operation.parameters.len() {
             let argument = Argument::bind(&operation.parameters, slot)?;
             bindings = bindings.checked_mul(argument.domain.count()?)?;
+            families.push(match &operation.parameters[slot].domain {
+                super::super::native_ir::NativeValueDomain::Enumeration { declaration, .. } => {
+                    Some(
+                        filament_canonical::to_vec(
+                            &Family(declaration),
+                            super::super::frames::text_limits(),
+                        )
+                        .ok()?,
+                    )
+                }
+                _ => None,
+            });
             arguments.push(argument);
         }
         let mut frame = Vec::new();
@@ -205,6 +231,10 @@ impl Fields<'_> {
         let declared = domains.get(&operation.declaration);
         let result = if let Some(domain) = declared {
             let domain = Domain::bind(domain)?;
+            // Enum result selection needs the exact result ordering.
+            if matches!(domain, Domain::Enumeration(_)) {
+                return None;
+            }
             // Signed ValueRef encodings remain with the general layout owner.
             if matches!(domain, Domain::Integer { lower, .. } if lower < 0) {
                 return None;
@@ -263,6 +293,7 @@ impl Fields<'_> {
             writes,
             positions: start..start.checked_add(bindings.checked_mul(width)?)?,
             arguments,
+            families,
             width,
             operation: index,
             object,

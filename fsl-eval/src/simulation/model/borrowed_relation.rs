@@ -391,9 +391,12 @@ impl BorrowedRelation<'_, '_> {
                     .saturating_mul(std::mem::size_of::<String>()),
             )
         })?;
-        for argument in &action.arguments {
-            let filament_exact::FieldValue::Present(value) =
-                argument.domain.field_value(argument.value(binding)?)
+        for (slot, argument) in action.arguments.iter().enumerate() {
+            let filament_exact::FieldValue::Present(value) = argument.domain.field_value(
+                argument.value(binding)?,
+                &self.model.operations[action.operation].parameters[slot].domain,
+                ctx,
+            )?
             else {
                 return Err(stop(BROKEN).into());
             };
@@ -495,7 +498,11 @@ impl BorrowedRelation<'_, '_> {
                     )
                 })?;
                 for (assignment, &result) in action.writes.iter().zip(&results) {
-                    values.push(assignment.domain.field_value(result));
+                    values.push(assignment.domain.field_value(
+                        result,
+                        &object.variants[0].fields[assignment.field].domain,
+                        eval,
+                    )?);
                 }
                 let mut effects = Vec::new();
                 effects.try_reserve(action.writes.len()).map_err(|_| {
@@ -547,10 +554,16 @@ impl BorrowedRelation<'_, '_> {
                         requested.saturating_mul(std::mem::size_of::<NativeRank>()),
                     )
                 })?;
-                for argument in &action.arguments {
+                for (slot, argument) in action.arguments.iter().enumerate() {
                     let value = argument.value(binding)?;
                     arguments.push(match argument.domain {
                         conditions::Domain::Boolean => ValueRef::Bool(value != 0),
+                        conditions::Domain::Enumeration(_) => ValueRef::Enumeration {
+                            family: action.families[slot]
+                                .as_deref()
+                                .ok_or_else(|| stop(BROKEN))?,
+                            ordinal: argument.rank(binding),
+                        },
                         conditions::Domain::Integer { .. } => {
                             ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
                         }
