@@ -1916,7 +1916,6 @@ mod tests {
                             filament_exact::Integer::from(0_i64),
                             filament_exact::Integer::from(1_i64),
                             &limits.0,
-                            &limits.1,
                         )
                         .unwrap(),
                     ),
