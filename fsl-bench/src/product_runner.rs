@@ -239,7 +239,7 @@ fn parse_tlc_state_counts(output: &str) -> (Option<u64>, Option<u64>) {
             }
             let distinct = words.next()?.parse::<u64>().ok()?;
             (words.next()? == "distinct" && words.next()? == "states")
-                .then_some((generated, distinct))
+                .then_some((Some(generated), Some(distinct)))
         })
         .unwrap_or((None, None))
 }
