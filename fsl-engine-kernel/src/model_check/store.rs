@@ -91,7 +91,7 @@ impl<const N: usize> ExactKeyFingerprint for [u8; N] {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Fingerprint(u64);
 
 impl Hash for Fingerprint {
@@ -581,7 +581,10 @@ impl<K> ExactStateStore<K> {
         &self,
         query: &Q,
         mut matches: impl FnMut(&K, &Q) -> Result<bool, E>,
-    ) -> Result<Option<StoreProductStateId>, ExactStoreError<E>> {
+    ) -> Result<Option<StoreProductStateId>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+    {
         Ok(self
             .index
             .get_by(
