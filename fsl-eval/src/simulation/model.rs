@@ -4412,7 +4412,9 @@ impl<'a> ModelSystem<'a> {
             &self.reconstruction_layout
         };
         if let Some(layout) = cache.get() {
-            return Ok(layout.clone());
+            if layout.is_some() || !strict {
+                return Ok(layout.clone());
+            }
         }
         let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
         for population in &self.populations {
@@ -4436,7 +4438,7 @@ impl<'a> ModelSystem<'a> {
                             return Err(ExpansionFailure::from_stop(stop));
                         }
                         Err(AdmissionFailure::Stopped(stop)) if strict => {
-                            return Err(ExpansionFailure::Stopped(stop));
+                            return Err(ExpansionFailure::from_stop(stop));
                         }
                         Err(AdmissionFailure::Stopped(_)) => return Ok(None),
                         Err(AdmissionFailure::Recorded(record)) => {

@@ -4,6 +4,9 @@
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_engine_explicit::model_check::{
+    check_model_with_native_preparation_limits, NativePreparationLimits,
+};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
@@ -230,7 +233,7 @@ fn non_singleton_universe_uses_reference_without_native_preparation() {
         .clone()
         .with_native_kernel_compiler(compiler.clone())
         .with_independent_evidence(false);
-    let outcome = check_model(
+    let outcome = check_model_with_native_preparation_limits(
         ModelCheckRequest {
             subject,
             workers: 1,
@@ -245,6 +248,10 @@ fn non_singleton_universe_uses_reference_without_native_preparation() {
             reductions: Reductions::default(),
             smt_encoding: Default::default(),
             smt_run: Default::default(),
+        },
+        NativePreparationLimits {
+            compile_work_units: 0,
+            code_bytes: 0,
         },
         &mut TestRoot::new().exec(),
     )
@@ -875,6 +882,25 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     assert!(system
         .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
         .expect("the complete native provider prepares"));
+    let root_state = system
+        .generated_initial()
+        .pull(&setup_ctx)
+        .expect("the generated root is admitted")
+        .expect("the singleton fixture has one root");
+    let mut strict_layout_ctx = fsl_replay_spine::route::route_ctx(
+        root.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: crate::route::STORAGE_BYTES,
+            builder_bytes: 0,
+        },
+    );
+    let strict_layout_failure = system
+        .materialize_native_expansion(&root_state, &mut strict_layout_ctx)
+        .expect_err("native layout storage failure stays typed");
+    assert!(matches!(
+        strict_layout_failure,
+        fsl_eval::simulation::NativeExpansionError::Semantic(_)
+    ));
     let layout = system
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
