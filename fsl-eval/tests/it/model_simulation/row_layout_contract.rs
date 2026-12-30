@@ -3,9 +3,9 @@
 
 use super::*;
 use fsl_eval::simulation::model::PackedLayout;
-use fsl_eval::simulation::runtime_contract::{RowLayout, RowLayoutErrorCode, ValueSelector};
+use fsl_eval::simulation::runtime_contract::{RowLayout, RowLayoutErrorCode};
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError};
-use fsl_eval_kernel::row_view::{RowBuffer, RowReadError, RowSchema, ValueRef};
+use fsl_eval_kernel::row_view::{RowBuffer, RowReadError, ValueRef, ValueSelector};
 use ix_trace_rs::trace;
 
 fn first_state(system: &ModelSystem<'_>) -> fsl_eval::simulation::model::ModelSimState {
@@ -131,7 +131,7 @@ fn equal_models_reject_foreign_row_and_field_handles() {
     let first_row = first_bytes
         .try_row(first_layout.schema())
         .expect("first row retains its layout identity");
-    let second_row = second_layout
+    let second_row = second_bytes
         .try_row(second_layout.schema())
         .expect("second row retains its layout identity");
     assert!(matches!(
@@ -161,6 +161,29 @@ fn equal_models_reject_foreign_row_and_field_handles() {
             .code,
         RowLayoutErrorCode::WrongSchema,
         "equal field ordinals cannot cross independent layout owners"
+    );
+
+    let mut first_owner = ModelRowArena::new();
+    let mut second_owner = ModelRowArena::new();
+    let first_id = first_owner
+        .intern(
+            first_bytes
+                .try_row(first_layout.schema())
+                .expect("first row can be retained"),
+        )
+        .expect("first model owner retains its row");
+    let second_id = second_owner
+        .intern(
+            second_bytes
+                .try_row(second_layout.schema())
+                .expect("second row can be retained"),
+        )
+        .expect("second model owner retains its row");
+    assert_eq!(first_id.offset(), second_id.offset());
+    assert_eq!(
+        first_owner.row(second_id).err(),
+        Some(ModelRowError::WrongOwner),
+        "a row ID from the independently prepared second model cannot be read by the first"
     );
 
     let foreign_reference = first_world.reference("c1");
@@ -222,12 +245,23 @@ fn unequal_layouts_with_equal_byte_length_reject_foreign_rows() {
     );
 
     let mut bytes = RowBuffer::new();
+    let mut second_bytes = RowBuffer::new();
     first_layout
         .encode(&first_state(&first_system), &mut bytes, &route::bounds())
         .expect("first row encodes");
+    second_layout
+        .encode(
+            &first_state(&second_system),
+            &mut second_bytes,
+            &route::bounds(),
+        )
+        .expect("second row encodes");
     let first_row = bytes
         .try_row(first_layout.schema())
         .expect("first row retains its layout identity");
+    let second_row = second_bytes
+        .try_row(second_layout.schema())
+        .expect("second row retains its layout identity");
     assert_eq!(
         second_layout
             .read(
@@ -241,6 +275,9 @@ fn unequal_layouts_with_equal_byte_length_reject_foreign_rows() {
         RowLayoutErrorCode::WrongSchema,
         "equal byte length does not make retained rows interchangeable"
     );
+    assert!(!first_layout
+        .equivalent_rows(first_row, &second_layout, second_row)
+        .expect("incompatible same-length rows compare semantically"));
 }
 
 #[test]
@@ -330,7 +367,7 @@ fn ordinary_reference_model_encodes_a_checked_target() {
 #[test]
 #[trace("FR-1097-AC-7")]
 fn ordinary_enum_model_reads_the_checked_variant_ordinal() {
-    let mut world = world_with_enum_mode(Vec::new(), "");
+    let mut world = build_world_with_enum_mode(Vec::new(), "").expect("enum fixture checks");
     let snapshot = world.start("row-enum", &[Obj("c1", 0, 0, None)]);
     let system = system(&world, vec![snapshot], &["c1"]);
     let layout = prepared_layout(&system);
@@ -462,32 +499,73 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
 #[test]
 #[trace("FR-1097-AC-7")]
 fn retained_row_ids_are_owner_scoped_and_compare_semantically() {
-    let schema = RowSchema::try_new(1, 8).expect("one-byte schema is valid");
+    let mut first_world = world_with_unbounded_fields(Vec::new());
+    let mut first_object = object_json(&Obj("c1", 0, 0, None), true, false);
+    first_object["fields"]["id"] = json!({"integer": "7"});
+    let first_snapshot = store_counter_snapshot(&mut first_world, "row-id-a", first_object);
+    let first_system = system(&first_world, vec![first_snapshot], &["c1"]);
+
+    let mut second_world = world_with_unbounded_fields(Vec::new());
+    let mut second_object = object_json(&Obj("c1", 0, 0, None), true, false);
+    second_object["fields"]["id"] = json!({"integer": "7"});
+    let second_snapshot = store_counter_snapshot(&mut second_world, "row-id-b", second_object);
+    let second_system = system(&second_world, vec![second_snapshot], &["c1"]);
+
+    let mut unequal_world = world_with_unbounded_fields(Vec::new());
+    let mut unequal_object = object_json(&Obj("c1", 0, 0, None), true, false);
+    unequal_object["fields"]["id"] = json!({"integer": "8"});
+    let unequal_snapshot =
+        store_counter_snapshot(&mut unequal_world, "row-id-unequal", unequal_object);
+    let unequal_system = system(&unequal_world, vec![unequal_snapshot], &["c1"]);
+
+    let first_layout = prepared_layout(&first_system);
+    let second_layout = prepared_layout(&second_system);
+    let unequal_layout = prepared_layout(&unequal_system);
     let mut first_buffer = RowBuffer::new();
     let mut second_buffer = RowBuffer::new();
     let mut unequal_buffer = RowBuffer::new();
-    first_buffer
-        .try_extend_from_slice(&[7])
-        .expect("first row bytes append");
-    second_buffer
-        .try_extend_from_slice(&[7])
-        .expect("second row bytes append");
-    unequal_buffer
-        .try_extend_from_slice(&[8])
-        .expect("unequal row bytes append");
+    first_layout
+        .encode(
+            &first_state(&first_system),
+            &mut first_buffer,
+            &route::bounds(),
+        )
+        .expect("first prepared model encodes its row");
+    second_layout
+        .encode(
+            &first_state(&second_system),
+            &mut second_buffer,
+            &route::bounds(),
+        )
+        .expect("second prepared model encodes its row");
+    unequal_layout
+        .encode(
+            &first_state(&unequal_system),
+            &mut unequal_buffer,
+            &route::bounds(),
+        )
+        .expect("unequal prepared model encodes its row");
 
     let mut first_owner = ModelRowArena::new();
     let mut second_owner = ModelRowArena::new();
     let first_id = first_owner
-        .intern(first_buffer.try_row(schema).expect("first row validates"))
+        .intern(
+            first_buffer
+                .try_row(first_layout.schema())
+                .expect("first row validates"),
+        )
         .expect("first row is retained");
     let second_id = second_owner
-        .intern(second_buffer.try_row(schema).expect("second row validates"))
+        .intern(
+            second_buffer
+                .try_row(second_layout.schema())
+                .expect("second row validates"),
+        )
         .expect("second row is retained");
     let unequal_id = second_owner
         .intern(
             unequal_buffer
-                .try_row(schema)
+                .try_row(unequal_layout.schema())
                 .expect("unequal row validates"),
         )
         .expect("unequal row is retained");
@@ -524,27 +602,45 @@ fn retained_row_ids_are_owner_scoped_and_compare_semantically() {
 #[test]
 #[trace("FR-1097-AC-7")]
 fn indirect_payload_locations_cannot_cross_row_buffer_owners() {
-    let mut world = world_with_unbounded_fields(Vec::new());
-    let mut object = object_json(&Obj("c1", 0, 0, None), true, false);
-    object["fields"]["id"] = json!({"integer": "18446744073709551616000000000000000000001"});
-    let snapshot = store_counter_snapshot(&mut world, "row-payload-owner", object);
-    let system = system(&world, vec![snapshot], &["c1"]);
-    let layout = prepared_layout(&system);
-    let state = first_state(&system);
+    let exact_integer = "18446744073709551616000000000000000000001";
+    let mut first_world = world_with_unbounded_fields(Vec::new());
+    let mut first_object = object_json(&Obj("c1", 0, 0, None), true, false);
+    first_object["fields"]["id"] = json!({"integer": exact_integer});
+    let first_snapshot =
+        store_counter_snapshot(&mut first_world, "row-payload-owner-a", first_object);
+    let first_system = system(&first_world, vec![first_snapshot], &["c1"]);
+
+    let mut second_world = world_with_unbounded_fields(Vec::new());
+    let mut second_object = object_json(&Obj("c1", 0, 0, None), true, false);
+    second_object["fields"]["id"] = json!({"integer": exact_integer});
+    let second_snapshot =
+        store_counter_snapshot(&mut second_world, "row-payload-owner-b", second_object);
+    let second_system = system(&second_world, vec![second_snapshot], &["c1"]);
+    let first_layout = prepared_layout(&first_system);
+    let second_layout = prepared_layout(&second_system);
+
     let mut first_bytes = RowBuffer::new();
     let mut second_bytes = RowBuffer::new();
-    layout
-        .encode(&state, &mut first_bytes, &route::bounds())
+    first_layout
+        .encode(
+            &first_state(&first_system),
+            &mut first_bytes,
+            &route::bounds(),
+        )
         .expect("first dynamic row encodes");
-    layout
-        .encode(&state, &mut second_bytes, &route::bounds())
+    second_layout
+        .encode(
+            &first_state(&second_system),
+            &mut second_bytes,
+            &route::bounds(),
+        )
         .expect("second dynamic row encodes");
 
     let first_row = first_bytes
-        .try_row(layout.schema())
+        .try_row(first_layout.schema())
         .expect("first row preserves its payload owner");
     let second_row = second_bytes
-        .try_row(layout.schema())
+        .try_row(second_layout.schema())
         .expect("second row preserves its payload owner");
     let first_location = first_row
         .payload_locator(0)
@@ -552,6 +648,10 @@ fn indirect_payload_locations_cannot_cross_row_buffer_owners() {
     let second_location = second_row
         .payload_locator(0)
         .expect("the second row carries a dynamic payload");
+    assert_eq!(
+        first_location.segment.index(),
+        second_location.segment.index()
+    );
     assert_eq!(
         first_row
             .payload(first_location)
@@ -684,18 +784,50 @@ fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
             if clause == "ExactIncrement"
     )));
 
-    let layout = prepared_layout(&system);
-    let field_id = layout
-        .field_id(&counters(), &world.reference("c1"), &field("id"))
+    let input = exact_integer
+        .parse::<filament_exact::Integer>()
+        .expect("the exact fixture integer parses");
+    let one = filament_exact::Integer::from(1_i64);
+    let arithmetic_bounds = route::bounds();
+    let arithmetic_storage = route::builder(route::STORAGE_BYTES);
+    let filament_exact::Outcome::Completed(arithmetic_result) =
+        filament_exact::evaluate_integer_arithmetic(
+            filament_exact::IntegerArithmetic::Add(&input, &one),
+            None,
+            &arithmetic_bounds,
+            &arithmetic_storage,
+        )
+    else {
+        panic!("the checked exact addition completes");
+    };
+    assert_eq!(
+        arithmetic_result,
+        exact_increment
+            .parse::<filament_exact::Integer>()
+            .expect("the expected exact result parses")
+    );
+
+    let mut result_world = world_with_unbounded_fields(Vec::new());
+    let mut result_object = object_json(&Obj("c1", 0, 0, None), true, false);
+    result_object["fields"]["id"] = json!({"integer": arithmetic_result.to_string()});
+    let result_snapshot =
+        store_counter_snapshot(&mut result_world, "row-exact-add-result", result_object);
+    let result_system = system(&result_world, vec![result_snapshot], &["c1"]);
+
+    let result_layout = prepared_layout(&result_system);
+    let field_id = result_layout
+        .field_id(&counters(), &result_world.reference("c1"), &field("id"))
         .expect("the exact field resolves");
     let mut bytes = RowBuffer::new();
-    layout
-        .encode(&state, &mut bytes, &route::bounds())
-        .expect("the arithmetic input row encodes");
+    result_layout
+        .encode(&first_state(&result_system), &mut bytes, &route::bounds())
+        .expect("the evaluated arithmetic result row encodes");
     let row = bytes
-        .try_row(layout.schema())
+        .try_row(result_layout.schema())
         .expect("the retained exact integer row keeps its payload owner");
-    let ValueRef::Integer(encoded) = layout.read(row, field_id).expect("the exact integer reads")
+    let ValueRef::Integer(encoded) = result_layout
+        .read(row, field_id)
+        .expect("the exact arithmetic result reads")
     else {
         panic!("the exact integer is borrowed as canonical integer bytes");
     };
