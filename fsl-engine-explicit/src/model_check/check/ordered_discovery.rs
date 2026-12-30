@@ -11,16 +11,18 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 use fsl_engine_kernel::model_check::store::ExactStateStore;
 #[cfg(feature = "engine-probe")]
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_eval::simulation::model::{BorrowedRelation, ModelFinding, ModelKeyExpansionError};
+use fsl_eval::simulation::model::{
+    AdmittedRoot, BorrowedRelation, ModelFinding, ModelKeyExpansionError, ModelSimState,
+};
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, BorrowedRelationKey, ExpansionEvent, ExpansionScratch,
     SuccessorSink,
 };
-use fsl_eval::simulation::{
-    ExpansionFailure, ExplorationLimits, InitialStateRefusal, NativeParentOrdinal,
-};
 #[cfg(feature = "engine-probe")]
-use fsl_eval::simulation::{InitialStream, SubjectSystem};
+use fsl_eval::simulation::SubjectSystem;
+use fsl_eval::simulation::{
+    ExpansionFailure, ExplorationLimits, InitialStateRefusal, InitialStream, NativeParentOrdinal,
+};
 use fsl_eval_kernel::row_view::{RowRef, RowSchema};
 use fsl_foundation::stop_record::StopRecord;
 
@@ -125,6 +127,25 @@ impl From<ExpansionFailure> for RootStreamError {
     fn from(error: ExpansionFailure) -> Self {
         Self::Publication(error)
     }
+}
+
+/// Publish the root used for preparation, then continue the same admitted stream.
+/// The publisher receives the whole C3 loan so C1 can retain its payload
+/// directory and C2 can defer the typed finding until after exact deduplication.
+fn publish_admitted_roots(
+    relation: &BorrowedRelation<'_, '_>,
+    first: ModelSimState,
+    rest: &mut impl InitialStream<ModelSimState, InitialStateRefusal>,
+    ctx: &mut EvalContext<'_>,
+    mut publish: impl for<'loan> FnMut(AdmittedRoot<'loan>) -> Result<(), ExpansionFailure>,
+) -> Result<(), RootStreamError> {
+    let mut next = Some(Ok(first));
+    while let Some(initial) = next {
+        // Carry the callback result separately from failures issuing the C3 loan.
+        relation.with_admitted_root(&initial?, ctx, |root| Ok(publish(root)))??;
+        next = rest.next_with(ctx);
+    }
+    Ok(())
 }
 
 struct SelectedDiscovery<K> {
