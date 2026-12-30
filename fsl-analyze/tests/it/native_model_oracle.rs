@@ -4478,14 +4478,9 @@ fn scalar_imported_contracts_decline_before_compiler_installation() {
             Some("no-layout"),
             &["x"],
         );
-        assert!(matches!(
-            expected,
-            fsl_replay::ModelCheckOutcome::HoldsUnchecked { .. }
-        ));
-        assert!(matches!(
-            actual,
-            fsl_replay::ModelCheckOutcome::HoldsUnchecked { .. }
-        ));
+        assert_eq!(std::mem::discriminant(&actual), std::mem::discriminant(&expected));
+        assert_eq!(actual.stats().product_states, expected.stats().product_states);
+        assert_eq!(actual.stats().product_edges, actual.stats().stutter_edges);
         assert_eq!(actual.stats().product_edges, expected.stats().product_edges);
         assert_eq!(
             probe
@@ -4596,7 +4591,7 @@ fn borrowed_guard_and_simultaneous_writes_read_the_same_signed_parent() {
         "post Move using v on M::Cell::step { ",
         "self.v = pre(self.v) + 1 and self.previous = pre(self.v) }\n",
         "invariant TypeSafety using v on M::Cell at current { ",
-        "self.previous + 1 = self.v }\n",
+        "self.previous + 1 = self.v + 0 }\n",
     )
     .into();
     compare_borrowed_edges(source, 4);

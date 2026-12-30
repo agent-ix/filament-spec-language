@@ -12,6 +12,8 @@ pub(super) fn prove<E>(
     nodes: &mut [Node],
     root: usize,
     pending: &[usize],
+    parameters: &[super::NativeParameter],
+    guards: &[super::NativeClause],
     meter: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<(), NativeIrExportError<E>> {
     if pending.is_empty() {
@@ -73,7 +75,26 @@ pub(super) fn prove<E>(
         if !matches!(nodes[current].expression, Expr::Equal(..)) {
             return Err(fail());
         }
-        loop {
+        // Only a mandatory precondition on the same receiver can dominate
+        // an entire postcondition. Clause-local slot numbers alone do not
+        // establish that two reads belong to the same object.
+        let mut proved = false;
+        for guard in guards {
+            meter().map_err(NativeIrExportError::Meter)?;
+            if proves_range(
+                nodes,
+                &guard.nodes,
+                guard.root,
+                value,
+                index,
+                Some((parameters, &guard.parameters)),
+            ) == Some(true)
+            {
+                proved = true;
+                break;
+            }
+        }
+        while !proved {
             meter().map_err(NativeIrExportError::Meter)?;
             if current == root {
                 return Err(fail());
@@ -90,7 +111,7 @@ pub(super) fn prove<E>(
                     meter().map_err(NativeIrExportError::Meter)?;
                     guard = first;
                 }
-                if proves_range(nodes, guard, value, index) == Some(true) {
+                if proves_range(nodes, nodes, guard, value, index, None) == Some(true) {
                     break;
                 }
             }
@@ -142,7 +163,14 @@ fn pre_field(nodes: &[Node], mut i: usize) -> Option<(Option<u32>, u32)> {
     }
 }
 
-fn proves_range(nodes: &[Node], guard: usize, value: usize, target: usize) -> Option<bool> {
+fn proves_range(
+    nodes: &[Node],
+    guard_nodes: &[Node],
+    guard: usize,
+    value: usize,
+    target: usize,
+    cross_clause: Option<(&[super::NativeParameter], &[super::NativeParameter])>,
+) -> Option<bool> {
     let (field, delta) = match nodes[value].expression {
         Expr::IntegerAdd(field, rhs) | Expr::IntegerSubtract(field, rhs, _) => {
             let (lo, hi) = endpoints(&nodes[rhs])?;
@@ -161,18 +189,34 @@ fn proves_range(nodes: &[Node], guard: usize, value: usize, target: usize) -> Op
         _ => return None,
     };
     let (mut lo, mut hi) = endpoints(&nodes[field])?;
-    let (read, limit) = match nodes[guard].expression {
+    let (read, limit) = match guard_nodes[guard].expression {
         Expr::Less(a, b)
         | Expr::LessEqual(a, b)
         | Expr::Greater(a, b)
         | Expr::GreaterEqual(a, b) => (a, b),
         _ => return None,
     };
-    if pre_field(nodes, read)? != pre_field(nodes, field)? {
+    let (read_slot, read_field) = pre_field(guard_nodes, read)?;
+    let (value_slot, value_field) = pre_field(nodes, field)?;
+    if read_field != value_field {
         return None;
     }
-    let (min, max) = endpoints(&nodes[limit])?;
-    match nodes[guard].expression {
+    if let Some((value_parameters, guard_parameters)) = cross_clause {
+        let is_self = |slot: Option<u32>, parameters: &[super::NativeParameter]| {
+            slot.is_none_or(|slot| {
+                parameters
+                    .iter()
+                    .any(|p| p.slot == slot && p.name.as_deref() == Some("self"))
+            })
+        };
+        if !is_self(read_slot, guard_parameters) || !is_self(value_slot, value_parameters) {
+            return None;
+        }
+    } else if read_slot != value_slot {
+        return None;
+    }
+    let (min, max) = endpoints(&guard_nodes[limit])?;
+    match guard_nodes[guard].expression {
         Expr::Less(..) => hi = hi.min(max.checked_sub(1)?),
         Expr::LessEqual(..) => hi = hi.min(max),
         Expr::Greater(..) => lo = lo.max(min.checked_add(1)?),
@@ -254,7 +298,7 @@ mod tests {
             let mut nodes = template.clone();
             nodes.push(node(guard, Domain::Boolean));
             nodes.push(node(root, Domain::Boolean));
-            let result = prove(&mut nodes, 9, &[6], &mut || Ok::<(), ()>(()));
+            let result = prove(&mut nodes, 9, &[6], &[], &[], &mut || Ok::<(), ()>(()));
             if admitted {
                 result.unwrap();
                 assert_eq!(nodes[6].domain, int(1, 3));

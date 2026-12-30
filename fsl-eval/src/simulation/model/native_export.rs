@@ -10,6 +10,7 @@ impl<'a> super::ModelSystem<'a> {
     pub(crate) fn native_state_clause<E>(
         &self,
         entry: &StateClauseEntry,
+        guards: &[NativeClause],
         layout: &NativeStateLayout,
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
@@ -194,6 +195,7 @@ impl<'a> super::ModelSystem<'a> {
             (entry.name.clone(), entry.identity.clone(), declaration),
             parameters,
             observation,
+            guards,
             layout,
             ctx,
             meter,
@@ -244,6 +246,7 @@ impl<'a> super::ModelSystem<'a> {
             (claim.name().to_owned(), identity, declaration),
             vec![parameter],
             NativeObservation::Current,
+            &[],
             layout,
             ctx,
             meter,
@@ -257,6 +260,7 @@ fn native_clause_body<E>(
     (name, identity, declaration): (String, NodeKey, DeclarationKey),
     parameters: Vec<NativeParameter>,
     observation: NativeObservation,
+    guards: &[NativeClause],
     layout: &NativeStateLayout,
     ctx: &EvalContext<'_>,
     meter: &mut impl FnMut() -> Result<(), E>,
@@ -333,6 +337,7 @@ fn native_clause_body<E>(
             declaration,
             parameters,
             observation,
+            guards,
             None,
             None,
             &mut field_index,
@@ -351,6 +356,7 @@ fn native_clause_body<E>(
             declaration,
             parameters,
             observation,
+            guards,
             None,
             None,
             &mut field_index,
@@ -492,12 +498,12 @@ impl<'a> super::ModelSystem<'a> {
         let mut preconditions = Vec::new();
         for entry in pre_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            preconditions.push(self.native_state_clause(entry, layout, ctx, meter)?);
+            preconditions.push(self.native_state_clause(entry, &[], layout, ctx, meter)?);
         }
         let mut postconditions = Vec::new();
         for entry in post_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            postconditions.push(self.native_state_clause(entry, layout, ctx, meter)?);
+            postconditions.push(self.native_state_clause(entry, &preconditions, layout, ctx, meter)?);
         }
 
         let frame = native_operation_frame(application, layout, meter)?;
@@ -651,7 +657,7 @@ impl<'a> super::ModelSystem<'a> {
         let mut invariants = Vec::new();
         for entry in invariant_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            invariants.push(self.native_state_clause(entry, &layout, ctx, meter)?);
+            invariants.push(self.native_state_clause(entry, &[], &layout, ctx, meter)?);
         }
 
         let mut operations = Vec::new();
