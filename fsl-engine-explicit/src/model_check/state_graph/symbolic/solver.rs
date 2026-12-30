@@ -31,8 +31,9 @@ impl Solver {
             return None;
         }
         // A failed hard limit prevents prlimit from executing the selected solver.
-        let mut command = Command::new("/usr/bin/prlimit");
+        let mut command = watchdog(MAX_RUNTIME);
         command
+            .arg("/usr/bin/prlimit")
             .arg(format!("--as={MEMORY_BYTES}:{MEMORY_BYTES}"))
             .arg("--")
             .arg(executable)
@@ -111,6 +112,15 @@ impl Solver {
         ctx.poll().ok()?;
         (Instant::now() < self.deadline).then_some(())
     }
+}
+
+fn watchdog(runtime: Duration) -> Command {
+    // The utility monitors the configured primary even if the analyzer dies.
+    let mut command = Command::new("/usr/bin/timeout");
+    command
+        .arg("--signal=KILL")
+        .arg(format!("{}s", runtime.as_secs()));
+    command
 }
 
 fn retry_io(error: &io::Error) -> bool {
