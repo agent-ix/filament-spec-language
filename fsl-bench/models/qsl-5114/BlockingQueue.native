@@ -1,0 +1,58 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Queue {
+  buffer: Int[0, 2];
+  p1Waiting: Boolean;
+  p2Waiting: Boolean;
+  c1Waiting: Boolean;
+  c2Waiting: Boolean;
+  population queues;
+  operation put(p: Int[1, 2], wake: Int[0, 4]) modifies self.buffer, self.p1Waiting, self.p2Waiting, self.c1Waiting, self.c2Waiting;
+  operation get(c: Int[1, 2], wake: Int[0, 4]) modifies self.buffer, self.p1Waiting, self.p2Waiting, self.c1Waiting, self.c2Waiting;
+}
+pre Put using v on Queue::put {
+  (p = 1 and not self.p1Waiting) or (p = 2 and not self.p2Waiting)
+}
+pre PutWakeChoice using v on Queue::put {
+  (self.buffer = 0 and
+    ((not self.c1Waiting and not self.c2Waiting and wake = 0)
+      or (self.c1Waiting and wake = 3) or (self.c2Waiting and wake = 4)))
+    or (self.buffer != 0 and wake = 0)
+}
+post Put using v on Queue::put {
+  (pre(self.buffer) = 0 and self.buffer = p
+    and self.p1Waiting = pre(self.p1Waiting) and self.p2Waiting = pre(self.p2Waiting)
+    and (wake = 3 implies not self.c1Waiting) and (wake != 3 implies self.c1Waiting = pre(self.c1Waiting))
+    and (wake = 4 implies not self.c2Waiting) and (wake != 4 implies self.c2Waiting = pre(self.c2Waiting)))
+    or (pre(self.buffer) != 0 and self.buffer = pre(self.buffer)
+      and (p = 1 implies self.p1Waiting) and (p = 2 implies self.p2Waiting)
+      and (p = 1 implies self.p2Waiting = pre(self.p2Waiting))
+      and (p = 2 implies self.p1Waiting = pre(self.p1Waiting))
+      and self.c1Waiting = pre(self.c1Waiting) and self.c2Waiting = pre(self.c2Waiting))
+}
+pre Get using v on Queue::get {
+  (c = 1 and not self.c1Waiting) or (c = 2 and not self.c2Waiting)
+}
+pre GetWakeChoice using v on Queue::get {
+  (self.buffer != 0 and
+    ((not self.p1Waiting and not self.p2Waiting and wake = 0)
+      or (self.p1Waiting and wake = 1) or (self.p2Waiting and wake = 2)))
+    or (self.buffer = 0 and wake = 0)
+}
+post Get using v on Queue::get {
+  (pre(self.buffer) != 0 and self.buffer = 0
+    and self.c1Waiting = pre(self.c1Waiting) and self.c2Waiting = pre(self.c2Waiting)
+    and (wake = 1 implies not self.p1Waiting) and (wake != 1 implies self.p1Waiting = pre(self.p1Waiting))
+    and (wake = 2 implies not self.p2Waiting) and (wake != 2 implies self.p2Waiting = pre(self.p2Waiting)))
+    or (pre(self.buffer) = 0 and self.buffer = 0
+      and (c = 1 implies self.c1Waiting) and (c = 2 implies self.c2Waiting)
+      and (c = 1 implies self.c2Waiting = pre(self.c2Waiting))
+      and (c = 2 implies self.c1Waiting = pre(self.c1Waiting))
+      and self.p1Waiting = pre(self.p1Waiting) and self.p2Waiting = pre(self.p2Waiting))
+}
+invariant TypeInv using v on Queue at current {
+  self.buffer >= 0 and self.buffer <= 2
+}
+invariant NoDeadlock using v on Queue at current {
+  not (self.p1Waiting and self.p2Waiting and self.c1Waiting and self.c2Waiting)
+}

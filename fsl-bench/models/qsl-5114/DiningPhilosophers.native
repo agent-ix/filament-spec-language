@@ -1,0 +1,49 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Dining {
+  fork1: Boolean;
+  fork2: Boolean;
+  fork3: Boolean;
+  p1Left: Boolean;
+  p1Right: Boolean;
+  p2Left: Boolean;
+  p2Right: Boolean;
+  p3Left: Boolean;
+  p3Right: Boolean;
+  population tables;
+  operation takeLeft1() modifies self.fork1, self.p1Left;
+  operation takeLeft2() modifies self.fork2, self.p2Left;
+  operation takeLeft3() modifies self.fork3, self.p3Left;
+  operation takeRight1() modifies self.fork2, self.p1Right;
+  operation takeRight2() modifies self.fork3, self.p2Right;
+  operation takeRight3() modifies self.fork1, self.p3Right;
+  operation release1() modifies self.fork1, self.fork2, self.p1Left, self.p1Right;
+  operation release2() modifies self.fork2, self.fork3, self.p2Left, self.p2Right;
+  operation release3() modifies self.fork3, self.fork1, self.p3Left, self.p3Right;
+}
+pre TakeLeft1 using v on Dining::takeLeft1 { self.fork1 }
+post TakeLeft1 using v on Dining::takeLeft1 { not self.fork1 and self.p1Left }
+pre TakeLeft2 using v on Dining::takeLeft2 { self.fork2 and not self.p2Left and self.p2Right }
+post TakeLeft2 using v on Dining::takeLeft2 { not self.fork2 and self.p2Left }
+pre TakeLeft3 using v on Dining::takeLeft3 { self.fork3 }
+post TakeLeft3 using v on Dining::takeLeft3 { not self.fork3 and self.p3Left }
+pre TakeRight1 using v on Dining::takeRight1 { self.fork2 and self.p1Left and not self.p1Right }
+post TakeRight1 using v on Dining::takeRight1 { not self.fork2 and self.p1Right }
+pre TakeRight2 using v on Dining::takeRight2 { self.fork3 }
+post TakeRight2 using v on Dining::takeRight2 { not self.fork3 and self.p2Right }
+pre TakeRight3 using v on Dining::takeRight3 { self.fork1 and self.p3Left and not self.p3Right }
+post TakeRight3 using v on Dining::takeRight3 { not self.fork1 and self.p3Right }
+pre Release1 using v on Dining::release1 { self.p1Left and self.p1Right }
+post Release1 using v on Dining::release1 { self.fork1 and self.fork2 and not self.p1Left and not self.p1Right }
+pre Release2 using v on Dining::release2 { self.p2Left and self.p2Right }
+post Release2 using v on Dining::release2 { self.fork2 and self.fork3 and not self.p2Left and not self.p2Right }
+pre Release3 using v on Dining::release3 { self.p3Left and self.p3Right }
+post Release3 using v on Dining::release3 { self.fork3 and self.fork1 and not self.p3Left and not self.p3Right }
+invariant TypeOK using v on Dining at current { true }
+invariant NoDeadlock using v on Dining at current {
+  self.fork1 or (self.fork2 and not self.p2Left and self.p2Right) or self.fork3
+    or (self.fork2 and self.p1Left and not self.p1Right) or self.fork3
+    or (self.fork1 and self.p3Left and not self.p3Right)
+    or (self.p1Left and self.p1Right) or (self.p2Left and self.p2Right)
+    or (self.p3Left and self.p3Right)
+}

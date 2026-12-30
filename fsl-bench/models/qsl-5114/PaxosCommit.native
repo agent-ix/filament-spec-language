@@ -1,0 +1,114 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object PaxosCommit {
+  rm: Int[0, 3]; // working, prepared, committed, aborted
+  mbal: Int[0, 1];
+  bal: Int[-1, 1];
+  val: Int[0, 2]; // none, prepared, aborted
+  p1a1: Boolean;
+  p1b1_m1_none: Boolean;
+  p1b1_m1_prepared: Boolean;
+  p1b1_m1_aborted: Boolean;
+  p1b1_0_none: Boolean;
+  p1b1_0_prepared: Boolean;
+  p1b1_0_aborted: Boolean;
+  p1b1_1_none: Boolean;
+  p1b1_1_prepared: Boolean;
+  p1b1_1_aborted: Boolean;
+  p2a0_prepared: Boolean;
+  p2a0_aborted: Boolean;
+  p2a1_prepared: Boolean;
+  p2a1_aborted: Boolean;
+  p2b0_prepared: Boolean;
+  p2b0_aborted: Boolean;
+  p2b1_prepared: Boolean;
+  p2b1_aborted: Boolean;
+  commitMsg: Boolean;
+  abortMsg: Boolean;
+  population instances;
+  operation rmPrepare() modifies self.rm, self.p2a0_prepared;
+  operation rmChooseAbort() modifies self.rm, self.p2a0_aborted;
+  operation rmReceiveCommit() modifies self.rm;
+  operation rmReceiveAbort() modifies self.rm;
+  operation phase1a() modifies self.p1a1;
+  operation phase2a1Prepared() modifies self.p2a1_prepared;
+  operation phase2a1Aborted() modifies self.p2a1_aborted;
+  operation decideCommit() modifies self.commitMsg;
+  operation decideAbort() modifies self.abortMsg;
+  operation phase1bM1None() modifies self.mbal, self.p1b1_m1_none;
+  operation phase1bM1Prepared() modifies self.mbal, self.p1b1_m1_prepared;
+  operation phase1bM1Aborted() modifies self.mbal, self.p1b1_m1_aborted;
+  operation phase1b0None() modifies self.mbal, self.p1b1_0_none;
+  operation phase1b0Prepared() modifies self.mbal, self.p1b1_0_prepared;
+  operation phase1b0Aborted() modifies self.mbal, self.p1b1_0_aborted;
+  operation phase1b1None() modifies self.mbal, self.p1b1_1_none;
+  operation phase1b1Prepared() modifies self.mbal, self.p1b1_1_prepared;
+  operation phase1b1Aborted() modifies self.mbal, self.p1b1_1_aborted;
+  operation phase2b0Prepared() modifies self.mbal, self.bal, self.val, self.p2b0_prepared;
+  operation phase2b0Aborted() modifies self.mbal, self.bal, self.val, self.p2b0_aborted;
+  operation phase2b1Prepared() modifies self.mbal, self.bal, self.val, self.p2b1_prepared;
+  operation phase2b1Aborted() modifies self.mbal, self.bal, self.val, self.p2b1_aborted;
+}
+
+pre RMPrepare using v on PaxosCommit::rmPrepare { self.rm = 0 }
+post RMPrepared using v on PaxosCommit::rmPrepare { self.rm = 1 and self.p2a0_prepared }
+pre RMChooseAbort using v on PaxosCommit::rmChooseAbort { self.rm = 0 }
+post RMAborted using v on PaxosCommit::rmChooseAbort { self.rm = 3 and self.p2a0_aborted }
+pre RMRcvCommit using v on PaxosCommit::rmReceiveCommit { self.commitMsg }
+post RMCommitted using v on PaxosCommit::rmReceiveCommit { self.rm = 2 }
+pre RMRcvAbort using v on PaxosCommit::rmReceiveAbort { self.abortMsg }
+post RMRcvAborted using v on PaxosCommit::rmReceiveAbort { self.rm = 3 }
+
+pre Phase1a using v on PaxosCommit::phase1a { true }
+post Phase1aSent using v on PaxosCommit::phase1a { self.p1a1 }
+
+pre Phase1bM1None using v on PaxosCommit::phase1bM1None { self.p1a1 and self.mbal < 1 and self.bal = -1 and self.val = 0 }
+post Phase1bM1NoneSent using v on PaxosCommit::phase1bM1None { self.mbal = 1 and self.p1b1_m1_none }
+pre Phase1bM1Prepared using v on PaxosCommit::phase1bM1Prepared { self.p1a1 and self.mbal < 1 and self.bal = -1 and self.val = 1 }
+post Phase1bM1PreparedSent using v on PaxosCommit::phase1bM1Prepared { self.mbal = 1 and self.p1b1_m1_prepared }
+pre Phase1bM1Aborted using v on PaxosCommit::phase1bM1Aborted { self.p1a1 and self.mbal < 1 and self.bal = -1 and self.val = 2 }
+post Phase1bM1AbortedSent using v on PaxosCommit::phase1bM1Aborted { self.mbal = 1 and self.p1b1_m1_aborted }
+pre Phase1b0None using v on PaxosCommit::phase1b0None { self.p1a1 and self.mbal < 1 and self.bal = 0 and self.val = 0 }
+post Phase1b0NoneSent using v on PaxosCommit::phase1b0None { self.mbal = 1 and self.p1b1_0_none }
+pre Phase1b0Prepared using v on PaxosCommit::phase1b0Prepared { self.p1a1 and self.mbal < 1 and self.bal = 0 and self.val = 1 }
+post Phase1b0PreparedSent using v on PaxosCommit::phase1b0Prepared { self.mbal = 1 and self.p1b1_0_prepared }
+pre Phase1b0Aborted using v on PaxosCommit::phase1b0Aborted { self.p1a1 and self.mbal < 1 and self.bal = 0 and self.val = 2 }
+post Phase1b0AbortedSent using v on PaxosCommit::phase1b0Aborted { self.mbal = 1 and self.p1b1_0_aborted }
+pre Phase1b1None using v on PaxosCommit::phase1b1None { self.p1a1 and self.mbal < 1 and self.bal = 1 and self.val = 0 }
+post Phase1b1NoneSent using v on PaxosCommit::phase1b1None { self.mbal = 1 and self.p1b1_1_none }
+pre Phase1b1Prepared using v on PaxosCommit::phase1b1Prepared { self.p1a1 and self.mbal < 1 and self.bal = 1 and self.val = 1 }
+post Phase1b1PreparedSent using v on PaxosCommit::phase1b1Prepared { self.mbal = 1 and self.p1b1_1_prepared }
+pre Phase1b1Aborted using v on PaxosCommit::phase1b1Aborted { self.p1a1 and self.mbal < 1 and self.bal = 1 and self.val = 2 }
+post Phase1b1AbortedSent using v on PaxosCommit::phase1b1Aborted { self.mbal = 1 and self.p1b1_1_aborted }
+
+pre Phase2a1Prepared using v on PaxosCommit::phase2a1Prepared {
+  not self.p2a1_prepared and not self.p2a1_aborted and
+  (self.p1b1_0_prepared or self.p1b1_1_prepared)
+}
+post Phase2a1PreparedSent using v on PaxosCommit::phase2a1Prepared { self.p2a1_prepared }
+pre Phase2a1Aborted using v on PaxosCommit::phase2a1Aborted {
+  not self.p2a1_prepared and not self.p2a1_aborted and
+  (self.p1b1_m1_none or self.p1b1_m1_prepared or self.p1b1_m1_aborted or self.p1b1_0_none or self.p1b1_0_aborted or self.p1b1_1_none or self.p1b1_1_aborted)
+}
+post Phase2a1AbortedSent using v on PaxosCommit::phase2a1Aborted { self.p2a1_aborted }
+
+pre Phase2b0Prepared using v on PaxosCommit::phase2b0Prepared { self.p2a0_prepared and self.mbal <= 0 }
+post Phase2b0PreparedSent using v on PaxosCommit::phase2b0Prepared { self.mbal = 0 and self.bal = 0 and self.val = 1 and self.p2b0_prepared }
+pre Phase2b0Aborted using v on PaxosCommit::phase2b0Aborted { self.p2a0_aborted and self.mbal <= 0 }
+post Phase2b0AbortedSent using v on PaxosCommit::phase2b0Aborted { self.mbal = 0 and self.bal = 0 and self.val = 2 and self.p2b0_aborted }
+pre Phase2b1Prepared using v on PaxosCommit::phase2b1Prepared { self.p2a1_prepared and self.mbal <= 1 }
+post Phase2b1PreparedSent using v on PaxosCommit::phase2b1Prepared { self.mbal = 1 and self.bal = 1 and self.val = 1 and self.p2b1_prepared }
+pre Phase2b1Aborted using v on PaxosCommit::phase2b1Aborted { self.p2a1_aborted and self.mbal <= 1 }
+post Phase2b1AbortedSent using v on PaxosCommit::phase2b1Aborted { self.mbal = 1 and self.bal = 1 and self.val = 2 and self.p2b1_aborted }
+
+pre DecideCommit using v on PaxosCommit::decideCommit { self.p2b0_prepared or self.p2b1_prepared }
+post CommitSent using v on PaxosCommit::decideCommit { self.commitMsg }
+pre DecideAbort using v on PaxosCommit::decideAbort { self.p2b0_aborted or self.p2b1_aborted }
+post AbortSent using v on PaxosCommit::decideAbort { self.abortMsg }
+
+invariant PCTypeOK using v on PaxosCommit at current {
+  self.rm >= 0 and self.rm <= 3
+    and self.mbal >= 0 and self.mbal <= 1
+    and self.bal >= -1 and self.bal <= 1
+    and self.val >= 0 and self.val <= 2
+}

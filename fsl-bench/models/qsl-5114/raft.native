@@ -1,0 +1,94 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Raft {
+  term: Int[1, 2];
+  state: Int[0, 2]; // follower, candidate, leader
+  votedFor: Int[0, 1]; // nil, s1
+  msg: Int[0, 6]; // none, vote request 1/2, vote response 1/2 denied/granted
+  votesResponded: Boolean;
+  votesGranted: Boolean;
+  voterLogKnown: Boolean;
+  nextIndex: Int[1, 1];
+  matchIndex: Int[0, 0];
+  commitIndex: Int[0, 0];
+  elected: Boolean;
+  allLogsSeen: Boolean;
+  population systems;
+  operation restart() modifies self.state, self.votesResponded, self.votesGranted, self.voterLogKnown, self.nextIndex, self.matchIndex, self.commitIndex, self.allLogsSeen;
+  operation timeout() modifies self.term, self.state, self.votedFor, self.votesResponded, self.votesGranted, self.voterLogKnown, self.allLogsSeen;
+  operation requestVote() modifies self.msg, self.allLogsSeen;
+  operation handleVoteReq1Current() modifies self.msg, self.votedFor, self.allLogsSeen;
+  operation handleVoteReq1Stale() modifies self.msg, self.allLogsSeen;
+  operation handleVoteReq2Current() modifies self.msg, self.votedFor, self.allLogsSeen;
+  operation updateTermReq2() modifies self.term, self.state, self.votedFor, self.allLogsSeen;
+  operation handleVoteResp1Denied() modifies self.msg, self.votesResponded, self.allLogsSeen;
+  operation handleVoteResp1Granted() modifies self.msg, self.votesResponded, self.votesGranted, self.voterLogKnown, self.allLogsSeen;
+  operation handleVoteResp2Denied() modifies self.msg, self.votesResponded, self.allLogsSeen;
+  operation handleVoteResp2Granted() modifies self.msg, self.votesResponded, self.votesGranted, self.voterLogKnown, self.allLogsSeen;
+  operation updateTermResp2Denied() modifies self.term, self.state, self.votedFor, self.allLogsSeen;
+  operation updateTermResp2Granted() modifies self.term, self.state, self.votedFor, self.allLogsSeen;
+  operation dropStaleResp1Denied() modifies self.msg, self.allLogsSeen;
+  operation dropStaleResp1Granted() modifies self.msg, self.allLogsSeen;
+  operation dropMessage() modifies self.msg, self.allLogsSeen;
+  operation becomeLeader() modifies self.state, self.nextIndex, self.matchIndex, self.elected, self.allLogsSeen;
+  operation advanceCommitIndex() modifies self.allLogsSeen;
+}
+
+// The initial state is term 1, follower, nil vote, no message, empty vote
+// sets/logs/history, next index 1, match/commit index 0. Instances are recorded
+// in INSTANCES.md; the one-server bound makes AppendEntries and client requests
+// disabled (self AppendEntries is forbidden and Value is empty).
+pre Restart using v on Raft::restart { true }
+post Restarted using v on Raft::restart {
+  self.state = 0 and not self.votesResponded and not self.votesGranted
+    and not self.voterLogKnown and self.nextIndex = 1 and self.matchIndex = 0
+    and self.commitIndex = 0 and self.allLogsSeen
+}
+pre Timeout using v on Raft::timeout { self.term = 1 and (self.state = 0 or self.state = 1) }
+post TimedOut using v on Raft::timeout {
+  self.term = 2 and self.state = 1 and self.votedFor = 0
+    and not self.votesResponded and not self.votesGranted
+    and not self.voterLogKnown and self.allLogsSeen
+}
+pre RequestVote using v on Raft::requestVote { self.state = 1 and not self.votesResponded and self.msg = 0 }
+post VoteRequestSent using v on Raft::requestVote {
+  ((self.term = 1 and self.msg = 1) or (self.term = 2 and self.msg = 2))
+    and self.allLogsSeen
+}
+pre HandleVoteReq1Current using v on Raft::handleVoteReq1Current { self.msg = 1 and self.term = 1 }
+post VoteResp1Granted using v on Raft::handleVoteReq1Current { self.msg = 4 and self.votedFor = 1 and self.allLogsSeen }
+pre HandleVoteReq1Stale using v on Raft::handleVoteReq1Stale { self.msg = 1 and self.term = 2 }
+post VoteResp2DeniedFromStale using v on Raft::handleVoteReq1Stale { self.msg = 5 and self.allLogsSeen }
+pre HandleVoteReq2Current using v on Raft::handleVoteReq2Current { self.msg = 2 and self.term = 2 }
+post VoteResp2Granted using v on Raft::handleVoteReq2Current { self.msg = 6 and self.votedFor = 1 and self.allLogsSeen }
+pre UpdateTermReq2 using v on Raft::updateTermReq2 { self.msg = 2 and self.term = 1 }
+post ReqTermUpdated using v on Raft::updateTermReq2 { self.term = 2 and self.state = 0 and self.votedFor = 0 and self.allLogsSeen }
+
+pre VoteResp1Denied using v on Raft::handleVoteResp1Denied { self.msg = 3 and self.term = 1 }
+post VoteResp1DeniedHandled using v on Raft::handleVoteResp1Denied { self.msg = 0 and self.votesResponded and self.votesGranted = pre(self.votesGranted) and self.voterLogKnown = pre(self.voterLogKnown) and self.allLogsSeen }
+pre VoteResp1Granted using v on Raft::handleVoteResp1Granted { self.msg = 4 and self.term = 1 }
+post VoteResp1GrantedHandled using v on Raft::handleVoteResp1Granted { self.msg = 0 and self.votesResponded and self.votesGranted and self.voterLogKnown and self.allLogsSeen }
+pre VoteResp2Denied using v on Raft::handleVoteResp2Denied { self.msg = 5 and self.term = 2 }
+post VoteResp2DeniedHandled using v on Raft::handleVoteResp2Denied { self.msg = 0 and self.votesResponded and self.votesGranted = pre(self.votesGranted) and self.voterLogKnown = pre(self.voterLogKnown) and self.allLogsSeen }
+pre VoteResp2Granted using v on Raft::handleVoteResp2Granted { self.msg = 6 and self.term = 2 }
+post VoteResp2GrantedHandled using v on Raft::handleVoteResp2Granted { self.msg = 0 and self.votesResponded and self.votesGranted and self.voterLogKnown and self.allLogsSeen }
+pre UpdateTermResp2Denied using v on Raft::updateTermResp2Denied { self.msg = 5 and self.term = 1 }
+post RespTermUpdatedDenied using v on Raft::updateTermResp2Denied { self.term = 2 and self.state = 0 and self.votedFor = 0 and self.allLogsSeen }
+pre UpdateTermResp2Granted using v on Raft::updateTermResp2Granted { self.msg = 6 and self.term = 1 }
+post RespTermUpdatedGranted using v on Raft::updateTermResp2Granted { self.term = 2 and self.state = 0 and self.votedFor = 0 and self.allLogsSeen }
+pre DropStaleResp1Denied using v on Raft::dropStaleResp1Denied { self.msg = 3 and self.term = 2 }
+post StaleResp1DeniedDropped using v on Raft::dropStaleResp1Denied { self.msg = 0 and self.allLogsSeen }
+pre DropStaleResp1Granted using v on Raft::dropStaleResp1Granted { self.msg = 4 and self.term = 2 }
+post StaleResp1GrantedDropped using v on Raft::dropStaleResp1Granted { self.msg = 0 and self.allLogsSeen }
+pre DropMessage using v on Raft::dropMessage { self.msg != 0 }
+post MessageDropped using v on Raft::dropMessage { self.msg = 0 and self.allLogsSeen }
+
+pre BecomeLeader using v on Raft::becomeLeader { self.state = 1 and self.votesGranted }
+post BecameLeader using v on Raft::becomeLeader {
+  self.state = 2 and self.nextIndex = 1 and self.matchIndex = 0
+    and self.elected and self.allLogsSeen
+}
+pre AdvanceCommitIndex using v on Raft::advanceCommitIndex { self.state = 2 }
+post CommitIndexAdvanced using v on Raft::advanceCommitIndex { self.allLogsSeen }
+
+invariant ServerStateTypeOK using v on Raft at current { self.state >= 0 and self.state <= 2 }

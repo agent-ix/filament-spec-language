@@ -1,0 +1,35 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Allocator {
+  unsat1: Boolean;
+  unsat2: Boolean;
+  held1: Boolean;
+  held2: Boolean;
+  population states;
+  operation request(client: Int[1, 2]) modifies self.unsat1, self.unsat2;
+  operation allocate(client: Int[1, 2]) modifies self.unsat1, self.unsat2, self.held1, self.held2;
+  operation release(client: Int[1, 2]) modifies self.unsat1, self.unsat2, self.held1, self.held2;
+}
+invariant TypeInvariant using v on Allocator at current { true }
+invariant ResourceMutex using v on Allocator at current { not (self.held1 and self.held2) }
+pre Request using v on Allocator::request {
+  (client = 1 and not self.unsat1 and not self.held1)
+    or (client = 2 and not self.unsat2 and not self.held2)
+}
+post Request using v on Allocator::request {
+  (client = 1 and self.unsat1 and self.unsat2 = pre(self.unsat2))
+    or (client = 2 and self.unsat2 and self.unsat1 = pre(self.unsat1))
+}
+pre Allocate using v on Allocator::allocate {
+  (client = 1 and self.unsat1 and not self.held1 and not self.held2)
+    or (client = 2 and self.unsat2 and not self.held2 and not self.held1)
+}
+post Allocate using v on Allocator::allocate {
+  (client = 1 and not self.unsat1 and self.held1 and self.unsat2 = pre(self.unsat2) and self.held2 = pre(self.held2))
+    or (client = 2 and not self.unsat2 and self.held2 and self.unsat1 = pre(self.unsat1) and self.held1 = pre(self.held1))
+}
+pre Release using v on Allocator::release { (client = 1 and self.held1) or (client = 2 and self.held2) }
+post Release using v on Allocator::release {
+  (client = 1 and not self.held1 and self.unsat1 = pre(self.unsat1) and self.unsat2 = pre(self.unsat2) and self.held2 = pre(self.held2))
+    or (client = 2 and not self.held2 and self.unsat2 = pre(self.unsat2) and self.unsat1 = pre(self.unsat1) and self.held1 = pre(self.held1))
+}
