@@ -565,10 +565,9 @@ fn blocking_queue(producers: usize, consumers: usize, capacity: usize) -> Result
 
 fn wake_condition(prefix: &str, wake: usize, count: usize) -> String {
     if wake == 0 {
-        return (1..=count)
-            .map(|id| format!("not self.{prefix}{id}Waiting"))
-            .collect::<Vec<_>>()
-            .join(" and ");
+        let mut conditions = vec!["wake = 0".to_owned()];
+        conditions.extend((1..=count).map(|id| format!("not self.{prefix}{id}Waiting")));
+        return conditions.join(" and ");
     }
     format!("wake = {wake} and self.{prefix}{wake}Waiting")
 }
@@ -747,11 +746,13 @@ mod tests {
         assert_eq!(fixtures.len(), 9);
         assert_eq!(fixtures[0].roots.len(), 1);
         assert_eq!(fixtures[2].roots[0].len(), 12);
-        assert_eq!(fixtures[6].roots.len(), 64 * 67 / 2);
-        assert_eq!(fixtures[7].roots.len(), 128 * 131 / 2);
-        assert_eq!(fixtures[8].roots.len(), 5usize.pow(6));
+        assert_eq!(fixtures[5].roots.len(), 64 * 67 / 2);
+        assert_eq!(fixtures[6].roots.len(), 128 * 131 / 2);
+        assert_eq!(fixtures[7].roots.len(), 5usize.pow(6));
+        assert_eq!(fixtures[8].roots.len(), 1);
         assert_eq!(all_queues(6, 2).unwrap().len(), 1 + 6 + 36);
-        assert!(fixtures[8].source_config.contains("N = 6 M = 5"));
-        assert!(fixtures[8].claim == "TypeOK");
+        assert!(fixtures[7].source_config.contains("N = 6 M = 5"));
+        assert_eq!(fixtures[7].claim, "TypeOK");
+        assert_eq!(fixtures[8].claim, "NoDeadlock");
     }
 }
