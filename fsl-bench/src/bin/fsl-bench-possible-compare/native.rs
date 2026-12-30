@@ -103,6 +103,7 @@ pub(super) fn validate(
         if exit != Some(30)
             || record["result"] != "inconclusive"
             || record["cause"]["kind"] != "bound-reached"
+            || record["cause"]["depth"].as_u64() != u64::try_from(horizon).ok()
         {
             return Err("shorter Possible did not return the completed bounded-open result".into());
         }
@@ -136,7 +137,10 @@ pub(super) fn validate(
         let steps = path["steps"]
             .as_array()
             .ok_or("production witness path has no step array")?;
-        if path["initial"].as_str() != Some(index.to_string().as_str()) || steps.len() != horizon {
+        let initial = path["initial"]
+            .as_str()
+            .and_then(|value| value.parse::<usize>().ok());
+        if initial != Some(index) || steps.len() != horizon {
             return Err("production witness does not cover each initial at first-hit depth".into());
         }
     }

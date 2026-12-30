@@ -404,6 +404,7 @@ fn symbolic_possible_reports_a_completed_open_horizon() {
         "{item}"
     );
     assert_eq!(item["record"]["cause"]["kind"], "bound-reached", "{item}");
+    assert_eq!(item["record"]["cause"]["depth"], 8, "{item}");
 }
 
 /// The packed search and required symbolic search retain the same shortest
