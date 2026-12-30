@@ -46,6 +46,7 @@ allocation-counter = { version = "0.8.1", optional = true }
 # ADR-011 §6.1 layer C: the checked terms (FR-400) the benches build.
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
+filament-contract-model = { workspace = true }
 # ADR-011 §6.1 layer E: the evaluation interface and result vocabulary (FR-401).
 filament-eval = { workspace = true }
 # The package document's bytes are its RFC 8785 encoding (ADR-013:113).
@@ -62,6 +63,8 @@ fsl-proptest-policy = { path = "../fsl-proptest-policy", optional = true }
 fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.31.3", default-features = false, features = ["resource"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["signal"] }
 
 # Off by default: the workload counters of `src/counters.rs`.
 [features]
