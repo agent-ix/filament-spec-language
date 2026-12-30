@@ -2177,7 +2177,7 @@ fn first_duplicate(
 ) -> Result<Option<usize>, Stop> {
     for (index, element) in elements.iter().enumerate() {
         for earlier in &elements[..index] {
-            if filament_exact::compare_keys(earlier, element, bounds, storage)?
+            if filament_exact::compare_keys_bounded(earlier, element, bounds)?
                 == Some(std::cmp::Ordering::Equal)
             {
                 return Ok(Some(index));

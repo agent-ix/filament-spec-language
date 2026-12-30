@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use filament_checked::node::Visit;
 use filament_eval::Exec;
 use filament_exact::{
-    compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
+    compare_keys_bounded, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
     form, form_grouped, member_equal, CollectionKind, CollectionType, CollectionValue, Decimal,
     DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, Rational, RationalArithmetic,
     Refusal, SemanticStop, Stop, Undefined, Value, ValueArc, ValueType,
@@ -69,7 +69,7 @@ pub(super) fn contains(
         bounds.poll()?;
         let repeated = match previous {
             Some(previous) if bag => {
-                compare_keys(previous, member, bounds, storage)? == Some(Ordering::Equal)
+                compare_keys_bounded(previous, member, bounds)? == Some(Ordering::Equal)
             }
             Some(_) | None => false,
         };
@@ -156,7 +156,7 @@ pub(super) fn convert(
     for element in source.elements() {
         let repeated = match produced.last() {
             Some(previous) if distinct => {
-                compare_keys(previous, element, bounds, storage)? == Some(Ordering::Equal)
+                compare_keys_bounded(previous, element, bounds)? == Some(Ordering::Equal)
             }
             Some(_) | None => false,
         };

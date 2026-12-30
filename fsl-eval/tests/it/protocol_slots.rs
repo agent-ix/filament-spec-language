@@ -1217,12 +1217,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         other => panic!("the capture returns its frozen value: {other:?}"),
     };
     assert_eq!(
-        filament_exact::compare_keys(
-            &saved,
-            &money(&package, 5),
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES)
-        ),
+        filament_exact::compare_keys_bounded(&saved, &money(&package, 5), &route::bounds(),),
         Ok(Some(std::cmp::Ordering::Equal))
     );
 

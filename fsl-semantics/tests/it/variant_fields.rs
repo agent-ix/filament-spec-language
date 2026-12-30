@@ -1457,7 +1457,7 @@ impl Replay {
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same_value(left: &Datum, right: &Datum) -> bool {
-    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Ok(Some(std::cmp::Ordering::Equal))
+    filament_exact::compare_keys_bounded(left, right, &crate::kernel::bounds()) == Ok(Some(std::cmp::Ordering::Equal))
 }
 
 fn variant_json(type_node: &str, case_name: &str) -> serde_json::Value {

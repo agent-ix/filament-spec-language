@@ -4735,6 +4735,53 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         Ok(false)
     }
 
+    fn variant(
+        &self,
+        row: RowRef<'_>,
+        object: &fsl_eval_kernel::row_view::RowObject,
+    ) -> Result<
+        Option<fsl_eval_kernel::row_view::RowVariant>,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let fail = |code| RowLayoutError::new(code);
+        if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        let descriptor = self
+            .object_descriptor(object.id())
+            .ok_or_else(|| fail(RowLayoutErrorCode::UnknownTarget))?;
+        if !self.contains(row, object)? {
+            return Ok(None);
+        }
+        let packed_object = self
+            .schema
+            .populations
+            .get(descriptor.population)
+            .and_then(|population| population.objects.get(descriptor.object))
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+        let variant_offset = descriptor
+            .bit_offset
+            .checked_add(1)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+        let ordinal = u32::try_from(
+            read_row_bits(row.bytes(), variant_offset, packed_object.type_bits)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+        )
+        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+        if usize::try_from(ordinal)
+            .ok()
+            .is_none_or(|index| index >= packed_object.variants.len())
+        {
+            return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
+        }
+        self.schema
+            .payload_issuer
+            .variant(object.id(), ordinal)
+            .map(Some)
+            .map_err(Self::row_error)
+    }
+
     fn read<'a>(
         &'a self,
         row: RowRef<'a>,
@@ -6020,7 +6067,6 @@ impl PackedValueType {
                             &value.entries()[index].0,
                             &value.entries()[prior].0,
                             bounds,
-                            storage,
                         )?
                         else {
                             return Ok(None);
@@ -6302,12 +6348,11 @@ fn compare_packed_map_keys(
     left: &Value,
     right: &Value,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<Ordering>, Stop> {
     if let (Value::Float(left), Value::Float(right)) = (left, right) {
         return Ok(Some(left.total_order_key().cmp(&right.total_order_key())));
     }
-    filament_exact::compare_keys(left, right, bounds, storage)
+    filament_exact::compare_keys_bounded(left, right, bounds)
 }
 
 /// Count full words needed by a row whose padded bit length fits the owner.
@@ -8653,9 +8698,19 @@ mod tests {
         let present_bytes = [1, 0, 0, 0, 0, 0, 0, 0];
         let present = RowLayout::validate(&layout, &present_bytes).expect("present row validates");
         assert!(RowLayout::contains(&layout, present, &object).expect("present object reads"));
+        let active = RowLayout::variant(&layout, present, &object)
+            .expect("present object's active variant reads")
+            .expect("present object has an active variant");
+        assert_eq!(active.object(), object_id);
+        assert_eq!(active.schema_id(), layout.schema().id());
+        assert_eq!(active.ordinal(), 0, "zero-field variants remain observable");
         let absent_bytes = [0; 8];
         let absent = RowLayout::validate(&layout, &absent_bytes).expect("absent row validates");
         assert!(!RowLayout::contains(&layout, absent, &object).expect("absent object reads"));
+        assert_eq!(
+            RowLayout::variant(&layout, absent, &object).expect("absent variant reads"),
+            None
+        );
     }
 
     #[trace("FR-101-AC-21")]

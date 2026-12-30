@@ -17,7 +17,7 @@ macro_rules! assert_value_eq {
     ($actual:expr, $expected:expr $(, $message:literal)?) => {{
         let actual = &$actual;
         let expected = &$expected;
-        assert_eq!(filament_exact::compare_keys(actual, expected, &route::bounds(), &route::builder(route::STORAGE_BYTES)), Ok(Some(std::cmp::Ordering::Equal)), "{}; actual {actual:?}; expected {expected:?}", concat!($($message)?));
+        assert_eq!(filament_exact::compare_keys_bounded(actual, expected, &route::bounds()), Ok(Some(std::cmp::Ordering::Equal)), "{}; actual {actual:?}; expected {expected:?}", concat!($($message)?));
     }};
 }
 
@@ -2454,7 +2454,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
                     ("object", "ghost".to_owned()),
                     ("population", model::id("nodes")),
                 ])
-                    .into()
+                .into()
             );
         } else {
             let required = independent_universe_hex(reference.universe());
@@ -2464,7 +2464,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
                     ("required", required),
                     ("supplied", supplied_universe),
                 ])
-                    .into()
+                .into()
             );
         }
     }

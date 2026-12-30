@@ -159,7 +159,7 @@ impl<'a> Values<'a, '_> {
                 let Value::Map(map) = self.pop()? else {
                     return Err(invariant("map-value-expected"));
                 };
-                let value = maps::entry(&map, &key, self.exec.bounds(), self.exec.builder())?
+                let value = maps::entry(&map, &key, self.exec.bounds())?
                     .ok_or(Stop::Semantic(SemanticStop::Undefined(
                         Undefined::NoElement,
                     )))?
@@ -583,7 +583,7 @@ impl<'a> Values<'a, '_> {
                     // only.
                     Value::Map(map) => {
                         let found =
-                            maps::entry(&map, &item, self.exec.bounds(), self.exec.builder())?
+                            maps::entry(&map, &item, self.exec.bounds())?
                                 .is_some();
                         collections::retain_scalar(Value::Boolean(found), self.exec)?
                     }

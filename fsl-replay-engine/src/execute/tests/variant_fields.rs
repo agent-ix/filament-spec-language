@@ -126,7 +126,7 @@ fn converted(
 fn same_value(left: &Value, right: &Value) -> bool {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    filament_exact::compare_keys(left, right, &bounds, exec.storage().budget())
+    filament_exact::compare_keys_bounded(left, right, &bounds)
         .is_ok_and(|order| order == Some(std::cmp::Ordering::Equal))
 }
 

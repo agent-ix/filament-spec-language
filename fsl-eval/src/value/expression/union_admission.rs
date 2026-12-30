@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use super::*;
-use filament_exact::{compare_keys, Integer, StorageBudget, StorageClass};
+use filament_exact::{compare_keys_bounded, Integer, StorageBudget, StorageClass};
 use fsl_semantics::check::union_fixture as fixture;
 use ix_trace_rs::trace;
 
@@ -158,7 +158,7 @@ fn a_ten_thousand_level_supplied_tree_is_admitted() {
     assert!(admit(fixture::union_type("Tree"), &tree, &objects).is_ok());
     let copy = crate::test_support::built(tree.checked_copy(&bounds, &storage));
     assert_eq!(
-        crate::test_support::built(compare_keys(&tree, &copy, &bounds, &storage)),
+        crate::test_support::built(compare_keys_bounded(&tree, &copy, &bounds)),
         Some(Ordering::Equal)
     );
 }

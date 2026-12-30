@@ -309,11 +309,10 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
     ) -> Result<Option<std::cmp::Ordering>, TransportError> {
         self.require_owner(other)?;
         require_scope(self.program, bounds, storage)?;
-        Ok(filament_exact::compare_keys(
+        Ok(filament_exact::compare_keys_bounded(
             self.value,
             other.value,
             bounds,
-            storage,
         )?)
     }
 
