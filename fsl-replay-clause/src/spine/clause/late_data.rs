@@ -194,7 +194,11 @@ fn try_screen_order_identity(
     document: &str,
 ) -> Result<String, Box<ClauseDisposition>> {
     let sample_index = (authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY)
-        .then(|| document.split_once('#').map_or(document, |(index, _)| index))
+        .then(|| {
+            document
+                .split_once('#')
+                .map_or(document, |(index, _)| index)
+        })
         .and_then(|index| index.parse::<u64>().ok());
     let requested = authority
         .len()
@@ -352,6 +356,19 @@ pub(super) fn screen(
             unmatched: late_inputs.admit_late.clone(),
             lateness: Lateness::default(),
             kept: (0..observations.len()).collect(),
+            arrivals: observations
+                .iter()
+                .enumerate()
+                .scan(progress.watermark, |arrival, (position, _)| {
+                    *arrival = late_inputs
+                        .arrivals
+                        .get(position)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(*arrival);
+                    Some(Some(*arrival))
+                })
+                .collect(),
         }));
     };
     let cover = eval_cover(window.cover);
@@ -456,6 +473,7 @@ pub(super) fn screen(
         admitted,
         unmatched,
         kept: kept.iter().map(|(position, _)| *position).collect(),
+        arrivals: kept.iter().map(|(_, arrival)| Some(*arrival)).collect(),
     }))
 }
 
