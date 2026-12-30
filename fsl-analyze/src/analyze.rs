@@ -70,7 +70,7 @@ mod runtime_contract {
     use super::{EngineReport, ModelCheckRecord, TemporalCounterexample};
     use fsl_engine_kernel::model_check::graph::ProductStateId;
     use fsl_replay_base::model_check::{
-        counterexample::{DiscoveryHistory, WitnessSelection},
+        counterexample::{DiscoveryHistory, WitnessEnd, WitnessSelection},
         outcome::{BoundRuntimeOutcome, RuntimeOutcome},
     };
     use ix_trace_rs::trace;
@@ -80,17 +80,16 @@ mod runtime_contract {
     impl DiscoveryHistory for History {
         type State = ProductStateId;
         type Edge = std::convert::Infallible;
-        type End = std::convert::Infallible;
         type Error = std::io::Error;
 
         fn validate_end(
             &self,
-            _: WitnessSelection<Self::State, Self::Edge>,
-        ) -> Result<Self::End, Self::Error> {
+            _: &WitnessSelection<Self::State, Self::Edge>,
+        ) -> Result<(), Self::Error> {
             Err(std::io::ErrorKind::InvalidData.into())
         }
 
-        fn reconstruct(&self, _: Self::End) -> Result<TemporalCounterexample, Self::Error> {
+        fn reconstruct(_: WitnessEnd<'_, Self>) -> Result<TemporalCounterexample, Self::Error> {
             Err(std::io::ErrorKind::InvalidData.into())
         }
     }
@@ -98,10 +97,13 @@ mod runtime_contract {
     // Only the concrete engine can publish its own subject/claim/result bundle.
     enum CheckedResult {}
     impl BoundRuntimeOutcome for CheckedResult {
-        fn subject(&self) -> &fsl_eval::model_subject::ModelSubject<'_> {
+        type Subject = fsl_eval::model_subject::ModelSubject<'static>;
+        type Claim = fsl_replay_base::model_check::item::ModelCheckItem<'static>;
+
+        fn subject(&self) -> &Self::Subject {
             match *self {}
         }
-        fn claim(&self) -> &fsl_replay_base::model_check::item::ModelCheckItem<'_> {
+        fn claim(&self) -> &Self::Claim {
             match *self {}
         }
         fn outcome(&self) -> &RuntimeOutcome {

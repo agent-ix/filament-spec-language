@@ -264,7 +264,7 @@ The command library SHALL expose a scoped admitted analyze execution boundary af
 
 ## Shared runtime
 
-Admission SHALL resolve one `verification` setting using the existing `EvidenceMode`: `off` (the default) or `checked`. `checked` pairs evidence construction/emission with independent checking where supported. Reject unknown and duplicate verification members. Do not accept separate `independent_check` or `write_evidence` fields. Preserve explicit search limits through engine dispatch. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+When the request omits `evidence`, admission SHALL select `EvidenceMode::Off`. The only accepted explicit setting is `"evidence": "checked"`, which selects `EvidenceMode::Checked` and pairs evidence emission with independent checking where supported. Reject duplicate keys, explicit `"off"`, other values and unknown members, including `verification`, `independent_check` and `write_evidence`. Preserve explicit search limits through engine dispatch. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
 
 ## Acceptance Criteria
 

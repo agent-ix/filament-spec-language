@@ -102,7 +102,6 @@ pub struct ModelCheckRequest<'a> {
     pub max_depth: Option<usize>,           // the search horizon k
     pub max_live_instances: Option<u64>,    // FR-209: method bound
     pub workers: usize,                     // Own worker rule and FR-255: `model_check.workers`, default 1
-    pub verification: EvidenceMode,        // FR-127, Off by default
     pub fingerprint: Option<FingerprintOptions>, // None is exact state-key identity
     pub spill_memory_ceiling_bytes: Option<u64>,   // None keeps frontier and seen set in memory
     pub max_store_buffer: Option<u64>,      // FR-225: method bound
@@ -145,7 +144,7 @@ in this model-checking lane, independent of item kind and request adapter. Each
 adapter carries both options into every underlying state or product search; it
 does not silently fall back to exact in-memory search for a route or an alias.
 
-FR-127 reuses the existing paired `EvidenceMode`. `Off` is the default; `Checked`
+The request adapter passes the paired `EvidenceMode` separately to the engine (FR-127). `Off` is the default; `Checked`
 requests both evidence construction/emission and independent checking where
 the selected route supports them. The request does not expose separate
 check-only or write-only switches. Mathematical conditions for the answer,

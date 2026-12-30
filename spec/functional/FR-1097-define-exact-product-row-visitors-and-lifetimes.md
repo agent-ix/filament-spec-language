@@ -318,9 +318,11 @@ fn discover<Q>(
     retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
 ) -> Result<Insertion, StoreError>;
 
-fn lookup_projection(
+// Q is NativeKeyProjection only for a model-only store.
+// A product query also borrows the complete ordered product identity.
+fn lookup_projection<Q: ?Sized>(
     &self,
-    key: &NativeKeyProjection,
+    key: &Q,
 ) -> Result<Option<ProductStateId>, StoreError>;
 
 fn append_edge(&mut self, source: ProductStateId, target: ProductStateId, edge: E)

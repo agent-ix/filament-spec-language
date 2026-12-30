@@ -138,7 +138,6 @@ pub enum SmtProofBasis {
 pub struct SmtProofOutcome {
     pub basis: SmtProofBasis,
     pub certificate: Option<SmtProofCertificate>,   // FR-314
-    pub verification: EvidenceMode, // Off by default; Checked pairs evidence and independent checking
 }
 
 pub fn settle_smt_proof(
@@ -268,7 +267,8 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
 - The checkers SHALL be FR-338's `check_closure` and FR-339's
   `check_components`; a rejection names the rule and the product state at
   which it failed.
-- When an `SmtProofOutcome` has `verification: EvidenceMode::Checked`, `settle_smt_proof`
+- The request adapter SHALL include a captured certificate in `SmtProofOutcome`
+  only for `EvidenceMode::Checked`. When given a certificate, `settle_smt_proof`
   SHALL run FR-314's `check_smt_proof` on the request, the outcome's
   `basis` and its `SmtProofCertificate`, and settle `Proved{basis, ..}` with
   `basis` the outcome's `BoundedComplete{depth}` or `Inductive{depth}`, and
@@ -276,10 +276,9 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
   `certification: Certified` when it returns `Verified`,
   `Inconclusive(CertificateRejected{rule, at})` when it rejects, and
   `proved` with `Uncertified` when it returns `Unverifiable` or the
-  outcome's `certificate` is `None` (ADR-018 PC-6). When
-  `verification: EvidenceMode::Off`, it SHALL run no certificate checker or replay,
-  and SHALL settle the backend proof as
-  `Uncertified`; this applies even when the outcome contains a certificate.
+  outcome's `certificate` is `None` (ADR-018 PC-6).
+  In `EvidenceMode::Off` the adapter passes no certificate to settlement.
+  A valid proof basis settles as `Uncertified` without checking or evidence.
   When `check_smt_proof` returns
   `Fault`, it SHALL settle `failed`, `TerminalValue::Failed` (the table's
   row). The map SHALL supply the
@@ -404,7 +403,7 @@ executed route and applicable search counts to the product runner.
 | FR-127-AC-12 | **RETIRED (staleness check withdrawn).** The criterion asserted that a replay request with another package's `package_id` refuses `PackageIdMismatch`; no replacement. | Test (TC-1141), retired |
 | FR-127-AC-13 | **RETIRED (staleness check withdrawn).** The criterion asserted the stale closure and component certificate settlements; no replacement. | Test (TC-1141), retired |
 | FR-127-AC-14 | `settle_smt_proof`, a `fsl-replay` entry, settles each `SmtProofOutcome` for FR-314-AC-1's `Counter` items: `BoundedComplete{depth: 3}` with FR-314-AC-1's accepted certificate as `Proved{BoundedComplete{depth: 3}, Certified}`, `proved`, success; `Inductive{depth: 1}` with its accepted certificate as `Proved{Inductive{depth: 1}, Certified}`; `BoundedComplete{depth: 3}` with `certificate: None` as `Proved{BoundedComplete{depth: 3}, Uncertified}`, with no check run and the request's meters unchanged; FR-314-AC-2's `QueryMismatch` certificate as `Inconclusive(CertificateRejected{QueryMismatch, Query { part: Unrolling }})`; FR-314-AC-2's `hole` certificate as `Proved{BoundedComplete{depth: 3}, Uncertified}`; FR-314-AC-5's limit-stopped certificate as `Incomplete(LimitReached{MaxCertificateBytes, 1, certificate_check.max_certificate_bytes})`; FR-315-AC-30's faulting rebuild as `Failed`. A crate whose only FSL dependency is `fsl-replay` names `SmtProofOutcome`, `SmtProofBasis`, `SmtProofCertificate` and `settle_smt_proof` and compiles. | Test (TC-1199) |
-| FR-127-AC-15 | With `EvidenceMode::Checked`, over FR-314-AC-1's `Counter` under event-position false-extension, an SMT `BoundedComplete{depth: 0}` result for `always[0,3] eventually[0,1] holds(c.value = 3)` (horizon 4) settles `inconclusive`, `Inconclusive(CertificateRejected{ShapeMismatch, Query { part: Unrolling }})`; the same result with a certificate settles the same before query encoding. `BoundedComplete{depth: 3}` for `always holds(c.value <= 3)` settles the same; depth 3 for `always[0,3] holds(c.value <= 3)` (horizon 3) settles `Proved{BoundedComplete{depth: 3}, Certified}` with an accepted certificate. With `EvidenceMode::Off`, the outcome settles `Uncertified` without checking or evidence, including when the backend supplies a certificate. | Test (TC-1201) |
+| FR-127-AC-15 | With `EvidenceMode::Checked`, over FR-314-AC-1's `Counter` under event-position false-extension, an SMT `BoundedComplete{depth: 0}` result for `always[0,3] eventually[0,1] holds(c.value = 3)` (horizon 4) settles `inconclusive`, `Inconclusive(CertificateRejected{ShapeMismatch, Query { part: Unrolling }})`; the same result with a certificate settles the same before query encoding. `BoundedComplete{depth: 3}` for `always holds(c.value <= 3)` settles the same; depth 3 for `always[0,3] holds(c.value <= 3)` (horizon 3) settles `Proved{BoundedComplete{depth: 3}, Certified}` with an accepted certificate. With `EvidenceMode::Off`, the outcome settles `Uncertified` without checking or evidence, even when the backend captured a certificate, because the adapter omits it before settlement. | Test (TC-1201) |
 | FR-127-AC-16 | The settlement map maps evaluator `StopRecord`s to incomplete records with their applicable cause, setting, bound, needed amount and location; it also maps `{MaxCandidates, 1}` to `Incomplete(LimitReached{limit: max_candidates, value: 1, setting: expansion.max_candidates})`. Each model-check or expansion setting is one the FR-255 settings operation accepts. | Test (TC-522) |
 | FR-127-AC-19 | A run whose `spill_memory_ceiling_bytes` is 1024 and cannot continue after spilling returns `Stopped{ResourceExhausted, {SpillMemoryBytes, 1024}}` and settles `incomplete`, execution `resource-incomplete`, `Incomplete(LimitReached{limit: spill_memory_bytes, value: 1024, setting: model_check.spill_memory_ceiling_bytes})`, category incomplete; no model verdict, certificate or proof basis is emitted. | Test (TC-3245) |
 | FR-127-AC-17 | FR-228-AC-10's `RefutedIgnoringConstraints` engine result settles as `inconclusive`, `unsettled`, `Inconclusive(RefutedIgnoringConstraints)`, with no basis and no standard counterexample record; it is never readable as `refuted`, `Refuted` or any proof. | Test (TC-673) |

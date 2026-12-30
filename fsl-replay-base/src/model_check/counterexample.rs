@@ -50,14 +50,20 @@ pub enum WitnessSelection<State, Edge> {
 /// history implementation keeps the local selection type opaque.
 pub struct WitnessEnd<'h, H: DiscoveryHistory<T> + ?Sized, T: SubjectTransition = ModelTransition> {
     history: &'h H,
-    end: H::End,
+    selection: WitnessSelection<H::State, H::Edge>,
 }
 
-impl<H: DiscoveryHistory<T> + ?Sized, T: SubjectTransition> WitnessEnd<'_, H, T> {
+impl<'h, H: DiscoveryHistory<T> + ?Sized, T: SubjectTransition> WitnessEnd<'h, H, T> {
+    /// The reconstruction implementation receives the validated selection
+    /// and its original history together, with no independent receiver.
+    pub fn into_parts(self) -> (&'h H, WitnessSelection<H::State, H::Edge>) {
+        (self.history, self.selection)
+    }
+
     /// Reconstruct only through the history that validated the selection.
     #[implements("FR-127-AC-22")]
     pub fn reconstruct(self) -> Result<TemporalCounterexample<T>, H::Error> {
-        self.history.reconstruct(self.end)
+        H::reconstruct(self)
     }
 }
 
@@ -69,16 +75,14 @@ pub trait DiscoveryHistory<T: SubjectTransition = ModelTransition> {
     type State;
     /// Store-issued transition occurrence.
     type Edge;
-    /// Identifier validated by this history owner.
-    type End;
     /// Typed history, witness construction or cancellation failure.
     type Error: std::error::Error + Send + Sync + 'static;
 
     /// Check membership, connectivity and the loop boundary in this history.
     fn validate_end(
         &self,
-        selection: WitnessSelection<Self::State, Self::Edge>,
-    ) -> Result<Self::End, Self::Error>;
+        selection: &WitnessSelection<Self::State, Self::Edge>,
+    ) -> Result<(), Self::Error>;
 
     /// Pin a validated selection to its issuing history.
     #[implements("FR-127-AC-22")]
@@ -86,10 +90,8 @@ pub trait DiscoveryHistory<T: SubjectTransition = ModelTransition> {
         &self,
         selection: WitnessSelection<Self::State, Self::Edge>,
     ) -> Result<WitnessEnd<'_, Self, T>, Self::Error> {
-        Ok(WitnessEnd {
-            history: self,
-            end: self.validate_end(selection)?,
-        })
+        self.validate_end(&selection)?;
+        Ok(WitnessEnd { history: self, selection })
     }
 
     /// Lift the original root, concrete occurrences, choices, exact keys
@@ -98,7 +100,7 @@ pub trait DiscoveryHistory<T: SubjectTransition = ModelTransition> {
     /// # Errors
     /// Reject a foreign end, broken chain or unavailable retained row.
     #[implements("FR-127-AC-22")]
-    fn reconstruct(&self, end: Self::End) -> Result<TemporalCounterexample<T>, Self::Error>;
+    fn reconstruct(end: WitnessEnd<'_, Self, T>) -> Result<TemporalCounterexample<T>, Self::Error>;
 }
 pub use refinement::{MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection};
 

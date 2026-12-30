@@ -33,6 +33,7 @@ pub trait RuntimeSettlement<T: SubjectTransition = ModelTransition> {
     /// Original typed settlement failure, including requested verification.
     type Error: std::error::Error;
 
+    /// Verify the original subject and claim owners before consuming the result.
     /// Preserve the exact ordinary outcome and perform only selected work.
     ///
     /// # Errors

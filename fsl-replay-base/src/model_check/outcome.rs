@@ -610,10 +610,14 @@ impl Serialize for HyperTransitionTuple {
 /// settlement adapter accepts only its own engine's opaque implementation.
 /// Implementations validate the original admission owner before publishing.
 pub trait BoundRuntimeOutcome<T: SubjectTransition = ModelTransition> {
-    /// Original checked subject including the admitted populations.
-    fn subject(&self) -> &fsl_eval::model_subject::ModelSubject<'_>;
+    /// Full checked subject, including protocol bindings or ordered relational components.
+    type Subject: ?Sized;
     /// Original checked claim, never a reconstructed index.
-    fn claim(&self) -> &super::item::ModelCheckItem<'_>;
+    type Claim: ?Sized;
+    /// Borrow the subject as admitted for this execution.
+    fn subject(&self) -> &Self::Subject;
+    /// Borrow the claim checked on this subject.
+    fn claim(&self) -> &Self::Claim;
     /// The exact method disposition and its applicable statistics.
     fn outcome(&self) -> &RuntimeOutcome<T>;
 }

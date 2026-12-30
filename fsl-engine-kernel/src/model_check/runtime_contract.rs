@@ -226,11 +226,12 @@ pub trait CandidateDiscovery<K, Q: ?Sized>: StateStore<K> {
         retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
     ) -> Result<Insertion, StoreError>;
 
-    /// Use the same exact index for segmented canonical identities.
+    /// Use the same exact index for a complete borrowed query. Only a model-only
+    /// store may use NativeKeyProjection directly. Products include their residual.
     #[implements("FR-1097-AC-8")]
     fn lookup_projection(
         &self,
-        key: &fsl_eval::simulation::NativeKeyProjection,
+        key: &Q,
     ) -> Result<Option<ProductStateId>, StoreError>;
 }
 
