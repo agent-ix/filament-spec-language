@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Benchmark-only matched pageable and pinned CUDA transfer controls for RES-112.
+//! Benchmark-only matched pageable and pinned CUDA transfer and R11 controls for RES-112.
 //!
-//! Run with `cargo run -p fsl-gpu --example res112-riser_transfer --release`.
+//! Run copy controls with `cargo run -p fsl-gpu --example res112-riser_transfer --release`.
+//! Append `-- --r11` to opt in to the standalone full-return R11 control.
 //! CUDA is loaded dynamically; the library has no link-time CUDA dependency.
-//! The round-trip is a copy control, not the R11 workload. A separate public
-//! dispatcher row checks the current fsl-gpu route with an identity copy kernel.
-//! Neither row represents an FSL model-check application output.
+//! The round-trip is a copy control, not the R11 workload. The full-return R11
+//! kernel is a separate standalone control and is not an FSL model-check
+//! application output. A public dispatcher row checks the current fsl-gpu route
+//! with an identity copy kernel.
 
 #![allow(unsafe_code)]
 
@@ -13,8 +15,10 @@
 mod linux {
     use libloading::Library;
     use std::ffi::{c_char, c_void, CStr, CString};
+    use std::mem::size_of;
+    use std::path::{Path, PathBuf};
     use std::ptr;
-    use std::time::Instant;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     type DevicePtr = u64;
     type Context = *mut c_void;
@@ -34,6 +38,23 @@ mod linux {
         free_host: unsafe extern "C" fn(*mut c_void) -> CudaResult,
         upload: unsafe extern "C" fn(DevicePtr, *const c_void, usize) -> CudaResult,
         download: unsafe extern "C" fn(*mut c_void, DevicePtr, usize) -> CudaResult,
+        memset: unsafe extern "C" fn(DevicePtr, u8, usize) -> CudaResult,
+        module_load: unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> CudaResult,
+        module_function:
+            unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *const c_char) -> CudaResult,
+        launch: unsafe extern "C" fn(
+            *mut c_void,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            *mut c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+        ) -> CudaResult,
         synchronize: unsafe extern "C" fn() -> CudaResult,
     }
 
@@ -63,6 +84,10 @@ mod linux {
                     free_host: symbol(&library, b"cuMemFreeHost\0")?,
                     upload: symbol(&library, b"cuMemcpyHtoD_v2\0")?,
                     download: symbol(&library, b"cuMemcpyDtoH_v2\0")?,
+                    memset: symbol(&library, b"cuMemsetD8_v2\0")?,
+                    module_load: symbol(&library, b"cuModuleLoadData\0")?,
+                    module_function: symbol(&library, b"cuModuleGetFunction\0")?,
+                    launch: symbol(&library, b"cuLaunchKernel\0")?,
                     synchronize: symbol(&library, b"cuCtxSynchronize\0")?,
                     _library: library,
                 })
@@ -233,7 +258,304 @@ mod linux {
         Ok(())
     }
 
-    pub(super) fn run() -> Result<(), String> {
+    const R11_RING_WIDTH: u32 = 11;
+    const R11_PARENT_COUNT: usize = 440_484;
+    const R11_SUCCESSOR_COUNT: usize = R11_PARENT_COUNT * R11_RING_WIDTH as usize;
+    const R11_OUTPUT_POISON: u8 = 0xa5;
+    const R11_INPUT_POISON: u8 = 0x5a;
+
+    fn r11_next(rank: u32, cell: usize) -> u32 {
+        let mut digits = [0_u32; R11_RING_WIDTH as usize];
+        let mut remainder = rank;
+        for digit in &mut digits {
+            *digit = remainder % 4;
+            remainder /= 4;
+        }
+        assert_eq!(remainder, 0, "R11 rank exceeds the eleven-cell ring");
+        let selected = &mut digits[cell];
+        *selected = (*selected + 1) % 4;
+        digits
+            .into_iter()
+            .rev()
+            .fold(0, |repacked, digit| repacked * 4 + digit)
+    }
+
+    fn r11_parents() -> Vec<u32> {
+        let mut parents = Vec::with_capacity(R11_PARENT_COUNT);
+        r11_level(&mut parents, R11_RING_WIDTH, 16, 0);
+        assert_eq!(parents.len(), R11_PARENT_COUNT);
+        parents
+    }
+
+    fn r11_level(parents: &mut Vec<u32>, digits: u32, sum: u32, rank: u32) {
+        if digits == 0 {
+            parents.push(rank);
+            return;
+        }
+        for digit in sum.saturating_sub(3 * (digits - 1))..=sum.min(3) {
+            r11_level(parents, digits - 1, sum - digit, rank * 4 + digit);
+        }
+    }
+
+    fn r11_reference_bytes(parents: &[u32]) -> Vec<u8> {
+        let mut output = Vec::with_capacity(R11_SUCCESSOR_COUNT * size_of::<u32>());
+        for cell in 0..R11_RING_WIDTH as usize {
+            for &parent in parents {
+                output.extend_from_slice(&r11_next(parent, cell).to_le_bytes());
+            }
+        }
+        output
+    }
+
+    fn r11_ptx() -> Result<CString, String> {
+        CString::new(
+            ".version 7.0\n.target sm_80\n.address_size 64\n\
+.visible .entry r11_steps(.param .u64 A,.param .u64 B,.param .u32 N){\
+.reg .pred %p; .reg .u32 %i,%n,%rank,%cell,%bit,%tmp,%word; .reg .u64 %a,%o,%d;\
+mov.u32 %i,%ctaid.x; mov.u32 %tmp,%tid.x; mad.lo.u32 %i,%i,256,%tmp;\
+ld.param.u32 %n,[N]; setp.ge.u32 %p,%i,%n; @%p bra END;\
+ld.param.u64 %a,[A]; ld.param.u64 %o,[B]; mul.wide.u32 %d,%i,4;\
+add.u64 %a,%a,%d; ld.global.u32 %rank,[%a]; mov.u32 %cell,0;\
+ACTION: mov.u32 %bit,1; shl.b32 %tmp,%cell,1; shl.b32 %bit,%bit,%tmp;\
+and.b32 %tmp,%rank,%bit; shl.b32 %tmp,%tmp,1; or.b32 %tmp,%tmp,%bit;\
+xor.b32 %tmp,%rank,%tmp; mul.lo.u32 %word,%cell,%n; add.u32 %word,%word,%i;\
+mul.wide.u32 %d,%word,4; add.u64 %d,%o,%d; st.global.u32 [%d],%tmp;\
+add.u32 %cell,%cell,1; setp.lt.u32 %p,%cell,11; @%p bra ACTION;\
+END: ret; }\n",
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    fn create_r11_artifact_dir() -> Result<PathBuf, String> {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| format!("read R11 artifact timestamp: {error}"))?
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("res112-r11-{}-{timestamp}", std::process::id()));
+        std::fs::create_dir(&directory)
+            .map_err(|error| format!("create isolated R11 artifact directory: {error}"))?;
+        Ok(directory)
+    }
+
+    fn write_r11_artifacts(
+        directory: &Path,
+        parents: &[u32],
+        reference: &[u8],
+    ) -> Result<(), String> {
+        let mut input = Vec::with_capacity(parents.len() * size_of::<u32>());
+        for parent in parents {
+            input.extend_from_slice(&parent.to_le_bytes());
+        }
+        std::fs::write(directory.join("input-parents-le-u32.bin"), input)
+            .map_err(|error| format!("write R11 input artifact: {error}"))?;
+        std::fs::write(
+            directory.join("reference-action-major-le-u32.bin"),
+            reference,
+        )
+        .map_err(|error| format!("write R11 reference artifact: {error}"))
+    }
+
+    fn r11_full_return_control(driver: &Driver, gpu_name: &str) -> Result<(), String> {
+        let parents = r11_parents();
+        let reference = r11_reference_bytes(&parents);
+        let input_bytes = parents
+            .len()
+            .checked_mul(size_of::<u32>())
+            .ok_or_else(|| "R11 input byte length overflow".to_owned())?;
+        let output_bytes = reference.len();
+        let count = u32::try_from(parents.len())
+            .map_err(|_| "R11 parent count exceeds CUDA u32 ABI".to_owned())?;
+        let blocks = count.div_ceil(256);
+        let artifact_directory = create_r11_artifact_dir()?;
+        write_r11_artifacts(&artifact_directory, &parents, &reference)?;
+
+        let ptx = r11_ptx()?;
+        let mut module = ptr::null_mut();
+        // SAFETY: `ptx` is a NUL-terminated PTX module emitted above and remains
+        // alive through module loading. The module handle is an exclusive out-slot.
+        Driver::check(
+            unsafe { (driver.module_load)(&mut module, ptx.as_ptr().cast()) },
+            "R11 module load",
+        )?;
+        let mut function = ptr::null_mut();
+        // SAFETY: `r11_steps` is the sole entry emitted by this exact PTX module;
+        // `function` is a live exclusive out-slot.
+        Driver::check(
+            unsafe { (driver.module_function)(&mut function, module, c"r11_steps".as_ptr()) },
+            "R11 function lookup",
+        )?;
+
+        println!(
+            "r11_control invocation=\"cargo run -p fsl-gpu --example res112-riser_transfer --release -- --r11\" gpu_name={gpu_name:?} ring_width={R11_RING_WIDTH} digit_domain=0..3 parent_digit_sum=16 parents={} successors_per_parent={} output_order=action-major input_bytes={input_bytes} output_words={R11_SUCCESSOR_COUNT} output_bytes={output_bytes} repetitions=2_warmup+11_measured artifact_staging={artifact_directory:?}",
+            parents.len(), R11_RING_WIDTH
+        );
+
+        for pinned in [false, true] {
+            let memory = if pinned { "pinned" } else { "pageable" };
+            let mut source = HostBuffer::allocate(driver, input_bytes, pinned)?;
+            for (chunk, parent) in source.bytes().chunks_exact_mut(4).zip(&parents) {
+                chunk.copy_from_slice(&parent.to_le_bytes());
+            }
+            let mut result = HostBuffer::allocate(driver, output_bytes, pinned)?;
+            let mut input_device = 0;
+            let mut output_device = 0;
+            // SAFETY: both out-pointers are exclusive and lengths were derived
+            // from checked bounded counts for this R11 fixture.
+            Driver::check(
+                unsafe { (driver.alloc)(&mut input_device, input_bytes) },
+                "R11 input allocation",
+            )?;
+            // SAFETY: same allocation conditions as the preceding input buffer.
+            Driver::check(
+                unsafe { (driver.alloc)(&mut output_device, output_bytes) },
+                "R11 output allocation",
+            )?;
+
+            let mut upload = Vec::with_capacity(11);
+            let mut launch_wait = Vec::with_capacity(11);
+            let mut download = Vec::with_capacity(11);
+            let mut full_return = Vec::with_capacity(11);
+            for repetition in 0..13 {
+                // Poison device input, device output, and host result outside the
+                // measured interval. A skipped upload, kernel, or download then
+                // cannot reuse a prior successful buffer.
+                Driver::check(
+                    unsafe { (driver.memset)(input_device, R11_INPUT_POISON, input_bytes) },
+                    "R11 device input poison",
+                )?;
+                Driver::check(
+                    unsafe { (driver.memset)(output_device, R11_OUTPUT_POISON, output_bytes) },
+                    "R11 device output poison",
+                )?;
+                Driver::check(
+                    unsafe { (driver.synchronize)() },
+                    "R11 input/output poison synchronize",
+                )?;
+                result.bytes().fill(R11_OUTPUT_POISON);
+
+                let full_start = Instant::now();
+                let upload_start = Instant::now();
+                // SAFETY: the input device allocation covers exactly the source
+                // byte length, and the host source remains live through sync.
+                Driver::check(
+                    unsafe {
+                        (driver.upload)(input_device, source.const_pointer().cast(), input_bytes)
+                    },
+                    "R11 upload",
+                )?;
+                // SAFETY: synchronization completes the input upload before launch.
+                Driver::check(unsafe { (driver.synchronize)() }, "R11 upload synchronize")?;
+                let upload_us = elapsed_us(upload_start);
+
+                let launch_start = Instant::now();
+                let mut item_count = count;
+                let mut arguments = [
+                    (&mut input_device as *mut DevicePtr).cast(),
+                    (&mut output_device as *mut DevicePtr).cast(),
+                    (&mut item_count as *mut u32).cast(),
+                ];
+                // SAFETY: `r11_steps` uses the three-argument ABI above; each
+                // active lane reads one parent, writes all 11 action-major output
+                // words, and inactive lanes return before accessing either buffer.
+                Driver::check(
+                    unsafe {
+                        (driver.launch)(
+                            function,
+                            blocks,
+                            1,
+                            1,
+                            256,
+                            1,
+                            1,
+                            0,
+                            ptr::null_mut(),
+                            arguments.as_mut_ptr(),
+                            ptr::null_mut(),
+                        )
+                    },
+                    "R11 kernel launch",
+                )?;
+                // SAFETY: this waits for every active R11 lane before DtoH reads.
+                Driver::check(unsafe { (driver.synchronize)() }, "R11 kernel synchronize")?;
+                let launch_wait_us = elapsed_us(launch_start);
+
+                let download_start = Instant::now();
+                // SAFETY: result has exclusive mutable access for the whole
+                // output range and the device output allocation has exact size.
+                Driver::check(
+                    unsafe {
+                        (driver.download)(result.mut_pointer().cast(), output_device, output_bytes)
+                    },
+                    "R11 download",
+                )?;
+                // SAFETY: synchronization ensures the complete host result is visible.
+                Driver::check(
+                    unsafe { (driver.synchronize)() },
+                    "R11 download synchronize",
+                )?;
+                let download_us = elapsed_us(download_start);
+                let full_return_us = elapsed_us(full_start);
+
+                if result.bytes() != reference {
+                    let mismatch = result
+                        .bytes()
+                        .chunks_exact(4)
+                        .zip(reference.chunks_exact(4))
+                        .position(|(actual, expected)| actual != expected)
+                        .unwrap_or(0);
+                    return Err(format!(
+                        "R11 {memory} sample {repetition} output differs at action-major word {mismatch}"
+                    ));
+                }
+                if repetition >= 2 {
+                    upload.push(upload_us);
+                    launch_wait.push(launch_wait_us);
+                    download.push(download_us);
+                    full_return.push(full_return_us);
+                }
+                println!(
+                    "r11_sample host={memory} repetition={repetition} warmup={} upload_us={upload_us:.3} launch_wait_us={launch_wait_us:.3} download_us={download_us:.3} full_return_us={full_return_us:.3} parity=true overwritten_bytes={output_bytes}",
+                    repetition < 2
+                );
+            }
+
+            let mut upload_median = upload.clone();
+            let mut launch_median = launch_wait.clone();
+            let mut download_median = download.clone();
+            let mut full_median = full_return.clone();
+            println!(
+                "r11_median host={memory} samples=11 upload_us={:.3} launch_wait_us={:.3} download_us={:.3} full_return_us={:.3} parity=true",
+                median(&mut upload_median),
+                median(&mut launch_median),
+                median(&mut download_median),
+                median(&mut full_median),
+            );
+            if !pinned {
+                std::fs::write(
+                    artifact_directory.join("observed-pageable-action-major-le-u32.bin"),
+                    result.bytes(),
+                )
+                .map_err(|error| format!("write pageable R11 output artifact: {error}"))?;
+            } else {
+                std::fs::write(
+                    artifact_directory.join("observed-pinned-action-major-le-u32.bin"),
+                    result.bytes(),
+                )
+                .map_err(|error| format!("write pinned R11 output artifact: {error}"))?;
+            }
+
+            // SAFETY: all kernels and copies are synchronized before releasing
+            // the allocations owned by this selected CUDA context.
+            Driver::check(unsafe { (driver.free)(input_device) }, "R11 input free")?;
+            // SAFETY: same synchronization and ownership conditions as input free.
+            Driver::check(unsafe { (driver.free)(output_device) }, "R11 output free")?;
+        }
+        println!("r11_artifacts_complete path={artifact_directory:?}");
+        Ok(())
+    }
+
+    pub(super) fn run(run_r11: bool) -> Result<(), String> {
         let driver = Driver::load()?;
         // SAFETY: cuInit is process-global initialization and accepts zero flags.
         Driver::check(unsafe { (driver.init)(0) }, "initialization")?;
@@ -278,6 +600,10 @@ mod linux {
             unsafe { (driver.set_current)(context) },
             "set current context",
         )?;
+
+        if run_r11 {
+            r11_full_return_control(&driver, &gpu_name)?;
+        }
 
         for (endpoint, total_transfer_bytes, bytes_per_call, calls_per_direction) in [
             ("integrated_1k", 1_024_usize, 64_usize, 8_usize),
@@ -448,7 +774,13 @@ mod linux {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() -> Result<(), String> {
-    linux::run()
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    let run_r11 = match arguments.as_slice() {
+        [] => false,
+        [argument] if argument == "--r11" => true,
+        _ => return Err("usage: res112-riser_transfer [--r11]".to_owned()),
+    };
+    linux::run(run_r11)
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
