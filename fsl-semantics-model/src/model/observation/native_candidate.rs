@@ -232,7 +232,7 @@ pub fn admit_native_snapshot(
                 FieldValue::Absent => FieldValue::Absent,
                 FieldValue::Null => FieldValue::Null,
                 FieldValue::Present(value) => {
-                    FieldValue::Present(value.checked_copy(bounds, storage)?)
+                    FieldValue::Present(value.checked_copy(bounds)?)
                 }
             };
             fields.push((field.name.as_str(), value));

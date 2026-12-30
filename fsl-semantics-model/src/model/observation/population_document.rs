@@ -177,7 +177,7 @@ fn retain_field_values(
         )
     })?;
     for element in elements {
-        values.push(element.checked_copy(bounds, storage)?);
+        values.push(element.checked_copy(bounds)?);
     }
     Ok(MemberFieldValues { field, values })
 }
@@ -246,7 +246,7 @@ pub(crate) fn elements_equal(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<bool, Stop> {
-    super::completed(filament_exact::member_equal(left, right, bounds, storage))
+    super::completed(filament_exact::member_equal(left, right, bounds))
 }
 
 /// Map references in the same canonical order used for population documents.
