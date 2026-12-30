@@ -7061,16 +7061,35 @@ mod tests {
                     .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
                     .expect("the admitted reference payload encodes");
                 let expected_type = ValueType::Reference(reference.object_type().clone());
-                let wrong_type = object_reference_to("other-reference-type")
-                    .object_type()
-                    .clone();
-                assert!(matches!(
-                    layout.payload_value(&payload, &expected_type),
-                    Ok(ValueRef::Reference(_))
-                ));
-                assert!(layout
-                    .payload_value(&payload, &ValueType::Reference(wrong_type))
-                    .is_err());
+                let ValueRef::Reference(identity) = layout
+                    .payload_value(&payload, &expected_type)
+                    .expect("the admitted reference payload reads")
+                else {
+                    panic!("the payload lends a typed reference");
+                };
+
+                let mut cursor = payload.len() - identity.identity_bytes().len();
+                for component in ["object", "universe", "type package"] {
+                    assert!(
+                        PackedLayout::read_sized(&payload, &mut cursor).is_some(),
+                        "the identity contains its {component}"
+                    );
+                }
+                let type_node = PackedLayout::read_sized(&payload, &mut cursor)
+                    .expect("the identity contains its type node");
+                assert_eq!(
+                    type_node,
+                    reference.object_type().original().node().as_bytes()
+                );
+                let mut wrong_type = payload.clone();
+                wrong_type[cursor - 1] ^= 1;
+                assert_eq!(
+                    layout
+                        .payload_value(&wrong_type, &expected_type)
+                        .expect_err("the encoded type must match the prepared type")
+                        .code,
+                    RowLayoutErrorCode::InvalidSchema
+                );
 
                 let truncated = &payload[..payload.len() - 1];
                 assert!(layout.payload_value(truncated, &expected_type).is_err());
