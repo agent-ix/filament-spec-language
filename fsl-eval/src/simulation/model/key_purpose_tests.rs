@@ -2,6 +2,7 @@
 //! Real Source/Bare key and restore component controls; no C1 entry activation.
 
 use super::native_ir::{NativeInitialStates, NativeStateLayout};
+use super::packed::PackedLayout;
 use super::{ModelKeyError, ModelSimState, ModelSystem, PackageModelInput};
 use super::{
     NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeCandidateCursor,
@@ -241,6 +242,41 @@ fn source_and_strict_bare_share_original_key_bytes_and_restore() {
             keys[0], keys[1],
             "same checked Source and strict Bare identity"
         );
+    });
+}
+
+#[trace("FR-1097-AC-7")]
+#[test]
+fn packed_row_layout_round_trips_a_reader_owned_integer_field() {
+    use super::runtime_contract::RowLayout;
+    use fsl_eval_kernel::row_view::ValueRef;
+
+    fixture(|source, bare| {
+        let layout =
+            with_context(|ctx| <PackedLayout as RowLayout>::try_new(&source, ctx.bounds()))
+                .expect("checked source prepares a canonical row layout");
+        let independently_admitted =
+            with_context(|ctx| <PackedLayout as RowLayout>::try_new(&bare, ctx.bounds()))
+                .expect("separately admitted model prepares a canonical row layout");
+        assert_ne!(
+            layout, independently_admitted,
+            "structurally equal layouts from distinct ModelSystem owners stay separate"
+        );
+        let state = first(&source);
+        with_context(|ctx| {
+            let mut output = fsl_eval_kernel::row_view::RowBuffer::new();
+            <PackedLayout as RowLayout>::encode(&layout, &state, &mut output, ctx.bounds())
+                .expect("checked initial state encodes");
+            let row = output
+                .try_row(layout.schema())
+                .expect("encoded row matches the prepared schema");
+            let field = layout.schema().field_id(0);
+            assert!(matches!(
+                <PackedLayout as RowLayout>::read(&layout, row, field)
+                    .expect("checked integer field reads"),
+                ValueRef::Integer(bytes) if bytes == b"1"
+            ));
+        });
     });
 }
 

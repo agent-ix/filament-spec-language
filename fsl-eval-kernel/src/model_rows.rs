@@ -608,7 +608,9 @@ mod tests {
         ModelRowArena, ModelRowError, ModelRowId, ProductKey, RowReadError, RowRef, RowSchema,
         SchemaRows,
     };
-    use crate::row_view::RowSchemaId;
+    fn schema(byte_len: usize, bit_len: usize) -> RowSchema {
+        RowSchema::try_new(byte_len, bit_len).expect("checked test row shape")
+    }
     use ix_trace_rs::trace;
 
     struct InlineRows(ModelRowArena, RowSchema);
@@ -653,7 +655,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn schema_rows_validate_each_owner_before_borrowing() {
-        let schema = RowSchema::new(RowSchemaId(1), 1, 1);
+        let schema = schema(1, 1);
         let mut left = InlineRows(ModelRowArena::new(), schema);
         let mut right = InlineRows(ModelRowArena::new(), schema);
         let row = checked_row(&[1], schema);
@@ -664,15 +666,15 @@ mod tests {
             left.with_row_view(&b, |_| ()),
             Err(ModelRowError::WrongOwner)
         );
-        let alien = checked_row(&[1], RowSchema::new(RowSchemaId(2), 1, 1));
+        let alien = checked_row(&[1], schema(1, 1));
         assert_eq!(left.intern_row(alien), Err(ModelRowError::WrongSchema));
     }
 
     #[test]
     #[trace("FR-1097-AC-7")]
     fn collision_checks_schema_and_full_row_bytes_across_owners() {
-        let schema = RowSchema::new(RowSchemaId(10), 2, 16);
-        let other_schema = RowSchema::new(RowSchemaId(11), 2, 16);
+        let schema = schema(2, 16);
+        let other_schema = schema(2, 16);
         let left = ModelRowArena::with_hash(|_| 0);
         let right = ModelRowArena::with_hash(|_| 0);
         let mut left = left;
@@ -699,7 +701,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn rows_are_borrowed_from_stable_owner_segments() {
-        let schema = RowSchema::new(RowSchemaId(5), 3, 24);
+        let schema = schema(3, 24);
         let mut arena = ModelRowArena::new();
         let first = arena.intern(checked_row(b"one", schema)).unwrap();
         let second = arena.intern(checked_row(b"two", schema)).unwrap();
@@ -716,7 +718,7 @@ mod tests {
     fn payload_content_not_owner_local_segment_identity_defines_rows() {
         use crate::row_view::RowBuffer;
 
-        let schema = RowSchema::new(RowSchemaId(31), 1, 8);
+        let schema = schema(1, 8);
         let mut left_buffer = RowBuffer::new();
         let mut right_buffer = RowBuffer::new();
         left_buffer.try_extend_from_slice(&[0]).unwrap();
@@ -742,7 +744,7 @@ mod tests {
     fn payload_collision_confirmation_checks_ordered_contents() {
         use crate::row_view::RowBuffer;
 
-        let schema = RowSchema::new(RowSchemaId(32), 1, 8);
+        let schema = schema(1, 8);
         let mut first = RowBuffer::new();
         first.try_extend_from_slice(&[0]).unwrap();
         first.try_push_payload(b"left").unwrap();
@@ -761,7 +763,7 @@ mod tests {
     fn retained_payload_locator_is_scoped_to_its_row() {
         use crate::row_view::RowBuffer;
 
-        let schema = RowSchema::new(RowSchemaId(33), 1, 8);
+        let schema = schema(1, 8);
         let mut first = RowBuffer::new();
         first.try_extend_from_slice(&[0]).unwrap();
         first.try_push_payload(b"first").unwrap();
@@ -787,7 +789,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn owner_tokens_reject_foreign_and_stale_ids() {
-        let schema = RowSchema::new(RowSchemaId(2), 1, 8);
+        let schema = schema(1, 8);
         let old_id = {
             let mut arena = ModelRowArena::new();
             arena.intern(checked_row(b"x", schema)).unwrap()
@@ -808,7 +810,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn row_tiles_preserve_order_without_copying() {
-        let schema = RowSchema::new(RowSchemaId(3), 10, 80);
+        let schema = schema(10, 80);
         let mut arena = ModelRowArena::new();
         let id = arena.intern(checked_row(b"abcdefghij", schema)).unwrap();
         let tiles = arena
@@ -827,7 +829,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn product_keys_preserve_order_and_compare_rows_across_owners() {
-        let schema = RowSchema::new(RowSchemaId(4), 1, 8);
+        let schema = schema(1, 8);
         let mut left = ModelRowArena::new();
         let mut right = ModelRowArena::new();
         let left_a = left.intern(checked_row(b"a", schema)).unwrap();
