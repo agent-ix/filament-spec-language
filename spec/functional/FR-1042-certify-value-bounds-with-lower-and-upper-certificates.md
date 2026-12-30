@@ -28,19 +28,23 @@ relationships:
 
 ## Description
 
-When a request explicitly selects evidence for an EN-5 probability,
-expected-reward, or timed expected-elapsed claim from a dyadic interval
-(`ValueBounds`, FR-203), EN-5 SHALL certify the interval with two documents in
-the closed profile `"filament.probability-objective/value-bounds/v1"`: a
-`lower` document whose claim value ("Pairing, side and results") is the
-interval's lower end and an `upper` document whose claim value is its upper
-end. Each wraps, as its `base`, the objective of the exact profile the claim
-would otherwise be written in. When supplied-evidence checking is selected,
-the checker SHALL check each by FSpec FR-412's `lower` or `upper` conditions
-over the product that base defines. Evidence writing alone does not invoke
-the checker. A value whose exact
-rational is too long to carry (§15.1's has 23,254 bits) is then still
-certified on both sides, rather than written as a rational it is not.
+For an EN-5 probability, expected-reward, or timed expected-elapsed claim from
+a dyadic interval (`ValueBounds`, FR-203), evidence writing for a complete
+interval emits two documents in the closed profile
+`"filament.probability-objective/value-bounds/v1"`: a `lower` document whose
+claim value ("Pairing, side and results") is the interval's lower end and an
+`upper` document whose claim value is its upper end. A sound lower proof found
+on a partial product emits only its `lower` document; its `upper` is the base's
+least upper bound as specified below and needs no counterpart document. Each
+document wraps, as its `base`, the objective of the exact profile the claim
+would otherwise be written in. Supplied-evidence checking is selected
+independently and checks the supplied documents by FSpec FR-412's `lower` or
+`upper` conditions over the product that base defines. Evidence writing alone
+does not invoke the checker. A result is `certified` only when a selected
+check accepts the required evidence; otherwise a mathematically established
+result is `uncertified`. A value whose exact rational is too long to carry
+(§15.1's has 23,254 bits) can still be proved from the interval without
+writing that rational as a result value.
 
 ## Use case
 
@@ -67,11 +71,12 @@ at both ends.
 
 ## Outputs
 
-- When evidence writing is requested, two documents, `lower` and `upper`.
-  Evidence checking is independently requested and checks supplied documents;
-  writing alone does not invoke the checker. Without evidence writing, EN-5
-  writes no documents and the mathematical interval remains eligible for
-  settlement.
+- When evidence writing is requested for a complete interval, EN-5 writes
+  `lower` and `upper` documents; for a sound lower proof on a partial product,
+  it writes only the `lower` document. Evidence checking is independently
+  requested and checks supplied documents; writing alone does not invoke the
+  checker. Without evidence writing, EN-5 writes no documents and the
+  mathematically established interval remains eligible for settlement.
 
 ## Behavior
 
@@ -305,6 +310,11 @@ that leads back to a positive state is ranked through its exit.
   mismatch.
 
 ## Acceptance Criteria
+
+Criteria that inspect emitted documents select evidence writing, and criteria
+that assert checker results select independent checking. Without those
+selections, the criteria cover the mathematical value and do not require an
+artifact or check.
 
 Certificate production and checking assertions below apply only when the
 corresponding independent selectors are enabled.
