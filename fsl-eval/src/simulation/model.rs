@@ -3457,7 +3457,7 @@ impl<'a> ModelSystem<'a> {
             return false;
         }
         let state = self.initial_base[0].state();
-        if state.populations.len() != 1 {
+        if !state.extents.is_empty() || state.populations.len() != 1 {
             return false;
         }
         let Some(objects) = state.populations.get(population) else {

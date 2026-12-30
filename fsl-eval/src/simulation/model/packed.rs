@@ -848,6 +848,27 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<PackedModelState>, Stop> {
+        self.pack_with_policy(state, bounds, storage, false)
+    }
+
+    /// Pack a state for an installed native provider, preserving resource
+    /// stops instead of treating them as a reference packing fallback.
+    pub fn pack_strict(
+        &self,
+        state: &ModelState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<PackedModelState>, Stop> {
+        self.pack_with_policy(state, bounds, storage, true)
+    }
+
+    fn pack_with_policy(
+        &self,
+        state: &ModelState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        strict: bool,
+    ) -> Result<Option<PackedModelState>, Stop> {
         if !state.extents.is_empty() || state.populations.len() != self.schema.populations.len() {
             return Ok(None);
         }
@@ -864,17 +885,24 @@ impl PackedLayout {
         let lease = match reserve_row(lease_bytes) {
             Ok(lease) => lease,
             Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
+            Err(stop) if strict => return Err(stop),
             Err(_) => match reserve_row(byte_len) {
                 Ok(lease) => lease,
                 Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
+                Err(stop) if strict => return Err(stop),
                 Err(_) => return Ok(None),
             },
         };
-        let Some(writer) = self.encode_row(state, bounds, storage, false)? else {
+        let Some(writer) = self.encode_row(state, bounds, storage, strict)? else {
             return Ok(None);
         };
         let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
             Ok(id) => id,
+            Err(ModelRowError::Allocation) if strict => {
+                return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: byte_len,
+                }))
+            }
             Err(ModelRowError::Allocation) => return Ok(None),
             Err(
                 ModelRowError::OffsetOverflow
@@ -935,7 +963,6 @@ impl PackedLayout {
                 }));
             }
             return Ok(None);
-        };
         for population in &self.schema.populations {
             bounds.poll()?;
             let Some(members) = state.populations.get(&population.key) else {
@@ -980,7 +1007,7 @@ impl PackedLayout {
                                 Err(Stop::Cancelled { cause }) => {
                                     return Err(Stop::Cancelled { cause });
                                 }
-                                Err(error) if strict => return Err(error),
+                                Err(stop) if strict => return Err(stop),
                                 Err(_) => return Ok(None),
                             }
                         }
@@ -2951,6 +2978,9 @@ mod tests {
             .pack(&state_with_value(Value::Boolean(true)), &bounds, &storage)
             .expect("packing refusal is optional")
             .is_none());
+        assert!(layout
+            .pack_strict(&state_with_value(Value::Boolean(true)), &bounds, &storage)
+            .is_err());
     }
 
     #[trace("FR-101-AC-21")]

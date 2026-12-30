@@ -1629,13 +1629,13 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<ModelExpansion, NativeExpansionError> {
         let root = NativeExpansionOrdinal(0);
-        let packed = self
-            .pack_state(predecessor, ctx)
-            .map_err(|stop| semantic(root, stop))?
-            .ok_or_else(|| malformed().at(root))?;
         let layout = self
             .packed_layout(ctx)
             .map_err(|stop| semantic(root, stop))?
+            .ok_or_else(|| malformed().at(root))?;
+        let packed = layout
+            .pack_strict(predecessor.state(), ctx.bounds(), ctx.builder())
+            .map_err(|stop| semantic(root, ExpansionFailure::from_stop(stop)))?
             .ok_or_else(|| malformed().at(root))?;
         let logical_len = layout.logical_byte_len();
         let packed_bytes = packed
