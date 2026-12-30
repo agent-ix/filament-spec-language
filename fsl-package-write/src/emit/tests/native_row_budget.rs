@@ -571,7 +571,6 @@ fn fresh_signed_boundary_payloads_remain_exact_through_the_observed_equality_ada
             exact_integer(lower),
             exact_integer(upper),
             &crate::emit::tests::execution().0,
-            &crate::emit::tests::execution().1,
         )
         .expect("ordered endpoints");
         let types: Vec<_> = copied
@@ -661,7 +660,6 @@ fn cold_integer_emission_with_bounds(lower: &str, upper: &str) -> Emission {
         exact_integer(lower),
         exact_integer(upper),
         &crate::emit::tests::execution().0,
-        &crate::emit::tests::execution().1,
     )
     .expect("exact interval");
     let record = CompositeDeclaration::new(

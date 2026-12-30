@@ -663,10 +663,9 @@ mod tests {
         let cold = Integer::parse_canonical(
             "-340282366920938463463374607431768211457",
             &bounds,
-            &fixture,
         )
         .expect("exact integer")
-        .checked_copy(&bounds, &fixture)
+        .checked_copy(&bounds)
         .expect("cold owned digits");
         let funded = owner(1 << 20);
         let mut ledger = NativeLedger::new(&bounds, &funded).expect("phase opens");
