@@ -336,6 +336,13 @@ enum OccurrenceSource {
 }
 
 impl ActionOccurrence {
+    /// Synthetic store-test position. Relation IDs start at one, so no
+    /// prepared producer will accept this as a selectable witness.
+    #[cfg(feature = "test-support")]
+    pub fn store_fixture(ordinal: NativeRowOrdinal) -> Self {
+        Self::general(0, super::NativeParentOrdinal(0), 0, ordinal).disabled()
+    }
+
     /// Bind a native occurrence only through its producer-validated post-key.
     pub fn from_projection(key: &super::NativeKeyProjection) -> Self {
         Self(OccurrenceSource::Stored(key.candidate()))

@@ -35,6 +35,7 @@ default = []
 test-support = ["fsl-replay-base/test-support"]
 
 [dev-dependencies]
+fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 filament-eval = { workspace = true }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-cst = { path = "../fsl-cst" }
