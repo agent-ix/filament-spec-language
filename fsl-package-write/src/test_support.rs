@@ -57,7 +57,10 @@ pub trait EmitProbe {
         &mut self,
         _keys: &[filament_exact::NodeKey],
         _rows: &[filament_contract_model::CheckedSourceMapEntry],
-    ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+    ) -> Option<(
+        Vec<filament_exact::NodeKey>,
+        Vec<filament_contract_model::CheckedSourceMapEntry>,
+    )> {
         None
     }
     fn event(&mut self, event: EmitProbeEvent<'_>);
@@ -192,7 +195,10 @@ pub struct EmissionProbe<'a> {
         fn(
             &[filament_exact::NodeKey],
             &[filament_contract_model::CheckedSourceMapEntry],
-        ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>>,
+        ) -> Option<(
+            Vec<filament_exact::NodeKey>,
+            Vec<filament_contract_model::CheckedSourceMapEntry>,
+        )>,
     >,
 }
 
@@ -222,7 +228,10 @@ impl<'a> EmissionProbe<'a> {
         override_rows: fn(
             &[filament_exact::NodeKey],
             &[filament_contract_model::CheckedSourceMapEntry],
-        ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>>,
+        ) -> Option<(
+            Vec<filament_exact::NodeKey>,
+            Vec<filament_contract_model::CheckedSourceMapEntry>,
+        )>,
     ) -> Self {
         self.source_map_override = Some(override_rows);
         self
@@ -244,7 +253,10 @@ impl EmitProbe for EmissionProbe<'_> {
         &mut self,
         keys: &[filament_exact::NodeKey],
         rows: &[filament_contract_model::CheckedSourceMapEntry],
-    ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+    ) -> Option<(
+        Vec<filament_exact::NodeKey>,
+        Vec<filament_contract_model::CheckedSourceMapEntry>,
+    )> {
         self.source_map_override
             .and_then(|override_rows| override_rows(keys, rows))
     }

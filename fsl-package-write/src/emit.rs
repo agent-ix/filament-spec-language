@@ -355,7 +355,7 @@ impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
         &mut self,
         keys: &[NodeKey],
         rows: &[CheckedSourceMapEntry],
-    ) -> Option<Vec<CheckedSourceMapEntry>> {
+    ) -> Option<(Vec<NodeKey>, Vec<CheckedSourceMapEntry>)> {
         (**self).override_consuming_source_map(keys, rows)
     }
     fn event(&mut self, event: EmitProbeEvent<'_>) {
@@ -4760,7 +4760,10 @@ fn checked_term_data(
     #[cfg(test)]
     let override_rows = _probe.override_consuming_source_map(use_source_keys, source_map);
     #[cfg(test)]
-    let source_map = override_rows.as_deref().unwrap_or(source_map);
+    let (use_source_keys, source_map) = override_rows
+        .as_ref()
+        .map(|(keys, rows)| (keys.as_slice(), rows.as_slice()))
+        .unwrap_or((use_source_keys, source_map));
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         use_locations::UseGraph {

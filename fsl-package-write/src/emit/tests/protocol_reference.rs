@@ -819,7 +819,10 @@ fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_sec
             &mut self,
             keys: &[filament_exact::NodeKey],
             rows: &[filament_contract_model::CheckedSourceMapEntry],
-        ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+        ) -> Option<(
+            Vec<filament_exact::NodeKey>,
+            Vec<filament_contract_model::CheckedSourceMapEntry>,
+        )> {
             let mut rows = rows.to_vec();
             let row = rows
                 .iter_mut()
@@ -834,7 +837,7 @@ fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_sec
             assert!(!row.regions.is_empty());
             row.ordinal = 2;
             self.applied = true;
-            Some(rows)
+            Some((keys.to_vec(), rows))
         }
 
         fn event(&mut self, _: crate::test_support::EmitProbeEvent<'_>) {}

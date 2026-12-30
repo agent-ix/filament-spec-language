@@ -83,33 +83,45 @@ pub(super) fn emit_checked_with_reset_region_index(
 }
 
 fn reverse_source_regions(
-    _keys: &[filament_exact::NodeKey],
+    keys: &[filament_exact::NodeKey],
     rows: &[filament_contract_model::CheckedSourceMapEntry],
-) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+) -> Option<(
+    Vec<filament_exact::NodeKey>,
+    Vec<filament_contract_model::CheckedSourceMapEntry>,
+)> {
+    let mut keys = keys.to_vec();
     let mut rows = rows.to_vec();
+    keys.reverse();
     rows.reverse();
-    Some(rows)
+    Some((keys, rows))
 }
 
 fn duplicate_and_reverse_source_regions(
     keys: &[filament_exact::NodeKey],
     rows: &[filament_contract_model::CheckedSourceMapEntry],
-) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
-    let mut rows = duplicate_source_regions(keys, rows)?;
+) -> Option<(
+    Vec<filament_exact::NodeKey>,
+    Vec<filament_contract_model::CheckedSourceMapEntry>,
+)> {
+    let (mut keys, mut rows) = duplicate_source_regions(keys, rows)?;
+    keys.reverse();
     rows.reverse();
-    Some(rows)
+    Some((keys, rows))
 }
 
 fn duplicate_source_regions(
-    _keys: &[filament_exact::NodeKey],
+    keys: &[filament_exact::NodeKey],
     rows: &[filament_contract_model::CheckedSourceMapEntry],
-) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+) -> Option<(
+    Vec<filament_exact::NodeKey>,
+    Vec<filament_contract_model::CheckedSourceMapEntry>,
+)> {
     let mut rows = rows.to_vec();
     for row in &mut rows {
         let duplicate = row.regions.clone();
         row.regions.extend(duplicate);
     }
-    Some(rows)
+    Some((keys.to_vec(), rows))
 }
 
 /// The entry with an explicit ceiling for a measured large fixture.
