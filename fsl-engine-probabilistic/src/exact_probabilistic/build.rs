@@ -2180,6 +2180,7 @@ pub fn probe_deep_window_keys<'i, N: ProbabilityOperations>(
         subject,
         claim,
         limits,
+        ..
     } = request;
 
     let system = admit_in_scope(subject.simulation, item, cancel)?;

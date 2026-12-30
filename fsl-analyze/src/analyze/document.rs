@@ -1477,6 +1477,14 @@ pub struct ProbabilisticSelectionInput {
 pub struct ProbabilisticSelection {
     /// The explicitly selected evidence kind.
     pub evidence: Option<String>,
+    /// Exact route profile (`product/v1` or `stationary-survival/v1`).
+    pub exact_probability_route: Option<String>,
+    /// Exact certificate writing profile (`expanded` or stationary); absent means no write.
+    pub exact_probability_evidence: Option<String>,
+    /// Exact supplied-certificate check profile; absent means no check.
+    pub exact_probability_check: Option<String>,
+    /// Supplied exact certificate bytes, only admitted with a check selector.
+    pub certificate: Option<Vec<u8>>,
     /// Statistical method selection.
     pub method: Option<StatisticalMethodSelection>,
     /// Statistical seed spelling.
@@ -1658,6 +1666,26 @@ fn probabilistic_item(
         .map(EvidenceKind::from_wire)
         .unwrap_or(Some(default_evidence))
         .ok_or(())?;
+    let exact_route = resolve_exact_profile(selection.exact_probability_route.as_deref(), true)?;
+    let exact_write = resolve_exact_profile(selection.exact_probability_evidence.as_deref(), false)?;
+    let exact_check = resolve_exact_profile(selection.exact_probability_check.as_deref(), false)?;
+    if evidence == EvidenceKind::Statistical
+        && (selection.exact_probability_route.is_some()
+            || selection.exact_probability_evidence.is_some()
+            || selection.exact_probability_check.is_some()
+            || selection.certificate.is_some())
+    {
+        return Err(());
+    }
+    if selection.certificate.is_some() != !exact_check.is_empty() {
+        return Err(());
+    }
+    if [exact_write, exact_check]
+        .into_iter()
+        .any(|profile| profile == "stationary-survival/v1" && exact_route != "stationary-survival/v1")
+    {
+        return Err(());
+    }
     let timed_sampling = selection
         .timed_sampling
         .map(TimedSamplingSelection::resolve);
@@ -1727,7 +1755,22 @@ fn probabilistic_item(
         workers: selection.workers,
         symmetry: Vec::new(),
         timed_sampling,
+        exact_route,
+        exact_write,
+        exact_check,
+        certificate: selection.certificate.clone(),
     })
+}
+
+fn resolve_exact_profile(value: Option<&str>, route: bool) -> Result<&'static str, ()> {
+    match value {
+        None if route => Ok("product/v1"),
+        None => Ok(""),
+        Some("product/v1") if route => Ok("product/v1"),
+        Some("stationary-survival/v1") => Ok("stationary-survival/v1"),
+        Some("expanded") if !route => Ok("expanded"),
+        _ => Err(()),
+    }
 }
 
 fn resolve_probabilistic_input(
@@ -9386,6 +9429,58 @@ mod funded_projection_error_tests {
             outcome_item_document_error(fsl_replay::OutcomeItemError::MissingCounterexample),
             AnalyzeDocumentError::Fault
         ));
+    }
+}
+
+#[cfg(test)]
+mod exact_probability_selector_tests {
+    use super::*;
+
+    fn input(selection: ProbabilisticSelection) -> ProbabilisticSelectionInput {
+        ProbabilisticSelectionInput {
+            selection: Ok(selection),
+            stated_limits: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn exact_defaults_to_product_without_writing_or_checking() {
+        let item = probabilistic_item(
+            &input(ProbabilisticSelection::default()),
+            EvidenceKind::Exact,
+            false,
+        )
+        .expect("default exact selection is admitted");
+        assert_eq!(item.exact_route, "product/v1");
+        assert_eq!(item.exact_write, "");
+        assert_eq!(item.exact_check, "");
+        assert!(item.certificate.is_none());
+    }
+
+    #[test]
+    fn supplied_certificate_requires_an_explicit_check_selector() {
+        let mut selection = ProbabilisticSelection::default();
+        selection.certificate = Some(b"{}".to_vec());
+        assert!(probabilistic_item(&input(selection), EvidenceKind::Exact, false).is_err());
+
+        let mut selection = ProbabilisticSelection::default();
+        selection.exact_probability_check = Some("expanded".to_owned());
+        assert!(probabilistic_item(&input(selection), EvidenceKind::Exact, false).is_err());
+    }
+
+    #[test]
+    fn explicit_write_and_check_are_retained_independently() {
+        let selection = ProbabilisticSelection {
+            exact_probability_evidence: Some("expanded".to_owned()),
+            exact_probability_check: Some("expanded".to_owned()),
+            certificate: Some(b"{}".to_vec()),
+            ..ProbabilisticSelection::default()
+        };
+        let item = probabilistic_item(&input(selection), EvidenceKind::Exact, false)
+            .expect("selected write and check are admitted");
+        assert_eq!(item.exact_write, "expanded");
+        assert_eq!(item.exact_check, "expanded");
+        assert_eq!(item.certificate.as_deref(), Some(b"{}".as_slice()));
     }
 }
 

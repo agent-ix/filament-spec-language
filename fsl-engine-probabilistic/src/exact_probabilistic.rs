@@ -1189,6 +1189,14 @@ impl ProductRefusal {
 }
 
 /// A product request (FR-196 `ExactProbRequest`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExactProbabilityProfile {
+    /// Full product graph evidence.
+    Expanded,
+    /// Stationary survival evidence.
+    StationarySurvival,
+}
+
 pub struct ProductRequest<'a> {
     /// The model subject (FR-125).
     pub subject: ModelSubject<'a>,

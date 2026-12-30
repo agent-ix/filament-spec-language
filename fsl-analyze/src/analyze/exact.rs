@@ -146,6 +146,19 @@ pub struct ExactProbabilityEvidence {
     pub side: ProbabilityBoundSide,
 }
 
+/// Optional request-level route controls for the exact product settlement.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ExactProductSelection {
+    /// Selected route profile; absent selects `product/v1`.
+    pub(crate) route: Option<crate::exact_probabilistic::ExactProbabilityProfile>,
+    /// Optional evidence-writing profile.
+    pub(crate) evidence_profile: Option<crate::exact_probabilistic::ExactProbabilityProfile>,
+    /// Optional supplied-evidence checking profile.
+    pub(crate) check_profile: Option<crate::exact_probabilistic::ExactProbabilityProfile>,
+    /// Supplied certificate bytes, admitted only when checking is selected.
+    pub(crate) supplied_certificate: Option<Vec<u8>>,
+}
+
 /// A reproduced path set's FR-286 spelling, written where the subject's system
 /// is at hand.
 pub(super) type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
@@ -477,6 +490,16 @@ pub fn exact_probabilistic_item<'a>(
     request: ProductRequest<'a>,
     value: ValueLimits,
 ) -> AnalyzeItem<'a> {
+    exact_probabilistic_item_selected(index, request, value, ExactProductSelection::default())
+}
+
+/// The product item with request-selected route/evidence controls.
+pub(crate) fn exact_probabilistic_item_selected<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    value: ValueLimits,
+    selection: ExactProductSelection,
+) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_observed_work(
         index,
         Capability::ProbabilisticSatisfaction,
@@ -484,8 +507,8 @@ pub fn exact_probabilistic_item<'a>(
         Mode::Unbounded,
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner, phases| {
-            Ok(run_accounted(
-                index, request, cancel, value, None, None, None, phases,
+            Ok(run_accounted_selected(
+                index, request, cancel, value, None, None, None, phases, selection,
             ))
         },
     )
@@ -3465,6 +3488,30 @@ fn run_accounted(
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> EngineReport {
+    run_accounted_selected(
+        index,
+        request,
+        cancel,
+        value,
+        tamper,
+        tamper_witness,
+        tamper_chain,
+        phases,
+        ExactProductSelection::default(),
+    )
+}
+
+fn run_accounted_selected(
+    index: RequestIndex,
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    value: ValueLimits,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
+    selection: ExactProductSelection,
+) -> EngineReport {
     let mut accounting = fsl_replay::outcome::accounting::AccountingRecord::new(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -3481,6 +3528,7 @@ fn run_accounted(
         tamper_chain,
         &mut accounting,
         phases,
+        selection,
     );
     let report = settle_proof_report(report, index, BackendId::new(en5::BACKEND_ID), exec.route());
     accounting::stopped(&mut accounting, &report);
@@ -3543,6 +3591,7 @@ fn run<'item>(
     tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
     accounting: &mut accounting::Capture,
     phases: Option<super::AnalyzePhaseObserver<'item>>,
+    selection: ExactProductSelection,
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
@@ -3743,6 +3792,7 @@ fn run<'item>(
         tamper_witness,
         accounting,
         phases,
+        selection,
     )
 }
 
@@ -3776,6 +3826,7 @@ fn run_product<'a>(
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
     phases: Option<super::AnalyzePhaseObserver<'a>>,
+    selection: ExactProductSelection,
 ) -> EngineReport {
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
@@ -3793,7 +3844,14 @@ fn run_product<'a>(
         tamper,
         tamper_witness,
         phases,
+        route: selection.route.unwrap_or(crate::exact_probabilistic::ExactProbabilityProfile::Expanded),
+        evidence_profile: selection.evidence_profile,
+        check_profile: selection.check_profile,
+        supplied_certificate: selection.supplied_certificate,
     };
+    if cx.route == crate::exact_probabilistic::ExactProbabilityProfile::StationarySurvival {
+        return not_yet(NOT_YET);
+    }
     let shape = match Shape::of(&cx) {
         Ok(shape) => shape,
         Err(report) => return *report,
@@ -3929,6 +3987,10 @@ struct ProductCx<'a> {
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     phases: Option<super::AnalyzePhaseObserver<'a>>,
+    route: crate::exact_probabilistic::ExactProbabilityProfile,
+    evidence_profile: Option<crate::exact_probabilistic::ExactProbabilityProfile>,
+    check_profile: Option<crate::exact_probabilistic::ExactProbabilityProfile>,
+    supplied_certificate: Option<Vec<u8>>,
 }
 
 impl ProductCx<'_> {
@@ -6172,7 +6234,11 @@ fn settle_certificate<'exec>(
         let checked = checker.check_document_as(
             claims,
             item,
-            &bytes,
+            if cx.check_profile.is_some() {
+                cx.supplied_certificate.as_deref().unwrap_or(&bytes)
+            } else {
+                &bytes
+            },
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
             cancel,
@@ -6180,8 +6246,7 @@ fn settle_certificate<'exec>(
         drop(checking);
         checked
     });
-    proof_output(
-        checked_report_at_claim(
+    let mut report = checked_report_at_claim(
             checked,
             certificate,
             binding,
@@ -6189,10 +6254,15 @@ fn settle_certificate<'exec>(
             subject,
             claim,
             exec,
-        ),
-        system,
-        exec,
-    )
+        );
+    if cx.evidence_profile.is_none() {
+        if let EngineReport::Exact(exact) = &mut report {
+            if let ExactReport::Proved { evidence, .. } = exact.as_mut() {
+                *evidence = None;
+            }
+        }
+    }
+    proof_output(report, system, exec)
 }
 
 fn compare_ext_rational(

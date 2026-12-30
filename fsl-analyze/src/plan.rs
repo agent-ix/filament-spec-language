@@ -1412,6 +1412,10 @@ fn probabilistic(
         workers: None,
         symmetry: Vec::new(),
         timed_sampling: None,
+        exact_route: "product/v1",
+        exact_write: "",
+        exact_check: "",
+        certificate: None,
     })
 }
 
