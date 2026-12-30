@@ -718,7 +718,7 @@ fn print_row(
     quint: Option<&fsl_bench::guided_suites::CompetitorMeasure>,
 ) {
     println!(
-        "{kind},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{:.6},{ratio:.4},{},{},one-initial-state-trace-per-qsl-candidate",
+        "{kind},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{:.6},{ratio:.4},{},{},one-initial-state-trace-per-qsl-candidate",
         qsl.seed,
         qsl.candidates,
         qsl.window,
