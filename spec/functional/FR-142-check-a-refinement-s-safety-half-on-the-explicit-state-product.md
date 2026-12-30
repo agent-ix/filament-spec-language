@@ -149,6 +149,10 @@ pub fn check_refinement(
 
 - The outcome and the counterexample SHALL be functions of the request.
 
+## Shared runtime
+
+Safety refinement SHALL distinguish positions with different concrete or abstract rows, hidden alternatives or mapping histories even when their visible projections coincide. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

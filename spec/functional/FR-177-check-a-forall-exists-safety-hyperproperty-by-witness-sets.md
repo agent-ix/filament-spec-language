@@ -227,6 +227,10 @@ Findings are ranked within one instance only.
 - No such state SHALL return `Holds{Exhaustive}`; FR-174 names no reduction
   for an HP-3 item.
 
+## Shared runtime
+
+A quantified safety product SHALL preserve each universal position with the ordered surviving existential alternatives and the history required to recover its witness. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

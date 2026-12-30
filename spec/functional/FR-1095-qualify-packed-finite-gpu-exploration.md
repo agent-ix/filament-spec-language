@@ -55,6 +55,10 @@ before another request.
   and first-parent reconstruction. This requirement is dormant pending that
   contract and the resident-exploration decision gate.
 
+## Shared runtime
+
+A packed accelerator SHALL preserve full-key collision checks and canonical publication order. Device failure cannot masquerade as a semantic stop or a successful prefix. See [FR-1097-AC-8](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

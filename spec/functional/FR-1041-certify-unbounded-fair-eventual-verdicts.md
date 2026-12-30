@@ -169,6 +169,10 @@ action `go`, and rejects a document that states 0 there.
   shortest number of steps to that set through tight actions, which its
   values determine; the checker requires only the progress property.
 
+## Shared runtime
+
+An ordinary fair-eventual result SHALL still satisfy the objective’s fairness and progress conditions. Only a successful independent check can certify its proof. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

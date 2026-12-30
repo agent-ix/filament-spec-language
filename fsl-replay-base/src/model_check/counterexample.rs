@@ -28,6 +28,24 @@ use ix_trace_rs::implements;
 use crate::witness_payload::FamilyPayload;
 
 pub mod refinement;
+
+/// Borrow the selected predecessor history before the discovery owner
+/// releases it. The engine supplies its own end identifier so replay base
+/// does not depend on a particular graph implementation.
+pub trait DiscoveryHistory<T: SubjectTransition = ModelTransition> {
+    /// Identifier validated by this history owner.
+    type End;
+    /// Typed history, witness construction or cancellation failure.
+    type Error: std::error::Error + Send + Sync + 'static;
+
+    /// Lift the original root, concrete occurrences, choices, exact keys
+    /// and loop boundary into the existing witness representation.
+    ///
+    /// # Errors
+    /// Reject a foreign end, broken chain or unavailable retained row.
+    #[implements("FR-127-AC-22")]
+    fn reconstruct(&self, end: Self::End) -> Result<TemporalCounterexample<T>, Self::Error>;
+}
 pub use refinement::{MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection};
 
 /// One step of a behaviour: the transition identity it took (FR-120's for a

@@ -98,6 +98,10 @@ state from which time cannot diverge.
   `Undecided(NoAdmittedBehaviour)`. FR-239 runs the same check before every
   TT-1, TT-2 and deadlock-freedom proof.
 
+## Shared runtime
+
+A timed position SHALL include its discrete row, zone, elapsed-time and fairness state. Equal discrete rows with different relevant clock constraints remain distinct. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

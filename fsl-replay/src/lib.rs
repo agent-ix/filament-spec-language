@@ -1354,6 +1354,7 @@ pub use model_check::replay::{
     ProtocolTraceSubject, ReplayControls, ReplayRequestInput, StrongFairnessHint,
 };
 pub use model_check::settle::{
+    RuntimeSettlement,
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_global_conformance,
     settle_model_check, settle_model_check_observing, settle_model_check_over_stutter_closure,

@@ -228,6 +228,10 @@ rules apply to infinite-trace clauses.
   refutation's basis is `closed-scope` and its method exhaustive
   exploration of the trap's closure.
 
+## Shared runtime
+
+An existential search SHALL retain distinct reachable choices and a liftable satisfying path. An incomplete search without a witness cannot establish impossibility. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 Evidence-specific assertions below apply when their evidence writing or

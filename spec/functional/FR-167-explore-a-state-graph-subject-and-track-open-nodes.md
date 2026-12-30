@@ -192,6 +192,10 @@ pub enum RunEnd {
   subject, the items, the limits and the selected reductions, independent of
   `workers`.
 
+## Shared runtime
+
+An open node SHALL retain its own observation context. An unavailable successor or an undefined observation cannot be inferred to be a false predicate or a closed node. See [FR-1097-AC-10](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

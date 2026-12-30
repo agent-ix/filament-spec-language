@@ -689,6 +689,10 @@ this requirement's ACs and to TC-453 to TC-455. None carries FSpec's
 `TC-210` or `FR-181-AC-*` ids, which name different artifacts in this
 repository (this repository's TC-210 is a witness-envelope case).
 
+## Shared runtime
+
+Discovery SHALL compare complete borrowed keys before retaining a row. A later worker may finish first, but only the next contiguous ordered prefix may publish its predecessor and successors. See [FR-1097-AC-8](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

@@ -7,13 +7,15 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-101, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-120, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-1070, type: depends_on }
+  - { target: ix://agent-ix/filament-spec-language/FR-126, type: depends_on }
+  - { target: ix://agent-ix/filament-spec-language/FR-127, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-1071, type: depends_on }
 ---
 # FR-1097: Define exact product rows and visitor lifetimes
 
 ## Description
 
-This requirement defines an additive, borrowed visitor contract for EN-1
+This requirement defines the shared borrowed visitor contract for EN-1
 model and product data. It permits consumers to visit exact rows without
 materializing a second owned copy of each model state or product. It does not
 change FR-101 exploration semantics, FR-1070 native admission, or the
@@ -150,8 +152,7 @@ The new visitor path SHALL not require callers to own a materialized row or
 edge vector. The visitor SHALL not retain references after return, expose
 mutable access to owner storage, or mutate settlement, proof, or replay state.
 Any owned result that must outlive the visit SHALL be explicitly copied or
-encoded through the existing canonical owner API and charged at the existing
-semantic point.
+encoded through the canonical owner API within the applicable size limits.
 
 An expansion context SHALL be shared only by consumers with identical
 observation and enabledness contexts. Different property obligations may
@@ -179,33 +180,105 @@ scratch across visits in the same request. It SHALL not retain semantic
 results across requests, change canonical ordering, or cause one request's
 budget, cancellation, or proof evidence to affect another request.
 
+## Shared runtime contracts
+
+The following interfaces SHALL share one checked model and one publication
+owner. Immutable prepared data is safe to share across workers. Each worker
+owns its scratch exclusively. A borrow ends before mutation or lease release.
+Construction and growth are fallible. Boundary errors have stable typed codes
+and retain their source. A reader SHALL reject unknown fields, invalid tags,
+out-of-range ordinals and stale ownership before interpreting a payload.
+
+### C1. Rows and values
+
+The evaluator owns the semantic layout. Its lower kernel owns immutable row
+segments, owner-scoped indices and borrowed row and value views. The layout
+SHALL validate schema, length, alignment and zero padding before access.
+Fixed words use little-endian order, least significant chunk first. Presence
+is independent of payload, including nested options and absent fields.
+Ranks retain their checked integer offset or enumeration declaration and
+variant. Binary floats retain the exact representation required by their
+domain. Variable text, bytes, Exact numbers, tuples, records, sequences,
+maps, sets, bags and other compounds use canonical typed values with their
+declared order, arity, multiplicities and equality. Interning SHALL confirm
+semantic equality on collision. Preserve membership, dynamic variant, object
+identity, reference targets and closure, origin shadows and required history.
+Read inline, multiword and indirect values without decoding an entire state.
+Across arenas compare compatible schemas and contents, never index numbers.
+The layout constructor SHALL reject unsupported domains explicitly. Encoding
+fills a caller-owned buffer. Each indirect field names a checked segment,
+offset and length. Its value view borrows the immutable segment for the visit.
+Resolve the declared tag before consuming variant data. An absent value has
+a distinct presence bit and a zero-filled reserved payload. Empty collections
+and present zero values retain their own codes. Interning SHALL return an
+owner-scoped compact index without a per-handle lock. The arena releases
+segments only after their last borrower and retained history owner finish.
+No visit requires restoration from a donor object.
+
+### C2. Discovery
+
+The engine kernel SHALL look up a borrowed full key before any retained copy.
+One owner publishes only the contiguous ready prefix in original root and
+canonical parent and edge order. New insertion atomically publishes key,
+stable product ID and immutable predecessor. A repeated key returns the same
+ID and leaves its predecessor unchanged. A root records its original ordinal.
+A child records parent ID, action occurrence, choice, origin delta and any
+inverse permutation needed for a concrete witness. Dense, sparse and spilled
+stores SHALL visit in discovery order, pin spilled data only during borrowed
+access, and retain history through witness selection. Failure publishes no
+partial entry. Approximate fingerprint completion cannot prove closure.
+
+### C3. Actions
+
+A prepared action SHALL select an interpreter or an injected compiler using
+checked operation identity and typed capability assessment before execution.
+Expand once from a borrowed parent and full observation context. Preserve
+candidate ordinal independently of committed edge order, including equal
+occurrences. Each step lends canonical post-state bytes, operation, receiver,
+ordered arguments and ranks, selected result, frame choice, effects and
+origin delta. A sink can probe those bytes before copying or decoding.
+Complete parent findings precede admission of any successor of that parent.
+Bound oversized parents with ordered continuations or spill, retaining
+ordinal continuity. A disabled action emits no edge. An enabled self-loop
+does. Preserve undefined, refusal, findings and provider failure separately.
+Enforce actual candidate and search limits. Never invent a semantic finding
+from a provider fault.
+
+### C4. Predicates
+
+Bind every applicable clause occurrence and conforming receiver in semantic
+order. A direct, compiled or interpreted predicate SHALL receive the same
+binding, phase, predecessor, candidate, result, choice, observation history,
+clock selection and constraint context where applicable. Preserve exact
+arithmetic, comparison domains, definedness and short-circuit precedence.
+True, false, undefined and refusal are distinct readings. Execution failure
+escapes separately. Cache a reading only under the complete observation key.
+
+### C5. Products
+
+The engine kernel SHALL admit zero, one or many ordered initial and successor
+positions through borrowed visitors. A position combines its concrete row
+with the entire consumer component defined above. Preserve branching,
+duplicate edges and all applicable bindings, residuals, horizons, fairness,
+ordered copies, aliasing, alignment, hidden candidates, scheduler choices,
+objective state, exact weights, rewards, zones and clock history. Specialists
+own their mathematics. TL consumes its own discrete input and imports no FSL.
+FR-127 owns C6 settlement and witness reconstruction.
+
 ## Compatibility and fallback
 
-The visitor and existing materialized adapters SHALL expose the same
-canonical ModelRow and ProductRow identities, ordered raw enabledness,
-EdgeRange contents, first-parent ordinals, typed findings, stops, and
-diagnostics for the same admitted request. Adapter selection SHALL not change
-semantic limits or the point at which they are charged.
-
-The **materialized adapter** is the existing EN-1 path that constructs the
-owned model/product/edge values expected by its current consumer. The
-**visitor adapter** is the additive borrowed path defined here. An
-implementation SHALL preserve both entry contracts while either is selected
-for qualification; callers SHALL not be forced to adopt visitor lifetimes
-before the visitor profile is admitted. The contract freezes observable
-identity, ordering, errors, and ownership semantics, not a particular Rust
-trait spelling or storage container.
-
-Before admission to a visitor profile, dispatch SHALL select the existing
-exact generic implementation for a request whose model, value shape, product
-component, property view, or requested capability is known to be outside
-that profile. This preflight selection covers the complete request.
+Implementations SHALL agree on values, errors, verdicts, findings, canonical
+order, value-size refusals and search-bound stops. They need not reproduce
+dispatch counts, resource accounting, poll locations or operational stop
+points. Before admission a typed capability decline selects the exact
+interpreter for the affected action or predicate. Unsupported request
+semantics retain their named disposition.
 After visitor admission or visitor preparation begins, the route is fixed:
 the provider SHALL return the existing typed result for any semantic stop,
 finding, cancellation, deadline, physical allocation failure, or operational
 failure. It SHALL NOT retry or switch to generic execution after any such
 failure, nor after returning a partial result. A fallback selected before
-admission SHALL preserve the generic route's first witness, resource stop,
+admission SHALL preserve the generic route's first witness, search-bound stops,
 and proof strength. FR-1070's exclusions remain in force until the relevant
 profile has separate parity evidence and explicit admission.
 
@@ -216,9 +289,14 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, alignments, joint property-machine states, or quantified witness-set configurations, the visitor and materialized adapters preserve distinct ProductRow identities and produce the same canonical result as the exact generic route. | Test (TC-3319) |
 | FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed precondition outcomes, model-transition set, and retained product edges as independent generic expansion. False and undecided preconditions are not precondition-enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection preserves a true-precondition outcome but contributes no model transition; product-predicate rejection preserves a model transition but contributes no product edge. Fairness/deadlock consumers receive the FR-120 model-transition set before product filtering, including existing protocol-cut rules. | Test (TC-3319) |
 | FR-1097-AC-3 | EdgeRange preserves canonical order, checked occurrence and label identities independently where present, typed synthetic terminal-stutter and stutter-closure identities, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
-| FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result and charges equal to its isolated run. | Test (TC-3319) |
-| FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests known to be outside the visitor profile before admission take the exact generic fallback and preserve its result, first witness, resource stop, and proof strength. Cancellation, physical allocation failure, and other failures after visitor admission return their typed outcome without retrying generic execution. | Test (TC-3319) |
-| FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, stops, and charged limits for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
+| FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result equal to its isolated run. | Test (TC-3319) |
+| FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests known to be outside the visitor profile before admission take the exact generic fallback and preserve its result, first witness, search-bound stops, and proof strength. Cancellation, physical allocation failure, and other failures after visitor admission return their typed outcome without retrying generic execution. | Test (TC-3319) |
+| FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, value-size refusals and search-bound stops for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
+| FR-1097-AC-7 | Borrow inline, multiword and indirect values. Reject foreign IDs and nonzero padding. Equal semantic values in distinct compatible arenas compare equal despite different indices. | Interface inspection and Rust compile controls |
+| FR-1097-AC-8 | Forced collisions keep distinct keys. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order. A failed insertion publishes nothing. | Interface inspection and Rust compile controls |
+| FR-1097-AC-9 | Interpreter and compiler can emit the same ordered borrowed duplicate occurrences and parent findings. A disabled action, a self-loop and a provider fault have distinct dispositions. | Interface inspection and Rust compile controls |
+| FR-1097-AC-10 | Each predicate route accepts the full observation and distinguishes all four readings from execution failure. Changing a relevant binding or phase prevents reuse. | Interface inspection and Rust compile controls |
+| FR-1097-AC-11 | Ordered branching visitors can represent every specialist product. Equal rows with unequal relevant components stay distinct. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 
 ## Dependencies
 

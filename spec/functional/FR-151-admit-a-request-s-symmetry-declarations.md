@@ -117,6 +117,10 @@ pub struct InstanceGroup {
 - **Determinism.** Admission, the group and the instance list SHALL be
   functions of the package, the subject and the declarations.
 
+## Shared runtime
+
+A symmetry reduction SHALL preserve the admitted group and the original root ordinal. A rejected symmetry declaration cannot change membership or publish a predecessor. See [FR-1097-AC-8](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

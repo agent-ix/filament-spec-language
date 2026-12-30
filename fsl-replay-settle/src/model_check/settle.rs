@@ -2,9 +2,9 @@
 //! FR-127 (ADR-018 V-1, V-4 to V-7, LA-3): the one settlement map from an
 //! EN-1 outcome to an FSpec FR-331 terminal record.
 //!
-//! A `Violated` outcome settles `refuted` only when the independent replay
-//! (ADR-018 SM-7) reproduces it against the original checked request.
-//! The caller supplies replay acquisition data. A `Holds` outcome settles only through the core's own checker of
+//! Ordinary settlement uses the exact method result and concrete witness.
+//! When independent checking is selected the caller supplies replay data
+//! for the original request. A checked `Holds` outcome uses the core's checker of
 //! its closure or component certificate, [`check_closure`] or
 //! [`check_components`], which the map runs itself on the outcome's
 //! certificate (ADR-018 PC-3, PC-4): accepted is
@@ -22,6 +22,26 @@ pub(crate) use fsl_replay_base::proof_result::verdict_label::{
 };
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 pub mod record;
+
+/// The C6 boundary consumes one original method result. The caller binds the
+/// subject, output owner and verification services in the settlement context.
+pub trait RuntimeSettlement<T: SubjectTransition = ModelTransition> {
+    /// Record consumed by the analyzer for this subject.
+    type Record;
+    /// Original typed settlement failure, including requested verification.
+    type Error: std::error::Error;
+
+    /// Preserve the exact ordinary outcome and perform only selected work.
+    ///
+    /// # Errors
+    /// Propagate a failed settlement or evidence operation without retry.
+    #[implements("FR-127-AC-22")]
+    fn settle(
+        &mut self,
+        outcome: fsl_replay_base::model_check::outcome::RuntimeOutcome<T>,
+        options: fsl_replay_base::model_check::outcome::VerificationOptions,
+    ) -> Result<Self::Record, Self::Error>;
+}
 use self::record::{
     model_record_cancellation, model_record_from_parts, store_model_record_cancellation,
     ModelCheckRecord,

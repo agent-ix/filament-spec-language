@@ -77,6 +77,10 @@ handling and produce no unverified coverage or witness.
 - [FR-752](./FR-752-generate-model-based-tests-and-shrink-counterexamples.md)
 - FSpec FR-190 owns test generation, native replay and shrinking semantics.
 
+## Shared runtime
+
+Candidate evaluation SHALL retain seeded choice and source occurrence through shrinking. A selected failure remains identifiable without running optional independent replay. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

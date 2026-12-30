@@ -699,6 +699,10 @@ their names coincide. Qualification takes ownership of the product's
 canonical bytes and funds its structured comparison from the attachment's
 output allowance.
 
+## Shared runtime
+
+Output SHALL preserve the actual proof basis and certification. Finite induction omits inapplicable exploration counts. A request for checking alone does not authorize persisted evidence. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 The Counter fixture is FR-620's.

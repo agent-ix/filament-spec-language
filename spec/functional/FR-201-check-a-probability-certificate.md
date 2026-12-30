@@ -1904,6 +1904,10 @@ initial states/bindings and refutations remain outside this profile.
   interpreter allocation boundaries remain outside this narrow raw-state
   proof qualification; this extension does not establish all AC-30.
 
+## Shared runtime
+
+When independent checking is selected the checker SHALL bind exact weighted rows and the objective to the originating request. Ordinary evaluation still establishes the probability claim and cannot label an unchecked result certified. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

@@ -309,6 +309,10 @@ that leads back to a positive state is ranked through its exit.
   refuse before enumeration. A changed `base` member SHALL refuse objective
   mismatch.
 
+## Shared runtime
+
+Every reported interval SHALL retain its exact endpoints, method and completeness. A request to write a partial bound cannot promote it to a checked equality. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+
 ## Acceptance Criteria
 
 Criteria that inspect emitted documents select evidence writing, and criteria
