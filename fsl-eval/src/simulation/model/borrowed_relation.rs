@@ -19,7 +19,7 @@ use crate::simulation::runtime_contract::{
     ExpansionSummary, ObservationContext, RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink,
     TransitionLabel,
 };
-use fsl_eval_kernel::row_view::RowRef;
+use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use ix_trace_rs::implements;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -36,6 +36,7 @@ pub struct BorrowedRelation<'s, 'm> {
     model: NativeModelIr,
     plan: bind::Plan,
     root: PackedModelState,
+    root_anchor: super::SelectedAnchor,
     binding: u64,
 }
 
@@ -49,18 +50,28 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        let [selected] = self.clauses.invariants.as_slice() else {
-            return Ok(None);
-        };
         if !root.admitted_by(&self.observation_owner)
-            || selected.name != invariant
             || !self.input().permits_untimed_native_invariant()
             || !self.native_fixed_population_preflight()
+            || !self.member_bounds.is_empty()
+            || self
+                .clauses
+                .invariants
+                .iter()
+                .filter(|c| c.name == invariant)
+                .count()
+                != 1
         {
             return Ok(None);
         }
-        self.check_package_context_population_bound(root, selected, ctx)
-            .map_err(NativeIrExportError::Model)?;
+        for clause in &self.clauses.invariants {
+            self.check_package_context_population_bound(root, clause, ctx)
+                .map_err(NativeIrExportError::Model)?;
+        }
+        let root_anchor = root
+            .required_anchor()
+            .map_err(NativeIrExportError::Model)?
+            .clone();
         let Some(layout) = self
             .packed_layout(ctx)
             .map_err(NativeIrExportError::Model)?
@@ -77,38 +88,19 @@ impl<'m> ModelSystem<'m> {
         let Some(plan) = bind::Plan::bind(&model, &layout, invariant) else {
             return Ok(None);
         };
-        let reference = &model.layout.references[plan.receiver].reference;
-        if !self
-            .bound_invariants(reference.object_type())
-            .any(|entry| entry.identity == selected.identity && entry.name == selected.name)
+        // All receivers have the same effective type and clause table.
+        let effective = model.layout.objects[0].variants[0].effective.as_ref();
+        if !self.native_actions_match(&model)
+            || !effective.is_some_and(|receiver| {
+                self.bound_invariants(receiver)
+                    .map(|entry| (&entry.identity, &entry.name))
+                    .eq(model
+                        .invariants
+                        .iter()
+                        .map(|entry| (&entry.identity, &entry.name)))
+            })
         {
             return Ok(None);
-        }
-        let Some(actions) = self.bound_actions(reference.object_type()) else {
-            return Ok(None);
-        };
-        if actions.len() != model.operations.len() {
-            return Ok(None);
-        }
-        for (action, operation) in actions.zip(&model.operations) {
-            // State clauses exported by declaring operation must be precisely
-            // the clauses applicable to this receiver. Requires and ensures
-            // are distinct checked bodies outside this initial fragment.
-            if action.operation() != &operation.declaration
-                || action.requires().len() != 0
-                || action.ensures().len() != 0
-                || action.declaration().result().is_some()
-                || !action
-                    .preconditions()
-                    .map(|c| &c.identity)
-                    .eq(operation.preconditions.iter().map(|c| &c.identity))
-                || !action
-                    .postconditions()
-                    .map(|c| &c.identity)
-                    .eq(operation.postconditions.iter().map(|c| &c.identity))
-            {
-                return Ok(None);
-            }
         }
         let Some(root) = layout
             .pack_strict(root.state(), ctx.bounds(), ctx.builder())
@@ -116,11 +108,12 @@ impl<'m> ModelSystem<'m> {
         else {
             return Ok(None);
         };
-        let object = &model.layout.objects[0];
         let present = root
             .with_row_view(|row| {
-                super::native_expansion::read_packed_bits(row.bytes(), object.presence_bit, 1)
-                    == Some(1)
+                model.layout.objects.iter().all(|object| {
+                    super::native_expansion::read_packed_bits(row.bytes(), object.presence_bit, 1)
+                        == Some(1)
+                })
             })
             .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?;
         if !present {
@@ -134,6 +127,7 @@ impl<'m> ModelSystem<'m> {
             layout,
             model,
             plan,
+            root_anchor,
             root,
             binding,
         }))
@@ -142,16 +136,12 @@ impl<'m> ModelSystem<'m> {
 
 struct Label<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
-    action: usize,
+    index: usize,
 }
 
 impl TransitionLabel for Label<'_, '_, '_> {
     fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
-        Ok(self
-            .relation
-            .system
-            .zero_argument_label(&self.relation.model, self.action, 0, ctx)?
-            .key)
+        Ok(self.relation.label(self.index, ctx)?.key)
     }
 }
 
@@ -167,7 +157,72 @@ impl BorrowedRelation<'_, '_> {
         if self.layout.row_schema() != row.schema() {
             return Err(stop(BROKEN));
         }
-        self.plan.invariant.holds(&self.plan, row)
+        let mut stack = Vec::new();
+        for invariant in &self.plan.invariants {
+            if invariant.property == self.plan.selected
+                && !invariant
+                    .condition
+                    .holds(&self.plan, row, &mut stack, &[], 0)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Visit root violations in clause and reference order.
+    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
+    pub fn visit_root_findings(
+        &self,
+        emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.root
+            .with_row_view(|row| self.visit_findings(row, None, emit))
+            .map_err(|_| stop(BROKEN))?
+    }
+
+    /// Read the post-state and handler anchor from the same issued step.
+    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
+    pub fn visit_step_findings(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+        emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let action = step
+            .occurrence()
+            .index_in(self.binding, parent)
+            .and_then(|index| self.plan.action(index))
+            .ok_or_else(|| stop(BROKEN))?;
+        self.visit_findings(
+            step.post_state(),
+            Some(&self.model.operations[action.operation].operation_text),
+            emit,
+        )
+    }
+
+    fn visit_findings(
+        &self,
+        row: RowRef<'_>,
+        handler: Option<&str>,
+        mut emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let mut stack = Vec::new();
+        for test in &self.plan.invariants {
+            if !test.condition.holds(&self.plan, row, &mut stack, &[], 0)? {
+                emit(super::ModelFinding::InvariantViolated {
+                    clause: self.model.invariants[test.property].name.clone(),
+                    self_object: self.model.layout.references[test.reference]
+                        .reference
+                        .clone(),
+                    anchor: match handler {
+                        Some(name) => super::handler_anchor(name),
+                        None => self.root_anchor.clone(),
+                    },
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// Bind a discovered parent to this relation and its original search bound.
@@ -208,7 +263,7 @@ impl ActionKernel for BorrowedRelation<'_, '_> {
 }
 
 impl BorrowedRelation<'_, '_> {
-    /// Offer enabled alternatives in canonical order without evaluating writes.
+    /// Offer legal alternatives in FR-120 order without constructing successor rows.
     /// The caller can use ChoiceSource over the applicable workload weights.
     #[implements("FR-1097-AC-9")]
     pub fn visit_choices<'a>(
@@ -227,25 +282,48 @@ impl BorrowedRelation<'_, '_> {
             return Err(stop(BROKEN));
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        for (index, action) in self.plan.actions.iter().enumerate() {
-            if index as u64 >= context.candidate_limit {
-                return Err(exhausted(
-                    ExpansionLimit::MaxCandidates,
-                    context.candidate_limit,
-                    context.candidate_limit.saturating_add(1),
-                ));
-            }
-            if action.guard.holds(&self.plan, parent)? {
-                let occurrence = ActionOccurrence::general(
-                    binding,
-                    parent_id,
-                    visit,
-                    NativeRowOrdinal(index as u128),
-                );
-                offer(
-                    &self.model.operations[index].declaration,
-                    BoundChoice { parent, occurrence },
-                )?;
+        let mut stack = Vec::new();
+        let mut results = Vec::new();
+        let mut visited = 0u64;
+        for (action, positions) in self.plan.runs(None)? {
+            // Argument groups may be separated by arbitrarily wide skipped frames.
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let enabled = action.guard.holds(
+                &self.plan,
+                parent,
+                &mut stack,
+                &[],
+                action.binding(positions.start),
+            )?;
+            // A failed guard emits one disabled invocation. The unentered frame
+            // ranks remain reserved for stable identity, not search bounds.
+            let count = if enabled { positions.len() } else { 1 };
+            for (offset, index) in positions.take(count).enumerate() {
+                if offset != 0 && offset % 1024 == 0 {
+                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                }
+                if visited >= context.candidate_limit {
+                    return Err(exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        context.candidate_limit,
+                        context.candidate_limit.saturating_add(1),
+                    ));
+                }
+                visited += 1;
+                if enabled
+                    && action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
+                {
+                    let occurrence = ActionOccurrence::general(
+                        binding,
+                        parent_id,
+                        visit,
+                        NativeRowOrdinal(index as u128),
+                    );
+                    offer(
+                        &self.model.operations[action.operation].declaration,
+                        BoundChoice { parent, occurrence },
+                    )?;
+                }
             }
         }
         Ok(())
@@ -281,7 +359,35 @@ impl BorrowedRelation<'_, '_> {
         let index = occurrence
             .index_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
-        self.system.zero_argument_label(&self.model, index, 0, ctx)
+        self.label(index, ctx)
+    }
+
+    fn label(
+        &self,
+        index: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
+        let action = self.plan.action(index).ok_or_else(|| stop(BROKEN))?;
+        let binding = action.binding(index);
+        let mut arguments = Vec::new();
+        arguments.try_reserve(action.arguments.len()).map_err(|_| {
+            ExpansionFailure::allocation(
+                action
+                    .arguments
+                    .len()
+                    .saturating_mul(std::mem::size_of::<String>()),
+            )
+        })?;
+        for argument in &action.arguments {
+            let filament_exact::FieldValue::Present(value) =
+                argument.domain.field_value(argument.value(binding)?)
+            else {
+                return Err(stop(BROKEN).into());
+            };
+            arguments.push(super::frames::text_of(&value, self.system.typing())?);
+        }
+        self.system
+            .bound_action_label(&self.model, action.operation, action.object, arguments, ctx)
     }
 
     fn visit<S: SuccessorSink>(
@@ -305,100 +411,162 @@ impl BorrowedRelation<'_, '_> {
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut summary = ExpansionSummary::default();
-        let object = &self.model.layout.objects[0];
-        let receiver = &self.model.layout.references[self.plan.receiver].reference;
-        let mut effects = Vec::new();
+        let mut stack = Vec::new();
+        let mut results = Vec::new();
+        let mut values = Vec::new();
+        let mut arguments = Vec::new();
+        let mut ranks = Vec::new();
         let out = &mut scratch.successor;
-        let range = match selection {
+        let selected = match selection {
             Some(occurrence) => {
                 if !occurrence.issued_for(visit) {
                     return Err(stop(BROKEN));
                 }
                 let index = occurrence
                     .index_in(binding, parent_id)
-                    .filter(|i| *i < self.plan.actions.len())
                     .ok_or_else(|| stop(BROKEN))?;
-                index..index + 1
+                Some(index)
             }
-            None => 0..self.plan.actions.len(),
+            None => None,
         };
-        for index in range {
-            let action = &self.plan.actions[index];
-            if summary.candidates >= context.candidate_limit {
-                return Err(exhausted(
-                    ExpansionLimit::MaxCandidates,
-                    context.candidate_limit,
-                    summary.candidates.saturating_add(1),
-                ));
-            }
-            let occurrence = ActionOccurrence::general(
-                binding,
-                parent_id,
-                visit,
-                NativeRowOrdinal(index as u128),
-            );
-            summary.candidates += 1;
-            if !action.guard.holds(&self.plan, parent)? {
-                sink.observe(ExpansionEvent::Disabled {
-                    occurrence: occurrence.disabled(),
-                })?;
-                continue;
-            }
-            effects.clear();
-            effects.try_reserve(action.writes.len()).map_err(|_| {
-                ExpansionFailure::allocation(
-                    action
-                        .writes
-                        .len()
-                        .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
-                )
-            })?;
-            for assignment in &action.writes {
-                effects.push(RowUpdate::Field {
-                    population: &object.identity.population,
-                    object: receiver,
-                    field: &object.variants[0].fields[assignment.field].declaration,
-                    value: &assignment.value,
-                });
-            }
-            self.layout
-                .apply_updates(parent, &effects, out, eval.bounds(), eval.builder())
-                .map_err(|error| match error.code {
-                    RowLayoutErrorCode::Allocation => {
-                        ExpansionFailure::allocation(parent.bytes().len())
-                    }
-                    _ => eval
-                        .bounds()
-                        .poll()
-                        .err()
-                        .map(ExpansionFailure::from_stop)
-                        .unwrap_or_else(|| stop(BROKEN)),
-                })?;
-            let post_state = RowRef::try_from_bytes(out.as_slice(), parent.schema())
-                .map_err(|_| stop(BROKEN))?;
-            let label = Label {
-                relation: self,
-                action: index,
-            };
-            let step = StepRef {
+        for (action, positions) in self.plan.runs(selected)? {
+            // Argument groups may be separated by arbitrarily wide skipped frames.
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let enabled = action.guard.holds(
+                &self.plan,
                 parent,
-                post_state,
-                operation: &self.model.operations[index].declaration,
-                receiver: Some(receiver),
-                arguments: &[],
-                argument_ranks: &[],
-                occurrence,
-                choice: NativeRank::Absent,
-                result: None,
-                effects: &effects,
-                label: &label,
-            };
-            summary.enabled = true;
-            sink.observe(if post_state.bytes() == parent.bytes() {
-                ExpansionEvent::EnabledSelfLoop(step)
-            } else {
-                ExpansionEvent::Enabled(step)
-            })?;
+                &mut stack,
+                &[],
+                action.binding(positions.start),
+            )?;
+            // A failed guard emits one disabled invocation. The unentered frame
+            // ranks remain reserved for stable identity, not search bounds.
+            let count = if enabled { positions.len() } else { 1 };
+            for (offset, index) in positions.take(count).enumerate() {
+                if offset != 0 && offset % 1024 == 0 {
+                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                }
+                if summary.candidates >= context.candidate_limit {
+                    return Err(exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        context.candidate_limit,
+                        summary.candidates.saturating_add(1),
+                    ));
+                }
+                let occurrence = ActionOccurrence::general(
+                    binding,
+                    parent_id,
+                    visit,
+                    NativeRowOrdinal(index as u128),
+                );
+                summary.candidates += 1;
+                if !enabled
+                    || !action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
+                {
+                    sink.observe(ExpansionEvent::Disabled {
+                        occurrence: occurrence.disabled(),
+                    })?;
+                    continue;
+                }
+                let object = &self.model.layout.objects[action.object];
+                let receiver = &self.model.layout.references[action.reference].reference;
+                values.clear();
+                values.try_reserve(results.len()).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        results
+                            .len()
+                            .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
+                    )
+                })?;
+                for (assignment, &result) in action.writes.iter().zip(&results) {
+                    values.push(assignment.domain.field_value(result));
+                }
+                let mut effects = Vec::new();
+                effects.try_reserve(action.writes.len()).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        action
+                            .writes
+                            .len()
+                            .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
+                    )
+                })?;
+                for (assignment, value) in action.writes.iter().zip(&values) {
+                    effects.push(RowUpdate::Field {
+                        population: &object.identity.population,
+                        object: receiver,
+                        field: &object.variants[0].fields[assignment.field].declaration,
+                        value,
+                    });
+                }
+                self.layout
+                    .apply_updates(parent, &effects, out, eval.bounds(), eval.builder())
+                    .map_err(|error| match error.code {
+                        RowLayoutErrorCode::Allocation => {
+                            ExpansionFailure::allocation(parent.bytes().len())
+                        }
+                        _ => eval
+                            .bounds()
+                            .poll()
+                            .err()
+                            .map(ExpansionFailure::from_stop)
+                            .unwrap_or_else(|| stop(BROKEN)),
+                    })?;
+                let post_state = RowRef::try_from_bytes(out.as_slice(), parent.schema())
+                    .map_err(|_| stop(BROKEN))?;
+                let label = Label {
+                    relation: self,
+                    index,
+                };
+                let binding = action.binding(index);
+                arguments.clear();
+                ranks.clear();
+                let requested = action.arguments.len();
+                arguments.try_reserve(requested).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        requested.saturating_mul(std::mem::size_of::<ValueRef<'_>>()),
+                    )
+                })?;
+                ranks.try_reserve(requested).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        requested.saturating_mul(std::mem::size_of::<NativeRank>()),
+                    )
+                })?;
+                for argument in &action.arguments {
+                    let value = argument.value(binding)?;
+                    arguments.push(match argument.domain {
+                        conditions::Domain::Boolean => ValueRef::Bool(value != 0),
+                        conditions::Domain::Integer { .. } => {
+                            ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
+                        }
+                    });
+                    ranks.push(NativeRank::Present(argument.rank(binding)));
+                }
+                let step = StepRef {
+                    parent,
+                    post_state,
+                    operation: &self.model.operations[action.operation].declaration,
+                    receiver: Some(receiver),
+                    arguments: &arguments,
+                    argument_ranks: &ranks,
+                    occurrence,
+                    choice: if action.width == 1 {
+                        NativeRank::Absent
+                    } else {
+                        NativeRank::Present(
+                            ((index - action.positions.start) % action.width) as u128,
+                        )
+                    },
+                    result: None,
+                    effects: &effects,
+                    label: &label,
+                };
+                summary.enabled = true;
+                sink.observe(if post_state.bytes() == parent.bytes() {
+                    ExpansionEvent::EnabledSelfLoop(step)
+                } else {
+                    ExpansionEvent::Enabled(step)
+                })?;
+            }
         }
         Ok(summary)
     }

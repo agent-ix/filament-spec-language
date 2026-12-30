@@ -226,7 +226,9 @@ fn supports_narrow_safety_profile(
     system: &ModelSystem<'_>,
     retained: &fsl_foundation::budget::Budget,
 ) -> bool {
-    if !ir.homogeneous_scalar_receivers() {
+    // A declaration's raw state clauses need not be the complete bound
+    // contract for this receiver. Decline before installing either native path.
+    if !ir.homogeneous_scalar_receivers() || !system.native_scalar_matches(ir) {
         return false;
     }
     let object = &ir.layout.objects[0];

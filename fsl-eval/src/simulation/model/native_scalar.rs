@@ -29,7 +29,14 @@ pub trait NativeScalarPlan: Send + Sync {
     fn action_count(&self) -> u32;
     /// Emit (action index, post-state) in canonical order until false.
     /// Return the number of guard positions actually reached.
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32;
+    ///
+    /// # Errors
+    /// Propagate a failed predicate call instead of treating it as a disabled action.
+    fn expand(
+        &self,
+        parent: u64,
+        emit: &mut dyn FnMut(u32, u64) -> bool,
+    ) -> Result<u32, super::NativeKernelProviderFailure>;
     /// Evaluate once on discovery. None indicates a provider failure.
     fn holds(&self, state: u64) -> Option<bool>;
     /// Recover an emitted action for the selected witness.
@@ -57,15 +64,19 @@ impl NativeScalarPlan for Observed<'_> {
         self.inner.action_count()
     }
 
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
+    fn expand(
+        &self,
+        parent: u64,
+        emit: &mut dyn FnMut(u32, u64) -> bool,
+    ) -> Result<u32, super::NativeKernelProviderFailure> {
         let mut successors = 0;
         let positions = self.inner.expand(parent, &mut |index, row| {
             successors += 1;
             emit(index, row)
-        });
+        })?;
         self.probe.scalar_expanded(successors);
         self.probe.scalar_attempts(positions);
-        positions
+        Ok(positions)
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -187,15 +198,6 @@ impl ModelSystem<'_> {
     /// table before trusting ordinal-only witness labels.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_matches(&self, ir: &NativeModelIr) -> bool {
-        let Some(object) = ir.layout.objects.first() else {
-            return false;
-        };
-        let [variant] = object.variants.as_slice() else {
-            return false;
-        };
-        let Some(effective) = variant.effective.as_ref() else {
-            return false;
-        };
         let [property] = ir.invariants.as_slice() else {
             return false;
         };
@@ -205,6 +207,19 @@ impl ModelSystem<'_> {
         if selected.identity != property.identity || selected.name != property.name {
             return false;
         }
+        ir.operations.iter().all(|op| op.parameters.is_empty()) && self.native_actions_match(ir)
+    }
+
+    pub(super) fn native_actions_match(&self, ir: &NativeModelIr) -> bool {
+        let Some(object) = ir.layout.objects.first() else {
+            return false;
+        };
+        let [variant] = object.variants.as_slice() else {
+            return false;
+        };
+        let Some(effective) = variant.effective.as_ref() else {
+            return false;
+        };
         let apps = self
             .applications
             .get(effective)
@@ -213,36 +228,36 @@ impl ModelSystem<'_> {
         if apps.len() != ir.operations.len() {
             return false;
         }
-        apps.iter().all(|app| {
+        let Some(actions) = self.bound_actions(effective) else {
+            return false;
+        };
+        apps.iter().zip(actions).all(|(app, action)| {
             let Some(op) = ir.operations.iter().find(|op| op.declaration == app.key) else {
                 return false;
             };
-            if !app.declaration.parameters().is_empty()
+            if app.declaration.parameters().len() != op.parameters.len()
                 || app.declaration.result().is_some()
                 || op.operation_text != app.text
-                || !op.parameters.is_empty()
-                || !op.preconditions.is_empty()
+                || action.operation() != &op.declaration
+                || action.requires().len() != 0
+                || action.ensures().len() != 0
             {
                 return false;
             }
-            let mut count = 0;
-            for entry in self.input().state_clauses.iter().filter(|entry| {
-                entry
-                    .operation
-                    .as_ref()
-                    .is_some_and(|(owner, name)| owner == &app.declaring && name == &app.name)
-            }) {
-                if entry.observation != super::Observation::Post
-                    || !op
+            action
+                .preconditions()
+                .map(|entry| (&entry.identity, &entry.name))
+                .eq(op
+                    .preconditions
+                    .iter()
+                    .map(|clause| (&clause.identity, &clause.name)))
+                && action
+                    .postconditions()
+                    .map(|entry| (&entry.identity, &entry.name))
+                    .eq(op
                         .postconditions
                         .iter()
-                        .any(|c| c.identity == entry.identity && c.name == entry.name)
-                {
-                    return false;
-                }
-                count += 1;
-            }
-            count == op.postconditions.len()
+                        .map(|clause| (&clause.identity, &clause.name)))
                 && super::native_export::native_operation_frame(app, &ir.layout, &mut || {
                     Ok::<(), std::convert::Infallible>(())
                 })
@@ -259,16 +274,17 @@ impl ModelSystem<'_> {
         receiver_index: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
-        self.zero_argument_label(ir, index, receiver_index, ctx)
+        self.bound_action_label(ir, index, receiver_index, Vec::new(), ctx)
     }
 
-    /// Shared label construction for a checked operation with no arguments.
+    /// Shared label construction for a checked operation and its typed arguments.
     /// This does not search, run a guard, or re-enumerate any frame.
-    pub(super) fn zero_argument_label(
+    pub(super) fn bound_action_label(
         &self,
         ir: &NativeModelIr,
         index: usize,
         receiver_index: usize,
+        arguments: Vec<String>,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
         use super::ModelKeyError;
@@ -284,11 +300,14 @@ impl ModelSystem<'_> {
             .ok_or_else(malformed)?
             .reference;
         let op = ir.operations.get(index).ok_or_else(malformed)?;
+        if op.parameters.len() != arguments.len() {
+            return Err(malformed().into());
+        }
         let receiver = encode::bounded::reference_text(reference, self.identity_limits(), ctx)?;
         let transition = ModelTransition::new(
             op.operation_text.clone(),
             Some(receiver),
-            Vec::new(),
+            arguments,
             frames::text_limits(),
         )
         .map_err(ModelKeyError::Transition)?;

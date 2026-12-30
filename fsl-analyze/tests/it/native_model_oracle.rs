@@ -3614,7 +3614,8 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     plan.expand(plan.root(), &mut |action, row| {
         successors.push((action, row));
         true
-    });
+    })
+    .unwrap();
     assert_eq!(successors.len(), 1);
     let (action, row) = successors[0];
     assert_eq!(plan.key_bits(), 2);
@@ -3628,7 +3629,8 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     assert_eq!(plan.holds(row), Some(false));
     assert_eq!(plan.action_count(), 1);
     assert_eq!(
-        plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing")),
+        plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing"))
+            .unwrap(),
         1
     );
 }
@@ -3674,7 +3676,8 @@ fn scalar_plan_copies_both_fields_from_the_predecessor() {
             plan.expand(parent, &mut |_, row| {
                 assert!(next.replace(row).is_none());
                 true
-            }),
+            })
+            .unwrap(),
             1
         );
         next.unwrap()
@@ -3730,7 +3733,8 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
     plan.expand(plan.root(), &mut |_, row| {
         assert!(next.replace(row).is_none());
         true
-    });
+    })
+    .unwrap();
     let row = next.unwrap();
     assert_eq!(plan.scalar_key(row), 1_u64 << 32);
     assert_eq!(plan.holds(plan.root()), Some(true));
@@ -4396,7 +4400,99 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
 fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
-    for x in [0, 2] {
+    check_scalar_receivers(
+        "post Step using v on M::Cell::step { pre(self.v) = 2 and self.v = 1 }\n",
+    );
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+fn scalar_explicit_preconditions_bind_each_receiver_and_require_both_guards() {
+    check_scalar_receivers(concat!(
+        "pre Live using v on M::Cell::step { self.v > 0 }\n",
+        "pre Below using v on M::Cell::step { self.v < 3 }\n",
+        "post Step using v on M::Cell::step { self.v = 1 }\n",
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-2")]
+fn scalar_imported_contracts_decline_before_compiler_installation() {
+    use filament_semantic_value::checking::CheckMode;
+    use serde_json::json;
+
+    for kind in ["pre", "post"] {
+        let model = Model {
+            package: "test/native-contract",
+            alias: "M",
+            object: "Cell",
+            population: "Cells",
+            symmetric: false,
+            fields: vec![Field {
+                name: "v",
+                range: Some((0, 3)),
+            }],
+            operations: vec![Operation {
+                name: "step",
+                modifies: &["v"],
+            }],
+        };
+        let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
+        let source = json!({
+            "sourceIdentity": "ix://test/native-contract/spec", "path": "contract.fspec",
+            "startLine": 3, "startColumn": 1
+        });
+        let cell = &mut document["types"][1];
+        cell["operations"][0][kind] = json!(["Blocked"]);
+        cell["clauses"] = json!([{
+            "identity": "ix://test/native-contract/Cell/Blocked", "clauseId": "Blocked",
+            "language": "filament", "text": "false",
+            "origin": {"source": source}, "sourceSpan": source
+        }]);
+        let world = World::from_model_document(
+            model,
+            serde_json::to_vec(&document).unwrap(),
+            "",
+            concat!(
+                "post Move using v on M::Cell::step { self.v = 1 }\n",
+                "invariant Safe using v on M::Cell at current { self.v != 1 }\n"
+            ),
+            &[&[("x", &[("v", 0)])]],
+            CheckMode::Linked,
+        );
+        let (expected, _) = invariant_for_keys(
+            &world,
+            1,
+            ModelCheckLimits::default(),
+            false,
+            None,
+            Some("no-compiler"),
+            &["x"],
+        );
+        let (actual, probe) = invariant_for_keys(
+            &world,
+            1,
+            ModelCheckLimits::default(),
+            true,
+            None,
+            Some("no-layout"),
+            &["x"],
+        );
+        assert_eq!(std::mem::discriminant(&actual), std::mem::discriminant(&expected));
+        assert_eq!(actual.stats().product_states, expected.stats().product_states);
+        assert_eq!(actual.stats().product_edges, actual.stats().stutter_edges);
+        assert_eq!(actual.stats().product_edges, expected.stats().product_edges);
+        assert_eq!(
+            probe
+                .scalar_parents
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+    }
+}
+
+fn check_scalar_receivers(operation: &str) {
+    for x in [0, 2, 3] {
         let model = Model {
             package: "test/native-scalar-receivers",
             alias: "M",
@@ -4416,10 +4512,7 @@ fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
         let root: [Object<'_>; 2] = [("y", &[("v", 2)]), ("x", &first)];
         let world = World::new(
             model,
-            concat!(
-                "post Step using v on M::Cell::step { pre(self.v) = 2 and self.v = 1 }\n",
-                "invariant Safe using v on M::Cell at current { self.v != 1 }\n",
-            ),
+            &format!("{operation}invariant Safe using v on M::Cell at current {{ self.v != 1 }}\n"),
             &[&root],
         );
         let keys = &["x", "y"];
@@ -4480,6 +4573,135 @@ fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
 fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
     use fsl_bench::field_fixture::{fixture, Family, Variant};
+    compare_borrowed_edges(fixture(Family::TwoPhaseCommit, 2, Variant::Split), 18);
+}
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_guard_and_simultaneous_writes_read_the_same_signed_parent() {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    source.integers[0].1 = -1;
+    source
+        .fields
+        .push(("previous".into(), source.fields[0].1.clone()));
+    source.operations[0].modifies.push("previous".into());
+    source.objects[0].1.push(("previous".into(), -1));
+    source.body = concat!(
+        "pre Live using v on M::Cell::step { self.v < 3 }\n",
+        "post Move using v on M::Cell::step { ",
+        "self.v = pre(self.v) + 1 and self.previous = pre(self.v) }\n",
+        "invariant TypeSafety using v on M::Cell at current { ",
+        "self.previous + 1 = self.v + 0 }\n",
+    )
+    .into();
+    compare_borrowed_edges(source, 4);
+}
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_advance_binds_each_receiver_to_its_own_fields() {
+    let mut source = fsl_bench::mc::ring(2, 3, false, "");
+    source.objects.reverse();
+    source.body = concat!(
+        "pre Live using v on M::Cell::step { self.v < 2 }\n",
+        "post Move using v on M::Cell::step { self.v = pre(self.v) + 1 }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
+    )
+    .into();
+    compare_borrowed_edges(source, 9);
+}
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_residual_keeps_two_distinct_successors_for_the_same_label() {
+    let mut source = fsl_bench::mc::ring(1, 3, false, "");
+    source.body = concat!(
+        "post Move using v on M::Cell::step { self.v != pre(self.v) }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
+    )
+    .into();
+    compare_borrowed_positions(source, 3, 3);
+}
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_failed_guard_does_not_enter_the_frame() {
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    };
+    use fsl_eval::simulation::ExpansionFailure;
+
+    let mut source = fsl_bench::mc::ring(1, 64, false, "");
+    source.operations.push(fsl_bench::world::Operation {
+        name: "blocked".into(),
+        modifies: vec!["v".into()],
+        parameters: vec![],
+    });
+    source.body = concat!(
+        "pre Closed using v on M::Cell::blocked { self.v > 0 }\n",
+        "post Advance using v on M::Cell::step { self.v = 1 }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 63 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let mut request = world.simulation();
+    request.limits.expansion.max_candidates = 2;
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(request, &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let relation = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+
+    #[derive(Default)]
+    struct Positions(Vec<(bool, u128)>);
+    impl SuccessorSink for Positions {
+        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+            self.0.push(match event {
+                ExpansionEvent::Disabled { occurrence } => (false, occurrence.ordinal().0),
+                ExpansionEvent::Enabled(step) => (true, step.occurrence().ordinal().0),
+                other => panic!("unexpected event {other:?}"),
+            });
+            Ok(())
+        }
+    }
+    relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut choices = Vec::new();
+            relation
+                .visit_choices(&context, &ctx, |_, choice| {
+                    choices.push(choice.occurrence().ordinal().0);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(choices, [64]);
+            let mut sink = Positions::default();
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let summary = relation
+                .expand(row, &context, &mut ctx, &mut scratch, &mut sink)
+                .unwrap();
+            assert_eq!(summary.candidates, 2);
+            assert_eq!(sink.0, [(false, 0), (true, 64)]);
+        })
+        .unwrap();
+}
+
+fn compare_borrowed_edges(source: fsl_bench::world::Model, expected_states: usize) {
+    let positions = source.operations.len() * source.objects.len();
+    compare_borrowed_positions(source, expected_states, positions);
+}
+
+fn compare_borrowed_positions(
+    source: fsl_bench::world::Model,
+    expected_states: usize,
+    positions: usize,
+) {
     use fsl_eval::simulation::runtime_contract::{
         ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
     };
@@ -4500,6 +4722,16 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
                     occurrence
                 }
                 ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                    if !step.arguments().is_empty() {
+                        use fsl_eval::simulation::NativeRank;
+                        let ordinal = step.occurrence().ordinal().0;
+                        assert_eq!(step.arguments().len(), 2);
+                        assert_eq!(ordinal % 2, 1);
+                        assert_eq!(
+                            step.argument_ranks(),
+                            &[NativeRank::Present(ordinal / 2), NativeRank::Present(1)]
+                        );
+                    }
                     self.edges.push((
                         step.encode_transition(self.ctx).unwrap().to_vec(),
                         step.post_state().bytes().to_vec(),
@@ -4513,7 +4745,6 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
             Ok(())
         }
     }
-    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
             .unwrap();
@@ -4587,8 +4818,8 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
                 for disabled in &actual.disabled {
                     assert!(relation.retained_label(*disabled, ordinal, &keys).is_err());
                 }
-                assert_eq!(summary.candidates, source.operations.len() as u64);
-                assert_eq!(actual.positions, source.operations.len() as u128);
+                assert_eq!(summary.candidates, positions as u64);
+                assert_eq!(actual.positions, positions as u128);
                 assert_eq!(summary.enabled, !oracle.successors.is_empty());
                 assert_eq!(choices.len(), actual.edges.len());
                 for (choice, expected) in choices.into_iter().zip(&actual.edges) {
@@ -4624,10 +4855,15 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
             queue.push_back(state);
         }
         expected.sort();
+        if source.objects.len() > 1 {
+            // The two-receiver fixture supplies c1 before c0. Their ASCII
+            // labels have the same order as the raw receiver identities.
+            assert_eq!(actual.edges, expected);
+        }
         actual.edges.sort();
         assert_eq!(actual.edges, expected);
     }
-    assert_eq!(seen.len(), 18);
+    assert_eq!(seen.len(), expected_states);
 
     let original = system.initial_states(&ctx).unwrap()[0].clone();
     let independent =
@@ -4658,7 +4894,14 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
         .borrowed_relation(new_root, "TypeSafety", &mut ctx)
         .unwrap()
         .is_some());
+}
 
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_commit_detects_an_invalid_initial_participant() {
+    use fsl_bench::field_fixture::{fixture, Family, Variant};
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
     let mut invalid = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let participant = invalid.objects[0]
         .1
@@ -4686,4 +4929,64 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
         .unwrap()
         .findings
         .is_empty());
+}
+
+#[test]
+#[trace("FR-120-AC-5", "FR-1097-AC-10")]
+fn borrowed_selected_invariant_is_independent_of_ordered_findings() {
+    let mut source = fsl_bench::mc::ring(2, 3, false, "");
+    source.objects.reverse();
+    source.body = concat!(
+        "post Move using v on M::Cell::step { self.v = 1 }\n",
+        "invariant Zed using v on M::Cell at current { self.v > 1 }\n",
+        "invariant Selected using v on M::Cell at current { self.v <= 1 }\n",
+        "invariant Alpha using v on M::Cell at current { self.v != 0 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let relation = system
+        .borrowed_relation(&initial, "Selected", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let oracle = system.successors(&initial, &mut ctx).unwrap();
+    assert_eq!(oracle.findings.len(), 4);
+    assert!(relation
+        .root()
+        .with_row_view(|row| relation.holds(row))
+        .unwrap()
+        .unwrap());
+    let mut actual = Vec::new();
+    relation
+        .visit_root_findings(|finding| {
+            actual.push(finding);
+            Ok(())
+        })
+        .unwrap();
+    assert!(system
+        .findings_equal(&actual, &oracle.findings, ctx.bounds(), ctx.builder())
+        .unwrap());
+}
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_argument_choices_recover_typed_labels_and_post_states() {
+    let mut source = fsl_bench::mc::ring(1, 3, false, "");
+    source.operations[0].parameters = vec![
+        ("destination".into(), source.fields[0].1.clone()),
+        ("allowed".into(), fsl_bench::world::BOOLEAN.into()),
+    ];
+    source.body = concat!(
+        "pre Live using v on M::Cell::step { allowed and destination != self.v }\n",
+        "post Move using v on M::Cell::step { self.v = destination }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
+    )
+    .into();
+    compare_borrowed_positions(source, 3, 6);
 }

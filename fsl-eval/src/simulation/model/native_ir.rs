@@ -1422,6 +1422,7 @@ impl NativeClause {
         declaration: DeclarationKey,
         parameters: Vec<NativeParameter>,
         observation: NativeObservation,
+        guards: &[NativeClause],
         artifact_id: Option<String>,
         coordinates: Option<SourceCoordinates>,
         mut field_index: impl FnMut(&filament_semantic_value::declaration::FieldRef) -> Option<u32>,
@@ -1509,7 +1510,7 @@ impl NativeClause {
             });
         }
         let root = body.root().id().index();
-        checked_narrowing::prove(&mut nodes, root, &narrowings, meter)?;
+        checked_narrowing::prove(&mut nodes, root, &narrowings, &parameters, guards, meter)?;
         Ok(Self {
             name,
             identity: identity.clone(),
@@ -1542,6 +1543,7 @@ impl NativeClause {
         declaration: DeclarationKey,
         parameters: Vec<NativeParameter>,
         observation: NativeObservation,
+        guards: &[NativeClause],
         artifact_id: Option<String>,
         coordinates: Option<SourceCoordinates>,
         mut field_index: impl FnMut(&filament_semantic_value::declaration::FieldRef) -> Option<u32>,
@@ -1626,7 +1628,7 @@ impl NativeClause {
             });
         }
         let root = projection.root();
-        checked_narrowing::prove(&mut nodes, root, &narrowings, meter)?;
+        checked_narrowing::prove(&mut nodes, root, &narrowings, &parameters, guards, meter)?;
         let Ok(root_index) = u32::try_from(root) else {
             return Err(NativeIrExportError::UnrepresentableLayout);
         };
