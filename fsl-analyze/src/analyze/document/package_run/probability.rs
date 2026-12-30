@@ -332,6 +332,7 @@ mod tests {
             definition_catalog: &catalog,
         };
         let reads = ClaimReads {
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             exec: &exec,
             package: &bare,
             input: Some(&input),

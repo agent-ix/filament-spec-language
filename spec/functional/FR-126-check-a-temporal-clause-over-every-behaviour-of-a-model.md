@@ -102,7 +102,6 @@ pub struct ModelCheckRequest<'a> {
     pub max_depth: Option<usize>,           // the search horizon k
     pub max_live_instances: Option<u64>,    // FR-209: method bound
     pub workers: usize,                     // Own worker rule and FR-255: `model_check.workers`, default 1
-    pub verification: VerificationOptions,  // FR-127, both choices default false
     pub fingerprint: Option<FingerprintOptions>, // None is exact state-key identity
     pub spill_memory_ceiling_bytes: Option<u64>,   // None keeps frontier and seen set in memory
     pub max_store_buffer: Option<u64>,      // FR-225: method bound
@@ -145,12 +144,12 @@ in this model-checking lane, independent of item kind and request adapter. Each
 adapter carries both options into every underlying state or product search; it
 does not silently fall back to exact in-memory search for a route or an alias.
 
-FR-127's `VerificationOptions` separates `independent_check` from
-`write_evidence`. Construct proof material when either operation requires it.
-Only the first selects certificate checking or independent replay. Only the
-second selects persisted evidence. With both off the method still establishes
-its claim or constructs its concrete refutation. Neither changes candidate
-order or search bounds.
+The request adapter passes the paired `EvidenceMode` separately to the engine (FR-127). `Off` is the default; `Checked`
+requests both evidence construction/emission and independent checking where
+the selected route supports them. The request does not expose separate
+check-only or write-only switches. Mathematical conditions for the answer,
+concrete witness construction, candidate order, and search bounds are the
+same in both modes.
 
 | Search route | Request and forwarding | Clean inexact completion owner | Requested replay and settlement owner |
 | --- | --- | --- | --- |
@@ -260,7 +259,7 @@ refused before exploration.
   `Closure(ClosureCertificate)` for a safety item and
   `Component(ComponentCertificate)` for a TP-4 item (ADR-018 PC-3, PC-4);
 - `Violated(TemporalCounterexample)`: the canonical counterexample (§
-  "Counterexamples"), which is independently replayed only when `independent_check` is
+  "Counterexamples"), which is independently replayed only when `EvidenceMode::Checked` is
   requested (FR-128) (V-4),
   including one whose `kind` is `UndefinedEvaluation{where, cause}`;
 - `BoundReached { depth }`: the run completed its search horizon
@@ -768,7 +767,7 @@ Temporal positions SHALL retain the concrete row, binding, residual, fairness, h
 
 ## Acceptance Criteria
 
-Evidence-specific assertions below use both verification choices; the remaining
+Evidence-specific assertions below use `EvidenceMode::Checked`; the remaining
 assertions use the default options and expect the semantic outcome without
 certificate construction, evidence writing, or independent checking.
 

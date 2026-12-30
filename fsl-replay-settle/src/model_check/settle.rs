@@ -26,11 +26,14 @@ pub mod record;
 /// The C6 boundary consumes one original method result. The caller binds the
 /// subject, output owner and verification services in the settlement context.
 pub trait RuntimeSettlement<T: SubjectTransition = ModelTransition> {
+    /// Only this engine's opaque checked result may enter this settlement.
+    type BoundOutcome: fsl_replay_base::model_check::outcome::BoundRuntimeOutcome<T>;
     /// Record consumed by the analyzer for this subject.
     type Record;
     /// Original typed settlement failure, including requested verification.
     type Error: std::error::Error;
 
+    /// Verify the original subject and claim owners before consuming the result.
     /// Preserve the exact ordinary outcome and perform only selected work.
     ///
     /// # Errors
@@ -38,8 +41,8 @@ pub trait RuntimeSettlement<T: SubjectTransition = ModelTransition> {
     #[implements("FR-127-AC-22")]
     fn settle(
         &mut self,
-        outcome: fsl_replay_base::model_check::outcome::RuntimeOutcome<T>,
-        options: fsl_replay_base::model_check::outcome::VerificationOptions,
+        outcome: Self::BoundOutcome,
+        mode: fsl_foundation::evidence::EvidenceMode,
     ) -> Result<Self::Record, Self::Error>;
 }
 use self::record::{

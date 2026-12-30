@@ -264,7 +264,7 @@ The command library SHALL expose a scoped admitted analyze execution boundary af
 
 ## Shared runtime
 
-Admission SHALL resolve `verification.independent_check` and `verification.write_evidence` as separate Boolean fields. Omission selects neither. Reject unknown verification members and preserve explicit search limits through engine dispatch. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
+When the request omits `evidence`, admission SHALL select `EvidenceMode::Off`. The only accepted explicit setting is `"evidence": "checked"`, which selects `EvidenceMode::Checked` and pairs evidence emission with independent checking where supported. Reject duplicate keys, explicit `"off"`, other values and unknown members, including `verification`, `independent_check` and `write_evidence`. Preserve explicit search limits through engine dispatch. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
 
 ## Acceptance Criteria
 

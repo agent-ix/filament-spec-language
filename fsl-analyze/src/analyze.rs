@@ -70,32 +70,58 @@ mod runtime_contract {
     use super::{EngineReport, ModelCheckRecord, TemporalCounterexample};
     use fsl_engine_kernel::model_check::graph::ProductStateId;
     use fsl_replay_base::model_check::{
-        counterexample::DiscoveryHistory,
-        outcome::{RuntimeOutcome, VerificationOptions},
+        counterexample::{DiscoveryHistory, WitnessEnd, WitnessSelection},
+        outcome::{BoundRuntimeOutcome, RuntimeOutcome},
     };
     use ix_trace_rs::trace;
 
     struct History;
 
     impl DiscoveryHistory for History {
-        type End = ProductStateId;
+        type State = ProductStateId;
+        type Edge = std::convert::Infallible;
         type Error = std::io::Error;
 
-        fn reconstruct(&self, _: Self::End) -> Result<TemporalCounterexample, Self::Error> {
+        fn validate_end(
+            &self,
+            _: &WitnessSelection<Self::State, Self::Edge>,
+        ) -> Result<(), Self::Error> {
             Err(std::io::ErrorKind::InvalidData.into())
+        }
+
+        fn reconstruct(_: WitnessEnd<'_, Self>) -> Result<TemporalCounterexample, Self::Error> {
+            Err(std::io::ErrorKind::InvalidData.into())
+        }
+    }
+
+    // Only the concrete engine can publish its own subject/claim/result bundle.
+    enum CheckedResult {}
+    impl BoundRuntimeOutcome for CheckedResult {
+        type Subject = fsl_eval::model_subject::ModelSubject<'static>;
+        type Claim = fsl_replay_base::model_check::item::ModelCheckItem<'static>;
+
+        fn subject(&self) -> &Self::Subject {
+            match *self {}
+        }
+        fn claim(&self) -> &Self::Claim {
+            match *self {}
+        }
+        fn outcome(&self) -> &RuntimeOutcome {
+            match *self {}
         }
     }
 
     struct Settlement;
 
     impl fsl_replay::RuntimeSettlement for Settlement {
+        type BoundOutcome = CheckedResult;
         type Record = Box<ModelCheckRecord>;
         type Error = fsl_replay::ModelCheckSettlementError;
 
         fn settle(
             &mut self,
-            _: RuntimeOutcome,
-            _: VerificationOptions,
+            _: Self::BoundOutcome,
+            _: fsl_foundation::evidence::EvidenceMode,
         ) -> Result<Self::Record, Self::Error> {
             unreachable!("compile-only settlement adapter")
         }
@@ -106,7 +132,7 @@ mod runtime_contract {
     fn settlement_and_history_types_join_at_the_analyzer() {
         fn bind<H, S>(_: &H, _: &mut S)
         where
-            H: DiscoveryHistory<End = ProductStateId>,
+            H: DiscoveryHistory<State = ProductStateId>,
             S: fsl_replay::RuntimeSettlement<Record = Box<ModelCheckRecord>>,
         {
             let _compose: fn(Box<ModelCheckRecord>) -> EngineReport = EngineReport::Model;

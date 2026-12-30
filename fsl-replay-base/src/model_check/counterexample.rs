@@ -29,14 +29,70 @@ use crate::witness_payload::FamilyPayload;
 
 pub mod refinement;
 
+/// Concrete selection requested from the owning discovery history. Its
+/// identifiers must be checked against that history before issuing an end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WitnessSelection<State, Edge> {
+    /// A concrete root or reached state.
+    State(State),
+    /// A particular transition occurrence, including duplicate edges.
+    Transition(Edge),
+    /// The prefix endpoint and the closing edge of a temporal loop.
+    Loop {
+        /// First state of the repeating segment.
+        entry: State,
+        /// Last transition, which returns to the entry state.
+        closing: Edge,
+    },
+}
+
+/// A validated endpoint borrowed from a particular live history. The
+/// history implementation keeps the local selection type opaque.
+pub struct WitnessEnd<'h, H: DiscoveryHistory<T> + ?Sized, T: SubjectTransition = ModelTransition> {
+    history: &'h H,
+    selection: WitnessSelection<H::State, H::Edge>,
+}
+
+impl<'h, H: DiscoveryHistory<T> + ?Sized, T: SubjectTransition> WitnessEnd<'h, H, T> {
+    /// The reconstruction implementation receives the validated selection
+    /// and its original history together, with no independent receiver.
+    pub fn into_parts(self) -> (&'h H, WitnessSelection<H::State, H::Edge>) {
+        (self.history, self.selection)
+    }
+
+    /// Reconstruct only through the history that validated the selection.
+    #[implements("FR-127-AC-22")]
+    pub fn reconstruct(self) -> Result<TemporalCounterexample<T>, H::Error> {
+        H::reconstruct(self)
+    }
+}
+
 /// Borrow the selected predecessor history before the discovery owner
 /// releases it. The engine supplies its own end identifier so replay base
 /// does not depend on a particular graph implementation.
 pub trait DiscoveryHistory<T: SubjectTransition = ModelTransition> {
-    /// Identifier validated by this history owner.
-    type End;
+    /// Store-issued state identity.
+    type State;
+    /// Store-issued transition occurrence.
+    type Edge;
     /// Typed history, witness construction or cancellation failure.
     type Error: std::error::Error + Send + Sync + 'static;
+
+    /// Check membership, connectivity and the loop boundary in this history.
+    fn validate_end(
+        &self,
+        selection: &WitnessSelection<Self::State, Self::Edge>,
+    ) -> Result<(), Self::Error>;
+
+    /// Pin a validated selection to its issuing history.
+    #[implements("FR-127-AC-22")]
+    fn select(
+        &self,
+        selection: WitnessSelection<Self::State, Self::Edge>,
+    ) -> Result<WitnessEnd<'_, Self, T>, Self::Error> {
+        self.validate_end(&selection)?;
+        Ok(WitnessEnd { history: self, selection })
+    }
 
     /// Lift the original root, concrete occurrences, choices, exact keys
     /// and loop boundary into the existing witness representation.
@@ -44,7 +100,7 @@ pub trait DiscoveryHistory<T: SubjectTransition = ModelTransition> {
     /// # Errors
     /// Reject a foreign end, broken chain or unavailable retained row.
     #[implements("FR-127-AC-22")]
-    fn reconstruct(&self, end: Self::End) -> Result<TemporalCounterexample<T>, Self::Error>;
+    fn reconstruct(end: WitnessEnd<'_, Self, T>) -> Result<TemporalCounterexample<T>, Self::Error>;
 }
 pub use refinement::{MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection};
 
