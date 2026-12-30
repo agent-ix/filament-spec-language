@@ -146,7 +146,12 @@ loop is never reported as a violation.
 - Under a bounded profile, the evaluator SHALL read a lasso only when the
   lasso is a `Lasso::Model` over a protocol subject (ADR-027) and no step of
   its loop, and no step that closes the loop, is counted (ADR-027 PB-3: an
-  operation, event, send or receive, or the terminal stutter step).
+  operation, event, send or receive, or the terminal stutter step). For a
+  checked protocol request this exception SHALL be carried by the C5
+  `CompleteLoopObservation` and its checker-issued
+  `ZeroCountProtocolAdmission` (FR-1097-AC-11), bound to that request and
+  complete loop including closure. The evaluator SHALL NOT infer the
+  exception from a single edge's uncounted flag.
 - Under a bounded profile, the evaluator SHALL refuse every other lasso with
   `unsupported_construct`/`expression-form` (`LassoUnderBoundedProfile`),
   with no truth value: every `Lasso::Observed` (an observation carries no

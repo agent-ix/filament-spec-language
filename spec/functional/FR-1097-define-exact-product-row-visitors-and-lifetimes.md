@@ -357,6 +357,37 @@ candidate ordinal independently of committed edge order, including equal
 occurrences. Each step lends canonical post-state bytes, operation, receiver,
 ordered arguments and ranks, selected result, frame choice, effects and
 origin delta. A sink can probe those bytes before copying or decoding.
+The producer SHALL lend the original mutable `EvalContext` to the sink for
+the duration of each event callback. The callback SHALL observe the
+producer-issued `StepRef` and this context together. `SuccessorSink` SHALL
+declare an associated error type that can represent `ExpansionFailure`, and
+`ActionKernel::expand` and `execute_choice` SHALL propagate that sink error
+without erasing it. A row-key consumer SHALL use `RowKeyExpansionError` to
+preserve the complete `RowLayoutError`, including its stable code and any
+original stop, alongside ordinary key and expansion failures.
+
+```rust
+trait SuccessorSink {
+    type Error: From<ExpansionFailure>;
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error>;
+}
+
+trait ActionKernel {
+    fn expand<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+    ) -> Result<ExpansionSummary, S::Error>;
+}
+```
+
 Complete parent findings precede admission of any successor of that parent.
 Bound oversized parents with ordered continuations or spill, retaining
 ordinal continuity. A disabled action emits no edge. An enabled self-loop
@@ -406,13 +437,12 @@ fn retain(&self, owner: &mut RowOwner) -> Result<RetainedStep, ExpansionFailure>
 
 fn execute_choice<S: SuccessorSink>(
     &self,
-    parent: RowRef<'_>,
     choice: BoundChoice<'_>,
     context: &ObservationContext<'_>,
     eval: &mut EvalContext<'_>,
     scratch: &mut ExpansionScratch<'_>,
     sink: &mut S,
-) -> Result<(), ExpansionFailure>;
+) -> Result<ExpansionSummary, S::Error>;
 
 fn visit_effects(
     &self,
@@ -492,6 +522,20 @@ stutter decisions, and `classify` for terminal observations and acceptance
 conditions when their mathematics requires those readings. These operations
 SHALL preserve duplicate edges and the complete context owner.
 
+When a checked protocol product supplies a bounded-profile lasso, its C5
+producer SHALL provide an opaque `CompleteLoopObservation<'a, Request, Edge>`
+bound to the original checked request and exact nonempty ordered loop,
+including its closing edge. Its optional
+`ZeroCountProtocolAdmission<'a, Request, Edge>` SHALL be present only when the
+checked request authorizes that whole loop and the checker verifies that each
+loop edge contributes zero count. Only the checker that validates the whole
+loop may construct this admission. Its private request and edge binding SHALL
+prevent substitution of another request or loop. A consumer SHALL require the
+admission for the protocol exception and SHALL NOT infer it from an edge's
+uncounted flag. The TL boundary SHALL map the checked admission into TL-owned
+types and SHALL continue to refuse ordinary bounded lassos. TL production
+code SHALL NOT depend on FSL.
+
 ## Compatibility and fallback
 
 Implementations SHALL agree on values, errors, verdicts, findings, canonical
@@ -521,9 +565,9 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, value-size refusals and search-bound stops for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
 | FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-8 | Forced collisions keep distinct keys. IDs and predecessor parents from another store are rejected. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order; key and predecessor visitors are fallible and borrowed. A failed insertion publishes nothing and does not materialize an existing candidate. | Interface inspection, owner-mismatch tests, and Rust compile controls |
-| FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Interpreter and compiler emit the same ordered borrowed duplicate occurrences and parent findings from a common prepared-relation owner. A step assembled from another candidate, disabled action, self-loop, undefined/refused result, or provider fault has a distinct typed disposition. Choice execution uses the existing draw source and does not draw for exhaustive or single-choice execution. | Interface inspection, owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Interpreter and compiler emit the same ordered borrowed duplicate occurrences and parent findings from a common prepared-relation owner. Every successor callback receives its producer-issued `StepRef` and the original mutable `EvalContext` together. `SuccessorSink` errors, including `RowKeyExpansionError` with the exact `RowLayoutError` code and optional stop, propagate through expansion without erasure. A step assembled from another candidate, disabled action, self-loop, undefined/refused result, or provider fault has a distinct typed disposition. Choice execution uses the existing draw source and does not draw for exhaustive or single-choice execution. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-10 | Each predicate route accepts an owner-validated complete observation with current rows, pre-state, binding, history, clocks, result and choice, and distinguishes all four readings from execution failure. Changing an owner, relevant binding, occurrence, or phase prevents reuse. | Interface inspection, owner-mismatch tests, and Rust compile controls |
-| FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
+| FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 
 ## Dependencies
 
