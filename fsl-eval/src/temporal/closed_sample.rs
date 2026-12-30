@@ -26,21 +26,35 @@ use super::{TemporalLetters, TemporalOutcome, TemporalPosition, TemporalRefusal,
 
 #[cfg(feature = "test-support")]
 std::thread_local! {
-    static TL_PROBE: std::cell::Cell<Option<(bool, usize)>> = const { std::cell::Cell::new(None) };
+    static TL_PROBE: std::cell::RefCell<Option<(bool, ClosedSampleProbe)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Count real TL evaluation calls and optionally disconnect them during a test.
+/// Observations made at the existing TL evaluation boundary during a test.
 #[cfg(feature = "test-support")]
-pub fn with_closed_sample_tl_probe<R>(disconnect: bool, call: impl FnOnce() -> R) -> (R, usize) {
-    struct Restore(Option<(bool, usize)>);
+#[derive(Debug, Default)]
+pub struct ClosedSampleProbe {
+    /// Attempts to enter the bounded evaluator for an admitted Boolean atom.
+    pub attempts: usize,
+    /// The original typed fault the ordinary caller receives, if any.
+    pub fault: Option<filament_semantic_value::catalog::InternalFault>,
+}
+
+/// Count TL evaluation attempts and optionally disconnect them during a test.
+#[cfg(feature = "test-support")]
+pub fn with_closed_sample_tl_probe<R>(
+    disconnect: bool,
+    call: impl FnOnce() -> R,
+) -> (R, ClosedSampleProbe) {
+    struct Restore(Option<(bool, ClosedSampleProbe)>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            TL_PROBE.set(self.0);
+            TL_PROBE.replace(self.0.take());
         }
     }
-    let _restore = Restore(TL_PROBE.replace(Some((disconnect, 0))));
+    let _restore = Restore(TL_PROBE.replace(Some((disconnect, ClosedSampleProbe::default()))));
     let result = call();
-    (result, TL_PROBE.get().expect("the probe is installed").1)
+    (result, TL_PROBE.take().expect("the probe is installed").1)
 }
 
 /// Lower a checked bounded unary temporal operator for production and comparison.
@@ -104,7 +118,7 @@ pub fn evaluate_closed_sample_origin(
         captured: filament_checked::model::temporal::CaptureSite::Never,
         deferred: &[],
     };
-    Some(engine::settle((|| {
+    let result = (|| {
         let letter = read.read(letters, at, at, ctx)?;
         match letter.stop {
             Some(PositionStop::Undefined(cause)) => return Ok(TemporalOutcome::Undefined(cause)),
@@ -131,7 +145,16 @@ pub fn evaluate_closed_sample_origin(
         } else {
             Ok(TemporalOutcome::Violated { at })
         }
-    })()))
+    })();
+    #[cfg(feature = "test-support")]
+    if let Err(Stop::Fault(fault)) = &result {
+        TL_PROBE.with_borrow_mut(|probe| {
+            if let Some((_, observed)) = probe {
+                observed.fault = Some(fault.clone());
+            }
+        });
+    }
+    Some(engine::settle(result))
 }
 
 /// Project a bounded TL syntax node into the prepared discrete graph.
@@ -238,6 +261,17 @@ fn allocation(requested: usize) -> Stop {
     Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
 }
 
+fn storage(ctx: &EvalContext<'_>, bytes: u64) -> Result<filament_exact::StorageLease, Stop> {
+    use super::visit::Kernel;
+    ctx.builder()
+        .reserve(bytes)
+        .map_err(|stop| match super::visit::kernel(ctx, stop) {
+            Kernel::Record(stop) => stop.into(),
+            Kernel::Allocation(requested) => allocation(requested),
+            Kernel::Refused => super::plan::fault("closed-sample-tl-storage").into(),
+        })
+}
+
 impl SampleHost<'_, '_> {
     fn failure(&mut self, at: &'static str) -> Stop {
         self.stopped
@@ -263,13 +297,8 @@ impl ExecutionHost for SampleHost<'_, '_> {
     }
 
     fn reserve_storage(&mut self, bytes: u64) -> Result<StorageReservation, HostStop<()>> {
-        let mut lease = self.ctx.builder().reserve(bytes).map_err(|stop| {
-            use super::visit::Kernel;
-            self.stopped = Some(match super::visit::kernel(self.ctx, stop) {
-                Kernel::Record(stop) => stop.into(),
-                Kernel::Allocation(requested) => allocation(requested),
-                Kernel::Refused => super::plan::fault("closed-sample-tl-storage").into(),
-            });
+        let mut lease = storage(self.ctx, bytes).map_err(|stop| {
+            self.stopped = Some(stop);
             HostStop::Storage(())
         })?;
         let mut held = bytes;
@@ -301,6 +330,11 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
     // sample. Actual storage is reserved against the original caller budget.
     const MAX_WORK: u64 = 64;
     const MAX_BYTES: u64 = 4096;
+    // A single copied row index and anchor plus the two-node graph walks:
+    // one leaf per visited/slot set and traversal vectors of at most two
+    // entries. TL includes evaluation rows, memo and evidence in its own
+    // leases, so this covers only the distinct pre-reservation setup.
+    const EVALUATION_SETUP_BYTES: u64 = 1024;
     let extent = DiscreteExtent::Closed { last: 0 };
     let nodes = [
         DiscreteNode {
@@ -392,12 +426,16 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
             &mut host,
         )
         .map_err(|_| host.failure("closed-sample-tl-advance"))?;
+    let _setup = storage(host.ctx, EVALUATION_SETUP_BYTES)?;
     #[cfg(feature = "test-support")]
-    if let Some((disconnect, count)) = TL_PROBE.get() {
-        TL_PROBE.set(Some((disconnect, count + 1)));
-        if disconnect {
-            return Err(super::plan::fault("closed-sample-tl-unavailable").into());
-        }
+    if TL_PROBE.with_borrow_mut(|probe| {
+        let Some((disconnect, observed)) = probe else {
+            return false;
+        };
+        observed.attempts += 1;
+        *disconnect
+    }) {
+        return Err(super::plan::fault("closed-sample-tl-unavailable").into());
     }
     let batch = evaluate_at(
         property,

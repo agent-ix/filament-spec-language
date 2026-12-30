@@ -1394,17 +1394,18 @@ temporal Diagnostic using ep over (r: Counter) clock "events" on origin {
             }
             request
         };
-        for (index, (sample, code, verdict, expected_calls)) in [
+        for (index, (sample, code, verdict, expected_attempts)) in [
             ("5", 0, "holds", 1),
             ("1", 10, "violated", 1),
             ("x", 10, "undefined", 0),
         ].into_iter().enumerate()
         {
-            let ((actual, evidence), calls) = with_closed_sample_tl_probe(false, || {
+            let ((actual, evidence), probe) = with_closed_sample_tl_probe(false, || {
                 run(directory.path(), request("Sample", sample))
             });
             assert_eq!(actual, code, "{owner} {sample}: {evidence}");
-            assert_eq!(calls, expected_calls, "{owner} {sample}: {evidence}");
+            assert_eq!(probe.attempts, expected_attempts, "{owner} {sample}: {evidence}");
+            assert!(probe.fault.is_none(), "{owner} {sample}: {probe:?}");
             let disposition = &evidence["disposition"];
             let temporal = &disposition["temporal"];
             assert_eq!(temporal["kind"], verdict, "{owner}: {evidence}");
@@ -1431,16 +1432,31 @@ temporal Diagnostic using ep over (r: Counter) clock "events" on origin {
                 assert_eq!(disposition, &source_dispositions[index], "{owner}: {evidence}");
             }
         }
-        let ((code, output), calls) = with_closed_sample_tl_probe(true, || {
+        let ((code, output), probe) = with_closed_sample_tl_probe(true, || {
             run(directory.path(), request("Sample", "5"))
         });
         assert_eq!(code, 30, "{owner}: {output}");
-        assert_eq!(calls, 1, "{owner}: {output}");
-        let ((code, output), calls) = with_closed_sample_tl_probe(true, || {
+        assert_eq!(probe.attempts, 1, "{owner}: {output}");
+        let fault = probe.fault.expect("the selected evaluator returns a typed fault");
+        assert_eq!(fault.stage(), "eval.temporal");
+        assert_eq!(fault.invariant(), "closed-sample-tl-unavailable");
+        let disposition = &output["disposition"];
+        let (stage, invariant) = if owner == "program" {
+            ("FR-330", "trace-subject-temporal-evaluation")
+        } else {
+            (fault.stage(), fault.invariant())
+        };
+        assert_eq!(disposition["internal_fault"], json!({
+            "stage": stage, "invariant": invariant,
+        }), "{owner}: {output}");
+        assert!(disposition.get("temporal").is_none(), "{owner}: {output}");
+        assert!(disposition.get("truth").is_none(), "{owner}: {output}");
+        let ((code, output), probe) = with_closed_sample_tl_probe(true, || {
             run(directory.path(), request("Wider", "5"))
         });
         assert_eq!(code, 0, "{owner}: {output}");
-        assert_eq!(calls, 0, "{owner}: {output}");
+        assert_eq!(probe.attempts, 0, "{owner}: {output}");
+        assert!(probe.fault.is_none(), "{owner}: {probe:?}");
         assert_eq!(output["disposition"]["temporal"]["kind"], "holds");
     }
 
@@ -1455,10 +1471,11 @@ temporal Diagnostic using ep over (r: Counter) clock "events" on origin {
             }}]}
         }}
     });
-    let ((code, comparison), calls) =
+    let ((code, comparison), probe) =
         with_closed_sample_tl_probe(true, || run(directory.path(), diagnostic));
     assert_eq!(code, 0, "{comparison}");
-    assert_eq!(calls, 0, "{comparison}");
+    assert_eq!(probe.attempts, 0, "{comparison}");
+    assert!(probe.fault.is_none(), "{probe:?}");
     assert_eq!(comparison["tl_lowering"]["cross_evaluation"]["agree"], true);
 }
 

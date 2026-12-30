@@ -78,7 +78,7 @@ pub use closed_sample::{
     discrete_interval, discrete_kind, evaluate_closed_sample_origin, lower_bounded_unary,
 };
 #[cfg(feature = "test-support")]
-pub use closed_sample::with_closed_sample_tl_probe;
+pub use closed_sample::{with_closed_sample_tl_probe, ClosedSampleProbe};
 
 pub use covered::CoveredList;
 pub use engine::{unrolling, DecisiveAtom, DecisiveSearch, DecisiveStop, Unrolling};

@@ -978,8 +978,10 @@ premise. Select from the original checked request and formula before reading a
 letter. The existing `TemporalLetters` owner reads its unique original atom and
 retains typed non-value outcomes. TL's prepared closed-word evaluator settles
 the Boolean value for the only admitted anchor, with explicit limits for two
-nodes, one atom, one carried position and one completion. Its bounded working
-sets use the original caller's storage and cancellation owner. The FSL report
+nodes, one atom, one carried position and one completion. Its fixed graph-walk
+and index setup takes a separate bounded lease from the original caller.
+TL includes the evaluation rows in its own scratch lease and reserves result
+storage separately. The FSL report
 retains its original basis, selection, source attribution and sample. The
 selected evaluator's stop or execution fault ends that selection.
 Other admitted shapes and the separately requested FR-932 comparison retain
