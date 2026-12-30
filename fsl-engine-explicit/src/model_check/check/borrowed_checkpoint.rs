@@ -37,34 +37,27 @@ impl RetainedKey for Box<[u8]> {
     }
 }
 
-/// Keep short rows directly in the key array. Length participates in borrowed
-/// equality and hashing, so trailing zero bytes are still significant.
+/// Keep short fixed-width rows directly in the key array. Every byte,
+/// including the validated padding, participates in exact identity.
 #[derive(Eq, PartialEq)]
-struct InlineKey {
-    len: u8,
-    bytes: [u8; 7],
-}
+struct InlineKey<const N: usize>([u8; N]);
 
-impl RetainedKey for InlineKey {
+impl<const N: usize> RetainedKey for InlineKey<N> {
     fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure> {
-        let mut row = [0; 7];
-        row.get_mut(..bytes.len())
-            .ok_or_else(|| checkpoint_fault("borrowed-checkpoint-inline-key-size"))?
-            .copy_from_slice(bytes);
-        Ok(Self {
-            len: bytes.len() as u8,
-            bytes: row,
-        })
+        bytes
+            .try_into()
+            .map(Self)
+            .map_err(|_| checkpoint_fault("borrowed-checkpoint-inline-key-size"))
     }
 }
 
-impl Borrow<[u8]> for InlineKey {
+impl<const N: usize> Borrow<[u8]> for InlineKey<N> {
     fn borrow(&self) -> &[u8] {
-        &self.bytes[..usize::from(self.len)]
+        &self.0
     }
 }
 
-impl Hash for InlineKey {
+impl<const N: usize> Hash for InlineKey<N> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         Borrow::<[u8]>::borrow(self).hash(state);
     }
@@ -196,10 +189,10 @@ pub(super) fn measure(
             Ok((row.schema(), Box::<[u8]>::from(row.bytes())))
         })
         .map_err(|error| format!("root row loan: {error:?}"))??;
-    if root.len() <= 7 {
-        measure_retention::<InlineKey>(&relation, schema, &root, limits, ctx)
-    } else {
-        measure_retention::<Box<[u8]>>(&relation, schema, &root, limits, ctx)
+    match root.len() {
+        8 => measure_retention::<InlineKey<8>>(&relation, schema, &root, limits, ctx),
+        16 => measure_retention::<InlineKey<16>>(&relation, schema, &root, limits, ctx),
+        _ => measure_retention::<Box<[u8]>>(&relation, schema, &root, limits, ctx),
     }
 }
 
@@ -328,16 +321,16 @@ mod tests {
 
     #[test]
     fn inline_key_keeps_length_in_exact_borrowed_identity() {
-        let short = InlineKey::retain(&[1, 2]).unwrap();
-        let long = InlineKey::retain(&[1, 2, 0]).unwrap();
+        let short = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 0]).unwrap();
+        let other = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 1]).unwrap();
         let borrowed = Borrow::<[u8]>::borrow(&short);
-        assert_eq!(borrowed, &[1, 2]);
-        assert!(short != long);
+        assert_eq!(borrowed, &[1, 2, 0, 0, 0, 0, 0, 0]);
+        assert!(short != other);
         let mut owned_hash = DefaultHasher::new();
         let mut borrowed_hash = DefaultHasher::new();
         short.hash(&mut owned_hash);
         borrowed.hash(&mut borrowed_hash);
         assert_eq!(owned_hash.finish(), borrowed_hash.finish());
-        assert!(InlineKey::retain(&[0; 8]).is_err());
+        assert!(InlineKey::<8>::retain(&[0; 7]).is_err());
     }
 }
