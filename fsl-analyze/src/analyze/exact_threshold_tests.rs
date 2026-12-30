@@ -197,7 +197,7 @@ mod threshold_tests {
             check,
             extremum: None,
             binding: None,
-            evidence: None,
+            certificate: None,
         }
         .settle(RequestIndex::new(0), BackendId::new("en-5"), &exec)
         .expect("the declared request owner admits the original terminal");
