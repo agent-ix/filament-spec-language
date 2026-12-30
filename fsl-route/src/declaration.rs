@@ -152,7 +152,7 @@ fn claim_occurrence(
     let role = Role::construct("claim".to_owned(), bounds, storage)?;
     Ok(OccurrenceKey::new(
         node,
-        Origin::construct(role, ordinal, bounds, storage)?,
+        Origin::construct(role, ordinal),
     ))
 }
 
