@@ -9,21 +9,28 @@ use ix_trace_rs::implements;
 use super::super::super::runtime_contract::RowLayout;
 use super::super::{ModelKeyExpansionError, NativeKeyProjection};
 use super::PackedLayout;
+use crate::context::EvalContext;
 
 impl PackedLayout {
     /// Compare the canonical key of a retained row with the producer's key.
     ///
-    /// The prepared model owner binds the query and supplies `write_key`,
-    /// which must finish the complete key before returning success. The outer
-    /// result reports row custody failures. The inner result preserves writer
-    /// failures even if the keys have already differed.
+    /// The prepared model owner binds the query and supplies its reusable
+    /// `write_key` with the original evaluation context. It must finish the
+    /// complete key before returning success. The outer result reports row
+    /// custody failures. The inner result preserves writer failures even if
+    /// the keys have already differed.
     #[implements("FR-1097-AC-7")]
     pub(super) fn retained_key_matches(
         &self,
         rows: &impl SchemaRows,
         id: &ModelRowId,
         query: &NativeKeyProjection,
-        write_key: impl FnOnce(RowRef<'_>, &mut dyn Sink) -> Result<(), ModelKeyExpansionError>,
+        ctx: &mut EvalContext<'_>,
+        write_key: &mut impl FnMut(
+            RowRef<'_>,
+            &mut EvalContext<'_>,
+            &mut dyn Sink,
+        ) -> Result<(), ModelKeyExpansionError>,
     ) -> Result<Result<bool, ModelKeyExpansionError>, ModelRowError> {
         let schema = self.schema();
         if rows.schema() != schema {
@@ -34,7 +41,7 @@ impl PackedLayout {
                 return Err(ModelRowError::WrongSchema);
             }
             let mut comparison = CanonicalKeyMatch::new(query.chunks());
-            Ok(write_key(row, &mut comparison).map(|()| comparison.finish()))
+            Ok(write_key(row, ctx, &mut comparison).map(|()| comparison.finish()))
         })?
     }
 }
