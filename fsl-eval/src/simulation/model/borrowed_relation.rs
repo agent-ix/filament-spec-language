@@ -9,9 +9,9 @@ use super::{
     native_ir::{
         NativeIrExportError, NativeModelIr, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
     },
-    walk::{exhausted, stop},
-    ExpansionFailure, ExpansionLimit, ModelKeyExpansionError, ModelSimState, ModelSystem,
-    PackedLayout, PackedModelState, BROKEN,
+    walk::stop,
+    ExpansionFailure, ModelKeyExpansionError, ModelSimState, ModelSystem, PackedLayout,
+    PackedModelState, BROKEN,
 };
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
@@ -78,19 +78,22 @@ impl<'m> ModelSystem<'m> {
         else {
             return Ok(None);
         };
-        let model = match self.native_model_ir(ctx, &mut || {
-            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)
-        }) {
+        let mut domains = super::native_export::ResultDomains::new();
+        let model = match self.export_relation(
+            ctx,
+            &mut || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
+            Some(&mut domains),
+        ) {
             Ok(Some(model)) => model,
             Ok(None) | Err(NativeIrExportError::Unsupported { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(plan) = bind::Plan::bind(&model, &layout, invariant) else {
+        let Some(plan) = bind::Plan::bind(&model, &layout, invariant, &domains) else {
             return Ok(None);
         };
         // All receivers have the same effective type and clause table.
         let effective = model.layout.objects[0].variants[0].effective.as_ref();
-        if !self.native_actions_match(&model)
+        if !self.native_actions_match(&model, Some(&domains))
             || !effective.is_some_and(|receiver| {
                 self.bound_invariants(receiver)
                     .map(|entry| (&entry.identity, &entry.name))
@@ -284,7 +287,7 @@ impl BorrowedRelation<'_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut stack = Vec::new();
         let mut results = Vec::new();
-        let mut visited = 0u64;
+        let mut candidates = self.system.native_candidate_meter();
         for (action, positions) in self.plan.runs(None)? {
             // Argument groups may be separated by arbitrarily wide skipped frames.
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
@@ -298,20 +301,22 @@ impl BorrowedRelation<'_, '_> {
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
-            for (offset, index) in positions.take(count).enumerate() {
-                if offset != 0 && offset % 1024 == 0 {
-                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                }
-                if visited >= context.candidate_limit {
-                    return Err(exhausted(
-                        ExpansionLimit::MaxCandidates,
-                        context.candidate_limit,
-                        context.candidate_limit.saturating_add(1),
-                    ));
-                }
-                visited += 1;
+            for index in positions.take(count) {
+                candidates.advance(eval)?;
+
                 if enabled
-                    && action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
+                    && matches!(
+                        action.evaluate(
+                            index,
+                            &self.plan,
+                            parent,
+                            &mut stack,
+                            &mut results,
+                            &mut candidates,
+                            eval
+                        )?,
+                        bind::Evaluation::Enabled(_)
+                    )
                 {
                     let occurrence = ActionOccurrence::general(
                         binding,
@@ -378,9 +383,12 @@ impl BorrowedRelation<'_, '_> {
                     .saturating_mul(std::mem::size_of::<String>()),
             )
         })?;
-        for argument in &action.arguments {
-            let filament_exact::FieldValue::Present(value) =
-                argument.domain.field_value(argument.value(binding)?)
+        for (slot, argument) in action.arguments.iter().enumerate() {
+            let filament_exact::FieldValue::Present(value) = argument.domain.field_value(
+                argument.value(binding)?,
+                &self.model.operations[action.operation].parameters[slot].domain,
+                ctx,
+            )?
             else {
                 return Err(stop(BROKEN).into());
             };
@@ -411,6 +419,7 @@ impl BorrowedRelation<'_, '_> {
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut summary = ExpansionSummary::default();
+        let mut candidates = self.system.native_candidate_meter();
         let mut stack = Vec::new();
         let mut results = Vec::new();
         let mut values = Vec::new();
@@ -442,32 +451,37 @@ impl BorrowedRelation<'_, '_> {
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
-            for (offset, index) in positions.take(count).enumerate() {
-                if offset != 0 && offset % 1024 == 0 {
-                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                }
-                if summary.candidates >= context.candidate_limit {
-                    return Err(exhausted(
-                        ExpansionLimit::MaxCandidates,
-                        context.candidate_limit,
-                        summary.candidates.saturating_add(1),
-                    ));
-                }
+            for index in positions.take(count) {
+                candidates.advance(eval)?;
                 let occurrence = ActionOccurrence::general(
                     binding,
                     parent_id,
                     visit,
                     NativeRowOrdinal(index as u128),
                 );
-                summary.candidates += 1;
-                if !enabled
-                    || !action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
-                {
+                summary.candidates = summary
+                    .candidates
+                    .checked_add(1)
+                    .ok_or_else(|| stop(BROKEN))?;
+                let outcome = if enabled {
+                    action.evaluate(
+                        index,
+                        &self.plan,
+                        parent,
+                        &mut stack,
+                        &mut results,
+                        &mut candidates,
+                        eval,
+                    )?
+                } else {
+                    bind::Evaluation::Disabled
+                };
+                let bind::Evaluation::Enabled(result) = outcome else {
                     sink.observe(ExpansionEvent::Disabled {
                         occurrence: occurrence.disabled(),
                     })?;
                     continue;
-                }
+                };
                 let object = &self.model.layout.objects[action.object];
                 let receiver = &self.model.layout.references[action.reference].reference;
                 values.clear();
@@ -479,7 +493,11 @@ impl BorrowedRelation<'_, '_> {
                     )
                 })?;
                 for (assignment, &result) in action.writes.iter().zip(&results) {
-                    values.push(assignment.domain.field_value(result));
+                    values.push(assignment.domain.field_value(
+                        result,
+                        &object.variants[0].fields[assignment.field].domain,
+                        eval,
+                    )?);
                 }
                 let mut effects = Vec::new();
                 effects.try_reserve(action.writes.len()).map_err(|_| {
@@ -531,10 +549,16 @@ impl BorrowedRelation<'_, '_> {
                         requested.saturating_mul(std::mem::size_of::<NativeRank>()),
                     )
                 })?;
-                for argument in &action.arguments {
+                for (slot, argument) in action.arguments.iter().enumerate() {
                     let value = argument.value(binding)?;
                     arguments.push(match argument.domain {
                         conditions::Domain::Boolean => ValueRef::Bool(value != 0),
+                        conditions::Domain::Enumeration(_) => ValueRef::Enumeration {
+                            family: action.families[slot]
+                                .as_deref()
+                                .ok_or_else(|| stop(BROKEN))?,
+                            ordinal: argument.rank(binding),
+                        },
                         conditions::Domain::Integer { .. } => {
                             ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
                         }
@@ -556,7 +580,7 @@ impl BorrowedRelation<'_, '_> {
                             ((index - action.positions.start) % action.width) as u128,
                         )
                     },
-                    result: None,
+                    result,
                     effects: &effects,
                     label: &label,
                 };

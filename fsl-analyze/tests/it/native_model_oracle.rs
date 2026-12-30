@@ -4990,3 +4990,7 @@ fn borrowed_argument_choices_recover_typed_labels_and_post_states() {
     .into();
     compare_borrowed_positions(source, 3, 6);
 }
+
+mod borrowed_families;
+#[path = "native_model_oracle/arithmetic.rs"]
+mod arithmetic;

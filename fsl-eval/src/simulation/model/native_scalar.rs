@@ -207,10 +207,15 @@ impl ModelSystem<'_> {
         if selected.identity != property.identity || selected.name != property.name {
             return false;
         }
-        ir.operations.iter().all(|op| op.parameters.is_empty()) && self.native_actions_match(ir)
+        ir.operations.iter().all(|op| op.parameters.is_empty())
+            && self.native_actions_match(ir, None)
     }
 
-    pub(super) fn native_actions_match(&self, ir: &NativeModelIr) -> bool {
+    pub(super) fn native_actions_match(
+        &self,
+        ir: &NativeModelIr,
+        results: Option<&super::native_export::ResultDomains>,
+    ) -> bool {
         let Some(object) = ir.layout.objects.first() else {
             return false;
         };
@@ -237,6 +242,7 @@ impl ModelSystem<'_> {
             };
             if app.declaration.parameters().len() != op.parameters.len()
                 || app.declaration.result().is_some()
+                    != results.is_some_and(|domains| domains.contains_key(&op.declaration))
                 || op.operation_text != app.text
                 || action.operation() != &op.declaration
                 || action.requires().len() != 0

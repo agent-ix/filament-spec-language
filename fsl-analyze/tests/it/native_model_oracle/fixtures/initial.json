@@ -1,0 +1,59 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {
+    "authority": "example",
+    "identity": "ix://example/robot-routes/data/initial"
+  },
+  "model": {
+    "identity": "example/robot-routes"
+  },
+  "observation": "current",
+  "anchor": {
+    "kind": "initialization",
+    "name": "start"
+  },
+  "populations": [
+    {
+      "population": "ix://example/robot-routes/robots",
+      "complete": true,
+      "objects": [
+        {
+          "key": "ada",
+          "type": "ix://example/robot-routes/Robot",
+          "fields": {
+            "cell": {
+              "variant": {
+                "type": "ix://example/robot-routes/Cell",
+                "case": "West"
+              }
+            },
+            "target": {
+              "variant": {
+                "type": "ix://example/robot-routes/Cell",
+                "case": "East"
+              }
+            }
+          }
+        },
+        {
+          "key": "bert",
+          "type": "ix://example/robot-routes/Robot",
+          "fields": {
+            "cell": {
+              "variant": {
+                "type": "ix://example/robot-routes/Cell",
+                "case": "East"
+              }
+            },
+            "target": {
+              "variant": {
+                "type": "ix://example/robot-routes/Cell",
+                "case": "West"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

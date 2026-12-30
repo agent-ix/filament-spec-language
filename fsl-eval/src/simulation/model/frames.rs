@@ -69,7 +69,7 @@ type ComputedCollection = (Value, ReferenceOrigins, Vec<(Value, Provenance)>);
 
 /// The most values a result domain may hold and still be put in canonical
 /// order; a larger one stops the expansion.
-const RESULT_ORDER_LIMIT: u128 = 1 << 16;
+pub(super) const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 
 /// A result's canonical key is retained in `keys`; this compact descriptor
 /// owns no secondary key allocation. The open-addressed duplicate table stores

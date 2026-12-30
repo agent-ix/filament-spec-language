@@ -16,13 +16,14 @@ use fsl_eval_kernel::row_view::{FieldId, RowRef};
 pub(super) enum Phase<'a> {
     Guard,
     Relation,
-    Residual(&'a [FieldId]),
+    Residual(&'a [FieldId], Option<&'a NativeValueDomain>),
     Invariant,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Domain {
     Boolean,
+    Enumeration(usize),
     Integer { lower: i128, upper: i128 },
 }
 
@@ -30,6 +31,9 @@ impl Domain {
     pub(super) fn bind(domain: &NativeValueDomain) -> Option<Self> {
         match domain {
             NativeValueDomain::Boolean => Some(Self::Boolean),
+            NativeValueDomain::Enumeration { variants, .. } if !variants.is_empty() => {
+                Some(Self::Enumeration(variants.len()))
+            }
             NativeValueDomain::Integer { lower, upper, .. } => {
                 // Native integer arithmetic proves its complete image fits i64.
                 // Keep the full u64 literal rank even across a signed origin.
@@ -45,6 +49,7 @@ impl Domain {
     pub(super) fn count(self) -> Option<usize> {
         match self {
             Self::Boolean => Some(2),
+            Self::Enumeration(count) => Some(count),
             Self::Integer { lower, upper } => usize::try_from(upper - lower + 1).ok(),
         }
     }
@@ -52,6 +57,7 @@ impl Domain {
     pub(super) fn decode(self, rank: u128) -> Option<i128> {
         match self {
             Self::Boolean => (rank <= 1).then_some(rank as i128),
+            Self::Enumeration(count) => (rank < count as u128).then_some(rank as i128),
             Self::Integer { lower, upper } => {
                 let value = lower.checked_add(i128::try_from(rank).ok()?)?;
                 (value <= upper).then_some(value)
@@ -62,15 +68,37 @@ impl Domain {
     pub(super) fn contains(self, value: i128) -> bool {
         match self {
             Self::Boolean => matches!(value, 0 | 1),
+            Self::Enumeration(count) => (0..count as i128).contains(&value),
             Self::Integer { lower, upper } => (lower..=upper).contains(&value),
         }
     }
 
-    pub(super) fn field_value(self, value: i128) -> FieldValue {
-        FieldValue::Present(match self {
+    pub(super) fn field_value(
+        self,
+        value: i128,
+        domain: &NativeValueDomain,
+        ctx: &crate::context::EvalContext<'_>,
+    ) -> Result<FieldValue, ExpansionFailure> {
+        Ok(FieldValue::Present(match self {
+            Self::Enumeration(_) => {
+                let NativeValueDomain::Enumeration { variants, .. } = domain else {
+                    return Err(stop(BROKEN));
+                };
+                let rank = u32::try_from(value).map_err(|_| stop(BROKEN))?;
+                let variant = variants.get(rank as usize).ok_or_else(|| stop(BROKEN))?;
+                Value::Enum(
+                    filament_exact::EnumMember::construct(
+                        variant.clone(),
+                        rank,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionFailure::from_stop)?,
+                )
+            }
             Self::Boolean => Value::Boolean(value != 0),
             Self::Integer { .. } => Value::Integer(Integer::from(value)),
-        })
+        }))
     }
 }
 
@@ -120,6 +148,8 @@ enum Op {
     Argument(Argument),
     Not,
     Modulo(i128),
+    Quotient(i128),
+    Multiply,
     Add,
     Subtract,
     Eq,
@@ -211,10 +241,25 @@ impl Expression {
                 Expr::Local(slot) => {
                     let local = clause.parameters.iter().find(|p| p.slot == slot)?;
                     let name = local.name.as_deref()?;
+                    if name == "result" {
+                        let Phase::Residual(frame, Some(result)) = phase else {
+                            return None;
+                        };
+                        if result != &local.domain || before {
+                            return None;
+                        }
+                        // The result follows all simultaneous frame values.
+                        code.push(Op::Candidate(frame.len()));
+                        continue;
+                    }
                     let index = parameters.iter().position(|p| {
                         p.name.as_deref() == Some(name) && p.domain == local.domain
                     })?;
                     code.push(Op::Argument(Argument::bind(parameters, index)?));
+                    continue;
+                }
+                Expr::Literal(NativeLiteral::EnumMember(rank)) => {
+                    code.push(Op::Literal(domain.decode(u128::from(rank))?));
                     continue;
                 }
                 Expr::Literal(NativeLiteral::Integer(rank)) => {
@@ -234,12 +279,12 @@ impl Expression {
                     match (phase, observation) {
                         (Phase::Invariant, NativeObservation::Current)
                         | (
-                            Phase::Guard | Phase::Relation | Phase::Residual(_),
+                            Phase::Guard | Phase::Relation | Phase::Residual(..),
                             NativeObservation::Pre,
                         ) => {}
-                        (Phase::Relation | Phase::Residual(_), NativeObservation::Post)
+                        (Phase::Relation | Phase::Residual(..), NativeObservation::Post)
                             if before => {}
-                        (Phase::Residual(frame), NativeObservation::Post) => {
+                        (Phase::Residual(frame, _), NativeObservation::Post) => {
                             let id = field(slot)?;
                             if let Some(pos) = frame.iter().position(|f| *f == id) {
                                 code.push(Op::Candidate(pos));
@@ -252,7 +297,7 @@ impl Expression {
                     code.push(Op::Field(field(slot)?));
                     continue;
                 }
-                Expr::Pre(child) if matches!(phase, Phase::Relation | Phase::Residual(_)) => {
+                Expr::Pre(child) if matches!(phase, Phase::Relation | Phase::Residual(..)) => {
                     pending.push(Pending::Node(child, true));
                     continue;
                 }
@@ -263,6 +308,14 @@ impl Expression {
                 }
                 Expr::Not(child) => {
                     pending.extend([Pending::Emit(Op::Not), Pending::Node(child, before)]);
+                    continue;
+                }
+                Expr::IntegerMultiply(a, b) => (a, b, Op::Multiply),
+                Expr::IntegerQuotient(child, divisor, _) if divisor != 0 => {
+                    pending.extend([
+                        Pending::Emit(Op::Quotient(i128::from(divisor))),
+                        Pending::Node(child, before),
+                    ]);
                     continue;
                 }
                 Expr::IntegerModulo(child, modulus, _) if modulus != 0 => {
@@ -323,11 +376,13 @@ impl Expression {
                         .ok_or_else(invalid)?
                 }
                 Op::Not => i128::from(pop()? == 0),
+                Op::Quotient(d) => pop()?.checked_div(d).ok_or_else(invalid)?,
                 Op::Modulo(m) => pop()?.rem_euclid(m),
                 _ => {
                     let b = pop()?;
                     let a = pop()?;
                     match op {
+                        Op::Multiply => a.checked_mul(b).ok_or_else(invalid)?,
                         Op::Add => a.checked_add(b).ok_or_else(invalid)?,
                         Op::Subtract => a.checked_sub(b).ok_or_else(invalid)?,
                         Op::Eq => i128::from(a == b),

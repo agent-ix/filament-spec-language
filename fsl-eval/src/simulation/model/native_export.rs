@@ -6,6 +6,8 @@ use super::native_ir::{
 };
 use super::*;
 
+pub(super) type ResultDomains = BTreeMap<DeclarationKey, NativeValueDomain>;
+
 impl<'a> super::ModelSystem<'a> {
     pub(crate) fn native_state_clause<E>(
         &self,
@@ -143,6 +145,15 @@ impl<'a> super::ModelSystem<'a> {
                             },
                         });
                     };
+                    if let Some(result) = checked.result() {
+                        let copied =
+                            result
+                                .checked_copy(ctx.bounds(), ctx.builder())
+                                .map_err(|stop| {
+                                    NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                                })?;
+                        declared_types.insert("result".to_owned(), copied);
+                    }
                     for (name, value_type) in checked.parameters() {
                         meter().map_err(NativeIrExportError::Meter)?;
                         let copied = value_type
@@ -378,6 +389,7 @@ impl<'a> super::ModelSystem<'a> {
     fn native_operation<E>(
         &self,
         application: &Application<'a>,
+        results: Option<&mut ResultDomains>,
         layout: &NativeStateLayout,
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
@@ -389,11 +401,13 @@ impl<'a> super::ModelSystem<'a> {
             artifact_id: None,
             coordinates: None,
         };
-        if application.declaration.result().is_some() {
-            return Err(NativeIrExportError::Unsupported {
+        if let Some(result) = application.declaration.result() {
+            let domains = results.ok_or_else(|| NativeIrExportError::Unsupported {
                 kind: NativeIrUnsupported::OperationResult,
-                locus,
-            });
+                locus: locus.clone(),
+            })?;
+            let domain = native_domain_at(result, layout, ctx, locus.clone(), meter)?;
+            domains.insert(application.key.clone(), domain);
         }
         for position in 0..application.declaration.parameters().len() {
             meter().map_err(NativeIrExportError::Meter)?;
@@ -621,6 +635,17 @@ impl<'a> super::ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Option<native_ir::NativeModelIr>, NativeIrExportError<E>> {
+        self.export_relation(ctx, meter, None)
+    }
+
+    // Only the borrowed interpreter implements first-satisfying results. Keep
+    // the provider's original admission boundary when no domain map is supplied.
+    pub(super) fn export_relation<E>(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+        mut results: Option<&mut ResultDomains>,
+    ) -> Result<Option<native_ir::NativeModelIr>, NativeIrExportError<E>> {
         // Check the caller's preparation/cancellation meter before asking the
         // ordinary model path to materialize its packed projection. This is
         // the first potentially allocating step in complete-profile export.
@@ -673,7 +698,13 @@ impl<'a> super::ModelSystem<'a> {
         let mut native_operations = Vec::new();
         for application in operations {
             meter().map_err(NativeIrExportError::Meter)?;
-            native_operations.push(self.native_operation(application, &layout, ctx, meter)?);
+            native_operations.push(self.native_operation(
+                application,
+                results.as_deref_mut(),
+                &layout,
+                ctx,
+                meter,
+            )?);
         }
 
         Ok(Some(native_ir::NativeModelIr {

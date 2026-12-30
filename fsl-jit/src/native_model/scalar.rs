@@ -406,6 +406,11 @@ fn pure_predicate(clause: &NativeClause, phase: NativeObservation) -> bool {
             Domain::Enumeration { variants, .. } if (rank as usize) < variants.len()),
         Expr::Literal(NativeLiteral::Integer(_) | NativeLiteral::Boolean(_))
         | Expr::IntegerIdentity(_)
+        | Expr::IntegerAdd(..)
+        | Expr::IntegerSubtract(..)
+        | Expr::IntegerModulo(..)
+        | Expr::IntegerMultiply(..)
+        | Expr::IntegerQuotient(..)
         | Expr::And(..)
         | Expr::Or(..)
         | Expr::Not(_)
