@@ -337,6 +337,8 @@ fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
         let ctx = test_route::root(&bounds);
         for system in [&source, &bare] {
             let original = &system.initial_base[0];
+            let original_origins = parent_origins(system, original, &observe(system, original))
+                .expect("original reference field has exact producer roots");
             let parent = cell(system, "parent");
             let scalar = cell(system, "versionNumber");
             let mut unchanged = original.clone();
@@ -344,9 +346,13 @@ fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
                 &scalar,
                 Some(boxed(unchanged.cell(&scalar).expect("scalar"), &ctx)),
             );
-            assert!(
-                parent_has_population(system, &unchanged, &observe(system, &unchanged)),
-                "scalar write cannot erase unrelated genuine evidence"
+            let unchanged_origins =
+                parent_origins(system, &unchanged, &observe(system, &unchanged))
+                    .expect("unrelated scalar write keeps the original roots");
+            assert_eq!(
+                unchanged_origins.population_at_path(&[PathStep::OptionValue]),
+                original_origins.population_at_path(&[PathStep::OptionValue]),
+                "a scalar write cannot change the exact roots of an unrelated reference field"
             );
             let mut rewritten = original.clone();
             let old_key = system
@@ -361,6 +367,14 @@ fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
                 system
                     .state_key_of(rewritten.state(), &ctx)
                     .expect("equal-valued native state key")
+            );
+            let rewritten_origins =
+                parent_origins(system, &rewritten, &observe(system, &rewritten))
+                    .expect("equal reference write retains an explicit empty shadow");
+            assert_eq!(
+                rewritten_origins.population_at_path(&[PathStep::OptionValue]),
+                None,
+                "equal-value write clears only the written field's reference origin"
             );
             assert!(
                 !parent_has_population(system, &rewritten, &observe(system, &rewritten)),
@@ -380,6 +394,17 @@ fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
             assert!(
                 parent_has_population(system, original, &observe(system, original)),
                 "COW writes must leave original actual root intact"
+            );
+            assert_eq!(
+                parent_origins(system, original, &observe(system, original)).and_then(|origins| {
+                    origins
+                        .population_at_path(&[PathStep::OptionValue])
+                        .cloned()
+                }),
+                original_origins
+                    .population_at_path(&[PathStep::OptionValue])
+                    .cloned(),
+                "the exact original roots survive both successor writes"
             );
         }
     });
