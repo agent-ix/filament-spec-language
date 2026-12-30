@@ -19,7 +19,7 @@ impl Definedness<'_> {
     pub(super) fn numeric_literal(&self, mut node: CheckedNode<'_>) -> Option<Value> {
         let copy = |value: &Value| {
             self.latch
-                .ok(value.checked_copy(self.exact.bounds(), self.exact.storage()))
+                .ok(value.checked_copy(self.exact.bounds()))
         };
         loop {
             match node.kind() {

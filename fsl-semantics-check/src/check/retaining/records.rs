@@ -1197,8 +1197,7 @@ fn record_refinements(
         .map_err(stopped)?;
         let occurrence = OccurrenceKey::new(
             node.clone(),
-            filament_exact::Origin::construct(role, 0, exact.bounds(), exact.storage())
-                .map_err(stopped)?,
+            filament_exact::Origin::construct(role, 0),
         );
         // FR-430: a refinement whose concrete model is `time dense` is
         // EN-6's item. EN-6's refinement product reads only a dense

@@ -473,7 +473,7 @@ fn identifier(
     location: &Location,
     exact: super::super::exact_ops::Exact<'_>,
 ) -> Result<Identifier, SemanticCheckRefusal> {
-    if !filament_exact::is_identifier(text, exact.bounds(), exact.storage())
+    if !filament_exact::is_identifier(text, exact.bounds())
         .map_err(super::stopped(location))?
     {
         return Err(refuse(
