@@ -1485,6 +1485,7 @@ fn check_safety<'a>(
             accounting,
             system: &system,
             native_expander: None,
+            independent_evidence: system.input().independent_evidence_requested(),
             #[cfg(feature = "test-support")]
             initial_counts: None,
             fairness: item.fairness(),
@@ -2715,6 +2716,7 @@ impl ProtocolRun<'_> {
             accounting,
             system,
             native_expander: None,
+            independent_evidence: true,
             #[cfg(feature = "test-support")]
             initial_counts: None,
             fairness: &fairness,
@@ -3104,6 +3106,7 @@ fn check_reduced<'a>(
                 accounting: accounting.as_deref_mut(),
                 system: &system,
                 native_expander: None,
+                independent_evidence: system.input().independent_evidence_requested(),
                 #[cfg(feature = "test-support")]
                 initial_counts: None,
                 fairness: item.fairness(),
@@ -4326,6 +4329,8 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     system: &'r S,
     native_expander: Option<NativeExpander<S>>,
+    /// Whether this request needs an independent closure/evidence artifact.
+    independent_evidence: bool,
     /// Initial admission only. Physical reconstruction remains visible on the subject.
     #[cfg(feature = "test-support")]
     initial_counts: Option<(u64, u64)>,
@@ -5294,6 +5299,13 @@ where
                     reductions: vec![AppliedReduction::PartialOrder {
                         proviso: Proviso::BreadthFirstRevisit,
                     }],
+                    stats: self.stats(),
+                }
+            } else if !self.independent_evidence {
+                // The exact ordinary verdict is requested without an
+                // independent closure artifact or replay obligation.
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: Vec::new(),
                     stats: self.stats(),
                 }
             } else if self.item.keys_by_lanes() && !self.capture_certificate_supported(instances)? {

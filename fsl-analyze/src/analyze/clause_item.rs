@@ -357,6 +357,10 @@ impl<'a> ClauseSubject<'a> {
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        independent_evidence: model_subject
+                            .simulation
+                            .input
+                            .independent_evidence_requested(),
                         clocks: subject.settlement_clocks(),
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
@@ -391,7 +395,6 @@ impl<'a> ClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
-                        native_selection_receipt: None,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &subject.selections,
                             subject: certificate_subject,
@@ -1880,6 +1883,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        independent_evidence: true,
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
@@ -1914,7 +1918,6 @@ impl<'a> PackageClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
-                        native_selection_receipt: None,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &[],
                             subject: certificate_subject,

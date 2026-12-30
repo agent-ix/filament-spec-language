@@ -6360,7 +6360,10 @@ fn with_settlement<'a, R>(
     // owners and native-join allowance, after the native package admission.
     let mut analysis = super::RunInput::source(package);
     if let Some(compiler) = native_kernel_compiler {
-        analysis.model = analysis.model.with_native_kernel_compiler(compiler);
+        analysis.model = analysis
+            .model
+            .with_native_kernel_compiler(compiler)
+            .with_independent_evidence(false);
     }
     analysis.invocation = invocation.clone();
     analysis.source_observation = source_observation.clone();

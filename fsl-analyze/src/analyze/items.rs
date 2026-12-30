@@ -122,9 +122,8 @@ pub struct ModelItem<'a> {
     /// Whether this temporal liveness item is checked over the abstract
     /// subject's stutter closure (FR-380).
     pub stutter_closure: bool,
-    /// Shared receipt for an installed native provider. A selected native
-    /// route settles its exact result without optional independent checking.
-    pub native_selection_receipt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Whether independent checking and counterexample replay were requested.
+    pub independent_evidence: bool,
     /// The closure checker's request over the same subject and item.
     pub certificate: CertificateRequest<'a>,
     /// Replays the run's counterexample.
@@ -318,7 +317,7 @@ fn settle_model_item_inner(
         clocks,
         mut request,
         stutter_closure,
-        native_selection_receipt,
+        independent_evidence,
         certificate,
         replay,
         engines,
@@ -380,13 +379,11 @@ fn settle_model_item_inner(
                     limits: &limits,
                     replay,
                 };
-                let native_selected = native_selection_receipt
-                    .is_some_and(|receipt| receipt.load(std::sync::atomic::Ordering::Acquire));
                 let record = if stutter_closure {
                     fsl_replay::settle_model_check_over_stutter_closure(
                         outcome, settlement, owner, &mut exec,
                     )
-                } else if native_selected {
+                } else if !independent_evidence {
                     fsl_replay::settle_model_check_without_independent_evidence(
                         outcome, settlement, owner, &mut exec,
                     )

@@ -307,7 +307,6 @@ fn supports_narrow_safety_profile(
             || !operation
                 .preconditions
                 .iter()
-                .chain(&operation.postconditions)
                 .all(|clause| total_clause(clause, false))
         {
             return false;
@@ -514,8 +513,8 @@ fn post_assignment_field(
                 NativeExpression::Literal(NativeLiteral::Boolean(_)) => {
                     matches!(layout.domain, NativeValueDomain::Boolean)
                 }
-                NativeExpression::Literal(NativeLiteral::Integer(value)) => {
-                    integer_literal_in_domain(*value, &layout.domain)
+                NativeExpression::Literal(NativeLiteral::Integer(rank)) => {
+                    integer_literal_in_domain(*rank, &node.domain, &layout.domain)
                 }
                 _ => pre_field_domain(clause, index, receiver_object) == Some(&layout.domain),
             })
@@ -532,17 +531,31 @@ fn post_assignment_field(
     None
 }
 
-fn integer_literal_in_domain(value: u64, domain: &NativeValueDomain) -> bool {
+fn integer_literal_in_domain(
+    rank: u64,
+    literal_domain: &NativeValueDomain,
+    field_domain: &NativeValueDomain,
+) -> bool {
+    let NativeValueDomain::Integer {
+        lower_value: literal_value,
+        upper_value: literal_upper,
+        ..
+    } = literal_domain
+    else {
+        return false;
+    };
+    if rank != 0 || literal_value != literal_upper {
+        return false;
+    }
     let NativeValueDomain::Integer {
         lower_value,
         upper_value,
         ..
-    } = domain
+    } = field_domain
     else {
         return false;
     };
-    let value = filament_exact::Integer::from(value);
-    lower_value.as_ref() <= &value && &value <= upper_value.as_ref()
+    lower_value.as_ref() <= literal_value.as_ref() && literal_value.as_ref() <= upper_value.as_ref()
 }
 
 fn pre_field_domain<'a>(
@@ -578,24 +591,10 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
         [parameter] if parameter.name.as_deref() == Some("self") => Some(parameter.slot),
         _ => return false,
     };
-    let Some(visited_len) = clause.nodes.len().checked_mul(2) else {
-        return false;
-    };
-    let mut visited = Vec::new();
-    if visited.try_reserve_exact(visited_len).is_err() {
+    if clause.nodes.get(root).is_none() {
         return false;
     }
-    visited.resize(visited_len, false);
-    let mut pending = vec![(root, false)];
-    while let Some((index, under_pre)) = pending.pop() {
-        let Some(node) = clause.nodes.get(index) else {
-            return false;
-        };
-        let visit_index = index * 2 + usize::from(under_pre);
-        if visited[visit_index] {
-            continue;
-        }
-        visited[visit_index] = true;
+    clause.nodes.iter().enumerate().all(|(index, node)| {
         let object_is_self = |object: Option<usize>| {
             object.is_none_or(|object| {
                 clause.nodes.get(object).is_some_and(|node| {
@@ -606,45 +605,44 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
                 })
             })
         };
-        if !matches!(
+        (matches!(
             node.domain,
             NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
-        ) && !matches!(
+        ) || matches!(
             (&node.expression, receiver),
             (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
-        ) {
-            return false;
-        }
-        match &node.expression {
-            NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {}
+        )) && match &node.expression {
+            NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {
+                true
+            }
             NativeExpression::Field {
                 object,
                 observation,
                 ..
-            } if object_is_self(*object)
-                && if under_pre {
-                    *observation == NativeObservation::Post
-                } else {
-                    *observation == NativeObservation::Pre
-                } => {}
-            NativeExpression::Pre(child)
-                if !under_pre
-                    && clause.nodes.get(*child).is_some_and(|child| {
-                        matches!(
-                            &child.expression,
-                            NativeExpression::Field {
-                                object,
-                                observation: NativeObservation::Post,
-                                ..
-                            } if object_is_self(*object)
-                        )
-                    }) =>
-            {
-                pending.push((*child, true));
+            } => {
+                object_is_self(*object)
+                    && match observation {
+                        NativeObservation::Pre => true,
+                        NativeObservation::Post => clause.nodes.iter().any(|candidate| {
+                            matches!(
+                                &candidate.expression,
+                                NativeExpression::Pre(child) if *child == index
+                            )
+                        }),
+                        NativeObservation::Current => false,
+                    }
             }
-            NativeExpression::IntegerIdentity(child) | NativeExpression::Not(child) => {
-                pending.push((*child, under_pre));
-            }
+            NativeExpression::Pre(child) => clause.nodes.get(*child).is_some_and(|child| {
+                matches!(
+                    &child.expression,
+                    NativeExpression::Field {
+                        object,
+                        observation: NativeObservation::Post,
+                        ..
+                    } if object_is_self(*object)
+                )
+            }),
+            NativeExpression::IntegerIdentity(_) | NativeExpression::Not(_) => true,
             NativeExpression::And(left, right)
             | NativeExpression::Or(left, right)
             | NativeExpression::Implies(left, right)
@@ -653,26 +651,19 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
             | NativeExpression::Less(left, right)
             | NativeExpression::LessEqual(left, right)
             | NativeExpression::Greater(left, right)
-            | NativeExpression::GreaterEqual(left, right) => {
-                pending.push((*right, under_pre));
-                pending.push((*left, under_pre));
-            }
-            _ => return false,
-        }
-    }
-    clause.nodes.iter().enumerate().all(|(index, node)| {
-        !matches!(
-            &node.expression,
-            NativeExpression::Local(slot)
-                if receiver != Some(*slot)
-                    || !clause.nodes.iter().any(|candidate| {
+            | NativeExpression::GreaterEqual(_, _) => true,
+            NativeExpression::Local(slot) => {
+                receiver == Some(*slot)
+                    && clause.nodes.iter().any(|candidate| {
                         matches!(
                             &candidate.expression,
                             NativeExpression::Field { object: Some(object), .. }
                                 if *object == index
                         )
                     })
-        )
+            }
+            _ => false,
+        }
     })
 }
 
@@ -682,6 +673,41 @@ pub(super) struct PreparationMeter<'a> {
     visits: u64,
     bytes: u64,
     failure: Option<NativePreparationError>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{integer_literal_in_domain, NativeValueDomain};
+    use filament_exact::Integer;
+    use std::sync::Arc;
+
+    fn integer_domain(lower: u64, upper: u64) -> NativeValueDomain {
+        NativeValueDomain::Integer {
+            lower: lower.to_string(),
+            upper: upper.to_string(),
+            lower_value: Arc::new(Integer::from(lower)),
+            upper_value: Arc::new(Integer::from(upper)),
+        }
+    }
+
+    #[test]
+    fn integer_literals_use_their_exact_singleton_domain_not_the_rank() {
+        assert!(integer_literal_in_domain(
+            0,
+            &integer_domain(11, 11),
+            &integer_domain(10, 11)
+        ));
+        assert!(!integer_literal_in_domain(
+            0,
+            &integer_domain(2, 2),
+            &integer_domain(0, 1)
+        ));
+        assert!(!integer_literal_in_domain(
+            1,
+            &integer_domain(1, 1),
+            &integer_domain(0, 1)
+        ));
+    }
 }
 
 impl<'a> PreparationMeter<'a> {

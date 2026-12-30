@@ -1025,7 +1025,7 @@ fn settle_model_check_product(
         independent_evidence,
         |proof, output_owner, ctx| {
             if !independent_evidence {
-                return Ok(row_proved(
+                return Ok(row_proof(
                     ProofBasis::Exhaustive,
                     Certification::Uncertified,
                     SettlementBasis::ClosedScope,
@@ -2431,12 +2431,13 @@ pub(super) fn copy_incomplete_cause(cause: &IncompleteCause) -> Option<Incomplet
         IncompleteCause::Stopped { stop } => IncompleteCause::Stopped {
             stop: Box::new((**stop).clone()),
         },
-        IncompleteCause::StoppedAtProducer { stop, producer_locus } => {
-            IncompleteCause::StoppedAtProducer {
-                stop: Box::new((**stop).clone()),
-                producer_locus: *producer_locus,
-            }
-        }
+        IncompleteCause::StoppedAtProducer {
+            stop,
+            producer_locus,
+        } => IncompleteCause::StoppedAtProducer {
+            stop: Box::new((**stop).clone()),
+            producer_locus: *producer_locus,
+        },
         IncompleteCause::KernelStopped(stop) => IncompleteCause::KernelStopped(stop.clone()),
         IncompleteCause::RetainedFamilySemanticIncomplete(retained) => {
             IncompleteCause::RetainedFamilySemanticIncomplete(retained.clone())
