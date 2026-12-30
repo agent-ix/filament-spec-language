@@ -573,6 +573,15 @@ fn a_function_body_without_its_location_rows_is_refused() {
     let rows = wire["checked_term_data"]["body_locations"]
         .as_array_mut()
         .expect("the body location rows");
+    for path in [serde_json::json!([0]), serde_json::json!([1])] {
+        assert!(
+            rows.iter().any(|row| {
+                row["location"]["up"] == serde_json::json!(1)
+                    && row["location"]["down"] == path
+            }),
+            "the emitted body locations include both sqrt paths: {rows:?}"
+        );
+    }
     let removed = rows
         .iter()
         .position(|row| {

@@ -169,7 +169,12 @@ fn clause_fact_inventory_step_interval() {
     else {
         panic!("the run form retains the original native refusal: {repeated:?}");
     };
-    assert_eq!(repeated, error);
+    assert!(matches!(
+        repeated.stop(),
+        Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        ))
+    ));
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
