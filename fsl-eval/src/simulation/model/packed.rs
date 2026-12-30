@@ -2728,7 +2728,9 @@ impl PackedValueType {
         right: &mut BitReader<'_>,
         bounds: &Bounds,
     ) -> Result<Option<Ordering>, Stop> {
-        Ok(match self {
+        let left_start = left.bit_index;
+        let right_start = right.bit_index;
+        let ordering = match self {
             Self::Boolean => left
                 .read_bit()
                 .zip(right.read_bit())
@@ -2868,7 +2870,24 @@ impl PackedValueType {
                     Some(ordering)
                 }
             }
-        })
+        };
+        if ordering.is_some() {
+            let Some(width) = self.bit_len() else {
+                return Ok(None);
+            };
+            let Some(left_end) = left_start.checked_add(width) else {
+                return Ok(None);
+            };
+            let Some(right_end) = right_start.checked_add(width) else {
+                return Ok(None);
+            };
+            if left_end > left.bit_len || right_end > right.bit_len {
+                return Ok(None);
+            }
+            left.bit_index = left_end;
+            right.bit_index = right_end;
+        }
+        Ok(ordering)
     }
 
     /// Write `value`; `None` when it lies outside this type.
@@ -4926,27 +4945,53 @@ mod tests {
     #[test]
     fn packed_set_of_maps_survives_empty_update_validation() {
         roomy(|bounds, storage| {
-            let map_bound = Some(filament_exact::CardinalityBound::new(0, 1).expect("map bound"));
-            let map_type = MapType::new(ValueType::Boolean, ValueType::Boolean, map_bound)
-                .expect("Boolean map type is admitted");
-            let empty_map = from_admitted_map(
+            let map_bound = Some(filament_exact::CardinalityBound::new(0, 2).expect("map bound"));
+            let optional_boolean = ValueType::option(ValueType::Boolean, bounds, storage)
+                .expect("optional Boolean type is admitted");
+            let map_type = MapType::new(
+                ValueType::Boolean,
+                optional_boolean
+                    .checked_copy(bounds, storage)
+                    .expect("map value type copy"),
+                map_bound,
+            )
+            .expect("Boolean map type is admitted");
+            let first_map = from_admitted_map(
                 map_type
                     .checked_copy(bounds, storage)
-                    .expect("empty map type copy"),
-                Vec::new(),
+                    .expect("first map type copy"),
+                vec![
+                    (
+                        Value::Boolean(false),
+                        option_value(&ValueType::Boolean, None),
+                    ),
+                    (
+                        Value::Boolean(true),
+                        option_value(&ValueType::Boolean, Some(Value::Boolean(false))),
+                    ),
+                ],
                 bounds,
                 storage,
             )
-            .expect("empty map is admitted");
-            let one_entry_map = from_admitted_map(
+            .expect("first map is admitted");
+            let second_map = from_admitted_map(
                 map_type
                     .checked_copy(bounds, storage)
-                    .expect("one-entry map type copy"),
-                vec![(Value::Boolean(false), Value::Boolean(true))],
+                    .expect("second map type copy"),
+                vec![
+                    (
+                        Value::Boolean(false),
+                        option_value(&ValueType::Boolean, None),
+                    ),
+                    (
+                        Value::Boolean(true),
+                        option_value(&ValueType::Boolean, Some(Value::Boolean(true))),
+                    ),
+                ],
                 bounds,
                 storage,
             )
-            .expect("one-entry map is admitted");
+            .expect("second map is admitted");
             let set_type = CollectionType::new(
                 CollectionKind::Set,
                 ValueType::Map(admitted(
@@ -4958,7 +5003,7 @@ mod tests {
             );
             let set = completed(form_collection(
                 &set_type,
-                vec![empty_map, one_entry_map],
+                vec![first_map, second_map],
                 bounds,
                 storage,
             ))
