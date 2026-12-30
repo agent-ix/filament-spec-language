@@ -676,9 +676,9 @@ fn settle_model_item_inner(
         )
         .map(|outcome| ModelSettlementInput::Legacy(outcome, None))
     };
-    let explored = checked.as_ref().ok().map(|run| match run {
+    let explored = checked.as_ref().ok().and_then(|run| match run {
         ModelSettlementInput::Bound(bound) => bound.outcome().exploration_stats(),
-        ModelSettlementInput::Legacy(outcome, _) => outcome.stats(),
+        ModelSettlementInput::Legacy(outcome, _) => Some(outcome.stats()),
     });
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
