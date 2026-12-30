@@ -324,6 +324,8 @@ pub struct ModelCheckInput<'a> {
     /// Optional compiler injected for complete finite-model preparation.
     native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
     native_probe: Option<std::sync::Arc<dyn NativeExecutionProbe>>,
+    /// Shared receipt set only after this exact model installed its provider.
+    native_kernel_selected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The source package the tables were read from; `None` on the package
     /// route.
     pub source: Option<&'a CheckedPackage>,
@@ -491,6 +493,21 @@ impl<'a> ModelCheckInput<'a> {
         self.native_kernel_compiler.as_ref()
     }
 
+    /// Shared selection receipt for a compiler-enabled model input.
+    #[must_use]
+    pub fn native_kernel_selection_receipt(
+        &self,
+    ) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        self.native_kernel_compiler
+            .as_ref()
+            .map(|_| self.native_kernel_selected.clone())
+    }
+
+    pub(crate) fn mark_native_kernel_selected(&self) {
+        self.native_kernel_selected
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// Use the caller's live-occurrence ceiling for state-clause evaluation.
     #[must_use]
     pub fn with_session_limits(mut self, limits: filament_eval::SessionLimits) -> Self {
@@ -648,6 +665,7 @@ impl<'a> ModelCheckInput<'a> {
             evaluator: package,
             native_kernel_compiler: None,
             native_probe: None,
+            native_kernel_selected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             source: Some(package),
             admitted: None,
             source_read: None,
@@ -3107,6 +3125,7 @@ impl<'p> PackageModelInput<'p> {
             evaluator: self.package,
             native_kernel_compiler: None,
             native_probe: None,
+            native_kernel_selected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             source: None,
             admitted: Some(self.package.package()),
             source_read: None,

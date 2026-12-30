@@ -391,6 +391,7 @@ impl<'a> ClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
+                        native_selection_receipt: None,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &subject.selections,
                             subject: certificate_subject,
@@ -1913,6 +1914,7 @@ impl<'a> PackageClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
+                        native_selection_receipt: None,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &[],
                             subject: certificate_subject,

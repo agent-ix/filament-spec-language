@@ -165,7 +165,6 @@ fn select(
     meter: &mut PreparationMeter<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
-    if !eligible(request) || system.input().native_kernel_compiler().is_none() {
     if !eligible(request, system) || system.input().native_kernel_compiler().is_none() {
         return Ok(NativePreparationRoute::Reference);
     }

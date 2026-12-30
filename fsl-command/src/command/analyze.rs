@@ -3782,6 +3782,10 @@ fn with_settled_items<'u, R>(
     }
     let root = routed.limits.route_root(settle.cancel);
     let mut owner = root.exec();
+    let certification = CertificationPolicy::for_profile_selected(
+        routed.certification,
+        package.checker_record().assurance_profile_selected(),
+    );
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -3790,10 +3794,7 @@ fn with_settled_items<'u, R>(
         items: resolved,
         engines: settle.engines,
         limits: routed.limits,
-        certification: CertificationPolicy::for_profile_selected(
-            routed.certification,
-            package.checker_record().assurance_profile_selected(),
-        ),
+        certification,
         invocation: routed.invocation.clone(),
         source_observation: routed.source_observation.clone(),
     };
@@ -3806,7 +3807,8 @@ fn with_settled_items<'u, R>(
         catalog,
         &|index| settle.checkpoint(index),
         settle.ledger,
-        Some(std::sync::Arc::new(fsl_jit::NativeModelCompiler)),
+        (certification == CertificationPolicy::AdmitAny)
+            .then(|| std::sync::Arc::new(fsl_jit::NativeModelCompiler) as _),
         |admitted| {
             visit(admitted.map_settlement(|result| {
                 let mut settled = result.map_err(document_cause)?;

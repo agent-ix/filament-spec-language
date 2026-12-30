@@ -2967,6 +2967,7 @@ impl<'a> ModelSystem<'a> {
             .map_err(NativeModelPreparationError::Compile)?;
         self.install_native_successors(kernel)
             .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
+        self.input.mark_native_kernel_selected();
         Ok(true)
     }
 

@@ -66,6 +66,7 @@ pub(super) fn invariant_item<'a>(
         }
         Err(stop) => return Err(stop),
     };
+    let native_selection_receipt = input.native_kernel_selection_receipt();
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone().with_session_limits(limits.evaluation),
@@ -150,6 +151,7 @@ pub(super) fn invariant_item<'a>(
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 request,
                 stutter_closure: false,
+                native_selection_receipt,
                 certificate,
                 engines: limits.engines,
                 value: limits.value,
@@ -310,6 +312,7 @@ impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     request,
                     stutter_closure: false,
+                    native_selection_receipt: None,
                     certificate,
                     engines: self.limits.engines,
                     value: self.limits.value,

@@ -866,6 +866,7 @@ pub fn settle_model_check_observing(
         output_owner,
         ctx,
         observe,
+        true,
         |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 observe_check(observe, || {
@@ -882,6 +883,45 @@ pub fn settle_model_check_observing(
                         ctx,
                     )
                 })
+            })
+        },
+    )
+    .map_err(|failure| failure.1)
+    .map(SettlementProduct::into_record)
+}
+
+/// Settle the exact explorer result without independent certificate checking
+/// or counterexample replay. The explorer's exact witness remains in the
+/// result record; proof rows are explicitly uncertified.
+pub fn settle_model_check_without_independent_evidence(
+    outcome: ModelCheckOutcome,
+    request: ModelSettlementRequest<'_, '_>,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    settle_model_check_product(
+        outcome,
+        request.limits,
+        request.certificate,
+        &request.clocks,
+        output_owner,
+        ctx,
+        None,
+        false,
+        |payload, owner, ctx| {
+            request.replay.and_then(|data| {
+                data.model(
+                    ModelTraceReplaySelection {
+                        selected: request.certificate,
+                        identity: request.limits.identity,
+                        clocks: &request.clocks,
+                        reading: request.reading.as_ref(),
+                    },
+                    payload,
+                    false,
+                    owner,
+                    ctx,
+                )
             })
         },
     )
@@ -927,6 +967,7 @@ pub fn settle_model_check_with_source(
         output_owner,
         ctx,
         None,
+        true,
         |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.model(
@@ -960,6 +1001,7 @@ fn settle_model_check_product(
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
+    independent_evidence: bool,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
@@ -967,16 +1009,28 @@ fn settle_model_check_product(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<SettlementProduct<ModelTransition>, Box<(ModelCheckOutcome, ModelCheckSettlementError)>>
 {
-    let transfer_storage = match reserve_temporal_transfer_context(certificate, ctx) {
-        Ok(storage) => storage,
-        Err(failure) => return Err(Box::new((outcome, failure))),
+    let transfer_storage = if independent_evidence {
+        match reserve_temporal_transfer_context(certificate, ctx) {
+            Ok(storage) => storage,
+            Err(failure) => return Err(Box::new((outcome, failure))),
+        }
+    } else {
+        None
     };
     let mut settled = settle_with_source(
         outcome,
         limits,
         output_owner,
         ctx,
+        independent_evidence,
         |proof, output_owner, ctx| {
+            if !independent_evidence {
+                return Ok(row_proved(
+                    ProofBasis::Exhaustive,
+                    Certification::Uncertified,
+                    SettlementBasis::ClosedScope,
+                ));
+            }
             let prepared = prepare_model_certificate(certificate, clocks, ctx)?;
             let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
@@ -1006,7 +1060,9 @@ fn settle_model_check_product(
         },
         replay,
     )?;
-    retain_temporal_transfer_context(&mut settled.record, certificate, false, transfer_storage);
+    if independent_evidence {
+        retain_temporal_transfer_context(&mut settled.record, certificate, false, transfer_storage);
+    }
     Ok(settled)
 }
 
@@ -1702,6 +1758,7 @@ fn settle_protocol_check_product(
         limits,
         output_owner,
         ctx,
+        true,
         |proof, output_owner, ctx| {
             let prepared = prepare_protocol_certificate(certificate, clocks, ctx)?;
             let certificate = prepared.as_ref().unwrap_or(certificate);
@@ -1901,7 +1958,7 @@ fn settle<T: SubjectTransition>(
         &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
-    settle_with_source(outcome, limits, output_owner, ctx, check, replay)
+    settle_with_source(outcome, limits, output_owner, ctx, true, check, replay)
         .map_err(|failure| failure.1)
         .map(SettlementProduct::into_record)
 }
@@ -1913,6 +1970,7 @@ fn settle_with_source<T: SubjectTransition>(
     limits: &ModelCheckLimits,
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
+    independent_evidence: bool,
     check: impl FnOnce(
         &ProofCertificate,
         &mut OutputAdmission,
@@ -1972,7 +2030,7 @@ fn settle_with_source<T: SubjectTransition>(
         }
         outcome => outcome,
     };
-    let mut counterexample_reproduced = false;
+    let mut counterexample_retained = false;
     let mut hints = Vec::new();
     let mut depth = None;
     let row_result = (|| -> Result<Row, ModelCheckSettlementError> {
@@ -2075,6 +2133,10 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
                 unreachable!("stopped outcomes are moved above")
             }
+            ModelCheckOutcome::Violated { .. } if !independent_evidence => {
+                counterexample_retained = true;
+                row_refuted(SettlementBasis::DecisiveCounterexample)
+            }
             ModelCheckOutcome::Violated {
                 counterexample: payload,
                 ..
@@ -2084,7 +2146,7 @@ fn settle_with_source<T: SubjectTransition>(
                 Ok((observation, replayed_hints, _)) => {
                     if matches!(observation, ModelTraceObservation::Reproduced { .. }) {
                         hints = replayed_hints;
-                        counterexample_reproduced = true;
+                        counterexample_retained = true;
                     }
                     replay_observation_row(observation)
                 }
@@ -2146,7 +2208,7 @@ fn settle_with_source<T: SubjectTransition>(
         ModelCheckOutcome::Violated {
             counterexample,
             stats,
-        } if counterexample_reproduced => {
+        } if counterexample_retained => {
             record.counterexample = Some(counterexample);
             RetainedModelCheckSource::ViolatedInRecord { stats }
         }

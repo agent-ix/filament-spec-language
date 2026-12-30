@@ -140,7 +140,7 @@ fn admitted_invariant_profile_reaches_the_native_compiler() {
     let body = concat!(
         "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
         "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
-        "invariant Safe using v on M::Cell at current { self.f0 <= 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.f0 = 0 }\n",
     );
     let cell: [Object<'_>; 1] = [("x", &[("f0", 0)])];
     let world = World::new(model, body, &[&cell]);
@@ -177,10 +177,15 @@ fn admitted_invariant_profile_reaches_the_native_compiler() {
         &mut TestRoot::new().exec(),
     )
     .expect("the profile completes under the exact engine");
-    assert!(matches!(
-        outcome,
-        fsl_replay::ModelCheckOutcome::Holds { .. }
-    ));
+    match outcome {
+        fsl_replay::ModelCheckOutcome::Violated { stats, .. } => {
+            assert!(
+                stats.product_edges > 0,
+                "the checked transition was explored"
+            );
+        }
+        other => panic!("expected a native invariant counterexample, got {other:?}"),
+    }
     assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
