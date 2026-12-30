@@ -11,10 +11,10 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
     model::{ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped},
-    ExplorationLimits, NativeCandidatePhase, NativeCandidatePhaseObserver,
+    ExplorationLimits, InitialStream, NativeCandidatePhase, NativeCandidatePhaseObserver,
     NativeCandidatePhaseReply, NativeCandidateVerifierBinding, NativeExpansionPageEvent,
     NativeKernelPreparationCapability, NativeKernelProviderFailure, NativeParentOrdinal,
-    NativeRowOrdinal, NativeStoredParentRange, NativeStoredParentRow,
+    NativeRowOrdinal, NativeStoredParentRange, NativeStoredParentRow, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -2952,6 +2952,21 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
     }
 }
 
+#[derive(Debug)]
+struct CancelOnScalarExpansion(Cancel);
+
+impl fsl_eval::simulation::model::NativeExecutionProbe for CancelOnScalarExpansion {
+    fn preparing(&self) {}
+
+    fn prepared(&self, _route: &str, _visits: u64, _bytes: u64) {}
+
+    fn expanded(&self, _steps: u64, _successors: usize) {}
+
+    fn scalar_expanded(&self, _successors: u64) {
+        self.0.cancel(filament_exact::CancelCause::Requested);
+    }
+}
+
 fn invariant_run(
     world: &World,
     workers: usize,
@@ -2976,6 +2991,46 @@ fn invariant_run_expecting_route(
         None,
         Some(expected_route),
     )
+}
+
+fn assert_counterexample_replays(
+    world: &World,
+    counterexample: &fsl_replay::TemporalCounterexample,
+) {
+    let subject = world.subject(&["x"]);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut ctx)
+        .expect("the reference model admits for replay");
+    let mut initial = system.initial_iter();
+    let mut state = None;
+    for _ in 0..=counterexample.initial_state {
+        state = Some(
+            initial
+                .next_with(&mut ctx)
+                .expect("the witness retains its original root index")
+                .expect("reference initial state builds"),
+        );
+    }
+    let mut state = state.expect("the witness has an initial state");
+    for step in &counterexample.prefix {
+        let expansion = system
+            .successors(&state, &mut ctx)
+            .expect("every witness prefix state expands");
+        state = expansion
+            .successors
+            .into_iter()
+            .find_map(|(transition, successor)| {
+                if transition != step.transition {
+                    return None;
+                }
+                let (_, state_key) = system
+                    .state_key(&successor, system.identity_limits(), &ctx)
+                    .ok()?;
+                (state_key == step.post_state).then_some(successor)
+            })
+            .expect("the ordered transition and exact post-state replay");
+    }
 }
 
 fn invariant_with_expansion_bound(
@@ -3296,16 +3351,30 @@ fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
 fn one_worker_invariant_consumes_packed_scalar_successors_and_projects_only_witness_rows() {
-    let mut source = fsl_bench::mc::ring(1, 12, false, "");
-    source
-        .profiles
-        .push_str("profile val = \"filament.value.complete/v1\";\n");
-    source
-        .body
-        .push_str("invariant Safe using v on M::Cell at current { self.v != 6 }\n");
-    let world =
-        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
-            .unwrap();
+    let model = Model {
+        package: "test/native-scalar-packed-witness",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 12)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["v"],
+        }],
+    };
+    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Step using v on M::Cell::step { self.v = pre(self.v) + 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.v != 6 }\n",
+        ),
+        &[&cell],
+    );
     let invariant = world
         .package
         .checked()
@@ -3343,6 +3412,23 @@ fn one_worker_invariant_consumes_packed_scalar_successors_and_projects_only_witn
         panic!("the packed successor reaches the violated invariant: {result:?}");
     };
     assert_eq!(counterexample.prefix.len(), 6);
+    let reference = invariant_run(&world, 1, ModelCheckLimits::default(), false);
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: reference_counterexample,
+        ..
+    } = reference
+    else {
+        panic!("the reference explorer finds the same invariant violation: {reference:?}");
+    };
+    assert_eq!(
+        counterexample.initial_state, reference_counterexample.initial_state,
+        "the scalar witness retains the source root identity"
+    );
+    assert_eq!(
+        counterexample.prefix, reference_counterexample.prefix,
+        "the scalar witness retains the same ordered actions and exact state keys"
+    );
+    assert_counterexample_replays(&world, &counterexample);
     assert_eq!(
         probe.parents.load(std::sync::atomic::Ordering::Relaxed),
         6,
@@ -3413,6 +3499,202 @@ fn one_worker_invariant_consumes_packed_scalar_successors_and_projects_only_witn
         "the full n=12 ring is expanded through packed successor rows"
     );
     eprintln!("QSL-5076 n=12 complete ordinary model-check wall: {wall:?}");
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() {
+    let model = Model {
+        package: "test/native-scalar-root-bound",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 4)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["v"],
+        }],
+    };
+    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Step using v on M::Cell::step { self.v = pre(self.v) + 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.v != 0 }\n",
+        ),
+        &[&cell],
+    );
+    let native =
+        invariant_with_expansion_bound(&world, 1, ModelCheckLimits::default(), true, Some(0));
+    let reference =
+        invariant_with_expansion_bound(&world, 1, ModelCheckLimits::default(), false, Some(0));
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: native_counterexample,
+        ..
+    } = native
+    else {
+        panic!("a root violation precedes candidate expansion: {native:?}");
+    };
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: reference_counterexample,
+        ..
+    } = reference
+    else {
+        panic!("the reference reports the root violation: {reference:?}");
+    };
+    assert_eq!(native_counterexample.initial_state, 0);
+    assert_eq!(
+        native_counterexample.prefix,
+        reference_counterexample.prefix
+    );
+    assert_counterexample_replays(&world, &native_counterexample);
+
+    let limits = ModelCheckLimits {
+        limits: ExplorationLimits::default().with_max_states(0),
+        ..ModelCheckLimits::default()
+    };
+    let stopped = invariant_run(&world, 1, limits, true);
+    let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = stopped else {
+        panic!("the initial root bound remains a typed stop: {stopped:?}");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::SearchLimit
+    );
+    assert_eq!(stop.setting, Some("model_check.max_states"));
+    assert_eq!(stop.bound, Some(0));
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
+    let model = Model {
+        package: "test/native-scalar-cancel",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 4)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["v"],
+        }],
+    };
+    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Step using v on M::Cell::step { self.v = pre(self.v) + 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.v < 4 }\n",
+        ),
+        &[&cell],
+    );
+    let cancel = Cancel::new();
+    let probe = std::sync::Arc::new(CancelOnScalarExpansion(cancel.clone()));
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_native_probe(probe)
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("checked invariant");
+    let root = TestRoot::with_cancel(&cancel);
+    let mut ctx = root.exec();
+    let outcome = check_model(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut ctx,
+    )
+    .expect("the cancelled scalar search returns a typed outcome");
+    let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = outcome else {
+        panic!("the provider cancellation is not a semantic stop or verdict: {outcome:?}");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
+    assert_eq!(stop.setting, None);
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_fifo_keeps_the_first_of_competing_invariant_failures() {
+    let model = Model {
+        package: "test/native-scalar-competing-failures",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "v",
+            range: Some((0, 8)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["v"],
+        }],
+    };
+    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Step using v on M::Cell::step { self.v = pre(self.v) + 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.v != 2 and self.v != 4 }\n",
+        ),
+        &[&cell],
+    );
+    let native = invariant_run(&world, 1, ModelCheckLimits::default(), true);
+    let reference = invariant_run(&world, 1, ModelCheckLimits::default(), false);
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: native_counterexample,
+        ..
+    } = native
+    else {
+        panic!("the native route finds the first FIFO failure: {native:?}");
+    };
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: reference_counterexample,
+        ..
+    } = reference
+    else {
+        panic!("the reference route finds the first FIFO failure: {reference:?}");
+    };
+    assert_eq!(native_counterexample.prefix.len(), 2);
+    assert_eq!(
+        native_counterexample.initial_state,
+        reference_counterexample.initial_state
+    );
+    assert_eq!(
+        native_counterexample.prefix,
+        reference_counterexample.prefix
+    );
+    assert_counterexample_replays(&world, &native_counterexample);
 }
 
 #[test]
