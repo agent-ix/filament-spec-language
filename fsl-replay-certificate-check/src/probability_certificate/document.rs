@@ -4473,7 +4473,6 @@ mod tests {
             ),
             &filament_exact::Integer::one(),
             fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("fixture rational is admissible");
         let large_values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), large)]);

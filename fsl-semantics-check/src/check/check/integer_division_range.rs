@@ -346,7 +346,7 @@ mod tests {
                                             .iter()
                                             .min()
                                             .unwrap()
-                                            .checked_copy(exec.bounds(), exec.storage())
+                                            .checked_copy(exec.bounds())
                                             .unwrap(),
                                         values.into_iter().max().unwrap()
                                     ),
