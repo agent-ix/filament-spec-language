@@ -86,6 +86,9 @@ pub const METHOD_DIGITAL_CLOCKS: &str = "digital-clocks";
 pub const METHOD_SYMBOLIC_POSSIBLE: &str =
     fsl_replay_base::model_check::state_graph::SYMBOLIC_POSSIBLE_METHOD;
 
+/// First horizon at which automatic Possible may try the symbolic route.
+pub const AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH: usize = 8;
+
 /// The state-graph claim forms EN-1 decides (FSpec FR-331 `state_graph_forms`,
 /// FR-390): its explicit-state search over the explored graph (FR-168).
 pub const STATE_GRAPH_FORMS: [fsl_route::StateGraphFormKind; 3] = [

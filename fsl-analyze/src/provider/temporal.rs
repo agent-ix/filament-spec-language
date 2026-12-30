@@ -1081,8 +1081,9 @@ pub(super) fn finish(
         ));
     };
     let mut evidence = *evidence;
+    // Only the exact attempt carries completed, query-bound solver evidence.
     let bound_trusted_solver =
-        target.trusted_linked_smt_grant && !evidence.needs_legacy_preparation();
+        target.trusted_linked_smt_grant && matches!(&evidence, Contribution::ExactOutcome(_));
     // Older linked providers encode outside the bound request. Recheck only
     // their positive contributions with the caller's bounds and storage.
     if evidence.needs_legacy_preparation() {

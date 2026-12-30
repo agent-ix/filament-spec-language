@@ -310,9 +310,12 @@ fn linked_temporal_result_in_world(
     .with_obligation_forms([ObligationForm::MathematicalInteger]);
     let mut engines = Engines::fsl().unwrap();
     let tool = BackendTool::new("linked-smt-fixture", "1").unwrap();
-    engines
-        .with(Engine::external(descriptor, tool, Box::new(reply)).unwrap())
-        .unwrap();
+    let engine = if matches!(&reply, LinkedTemporal::UncheckedProof) {
+        Engine::trusted_linked_smt(descriptor, tool, Box::new(reply))
+    } else {
+        Engine::external(descriptor, tool, Box::new(reply))
+    };
+    engines.with(engine.unwrap()).unwrap();
     let root = TestRoot::new();
     let exec = root.exec();
     let mut item = ClaimItem::new(
@@ -580,7 +583,7 @@ fn linked_temporal_model_refutation_requires_native_replay() {
 
 #[test]
 #[trace("FR-950-AC-6", "FR-127-AC-22")]
-fn linked_temporal_unchecked_proof_requires_a_trusted_solver() {
+fn linked_temporal_query_preparation_does_not_establish_an_unchecked_proof() {
     let run = linked_temporal_result(
         "always[0,3] holds(c.value <= 3)",
         LinkedTemporal::UncheckedProof,

@@ -213,7 +213,8 @@ impl Comparison<'_> {
             let qsl_result = qsl.as_ref().map_err(Clone::clone).and_then(|process| {
                 let outcome: Value = serde_json::from_str(&process.stdout)
                     .map_err(|error| format!("QSL raw result: {error}"))?;
-                let validation = native::validate(process.exit, &outcome, case, false);
+                let validation =
+                    native::validate(&native_inputs, process.exit, &outcome, case, false);
                 let route = native::route(&outcome).ok();
                 Ok((outcome, validation, route))
             });
@@ -344,7 +345,7 @@ fn required_symbolic_control(
     let result = serde_json::from_str::<Value>(&process.stdout)
         .map_err(|error| format!("symbolic control raw result: {error}"))
         .map(|outcome| {
-            let validation = native::validate(process.exit, &outcome, case, true);
+            let validation = native::validate(&inputs, process.exit, &outcome, case, true);
             (outcome, validation)
         });
     let (matched, receipt) = match result {

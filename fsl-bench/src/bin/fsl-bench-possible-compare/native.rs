@@ -2,14 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use fsl_replay_base::shared_wire::{StateLocus, TransitionIdentity};
+use fsl_analyze::model_check::manifest::AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH;
+use fsl_bench::world::Model;
+use fsl_replay_base::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 use ix_trace_rs::implements;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::workload::{Case, Workload};
-
-const AUTOMATIC_SYMBOLIC_MIN_DEPTH: usize = 8;
 
 #[derive(Serialize)]
 pub(super) struct Inputs {
@@ -17,11 +17,33 @@ pub(super) struct Inputs {
     model: String,
     snapshot: String,
     request: Value,
+    #[serde(skip)]
+    witness: Option<WitnessExpectation>,
+}
+
+struct WitnessExpectation {
+    receiver_type: String,
+    actions: Vec<String>,
 }
 
 impl Inputs {
     pub(super) fn new(case: Case<'_>, required_symbolic: bool) -> Result<Self, String> {
         let model = case.workload.model();
+        let witness = if case.is_pre_hit() {
+            None
+        } else {
+            let actions = match case.workload {
+                Workload::Commit(participants) => canonical_commit_actions(&model, participants)?,
+                Workload::Counterpart(_) => case
+                    .canonical_actions
+                    .ok_or("counterpart has no independent canonical witness")?
+                    .to_vec(),
+            };
+            Some(WitnessExpectation {
+                receiver_type: model.ident(&model.object),
+                actions,
+            })
+        };
         let identity = case.workload.input_identity();
         let (
             source_path,
@@ -74,6 +96,7 @@ impl Inputs {
             model: String::from_utf8(model.document()).map_err(|error| error.to_string())?,
             snapshot: String::from_utf8(model.snapshot()).map_err(|error| error.to_string())?,
             request,
+            witness,
         })
     }
 
@@ -97,6 +120,27 @@ impl Inputs {
     }
 }
 
+fn canonical_commit_actions(model: &Model, participants: usize) -> Result<Vec<String>, String> {
+    let [prepare, commit, _abort, participant_actions @ .., _stutter] = model.operations.as_slice()
+    else {
+        return Err("split Commit fixture has no coordinator actions".into());
+    };
+    let (triples, remainder) = participant_actions.as_chunks::<3>();
+    if !remainder.is_empty() || triples.len() != participants {
+        return Err("split Commit fixture has the wrong participant actions".into());
+    }
+    // The shortest path prepares, readies every participant and commits.
+    // Each participant triple in the fixture registers Ready, Commit, Abort.
+    // Ready actions commute, and their qualified identities share one prefix.
+    let mut ready: Vec<_> = triples.iter().map(|[ready, _, _]| &ready.name).collect();
+    ready.sort_unstable();
+    Ok(std::iter::once(&prepare.name)
+        .chain(ready)
+        .chain(std::iter::once(&commit.name))
+        .cloned()
+        .collect())
+}
+
 fn write(directory: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(directory.join(name), bytes).map_err(|error| format!("write {name}: {error}"))
 }
@@ -110,7 +154,7 @@ pub(super) enum Route {
 
 impl Route {
     pub(super) fn is_symbolic_fallback(self, horizon: usize) -> bool {
-        horizon >= AUTOMATIC_SYMBOLIC_MIN_DEPTH && self == Self::Exploration
+        horizon >= AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH && self == Self::Exploration
     }
 }
 
@@ -130,6 +174,7 @@ pub(super) fn route(outcome: &Value) -> Result<Route, String> {
 
 #[implements("FR-628-AC-6")]
 pub(super) fn validate(
+    inputs: &Inputs,
     exit: Option<i32>,
     outcome: &Value,
     case: Case<'_>,
@@ -152,11 +197,11 @@ pub(super) fn validate(
     }
     let selected = route(outcome)?;
     let expected = match (case.workload, required_symbolic) {
-        (_, true) | (Workload::Commit(7), false) => Some(Route::SymbolicPossible),
-        (Workload::Commit(_), false) => Some(Route::Exploration),
-        (Workload::Counterpart(_), false) if case.horizon < AUTOMATIC_SYMBOLIC_MIN_DEPTH => {
+        (_, true) => Some(Route::SymbolicPossible),
+        (_, false) if case.horizon < AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH => {
             Some(Route::Exploration)
         }
+        (Workload::Commit(_), false) => Some(Route::SymbolicPossible),
         (Workload::Counterpart(_), false) => None,
     };
     if expected.is_some_and(|expected| selected != expected) {
@@ -173,10 +218,15 @@ pub(super) fn validate(
     {
         return Err("automatic Possible request unexpectedly names a method or backend".into());
     }
-    validate_record(exit, &item["record"], case)
+    validate_record(exit, &item["record"], case, inputs.witness.as_ref())
 }
 
-fn validate_record(exit: Option<i32>, record: &Value, case: Case<'_>) -> Result<(), String> {
+fn validate_record(
+    exit: Option<i32>,
+    record: &Value,
+    case: Case<'_>,
+    witness: Option<&WitnessExpectation>,
+) -> Result<(), String> {
     const DRIVER_INCONCLUSIVE_EXIT: i32 = 22;
     if exit != Some(DRIVER_INCONCLUSIVE_EXIT) || record["result"] != "inconclusive" {
         return Err(format!(
@@ -212,6 +262,7 @@ fn validate_record(exit: Option<i32>, record: &Value, case: Case<'_>) -> Result<
                 .into(),
         );
     }
+    let witness = witness.ok_or("first-hit case has no independent canonical witness")?;
     for (index, path) in paths.iter().enumerate() {
         let path = path.get("path").unwrap_or(path);
         let steps = path["steps"]
@@ -223,40 +274,36 @@ fn validate_record(exit: Option<i32>, record: &Value, case: Case<'_>) -> Result<
         if initial != Some(index) || steps.len() != case.first_hit {
             return Err("production witness does not cover each initial at first-hit depth".into());
         }
-        if let Workload::Counterpart(model) = case.workload {
-            let actions = case
-                .canonical_actions
-                .ok_or("counterpart has no independent canonical witness")?;
-            validate_actions(model.label(), steps, actions)?;
-        }
+        validate_actions(&witness.receiver_type, steps, &witness.actions)?;
     }
     Ok(())
 }
 
-fn validate_actions(label: &str, steps: &[Value], actions: &[String]) -> Result<(), String> {
+fn validate_actions(
+    receiver_type: &str,
+    steps: &[Value],
+    actions: &[String],
+) -> Result<(), String> {
     // The fixture's only receiver is "system", written as a hexadecimal key.
     const RECEIVER_IDENTITY: &str = "73797374656d";
     if steps.len() != actions.len() {
         return Err("Driver and oracle witnesses have different lengths".into());
     }
-    let receiver_type = format!("ix://bench/{label}/System");
     for (position, (step, action)) in steps.iter().zip(actions).enumerate() {
+        let decoded = ModelStepRead::deserialize(step)
+            .map_err(|error| format!("malformed Driver witness step {}: {error}", position + 1))?;
         let transition = &step["transition"];
-        TransitionIdentity::read_within(
-            transition,
-            filament_canonical::Limits::new(u64::MAX),
-            true,
-        )
-        .map_err(|error| format!("malformed Driver witness transition: {error}"))?;
         let receiver = &transition["receiver"];
         let expected = format!("{receiver_type}/{action}");
-        if transition["operation"] != expected
+        if decoded.kind != Some(StepTag::Step)
+            || decoded.delay.is_some()
+            || !matches!(decoded.transition, ModelTransitionRead::Transition(_))
+            || transition["operation"] != expected
             || receiver["identity"] != RECEIVER_IDENTITY
             || receiver["object_type"]["original"]["node"] != receiver_type
             || !transition["arguments"]
                 .as_array()
                 .is_some_and(Vec::is_empty)
-            || StateLocus::read(&step["post_state"]).is_err()
         {
             return Err(format!(
                 "Driver witness step {} does not match canonical action {expected}: {step}",
@@ -272,12 +319,14 @@ mod tests {
     use std::process::Command;
 
     use ix_trace_rs::trace;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     use crate::counterpart::Counterpart;
     use crate::workload::{Case, Workload};
 
-    use super::{route, validate, validate_actions, Inputs, Route};
+    use super::{
+        route, validate, validate_actions, Inputs, Route, AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH,
+    };
 
     #[test]
     #[ignore = "requires the linked Driver executable in QSL_POSSIBLE_DRIVER"]
@@ -294,8 +343,8 @@ mod tests {
                 canonical_actions: Some(&expectation.actions),
             };
             let directory = tempfile::tempdir().expect("native request directory");
-            let request = Inputs::new(case, false)
-                .expect("authored native request")
+            let inputs = Inputs::new(case, false).expect("authored native request");
+            let request = inputs
                 .write_to(directory.path())
                 .expect("write authored source, model and snapshot");
             let output = Command::new(&driver)
@@ -311,7 +360,7 @@ mod tests {
                     String::from_utf8_lossy(&output.stderr)
                 )
             });
-            if let Err(error) = validate(output.status.code(), &outcome, case, false) {
+            if let Err(error) = validate(&inputs, output.status.code(), &outcome, case, false) {
                 panic!("{model:?} did not establish its first witness: {error}\n{outcome}");
             }
         }
@@ -337,13 +386,13 @@ mod tests {
             "accounting": {"method": "exploration"},
             "record": {"result": "inconclusive", "cause": {"kind": "bound-reached", "depth": 11}}
         }]});
-        assert_eq!(validate(Some(22), &outcome, case, false), Ok(()));
+        assert_eq!(validate(&inputs, Some(22), &outcome, case, false), Ok(()));
         let method = route(&outcome).expect("reported exploration");
         assert_eq!(method, Route::Exploration);
-        assert!(method.is_symbolic_fallback(11));
-        assert!(!method.is_symbolic_fallback(7));
+        assert!(method.is_symbolic_fallback(AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH));
+        assert!(!method.is_symbolic_fallback(AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH - 1));
         outcome["items"][0]["record"]["cause"]["kind"] = json!("undefined");
-        assert!(validate(Some(22), &outcome, case, false).is_err());
+        assert!(validate(&inputs, Some(22), &outcome, case, false).is_err());
     }
 
     #[test]
@@ -362,27 +411,98 @@ mod tests {
             "accounting": {"tool": {"options": {"method": "symbolic-possible"}}},
             "record": {"result": "inconclusive", "cause": {"kind": "bound-reached", "depth": 8}}
         }]});
-        assert_eq!(validate(Some(22), &outcome, case, true), Ok(()));
+        assert_eq!(validate(&inputs, Some(22), &outcome, case, true), Ok(()));
         outcome["items"][0]["accounting"]["tool"]["options"]["method"] = json!("exploration");
-        assert!(validate(Some(22), &outcome, case, true).is_err());
+        assert!(validate(&inputs, Some(22), &outcome, case, true).is_err());
+    }
+
+    #[test]
+    #[trace("FR-628-AC-6")]
+    fn commit_first_hits_require_canonical_replayed_actions() {
+        for (actions, required_symbolic) in [
+            (
+                [
+                    "step0", "step12", "step15", "step3", "step6", "step9", "step1",
+                ]
+                .as_slice(),
+                false,
+            ),
+            (
+                [
+                    "step0", "step12", "step15", "step18", "step21", "step3", "step6", "step9",
+                    "step1",
+                ]
+                .as_slice(),
+                true,
+            ),
+        ] {
+            let case = Case::commit(actions.len() - 2, actions.len());
+            let inputs = Inputs::new(case, required_symbolic).expect("Commit input");
+            let steps: Vec<_> = actions
+                .iter()
+                .map(|name| step("bench/qsl1907-two-phase-commit", name))
+                .collect();
+            let (accounting, source) = if required_symbolic {
+                (
+                    json!({"tool": {"options": {"method": "symbolic-possible"}}}),
+                    json!({"type": "unrolled", "depth": case.first_hit.to_string()}),
+                )
+            } else {
+                (
+                    json!({"method": "exploration"}),
+                    json!({"type": "explored"}),
+                )
+            };
+            let mut outcome = json!({"items": [{
+                "claim_name": "CommitReachable", "request_index": 0,
+                "request": inputs.request["request"]["items"][0], "accounting": accounting,
+                "record": {"result": "inconclusive",
+                    "cause": {"kind": "well-definedness-unchecked", "sources": [source]},
+                    "evidence": {"arm": "witness", "paths": [{
+                        "source": source, "path": {"initial": "0", "steps": steps}}]}}
+            }]});
+            assert_eq!(
+                validate(&inputs, Some(22), &outcome, case, required_symbolic),
+                Ok(())
+            );
+
+            let path = "/items/0/record/evidence/paths/0/path/steps";
+            let steps = outcome.pointer_mut(path).unwrap().as_array_mut().unwrap();
+            steps.swap(1, 2);
+            assert!(validate(&inputs, Some(22), &outcome, case, required_symbolic).is_err());
+
+            let steps = outcome.pointer_mut(path).unwrap().as_array_mut().unwrap();
+            steps.swap(1, 2);
+            steps[1]["post_state"] = json!({"key": []});
+            assert!(validate(&inputs, Some(22), &outcome, case, required_symbolic).is_err());
+        }
     }
 
     #[test]
     #[trace("FR-628-AC-6")]
     fn native_witness_validation_uses_the_public_action_and_receiver_identities() {
-        let mut steps = [json!({
-            "transition": {"type": "transition", "operation": "ix://bench/die-hard/System/fillLarge",
+        let mut steps = [step("bench/die-hard", "fillLarge")];
+        let actions = ["fillLarge".to_owned()];
+        assert_eq!(
+            validate_actions("ix://bench/die-hard/System", &steps, &actions),
+            Ok(())
+        );
+        steps[0]["transition"]["operation"] = json!("ix://bench/die-hard/System/fillSmall");
+        assert!(validate_actions("ix://bench/die-hard/System", &steps, &actions).is_err());
+    }
+
+    fn step(package: &str, name: &str) -> Value {
+        let receiver_type = format!("ix://{package}/System");
+        json!({
+            "type": "step",
+            "transition": {"type": "transition", "operation": format!("{receiver_type}/{name}"),
                 "receiver": {"type": "reference", "identity": "73797374656d",
-                    "object_type": {"original": {"node": "ix://bench/die-hard/System",
-                        "package": "bench/die-hard"}, "owner_effective_type": null},
-                    "universe": {"ordinal": 0, "package": "bench/die-hard",
-                        "path": ["model", "object_type", "ix://bench/die-hard/System"]}},
+                    "object_type": {"original": {"node": receiver_type,
+                        "package": package}, "owner_effective_type": null},
+                    "universe": {"ordinal": 0, "package": package,
+                        "path": ["model", "object_type", receiver_type]}},
                 "arguments": []},
             "post_state": {"key": "WzAsW11d"}
-        })];
-        let actions = ["fillLarge".to_owned()];
-        assert_eq!(validate_actions("die-hard", &steps, &actions), Ok(()));
-        steps[0]["transition"]["operation"] = json!("ix://bench/die-hard/System/fillSmall");
-        assert!(validate_actions("die-hard", &steps, &actions).is_err());
+        })
     }
 }
