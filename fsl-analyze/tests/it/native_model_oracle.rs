@@ -2958,7 +2958,24 @@ fn invariant_run(
     limits: ModelCheckLimits,
     compiled: bool,
 ) -> fsl_replay::ModelCheckOutcome {
-    invariant_with_expansion_bound(world, workers, limits, compiled, None)
+    invariant_with_expansion_bound(world, workers, limits, compiled, None, None)
+}
+
+fn invariant_run_expecting_route(
+    world: &World,
+    workers: usize,
+    limits: ModelCheckLimits,
+    compiled: bool,
+    expected_route: &str,
+) -> fsl_replay::ModelCheckOutcome {
+    invariant_with_expansion_bound(
+        world,
+        workers,
+        limits,
+        compiled,
+        None,
+        Some(expected_route),
+    )
 }
 
 fn invariant_with_expansion_bound(
@@ -2967,6 +2984,7 @@ fn invariant_with_expansion_bound(
     limits: ModelCheckLimits,
     compiled: bool,
     bound: Option<u64>,
+    expected_route: Option<&str>,
 ) -> fsl_replay::ModelCheckOutcome {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x"]);
@@ -3013,7 +3031,9 @@ fn invariant_with_expansion_bound(
     .expect("checked invariant request");
     let route = probe.route.lock().unwrap().clone();
     assert_eq!(route.len(), 1);
-    if !compiled {
+    if let Some(expected_route) = expected_route {
+        assert_eq!(route, [expected_route]);
+    } else if !compiled {
         assert_eq!(route, ["no-compiler"]);
     } else if workers != 1 {
         assert_eq!(route, ["excluded-request"]);
@@ -3073,6 +3093,7 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
             ModelCheckLimits::default(),
             compiled,
             Some(5),
+            None,
         );
         let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = limited else {
             panic!("candidate bound was not enforced: {limited:?}");
@@ -3283,13 +3304,25 @@ fn named_invariant_preserves_counterexample() {
     let world = case.world_with(
         "invariant Safe using v on M::Cell at current { self.f0 = 0 or self.f1 = 0 }\n",
     );
-    let complete = invariant_run(&world, 1, ModelCheckLimits::default(), false);
+    let complete = invariant_run_expecting_route(
+        &world,
+        1,
+        ModelCheckLimits::default(),
+        false,
+        "excluded-request",
+    );
     assert!(matches!(
         complete,
         fsl_replay::ModelCheckOutcome::Violated { .. }
     ));
     for workers in [1, 2, 3, 4, 7, 8] {
-        let actual = invariant_run(&world, workers, ModelCheckLimits::default(), true);
+        let actual = invariant_run_expecting_route(
+            &world,
+            workers,
+            ModelCheckLimits::default(),
+            true,
+            "excluded-request",
+        );
         assert_eq!(
             format!("{actual:?}"),
             format!("{complete:?}"),
@@ -3450,7 +3483,7 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
                 ..ModelCheckLimits::default()
             }
         };
-        let expected = invariant_run(&world, 1, limits, false);
+        let expected = invariant_run_expecting_route(&world, 1, limits, false, "excluded-request");
         if complete {
             if let Some((states, edges)) = case.closed_form() {
                 assert_eq!(
@@ -3468,7 +3501,13 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
             }
         }
         for workers in [1, 3, 8] {
-            let actual = invariant_run(&world, workers, limits, true);
+            let actual = invariant_run_expecting_route(
+                &world,
+                workers,
+                limits,
+                true,
+                "excluded-request",
+            );
             assert_eq!(
                 format!("{actual:?}"),
                 format!("{expected:?}"),
