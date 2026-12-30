@@ -1900,6 +1900,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "toml",
+ "trybox",
 ]
 
 [[package]]

@@ -3143,6 +3143,11 @@ fn retain_box<T>(
     scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
     value: T,
 ) -> Result<Box<T>, filament_eval::result_wire::ResultWireError> {
-    scope.retain_bytes(core::mem::size_of::<T>())?;
-    Ok(Box::new(value))
+    let requested_bytes = core::mem::size_of::<T>();
+    scope.retain_bytes(requested_bytes)?;
+    trybox::new(value).map_err(|_| {
+        filament_eval::result_wire::ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation { requested_bytes },
+        ))
+    })
 }

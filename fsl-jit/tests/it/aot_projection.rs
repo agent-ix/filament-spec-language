@@ -493,7 +493,7 @@ fn aot_reader_child_preserves_malformed_conversion_reason() {
     let binding = Binding::new(package_digest, plan_digest, &occurrence, &wire)
         .expect("checked child binding");
 
-    let child_result = with_embedded_function(
+    with_embedded_function(
         EmbeddedFunction {
             name: "parse",
             package: bytes,
@@ -599,14 +599,25 @@ fn aot_reader_child_preserves_malformed_conversion_reason() {
                     &binding,
                 )
                 .expect("child returns its typed result");
+            let evaluation = retained
+                .as_result()
+                .as_ref()
+                .expect("malformed conversion is an evaluated result");
+            assert_eq!(evaluation.location, expression_locations[0]);
+            assert!(matches!(
+                evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::MalformedNumber { scalar_index: 1 })
+                )))
+            ));
+            assert_eq!(
+                evaluation.stop.as_ref().expect("stop record").operation,
+                Some("filament.op.text.to_integer")
+            );
             native_result_bytes(retained.as_result(), &owners)
         },
     )
     .expect("source-free child rebinds the original checked package");
-    let child_result = String::from_utf8(child_result).expect("canonical child response is UTF-8");
-    assert!(child_result.contains("malformed_number"));
-    assert!(child_result.contains("scalar_index"));
-    assert!(child_result.contains("\"1\""));
 }
 
 #[test]

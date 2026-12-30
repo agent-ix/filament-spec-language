@@ -33,6 +33,7 @@ rayon = { version = "1.12.0", optional = true }
 serde = { version = "1.0.228", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1.0.151", default-features = false, features = ["alloc", "raw_value", "unbounded_depth"] }
 thiserror = { version = "2.0.20", default-features = false }
+trybox = "0.1.2"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", optional = true, features = ["event", "fs", "process", "time"] }
