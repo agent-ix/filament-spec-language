@@ -107,7 +107,10 @@ pub(crate) fn replay_model_item(
     let root = crate::route::TestRoot::with_limits(item.value, cancel);
     item.replay?.model(
         fsl_replay::ModelTraceReplaySelection {
-            selected: &item.certificate,
+            selected: item
+                .certificate
+                .as_ref()
+                .expect("the replay fixture retains its certificate"),
             identity: item.request.limits.identity,
             clocks: &item.clocks,
             reading: None,

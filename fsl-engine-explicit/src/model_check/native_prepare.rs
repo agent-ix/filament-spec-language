@@ -107,7 +107,6 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
         && request.max_depth.is_none()
         && input.time_sources.is_empty()
         && input.timed_models.is_empty()
-        && !input.has_task_semantics()
         && input.terminals.as_ref().is_ok_and(Vec::is_empty)
         && probability.random_parameters().is_empty()
         && probability.rewards().is_empty()
@@ -461,7 +460,10 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
             | NativeExpression::IntegerSubtract(_, _, _)
             | NativeExpression::IntegerModulo(_, _, _)
             | NativeExpression::Coerce { .. }
-            | NativeExpression::IeeeEqual(_, _) => false,
+            | NativeExpression::IeeeEqual(_, _)
+            | NativeExpression::IntegerAdd(_, _)
+            | NativeExpression::IntegerSubtract(_, _, _)
+            | NativeExpression::IntegerModulo(_, _, _) => false,
         }
     })
 }
@@ -689,7 +691,10 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
             | NativeExpression::IntegerSubtract(_, _, _)
             | NativeExpression::IntegerModulo(_, _, _)
             | NativeExpression::Coerce { .. }
-            | NativeExpression::IeeeEqual(_, _) => false,
+            | NativeExpression::IeeeEqual(_, _)
+            | NativeExpression::IntegerAdd(_, _)
+            | NativeExpression::IntegerSubtract(_, _, _)
+            | NativeExpression::IntegerModulo(_, _, _) => false,
         };
         if !supported {
             return false;
