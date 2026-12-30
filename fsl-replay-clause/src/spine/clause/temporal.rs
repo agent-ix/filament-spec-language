@@ -4951,31 +4951,53 @@ fn with_evidence_window(
                 | TemporalVerdict::SharedWindowUndefined(_)
         )
     );
-    let owned_trace = if needs_counterexample {
-        match timestamped_view {
-            Some(view) => match materialize_timestamped_view(view) {
-                Ok(trace) => Some(trace),
-                Err(disposition) => return (disposition, None),
-            },
-            None => None,
-        }
-    } else {
-        None
-    };
-    let trace = owned_trace.as_ref().unwrap_or(trace);
-    let Some(tape) = tape.filter(|tape| tape.evidence_base > 0) else {
-        return with_counterexample(clause, trace, disposition, undefined);
-    };
-    if !matches!(
-        disposition,
-        ClauseDisposition::Temporal(
-            TemporalVerdict::Violated { .. }
-                | TemporalVerdict::Undefined { .. }
-                | TemporalVerdict::SharedWindowUndefined(_)
-        )
-    ) {
+    if !needs_counterexample {
         return (disposition, None);
     }
+    let tape = tape.filter(|tape| tape.evidence_base > 0);
+    if let Some(view) = timestamped_view {
+        let monitor = tape.map_or_else(Default::default, |tape| {
+            let first = tape.evidence_base;
+            let skip = usize::try_from(first.saturating_sub(tape.listing_base))
+                .unwrap_or(usize::MAX);
+            let undefined_document = undefined
+                .as_ref()
+                .filter(|reading| reading.position.index() < first)
+                .and_then(|reading| {
+                    let offset = usize::try_from(
+                        reading.position.index().checked_sub(tape.listing_base)?,
+                    )
+                    .ok()?;
+                    let row = view.source.get(offset)?;
+                    Some(DocumentRef {
+                        authority: row.authority.to_owned(),
+                        identity: row.identity.to_owned(),
+                    })
+                });
+            fsl_replay_engine::observed_counterexample::MonitorPrefix {
+                first,
+                skip: Some(skip),
+                undefined_document,
+            }
+        });
+        return match fsl_replay_engine::observed_counterexample::
+            with_timestamped_monitor_counterexample(
+                clause,
+                view,
+                match &disposition {
+                    ClauseDisposition::Temporal(verdict) => Some(verdict),
+                    _ => None,
+                },
+                undefined,
+                monitor,
+            ) {
+            Ok(counterexample) => (disposition, counterexample),
+            Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
+        };
+    }
+    let Some(tape) = tape else {
+        return with_counterexample(clause, trace, disposition, undefined);
+    };
     let first = tape.evidence_base;
     let skip = usize::try_from(first.saturating_sub(tape.listing_base)).unwrap_or(usize::MAX);
     let undefined_document = undefined

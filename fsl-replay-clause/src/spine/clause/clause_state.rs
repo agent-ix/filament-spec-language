@@ -337,7 +337,7 @@ struct SeenTimestampedReadSource<'a> {
     from: usize,
     pending_order: &'a [usize],
     canonical_identities: &'a [(usize, String)],
-    projection_cursor: Cell<usize>,
+    projection_cursor: Cell<Option<usize>>,
     #[cfg(feature = "test-support")]
     fail_progress_reservation: bool,
 }
@@ -355,13 +355,18 @@ impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
         };
         let position = self.seen.get(source)?;
         let cursor = self.projection_cursor.get();
-        let projected = if index < self.canonical_identities.get(cursor).map_or(usize::MAX, |entry| entry.0) {
+        let projected = if cursor.is_none_or(|cursor| {
             self.canonical_identities
-                .binary_search_by_key(&index, |(at, _)| *at)
-                .ok()
-                .and_then(|slot| self.canonical_identities.get(slot))
+                .get(cursor)
+                .is_some_and(|(at, _)| *at > index)
+        }) {
+            let slot = self
+                .canonical_identities
+                .partition_point(|(at, _)| *at < index);
+            self.projection_cursor.set(Some(slot));
+            self.canonical_identities.get(slot).filter(|(at, _)| *at == index)
         } else {
-            let mut slot = cursor;
+            let mut slot = cursor.expect("the cursor was checked as present");
             while self
                 .canonical_identities
                 .get(slot)
@@ -369,7 +374,7 @@ impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
             {
                 slot = slot.saturating_add(1);
             }
-            self.projection_cursor.set(slot);
+            self.projection_cursor.set(Some(slot));
             self.canonical_identities
                 .get(slot)
                 .filter(|(at, _)| *at == index)
@@ -3595,7 +3600,7 @@ impl<'a> ClauseState<'a> {
                         from,
                         pending_order: &self.pending_order,
                         canonical_identities: &cache.canonical_identities,
-                        projection_cursor: Cell::new(0),
+                        projection_cursor: Cell::new(None),
                         #[cfg(feature = "test-support")]
                         fail_progress_reservation: mark.fail_timestamped_progress_reservation,
                     };
@@ -6803,7 +6808,7 @@ mod tests {
             from: 0,
             pending_order: &[0],
             canonical_identities: &projected,
-            projection_cursor: Cell::new(0),
+            projection_cursor: Cell::new(None),
             #[cfg(feature = "test-support")]
             fail_progress_reservation: false,
         };
@@ -6835,6 +6840,7 @@ mod tests {
             row.order_key.map(|key| (key.authority.as_str(), key.key)),
             Some(("fixture-order", 7)),
         );
+        assert_eq!(source.projection_cursor.get(), Some(0));
         let view_wire = serde_json::to_vec(&serde_json::json!({
             "authority": row.authority,
             "identity": row.identity,
@@ -6850,6 +6856,42 @@ mod tests {
         }))
         .expect("the canonical sample identity serializes");
         assert_eq!(view_wire, expected_wire);
+    }
+
+    #[test]
+    fn borrowed_projection_cursor_seeds_by_partition_then_advances() {
+        let seen: Vec<_> = (0..100)
+            .map(|index| Seen {
+                slot: index as u64,
+                fingerprint: None,
+                reference: sample_index(index as u64, None),
+                stamp: index as u64,
+                order_key: None,
+                absent: Vec::new(),
+            })
+            .collect();
+        let pending_order: Vec<_> = (0..seen.len()).collect();
+        let canonical_identities: Vec<_> = (0..seen.len())
+            .step_by(10)
+            .map(|index| (index, format!("{index}#projection")))
+            .collect();
+        let source = SeenTimestampedReadSource {
+            seen: &seen,
+            from: 0,
+            pending_order: &pending_order,
+            canonical_identities: &canonical_identities,
+            projection_cursor: Cell::new(None),
+            #[cfg(feature = "test-support")]
+            fail_progress_reservation: false,
+        };
+
+        let row = source.get(90).expect("the high offset is present");
+        assert_eq!(row.identity, "90#projection");
+        assert_eq!(source.projection_cursor.get(), Some(9));
+
+        let next = source.get(91).expect("the next offset is present");
+        assert_eq!(next.identity, "91");
+        assert_eq!(source.projection_cursor.get(), Some(10));
     }
 
     /// FR-501's provisional canonical view reads late timestamped positions
