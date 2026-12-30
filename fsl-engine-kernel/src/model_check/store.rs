@@ -34,7 +34,7 @@ impl<T: ExactKeyFingerprint + ?Sized> ExactKeyFingerprint for &T {
 }
 
 /// A discovery-store failure or a caller-owned borrowed-projection failure.
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ExactStoreError<E> {
     /// The store could not complete exact lookup or publication.
     Store(StoreError),
@@ -190,7 +190,7 @@ impl ExactKeyIndex {
     }
 
     /// Look up a generic borrowed projection using exact caller comparison.
-    pub fn get_by<'a, K: 'a, Q: ExactKeyFingerprint + ?Sized, E>(
+    pub fn get_by<'a, K: ExactKeyFingerprint + 'a, Q: ExactKeyFingerprint + ?Sized, E>(
         &self,
         query: &Q,
         key_at: impl Fn(usize) -> Option<&'a K>,
@@ -218,22 +218,30 @@ impl ExactKeyIndex {
                 }
             }
             ExactKeyIndexBackend::Dense { slots, overflow } => {
-                let Some(slot) = dense_slot(query.exact_key_fingerprint(), slots.len()) else {
+                let query_fingerprint = query.exact_key_fingerprint();
+                let Some(slot) = dense_slot(query_fingerprint, slots.len()) else {
                     return Ok(None);
                 };
                 let slot_entry = slots.get(slot).copied().filter(|handle| *handle != 0);
-                let fingerprint = Fingerprint(query.exact_key_fingerprint());
+                let fingerprint = Fingerprint(query_fingerprint);
+                if let Some(index) = slot_entry.map(|handle| handle - 1) {
+                    if let Some(stored) = key_at(index) {
+                        if stored.exact_key_fingerprint() == query_fingerprint
+                            && matches(stored, query)?
+                        {
+                            return Ok(Some(index));
+                        }
+                    }
+                }
                 let overflow_handles = overflow
                     .get(&fingerprint)
                     .into_iter()
                     .flat_map(|bucket| bucket.iter().copied());
-                for index in slot_entry
-                    .map(|handle| handle - 1)
-                    .into_iter()
-                    .chain(overflow_handles)
-                {
+                for index in overflow_handles {
                     if let Some(stored) = key_at(index) {
-                        if matches(stored, query)? {
+                        if stored.exact_key_fingerprint() == query_fingerprint
+                            && matches(stored, query)?
+                        {
                             return Ok(Some(index));
                         }
                     }
@@ -244,7 +252,7 @@ impl ExactKeyIndex {
     }
 
     /// Insert a borrowed query and its stable external handle.
-    pub fn try_insert_by<'a, K: 'a, Q: ExactKeyFingerprint + ?Sized, E>(
+    pub fn try_insert_by<'a, K: ExactKeyFingerprint + 'a, Q: ExactKeyFingerprint + ?Sized, E>(
         &mut self,
         query: &Q,
         handle: usize,
@@ -252,7 +260,8 @@ impl ExactKeyIndex {
         mut matches: impl FnMut(&K, &Q) -> Result<bool, E>,
     ) -> Result<bool, ExactStoreError<E>> {
         if self
-            .get_by(query, &key_at, |stored, query| matches(stored, query))?
+            .get_by(query, &key_at, |stored, query| matches(stored, query))
+            .map_err(ExactStoreError::Projection)?
             .is_some()
         {
             return Ok(false);
@@ -579,7 +588,8 @@ impl<K> ExactStateStore<K> {
                 query,
                 |index| self.keys.get(index),
                 |stored, query| matches(stored, query),
-            )?
+            )
+            .map_err(ExactStoreError::Projection)?
             .map(|index| self.id(index)))
     }
 
@@ -608,11 +618,15 @@ impl<K> ExactStateStore<K> {
     where
         K: ExactKeyFingerprint,
     {
-        if let Some(index) = self.index.get_by(
-            query,
-            |index| self.keys.get(index),
-            |stored, query| matches(stored, query),
-        )? {
+        if let Some(index) = self
+            .index
+            .get_by(
+                query,
+                |index| self.keys.get(index),
+                |stored, query| matches(stored, query),
+            )
+            .map_err(ExactStoreError::Projection)?
+        {
             return Ok(Insertion::Existing(self.id(index)));
         }
         if self.keys.len() >= self.max_states {
@@ -630,7 +644,7 @@ impl<K> ExactStateStore<K> {
         if key.exact_key_fingerprint() != query.exact_key_fingerprint() {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
         }
-        if !matches(&key, query)? {
+        if !matches(&key, query).map_err(ExactStoreError::Projection)? {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
         }
         self.insert_new_by(query, key, predecessor, matches)
@@ -869,6 +883,7 @@ impl<K> ExactStateStore<K> {
                     |index| keys.get(index),
                     |stored, query| matches(stored, query),
                 )
+                .map_err(ExactStoreError::Projection)?
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             return Ok(Insertion::Existing(self.id(existing)));
         }
@@ -1009,6 +1024,113 @@ where
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    struct FingerprintedKey {
+        bytes: Vec<u8>,
+        fingerprint: u64,
+    }
+
+    impl ExactKeyFingerprint for FingerprintedKey {
+        fn exact_key_fingerprint(&self) -> u64 {
+            self.fingerprint
+        }
+    }
+
+    struct FingerprintedProbe<'a> {
+        bytes: &'a [u8],
+        fingerprint: u64,
+    }
+
+    impl ExactKeyFingerprint for FingerprintedProbe<'_> {
+        fn exact_key_fingerprint(&self) -> u64 {
+            self.fingerprint
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn dense_lookup_filters_primary_fingerprint_and_checks_full_collisions() {
+        let mut index = ExactKeyIndex::dense(1).unwrap();
+        let mut keys = Vec::<FingerprintedKey>::new();
+        let primary = FingerprintedProbe {
+            bytes: b"primary",
+            fingerprint: 11,
+        };
+        assert!(index
+            .try_insert_by(
+                &primary,
+                0,
+                |handle| keys.get(handle),
+                |_, _| { Ok::<_, Infallible>(false) }
+            )
+            .unwrap());
+        keys.push(FingerprintedKey {
+            bytes: primary.bytes.to_vec(),
+            fingerprint: primary.fingerprint,
+        });
+
+        let overflow = FingerprintedProbe {
+            bytes: b"overflow",
+            fingerprint: 22,
+        };
+        assert!(index
+            .try_insert_by(
+                &overflow,
+                1,
+                |handle| keys.get(handle),
+                |stored, query| { Ok::<_, Infallible>(stored.bytes.as_slice() == query.bytes) }
+            )
+            .unwrap());
+        keys.push(FingerprintedKey {
+            bytes: overflow.bytes.to_vec(),
+            fingerprint: overflow.fingerprint,
+        });
+
+        let mut comparisons = 0;
+        assert_eq!(
+            index
+                .get_by(
+                    &overflow,
+                    |handle| keys.get(handle),
+                    |_, _| {
+                        comparisons += 1;
+                        Ok::<_, Infallible>(true)
+                    }
+                )
+                .unwrap(),
+            Some(1),
+            "a same-slot primary with another fingerprint cannot mask the overflow hit"
+        );
+        assert_eq!(comparisons, 1, "the unrelated primary is not projected");
+
+        let collision = FingerprintedProbe {
+            bytes: b"collision",
+            fingerprint: 22,
+        };
+        assert!(index
+            .try_insert_by(
+                &collision,
+                2,
+                |handle| keys.get(handle),
+                |stored, query| { Ok::<_, Infallible>(stored.bytes.as_slice() == query.bytes) }
+            )
+            .unwrap());
+        keys.push(FingerprintedKey {
+            bytes: collision.bytes.to_vec(),
+            fingerprint: collision.fingerprint,
+        });
+        assert_eq!(
+            index
+                .get_by(
+                    &collision,
+                    |handle| keys.get(handle),
+                    |stored, query| { Ok::<_, Infallible>(stored.bytes.as_slice() == query.bytes) }
+                )
+                .unwrap(),
+            Some(2),
+            "equal fingerprints still require complete equality across the collision bucket"
+        );
+    }
 
     #[test]
     #[trace("FR-1097-AC-8")]
