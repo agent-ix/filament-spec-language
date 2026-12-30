@@ -566,6 +566,18 @@ impl PackedLayout {
                 node: original.node().to_owned(),
             }
         };
+        let selected_variant = wanted_object
+            .variants
+            .iter()
+            .find(|variant| variant.identity == expected_variant)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+        if !selected_variant
+            .fields
+            .iter()
+            .any(|candidate_field| candidate_field.key == *field)
+        {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
+        }
         let mut ordinal = 0usize;
         for candidate_population in &self.schema.populations {
             for candidate_object in &candidate_population.objects {
@@ -576,7 +588,6 @@ impl PackedLayout {
                         }
                         if candidate_population.key == wanted_population.key
                             && candidate_object.key == wanted_object.key
-                            && variant.identity == expected_variant
                             && candidate_field.key == *field
                         {
                             let ordinal = u32::try_from(ordinal).map_err(|_| {
@@ -722,23 +733,13 @@ impl PackedLayout {
             let parent_bytes = parent.bytes();
             let mut parent_reader = BitReader::new(parent_bytes, self.schema.bit_len)
                 .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-            let require_zero_bits = |reader: &mut BitReader<'_>, mut count: usize| {
-                while count > 0 {
-                    let width = u8::try_from(count.min(64)).ok()?;
-                    if reader.read(width)? != 0 {
-                        return None;
-                    }
-                    count -= usize::from(width);
-                }
-                Some(())
-            };
             for population in &self.schema.populations {
                 for object in &population.objects {
                     let present = parent_reader
                         .read_bit()
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                     if !present {
-                        require_zero_bits(
+                        read_zero_bits(
                             &mut parent_reader,
                             usize::from(object.type_bits) + object.payload_bits,
                         )
@@ -760,7 +761,7 @@ impl PackedLayout {
                                 RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
                             })?;
                             if !present {
-                                require_zero_bits(
+                                read_zero_bits(
                                     &mut parent_reader,
                                     field.value.bit_len().ok_or_else(|| {
                                         RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
@@ -774,7 +775,7 @@ impl PackedLayout {
                         }
                         if field
                             .value
-                            .unpack(&mut parent_reader, bounds, storage)
+                            .validate_bits(&mut parent_reader, bounds, storage)
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
                             .is_none()
                         {
@@ -789,7 +790,7 @@ impl PackedLayout {
                         .payload_bits
                         .checked_sub(used)
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                    require_zero_bits(&mut parent_reader, padding)
+                    read_zero_bits(&mut parent_reader, padding)
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 }
             }
@@ -2493,6 +2494,136 @@ impl PackedValueType {
         })
     }
 
+    fn validate_bits(
+        &self,
+        reader: &mut BitReader<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<()>, Stop> {
+        Ok(match self {
+            Self::Boolean => reader.read_bit().map(|_| ()),
+            Self::Binary64 => reader.read(64).map(|_| ()),
+            Self::Integer { lower, upper, bits } => {
+                let Some(offset) = reader.read(*bits) else {
+                    return Ok(None);
+                };
+                let distance = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Subtract(upper, lower),
+                    None,
+                    bounds,
+                    storage,
+                ))?;
+                distance
+                    .to_u64()
+                    .filter(|maximum| offset <= *maximum)
+                    .map(|_| ())
+            }
+            Self::Enum { variants, bits, .. } => reader
+                .read(*bits)
+                .and_then(|ordinal| usize::try_from(ordinal).ok())
+                .filter(|ordinal| *ordinal < variants.len())
+                .map(|_| ()),
+            Self::Reference {
+                references, bits, ..
+            } => reader
+                .read(*bits)
+                .and_then(|ordinal| usize::try_from(ordinal).ok())
+                .filter(|ordinal| *ordinal < references.len())
+                .map(|_| ()),
+            Self::Option { payload, .. } => {
+                if let Some(present) = reader.read_bit() {
+                    if present {
+                        payload.validate_bits(reader, bounds, storage)?
+                    } else {
+                        let Some(payload_bits) = payload.bit_len() else {
+                            return Ok(None);
+                        };
+                        read_zero_bits(reader, payload_bits)
+                    }
+                } else {
+                    None
+                }
+            }
+            Self::Collection {
+                minimum,
+                maximum,
+                length_bits,
+                element,
+                ..
+            } => {
+                let Some(count) = reader.read(*length_bits) else {
+                    return Ok(None);
+                };
+                let Some(count_usize) = usize::try_from(count).ok() else {
+                    return Ok(None);
+                };
+                let Some(maximum_usize) = usize::try_from(*maximum).ok() else {
+                    return Ok(None);
+                };
+                if count < *minimum || count > *maximum {
+                    return Ok(None);
+                }
+                let Some(element_bits) = element.bit_len() else {
+                    return Ok(None);
+                };
+                let mut valid = Some(());
+                for index in 0..maximum_usize {
+                    bounds.poll()?;
+                    valid = if index < count_usize {
+                        element.validate_bits(reader, bounds, storage)?
+                    } else {
+                        read_zero_bits(reader, element_bits)
+                    };
+                    if valid.is_none() {
+                        break;
+                    }
+                }
+                valid
+            }
+            Self::Map {
+                minimum,
+                maximum,
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let Some(count) = reader.read(*length_bits) else {
+                    return Ok(None);
+                };
+                let Some(count_usize) = usize::try_from(count).ok() else {
+                    return Ok(None);
+                };
+                let Some(maximum_usize) = usize::try_from(*maximum).ok() else {
+                    return Ok(None);
+                };
+                if count < *minimum || count > *maximum {
+                    return Ok(None);
+                }
+                let (Some(key_bits), Some(value_bits)) = (key.bit_len(), value.bit_len()) else {
+                    return Ok(None);
+                };
+                let mut valid = Some(());
+                for index in 0..maximum_usize {
+                    bounds.poll()?;
+                    valid = if index < count_usize {
+                        match key.validate_bits(reader, bounds, storage)? {
+                            Some(()) => value.validate_bits(reader, bounds, storage)?,
+                            None => None,
+                        }
+                    } else {
+                        read_zero_bits(reader, key_bits)
+                            .and_then(|()| read_zero_bits(reader, value_bits))
+                    };
+                    if valid.is_none() {
+                        break;
+                    }
+                }
+                valid
+            }
+        })
+    }
+
     /// Write `value`; `None` when it lies outside this type.
     fn pack(
         &self,
@@ -3093,6 +3224,17 @@ struct BitReader<'a> {
     bit_index: usize,
 }
 
+fn read_zero_bits(reader: &mut BitReader<'_>, mut count: usize) -> Option<()> {
+    while count > 0 {
+        let width = u8::try_from(count.min(64)).ok()?;
+        if reader.read(width)? != 0 {
+            return None;
+        }
+        count -= usize::from(width);
+    }
+    Some(())
+}
+
 impl<'a> BitReader<'a> {
     #[implements("FR-101-AC-21")]
     fn new(bytes: &'a [u8], bit_len: usize) -> Option<Self> {
@@ -3581,12 +3723,20 @@ mod tests {
             ),
             (
                 declaration("type-b"),
-                Arc::new(vec![StateField {
-                    key: declaration("field-b"),
-                    name: "b".to_owned(),
-                    value_type: admitted(ValueType::Boolean),
-                    optional: false,
-                }]),
+                Arc::new(vec![
+                    StateField {
+                        key: declaration("field-a"),
+                        name: "a".to_owned(),
+                        value_type: admitted(ValueType::Boolean),
+                        optional: false,
+                    },
+                    StateField {
+                        key: declaration("field-b"),
+                        name: "b".to_owned(),
+                        value_type: admitted(ValueType::Boolean),
+                        optional: false,
+                    },
+                ]),
             ),
         ]);
         let layout = roomy(|bounds, storage| {
@@ -3616,6 +3766,13 @@ mod tests {
                 .code,
             RowLayoutErrorCode::UnknownField
         );
+        layout
+            .field_id(
+                &declaration("population"),
+                &reference_b,
+                &declaration("field-a"),
+            )
+            .expect("shared field identity resolves through either declared variant");
         let parent_state = ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
@@ -3815,13 +3972,12 @@ mod tests {
     fn packed_option_null_differs_from_absent_and_wrong_domain_empty_option_refuses() {
         let payload_type = integer_type(0, 3);
         let option_type = roomy(|bounds, storage| {
-            ValueType::option(payload_type.clone(), bounds, storage).expect("option type admits")
+            ValueType::option(integer_type(0, 3), bounds, storage).expect("option type admits")
         });
         let reference = object_reference();
         let references =
             BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
-        let option_layout =
-            two_field_layout_with_references(option_type.clone(), true, &references);
+        let option_layout = two_field_layout_with_references(option_type, true, &references);
         let parent_state = ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
@@ -3831,7 +3987,7 @@ mod tests {
                         type_identity: declaration("object-type"),
                         fields: BTreeMap::from([(
                             declaration("second"),
-                            admitted(Value::Boolean(false)),
+                            admitted(Value::Boolean(true)),
                         )]),
                     }),
                 )])),
@@ -3871,7 +4027,7 @@ mod tests {
                                 declaration("first"),
                                 admitted(option_value(&payload_type, None)),
                             ),
-                            (declaration("second"), admitted(Value::Boolean(false))),
+                            (declaration("second"), admitted(Value::Boolean(true))),
                         ]),
                     }),
                 )])),
@@ -3894,9 +4050,55 @@ mod tests {
         );
 
         let option_state = state_with_value(option_value(&payload_type, None));
-        let wrong_option_layout = layout_with_references(option_type.clone(), &references);
+        let wrong_option_type = roomy(|bounds, storage| {
+            ValueType::option(integer_type(0, 3), bounds, storage).expect("option type admits")
+        });
+        let wrong_option_layout = layout_with_references(wrong_option_type, &references);
         let option_parent = pack(&wrong_option_layout, &option_state).expect("Option packs");
-        let wrong_option = OptionValue::none(ValueType::Boolean);
+        let empty_option_parent = pack(
+            &wrong_option_layout,
+            &ModelState {
+                populations: BTreeMap::from([(
+                    declaration("population"),
+                    Arc::new(BTreeMap::new()),
+                )]),
+                extents: Vec::new(),
+            },
+        )
+        .expect("empty Option state packs");
+        let mut created_null = RowBuffer::new();
+        empty_option_parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    wrong_option_layout.apply_updates(
+                        row,
+                        &[
+                            RowUpdate::Create {
+                                population: &declaration("population"),
+                                object: &reference,
+                            },
+                            RowUpdate::Field {
+                                population: &declaration("population"),
+                                object: &reference,
+                                field: &declaration("field"),
+                                value: &FieldValue::Null,
+                            },
+                        ],
+                        &mut created_null,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("empty parent row remains retained")
+            .expect("Null initializes required Option field");
+        assert_eq!(
+            created_null.as_slice(),
+            option_parent
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("expected Option row remains retained")
+        );
+        let wrong_option = option_value(&ValueType::Boolean, None);
         let mut refused = RowBuffer::new();
         let error = option_parent
             .with_row_view(|row| {
@@ -3959,6 +4161,27 @@ mod tests {
         .expect_err("invalid untouched payload is rejected");
         assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
         assert!(output.as_slice().is_empty(), "refusal clears output");
+
+        let payload_type = integer_type(0, 3);
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(integer_type(0, 3), bounds, storage).expect("option type admits")
+        });
+        let reference = object_reference();
+        let references = BTreeMap::from([(reference.object_type().clone(), vec![reference])]);
+        let option_layout = layout_with_references(option_type, &references);
+        let option_state = state_with_value(option_value(&payload_type, None));
+        let option_parent = pack(&option_layout, &option_state).expect("Option packs");
+        let mut invalid_nested = option_parent
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("Option row remains retained");
+        invalid_nested[0] |= 1 << 2;
+        let parent = RowRef::try_from_bytes(&invalid_nested, option_layout.row_schema())
+            .expect("outer padding remains canonical");
+        let error = roomy(|bounds, storage| {
+            option_layout.apply_updates(parent, &[], &mut output, bounds, storage)
+        })
+        .expect_err("unused nested Option payload bits are rejected");
+        assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
     }
 
     #[trace("FR-1097-AC-7")]
