@@ -7,6 +7,7 @@ use std::convert::Infallible;
 pub use fsl_eval_kernel::exact_key_index::{
     ExactKeyFingerprint, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
 };
+use fsl_eval_kernel::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
 
 use super::runtime_contract::{
@@ -41,6 +42,13 @@ impl<E> From<ExactKeyIndexInsertError<E>> for ExactStoreError<E> {
                 Self::Store(StoreError::new(StoreErrorCode::KeyMismatch))
             }
         }
+    }
+}
+
+fn into_exact_store_error(error: ExactStoreError<Infallible>) -> StoreError {
+    match error {
+        ExactStoreError::Store(error) => error,
+        ExactStoreError::Projection(never) => match never {},
     }
 }
 
@@ -275,7 +283,7 @@ impl<K> ExactStateStore<K> {
             |stored, query| Ok(stored.borrow() == query),
             retain,
         )
-        .map_err(into_store_error)
+        .map_err(into_exact_store_error)
     }
 
     /// Find a state by hashing a borrowed projection and comparing it with
@@ -717,14 +725,14 @@ where
             |stored, query| Ok::<_, Infallible>(stored.borrow() == query),
             |_| retain(),
         )
-        .map_err(into_store_error)
+        .map_err(into_exact_store_error)
     }
 
     fn lookup_projection(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError> {
         self.lookup_by(key, |stored, query| {
             Ok::<_, Infallible>(stored.borrow() == query)
         })
-        .map_err(into_store_error)
+        .map_err(into_exact_store_error)
     }
 }
 
