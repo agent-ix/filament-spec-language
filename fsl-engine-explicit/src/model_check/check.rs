@@ -706,6 +706,36 @@ type Successor<S> = (
     u128,
 );
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum CandidateKeyPhase {
+    Transition,
+    Post,
+}
+
+struct OrderedCandidateKeyFailure<E> {
+    occurrence: usize,
+    phase: CandidateKeyPhase,
+    error: E,
+}
+
+fn remember_candidate_key_failure<E>(
+    first: &mut Option<OrderedCandidateKeyFailure<E>>,
+    occurrence: usize,
+    phase: CandidateKeyPhase,
+    error: E,
+) {
+    if first
+        .as_ref()
+        .is_none_or(|old| (occurrence, phase) < (old.occurrence, old.phase))
+    {
+        *first = Some(OrderedCandidateKeyFailure {
+            occurrence,
+            phase,
+            error,
+        });
+    }
+}
+
 /// An ended run, or a refusal discovered after exploration started.
 enum Halt {
     Finish(Finish),
@@ -6564,21 +6594,62 @@ where
                     continue;
                 }
                 let mut steps = Vec::with_capacity(expansion.successors.len());
+                let mut first_key_failure = None;
                 // This occurrence is only the existing materialized success
                 // order. The packed consumer will instead use the producer's
                 // NativeCandidateId ordinal, which also accounts for rejects.
                 for (occurrence, (transition, state)) in
                     expansion.successors.into_iter().enumerate()
                 {
-                    let order = self
+                    let order = match self
                         .system
-                        .encoded_transition_key(&transition, self.limits.identity)?;
-                    let (state, permutation) = self.canonical(state, ctx)?;
-                    let key = product::Original(self.system.visited_state_key(
-                        &state,
-                        self.limits.identity,
-                        ctx,
-                    )?);
+                        .encoded_transition_key(&transition, self.limits.identity)
+                    {
+                        Ok(order) => Some(order),
+                        Err(error) => {
+                            remember_candidate_key_failure(
+                                &mut first_key_failure,
+                                occurrence,
+                                CandidateKeyPhase::Transition,
+                                Halt::from(error),
+                            );
+                            None
+                        }
+                    };
+                    let canonical = match self.canonical(state, ctx) {
+                        Ok(canonical) => Some(canonical),
+                        Err(error) => {
+                            remember_candidate_key_failure(
+                                &mut first_key_failure,
+                                occurrence,
+                                CandidateKeyPhase::Post,
+                                error,
+                            );
+                            None
+                        }
+                    };
+                    let key = canonical.as_ref().and_then(|(state, _)| {
+                        match self
+                            .system
+                            .visited_state_key(state, self.limits.identity, ctx)
+                        {
+                            Ok(key) => Some(product::Original(key)),
+                            Err(error) => {
+                                remember_candidate_key_failure(
+                                    &mut first_key_failure,
+                                    occurrence,
+                                    CandidateKeyPhase::Post,
+                                    Halt::from(error),
+                                );
+                                None
+                            }
+                        }
+                    });
+                    let (Some(order), Some((state, permutation)), Some(key)) =
+                        (order, canonical, key)
+                    else {
+                        continue;
+                    };
                     steps.push((
                         order,
                         key,
@@ -6588,6 +6659,9 @@ where
                         u128::try_from(occurrence)
                             .expect("candidate occurrence fits the specified u128 ordinal"),
                     ));
+                }
+                if let Some(failure) = first_key_failure {
+                    return Err(failure.error);
                 }
                 steps.sort_by(|left, right| {
                     compare_materialized_successor_order(
@@ -8311,7 +8385,6 @@ pub fn every_protocol_step_is_visible_for_test(
         }
     ))
 }
-
 
 #[cfg(test)]
 include!("check_tests.rs");

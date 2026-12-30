@@ -4,9 +4,12 @@
 use super::{
     write_arena_using, Bounded, Error, Limits, ModelKeyError, Provision, Scope, Sink, Writer,
 };
+use std::hash::{Hash, Hasher};
+
 use crate::simulation::model::NativeCandidateId;
 use crate::simulation::StateKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use ix_trace_rs::implements;
 
 const CHUNK: usize = 4096;
 
@@ -14,6 +17,7 @@ const CHUNK: usize = 4096;
 #[derive(Debug)]
 pub struct NativeKeyProjection {
     candidate: NativeCandidateId,
+    len: usize,
     parts: Vec<Vec<u8>>,
 }
 
@@ -21,6 +25,61 @@ impl NativeKeyProjection {
     /// Occurrence whose successful projection authorizes adoption.
     pub const fn candidate(&self) -> NativeCandidateId {
         self.candidate
+    }
+
+    /// Total encoded key length.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the canonical identity is empty.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Compare the complete encoded key with contiguous stored bytes without joining fragments.
+    #[must_use]
+    pub fn matches_bytes(&self, bytes: &[u8]) -> bool {
+        if bytes.len() != self.len {
+            return false;
+        }
+        let mut offset = 0usize;
+        for part in &self.parts {
+            let Some(end) = offset.checked_add(part.len()) else {
+                return false;
+            };
+            if bytes.get(offset..end) != Some(part.as_slice()) {
+                return false;
+            }
+            offset = end;
+        }
+        offset == self.len
+    }
+
+    /// Compare this encoded identity with contiguous canonical bytes without joining fragments.
+    #[implements("FR-1097-AC-9", "FR-120-AC-4")]
+    pub fn compare_bytes(&self, bytes: &[u8]) -> std::cmp::Ordering {
+        for (left, right) in self.bytes().zip(bytes.iter().copied()) {
+            match left.cmp(&right) {
+                std::cmp::Ordering::Equal => {}
+                ordering => return ordering,
+            }
+        }
+        self.len.cmp(&bytes.len())
+    }
+
+    /// Compare two encoded identities lexicographically across fragment boundaries.
+    #[implements("FR-1097-AC-9", "FR-120-AC-4")]
+    pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        for (left, right) in self.bytes().zip(other.bytes()) {
+            match left.cmp(&right) {
+                std::cmp::Ordering::Equal => {}
+                ordering => return ordering,
+            }
+        }
+        self.len.cmp(&other.len)
     }
 
     /// Compare the resulting byte iterators lexicographically regardless of chunk boundaries.
@@ -34,6 +93,15 @@ impl NativeKeyProjection {
     }
 }
 
+impl Hash for NativeKeyProjection {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.len.hash(state);
+        for part in &self.parts {
+            state.write(part);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{IdentityLimits, StructuralSink};
@@ -41,8 +109,11 @@ mod tests {
     use crate::simulation::model::key_budget::test_route;
     use crate::simulation::{NativeExpansionOrdinal, NativeParentOrdinal, NativeRowOrdinal};
     use filament_exact::{Cancel, CancelCause};
+    use fsl_eval_kernel::state_key_index::StateKeyIndex;
+    use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-1097-AC-9", "FR-120-AC-4")]
     fn stored_session_segmented_key_outlives_writer_with_exact_jcs_order() {
         let cancel = Cancel::new();
         let bounds = test_route::bounds(cancel.clone());
@@ -76,7 +147,28 @@ mod tests {
             ));
             (key, expected)
         };
-        assert!(key.bytes().eq(expected));
+        assert!(key.bytes().eq(expected.iter().copied()));
+        assert!(key.matches_bytes(&expected));
+        assert!(!key.matches_bytes(b"different-key"));
+        assert_eq!(key.compare_bytes(&expected), std::cmp::Ordering::Equal);
+        assert_eq!(
+            key.compare_bytes(b"different-key"),
+            std::cmp::Ordering::Greater
+        );
+        let mut index = StateKeyIndex::default();
+        assert!(index
+            .try_insert_by(&expected, 0, |_, existing| existing == &expected)
+            .unwrap());
+        assert_eq!(
+            index.get_by(&key, |_, candidate| candidate.matches_bytes(&expected)),
+            Some(0)
+        );
+
+        let mut expected_hash = std::collections::hash_map::DefaultHasher::new();
+        expected.hash(&mut expected_hash);
+        let mut projected_hash = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut projected_hash);
+        assert_eq!(projected_hash.finish(), expected_hash.finish());
         assert_eq!(ctx.builder().live(), 0);
     }
 }
@@ -164,6 +256,7 @@ impl Bounded<'_, '_> {
         }
         let projection = NativeKeyProjection {
             candidate,
+            len: fragments.len,
             parts: fragments.parts,
         };
         Ok(if projection.parts.len() == 1 {

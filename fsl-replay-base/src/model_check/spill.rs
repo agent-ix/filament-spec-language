@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use fsl_eval::simulation::model::NativeKeyProjection;
 use fsl_eval::simulation::StateKey;
 use fsl_eval_kernel::state_key_index::StateKeyIndex;
 
@@ -171,6 +172,18 @@ impl MemorySeenSet {
     fn get(&self, identity: &[u8]) -> Option<usize> {
         let handle = self.index.get_by(identity, |handle, query| {
             memory_key_matches(&self.keys, &self.ranges, handle, query)
+        })?;
+        self.ranges.get(handle).map(|range| range.index)
+    }
+
+    fn get_projection(&self, identity: &NativeKeyProjection) -> Option<usize> {
+        let handle = self.index.get_by(identity, |handle, query| {
+            let Some(range) = self.ranges.get(handle) else {
+                return false;
+            };
+            self.keys
+                .get(range.offset..range.offset.saturating_add(range.len))
+                .is_some_and(|stored| query.matches_bytes(stored))
         })?;
         self.ranges.get(handle).map(|range| range.index)
     }
@@ -448,6 +461,15 @@ impl SeenSet {
         self.lookup(Identity::Bytes(identity))
     }
 
+    /// Find a projected exact identity before making a contiguous key copy.
+    #[implements("FR-126-AC-34")]
+    pub fn get_projection(
+        &mut self,
+        identity: &NativeKeyProjection,
+    ) -> Result<Option<usize>, SpillStorageError> {
+        self.lookup(Identity::Projection(identity))
+    }
+
     /// Look up a variable-length identity without materializing the range.
     #[implements("FR-126-AC-34")]
     pub fn get_range(
@@ -491,6 +513,7 @@ impl SeenSet {
         }
         match identity {
             Identity::Bytes(bytes) => Ok(self.memory.get(bytes)),
+            Identity::Projection(projection) => Ok(self.memory.get_projection(projection)),
             Identity::Range { .. } if self.memory.is_empty() => Ok(None),
             Identity::Range { .. } => Err(invalid_segment("seen-set", "verify")),
         }
@@ -1116,6 +1139,7 @@ impl Drop for Scratch {
 #[derive(Clone, Copy)]
 enum Identity<'a> {
     Bytes(&'a [u8]),
+    Projection(&'a NativeKeyProjection),
     Range {
         journal: &'a Journal,
         offset: u64,
@@ -1127,6 +1151,7 @@ impl Identity<'_> {
     fn len(self) -> u64 {
         match self {
             Self::Bytes(bytes) => bytes.len() as u64,
+            Self::Projection(projection) => projection.len() as u64,
             Self::Range { len, .. } => len,
         }
     }
@@ -1140,6 +1165,15 @@ impl Identity<'_> {
                 for chunk in bytes.chunks(32) {
                     if !visit(chunk)? {
                         return Ok(false);
+                    }
+                }
+            }
+            Self::Projection(projection) => {
+                for chunk in projection.chunks() {
+                    for block in chunk.chunks(32) {
+                        if !visit(block)? {
+                            return Ok(false);
+                        }
                     }
                 }
             }

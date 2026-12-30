@@ -4,12 +4,14 @@
 use std::borrow::Borrow;
 use std::hash::Hash;
 
+use fsl_eval::simulation::model::NativeKeyProjection;
 use fsl_eval_kernel::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
 
 use super::runtime_contract::{
-    next_store_owner, Insertion, Predecessor, PredecessorDetails, PredecessorRecord,
-    PredecessorView, RootOrdinal, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
+    next_store_owner, CandidateDiscovery, Insertion, Predecessor, PredecessorDetails,
+    PredecessorRecord, PredecessorView, RootOrdinal, StateStore, StoreError, StoreErrorCode,
+    StoreProductStateId,
 };
 
 /// In-memory exact state store with stable discovery-order identifiers.
@@ -368,6 +370,51 @@ impl<K: Eq + Hash> StateStore<K> for ExactStateStore<K> {
             )?;
         }
         Ok(())
+    }
+}
+
+impl ExactStateStore<Vec<u8>> {
+    fn projection_index(&self, candidate: &NativeKeyProjection) -> Option<usize> {
+        self.index.get_by(candidate, |index, candidate| {
+            self.keys
+                .get(index)
+                .is_some_and(|key| candidate.matches_bytes(key))
+        })
+    }
+}
+
+impl CandidateDiscovery<Vec<u8>, NativeKeyProjection> for ExactStateStore<Vec<u8>> {
+    fn discover(
+        &mut self,
+        candidate: &NativeKeyProjection,
+        retain: impl FnOnce() -> Result<(Vec<u8>, Predecessor), StoreError>,
+    ) -> Result<Insertion, StoreError> {
+        if let Some(index) = self.projection_index(candidate) {
+            return Ok(Insertion::Existing(self.id(index)));
+        }
+        if self.keys.len() >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound));
+        }
+        self.keys
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+        let (key, predecessor) = retain()?;
+        self.validate_predecessor(&predecessor)?;
+        if matches!(predecessor.record(), PredecessorRecord::Root(_)) {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        if !candidate.matches_bytes(&key) {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
+        self.insert_new(key, predecessor)
+    }
+
+    fn lookup_projection(
+        &self,
+        candidate: &NativeKeyProjection,
+    ) -> Result<Option<StoreProductStateId>, StoreError> {
+        Ok(self.projection_index(candidate).map(|index| self.id(index)))
     }
 }
 
