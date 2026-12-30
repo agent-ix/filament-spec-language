@@ -35,13 +35,25 @@ pub struct PackedLayout {
     pub(super) probe: Option<std::sync::Weak<dyn super::NativeExecutionProbe>>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 struct PackedSchema {
     populations: Vec<PackedPopulation>,
     population_references: BTreeMap<DeclarationKey, Vec<ObjectReference>>,
     row: RowSchema,
     bit_len: usize,
 }
+
+impl PartialEq for PackedSchema {
+    fn eq(&self, other: &Self) -> bool {
+        self.populations == other.populations
+            && self.population_references == other.population_references
+            && self.row.byte_len == other.row.byte_len
+            && self.row.bit_len == other.row.bit_len
+            && self.bit_len == other.bit_len
+    }
+}
+
+impl Eq for PackedSchema {}
 
 impl PartialEq for PackedLayout {
     fn eq(&self, other: &Self) -> bool {
@@ -547,6 +559,13 @@ impl PackedLayout {
         let (wanted_population, wanted_object) = self
             .object_slot(population, object)
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+        let expected_variant = {
+            let original = object.object_type().original();
+            DeclarationKey {
+                package: original.package().to_owned(),
+                node: original.node().to_owned(),
+            }
+        };
         let mut ordinal = 0usize;
         for candidate_population in &self.schema.populations {
             for candidate_object in &candidate_population.objects {
@@ -557,6 +576,7 @@ impl PackedLayout {
                         }
                         if candidate_population.key == wanted_population.key
                             && candidate_object.key == wanted_object.key
+                            && variant.identity == expected_variant
                             && candidate_field.key == *field
                         {
                             let ordinal = u32::try_from(ordinal).map_err(|_| {
@@ -590,9 +610,17 @@ impl PackedLayout {
 
         #[derive(Clone, Eq, PartialEq)]
         enum Target {
-            Field(usize, usize, DeclarationKey),
+            Field(usize, usize, DeclarationKey, DeclarationKey),
             Membership(usize, usize),
         }
+
+        let reference_variant = |reference: &ObjectReference| {
+            let original = reference.object_type().original();
+            DeclarationKey {
+                package: original.package().to_owned(),
+                node: original.node().to_owned(),
+            }
+        };
 
         out.clear();
         let result = (|| {
@@ -627,6 +655,7 @@ impl PackedLayout {
                         let (population_slot, object_slot, key) = self
                             .field_slot(field_id)
                             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
+                        let variant = reference_variant(object);
                         Target::Field(
                             self.schema
                                 .populations
@@ -643,6 +672,7 @@ impl PackedLayout {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?,
                             key.clone(),
+                            variant,
                         )
                     }
                     RowUpdate::Create { population, object }
@@ -681,7 +711,7 @@ impl PackedLayout {
                 };
                 if let Target::Membership(population, object) = target {
                     if targets.iter().any(|candidate| {
-                        matches!(candidate, Target::Field(field_population, field_object, _)
+                        matches!(candidate, Target::Field(field_population, field_object, _, _)
                         if *field_population == *population && *field_object == *object)
                     }) {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
@@ -690,6 +720,79 @@ impl PackedLayout {
             }
 
             let parent_bytes = parent.bytes();
+            let mut parent_reader = BitReader::new(parent_bytes, self.schema.bit_len)
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            let require_zero_bits = |reader: &mut BitReader<'_>, mut count: usize| {
+                while count > 0 {
+                    let width = u8::try_from(count.min(64)).ok()?;
+                    if reader.read(width)? != 0 {
+                        return None;
+                    }
+                    count -= usize::from(width);
+                }
+                Some(())
+            };
+            for population in &self.schema.populations {
+                for object in &population.objects {
+                    let present = parent_reader
+                        .read_bit()
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    if !present {
+                        require_zero_bits(
+                            &mut parent_reader,
+                            usize::from(object.type_bits) + object.payload_bits,
+                        )
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                        continue;
+                    }
+                    let variant_index = parent_reader
+                        .read(object.type_bits)
+                        .and_then(|index| usize::try_from(index).ok())
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let variant = object
+                        .variants
+                        .get(variant_index)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let payload_start = parent_reader.bit_index;
+                    for field in &variant.fields {
+                        if field.optional {
+                            let present = parent_reader.read_bit().ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                            if !present {
+                                require_zero_bits(
+                                    &mut parent_reader,
+                                    field.value.bit_len().ok_or_else(|| {
+                                        RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                    })?,
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                continue;
+                            }
+                        }
+                        if field
+                            .value
+                            .unpack(&mut parent_reader, bounds, storage)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
+                            .is_none()
+                        {
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                        }
+                    }
+                    let used = parent_reader
+                        .bit_index
+                        .checked_sub(payload_start)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let padding = object
+                        .payload_bits
+                        .checked_sub(used)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    require_zero_bits(&mut parent_reader, padding)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                }
+            }
             let _row_lease = storage
                 .reserve(u64::try_from(parent_bytes.len()).unwrap_or(u64::MAX))
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
@@ -717,7 +820,7 @@ impl PackedLayout {
             let parent_variant = |population_index: usize,
                                   object_index: usize|
              -> Result<Option<usize>, RowLayoutError> {
-                let (start, object) = object_start(*population_index, *object_index)
+                let (start, object) = object_start(population_index, object_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if !read_row_bit(parent_bytes, start)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
@@ -767,6 +870,14 @@ impl PackedLayout {
                 if !is_create && existing.is_none() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
                 }
+                if !is_create {
+                    let object = object_start(*population_index, *object_index)
+                        .map(|(_, object)| object)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    if existing != Some(variant_for_reference(object, reference)?) {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
+                    }
+                }
                 if is_create {
                     let object = object_start(*population_index, *object_index)
                         .map(|(_, object)| object)
@@ -782,13 +893,29 @@ impl PackedLayout {
                                 matches!(
                                     candidate,
                                     RowUpdate::Field {
+                                        object: reference,
                                         value: FieldValue::Present(_),
                                         ..
                                     }
-                                ) && matches!(target, Target::Field(population, object, key)
+                                ) && matches!(target, Target::Field(population, object, key, variant)
                                     if *population == *population_index
                                         && *object == *object_index
-                                        && key == &field.key)
+                                        && key == &field.key
+                                        && variant == &reference_variant(reference))
+                                    || (matches!(candidate, RowUpdate::Field {
+                                        object: reference,
+                                        value: FieldValue::Null,
+                                        ..
+                                    })
+                                        && matches!(
+                                            &field.value,
+                                            PackedValueType::Option { .. }
+                                        )
+                                        && matches!(target, Target::Field(population, object, key, variant)
+                                            if *population == *population_index
+                                                && *object == *object_index
+                                                && key == &field.key
+                                                && variant == &reference_variant(reference)))
                             });
                         if !initialized {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
@@ -802,7 +929,9 @@ impl PackedLayout {
                 .try_reserve_exact(targets.len())
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
             for (update, target) in updates.iter().zip(&targets) {
-                let Target::Field(population_index, object_index, field_key) = target else {
+                let Target::Field(population_index, object_index, field_key, expected_variant) =
+                    target
+                else {
                     active_variants.push(None);
                     continue;
                 };
@@ -850,7 +979,8 @@ impl PackedLayout {
                     .map(|(_, object)| object)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if !object.variants.get(variant_index).is_some_and(|variant| {
-                    variant.fields.iter().any(|field| &field.key == field_key)
+                    variant.identity == *expected_variant
+                        && variant.fields.iter().any(|field| &field.key == field_key)
                 }) {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
                 }
@@ -889,7 +1019,9 @@ impl PackedLayout {
                 let RowUpdate::Field { value, .. } = update else {
                     continue;
                 };
-                let Target::Field(population_index, object_index, field_key) = target else {
+                let Target::Field(population_index, object_index, field_key, expected_variant) =
+                    target
+                else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
                 let (object_start, object) = object_start(*population_index, *object_index)
@@ -900,6 +1032,9 @@ impl PackedLayout {
                     .variants
                     .get(variant_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if variant.identity != *expected_variant {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
+                }
                 let mut field_offset = object_start
                     .checked_add(1)
                     .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
@@ -963,7 +1098,25 @@ impl PackedLayout {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
                     }
                     FieldValue::Null => {
-                        return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+                        let PackedValueType::Option { payload, .. } = &field.value else {
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+                        };
+                        if field.optional {
+                            set_row_bits(&mut bytes, field_offset, 1, 1).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                        }
+                        set_row_bits(&mut bytes, payload_offset, 1, 0).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                        })?;
+                        zero_row_bits(
+                            &mut bytes,
+                            payload_offset + 1,
+                            payload.bit_len().ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                            })?,
+                        )
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                     }
                 }
             }
@@ -2389,7 +2542,13 @@ impl PackedValueType {
                 };
                 writer.write(rank as u64, *bits);
             }
-            (Self::Option { payload, .. }, Value::Option(value)) => match value.payload() {
+            (
+                Self::Option {
+                    payload,
+                    payload_type,
+                },
+                Value::Option(value),
+            ) if value.payload_type() == &**payload_type => match value.payload() {
                 Some(value) => {
                     writer.write_bit(true);
                     return payload.pack(value, writer, bounds, storage);
@@ -2989,8 +3148,9 @@ impl<'a> BitReader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::runtime_contract::{RowLayoutErrorCode, RowUpdate};
+    use super::super::super::runtime_contract::RowLayoutErrorCode;
     use super::super::native_ir::NativeFiniteCode;
+    use super::super::RowUpdate;
     use super::*;
     use filament_exact::FloatType;
     use ix_trace_rs::trace;
@@ -3186,22 +3346,34 @@ mod tests {
     }
 
     fn object_reference() -> ObjectReference {
-        let target = EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("packed-test", "object-type"),
-        );
-        ObjectReference::new(
-            filament_exact::UniverseId::new(
-                filament_exact::NodeKey::new(
-                    "packed-test",
-                    vec![filament_exact::PathSegment::Text("root".to_owned())],
-                    0,
+        object_reference_to("object-type")
+    }
+
+    fn object_reference_to(type_name: &str) -> ObjectReference {
+        roomy(|bounds, storage| {
+            let target = EffectiveId::construct(
+                None,
+                filament_exact::OriginalDeclarationKey::construct(
+                    "packed-test".to_owned(),
+                    type_name.to_owned(),
+                    bounds,
+                    storage,
                 )
-                .expect("valid universe root"),
-            ),
-            target,
-            filament_exact::ObjectId::new("member").expect("nonempty object id"),
-        )
+                .expect("checked declaration identity"),
+                bounds,
+                storage,
+            )
+            .expect("checked effective identity");
+            ObjectReference::construct(
+                crate::test_ids::universe_id("packed-test"),
+                target,
+                filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
+                    .expect("valid object id"),
+                bounds,
+                storage,
+            )
+            .expect("checked object reference")
+        })
     }
 
     fn state_with_value(value: Value) -> ModelState {
@@ -3387,6 +3559,124 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
+    fn packed_field_and_remove_updates_bind_reference_to_active_variant() {
+        let reference_a = object_reference_to("type-a");
+        let reference_b = object_reference_to("type-b");
+        let target_a = reference_a.object_type().clone();
+        let target_b = reference_b.object_type().clone();
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("type-a"), declaration("type-b")],
+            symmetric: false,
+        };
+        let fields = BTreeMap::from([
+            (
+                declaration("type-a"),
+                Arc::new(vec![StateField {
+                    key: declaration("field-a"),
+                    name: "a".to_owned(),
+                    value_type: admitted(ValueType::Boolean),
+                    optional: false,
+                }]),
+            ),
+            (
+                declaration("type-b"),
+                Arc::new(vec![StateField {
+                    key: declaration("field-b"),
+                    name: "b".to_owned(),
+                    value_type: admitted(ValueType::Boolean),
+                    optional: false,
+                }]),
+            ),
+        ]);
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &fields,
+                &BTreeMap::from([
+                    (target_a, vec![reference_a.clone()]),
+                    (target_b, vec![reference_b.clone()]),
+                ]),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("two-variant layout is admitted")
+        })
+        .expect("two-variant layout is admitted");
+        assert_eq!(
+            layout
+                .field_id(
+                    &declaration("population"),
+                    &reference_a,
+                    &declaration("field-b"),
+                )
+                .expect_err("A reference cannot select B's field")
+                .code,
+            RowLayoutErrorCode::UnknownField
+        );
+        let parent_state = ModelState {
+            populations: BTreeMap::from([(
+                declaration("population"),
+                Arc::new(BTreeMap::from([(
+                    Arc::<str>::from("member"),
+                    Arc::new(StateObject {
+                        type_identity: declaration("type-a"),
+                        fields: BTreeMap::from([(
+                            declaration("field-a"),
+                            admitted(Value::Boolean(false)),
+                        )]),
+                    }),
+                )])),
+            )]),
+            extents: Vec::new(),
+        };
+        let parent = pack(&layout, &parent_state).expect("A parent packs");
+        let mut output = RowBuffer::new();
+        let remove_error = parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[RowUpdate::Remove {
+                            population: &declaration("population"),
+                            object: &reference_b,
+                        }],
+                        &mut output,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect_err("B cannot remove active A");
+        assert_eq!(remove_error.code, RowLayoutErrorCode::UnknownTarget);
+
+        let field_error = parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[RowUpdate::Field {
+                            population: &declaration("population"),
+                            object: &reference_b,
+                            field: &declaration("field-b"),
+                            value: &FieldValue::Present(Value::Boolean(true)),
+                        }],
+                        &mut output,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect_err("B field cannot update active A");
+        assert_eq!(field_error.code, RowLayoutErrorCode::UnknownField);
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
     fn packed_membership_update_requires_and_applies_active_fields() {
         let reference = object_reference();
         let target = reference.object_type().clone();
@@ -3439,6 +3729,62 @@ mod tests {
             .expect("expected row remains retained");
         assert_eq!(output.as_slice(), expected_bytes);
 
+        let mut reverse_output = RowBuffer::new();
+        parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[
+                            RowUpdate::Field {
+                                population: &declaration("population"),
+                                object: &reference,
+                                field: &declaration("field"),
+                                value: &FieldValue::Present(Value::Boolean(true)),
+                            },
+                            RowUpdate::Create {
+                                population: &declaration("population"),
+                                object: &reference,
+                            },
+                        ],
+                        &mut reverse_output,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect("field may precede its simultaneous creation");
+        assert_eq!(reverse_output.as_slice(), expected_bytes);
+
+        let created_row = RowRef::try_from_bytes(reverse_output.as_slice(), layout.row_schema())
+            .expect("created row validates");
+        let mut removed_output = RowBuffer::new();
+        roomy(|bounds, storage| {
+            layout.apply_updates(
+                created_row,
+                &[RowUpdate::Remove {
+                    population: &declaration("population"),
+                    object: &reference,
+                }],
+                &mut removed_output,
+                bounds,
+                storage,
+            )
+        })
+        .expect("existing object removes");
+        let empty = ModelState {
+            populations: BTreeMap::from([(declaration("population"), Arc::new(BTreeMap::new()))]),
+            extents: Vec::new(),
+        };
+        let expected_empty = pack(&layout, &empty).expect("empty state packs");
+        assert_eq!(
+            removed_output.as_slice(),
+            expected_empty
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("empty expected row remains retained")
+        );
+
         let mut refused = RowBuffer::new();
         let error = parent
             .with_row_view(|row| {
@@ -3461,6 +3807,220 @@ mod tests {
         assert!(
             refused.as_slice().is_empty(),
             "refusal clears pending output"
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_option_null_differs_from_absent_and_wrong_domain_empty_option_refuses() {
+        let payload_type = integer_type(0, 3);
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(payload_type.clone(), bounds, storage).expect("option type admits")
+        });
+        let reference = object_reference();
+        let references =
+            BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
+        let option_layout =
+            two_field_layout_with_references(option_type.clone(), true, &references);
+        let parent_state = ModelState {
+            populations: BTreeMap::from([(
+                declaration("population"),
+                Arc::new(BTreeMap::from([(
+                    Arc::<str>::from("member"),
+                    Arc::new(StateObject {
+                        type_identity: declaration("object-type"),
+                        fields: BTreeMap::from([(
+                            declaration("second"),
+                            admitted(Value::Boolean(false)),
+                        )]),
+                    }),
+                )])),
+            )]),
+            extents: Vec::new(),
+        };
+        let parent = pack(&option_layout, &parent_state).expect("omitted option packs");
+        let mut updated_bytes = RowBuffer::new();
+        parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    option_layout.apply_updates(
+                        row,
+                        &[RowUpdate::Field {
+                            population: &declaration("population"),
+                            object: &reference,
+                            field: &declaration("first"),
+                            value: &FieldValue::Null,
+                        }],
+                        &mut updated_bytes,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect("null Option update applies");
+        let present_null = ModelState {
+            populations: BTreeMap::from([(
+                declaration("population"),
+                Arc::new(BTreeMap::from([(
+                    Arc::<str>::from("member"),
+                    Arc::new(StateObject {
+                        type_identity: declaration("object-type"),
+                        fields: BTreeMap::from([
+                            (
+                                declaration("first"),
+                                admitted(option_value(&payload_type, None)),
+                            ),
+                            (declaration("second"), admitted(Value::Boolean(false))),
+                        ]),
+                    }),
+                )])),
+            )]),
+            extents: Vec::new(),
+        };
+        let expected = pack(&option_layout, &present_null).expect("present null Option packs");
+        assert_eq!(
+            updated_bytes.as_slice(),
+            expected
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("expected row remains retained")
+        );
+        assert_ne!(
+            updated_bytes.as_slice(),
+            parent
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("parent row remains retained"),
+            "explicit null differs from absent"
+        );
+
+        let option_state = state_with_value(option_value(&payload_type, None));
+        let wrong_option_layout = layout_with_references(option_type.clone(), &references);
+        let option_parent = pack(&wrong_option_layout, &option_state).expect("Option packs");
+        let wrong_option = OptionValue::none(ValueType::Boolean);
+        let mut refused = RowBuffer::new();
+        let error = option_parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    wrong_option_layout.apply_updates(
+                        row,
+                        &[RowUpdate::Field {
+                            population: &declaration("population"),
+                            object: &reference,
+                            field: &declaration("field"),
+                            value: &FieldValue::Present(wrong_option),
+                        }],
+                        &mut refused,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect_err("wrong empty Option payload domain refuses");
+        assert_eq!(error.code, RowLayoutErrorCode::UnsupportedDomain);
+
+        let non_option_layout = layout_with_references(ValueType::Boolean, &references);
+        let non_option_parent = pack(&non_option_layout, &state_with_value(Value::Boolean(false)))
+            .expect("boolean parent packs");
+        let error = non_option_parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    non_option_layout.apply_updates(
+                        row,
+                        &[RowUpdate::Field {
+                            population: &declaration("population"),
+                            object: &reference,
+                            field: &declaration("field"),
+                            value: &FieldValue::Null,
+                        }],
+                        &mut refused,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect_err("non-Option null refuses");
+        assert_eq!(error.code, RowLayoutErrorCode::UnsupportedDomain);
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_update_rejects_invalid_untouched_parent_bits() {
+        let layout = layout(ValueType::Boolean);
+        let mut invalid_bytes = vec![0; layout.row_schema().byte_len];
+        invalid_bytes[0] = 0b10;
+        let parent = RowRef::try_from_bytes(&invalid_bytes, layout.row_schema())
+            .expect("outer padding remains canonical");
+        let mut output = RowBuffer::new();
+        let error = roomy(|bounds, storage| {
+            layout.apply_updates(parent, &[], &mut output, bounds, storage)
+        })
+        .expect_err("invalid untouched payload is rejected");
+        assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
+        assert!(output.as_slice().is_empty(), "refusal clears output");
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_create_leaves_omitted_optional_fields_absent() {
+        let reference = object_reference();
+        let references =
+            BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
+        let layout = two_field_layout_with_references(ValueType::Boolean, true, &references);
+        let empty = ModelState {
+            populations: BTreeMap::from([(declaration("population"), Arc::new(BTreeMap::new()))]),
+            extents: Vec::new(),
+        };
+        let parent = pack(&layout, &empty).expect("empty state packs");
+        let mut output = RowBuffer::new();
+        parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[
+                            RowUpdate::Create {
+                                population: &declaration("population"),
+                                object: &reference,
+                            },
+                            RowUpdate::Field {
+                                population: &declaration("population"),
+                                object: &reference,
+                                field: &declaration("second"),
+                                value: &FieldValue::Present(Value::Boolean(true)),
+                            },
+                        ],
+                        &mut output,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect("mandatory field initializes and optional stays absent");
+        let expected = ModelState {
+            populations: BTreeMap::from([(
+                declaration("population"),
+                Arc::new(BTreeMap::from([(
+                    Arc::<str>::from("member"),
+                    Arc::new(StateObject {
+                        type_identity: declaration("object-type"),
+                        fields: BTreeMap::from([(
+                            declaration("second"),
+                            admitted(Value::Boolean(true)),
+                        )]),
+                    }),
+                )])),
+            )]),
+            extents: Vec::new(),
+        };
+        let expected = pack(&layout, &expected).expect("expected created row packs");
+        assert_eq!(
+            output.as_slice(),
+            expected
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("expected row remains retained")
         );
     }
 
@@ -3747,6 +4307,14 @@ mod tests {
     }
 
     fn two_field_layout(first_type: ValueType, first_optional: bool) -> PackedLayout {
+        two_field_layout_with_references(first_type, first_optional, &BTreeMap::new())
+    }
+
+    fn two_field_layout_with_references(
+        first_type: ValueType,
+        first_optional: bool,
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+    ) -> PackedLayout {
         let population = StatePopulation {
             key: declaration("population"),
             member_types: vec![declaration("object-type")],
@@ -3774,7 +4342,7 @@ mod tests {
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
-                &BTreeMap::new(),
+                references,
                 true,
                 bounds,
                 storage,

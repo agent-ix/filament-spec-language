@@ -11,7 +11,7 @@ use super::NativeRowOrdinal;
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, FieldValue, ObjectReference, StorageBudget};
+use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
@@ -123,26 +123,6 @@ pub trait RowLayout: Send + Sync {
 
     /// Resolve one checked field identity to its schema-bound byte range.
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError>;
-
-    /// Resolve an exact object-field identity in this checked layout.
-    fn field_id(
-        &self,
-        population: &DeclarationKey,
-        object: &ObjectReference,
-        field: &DeclarationKey,
-    ) -> Result<FieldId, RowLayoutError>;
-
-    /// Apply a complete ordered update set to one borrowed parent row.
-    /// Implementations validate all targets and duplicate selections before
-    /// publishing any bytes, and clear `out` on every failure.
-    fn apply_updates(
-        &self,
-        parent: RowRef<'_>,
-        updates: &[RowUpdate<'_>],
-        out: &mut RowBuffer,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<(), RowLayoutError>;
 
     /// Validate schema, exact row length, and canonical padding.
     fn validate<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowLayoutError> {
@@ -518,27 +498,6 @@ mod compile_controls {
 
         fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
             Ok(row_field(self.schema().id, field, 0, 0))
-        }
-
-        fn field_id(
-            &self,
-            _population: &DeclarationKey,
-            _object: &ObjectReference,
-            _field: &DeclarationKey,
-        ) -> Result<FieldId, RowLayoutError> {
-            Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField))
-        }
-
-        fn apply_updates(
-            &self,
-            _parent: RowRef<'_>,
-            _updates: &[RowUpdate<'_>],
-            out: &mut RowBuffer,
-            _bounds: &Bounds,
-            _storage: &StorageBudget,
-        ) -> Result<(), RowLayoutError> {
-            out.clear();
-            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }
 
         fn visit_children<'a>(
