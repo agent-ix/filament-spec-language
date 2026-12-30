@@ -2328,7 +2328,7 @@ mod native_scalar_contract_tests {
             1
         }
 
-        fn expand(&self, _parent: u64, _emit: &mut dyn FnMut(u32, u64) -> bool) -> Result<u32, NativeKernelProviderFailure> {
+        fn visit_positions(&self, _parent: u64, _emit: &mut dyn FnMut(u32, Option<u64>) -> bool) -> Result<u32, NativeKernelProviderFailure> {
             Ok(0)
         }
 

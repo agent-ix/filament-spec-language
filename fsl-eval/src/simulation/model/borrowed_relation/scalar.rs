@@ -14,12 +14,14 @@ use fsl_eval_kernel::row_view::RowSchema;
 use ix_trace_rs::implements;
 
 /// A prepared scalar plan and the checked actions in its canonical label order.
+/// The scalar invariant route checks `plan().holds(word)` on first discovery,
+/// before expansion. Only parents that passed this check may be expanded.
 pub struct NativeScalarRelation<'a> {
     plan: Box<dyn NativeScalarPlan + 'a>,
     model: &'a NativeModelIr,
     owner: &'a Arc<()>,
     binding: u64,
-    schema: RowSchema,
+    layout: triomphe::Arc<super::PackedLayout>,
     limit: u64,
     bound: bind::Plan,
 }
@@ -89,6 +91,9 @@ impl ModelSystem<'_> {
             bound.actions.push(action);
         }
         let schema = layout.row_schema();
+        if layout.scalar_root(root.state(), ctx.bounds(), ctx.builder())? != Some(plan.root()) {
+            return Err(stop(BROKEN).into());
+        }
         let word = plan.root().to_le_bytes();
         let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
         if !bound.admits_row(model, row) {
@@ -99,7 +104,7 @@ impl ModelSystem<'_> {
             owner: &self.observation_owner,
             model,
             plan,
-            schema,
+            layout,
             bound,
             limit: self.native_candidate_meter().limit(),
         }))
@@ -120,7 +125,7 @@ impl NativeScalarRelation<'_> {
 
     /// Row identity of the complete little-endian word.
     pub fn schema(&self) -> RowSchema {
-        self.schema
+        self.layout.row_schema()
     }
 
     /// Use the same admitted plan for the root, membership and observations.
@@ -134,7 +139,7 @@ impl NativeScalarRelation<'_> {
         parent: NativeParentOrdinal,
         row: RowRef<'a>,
     ) -> Result<ObservationContext<'a>, ExpansionFailure> {
-        if row.schema() != self.schema || !self.bound.admits_row(self.model, row) {
+        if row.schema() != self.layout.row_schema() || !self.bound.admits_row(self.model, row) {
             return Err(stop(BROKEN));
         }
         issue_context(self.owner, self.binding, parent, row, self.limit)
@@ -167,7 +172,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
-        _: &mut ExpansionScratch<'_>,
+        scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, ExpansionFailure> {
         let Some((binding, id, visit, expected)) = context.relation else {
@@ -175,7 +180,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
         };
         if binding != self.binding
             || !Arc::ptr_eq(self.owner, context.owner)
-            || parent.schema() != self.schema
+            || parent.schema() != self.layout.row_schema()
             || !std::ptr::eq(parent.bytes(), expected.bytes())
         {
             return Err(stop(BROKEN));
@@ -189,34 +194,45 @@ impl ActionKernel for NativeScalarRelation<'_> {
         let mut enabled = false;
         let mut effects = Effects::default();
         let issue = |index| ActionOccurrence::general(binding, id, visit, NativeRowOrdinal(index));
-        // The scalar provider reports only enabled positions. Fill each gap
-        // from the same ordered stream, including any trailing disabled actions.
         let mut emit = |index: u32, post: Option<u64>| -> Result<(), ExpansionFailure> {
-            let position = u64::from(index);
-            if position < meter.used() || index > self.plan.action_count() {
+            if u64::from(index) != meter.used() || index >= self.plan.action_count() {
                 return Err(stop(BROKEN));
             }
-            while meter.used() < position {
-                let occurrence = issue(u128::from(meter.used())).disabled();
-                meter.advance(eval)?;
-                sink.observe(ExpansionEvent::Disabled { occurrence })?;
-            }
+            meter.advance(eval)?;
+            let occurrence = issue(u128::from(index));
             let Some(post) = post else {
-                return Ok(());
+                return sink.observe(ExpansionEvent::Disabled {
+                    occurrence: occurrence.disabled(),
+                });
             };
             let action = self
                 .bound
                 .actions
                 .get(index as usize)
                 .ok_or_else(|| stop(BROKEN))?;
-            meter.advance(eval)?;
+            // The admitted parent supplies every untouched field, tag and membership bit.
+            // read_results below validates each written rank, including unchanged writes.
+            if (word ^ post) & !action.frame_mask(self.model).ok_or_else(|| stop(BROKEN))? != 0 {
+                return Err(stop(BROKEN));
+            }
             let bytes = post.to_le_bytes();
-            let post_state =
-                RowRef::try_from_bytes(&bytes, self.schema).map_err(|_| stop(BROKEN))?;
-            let occurrence = issue(u128::from(index));
+            let post_state = RowRef::try_from_bytes(&bytes, self.layout.row_schema())
+                .map_err(|_| stop(BROKEN))?;
             action.read_results(self.model, post, &mut effects.results)?;
             let updates =
                 action.field_updates(self.model, &effects.results, &mut effects.values, eval)?;
+            if eval.bounds().limits().integer_bits < 128 {
+                super::checked_write(
+                    &self.layout,
+                    parent,
+                    updates.as_slice(),
+                    &mut scratch.successor,
+                    eval,
+                )?;
+                if scratch.successor.as_slice() != bytes {
+                    return Err(stop(BROKEN));
+                }
+            }
             let step = StepRef {
                 parent,
                 post_state,
@@ -238,18 +254,17 @@ impl ActionKernel for NativeScalarRelation<'_> {
             })
         };
         let mut result = Ok(());
-        let positions = self.plan.expand(word, &mut |index, post| {
+        let positions = self.plan.visit_positions(word, &mut |index, post| {
             if result.is_ok() {
-                result = emit(index, Some(post));
+                result = emit(index, post);
             }
             result.is_ok()
         });
         result?;
         let visited = positions.map_err(|_| stop(BROKEN))?;
-        if visited != self.plan.action_count() {
+        if visited != self.plan.action_count() || u64::from(visited) != meter.used() {
             return Err(stop(BROKEN));
         }
-        emit(visited, None)?;
         Ok(ExpansionSummary {
             candidates: meter.used(),
             enabled,

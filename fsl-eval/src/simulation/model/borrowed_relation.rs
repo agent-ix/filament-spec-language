@@ -555,19 +555,7 @@ impl BorrowedRelation<'_, '_> {
                         &word[..parent.bytes().len()]
                     }
                     _ => {
-                        self.layout
-                            .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
-                            .map_err(|error| match error.code {
-                                RowLayoutErrorCode::Allocation => {
-                                    ExpansionFailure::allocation(parent.bytes().len())
-                                }
-                                _ => eval
-                                    .bounds()
-                                    .poll()
-                                    .err()
-                                    .map(ExpansionFailure::from_stop)
-                                    .unwrap_or_else(|| stop(BROKEN)),
-                            })?;
+                        checked_write(&self.layout, parent, effects, out, eval)?;
                         out.as_slice()
                     }
                 };
@@ -708,4 +696,24 @@ impl<'a> FieldUpdates<'a> {
             Self::Owned(rows) => rows,
         }
     }
+}
+
+fn checked_write(
+    layout: &PackedLayout,
+    parent: RowRef<'_>,
+    effects: &[RowUpdate<'_>],
+    out: &mut fsl_eval_kernel::row_view::RowBuffer,
+    eval: &EvalContext<'_>,
+) -> Result<(), ExpansionFailure> {
+    layout
+        .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
+        .map_err(|error| match error.code {
+            RowLayoutErrorCode::Allocation => ExpansionFailure::allocation(parent.bytes().len()),
+            _ => eval
+                .bounds()
+                .poll()
+                .err()
+                .map(ExpansionFailure::from_stop)
+                .unwrap_or_else(|| stop(BROKEN)),
+        })
 }

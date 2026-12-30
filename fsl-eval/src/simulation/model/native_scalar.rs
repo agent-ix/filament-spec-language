@@ -36,6 +36,17 @@ pub trait NativeScalarPlan: Send + Sync {
         &self,
         parent: u64,
         emit: &mut dyn FnMut(u32, u64) -> bool,
+    ) -> Result<u32, super::NativeKernelProviderFailure> {
+        self.visit_positions(parent, &mut |index, post| {
+            post.is_none_or(|row| emit(index, row))
+        })
+    }
+    /// Visit each position in order, with None for a disabled action. Stop
+    /// before evaluating the next guard when the visitor returns false.
+    fn visit_positions(
+        &self,
+        parent: u64,
+        emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
     ) -> Result<u32, super::NativeKernelProviderFailure>;
     /// Evaluate once on discovery. None indicates a provider failure.
     fn holds(&self, state: u64) -> Option<bool>;
@@ -64,14 +75,16 @@ impl NativeScalarPlan for Observed<'_> {
         self.inner.action_count()
     }
 
-    fn expand(
+    fn visit_positions(
         &self,
         parent: u64,
-        emit: &mut dyn FnMut(u32, u64) -> bool,
+        emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
     ) -> Result<u32, super::NativeKernelProviderFailure> {
         let mut successors = 0;
-        let positions = self.inner.expand(parent, &mut |index, row| {
-            successors += 1;
+        let positions = self.inner.visit_positions(parent, &mut |index, row| {
+            if row.is_some() {
+                successors += 1;
+            }
             emit(index, row)
         })?;
         self.probe.scalar_expanded(successors);

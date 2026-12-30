@@ -239,13 +239,7 @@ impl BorrowedRelation<'_, '_> {
                 {
                     return Err(Error::MalformedIr);
                 }
-                let fields = &self.model.layout.objects[action.object].variants[0].fields;
-                let mut frame = 0;
-                for w in &action.writes {
-                    let field = &fields[w.field];
-                    frame |=
-                        word_mask(field.bit_offset, field.bit_width).ok_or(Error::MalformedIr)?;
-                }
+                let frame = action.frame_mask(&self.model).ok_or(Error::MalformedIr)?;
                 if write.frame != frame
                     || write.literal & !frame != 0
                     || write.test & !write.test_mask != 0
@@ -430,6 +424,14 @@ impl bind::Plan {
 }
 
 impl bind::Action {
+    pub(super) fn frame_mask(&self, model: &NativeModelIr) -> Option<u64> {
+        let fields = &model.layout.objects[self.object].variants[0].fields;
+        self.writes.iter().try_fold(0, |mask, write| {
+            let field = &fields[write.field];
+            Some(mask | word_mask(field.bit_offset, field.bit_width)?)
+        })
+    }
+
     pub(super) fn read_results(
         &self,
         model: &NativeModelIr,

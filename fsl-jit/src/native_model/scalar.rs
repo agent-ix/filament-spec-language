@@ -111,10 +111,10 @@ impl NativeScalarPlan for Plan<'_> {
         self.actions.len() as u32
     }
 
-    fn expand(
+    fn visit_positions(
         &self,
         parent: u64,
-        emit: &mut dyn FnMut(u32, u64) -> bool,
+        emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
     ) -> Result<u32, NativeKernelProviderFailure> {
         let bytes = parent.to_le_bytes();
         'actions: for (index, action) in self.actions.iter().enumerate() {
@@ -131,10 +131,16 @@ impl NativeScalarPlan for Plan<'_> {
                     )
                     .map_err(|_| NativeKernelProviderFailure::Backend)?
                 {
+                    if !emit(index as u32, None) {
+                        return Ok(index as u32 + 1);
+                    }
                     continue 'actions;
                 }
             }
             if parent & action.guard.mask != action.guard.value {
+                if !emit(index as u32, None) {
+                    return Ok(index as u32 + 1);
+                }
                 continue;
             }
             let mut successor = (parent & !action.write.mask) | action.write.value;
@@ -142,7 +148,7 @@ impl NativeScalarPlan for Plan<'_> {
                 let rank = (parent & copy.source_mask) >> copy.source_shift;
                 successor |= (rank + copy.bias) << copy.destination_shift;
             }
-            if !emit(index as u32, successor) {
+            if !emit(index as u32, Some(successor)) {
                 return Ok(index as u32 + 1);
             }
         }
