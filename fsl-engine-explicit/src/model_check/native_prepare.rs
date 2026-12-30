@@ -235,7 +235,7 @@ impl<'a> PreparationMeter<'a> {
 }
 
 impl NativeKernelPreparationMeter for PreparationMeter<'_> {
-    #[implements("FR-1070-AC-6", "FR-1070-AC-8")]
+    #[implements("FR-1070-AC-8")]
     fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
         if self.visits & 255 == 0 {
             self.check_reuse()?;

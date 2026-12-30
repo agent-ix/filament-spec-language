@@ -2250,7 +2250,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1070-AC-6", "FR-1070-AC-7", "FR-1070-AC-16")]
+    #[trace("FR-1070-AC-7", "FR-1070-AC-16")]
     fn cpu_prepare_uses_only_compiler_budget_and_leaves_verifier_projection_lazy() {
         let receiver_variant = declaration("Cell");
         let operation_key = declaration("Cell/step");
