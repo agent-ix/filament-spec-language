@@ -470,6 +470,99 @@ fn allocation_refusal(requested: usize) -> ClauseRefusal {
     })
 }
 
+#[cfg(feature = "test-support")]
+fn document_reference_payload_capacity_bytes(reference: &DocumentRef) -> usize {
+    reference
+        .authority
+        .capacity()
+        .saturating_add(reference.identity.capacity())
+}
+
+/// Undo storage for a canonicalized sample's only changed field.
+struct SeenReferenceUndoJournal {
+    entries: Vec<(usize, DocumentRef)>,
+    #[cfg(feature = "test-support")]
+    profiled_capacity_bytes: usize,
+    #[cfg(feature = "test-support")]
+    profiled_payload_capacity_bytes: usize,
+}
+
+impl SeenReferenceUndoJournal {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            #[cfg(feature = "test-support")]
+            profiled_capacity_bytes: 0,
+            #[cfg(feature = "test-support")]
+            profiled_payload_capacity_bytes: 0,
+        }
+    }
+
+    fn try_reserve_exact(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.entries.try_reserve_exact(additional)?;
+        #[cfg(feature = "test-support")]
+        if fsl_replay_base::transactions::capacity_profile_enabled() {
+            let outer_bytes = self
+                .entries
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
+            let total_bytes = outer_bytes.saturating_add(self.profiled_payload_capacity_bytes);
+            fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+                self.profiled_capacity_bytes,
+                total_bytes,
+            );
+            self.profiled_capacity_bytes = total_bytes;
+            fsl_replay_base::transactions::record_reference_undo_capacity(
+                outer_bytes,
+                self.profiled_payload_capacity_bytes,
+            );
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, at: usize, reference: DocumentRef) {
+        #[cfg(feature = "test-support")]
+        let payload_bytes = document_reference_payload_capacity_bytes(&reference);
+        self.entries.push((at, reference));
+        #[cfg(feature = "test-support")]
+        if fsl_replay_base::transactions::capacity_profile_enabled() {
+            let outer_bytes = self
+                .entries
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
+            self.profiled_payload_capacity_bytes = self
+                .profiled_payload_capacity_bytes
+                .checked_add(payload_bytes)
+                .expect("profiled reference payload capacity does not overflow");
+            let total_bytes = outer_bytes
+                .checked_add(self.profiled_payload_capacity_bytes)
+                .expect("profiled reference undo capacity does not overflow");
+            fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+                self.profiled_capacity_bytes,
+                total_bytes,
+            );
+            self.profiled_capacity_bytes = total_bytes;
+            fsl_replay_base::transactions::record_reference_undo_capacity(
+                outer_bytes,
+                self.profiled_payload_capacity_bytes,
+            );
+        }
+    }
+}
+
+impl Drop for SeenReferenceUndoJournal {
+    fn drop(&mut self) {
+        #[cfg(feature = "test-support")]
+        fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+            self.profiled_capacity_bytes,
+            0,
+        );
+    }
+}
+
 #[implements("FR-643-AC-29")]
 fn fallible_clone_text(text: &str) -> Result<String, ClauseRefusal> {
     let mut cloned = String::new();
@@ -691,7 +784,7 @@ pub struct ClauseMark {
     seen_journal: fsl_replay_base::transactions::VecJournal<Seen>,
     /// Previous document references for canonicalized seen rows. These are
     /// restored before `seen_journal` reverses the row permutation.
-    seen_reference_journal: Vec<(usize, DocumentRef)>,
+    seen_reference_journal: SeenReferenceUndoJournal,
     /// Reversible tape ordering and replacements for this transaction.
     tape_journal: fsl_eval::temporal::TapeJournal,
     /// Inverse edits to the stable pending-tail index.
@@ -1335,7 +1428,7 @@ impl<'a> ClauseState<'a> {
             first_undefined: self.first_undefined.clone(),
             text_journal: fsl_replay_base::transactions::VecJournal::new(self.texts.as_slice()),
             seen_journal: fsl_replay_base::transactions::VecJournal::new(&self.seen),
-            seen_reference_journal: Vec::new(),
+            seen_reference_journal: SeenReferenceUndoJournal::new(),
             tape_journal: fsl_eval::temporal::TapeJournal::new(&self.tape),
             pending_order_journal: fsl_replay_base::transactions::VecJournal::new(
                 &self.pending_order,
@@ -1404,7 +1497,7 @@ impl<'a> ClauseState<'a> {
         // Canonicalization changes references after applying the seen/tape
         // permutation. Restore those references in canonical coordinates
         // first, then let the journal move the rows back to arrival order.
-        for (at, reference) in mark.seen_reference_journal.drain(..).rev() {
+        for (at, reference) in mark.seen_reference_journal.entries.drain(..).rev() {
             if let Some(position) = self.seen.get_mut(at) {
                 position.reference = reference;
             } else {
@@ -4305,8 +4398,8 @@ impl<'a> ClauseState<'a> {
                 }
                 replacement_count = replacement_count.saturating_add(1);
             }
-            let reference_undo_bytes = replacement_count
-                .saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
+            let reference_undo_bytes =
+                replacement_count.saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
             mark.seen_reference_journal
                 .try_reserve_exact(replacement_count)
                 .map_err(|_| allocation_refusal(reference_undo_bytes))?;
@@ -4430,7 +4523,7 @@ impl<'a> ClauseState<'a> {
                     .get_mut(from + at)
                     .ok_or_else(|| refusal::fault("canonical-sample-position-in-seen"))?;
                 let previous = std::mem::replace(&mut position.reference, cited);
-                mark.seen_reference_journal.push((from + at, previous));
+                mark.seen_reference_journal.push(from + at, previous);
             }
         }
         if self.reading == Reading::Snapshot {

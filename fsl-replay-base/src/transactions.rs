@@ -27,6 +27,11 @@ pub struct TransactionCapacityProfile {
     /// Largest simultaneous capacity of explicitly profiled undo, sort and
     /// permutation scratch vectors, measured with the same formula.
     pub scratch_capacity_bytes: u64,
+    /// High-water outer Vec storage for clause reference-only undo entries.
+    pub reference_undo_outer_capacity_peak_bytes: u64,
+    /// High-water owned authority/identity String buffers retained by clause
+    /// reference-only undo entries.
+    pub reference_undo_payload_capacity_peak_bytes: u64,
 }
 
 #[cfg(feature = "test-support")]
@@ -36,6 +41,8 @@ thread_local! {
             residual_mark_capacity_bytes: 0,
             current_residual_mark_capacity_bytes: 0,
             scratch_capacity_bytes: 0,
+            reference_undo_outer_capacity_peak_bytes: 0,
+            reference_undo_payload_capacity_peak_bytes: 0,
         }) };
     static TRANSACTION_CAPACITY_PROFILE_ENABLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -108,6 +115,24 @@ pub fn record_scratch_capacity(bytes: usize) {
         current.scratch_capacity_bytes = current
             .scratch_capacity_bytes
             .max(u64::try_from(bytes).unwrap_or(u64::MAX));
+        profile.set(current);
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn record_reference_undo_capacity(outer_bytes: usize, payload_bytes: usize) {
+    if !TRANSACTION_CAPACITY_PROFILE_ENABLED.with(Cell::get) {
+        return;
+    }
+    TRANSACTION_CAPACITY_PROFILE.with(|profile| {
+        let mut current = profile.get();
+        current.reference_undo_outer_capacity_peak_bytes = current
+            .reference_undo_outer_capacity_peak_bytes
+            .max(u64::try_from(outer_bytes).unwrap_or(u64::MAX));
+        current.reference_undo_payload_capacity_peak_bytes = current
+            .reference_undo_payload_capacity_peak_bytes
+            .max(u64::try_from(payload_bytes).unwrap_or(u64::MAX));
         profile.set(current);
     });
 }

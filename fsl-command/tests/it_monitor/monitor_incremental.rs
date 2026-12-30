@@ -2305,6 +2305,46 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     ));
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
 
+    // Progress through the newest stamp so canonicalization replaces sample
+    // references before cancellation. The failed call must restore both the
+    // row order and the reference identity byte-for-byte.
+    let canonical_cancel = Cancel::new();
+    assert!(matches!(
+        failed.assert_progress_with_checkpoint(progress(5), &canonical_cancel, &|| {
+            canonical_cancel.cancel(Deadline)
+        }),
+        Err(StageFailure::Cancelled(Deadline))
+    ));
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+    let canonical_retry_cancel = Cancel::new();
+    let mut canonical_resumed = MonitorSession::resume(
+        world.unit.package(),
+        &before,
+        request(),
+        &base,
+        &canonical_retry_cancel,
+    )
+    .unwrap_or_else(|failure| panic!("resume after cancelled canonicalization: {failure:?}"));
+    let mut canonical_control_session = MonitorSession::resume(
+        world.unit.package(),
+        &before,
+        request(),
+        &base,
+        &canonical_retry_cancel,
+    )
+    .unwrap_or_else(|failure| panic!("resume canonicalization control: {failure:?}"));
+    let canonical_recovered = canonical_resumed
+        .assert_progress(progress(5), &canonical_retry_cancel)
+        .unwrap();
+    let canonical_control = canonical_control_session
+        .assert_progress(progress(5), &canonical_retry_cancel)
+        .unwrap();
+    assert_same_step(canonical_recovered, canonical_control);
+    assert_eq!(
+        canonical_resumed.checkpoint().unwrap().as_bytes(),
+        canonical_control_session.checkpoint().unwrap().as_bytes()
+    );
+
     let retry_cancel = Cancel::new();
     let mut resumed = MonitorSession::resume(
         world.unit.package(),
