@@ -1099,6 +1099,19 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         }),
         "the real clock-union reset projection removes its source region from canonical use rows"
     );
+    assert!(
+        uses.iter().any(|row| {
+            if row["region"]["source"] != source_ref {
+                return false;
+            }
+            let start = row["region"]["start"].as_u64().expect("region start");
+            let end = row["region"]["end"].as_u64().expect("region end");
+            reset_ranges
+                .iter()
+                .all(|(reset_start, reset_end)| !(start < *reset_end && *reset_start < end))
+        }),
+        "an unaffected use in the reset source remains in the canonical output"
+    );
 
     let (unordered_tied, unordered_events) =
         emit_checked_with_reset_region_index(&package, true, true);
@@ -1107,6 +1120,11 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         unordered_tied.package().bytes(),
         unordered_untied.package().bytes(),
         "unordered source-region ties preserve canonical package bytes"
+    );
+    assert_eq!(
+        unordered_tied.package().bytes(),
+        emission.package().bytes(),
+        "ordered and unordered reset-index paths preserve canonical package bytes"
     );
     assert!(
         unordered_events

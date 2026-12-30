@@ -375,15 +375,24 @@ fn excluded_reset_regions<'a>(
                 ordered = false;
             }
             previous = Some(region);
-            source_region_count = source_region_count.saturating_add(1);
+            source_region_count = source_region_count.checked_add(1).ok_or_else(|| {
+                super::source_use_refusal(fsl_semantics::check::SourceUseRefusal::SizeOverflow(
+                    SourceUseLocus::SourceMap(index),
+                ))
+            })?;
         }
     }
     let mut merged = Vec::new();
     if ordered {
-        for (key, entry) in source_keys.iter().zip(source_map) {
+        for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
             if excluded_keys.contains(key) {
                 for region in &entry.regions {
-                    push_merged(&mut merged, region);
+                    push_merged(
+                        &mut merged,
+                        region,
+                        budget,
+                        SourceUseLocus::SourceMap(index),
+                    )?;
                 }
             }
         }
@@ -391,19 +400,17 @@ fn excluded_reset_regions<'a>(
     }
 
     let mut unordered = Vec::new();
-    for (key, entry) in source_keys.iter().zip(source_map) {
+    for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
         if excluded_keys.contains(key) {
             for region in &entry.regions {
+                reserve_slot(&mut unordered, budget, SourceUseLocus::SourceMap(index))?;
                 unordered.push(region);
             }
         }
     }
-    let sort_work = (unordered.len() as u128)
-        .saturating_mul(usize::BITS.saturating_sub(unordered.len().leading_zeros()) as u128);
-    budget.visit(sort_work, SourceUseLocus::Root(0))?;
-    unordered.sort_by(|left, right| compare_regions(left, right));
+    unordered.sort_unstable_by(|left, right| compare_regions(left, right));
     for region in unordered {
-        push_merged(&mut merged, region);
+        push_merged(&mut merged, region, budget, SourceUseLocus::Root(0))?;
     }
     Ok((merged, false, source_region_count))
 }
@@ -415,18 +422,25 @@ fn compare_regions(left: &CheckedSourceRegion, right: &CheckedSourceRegion) -> s
         .then(left.end.cmp(&right.end))
 }
 
-fn push_merged<'a>(merged: &mut Vec<ExcludedRegion<'a>>, region: &'a CheckedSourceRegion) {
+fn push_merged<'a>(
+    merged: &mut Vec<ExcludedRegion<'a>>,
+    region: &'a CheckedSourceRegion,
+    budget: &mut impl UseProducerBudget,
+    locus: SourceUseLocus,
+) -> Result<(), EmitRefusal> {
     if let Some(previous) = merged.last_mut() {
         if previous.source == &region.source && region.start <= previous.end {
             previous.end = previous.end.max(region.end);
-            return;
+            return Ok(());
         }
     }
+    reserve_slot(merged, budget, locus)?;
     merged.push(ExcludedRegion {
         source: &region.source,
         start: region.start,
         end: region.end,
     });
+    Ok(())
 }
 
 /// Whether a source use falls inside one of the merged reset intervals.
