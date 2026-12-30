@@ -885,10 +885,7 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
             Origin::construct(
                 Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
                 ordinal,
-                &bounds,
-                &storage,
-            )
-            .unwrap(),
+            ),
         )
     };
     let state_graph = claim_of(&compiled.wire, "possible");
@@ -909,10 +906,7 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
             Origin::construct(
                 Role::construct("declaration".to_owned(), &bounds, &storage).unwrap(),
                 0,
-                &bounds,
-                &storage,
-            )
-            .unwrap(),
+            ),
         ),
     ] {
         let looked = resolve_schedulability_root(&recompiled, &foreign, &bounds, &storage)

@@ -641,13 +641,11 @@ fn locate_output_limit(
         Ok(mut occurrences) => occurrences.next(),
         Err(stop) => return stop.into(),
     };
-    let locus = match first
-        .map(|(node, origin, _)| filament_exact::Location::construct(node, origin, bounds, storage))
-        .transpose()
-    {
-        Ok(location) => location.map(fsl_foundation::diagnostic::Locus::Occurrence),
-        Err(stop) => return stop.into(),
-    };
+    let locus = first.map(|(node, origin, _)| {
+        fsl_foundation::diagnostic::Locus::Occurrence(filament_exact::Location::construct(
+            node, origin,
+        ))
+    });
     fsl_package_base::EmitRefusal::OutputLimit(limit.at(locus))
 }
 
@@ -3222,7 +3220,7 @@ fn equality_producer_emission_rows_excluding(
                 application.clone(),
                 checked_node,
                 occurrence,
-                filament_exact::Location::construct(node.clone(), origin.clone(), bounds, storage)?,
+                filament_exact::Location::construct(node.clone(), origin.clone()),
                 source_map_entry,
                 producer_identity.checked_copy(bounds, storage)?,
                 producer_data,
@@ -5391,7 +5389,7 @@ fn inspection_source_map(
         let role = Role::construct(entry.role.as_wire().into(), &bounds, &storage)?;
         let key = OccurrenceKey::new(
             node,
-            Origin::construct(role, entry.ordinal, &bounds, &storage)?,
+            Origin::construct(role, entry.ordinal),
         );
         let mut regions = Vec::with_capacity(entry.regions.len());
         for region in &entry.regions {
@@ -12317,7 +12315,7 @@ fn claim_name_rows(
                 continue;
             }
             let role = Role::construct(role.into(), bounds, storage)?;
-            let origin = Origin::construct(role, occurrence.ordinal, bounds, storage)?;
+            let origin = Origin::construct(role, occurrence.ordinal);
             let Some(location) = graph
                 .checked()
                 .occurrences()

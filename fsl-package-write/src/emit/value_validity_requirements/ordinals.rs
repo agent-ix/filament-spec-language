@@ -804,16 +804,12 @@ pub(in crate::emit) fn relabel_equality_rows(
             let origin = filament_exact::Origin::construct(
                 row.location().occurrence().role().clone(),
                 row.occurrence().ordinal,
-                bounds,
-                storage,
-            )?;
+            );
             *fsl_package_base::internal::equality_producer_location_mut(row) =
                 filament_exact::Location::construct(
                     row.location().node().clone(),
                     origin,
-                    bounds,
-                    storage,
-                )?;
+                );
         }
     }
     for row in facts.iter_mut() {

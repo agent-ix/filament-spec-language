@@ -459,19 +459,11 @@ fn occurrence(bare: &crate::BarePackage<'_>, name: &str) -> OccurrenceKey {
         bare.node_key(&selected.declaration, &bounds, &storage)
             .unwrap()
             .expect("the selected declaration has a key"),
-        {
-            let (b, s) = crate::emit::tests::execution();
-            filament_exact::Origin::construct(
-                {
-                    let (b, s) = crate::emit::tests::execution();
-                    filament_exact::Role::construct(String::from("claim"), &b, &s).expect("a role")
-                },
-                selected.occurrence.ordinal,
-                &b,
-                &s,
-            )
-            .expect("an origin")
-        },
+        filament_exact::Origin::construct(
+            filament_exact::Role::construct(String::from("claim"), &bounds, &storage)
+                .expect("a role"),
+            selected.occurrence.ordinal,
+        ),
     )
 }
 

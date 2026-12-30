@@ -285,7 +285,15 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                         .node_key(&name.declaration, &bounds, &storage)
                         .unwrap()
                         .expect("the claim's declaration has a key"),
-                    { let (b, s) = crate::emit::tests::execution(); filament_exact::Origin::construct({ let (b, s) = crate::emit::tests::execution(); filament_exact::Role::construct(String::from("claim"), &b, &s).expect("a role") }, name.occurrence, &b, &s).expect("an origin") });
+                    filament_exact::Origin::construct(
+                        filament_exact::Role::construct(
+                            String::from("claim"),
+                            &bounds,
+                            &storage,
+                        )
+                        .expect("a role"),
+                        name.occurrence,
+                    ),
                 let form = bare.temporal_clause_run_form_for_use(&claim, &bounds, &storage).unwrap();
                 let record = fixture.package.checker_record();
                 let source = record.checked().temporal_clauses()[clause_index].clause();
@@ -489,19 +497,11 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
         bare.node_key(&names[0].declaration, &bounds, &storage)
             .unwrap()
             .expect("the claim's declaration has a key"),
-        {
-            let (b, s) = crate::emit::tests::execution();
-            filament_exact::Origin::construct(
-                {
-                    let (b, s) = crate::emit::tests::execution();
-                    filament_exact::Role::construct(String::from("claim"), &b, &s).expect("a role")
-                },
-                names[0].occurrence,
-                &b,
-                &s,
-            )
-            .expect("an origin")
-        },
+        filament_exact::Origin::construct(
+            filament_exact::Role::construct(String::from("claim"), &bounds, &storage)
+                .expect("a role"),
+            names[0].occurrence,
+        ),
     );
     let form = bare
         .temporal_clause_run_form_for_use(&claim, &bounds, &storage)

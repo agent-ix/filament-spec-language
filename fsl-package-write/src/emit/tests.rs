@@ -2735,7 +2735,7 @@ fn call_identity_and_location(
     let origin = {
         let (bounds, storage) = crate::emit::tests::execution();
         let role = Role::construct("expression".into(), &bounds, &storage).expect("a role");
-        Origin::construct(role, 0, &bounds, &storage).expect("an origin")
+        Origin::construct(role, 0)
     };
     let location = checked
         .checked()
