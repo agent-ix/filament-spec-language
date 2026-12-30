@@ -69,7 +69,6 @@ struct PackedSchema {
     payload_issuer: PayloadIssuer,
     bit_len: usize,
     has_reference_fields: bool,
-    semantic_row: bool,
     model_owner: Arc<()>,
 }
 
@@ -235,7 +234,6 @@ impl PartialEq for PackedSchema {
             && self.row.bit_len() == other.row.bit_len()
             && self.bit_len == other.bit_len
             && self.has_reference_fields == other.has_reference_fields
-            && self.semantic_row == other.semantic_row
     }
 }
 
@@ -1418,7 +1416,6 @@ impl PackedLayout {
             payload_issuer,
             bit_len,
             has_reference_fields,
-            semantic_row: true,
             model_owner: Arc::clone(&system.observation_owner),
         })
         .map_err(|_| allocation())?;
@@ -3535,25 +3532,10 @@ impl PackedLayout {
     ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let invalid = || RowLayoutError::new(RowLayoutErrorCode::WrongSchema);
-        if !self.schema.semantic_row
-            || !other.schema.semantic_row
-            || left.schema() != self.schema.row
-            || right.schema() != other.schema.row
-        {
+        if left.schema() != self.schema.row || right.schema() != other.schema.row {
             return Err(invalid());
         }
-        let compatible = self.schema.bit_len == other.schema.bit_len
-            && self.schema.has_reference_fields == other.schema.has_reference_fields
-            && self.schema.populations == other.schema.populations
-            && self.schema.population_references == other.schema.population_references
-            && self.schema.object_slots == other.schema.object_slots
-            && self.schema.field_descriptors == other.schema.field_descriptors
-            && self.schema.field_lookup == other.schema.field_lookup
-            && self.schema.composites == other.schema.composites
-            && self.schema.composite_node_bytes == other.schema.composite_node_bytes
-            && self.schema.reference_universe_bytes == other.schema.reference_universe_bytes
-            && self.schema.composite_record_bases == other.schema.composite_record_bases;
-        if !compatible || left.bytes() != right.bytes() {
+        if self.schema != other.schema || left.bytes() != right.bytes() {
             return Ok(false);
         }
         if left.payload_count() != right.payload_count() {
@@ -4186,7 +4168,6 @@ impl PackedLayout {
             payload_issuer,
             bit_len,
             has_reference_fields,
-            semantic_row: false,
             model_owner: Arc::new(()),
         })
         .map_err(|_| {
@@ -8281,7 +8262,6 @@ mod tests {
             payload_issuer,
             bit_len: 129,
             has_reference_fields: false,
-            semantic_row: true,
             model_owner: Arc::new(()),
         };
         PackedLayout {
@@ -8410,7 +8390,6 @@ mod tests {
             payload_issuer,
             bit_len: 65,
             has_reference_fields: false,
-            semantic_row: true,
             model_owner: Arc::new(()),
         };
         PackedLayout {
@@ -8710,6 +8689,19 @@ mod tests {
             left_row, right_row,
             "equivalent layouts compare across owners"
         );
+
+        let same_left = RowLayout::validate(&left, &[0b0000_0111, 0, 0, 0, 0, 0, 0, 0])
+            .expect("fixed left row validates");
+        let same_right = RowLayout::validate(&right, &[0b0000_0111, 0, 0, 0, 0, 0, 0, 0])
+            .expect("fixed right row validates");
+        assert!(left
+            .equivalent_rows(same_left, &right, same_right)
+            .expect("fixed rows project by exact schema and bytes"));
+        let different_right = RowLayout::validate(&right, &[0b0000_0101, 0, 0, 0, 0, 0, 0, 0])
+            .expect("different fixed right row validates");
+        assert!(!left
+            .equivalent_rows(same_left, &right, different_right)
+            .expect("unequal fixed rows compare without restoration"));
 
         let unequal = layout(integer_type(10, 17));
         let unequal_row = pack(&unequal, &state(13)).expect("same rank packs");
