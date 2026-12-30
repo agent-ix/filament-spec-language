@@ -130,7 +130,7 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
             .iter()
             .any(|entry| !entry.invariant && entry.operation.is_none())
         && !input.independent_evidence_requested()
-        && system.native_singleton_preflight()
+        && system.native_fixed_population_preflight()
         // This only chooses the checked compiler. Direct packed discovery
         // additionally requires ModelSystem::native_scalar_plan to succeed.
         && matches!(&request.item, ModelCheckItem::Invariant { clause }
@@ -226,7 +226,7 @@ fn supports_narrow_safety_profile(
     system: &ModelSystem<'_>,
     retained: &fsl_foundation::budget::Budget,
 ) -> bool {
-    if ir.layout.objects.len() != 1 {
+    if !ir.homogeneous_scalar_receivers() {
         return false;
     }
     let object = &ir.layout.objects[0];
@@ -252,6 +252,9 @@ fn supports_narrow_safety_profile(
         return false;
     };
     // Constant presence and variant bits do not enter the membership key.
+    let Some(key_bits) = key_bits.checked_mul(ir.layout.objects.len()) else {
+        return false;
+    };
     let Ok(key_bits) = u32::try_from(key_bits) else {
         return false;
     };
@@ -366,6 +369,17 @@ fn supports_narrow_safety_profile(
             else {
                 return false;
             };
+            if ir.layout.objects.len() > 1
+                && matches!(
+                    action,
+                    NativeFrameAction::WriteField {
+                        object: NativeFrameObject::Fixed(_),
+                        ..
+                    }
+                )
+            {
+                return false;
+            }
             if written_fields.contains(field) {
                 return false;
             }
@@ -445,8 +459,13 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
                     }
             }
             NativeExpression::Pre(_) => false,
-            NativeExpression::IntegerIdentity(_)
-            | NativeExpression::Not(_)
+            NativeExpression::IntegerIdentity(child) => clause.nodes.get(*child).is_some_and(
+                |child| integer_interval_contains(&node.domain, &child.domain),
+            ),
+            NativeExpression::Coerce { value, .. } => clause.nodes.get(*value).is_some_and(
+                |child| integer_interval_contains(&node.domain, &child.domain),
+            ),
+            NativeExpression::Not(_)
             | NativeExpression::And(_, _)
             | NativeExpression::Or(_, _)
             | NativeExpression::Implies(_, _)
@@ -463,10 +482,43 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
             | NativeExpression::IntegerAdd(_, _)
             | NativeExpression::IntegerSubtract(_, _, _)
             | NativeExpression::IntegerModulo(_, _, _)
-            | NativeExpression::Coerce { .. }
             | NativeExpression::IeeeEqual(_, _) => false,
         }
     })
+}
+
+fn integer_interval_contains(outer: &NativeValueDomain, inner: &NativeValueDomain) -> bool {
+    match (outer, inner) {
+        (
+            NativeValueDomain::Integer {
+                lower_value: outer_lower,
+                upper_value: outer_upper,
+                ..
+            },
+            NativeValueDomain::Integer {
+                lower_value: inner_lower,
+                upper_value: inner_upper,
+                ..
+            },
+        ) => outer_lower <= inner_lower && inner_upper <= outer_upper,
+        _ => false,
+    }
+}
+
+fn safe_integer_conversion_child(clause: &NativeClause, index: usize) -> Option<usize> {
+    let node = clause.nodes.get(index)?;
+    let child = match &node.expression {
+        NativeExpression::IntegerIdentity(child) => *child,
+        NativeExpression::Coerce { value, .. } => *value,
+        _ => return None,
+    };
+    // Checked exports are topological. A forward edge must never loop
+    // during assignment admission, even in a malformed export.
+    if child >= index {
+        return None;
+    }
+    let child_node = clause.nodes.get(child)?;
+    integer_interval_contains(&node.domain, &child_node.domain).then_some(child)
 }
 
 fn valid_postconditions(
@@ -482,6 +534,9 @@ fn valid_postconditions(
                 return false;
             };
             if let NativeExpression::And(left, right) = &node.expression {
+                if *left >= index || *right >= index {
+                    return false;
+                }
                 pending.push(*left);
                 pending.push(*right);
                 continue;
@@ -528,21 +583,37 @@ fn post_assignment_field(
         _ => None,
     };
     let copy_or_literal = |index: usize, layout: &NativeFieldLayout| {
-        clause
-            .nodes
-            .get(index)
-            .is_some_and(|node| match &node.expression {
-                NativeExpression::Literal(NativeLiteral::Boolean(_)) => {
-                    matches!(layout.domain, NativeValueDomain::Boolean)
+        let mut source_index = index;
+        while let Some(child) = safe_integer_conversion_child(clause, source_index) {
+            source_index = child;
+        }
+        let Some(source_node) = clause.nodes.get(source_index) else {
+            return false;
+        };
+        match &source_node.expression {
+            NativeExpression::Literal(NativeLiteral::Boolean(_)) => {
+                matches!(layout.domain, NativeValueDomain::Boolean)
+            }
+            NativeExpression::Literal(NativeLiteral::Integer(rank)) => {
+                integer_literal_in_domain(*rank, &source_node.domain, &layout.domain)
+            }
+            NativeExpression::Literal(NativeLiteral::EnumMember(rank)) => {
+                source_node.domain == layout.domain && enum_code(*rank, &source_node.domain)
+            }
+            _ => pre_field_domain(clause, source_index, receiver_object).is_some_and(|source| {
+                match (&layout.domain, source) {
+                    (NativeValueDomain::Boolean, NativeValueDomain::Boolean) => true,
+                    (NativeValueDomain::Integer { .. }, NativeValueDomain::Integer { .. }) => {
+                        integer_interval_contains(&layout.domain, source)
+                    }
+                    (
+                        NativeValueDomain::Enumeration { .. },
+                        NativeValueDomain::Enumeration { .. },
+                    ) => layout.domain == *source,
+                    _ => false,
                 }
-                NativeExpression::Literal(NativeLiteral::Integer(rank)) => {
-                    integer_literal_in_domain(*rank, &node.domain, &layout.domain)
-                }
-                NativeExpression::Literal(NativeLiteral::EnumMember(rank)) => {
-                    node.domain == layout.domain && enum_code(*rank, &node.domain)
-                }
-                _ => pre_field_domain(clause, index, receiver_object) == Some(&layout.domain),
-            })
+            }),
+        }
     };
     for (target, value) in [(*left, *right), (*right, *left)] {
         let Some(field) = post_field(target) else {
@@ -653,7 +724,7 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
             return false;
         }
         let mut push = |child: usize| {
-            if child >= clause.nodes.len() || len == MAX_PENDING {
+            if child >= index || len == MAX_PENDING {
                 return false;
             }
             pending[len] = child;
@@ -683,7 +754,17 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
                     ) if object_is_self(*object)
                 )
             }),
-            NativeExpression::IntegerIdentity(child) | NativeExpression::Not(child) => push(*child),
+            NativeExpression::IntegerIdentity(child) => clause
+                .nodes
+                .get(*child)
+                .is_some_and(|child| integer_interval_contains(&node.domain, &child.domain))
+                && push(*child),
+            NativeExpression::Coerce { value, .. } => clause
+                .nodes
+                .get(*value)
+                .is_some_and(|child| integer_interval_contains(&node.domain, &child.domain))
+                && push(*value),
+            NativeExpression::Not(child) => push(*child),
             NativeExpression::And(left, right)
             | NativeExpression::Or(left, right)
             | NativeExpression::Implies(left, right)
@@ -702,7 +783,6 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
             | NativeExpression::IntegerAdd(_, _)
             | NativeExpression::IntegerSubtract(_, _, _)
             | NativeExpression::IntegerModulo(_, _, _)
-            | NativeExpression::Coerce { .. }
             | NativeExpression::IeeeEqual(_, _) => false,
         };
         if !supported {
@@ -722,7 +802,7 @@ pub(super) struct PreparationMeter<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{integer_literal_in_domain, NativeValueDomain};
+    use super::{integer_interval_contains, integer_literal_in_domain, NativeValueDomain};
     use filament_exact::Integer;
     use std::sync::Arc;
 
@@ -752,6 +832,16 @@ mod tests {
             &integer_domain(1, 1),
             &integer_domain(0, 1)
         ));
+    }
+
+    #[test]
+    fn integer_conversion_totality_requires_interval_containment() {
+        let target = integer_domain(0, 10);
+        let contained = integer_domain(2, 8);
+        let wider = integer_domain(0, 11);
+        assert!(integer_interval_contains(&target, &contained));
+        assert!(!integer_interval_contains(&target, &wider));
+        assert!(!integer_interval_contains(&contained, &target));
     }
 }
 

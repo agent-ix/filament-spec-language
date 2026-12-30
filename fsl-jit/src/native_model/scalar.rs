@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lower total guarded assignments to a masked test and a simultaneous write.
-//! One live object, one variant, mandatory Boolean, enum or bounded integer fields.
+//! Fixed live receivers, one variant, mandatory Boolean, enum or bounded integer fields.
 //! Every operation is parameterless and resultless, with no precondition and
 //! one fully determined write per modified field. Checked equalities on the
 //! predecessor are guards. Labels are unique, so a post-key tie is impossible.
@@ -67,7 +67,7 @@ struct Plan<'a> {
     actions: Vec<Action>,
     labels: Vec<NativeScalarAction>,
     invariant: usize,
-    locals: Vec<u128>,
+    locals: Vec<Vec<u128>>,
     shift: u32,
     bits: u32,
 }
@@ -79,7 +79,18 @@ impl NativeScalarPlan for Plan<'_> {
     }
 
     fn scalar_key(&self, row: u64) -> u64 {
-        row >> self.shift
+        if self.locals.len() == 1 {
+            return row >> self.shift;
+        }
+        // Constant membership and tag bits separate equal-width field runs.
+        let width = self.bits / self.locals.len() as u32;
+        let mask = (1_u64 << width) - 1;
+        let mut key = 0;
+        for slot in 0..self.locals.len() as u32 {
+            let offset = self.shift + slot * (self.shift + width);
+            key |= ((row.checked_shr(offset).unwrap_or(0)) & mask) << (slot * width);
+        }
+        key
     }
 
     fn root(&self) -> u64 {
@@ -109,10 +120,17 @@ impl NativeScalarPlan for Plan<'_> {
 
     fn holds(&self, state: u64) -> Option<bool> {
         let bytes = state.to_le_bytes();
-        self.model
-            .clauses
-            .evaluate(self.invariant, &bytes, &bytes, &self.locals, 0)
-            .ok()
+        for (receiver, locals) in self.locals.iter().enumerate() {
+            if !self
+                .model
+                .clauses
+                .evaluate(self.invariant, &bytes, &bytes, locals, receiver as u64)
+                .ok()?
+            {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 
     fn action(&self, index: u32) -> Option<&NativeScalarAction> {
@@ -379,9 +397,10 @@ struct Shape {
 
 fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shape> {
     let ir = &model.ir;
-    let [object] = ir.layout.objects.as_slice() else {
+    if !ir.homogeneous_scalar_receivers() {
         return None;
-    };
+    }
+    let object = ir.layout.objects.first()?;
     let [variant] = object.variants.as_slice() else {
         return None;
     };
@@ -399,7 +418,7 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
     let shift = object
         .variant_bit
         .checked_add(usize::from(object.variant_width))?;
-    let mut end = shift;
+    let mut end = 0usize;
     if ir.layout.bit_len > 64
         || root & (1u64.checked_shl(object.presence_bit.try_into().ok()?)?) == 0
         || (variant.declaration != property.locus.declaration
@@ -408,60 +427,82 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
         return None;
     }
     let mut largest = root;
-    for field in &variant.fields {
-        if field.optional || field.bit_offset != end {
-            return None;
-        }
-        end = end.checked_add(usize::from(field.bit_width))?;
-        let (lo, hi) = codes(&field.domain)?;
-        let max_rank = u64::try_from(hi.checked_sub(lo)?).ok()?;
-        if end > 64
-            || max_rank.checked_shr(field.bit_width.into())? != 0
-            || ((root >> field.bit_offset) & ((1u64 << field.bit_width) - 1)) > max_rank
+    for object in &ir.layout.objects {
+        if object.presence_bit != end
+            || object.variant_bit != end + 1
+            || root & (1u64.checked_shl(end.try_into().ok()?)?) == 0
         {
             return None;
         }
-        let longest = if let Domain::Enumeration {
-            declaration,
-            variants,
-            ..
-        } = &field.domain
-        {
-            // Plain identifiers need no escaping in the canonical key. Refuse
-            // other spellings here rather than underestimate the witness size.
-            if variants.iter().any(|v| {
-                v.owner() != declaration
-                    || !v
-                        .case()
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            }) {
+        end = end.checked_add(shift)?;
+        for field in &object.variants[0].fields {
+            if field.optional || field.bit_width == 0 || field.bit_offset != end {
                 return None;
             }
-            variants
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, v)| v.case().len())?
-                .0
-                .try_into()
-                .ok()?
-        } else if matches!(field.domain, Domain::Boolean)
-            || lo.to_string().len() > hi.to_string().len()
-        {
-            lo
-        } else {
-            hi
-        };
-        let bits = encode(field, longest)?;
-        largest = (largest & !bits.mask) | bits.value;
+            end = end.checked_add(usize::from(field.bit_width))?;
+            let (lo, hi) = codes(&field.domain)?;
+            let max_rank = u64::try_from(hi.checked_sub(lo)?).ok()?;
+            if end > 64
+                || max_rank.checked_shr(field.bit_width.into())? != 0
+                || ((root >> field.bit_offset) & ((1u64 << field.bit_width) - 1)) > max_rank
+            {
+                return None;
+            }
+            let longest = if let Domain::Enumeration {
+                declaration,
+                variants,
+                ..
+            } = &field.domain
+            {
+                // Plain identifiers need no escaping in the canonical key. Refuse
+                // other spellings here rather than underestimate the witness size.
+                if variants.iter().any(|v| {
+                    v.owner() != declaration
+                        || !v
+                            .case()
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                }) {
+                    return None;
+                }
+                variants
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, v)| v.case().len())?
+                    .0
+                    .try_into()
+                    .ok()?
+            } else if matches!(field.domain, Domain::Boolean)
+                || lo.to_string().len() > hi.to_string().len()
+            {
+                lo
+            } else {
+                hi
+            };
+            let bits = encode(field, longest)?;
+            largest = (largest & !bits.mask) | bits.value;
+        }
     }
     if end != ir.layout.bit_len {
         return None;
     }
-    u32::try_from(ir.operations.len()).ok()?;
+    u32::try_from(ir.operations.len().checked_mul(ir.layout.objects.len())?).ok()?;
+    if ir.layout.objects.len() > 1
+        && ir.operations.iter().flat_map(|op| &op.frame).any(|frame| {
+            matches!(
+                frame,
+                NativeFrameAction::WriteField {
+                    object: NativeFrameObject::Fixed(_),
+                    ..
+                }
+            )
+        })
+    {
+        return None;
+    }
     Some(Shape {
         shift: shift as u32,
-        bits: (end - shift) as u32,
+        bits: (end - shift * ir.layout.objects.len()) as u32,
         largest,
     })
 }
@@ -514,8 +555,8 @@ pub(super) fn prepare<'a>(
     };
     let ir = &model.ir;
     let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
-    let fields = &ir.layout.objects[0].variants[0].fields;
-    let mut actions = reserved(ir.operations.len())?;
+    let count = ir.operations.len() * ir.layout.objects.len();
+    let mut actions = reserved(count)?;
     let max_nodes = ir
         .operations
         .iter()
@@ -524,16 +565,19 @@ pub(super) fn prepare<'a>(
         .max()
         .unwrap_or(0);
     let mut pending = reserved(max_nodes.saturating_add(1))?;
-    for op in &ir.operations {
-        ctx.bounds().poll()?;
-        let action = Action {
-            copies: reserved(fields.len())?,
-            ..Action::default()
-        };
-        let Some(action) = lower_operation(op, fields, action, &mut pending) else {
-            return Ok(None);
-        };
-        actions.push(action);
+    for object in &ir.layout.objects {
+        let fields = &object.variants[0].fields;
+        for op in &ir.operations {
+            ctx.bounds().poll()?;
+            let action = Action {
+                copies: reserved(fields.len())?,
+                ..Action::default()
+            };
+            let Some(action) = lower_operation(op, fields, action, &mut pending) else {
+                return Ok(None);
+            };
+            actions.push(action);
+        }
     }
     // The exporter already refused result-bearing operations, probabilistic
     // effects and constraints before installing this kernel. Any disagreement
@@ -547,7 +591,15 @@ pub(super) fn prepare<'a>(
     let mut pairs = reserved(actions.len())?;
     for (index, action) in actions.drain(..).enumerate() {
         ctx.bounds().poll()?;
-        pairs.push((system.native_scalar_action(ir, index, ctx)?, action));
+        pairs.push((
+            system.native_scalar_action(
+                ir,
+                index % ir.operations.len(),
+                index / ir.operations.len(),
+                ctx,
+            )?,
+            action,
+        ));
     }
     pairs.sort_unstable_by(|a, b| a.0.key.cmp(&b.0.key));
     if pairs.windows(2).any(|p| p[0].0.key == p[1].0.key) {
@@ -560,17 +612,22 @@ pub(super) fn prepare<'a>(
     }
     use super::provider::RunError;
     use fsl_eval::simulation::NativeKernelProviderFailure;
-    let locals = bind_clause_locals(&ir.invariants[0], None, &[], ir, 0).map_err(
-        |error| -> ModelKeyExpansionError {
-            match error {
-                RunError::Provider(NativeKernelProviderFailure::Allocation) => {
-                    allocation(usize::MAX)
-                }
-                RunError::Semantic(failure) => failure.into(),
-                _ => invalid().into(),
-            }
-        },
-    )?;
+    let mut locals = reserved(ir.layout.objects.len())?;
+    for receiver in 0..ir.layout.objects.len() {
+        locals.push(
+            bind_clause_locals(&ir.invariants[0], None, &[], ir, receiver as u64).map_err(
+                |error| -> ModelKeyExpansionError {
+                    match error {
+                        RunError::Provider(NativeKernelProviderFailure::Allocation) => {
+                            allocation(usize::MAX)
+                        }
+                        RunError::Semantic(failure) => failure.into(),
+                        _ => invalid().into(),
+                    }
+                },
+            )?,
+        );
+    }
     let invariant = *model
         .clauses
         .invariant_indices()

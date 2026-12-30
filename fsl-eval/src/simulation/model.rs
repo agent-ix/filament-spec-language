@@ -3445,17 +3445,21 @@ impl<'a> ModelSystem<'a> {
         &self.populations
     }
 
-    /// Whether every admitted root has one fixed object in one population.
+    /// Whether every admitted root has the same nonempty fixed population.
     ///
     /// This reads only the universes and original admitted state already
     /// retained by this system; it performs no model export or metered work.
     #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
-    pub fn native_singleton_preflight(&self) -> bool {
+    pub fn native_fixed_population_preflight(&self) -> bool {
         let mut universe = self.universes.iter();
         let Some((population, keys)) = universe.next() else {
             return false;
         };
-        if universe.next().is_some() || keys.len() != 1 || self.initial_base.is_empty() {
+        if universe.next().is_some()
+            || keys.is_empty()
+            || keys.len() > 64
+            || self.initial_base.is_empty()
+        {
             return false;
         }
         self.initial_base.iter().all(|initial| {
@@ -3466,11 +3470,10 @@ impl<'a> ModelSystem<'a> {
             let Some(objects) = state.populations.get(population) else {
                 return false;
             };
-            objects.len() == 1
+            objects.len() == keys.len()
                 && objects
                     .keys()
-                    .next()
-                    .is_some_and(|key| key.as_ref() == keys[0])
+                    .all(|key| keys.iter().any(|id| key.as_ref() == id))
         })
     }
 

@@ -127,6 +127,10 @@ the concrete subject with failure `Divergence{constraint}` or
   return `Stopped`
   with the limit reached.
 
+## Shared runtime
+
+Liveness refinement SHALL preserve both sides and every hidden candidate with its fairness obligations until the concrete lasso has been selected. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

@@ -302,6 +302,10 @@ it under the supplied bounds (FR-120).
   `evaluate_clause` refuses them. A refused set returns no entry.
 - A `CallFailure::Fault` from any clause SHALL be the set's result.
 
+## Shared runtime
+
+A clause SHALL bind its checked occurrence and receiver for every applicable object. Distinguish undefined and refused readings from false, including when a previous observation is missing. See [FR-1097-AC-10](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

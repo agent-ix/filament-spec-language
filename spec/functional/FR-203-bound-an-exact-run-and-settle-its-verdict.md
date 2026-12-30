@@ -367,6 +367,10 @@ activation.
   `every`, its fairness set and its stated confidence parameters; the
   evidence kind SHALL enter the item's request, not the claim.
 
+## Shared runtime
+
+A probabilistic position SHALL retain objective and scheduler state. Ordered edges keep exact weights and rewards, including repeated destinations. Interruption cannot turn a partial bound into an exact value. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 Certificate and witness assertions below apply when the corresponding

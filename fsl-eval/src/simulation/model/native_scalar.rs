@@ -79,6 +79,39 @@ impl NativeScalarPlan for Observed<'_> {
     }
 }
 
+impl NativeModelIr {
+    /// Check that every fixed receiver shares one checked schema. Absolute
+    /// offsets differ by slot and are verified against the packed word by the provider.
+    #[implements("FR-1070-AC-1")]
+    pub fn homogeneous_scalar_receivers(&self) -> bool {
+        let Some(first) = self.layout.objects.first() else {
+            return false;
+        };
+        let [schema] = first.variants.as_slice() else {
+            return false;
+        };
+        schema.effective.is_some()
+            && self.layout.objects.iter().all(|object| {
+                let [variant] = object.variants.as_slice() else {
+                    return false;
+                };
+                object.variant_width == first.variant_width
+                    && variant.declaration == schema.declaration
+                    && variant.effective == schema.effective
+                    && variant.conforms_to == schema.conforms_to
+                    && variant.fields.len() == schema.fields.len()
+                    && variant.fields.iter().zip(&schema.fields).all(|(a, b)| {
+                        a.index == b.index
+                            && a.owner == b.owner
+                            && a.declaration == b.declaration
+                            && a.domain == b.domain
+                            && a.optional == b.optional
+                            && a.bit_width == b.bit_width
+                    })
+            })
+    }
+}
+
 impl ModelSystem<'_> {
     /// Prepare before starting search. None retains ordinary expansion.
     #[implements("FR-1070-AC-1")]
@@ -154,7 +187,7 @@ impl ModelSystem<'_> {
     /// table before trusting ordinal-only witness labels.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_matches(&self, ir: &NativeModelIr) -> bool {
-        let [object] = ir.layout.objects.as_slice() else {
+        let Some(object) = ir.layout.objects.first() else {
             return false;
         };
         let [variant] = object.variants.as_slice() else {
@@ -217,17 +250,18 @@ impl ModelSystem<'_> {
         })
     }
 
-    /// Prepare a validated zero-argument label for the sole live receiver.
+    /// Prepare a validated zero-argument label for a checked live receiver.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_action(
         &self,
         ir: &NativeModelIr,
         index: usize,
+        receiver_index: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
         use super::ModelKeyError;
         let malformed = || ModelKeyError::Unsupported("malformed scalar action binding");
-        let [object] = ir.layout.objects.as_slice() else {
+        let Some(object) = ir.layout.objects.get(receiver_index) else {
             return Err(malformed().into());
         };
         let reference = &ir

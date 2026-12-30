@@ -34,6 +34,10 @@ and certificate rules, including required lower-bound or closure evidence.
 [FR-1012](./FR-1012-search-plans-with-policies-costs-and-canonical-order.md)
 owns objective, tie order and certificate eligibility.
 
+## Shared runtime
+
+Cost-ordered publication SHALL use the planner’s specified cost order and tie rules. Keep the concrete predecessor for the winning position, including the chosen action and origin delta. See [FR-1097-AC-8](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

@@ -148,6 +148,10 @@ clause is proved.
   reading, returning `false` exactly when the joint projected prefix is a
   bad prefix of the body.
 
+## Shared runtime
+
+An aligned product SHALL retain each copy’s projection position, pending movement and alignment obligations. Equal current rows alone cannot establish alignment. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

@@ -40,7 +40,7 @@ its category map and the `ProofBasis` and `InconclusiveCause` additions
 value ADR-018 V-1 to V-8 names. `fsl-replay`, in the qualified core,
 also owns the one settlement map from `ModelCheckOutcome` (FR-126), and the
 certificate checkers and counterexample replay path used when the request
-opts into `evidence: "checked"` (FR-620). The driver calls the map with the outcome
+opts into `independent_check`. The driver calls the map with the outcome
 `fsl-analyze` returns and the originating request's evidence option.
 
 ## Use case
@@ -138,7 +138,7 @@ pub enum SmtProofBasis {
 pub struct SmtProofOutcome {
     pub basis: SmtProofBasis,
     pub certificate: Option<SmtProofCertificate>,   // FR-314
-    pub proof_evidence: bool,                       // default false; explicit independent evidence/check request
+    pub verification: VerificationOptions, // both choices default false
 }
 
 pub fn settle_smt_proof(
@@ -173,24 +173,17 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
 
 ## Behavior
 
-When the shared evidence option is off, the engine settles its verdict and
-basis directly with `not-checked` status. Native proofs carry `uncertified`.
-Evidence construction, retention, writing, proof checking, and replay for
-the checked route begin only under the opted-in policy, subject to the
-counterexample replay disposition of ADR-029 OP-2a. The certificate and replay
-rows below govern requested independent verification.
-
 ### The map from EN-1's outcomes
 
 - The settlement map SHALL map each input to exactly one row of this table:
 
 | Verdict | Input | FSpec FR-360 label | FSpec FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- |
-| V-1 | `Holds{Exhaustive, certificate: None}` when `proof_evidence` is false | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Uncertified}` | success |
-| V-1 | `Holds{Inductive{depth}, certificate: None}` when `proof_evidence` is false | `proved` | `closed-scope` | `Proved{basis: Inductive{depth}, certification: Uncertified}` | success |
-| V-1 | `Holds{Exhaustive, certificate: Some(c)}` when `proof_evidence` is true and the core checker accepts `c` | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}` | success |
-| V-6 | `Holds{Exhaustive, certificate: Some(c)}` when `proof_evidence` is true and the core checker rejects `c` | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})` | inconclusive |
-| V-4 | `ViolatedUnchecked` in ordinary execution | `refuted` | `engine-finding` | `Refuted`, with the concrete finding and no independent replay receipt | violation |
+| V-1 | `Holds{Exhaustive, certificate: None}` when `independent_check` is false | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Uncertified}` | success |
+| V-1 | `Holds{Inductive{depth}, certificate: None}` when `independent_check` is false | `proved` | `closed-scope` | `Proved{basis: Inductive{depth}, certification: Uncertified}` | success |
+| V-1 | `Holds{Exhaustive, certificate: Some(c)}` when `independent_check` is true and the core checker accepts `c` | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}` | success |
+| V-6 | `Holds{Exhaustive, certificate: Some(c)}` when `independent_check` is true and the core checker rejects `c` | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})` | inconclusive |
+| V-4 | `Violated` when `independent_check` is false | `refuted` | `decisive-counterexample` | `Refuted`, with no replay evidence | violation |
 | V-4 | `Violated` whose requested replay settles `reproduced-with-evaluated-witness` | `refuted` | `decisive-counterexample` | `Refuted` with accepted replay evidence | violation |
 | V-4 | `Violated` with `kind: UndefinedEvaluation{where, cause}` whose requested replay reproduces the undefined value at `where` (FR-128) | `refuted`, cause `UndefinedEvaluation{where, cause}` | `decisive-counterexample` | `Refuted` | violation |
 | V-5 | `BoundReached{depth}` | `inconclusive` | `unsettled` | `Inconclusive(BoundReached{depth})` | inconclusive |
@@ -205,10 +198,10 @@ rows below govern requested independent verification.
 | V-7 | `Stopped{cause: ResourceExhausted, limit: Some(ReachedLimit{limit, value})}`, a limit reached | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(LimitReached{limit, value, setting})` | incomplete |
 | V-7 | `Stopped{cause: Cancelled, limit: None}` | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(Cancelled{source})`, written `cancelled{source}` | incomplete |
 
-- When `proof_evidence` is true and an outcome is `Violated`, the settlement
+- When `independent_check` is true and an outcome is `Violated`, the settlement
   map SHALL settle it `refuted` only after its replay reproduces the
   counterexample. With the default false, the exact engine's `Violated`
-  outcome settles directly; no replay or evidence writing occurs.
+  outcome settles directly; independent replay is skipped. Only `write_evidence` selects output.
 - When the protocol liveness engine returns `RefutedIgnoringConstraints`,
   the settlement map SHALL write the typed FSpec FR-331 cause
   `refuted-ignoring-constraints` as `inconclusive`. It SHALL retain neither a
@@ -237,14 +230,13 @@ rows below govern requested independent verification.
   setting, bound, needed amount and location. The same applies to a stop that
   a certificate check (FR-338, FR-339) returns. Model-check and expansion
   limits retain their own setting names in the settlement record.
-- The settlement map SHALL write in every terminal record of an EN-1 item,
-  V-1 included, the values of `max_states`, `max_transitions` and
+- The settlement map SHALL write in each exploration record, the values of `max_states`, `max_transitions` and
   `max_automaton_states` the run used and whether any was reached (FR-126
   defaults).
 - The settlement map SHALL give a run that completes every depth up to `k`
   execution `completed` and truth `pending` (V-5), and a run that reaches a
   budget before completing `k` V-7 (ADR-014 B-5 as amended by ADR-018).
-- The settlement map SHALL write in the record the method `explicit-state`, and
+- For explicit search the map SHALL write the method `explicit-state`, and
   for V-5 the depth.
 - The settlement map SHALL settle a `DeadlockFreedom` item through the same map;
   its V-4 record carries the counterexample whose `kind` is `Deadlock`.
@@ -258,7 +250,7 @@ rows below govern requested independent verification.
 
 ### Proof certificates
 
-- When `proof_evidence` is true, the settlement map SHALL run the core
+- When `independent_check` is true, the settlement map SHALL run the core
   checker for an included `Holds{Exhaustive}` certificate, `check_closure`
   or `check_components`, and settle `Proved{Exhaustive, Certified}` when it
   accepts and `Inconclusive(CertificateRejected{rule, at})` when it returns
@@ -268,13 +260,13 @@ rows below govern requested independent verification.
   preserve the applicable cancellation source. The limits
   and `Cancel` handle supplied to the checker are the request's actual ones;
   no certificate failure or unproved result substitutes for a stop. When
-  `proof_evidence` is false, no certificate checker or counterexample replay
-  runs, no evidence is written, and the exact engine's proof/refutation is
-  settled as `Uncertified`.
+  `independent_check` is false, no certificate checker or counterexample replay
+  runs. The exact proof is `Uncertified` and the concrete refutation retains
+  its original status. Evidence output follows `write_evidence`.
 - The checkers SHALL be FR-338's `check_closure` and FR-339's
   `check_components`; a rejection names the rule and the product state at
   which it failed.
-- When an `SmtProofOutcome` has `proof_evidence: true`, `settle_smt_proof`
+- When an `SmtProofOutcome` has `independent_check: true`, `settle_smt_proof`
   SHALL run FR-314's `check_smt_proof` on the request, the outcome's
   `basis` and its `SmtProofCertificate`, and settle `Proved{basis, ..}` with
   `basis` the outcome's `BoundedComplete{depth}` or `Inductive{depth}`, and
@@ -283,8 +275,8 @@ rows below govern requested independent verification.
   `Inconclusive(CertificateRejected{rule, at})` when it rejects, and
   `proved` with `Uncertified` when it returns `Unverifiable` or the
   outcome's `certificate` is `None` (ADR-018 PC-6). When
-  `proof_evidence` is false, it SHALL run no certificate checker or replay,
-  write no evidence, and settle the backend proof/refutation as
+  `independent_check` is false, it SHALL run no certificate checker or replay,
+  and SHALL settle the backend proof as
   `Uncertified`; this applies even when the outcome contains a certificate.
   When `check_smt_proof` returns
   `Fault`, it SHALL settle `failed`, `TerminalValue::Failed` (the table's
@@ -306,7 +298,7 @@ rows below govern requested independent verification.
   map (ADR-018 DS-2) construct the values of their backends; this
   settlement map covers FSL's native engine, EN-1, and the SMT certificate
   check.
-- **Bounded-complete basis check.** Independently of `proof_evidence`,
+- **Bounded-complete basis check.** Independently of `independent_check`,
   before it settles an SMT
   `BoundedComplete{depth}` result, with a certificate or without one, and
   before every other rule for that result above, the settlement map SHALL
@@ -344,30 +336,68 @@ rows below govern requested independent verification.
   `CertificateRejected`, SHALL map to inconclusive, and
   `Unsupported(cause)` SHALL map to unsupported.
 
+## C6. Results and counterexamples
+
+The replay vocabulary SHALL carry the original typed outcome or a finite
+induction proof with a positive induction depth. The latter uses the existing
+inductive proof basis and has no exploration statistics. Missing exploration
+counts SHALL remain inapplicable, never zero. The analyzer composes the
+engine report after settlement. A runtime ID never crosses the wire.
+
+Independent checking and evidence writing are separate choices. Both default
+to false. A strict options object rejects unknown and duplicate fields.
+Neither flag weakens the mathematical conditions of the method. Ordinary
+success is uncertified. Only an accepted independent check can confer
+certification. Writing alone cannot promote a result. Checking alone need
+not persist the checked payload. A requested check with no supported checker
+reports its unavailability. Rejection and interruption preserve the typed
+failure in the settlement map.
+
+| Input | Ordinary disposition | Independent work when selected |
+|---|---|---|
+| Exhaustive without certificate | Settle an uncertified exact closure without inventing a reduction | Report unavailable |
+| Holds with certificate | Settle the exact proof | Check the certificate against the originating request |
+| HoldsReduced | Preserve reductions and proof strength | Report unavailable when no certificate exists |
+| Finite induction | Settle the inductive basis | Check initialization, preservation and conclusion |
+| Violated | Lift the chosen concrete witness | Replay against the original subject and claim |
+| FingerprintComplete, BoundReached, Undecided | Preserve inconclusive completion, bound or cause | None |
+| Reduction, Memory, RecoveryView | Preserve the mapped unsupported or inconclusive reason | None |
+| RefutedIgnoringConstraints | Preserve the diagnostic without claiming a refutation | None |
+| Incomplete, Stopped, StoppedShared | Preserve incomplete cause, cancellation, deadline or limit | None |
+
+For a refutation the discovery owner SHALL retain predecessor and origin
+history through reconstruction. Borrow from the selected end to the
+original root, undo permutations, restore each action occurrence, choice,
+post-state key and lasso boundary in forward order, then release the borrow.
+A foreign ID, cycle in the predecessor chain, missing action or corrupt row
+is a typed failure. A malformed history cannot settle as refuted. Mathematical
+witness construction is required even when independent replay is off.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-127-AC-1 | Each row of the map settles its `TerminalValue`, FR-360 label, FR-243 basis and O-16 category exactly as the table states: `Holds{Exhaustive, certificate: None}` with default `proof_evidence: false` settles `Proved{Exhaustive, Uncertified}`; with opt-in evidence and an accepted certificate it settles `Proved{Exhaustive, Certified}`; a rejected opted-in certificate settles `Inconclusive(CertificateRejected{rule, at})`; a `Violated` result settles `refuted`, with replay required only when evidence is opted in; `BoundReached{depth: 2}` carrying depth 2 and method `explicit-state`; `Undecided(UndecidedSuccessor)`; `Undecided(NoInitialState)`; `Stopped{ResourceExhausted, {MaxStates, 2}}` settling `Incomplete(LimitReached{limit: max_states, value: 2, setting: model_check.max_states})`. | Test (TC-522) |
 | FR-127-AC-2 | `TerminalValue::category` maps a positive-check Kani `Proved{Checks{1}, Uncertified}` with wire basis `bounded-proof` to success; zero-check, cover-unsatisfied and vacuous Kani results map to `Inconclusive(KaniVacuousProof)` with no proof basis or certification, category inconclusive. `Proved{Exhaustive, Certified}`, `Proved{BoundedComplete{depth: 5}, Certified}`, `Proved{BoundedComplete{depth: 5}, Uncertified}` and `Proved{Inductive{depth: 2}, Uncertified}` map to success; `Inconclusive` with `BoundReached{1}`, `InductionNotClosed{2}`, `UndecidedSuccessor` and `NoInitialState` maps to inconclusive. | Test (TC-522) |
-| FR-127-AC-3 | With `proof_evidence` enabled, FR-126-AC-1's weak `each` proof carries an accepted certificate and settles `proved`, `closed-scope`, `Proved{Exhaustive, Certified}`, success. Its counterexample under the constraint with no granularity settles `refuted` after FR-128 replay reproduces it. The same counterexample replayed in an envelope for the weak `each` clause, whose fairness it fails, settles `inconclusive`, `ReplayParity`; a replay whose loop does not close settles `inconclusive`, `ReplayRefused`; one whose formula evaluates `true` on replay settles `inconclusive`, `ReplayParity`. A replay that returns `InternalFault` settles `failed`, category failed. With `proof_evidence` omitted, the proof and refutation settle without checker or replay and with no evidence written. | Test (TC-522) |
+| FR-127-AC-3 | With both verification choices enabled, FR-126-AC-1's weak `each` proof carries an accepted certificate and settles `proved`, `closed-scope`, `Proved{Exhaustive, Certified}`, success. Its counterexample under the constraint with no granularity settles `refuted` after FR-128 replay reproduces it. The same counterexample replayed in an envelope for the weak `each` clause, whose fairness it fails, settles `inconclusive`, `ReplayParity`; a replay whose loop does not close settles `inconclusive`, `ReplayRefused`; one whose formula evaluates `true` on replay settles `inconclusive`, `ReplayParity`. A replay that returns `InternalFault` settles `failed`, category failed. With both verification choices omitted, the proof and refutation settle without checker or replay and with no evidence written. | Test (TC-522) |
 | FR-127-AC-4 | FR-126-AC-6s `max_automaton_states` run settles FR-360 `failed`, execution `resource-incomplete`, result `incomplete`, `unavailable`, and `Incomplete(LimitReached{limit: max_automaton_states, value: 50, setting: model_check.max_automaton_states})`; a cancelled run settles `incomplete` and preserves its requested or deadline cause. Every record states the three model-check limits used and whether one was reached. FR-126-AC-5s `max_depth` 2 run settles `inconclusive`, `BoundReached{depth: 2}`, execution `completed`, truth `pending`; its evaluator-bounded run settles with the common stopped outcome and StopRecord. | Test (TC-522) |
-| FR-127-AC-5 | With `proof_evidence` enabled, FR-126-AC-3's deadlock-freedom violation settles `refuted` after replay, with a record whose counterexample `kind` is `Deadlock`, and the record's obligation identity differs from the authored claims' over the same subject. With the option omitted, the exact violation retains the concrete counterexample and settles without independent replay. | Test (TC-522) |
-| FR-127-AC-6 | With `proof_evidence` enabled, FR-126-AC-9's undefined-evaluation counterexample settles `refuted`, `decisive-counterexample`, `Refuted`, category violation, after FR-128 replay reproduces it, and the record's counterexample carries `kind: UndefinedEvaluation{where: position 2, cause: division-by-zero}`. The same payload with its cause changed to another undefined reason settles `inconclusive`, `ReplayParity`. With the option omitted, no independent replay occurs. | Test (TC-538) |
-| FR-127-AC-7 | With `proof_evidence` enabled, FR-338-AC-1s TP-1 proof with its accepted certificate settles `proved`, `closed-scope`, `Proved{Exhaustive, Certified}`; with FR-338-AC-2s `(1, 0)`-removed certificate it settles `inconclusive`, `unsettled`, `Inconclusive(CertificateRejected{SuccessorMissing, (1, 0)})`. Exhausting the auxiliary checker graph budget returns `Stopped(LimitReached{max_states, value, model_check.max_states})` and settles `Incomplete` with those exact members; a certificate check stopped by an evaluator bound preserves the common StopRecord and settles `Incomplete`. Caller and deadline cancellation retain their causes. Neither stop settles `CertificateRejected` or `WitnessFails`. Without the opt-in, the proof settles `Uncertified` and no check runs. | Test (TC-522) |
-| FR-127-AC-8 | With `proof_evidence` enabled, FR-339-AC-1's weak `each` proof with its accepted certificate settles `Proved{Exhaustive, Certified}`; with FR-339-AC-2's `upd(a)` witness it settles `Inconclusive(CertificateRejected{WitnessFails, ...})` naming that component's first state. With the option omitted, no certificate check runs and the exact proof settles `Uncertified`. | Test (TC-522) |
+| FR-127-AC-5 | With both verification choices enabled, FR-126-AC-3's deadlock-freedom violation settles `refuted` after replay, with a record whose counterexample `kind` is `Deadlock`, and the record's obligation identity differs from the authored claims' over the same subject. With the option omitted, the exact violation settles without replay or a written counterexample. | Test (TC-522) |
+| FR-127-AC-6 | With both verification choices enabled, FR-126-AC-9's undefined-evaluation counterexample settles `refuted`, `decisive-counterexample`, `Refuted`, category violation, after FR-128 replay reproduces it, and the record's counterexample carries `kind: UndefinedEvaluation{where: position 2, cause: division-by-zero}`. The same payload with its cause changed to another undefined reason settles `inconclusive`, `ReplayParity`. With the option omitted, no independent replay occurs. | Test (TC-538) |
+| FR-127-AC-7 | With both verification choices enabled, FR-338-AC-1s TP-1 proof with its accepted certificate settles `proved`, `closed-scope`, `Proved{Exhaustive, Certified}`; with FR-338-AC-2s `(1, 0)`-removed certificate it settles `inconclusive`, `unsettled`, `Inconclusive(CertificateRejected{SuccessorMissing, (1, 0)})`. Exhausting the auxiliary checker graph budget returns `Stopped(LimitReached{max_states, value, model_check.max_states})` and settles `Incomplete` with those exact members; a certificate check stopped by an evaluator bound preserves the common StopRecord and settles `Incomplete`. Caller and deadline cancellation retain their causes. Neither stop settles `CertificateRejected` or `WitnessFails`. Without the opt-in, the proof settles `Uncertified` and no check runs. | Test (TC-522) |
+| FR-127-AC-8 | With both verification choices enabled, FR-339-AC-1's weak `each` proof with its accepted certificate settles `Proved{Exhaustive, Certified}`; with FR-339-AC-2's `upd(a)` witness it settles `Inconclusive(CertificateRejected{WitnessFails, ...})` naming that component's first state. With the option omitted, no certificate check runs and the exact proof settles `Uncertified`. | Test (TC-522) |
 | FR-127-AC-9 | The `TerminalValue`s `Proved{Checks{3}, Uncertified}` with wire basis `bounded-proof`, `Proved{BoundedComplete{depth: 5}, Certified}`, `Proved{BoundedComplete{depth: 5}, Uncertified}`, `Proved{Inductive{depth: 2}, Uncertified}` and a plugin's `Proved{Exhaustive, Trusted}`, as CG's maps and the settlement map construct them, each read `proved` with category success, never `inconclusive`, and each keeps its one certification. Zero-check and cover-unsatisfied Kani outcomes read as `Inconclusive(KaniVacuousProof)` with no proof basis or certification; `Inconclusive(CertificateRejected)` maps to category inconclusive. | Test (TC-522) |
 | FR-127-AC-10 | A replay result with cause `Verdicts` settles the item `inconclusive`, cause `ReplayParity`, written `replay-parity` in the FSpec FR-331 record. | Test (TC-522) |
 | FR-127-AC-12 | **RETIRED (staleness check withdrawn).** The criterion asserted that a replay request with another package's `package_id` refuses `PackageIdMismatch`; no replacement. | Test (TC-1141), retired |
 | FR-127-AC-13 | **RETIRED (staleness check withdrawn).** The criterion asserted the stale closure and component certificate settlements; no replacement. | Test (TC-1141), retired |
 | FR-127-AC-14 | `settle_smt_proof`, a `fsl-replay` entry, settles each `SmtProofOutcome` for FR-314-AC-1's `Counter` items: `BoundedComplete{depth: 3}` with FR-314-AC-1's accepted certificate as `Proved{BoundedComplete{depth: 3}, Certified}`, `proved`, success; `Inductive{depth: 1}` with its accepted certificate as `Proved{Inductive{depth: 1}, Certified}`; `BoundedComplete{depth: 3}` with `certificate: None` as `Proved{BoundedComplete{depth: 3}, Uncertified}`, with no check run and the request's meters unchanged; FR-314-AC-2's `QueryMismatch` certificate as `Inconclusive(CertificateRejected{QueryMismatch, Query { part: Unrolling }})`; FR-314-AC-2's `hole` certificate as `Proved{BoundedComplete{depth: 3}, Uncertified}`; FR-314-AC-5's limit-stopped certificate as `Incomplete(LimitReached{MaxCertificateBytes, 1, certificate_check.max_certificate_bytes})`; FR-315-AC-30's faulting rebuild as `Failed`. A crate whose only FSL dependency is `fsl-replay` names `SmtProofOutcome`, `SmtProofBasis`, `SmtProofCertificate` and `settle_smt_proof` and compiles. | Test (TC-1199) |
-| FR-127-AC-15 | With `proof_evidence` enabled, over FR-314-AC-1's `Counter` under event-position false-extension, an SMT `BoundedComplete{depth: 0}` result for `always[0,3] eventually[0,1] holds(c.value = 3)` (horizon 4) settles `inconclusive`, `Inconclusive(CertificateRejected{ShapeMismatch, Query { part: Unrolling }})`; the same result with a certificate settles the same before query encoding. `BoundedComplete{depth: 3}` for `always holds(c.value <= 3)` settles the same; depth 3 for `always[0,3] holds(c.value <= 3)` (horizon 3) settles `Proved{BoundedComplete{depth: 3}, Certified}` with an accepted certificate. Both invalid bases retain the same ShapeMismatch in ordinary execution, including when a certificate is supplied. The valid basis settles `Uncertified` when checking is omitted. | Test (TC-1201) |
+| FR-127-AC-15 | With both verification choices enabled, over FR-314-AC-1's `Counter` under event-position false-extension, an SMT `BoundedComplete{depth: 0}` result for `always[0,3] eventually[0,1] holds(c.value = 3)` (horizon 4) settles `inconclusive`, `Inconclusive(CertificateRejected{ShapeMismatch, Query { part: Unrolling }})`; the same result with a certificate settles the same before query encoding. `BoundedComplete{depth: 3}` for `always holds(c.value <= 3)` settles the same; depth 3 for `always[0,3] holds(c.value <= 3)` (horizon 3) settles `Proved{BoundedComplete{depth: 3}, Certified}` with an accepted certificate. With the default disabled, the outcome settles `Uncertified` without checking or evidence, including when the backend supplies a certificate. | Test (TC-1201) |
 | FR-127-AC-16 | The settlement map maps evaluator `StopRecord`s to incomplete records with their applicable cause, setting, bound, needed amount and location; it also maps `{MaxCandidates, 1}` to `Incomplete(LimitReached{limit: max_candidates, value: 1, setting: expansion.max_candidates})`. Each model-check or expansion setting is one the FR-255 settings operation accepts. | Test (TC-522) |
 | FR-127-AC-19 | A run whose `spill_memory_ceiling_bytes` is 1024 and cannot continue after spilling returns `Stopped{ResourceExhausted, {SpillMemoryBytes, 1024}}` and settles `incomplete`, execution `resource-incomplete`, `Incomplete(LimitReached{limit: spill_memory_bytes, value: 1024, setting: model_check.spill_memory_ceiling_bytes})`, category incomplete; no model verdict, certificate or proof basis is emitted. | Test (TC-3245) |
 | FR-127-AC-17 | FR-228-AC-10's `RefutedIgnoringConstraints` engine result settles as `inconclusive`, `unsettled`, `Inconclusive(RefutedIgnoringConstraints)`, with no basis and no standard counterexample record; it is never readable as `refuted`, `Refuted` or any proof. | Test (TC-673) |
 | FR-127-AC-18 | A `Violated` outcome whose FR-149 simulation certificate names a different refinement than its request settles `inconclusive`, `unsettled`, `Inconclusive(InvalidRequest{requested, certified})`, `requested` the refinement name in the request and `certified` the one in the certificate. | Test (TC-556) |
 | FR-127-AC-20 | A `FingerprintComplete` completion from any FR-126 exact-search route settles `inconclusive`, execution `completed`, result `inconclusive`, with FSpec FR-331 cause `fingerprint-collision-bound` and the selected fingerprint width, seed and key-input occurrence count; it carries no proof basis or certificate and never settles `proved`, `refuted` or `Holds`. The model route uses this map directly; protocol settlement uses `settle_protocol_check` with these same terminal semantics; state-graph and HP-5 outcomes use FR-169, HP-1 through HP-4 and HP-6 use FR-182, and refinement outcomes use FR-144, each delegating to the corresponding FR-127 cause semantics. | Test (TC-3244) |
-| FR-127-AC-21 | With `proof_evidence` omitted, an `Inductive{depth: 1}` temporal proof with no certificate settles `proved`, `Proved{Inductive{depth: 1}, Uncertified}`, with no checker run or certificate written. An exact `ViolatedUnchecked` result settles `refuted`, `engine-finding` with its concrete counterexample and without independent replay. | Test |
+| FR-127-AC-21 | With both verification choices omitted, an `Inductive{depth: 1}` temporal proof with no certificate settles `proved`, `Proved{Inductive{depth: 1}, Uncertified}`, with no checker run or certificate written. An exact `Violated` result settles `refuted`, `decisive-counterexample` without independent replay or a written counterexample. | Test |
+| FR-127-AC-22 | All four verification choices preserve the concrete witness and distinguish checking from output. Unknown fields fail. Finite induction supplies a basis without counts. Exhaustive matching covers every outcome above and preserves typed failures. | Compile controls and targeted tests |
 
 ## Dependencies
 

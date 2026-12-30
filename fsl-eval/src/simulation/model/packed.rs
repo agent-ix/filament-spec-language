@@ -477,7 +477,11 @@ impl PackedLayout {
                 | ModelRowError::WrongOwner
                 | ModelRowError::UnknownRow
                 | ModelRowError::EmptyTile
-                | ModelRowError::InsufficientLease,
+                | ModelRowError::InsufficientLease
+                | ModelRowError::InvalidSchema
+                | ModelRowError::InvalidLength
+                | ModelRowError::NonCanonicalPadding
+                | ModelRowError::WrongSchema,
             ) => return Ok(None),
         };
         Ok(Some(PackedModelState {
@@ -910,7 +914,11 @@ impl PackedLayout {
                 | ModelRowError::WrongOwner
                 | ModelRowError::UnknownRow
                 | ModelRowError::EmptyTile
-                | ModelRowError::InsufficientLease,
+                | ModelRowError::InsufficientLease
+                | ModelRowError::InvalidSchema
+                | ModelRowError::InvalidLength
+                | ModelRowError::NonCanonicalPadding
+                | ModelRowError::WrongSchema,
             ) => return Ok(None),
         };
         Ok(Some(PackedModelState {

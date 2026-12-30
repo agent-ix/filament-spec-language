@@ -144,6 +144,10 @@ public outputs differ.
 - `max_states` SHALL count product states, `max_transitions` joint steps
   and `max_automaton_states` automaton states (FR-184).
 
+## Shared runtime
+
+A universal self-composition SHALL key ordered copies, aliases, bindings and residuals together. Reversing distinct copy positions changes identity unless an admitted symmetry proves equivalence. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

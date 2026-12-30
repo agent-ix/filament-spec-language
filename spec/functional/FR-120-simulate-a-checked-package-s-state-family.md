@@ -1010,6 +1010,10 @@ operations, unavailable as implicit ambient state"):
 
 Every code and cause above is in FSpec `native-diagnostics.md`.
 
+## Shared runtime
+
+A borrowed transition SHALL retain the operation, receiver, argument tuple, frame choice, selected result and origin delta. A disabled operation emits no transition. A legal unchanged successor remains enabled. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 The fixture domain package `test/counters` declares object type

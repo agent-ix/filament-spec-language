@@ -28,6 +28,7 @@ mod explore;
 mod footprint;
 mod frontier;
 mod key;
+pub mod runtime_contract;
 pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
 pub use model::native_ir::{

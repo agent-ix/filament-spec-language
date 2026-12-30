@@ -448,6 +448,16 @@ impl SymmetryRefusal {
     }
 }
 
+impl ProofBasis {
+    /// Preserve a completed finite induction without inventing exploration
+    /// statistics or treating the induction depth as a search bound.
+    #[must_use]
+    #[implements("FR-127-AC-22")]
+    pub fn finite_induction(depth: std::num::NonZeroU64) -> Self {
+        Self::Inductive { depth: depth.get() }
+    }
+}
+
 /// ADR-018 PC-1: who stands behind a proved result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

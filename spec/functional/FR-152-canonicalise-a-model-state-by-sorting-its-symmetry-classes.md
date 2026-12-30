@@ -94,6 +94,10 @@ It has `compose`, `inverse` and `identity`.
 - **Determinism.** The canonical form and the permutation SHALL be functions
   of the state and the group.
 
+## Shared runtime
+
+Each canonical insertion SHALL retain the permutation needed to lift its first predecessor. Later equal representatives cannot replace that permutation. See [FR-1097-AC-8](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
