@@ -6,6 +6,7 @@ pub use fsl_engine_zone::zone_check::manifest;
 pub(crate) use fsl_engine_zone::zone_check::state_graph_certificate;
 pub use fsl_engine_zone::zone_check::{
     canonical_symbolic_state, check_free_delay_refinement, check_task_product, check_timed_model,
+    check_timed_model_with_evidence,
     check_timed_refinement, concretise_timed_state_graph_path, decide_timed_state_graph,
     decide_timed_state_graph_with_constraint, explore_task_symbolic, explore_timed_state_graph,
     no_release_task_product_certificate, scale_constants, task_product_certificate, Bound, Dbm,

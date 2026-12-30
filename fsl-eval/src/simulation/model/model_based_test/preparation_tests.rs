@@ -350,6 +350,33 @@ fn with_package_callable<T>(
     run(input, request)
 }
 
+#[trace("FR-1074-AC-6")]
+#[test]
+fn guided_package_input_requires_its_original_reference_budget() {
+    with_callable(|input, _request| {
+        let original = input.input();
+        assert!(original.package_owner().is_some());
+        assert!(super::super::concrete_coverage::has_original_package_budget(&original));
+
+        let (bounds, storage) = kernel();
+        let replacement = std::sync::Arc::new(crate::simulation::model::ReferenceExecution::new(
+            &bounds, &storage,
+        ));
+        let replaced = original
+            .clone()
+            .with_reference_budget(replacement, IdentityLimits::default());
+
+        assert!(
+            replaced.package_owner().is_some(),
+            "the package tables still belong to the validated owner"
+        );
+        assert!(
+            !super::super::concrete_coverage::has_original_package_budget(&replaced),
+            "a substituted reference budget must not qualify the package route"
+        );
+    });
+}
+
 #[trace("FR-752-AC-26", "FR-753-AC-11")]
 #[test]
 fn stopped_literal_helper_preparation_publishes_no_private_authorization() {

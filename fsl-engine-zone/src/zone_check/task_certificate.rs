@@ -58,6 +58,7 @@ pub fn no_release_task_product_certificate(
         None,
         &[],
         limits,
+        true,
         ctx,
     )
     .map_err(super::search::refusal_of)?;
@@ -69,7 +70,10 @@ pub fn no_release_task_product_certificate(
         Searched::Holds { proof, .. } => proof,
         Searched::Stopped { cause, .. } => return Err(super::ZoneCheckRefusal::Stopped(cause)),
         Searched::Undecided { .. } => return Ok(None),
-        Searched::Graph { .. } | Searched::HoldsReduced { .. } | Searched::Violated { .. } => {
+        Searched::Graph { .. }
+        | Searched::HoldsUnchecked { .. }
+        | Searched::HoldsReduced { .. }
+        | Searched::Violated { .. } => {
             return Err(super::ZoneCheckRefusal::Fault("source-closure-outcome"));
         }
     };

@@ -1875,6 +1875,7 @@ fn a_model_based_test_over_a_package_matches_source() {
         if initialization {
             assert_eq!(from_source.1["model_based_test"]["result"], "tested", "{from_source:?}");
             assert_eq!(from_source.1["model_based_test"]["cases"]["generated"], 1, "{from_source:?}");
+            assert_eq!(from_source.1["model_based_test"]["checking"], "not-checked", "{from_source:?}");
         }
         assert_eq!(from_package, from_source);
     }

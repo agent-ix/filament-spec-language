@@ -47,6 +47,14 @@ pub struct ModelBasedTestDocument {
     pub model_based_test: ModelBasedTestResultRecord,
 }
 
+/// Whether the command independently checked optional evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckingStatus {
+    /// This model-test route does not expose an independent evidence checker.
+    NotChecked,
+}
+
 /// A bounded result-document projection failure. Kernel Stops stay typed
 /// across the wire boundary; JSON encoding failures remain distinct.
 #[derive(Debug, thiserror::Error)]
@@ -65,7 +73,12 @@ pub enum BoundedModelResultWriteError {
 impl ModelBasedTestDocument {
     /// Build the result JSON while projecting every structural node key under
     /// the caller's bounds and storage owner.
-    #[implements("FR-752-AC-21", "FSpec-FR-190-AC-24", "FSpec-FR-190-AC-36")]
+    #[implements(
+        "FR-752-AC-21",
+        "FSpec-FR-190-AC-24",
+        "FSpec-FR-190-AC-36",
+        "FR-1074-AC-6"
+    )]
     pub fn to_json_bounded(
         &self,
         bounds: &filament_exact::Bounds,
@@ -76,7 +89,8 @@ impl ModelBasedTestDocument {
         root.insert("format".to_owned(), json(&self.format)?);
         root.insert(
             "model_based_test".to_owned(),
-            self.model_based_test.to_json_bounded(bounds, output, storage)?,
+            self.model_based_test
+                .to_json_bounded(bounds, output, storage)?,
         );
         Ok(serde_json::Value::Object(root))
     }
@@ -102,8 +116,14 @@ impl ModelBasedTestResultRecord {
         );
         body.insert("profile".to_owned(), json(&record.profile)?);
         body.insert("result".to_owned(), json(&record.result)?);
+        if let Some(checking) = record.checking {
+            body.insert("checking".to_owned(), json(&checking)?);
+        }
         if let Some(cause) = &record.cause {
-            body.insert("cause".to_owned(), cause_json(cause, bounds, output, storage)?);
+            body.insert(
+                "cause".to_owned(),
+                cause_json(cause, bounds, output, storage)?,
+            );
         }
         if let Some(diagnostic) = &record.diagnostic {
             body.insert("diagnostic".to_owned(), json(diagnostic)?);
@@ -143,6 +163,9 @@ impl ModelBasedTestResultRecord {
         }
         if let Some(coverage) = &record.coverage {
             body.insert("coverage".to_owned(), json(coverage)?);
+        }
+        if let Some(guided) = &record.guided {
+            body.insert("guided".to_owned(), json(guided)?);
         }
         Ok(serde_json::Value::Object(body))
     }
@@ -925,8 +948,7 @@ impl<'de> Deserialize<'de> for Counterexample {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::{Error as _, IntoDeserializer as _};
         let value = serde_json::Value::deserialize(deserializer)?;
-        if value.get("type").and_then(serde_json::Value::as_str)
-            == Some("contract-counterexample")
+        if value.get("type").and_then(serde_json::Value::as_str) == Some("contract-counterexample")
         {
             let wire: ContractCounterexampleWire =
                 serde_json::from_value(value).map_err(D::Error::custom)?;
@@ -987,7 +1009,9 @@ fn wire_node_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Wir
     read_wire_node(&value).map_err(|stop| D::Error::custom(format_args!("{stop:?}")))
 }
 
-fn document_locus<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<DocumentLocus, D::Error> {
+fn document_locus<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<DocumentLocus, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Wire {
@@ -1030,6 +1054,14 @@ pub struct ModelBasedTestResultRecord {
     pub profile: Profile,
     /// The FR-331 result value.
     pub result: ModelBasedTestEvidence,
+    /// Whether the retained finding was independently checked. Older records
+    /// omit this member and do not establish a checking status.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub checking: Option<CheckingStatus>,
     /// The settlement cause, by result.
     #[serde(
         default,
@@ -1085,6 +1117,73 @@ pub struct ModelBasedTestResultRecord {
         deserialize_with = "operations_member::deserialize"
     )]
     pub coverage: Option<Option<ModelBasedCoverage>>,
+    /// Result of the optional guided seeded suite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guided: Option<GuidedSuiteResult>,
+}
+
+/// Typed disposition of a guided suite run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GuidedSuiteStatus {
+    /// The finite closure and suite completed within their declared bounds.
+    Bounded,
+    /// A declared finite bound prevented completion.
+    Incomplete,
+    /// Cancellation or native expansion failure stopped execution.
+    Stopped,
+}
+
+/// Exact public result of the guided suite request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidedSuiteResult {
+    /// The typed execution disposition.
+    pub status: GuidedSuiteStatus,
+    /// Stable machine-readable cause, null when the finite run completed.
+    pub cause: Option<GuidedSuiteCause>,
+    /// Zero-based ordinals selected by the guided route.
+    pub selected_ordinals: Vec<String>,
+    /// Bounded feasibility and observed-coverage counts.
+    pub coverage: GuidedCoverageResult,
+}
+
+/// Exact bounded coverage summary emitted by a guided suite.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidedCoverageResult {
+    /// Maximum transitions in the finite denominator.
+    pub horizon: usize,
+    /// Number of feasible concrete edges.
+    pub feasible_edges: String,
+    /// Number of observed concrete edges.
+    pub observed_edges: String,
+    /// Number of feasible consecutive edge pairs.
+    pub feasible_pairs: String,
+    /// Number of observed consecutive edge pairs.
+    pub observed_pairs: String,
+}
+
+/// Stable causes for guided-suite incompletion or stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GuidedSuiteCause {
+    /// Bounded closure stopped at its context limit.
+    ClosureContextLimit,
+    /// Bounded closure stopped at its transition limit.
+    ClosureTransitionLimit,
+    /// Bounded report reached its byte limit.
+    ReportByteLimit,
+    /// The requested suite exceeded its path limit.
+    SuitePathLimit,
+    /// The requested suite exceeded its step limit.
+    SuiteStepLimit,
+    /// A walk reached its finite horizon.
+    WalkBound,
+    /// The run was cancelled.
+    Cancelled,
+    /// Native expansion failed.
+    NativeExpansionFailure,
 }
 
 impl Serialize for ModelBasedTestResultRecord {
@@ -1189,8 +1288,9 @@ impl PresenceError {
 
 impl ModelBasedTestResultRecord {
     /// FSpec FR-190 "Result record" presence rules that span members: the
-    /// state-model members come together, `counterexample` and `retained`
-    /// come with `refuted`, and `cause` and `diagnostic` follow the result.
+    /// state-model members come together, `retained` and the concrete
+    /// `counterexample` come with `refuted`, and `cause` and `diagnostic`
+    /// follow the result.
     /// The refusal names the member.
     fn check_presence(&self) -> Result<(), PresenceError> {
         let state_model = self.limits.max_trace_length.is_some();
@@ -1229,8 +1329,8 @@ impl ModelBasedTestResultRecord {
             return Err(PresenceError::NullTogether);
         }
         let refuted = self.result == ModelBasedTestEvidence::Refuted;
-        present("counterexample", self.counterexample.is_some(), refuted)?;
         present("retained", self.retained.is_some(), refuted)?;
+        present("counterexample", self.counterexample.is_some(), refuted)?;
         if let Some(counterexample) = &self.counterexample {
             let over_a_model = !matches!(counterexample, Counterexample::Assignments(_));
             if over_a_model != state_model {

@@ -439,6 +439,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index(
             engines: &engines,
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
         },
         &mut crate::analyze_cli_support::Fr290,

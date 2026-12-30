@@ -2004,6 +2004,7 @@ fn deadlock_parity_with_terminal_variant(
             &world.extra.provision,
             derived.occurrence(),
             &form,
+            fsl_foundation::evidence::EvidenceMode::Checked,
             &TestRoot::new().exec(),
         )
         .expect("the fixture subject fits")

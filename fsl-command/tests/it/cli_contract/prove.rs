@@ -575,7 +575,7 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
 }
 
 #[test]
-#[trace("FSpec-FR-833-AC-20", "FR-865-AC-27")]
+#[trace("FSpec-FR-833-AC-20", "FR-865-AC-27", "FR-621-AC-55")]
 fn authenticated_native_prove_retains_checked_incident_refutation() {
     let case = Case::new();
     case.write(
@@ -653,9 +653,9 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
     };
     let caller = CommandLimits::prove();
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let run_proof = |caller: &CommandLimits, session| {
+    let run_proof = |path: &std::path::Path, caller: &CommandLimits, session| {
         let opened = command::OpenedProve::open(
-            &path,
+            path,
             RunLimits::default(),
             caller,
             &cancel,
@@ -705,7 +705,31 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         );
         (terminal, accepted.unwrap())
     };
-    let (terminal, (accepted, receipt_bytes, _)) = run_proof(&caller, [11; 32]);
+    let (terminal, (accepted, _, _)) = run_proof(&path, &caller, [10; 32]);
+    let terminal = terminal.expect("authenticated ordinary finding");
+    let ordinary = command::verify_native_prove_terminal(
+        &accepted,
+        terminal.outcome_bytes(),
+        terminal.render_bytes(),
+        terminal.commitment(),
+        limits,
+        &exec,
+    )
+    .unwrap();
+    let finding = &ordinary.outcome().items()[0];
+    assert_eq!(finding["record"]["result"], "refuted");
+    assert_eq!(finding["checking"], "not-checked");
+    assert_eq!(finding["axes"]["settlement"], "engine-finding");
+    assert!(finding["counterexample"].is_object());
+    assert!(finding.get("replay").is_none());
+    drop(ordinary);
+    drop(terminal);
+    drop(accepted);
+
+    let mut checked: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    checked["request"]["evidence"] = "checked".into();
+    let path = case.json("incident-checked.json", &checked);
+    let (terminal, (accepted, receipt_bytes, _)) = run_proof(&path, &caller, [11; 32]);
     let terminal = terminal.unwrap();
     assert!(recorded.lock().unwrap().is_empty());
     let proof = command::verify_native_prove_terminal(
@@ -721,6 +745,8 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         panic!("expected temporal, unbound and checked pre-engine rows");
     };
     assert_eq!(refuted["record"]["result"], "refuted");
+    assert_eq!(refuted["checking"], "checked");
+    assert_eq!(refuted["replay"]["reproduced"], true);
     assert_eq!(sibling["claim_name"], "Missing");
     assert_eq!(sibling["record"]["diagnostic"]["cause"], "unknown-claim");
     assert_eq!(checked["claim_name"], "CheckedSibling");
@@ -814,7 +840,7 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         .set(fsl_foundation::Setting::ReplayInputBytes, byte_bound)
         .unwrap();
     assert_eq!(limited.replay_input_bytes(), byte_bound);
-    let (small, (accepted, limited_receipt_bytes, commitment)) = run_proof(&limited, [12; 32]);
+    let (small, (accepted, limited_receipt_bytes, commitment)) = run_proof(&path, &limited, [12; 32]);
     let small = small.expect("native settlement may produce a smaller outcome under the bound");
     assert!(u64::try_from(small.outcome_bytes().len()).unwrap() <= byte_bound);
     assert!(limited_receipt_bytes <= byte_bound);
@@ -1618,7 +1644,10 @@ fn prove_source_expansion_keeps_each_authored_options_owner() {
 #[test]
 #[trace("FSpec-FR-833-AC-1", "FSpec-FR-833-AC-20", "FSpec-FR-520-AC-14")]
 fn prove_source_route_writes_the_shared_request_and_terminal_document() {
-    let (_case, path) = prepare_source_case();
+    let (case, _) = prepare_source_case();
+    let mut request = prove_request(false);
+    request["request"]["evidence"] = json!("checked");
+    let path = case.json("prove-source-checked.json", &request);
     let result = command::prove_with_providers_and_limits_and_certification(
         &path,
         RunLimits::default(),
@@ -1634,9 +1663,8 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
     .expect("native prove reads the FR-520 members and settles the claim");
     assert_prove_result(&result);
 
-    let mut explicit = prove_request(false);
-    explicit["request"]["require_certified"] = json!(true);
-    let explicit_path = _case.json("prove-source-require-certified.json", &explicit);
+    request["request"]["require_certified"] = json!(true);
+    let explicit_path = case.json("prove-source-require-certified.json", &request);
     let explicit = command::prove(&explicit_path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("the explicit certification request is admitted");
     assert_eq!(result.exit_code, explicit.exit_code);
@@ -1668,6 +1696,7 @@ fn authenticated_native_prove_retains_en1_closure_summaries() {
     for package in [false, true] {
         let mut request = prove_request(package);
         request["request"]["require_certified"] = true.into();
+        request["request"]["evidence"] = json!("checked");
         let path = case.json(&format!("closure-{package}.json"), &request);
         let cancel = Cancel::new();
         let bounds = fsl_replay_spine::route::route_bounds(
@@ -1861,7 +1890,9 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect("source emits a checked package handoff");
 
-    let prove_path = case.json("prove-package.json", &prove_request(true));
+    let mut request = prove_request(true);
+    request["request"]["evidence"] = json!("checked");
+    let prove_path = case.json("prove-package.json", &request);
     let result = command::prove_with_providers_and_limits_and_certification(
         &prove_path,
         RunLimits::default(),
@@ -1880,9 +1911,8 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         result.sources.is_empty(),
         "package route has no program source"
     );
-    let mut explicit = prove_request(true);
-    explicit["request"]["require_certified"] = json!(true);
-    let explicit_path = case.json("prove-package-require-certified.json", &explicit);
+    request["request"]["require_certified"] = json!(true);
+    let explicit_path = case.json("prove-package-require-certified.json", &request);
     let explicit = command::prove_with_providers_and_limits(
         &explicit_path,
         RunLimits::default(),
@@ -2012,6 +2042,7 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
     case.write("workflow.fsl", source.as_bytes());
     let mut request = prove_request(false);
     request["request"]["require_certified"] = false.into();
+    request["request"]["evidence"] = json!("checked");
     request["request"]["items"] =
         json!([{"claim":"SetRule","kind":"value-validity","backend":"smt"}]);
     let path = case.json("cross-check-proof.json", &request);

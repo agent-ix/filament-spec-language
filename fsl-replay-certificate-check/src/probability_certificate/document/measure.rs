@@ -251,7 +251,7 @@ pub(super) struct CheckOptions<'a, 'c> {
     pub(super) role: super::CertificateRole,
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) work: Option<&'a ProbabilityCheck<'c>>,
+    pub(super) scope: super::DocumentCheckScope<'a, 'c>,
 }
 
 #[implements("FR-203-AC-30", "FR-1043-AC-1")]
@@ -2383,7 +2383,7 @@ pub(super) fn acceptance(
             value,
             side,
             certificate: ExactProbabilityCertificate { values },
-            document: Some(bytes.to_vec().into_boxed_slice()),
+            document: meter.copy_document(bytes),
         },
     )))
 }
@@ -2404,10 +2404,10 @@ pub(super) fn check(
         role,
         limits,
         cancel,
-        work,
+        scope,
     } = options;
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let mut storage = 0;
         let document = match decode_measure_probability_certificate(
             bytes,
@@ -2478,7 +2478,7 @@ pub(super) fn check(
                 poll(cancel)?;
                 return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                     ProbabilityValueFreeAcceptance {
-                        document: bytes.to_vec().into_boxed_slice(),
+                        document: meter.copy_document(bytes),
                         side: if plan.strict {
                             ProbabilityBoundSide::AtLeast
                         } else {

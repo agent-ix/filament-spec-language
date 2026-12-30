@@ -1410,10 +1410,10 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let mut cx = Context::new(limits, cancel, meter);
         check_with_context(system, claims, item, bytes, &mut cx)
     })
@@ -1863,7 +1863,7 @@ fn check_scheduled(
     if !workload && cx.witness_root.is_none() {
         return check_mdp(system, &document, &subject, cx).map(|mut check| {
             if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-                accepted.document = Some(bytes.into());
+                accepted.document = cx.meter.copy_document(bytes);
             }
             checked(check)
         });
@@ -1916,7 +1916,7 @@ fn check_scheduled(
         .or_else(|| subject.weight.as_ref().map(|_| &subject.weights));
     check_graph(&graph, &document, &subject.bound, weights, cx).map(|mut check| {
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-            accepted.document = Some(bytes.into());
+            accepted.document = cx.meter.copy_document(bytes);
         }
         checked(check)
     })

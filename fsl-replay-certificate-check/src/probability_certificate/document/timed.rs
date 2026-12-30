@@ -89,13 +89,13 @@ pub(super) fn check(
     relation: super::super::ValueRelation,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let mut storage = 0;
         let mut fairness_records = Vec::new();
         let document = read_document_profile(
@@ -251,7 +251,7 @@ pub(super) fn check(
             // Only a witness induces no chain.
             .ok_or(ProbabilityDocumentError::Malformed)?;
             if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
-                accepted.document = Some(bytes.into());
+                accepted.document = meter.copy_document(bytes);
             }
             return Ok(checked);
         }
@@ -448,7 +448,7 @@ pub(super) fn check(
             &mut storage,
         )?;
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
-            accepted.document = Some(bytes.into());
+            accepted.document = meter.copy_document(bytes);
         }
         Ok(checked)
     })
@@ -877,10 +877,10 @@ pub(super) fn check_window_from_activation(
     instance: &filament_exact::ObjectReference,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
 ) -> Result<(ExactProbabilityCertificateCheck, ProbabilityProductKey), ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let mut storage = 0;
         let mut fairness_records = Vec::new();
         let document = read_document_profile(
@@ -932,7 +932,7 @@ pub(super) fn check_window_from_activation(
             Some(instance),
         )?;
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
-            accepted.document = Some(bytes.into());
+            accepted.document = meter.copy_document(bytes);
         }
         Ok((checked, initial))
     })
@@ -1065,7 +1065,7 @@ pub(super) fn check_measure(
                 }
                 Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                     ProbabilityValueFreeAcceptance {
-                        document: bytes.to_vec().into_boxed_slice(),
+                        document: meter.copy_document(bytes),
                         side: if numerator_plan.strict {
                             ProbabilityBoundSide::AtMost
                         } else {
@@ -1384,7 +1384,7 @@ fn check_infinite_mean_time(
     }
     Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(
         ProbabilityValueFreeAcceptance {
-            document: bytes.into(),
+            document: Some(bytes.into()),
             side: super::super::ProbabilityBoundSide::AtLeast,
         },
     ))
@@ -7166,7 +7166,9 @@ fn tied_pending_member(
                         ExactProbabilityGraphError::NativeConstruction(stop.into())
                     }
                     fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
-                        ExactProbabilityGraphError::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+                        ExactProbabilityGraphError::NativeConstruction(
+                            fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
+                        )
                     }
                     _ => ExactProbabilityGraphError::InvalidDigitalKey,
                 })?;
@@ -11618,13 +11620,8 @@ mod deep_chain_tests {
                 let bounds = ProbabilityBounds::new(&limits, &Cancel::new());
                 let check = ProbabilityCheck::start(&bounds);
                 let mut out = Vec::new();
-                let result = weighted_orderings(
-                    &tied,
-                    &probability_fixture_integer(1),
-                    &mut out,
-                    1,
-                    &check,
-                );
+                let result =
+                    weighted_orderings(&tied, &probability_fixture_integer(1), &mut out, 1, &check);
                 assert!(matches!(
                     result,
                     Err(ProbabilityDocumentError::Limit {

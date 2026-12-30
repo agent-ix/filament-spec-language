@@ -12,6 +12,7 @@
       "required": ["format", "record", "position", "clause", "settled", "category", "basis", "disposition"],
       "properties": {
         "format": {"const": "filament.monitor-event/1"},
+        "checking": {"const": "not-checked"},
         "record": {"type": "integer", "minimum": 0},
         "position": {"type": ["integer", "null"], "minimum": 0},
         "clause": {"type": ["string", "null"]},
@@ -32,6 +33,7 @@
       "required": ["format", "record", "protocol", "settled"],
       "properties": {
         "format": {"const": "filament.monitor-event/1"},
+        "checking": {"const": "not-checked"},
         "record": {"type": "integer", "minimum": 0},
         "protocol": {"type": "string"},
         "settled": {"type": "boolean"},

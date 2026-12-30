@@ -46,11 +46,11 @@ use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
 use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
+use fsl_eval::simulation::model::{states_non_zeno, GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_eval_kernel::automaton::TimedClaimError;
-use fsl_replay_base::certificate::zone_certificate::vocabulary::FairnessMember;
+use fsl_replay_base::certificate::zone_certificate::vocabulary::{FairnessMember, NonZeno};
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
 };
@@ -249,7 +249,7 @@ pub(super) enum Liveness {
     /// The subject's product read by no claim, when the first instance's
     /// own holds no time-divergent behaviour for the certificate's
     /// `admitted` part to walk.
-    Proved(Vec<InstanceProof>, Option<Product>),
+    Proved(Vec<InstanceProof>, Option<Product>, Option<NonZeno>),
 }
 
 /// One instance's product with no fair accepting cycle, as FR-244's
@@ -350,24 +350,29 @@ impl Run<'_, '_, '_, '_> {
     ///
     /// [`ZoneUndecided::LassoNotConcretized`] when a fair accepting cycle
     /// exists and none concretises.
-    pub(super) fn liveness(&mut self) -> Result<Liveness, Halt> {
+    pub(super) fn liveness(&mut self, build_certificate: bool) -> Result<Liveness, Halt> {
         let mut automaton = self
             .live
             .take()
             .ok_or(ZoneCheckRefusal::Fault("liveness-automaton"))?;
-        let found = self.each_instance(&mut automaton);
+        let found = self.each_instance(&mut automaton, build_certificate);
         self.live = Some(automaton);
         found
     }
 
     #[implements("FSpec-FR-161-AC-15")]
     #[implements("FR-1034-AC-3")]
-    fn each_instance(&mut self, automaton: &mut PositionAutomaton) -> Result<Liveness, Halt> {
+    fn each_instance(
+        &mut self,
+        automaton: &mut PositionAutomaton,
+        build_certificate: bool,
+    ) -> Result<Liveness, Halt> {
         let claim = self
             .claim()
             .ok_or(ZoneCheckRefusal::Fault("liveness-claim"))?;
         let instances = claim.instances.clone();
         let capture = claim.clause.capture_site();
+        let reports_non_zeno = states_non_zeno(claim.clause);
         let mut constrained = BTreeSet::new();
         for constraint in claim.clause.fairness() {
             let operation = constraint.operation();
@@ -466,7 +471,7 @@ impl Run<'_, '_, '_, '_> {
         // claim every run satisfies leaves none that diverges in time. The
         // subject's own product then stands in, read by no claim.
         let identity = |product: &Product| (0..product.edges.len()).collect::<Vec<_>>();
-        let needed = match proofs.first() {
+        let needed = build_certificate && match proofs.first() {
             Some(first) => self
                 .admitted_in(&first.product, &identity(&first.product))?
                 .is_none(),
@@ -484,7 +489,8 @@ impl Run<'_, '_, '_, '_> {
                 Some(std::mem::take(&mut live.product))
             }
         };
-        Ok(Liveness::Proved(proofs, admission))
+        let non_zeno = super::live_certificate::non_zeno(&proofs, reports_non_zeno);
+        Ok(Liveness::Proved(proofs, admission, non_zeno))
     }
 
     /// Whether the subject, read by `live`'s universal automaton, reaches a
@@ -2098,7 +2104,7 @@ mod tests {
             let q = automaton
                 .initial(&bounds, &builder)
                 .expect("initial claim state");
-            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &mut ctx)
+            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, true, &mut ctx)
                 .unwrap_or_else(|_| panic!("a run"));
             let Ok(Some(state)) =
                 run.visit_starts(|_, _, state| Ok(Some(state.discrete().clone())))

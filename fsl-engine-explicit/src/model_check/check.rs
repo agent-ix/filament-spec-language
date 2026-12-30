@@ -37,9 +37,10 @@
 //! state, whose behaviour is that prefix stuttered forever.
 //!
 //! A run proves an item only when its frontier empties with no state bad:
-//! every reachable product state was examined. Its `Holds` carries the
-//! closure certificate the core checks before the proof settles (ADR-018
-//! PC-3, FR-338): for a TP-1 clause under infinite-trace and the
+//! every reachable product state was examined. When checking is requested,
+//! `Holds` carries the independently checked closure certificate (FR-338).
+//! Otherwise `HoldsUnchecked` carries the engine verdict with no certificate.
+//! The certificate holds, for a TP-1 clause under infinite-trace and the
 //! deadlock-freedom item, every explored model state with the canonical key,
 //! under each instance's context, of the carried root; for a bounded clause
 //! `eventually[0,u] holds(A)` or `always[0,u] holds(A)` on origin under a
@@ -79,11 +80,11 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 #[cfg(test)]
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -97,6 +98,7 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Stop, StorageLease};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::InitialStream;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 
 use crate::model_check::exec;
@@ -840,6 +842,7 @@ pub fn check_model_with_native_preparation_limits(
     check_model_with_probe(
         request,
         false,
+        EvidenceMode::Checked,
         &retained,
         None,
         native_limits,
@@ -862,6 +865,7 @@ pub fn check_model_with_probe_counters(
     check_model_with_probe(
         request,
         false,
+        EvidenceMode::Checked,
         &retained,
         None,
         NativePreparationLimits::default(),
@@ -902,16 +906,23 @@ impl ModelCheckRun<'_> {
 #[implements("FR-621-AC-37")]
 #[doc(hidden)]
 pub fn check_model_retaining_system_with_accounting<'a>(
-    request: ModelCheckRequest<'a>,
+    mut request: ModelCheckRequest<'a>,
     stutter_closure: bool,
+    evidence: EvidenceMode,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    request.subject.simulation.input = request
+        .subject
+        .simulation
+        .input
+        .with_independent_evidence(evidence.is_checked());
     check_model_with_probe(
         request,
         stutter_closure,
+        evidence,
         retained,
         packing_workspace_bytes,
         NativePreparationLimits::default(),
@@ -928,6 +939,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
 pub fn check_model_with_stutter_closure_with_accounting(
     request: ModelCheckRequest<'_>,
     stutter_closure: bool,
+    evidence: EvidenceMode,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
@@ -936,6 +948,7 @@ pub fn check_model_with_stutter_closure_with_accounting(
     check_model_retaining_system_with_accounting(
         request,
         stutter_closure,
+        evidence,
         retained,
         packing_workspace_bytes,
         accounting,
@@ -961,6 +974,7 @@ fn settle_run<'a>(
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
+    evidence: EvidenceMode,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     native_limits: NativePreparationLimits,
@@ -971,6 +985,7 @@ fn check_model_with_probe<'a>(
     let result = decide_model(
         request,
         stutter_closure,
+        evidence,
         retained,
         packing_workspace_bytes,
         native_limits,
@@ -979,7 +994,10 @@ fn check_model_with_probe<'a>(
         accounting,
         ctx,
     );
-    settle_run(result, ctx)
+    settle_run(result, ctx).map(|run| ModelCheckRun {
+        outcome: run.outcome.with_evidence_mode(evidence),
+        system: run.system,
+    })
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
@@ -987,6 +1005,7 @@ fn check_model_with_probe<'a>(
 fn decide_model<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
+    evidence: EvidenceMode,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     native_limits: NativePreparationLimits,
@@ -1025,6 +1044,7 @@ fn decide_model<'a>(
             return super::liveness::check(
                 request,
                 stutter_closure,
+                evidence,
                 retained,
                 #[cfg(feature = "engine-probe")]
                 probe,
@@ -1037,6 +1057,7 @@ fn decide_model<'a>(
         return first_refuted_instance(request.limits, |cap, limits, listed| {
             check_reduced(
                 &request,
+                evidence,
                 cap,
                 limits,
                 listed,
@@ -1050,6 +1071,7 @@ fn decide_model<'a>(
     first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
+            evidence,
             cap,
             limits,
             listed,
@@ -1090,46 +1112,30 @@ fn first_refuted_instance<'a>(
     loop {
         let mut listed = Vec::new();
         let outcome = search(cap, limits, &mut listed)?;
-        let position = match &outcome.outcome {
-            ModelCheckOutcome::Violated { counterexample, .. } => counterexample
-                .over_binding
-                .as_ref()
-                .and_then(|found| listed.iter().position(|binding| binding == found)),
-            ModelCheckOutcome::FingerprintComplete { .. }
-            | ModelCheckOutcome::Holds { .. }
-            | ModelCheckOutcome::HoldsReduced { .. }
-            | ModelCheckOutcome::Reduction { .. }
-            | ModelCheckOutcome::Memory { .. }
-            | ModelCheckOutcome::RecoveryView { .. }
-            | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
-            | ModelCheckOutcome::BoundReached { .. }
-            | ModelCheckOutcome::Undecided { .. }
-            | ModelCheckOutcome::Incomplete { .. }
-            | ModelCheckOutcome::Stopped { .. }
-            | ModelCheckOutcome::StoppedShared { .. } => None,
-        };
-        if let (
-            Some(position),
-            ModelCheckOutcome::Violated {
-                stats,
-                counterexample,
-            },
-        ) = (position, &outcome.outcome)
-        {
-            if position > 0 {
-                limits.limits.max_states = limits
-                    .limits
-                    .max_states
-                    .saturating_sub(usize::try_from(stats.product_states).unwrap_or(usize::MAX));
-                limits.limits.max_transitions = limits
-                    .limits
-                    .max_transitions
-                    .saturating_sub(usize::try_from(stats.product_edges).unwrap_or(usize::MAX))
-                    .saturating_sub(counterexample.len());
-                cap = Some(position);
-                kept = Some(outcome);
-                continue;
+        let (found, concretisation_steps) = match &outcome.outcome {
+            ModelCheckOutcome::Violated { counterexample, .. }
+            | ModelCheckOutcome::ViolatedUnchecked { counterexample, .. } => {
+                (counterexample.over_binding.as_ref(), counterexample.len())
             }
+            _ => (None, 0),
+        };
+        if let Some(position) = found
+            .and_then(|found| listed.iter().position(|binding| binding == found))
+            .filter(|position| *position > 0)
+        {
+            let stats = outcome.outcome.stats();
+            limits.limits.max_states = limits
+                .limits
+                .max_states
+                .saturating_sub(usize::try_from(stats.product_states).unwrap_or(usize::MAX));
+            limits.limits.max_transitions = limits
+                .limits
+                .max_transitions
+                .saturating_sub(usize::try_from(stats.product_edges).unwrap_or(usize::MAX))
+                .saturating_sub(concretisation_steps);
+            cap = Some(position);
+            kept = Some(outcome);
+            continue;
         }
         let Some(earlier) = kept else {
             return Ok(outcome);
@@ -1169,8 +1175,12 @@ fn combine_runs_with_earlier<'a>(
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let (earlier_work, kept_work) = (earlier.outcome.stats(), kept.outcome.stats());
     let verdict = match &earlier.outcome {
-        ModelCheckOutcome::Violated { .. } => InstanceVerdict::Refuted(earlier),
-        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+        ModelCheckOutcome::Violated { .. } | ModelCheckOutcome::ViolatedUnchecked { .. } => {
+            InstanceVerdict::Refuted(earlier)
+        }
+        ModelCheckOutcome::Holds { .. }
+        | ModelCheckOutcome::HoldsUnchecked { .. }
+        | ModelCheckOutcome::HoldsReduced { .. } => {
             InstanceVerdict::Proved(earlier)
         }
         ModelCheckOutcome::Stopped { stop, .. }
@@ -1235,6 +1245,9 @@ fn restat(
             certificate,
             stats: change(stats),
         },
+        ModelCheckOutcome::HoldsUnchecked { stats } => ModelCheckOutcome::HoldsUnchecked {
+            stats: change(stats),
+        },
         ModelCheckOutcome::HoldsReduced { reductions, stats } => ModelCheckOutcome::HoldsReduced {
             reductions,
             stats: change(stats),
@@ -1269,6 +1282,12 @@ fn restat(
             counterexample,
             stats: change(stats),
         },
+        ModelCheckOutcome::ViolatedUnchecked { counterexample, stats } => {
+            ModelCheckOutcome::ViolatedUnchecked {
+                counterexample,
+                stats: change(stats),
+            }
+        }
         ModelCheckOutcome::RefutedIgnoringConstraints { stats } => {
             ModelCheckOutcome::RefutedIgnoringConstraints {
                 stats: change(stats),
@@ -1305,6 +1324,7 @@ fn restat(
 #[implements("FR-621-AC-37")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
+    evidence: EvidenceMode,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
@@ -1405,6 +1425,7 @@ fn check_safety<'a>(
         }
         let mut run = Run {
             accounting,
+            evidence,
             system: &system,
             native_expander: None,
             independent_evidence: system.input().independent_evidence_requested(),
@@ -2294,7 +2315,7 @@ mod native_scalar_contract_tests {
                 "\"Step\"".to_owned(),
                 None,
                 Vec::new(),
-                filament_canonical::Limits::default(),
+                filament_canonical::Limits::new(1 << 20),
             )
             .expect("canonical test transition"),
         }
@@ -2343,7 +2364,19 @@ mod native_scalar_contract_tests {
     #[test]
     fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
         let cancel = filament_exact::Cancel::new();
-        let bounds = filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel);
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            cancel,
+        );
         let mut ctx = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits {
@@ -2542,6 +2575,7 @@ pub fn check_protocol_with_cycle_reads(
     let constraint = request.constraint;
     check_protocol_prepared(
         request,
+        EvidenceMode::Checked,
         constraint,
         &Reductions::default(),
         &StepReads::Explicit(reads.clone()),
@@ -2722,12 +2756,42 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
     reductions: &Reductions,
     retained: &Budget,
     finalizer: &mut F,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
+) -> F::Output {
+    check_protocol_finalizing_with_evidence(
+        request,
+        EvidenceMode::Checked,
+        constraint,
+        reductions,
+        retained,
+        finalizer,
+        accounting,
+        ctx,
+    )
+}
+
+/// Run and finalize the original protocol request under its evidence policy.
+#[doc(hidden)]
+#[implements("FR-226-AC-13", "FR-621-AC-37")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the finalizer receives the original run controls"
+)]
+pub fn check_protocol_finalizing_with_evidence<F: ProtocolFinalizer>(
+    request: ProtocolCheckRequest<'_>,
+    evidence: EvidenceMode,
+    constraint: Option<&str>,
+    reductions: &Reductions,
+    retained: &Budget,
+    finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> F::Output {
     let reads = super::cycle_reads::of_item(&request.item);
     match check_protocol_prepared(
         request,
+        evidence,
         constraint,
         reductions,
         &reads,
@@ -2752,6 +2816,7 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 )]
 fn check_protocol_prepared<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
+    evidence: EvidenceMode,
     _constraint: Option<&str>,
     reductions: &Reductions,
     reads: &StepReads,
@@ -2782,6 +2847,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             let constraint = request.constraint;
             return check_protocol_liveness(
                 request,
+                evidence,
                 constraint,
                 reductions.partial_order,
                 reads,
@@ -2936,6 +3002,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 if letters.step_reads().reads_any());
     }
     let mut protocol_run = ProtocolRun {
+        evidence,
         item: &item,
         instances: &instances,
         root_cancelled,
@@ -3186,6 +3253,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
 )]
 fn check_protocol_liveness<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
+    evidence: EvidenceMode,
     constraint: Option<&str>,
     partial_order: bool,
     reads: &StepReads,
@@ -3283,6 +3351,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         request.temporal_clock_selections,
                         request.max_depth,
                         super::liveness::ProtocolLivenessOptions {
+                            evidence,
                             workers: request.workers,
                             limits: request.limits,
                             fingerprint: request.fingerprint,
@@ -3302,7 +3371,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         }
                         outcome => outcome,
                     };
-                    let outcome = settle_stop(outcome, ctx);
+                    let outcome = settle_stop(outcome, ctx)
+                        .map(|outcome| outcome.with_evidence_mode(evidence));
                     finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
                 },
                 ctx,
@@ -3336,6 +3406,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         request.temporal_clock_selections,
                         request.max_depth,
                         super::liveness::ProtocolLivenessOptions {
+                            evidence,
                             workers: request.workers,
                             limits: request.limits,
                             fingerprint: request.fingerprint,
@@ -3355,7 +3426,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         }
                         outcome => outcome,
                     };
-                    let outcome = settle_stop(outcome, ctx);
+                    let outcome = settle_stop(outcome, ctx)
+                        .map(|outcome| outcome.with_evidence_mode(evidence));
                     finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
                 },
                 ctx,
@@ -3384,6 +3456,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     request.temporal_clock_selections,
                     request.max_depth,
                     super::liveness::ProtocolLivenessOptions {
+                        evidence,
                         workers: request.workers,
                         limits: request.limits,
                         fingerprint: request.fingerprint,
@@ -3403,7 +3476,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     }
                     outcome => outcome,
                 };
-                let outcome = settle_stop(outcome, ctx);
+                let outcome = settle_stop(outcome, ctx)
+                    .map(|outcome| outcome.with_evidence_mode(evidence));
                 finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
             },
             ctx,
@@ -3437,6 +3511,7 @@ fn construction_refusal(
 /// What [`check_protocol`] runs over its protocol system, whichever memory
 /// model the subject's resolved models need.
 struct ProtocolRun<'r> {
+    evidence: EvidenceMode,
     item: &'r Item<'r>,
     instances: &'r [Instance],
     root_cancelled: Option<filament_exact::CancelCause>,
@@ -3519,6 +3594,7 @@ impl ProtocolRun<'_> {
             .transpose()?;
         let mut run = Run {
             accounting,
+            evidence: self.evidence,
             system,
             native_expander: None,
             independent_evidence: true,
@@ -3606,7 +3682,7 @@ impl ProtocolRun<'_> {
             }
             outcome => outcome,
         };
-        settle_stop(outcome, ctx)
+        settle_stop(outcome, ctx).map(|outcome| outcome.with_evidence_mode(self.evidence))
     }
 }
 
@@ -3793,6 +3869,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 #[implements("FR-621-AC-37")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
+    evidence: EvidenceMode,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
@@ -3910,6 +3987,7 @@ fn check_reduced<'a>(
             };
             let mut run = Run {
                 accounting: accounting.as_deref_mut(),
+                evidence,
                 system: &system,
                 native_expander: None,
                 independent_evidence: system.input().independent_evidence_requested(),
@@ -4167,8 +4245,6 @@ type IndexedExpansion<Transition, State> = (
 #[cfg(test)]
 struct WorkerTestHook {
     delay_first_job: bool,
-    cancel_after_merged: Option<usize>,
-    cancelled: AtomicBool,
     active_workers: AtomicUsize,
     peak_workers: AtomicUsize,
     next_batch: AtomicUsize,
@@ -4178,9 +4254,6 @@ struct WorkerTestHook {
 #[cfg(test)]
 thread_local! {
     static WORKER_TEST_HOOK: RefCell<Option<Arc<WorkerTestHook>>> = const { RefCell::new(None) };
-    static WORKER_TEST_FRONTIER: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
-    static WORKER_TEST_MERGE: Cell<Option<usize>> = const { Cell::new(None) };
-    static WORKER_TEST_STOP_MERGE: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 #[cfg(feature = "test-support")]
@@ -4196,30 +4269,6 @@ thread_local! {
 #[cfg(feature = "test-support")]
 pub fn observe_discoveries_for_test(observer: Option<DiscoveryObserver>) {
     DISCOVERY.with(|slot| slot.set(observer));
-}
-
-#[cfg(test)]
-fn cancel_at_test_merge(cancel: &filament_exact::Cancel, merged: usize) {
-    WORKER_TEST_HOOK.with(|slot| {
-        if let Some(hook) = slot.borrow().as_ref() {
-            if hook.cancel_after_merged == Some(merged)
-                && !hook.cancelled.swap(true, Ordering::Relaxed)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-                cancel.cancel(filament_exact::CancelCause::Requested);
-            }
-        }
-    });
-}
-
-#[cfg(test)]
-fn take_worker_test_frontier() -> Vec<Vec<u8>> {
-    WORKER_TEST_FRONTIER.with(|frontier| std::mem::take(&mut *frontier.borrow_mut()))
-}
-
-#[cfg(test)]
-fn take_worker_test_stop_merge() -> Option<usize> {
-    WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
 pub(super) fn parallel_map<State, Output>(
@@ -5134,6 +5183,7 @@ type NativeExpander<S> = fn(
 
 struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
+    evidence: EvidenceMode,
     system: &'r S,
     native_expander: Option<NativeExpander<S>>,
     /// Whether this request needs an independent closure/evidence artifact.
@@ -5246,22 +5296,6 @@ where
     S::State: Send,
     S::TransitionId: Send,
 {
-    #[cfg(test)]
-    fn snapshot_worker_frontier(&mut self, active: usize) {
-        let pending = (0..).map_while(|ordinal| {
-            Frontier::peek_at(&self.queue, ordinal).expect("test frontier reads successfully")
-        });
-        let frontier = std::iter::once(active)
-            .chain(pending)
-            .filter_map(|index| {
-                self.nodes
-                    .get(index)
-                    .and_then(|node| node.identity.memory().map(<[u8]>::to_vec))
-            })
-            .collect();
-        WORKER_TEST_FRONTIER.with(|slot| *slot.borrow_mut() = frontier);
-    }
-
     /// Expand a bounded BFS batch under the route context. The coordinator
     /// consumes these indexed outcomes in queue order, so expansion order
     /// cannot change a finding, refusal, or budget boundary.
@@ -5997,24 +6031,7 @@ where
             }
             if !self.has_unresolved_local_access() {
                 if let Some((_, violation)) = self.first_bad.take() {
-                    let Violation { kind, at, binding } = *violation;
-                    let counterexample = match self.counterexample(kind, at, binding, ctx) {
-                        Ok(counterexample) => counterexample,
-                        Err(Halt::Refusal(refusal)) => return Err(refusal),
-                        Err(Halt::Finish(Finish::Stopped(stop))) => {
-                            return Ok(ModelCheckOutcome::Stopped {
-                                stop: *stop,
-                                stats: self.stats(),
-                            });
-                        }
-                        Err(Halt::Finish(_)) => {
-                            return Err(fault("a-concretisation-stops-or-refuses"));
-                        }
-                    };
-                    return Ok(ModelCheckOutcome::Violated {
-                        counterexample: Box::new(counterexample),
-                        stats: self.stats(),
-                    });
+                    return self.refutation(*violation, ctx);
                 }
             }
         }
@@ -6094,9 +6111,11 @@ where
                     }],
                     stats: self.stats(),
                 }
+            } else if !self.evidence.is_checked() {
+                ModelCheckOutcome::HoldsUnchecked {
+                    stats: self.stats(),
+                }
             } else if !self.independent_evidence {
-                // The exact ordinary verdict is requested without an
-                // independent closure artifact or replay obligation.
                 ModelCheckOutcome::HoldsReduced {
                     reductions: Vec::new(),
                     stats: self.stats(),
@@ -6168,24 +6187,7 @@ where
                 cause,
                 stats: self.stats(),
             }),
-            Err(Halt::Finish(Finish::Violated(violation))) => {
-                let Violation { kind, at, binding } = *violation;
-                let counterexample = match self.counterexample(kind, at, binding, ctx) {
-                    Ok(counterexample) => counterexample,
-                    Err(Halt::Refusal(refusal)) => return Err(refusal),
-                    Err(Halt::Finish(Finish::Stopped(stop))) => {
-                        return Ok(ModelCheckOutcome::Stopped {
-                            stop: *stop,
-                            stats: self.stats(),
-                        });
-                    }
-                    Err(Halt::Finish(_)) => return Err(fault("a-concretisation-stops-or-refuses")),
-                };
-                Ok(ModelCheckOutcome::Violated {
-                    counterexample: Box::new(counterexample),
-                    stats: self.stats(),
-                })
-            }
+            Err(Halt::Finish(Finish::Violated(violation))) => self.refutation(*violation, ctx),
         }
     }
 
@@ -6343,8 +6345,6 @@ where
     fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
         self.seed_frontier(ctx)?;
         self.pack_frontier_pair();
-        #[cfg(test)]
-        let mut merged_states = 0usize;
         drive_fifo(|| {
             if self.queue.is_empty() {
                 return Ok(false);
@@ -6369,8 +6369,6 @@ where
                 Some(self.expand_batch(batch_positions, ctx)?.into_iter())
             };
             for &expected in batch_positions {
-                #[cfg(test)]
-                cancel_at_test_merge(ctx.bounds().cancel(), merged_states);
                 let (at, state, expanded) = match &mut expanded_batch {
                     Some(batch) => {
                         let (position, state, expansion) = batch
@@ -6403,12 +6401,6 @@ where
                     // other nodes retain only their on-disk identity and
                     // parent link.
                     self.reconstructions[at] = None;
-                }
-                #[cfg(test)]
-                {
-                    WORKER_TEST_MERGE.with(|merge| merge.set(Some(merged_states)));
-                    self.snapshot_worker_frontier(at);
-                    merged_states = merged_states.saturating_add(1);
                 }
                 self.poll(ctx)?;
                 if self.first_bad.as_ref().is_some_and(|(bad, _)| *bad == at)
@@ -6849,11 +6841,7 @@ where
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<ModelCheckOutcome<S::TransitionId>>, ModelCheckRefusal> {
         Ok(match self.zero_progress(ctx) {
-            Ok(None) => None,
-            Ok(Some(counterexample)) => Some(ModelCheckOutcome::Violated {
-                counterexample: Box::new(counterexample),
-                stats: self.stats(),
-            }),
+            Ok(outcome) => outcome,
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Finish(Finish::Stopped(stop))) => Some(ModelCheckOutcome::Stopped {
                 stop: *stop,
@@ -6873,7 +6861,7 @@ where
     fn zero_progress(
         &self,
         ctx: &mut EvalContext<'_>,
-    ) -> Step<Option<TemporalCounterexample<S::TransitionId>>> {
+    ) -> Step<Option<ModelCheckOutcome<S::TransitionId>>> {
         let Item::Clause {
             uncounted: Some(_),
             bindings,
@@ -6939,9 +6927,11 @@ where
             let Some(found) = found else {
                 continue;
             };
-            return self
-                .zero_progress_lasso(instance, &touched, found, ctx)
-                .map(Some);
+            let counterexample = self.zero_progress_lasso(instance, &touched, found, ctx)?;
+            return Ok(Some(ModelCheckOutcome::Violated {
+                counterexample: Box::new(counterexample),
+                stats: self.stats(),
+            }));
         }
         Ok(None)
     }
@@ -7974,8 +7964,6 @@ where
     }
 
     fn expansion_stop(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Halt {
-        #[cfg(test)]
-        WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, ctx, self.max_candidates) {
             Ok(Some(stop)) => Finish::Stopped(Box::new(stop)).into(),
             Ok(None) => fault("model-expansion-invariant").into(),

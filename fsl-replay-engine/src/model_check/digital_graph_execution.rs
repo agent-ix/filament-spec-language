@@ -12,6 +12,7 @@ use super::digital_state_graph::DigitalStateGraph;
 use crate::exact_numbers::Numbers;
 
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_replay_base::certificate::subject::vocabulary::{SubjectPackage, TimedReplay};
 use fsl_replay_base::model_check::graph_replay_request::GraphRunRequest;
 use fsl_replay_base::model_check::outcome::RunStats;
@@ -39,6 +40,7 @@ pub struct DigitalGraphHolding<'r, 'p> {
     over: Option<ObjectReference>,
     stats: RunStats,
     fingerprint: Option<(u8, [u8; 32], u64)>,
+    replay_reproduced: bool,
 }
 
 impl std::fmt::Debug for DigitalGraphHolding<'_, '_> {
@@ -68,6 +70,10 @@ impl<'r, 'p> DigitalGraphHolding<'r, 'p> {
     pub fn evidence(&self) -> Option<&graph::GraphEvidence> {
         self.evidence.as_ref()
     }
+    /// Whether the holding run reproduced its witnesses.
+    pub fn replay_reproduced(&self) -> bool {
+        self.replay_reproduced
+    }
     /// The original instance reference.
     pub fn over(&self) -> Option<&ObjectReference> {
         self.over.as_ref()
@@ -91,8 +97,17 @@ impl<'r, 'p> DigitalGraphHolding<'r, 'p> {
 /// Native digital execution either completes every instance or returns its
 /// first refuting candidate for the existing independent refutation entry.
 pub enum DigitalGraphExecution<'r, 'p> {
-    /// Every admitted instance held and its witness replay reproduced.
+    /// Every admitted instance held, with witnesses replayed in Checked mode.
     Holds(Box<DigitalGraphHolding<'r, 'p>>),
+    /// First refuting finding from an exact native search in Off mode.
+    NativeRefutation {
+        /// The concrete finding produced in traversal order.
+        finding: Box<graph::GraphEvidence>,
+        /// Original instance reference.
+        over: Option<ObjectReference>,
+        /// Original exploration counts.
+        stats: RunStats,
+    },
     /// First native refuting candidate; this data has no terminal standing.
     Candidate {
         /// Original candidate evidence.
@@ -155,8 +170,8 @@ impl From<fsl_foundation::stop_record::StopRecord> for DigitalGraphExecutionRefu
 
 /// Execute the original digital graph and its instance loop once. The subject
 /// is rebuilt from checked DATA; the callback only prepares the original
-/// candidate's route data. Each holding replay completes before the next
-/// instance begins.
+/// candidate's route data. Checked mode completes each holding replay
+/// before the next instance begins.
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn execute_digital_graph<'r, 'p>(
@@ -182,6 +197,7 @@ pub fn execute_digital_graph<'r, 'p>(
         fingerprint,
         spill_memory_ceiling_bytes,
         constraint,
+        evidence_mode,
         stage_limits,
     } = options;
     let (method, claim) = (request.method, request.claim);
@@ -293,6 +309,7 @@ pub fn execute_digital_graph<'r, 'p>(
         ..RunStats::default()
     };
     let mut first = None;
+    let mut replay_reproduced = false;
     let instance_count = instances.len();
     let mut stage_limits = Some(stage_limits);
     for (position, instance) in instances.into_iter().enumerate() {
@@ -386,7 +403,30 @@ pub fn execute_digital_graph<'r, 'p>(
             }
             continue;
         }
+        if held && !evidence_mode.is_checked() && (fingerprint.is_some() || first.is_some()) {
+            if first.is_none() {
+                first = Some((None, over));
+            }
+            continue;
+        }
         let evidence = digital_evidence(&timed, &explored, &decision, instance.as_ref(), ctx)?;
+        // Refutation from the inexact index still needs confirmation to
+        // establish a native finding. Replay for an exact search is opt-in.
+        if !evidence_mode.is_checked() && (held || fingerprint.is_none()) {
+            if held {
+                first = Some((Some(evidence), over));
+                continue;
+            }
+            drop(timed);
+            return Ok((
+                DigitalGraphExecution::NativeRefutation {
+                    finding: Box::new(evidence),
+                    over,
+                    stats,
+                },
+                system,
+            ));
+        }
         let stages = if !held || position + 1 == instance_count {
             stage_limits.take().ok_or(R::Invariant)?
         } else {
@@ -435,6 +475,7 @@ pub fn execute_digital_graph<'r, 'p>(
                 ),
             ))));
         }
+        replay_reproduced = true;
         if first.is_none() {
             first = Some((Some(evidence), over));
         }
@@ -448,6 +489,7 @@ pub fn execute_digital_graph<'r, 'p>(
             evidence,
             over,
             stats,
+            replay_reproduced,
             fingerprint: fingerprint.and_then(|options| {
                 accounting
                     .as_ref()
@@ -476,6 +518,8 @@ pub struct DigitalGraphOptions<'c> {
     pub spill_memory_ceiling_bytes: Option<u64>,
     /// The selected state constraint, when the method has one.
     pub constraint: Option<&'c str>,
+    /// Whether optional independent replay is requested.
+    pub evidence_mode: EvidenceMode,
     /// The replay stage limits of the candidate's replay.
     pub stage_limits: std::collections::BTreeMap<String, u64>,
 }

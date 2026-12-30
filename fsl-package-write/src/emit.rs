@@ -354,9 +354,10 @@ impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
     fn override_consuming_source_map(
         &mut self,
         keys: &[NodeKey],
+        excluded_keys: &BTreeSet<NodeKey>,
         rows: &[CheckedSourceMapEntry],
-    ) -> Option<Vec<CheckedSourceMapEntry>> {
-        (**self).override_consuming_source_map(keys, rows)
+    ) -> Option<(Vec<NodeKey>, Vec<CheckedSourceMapEntry>)> {
+        (**self).override_consuming_source_map(keys, excluded_keys, rows)
     }
     fn event(&mut self, event: EmitProbeEvent<'_>) {
         (**self).event(event);
@@ -4329,7 +4330,6 @@ fn rewrite_source_keys_in_clock_place(
 /// make a package reader interpret it as a forbidden clock-bearing value read.
 struct ClockUnionResetProjection {
     equality_keys: BTreeSet<NodeKey>,
-    use_regions: Vec<CheckedSourceRegion>,
 }
 
 #[implements("FR-940-AC-29")]
@@ -4369,7 +4369,6 @@ fn project_clock_union_resets(
     if reset_regions.is_empty() {
         return Ok(ClockUnionResetProjection {
             equality_keys: BTreeSet::new(),
-            use_regions: Vec::new(),
         });
     }
 
@@ -4527,7 +4526,6 @@ fn project_clock_union_resets(
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         equality_keys.insert(key);
     }
-    let mut use_regions = Vec::new();
     for (index, entry) in source_map.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
         fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
@@ -4538,42 +4536,10 @@ fn project_clock_union_resets(
             fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
             use_locations::admit_text(budget, &region.source.authority)?;
             use_locations::admit_text(budget, &region.source.identity)?;
-            if reset_regions.contains(&(region.source.clone(), region.start, region.end)) {
-                use_locations::admit_text(budget, region.source.authority.as_ref())?;
-                use_locations::admit_text(budget, region.source.identity.as_ref())?;
-                use_regions.push(region.clone());
-            }
-        }
-    }
-    let sort_work = (use_regions.len() as u128)
-        .saturating_mul(usize::BITS.saturating_sub(use_regions.len().leading_zeros()) as u128);
-    fsl_semantics::check::SourceUseBudget::visit(
-        budget,
-        sort_work,
-        fsl_semantics::check::SourceUseLocus::Root(0),
-    )?;
-    use_regions.sort_by(|left, right| {
-        left.source
-            .cmp(&right.source)
-            .then(left.start.cmp(&right.start))
-            .then(left.end.cmp(&right.end))
-    });
-    let mut merged_regions: Vec<CheckedSourceRegion> = Vec::new();
-    for region in use_regions {
-        let locus = fsl_semantics::check::SourceUseLocus::Root(merged_regions.len());
-        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
-        if let Some(previous) = merged_regions
-            .last_mut()
-            .filter(|previous| previous.source == region.source && region.start <= previous.end)
-        {
-            previous.end = previous.end.max(region.end);
-        } else {
-            merged_regions.push(region);
         }
     }
     Ok(ClockUnionResetProjection {
         equality_keys,
-        use_regions: merged_regions,
     })
 }
 
@@ -4730,7 +4696,7 @@ fn checked_term_data(
         filament_contract_model::SelectedModelEnumMemberRow,
     )],
     equality_rows: &[EqualityProducerEmissionRow],
-    excluded_use_regions: &[CheckedSourceRegion],
+    excluded_reset_equality_keys: &BTreeSet<NodeKey>,
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
@@ -4793,9 +4759,16 @@ fn checked_term_data(
     meter.charge(&term_data.clause_population_bounds)?;
     meter.charge(&term_data.clause_population_domains)?;
     #[cfg(test)]
-    let override_rows = _probe.override_consuming_source_map(use_source_keys, source_map);
+    let override_rows = _probe.override_consuming_source_map(
+        use_source_keys,
+        excluded_reset_equality_keys,
+        source_map,
+    );
     #[cfg(test)]
-    let source_map = override_rows.as_deref().unwrap_or(source_map);
+    let (use_source_keys, source_map) = override_rows
+        .as_ref()
+        .map(|(keys, rows)| (keys.as_slice(), rows.as_slice()))
+        .unwrap_or((use_source_keys, source_map));
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         use_locations::UseGraph {
@@ -4805,7 +4778,9 @@ fn checked_term_data(
             substitutions: timed_substitutions,
             omitted_keys: omitted_use_keys,
             source_map,
-            excluded_regions: excluded_use_regions,
+            excluded_reset_equality_keys,
+            #[cfg(any(test, feature = "test-support"))]
+            probe: _probe,
         },
         regions,
         meter,
@@ -9328,7 +9303,7 @@ fn emit_package_nodes_with(
         &producer_node_ids,
         &selected_row_drafts.model_enum_members,
         &equality_producer_identity_rows,
-        &clock_union_reset_projection.use_regions,
+        &clock_union_reset_projection.equality_keys,
         &nodes,
         &source_map,
         &source_keys,

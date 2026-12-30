@@ -2395,7 +2395,7 @@ pub(super) fn check(
         {
             return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                 ProbabilityValueFreeAcceptance {
-                    document: bytes.into(),
+                    document: meter.copy_document(bytes),
                     side: if matches!(ctx.query()?.bound, Bound::AtLeast(_)) {
                         ProbabilityBoundSide::AtLeast
                     } else {
@@ -2562,7 +2562,7 @@ pub(super) fn check(
             initial_values: None,
             bound: None,
             policy: Vec::new(),
-            document: Some(bytes.into()),
+            document: meter.copy_document(bytes),
             value: meter.copy(initial)?,
             certificate: ExactProbabilityCertificate {
                 values: document.values,

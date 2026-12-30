@@ -195,8 +195,9 @@ fn closed_population_proves_and_replays_a_joint_position_refutation() {
     );
     let item = refuted.item(0);
     assert_eq!(label(&item), "refuted");
-    assert_eq!(item["replay"]["reproduced"], true);
-    assert_eq!(item["replay"]["target"]["hyperproperty"], "Det");
+    assert_eq!(item["checking"], "not-checked");
+    assert_eq!(item["axes"]["settlement"], "engine-finding");
+    assert!(item.get("replay").is_none());
     assert!(item["counterexample"]["false_tuples"]
         .as_array()
         .is_some_and(|tuples| {
@@ -204,6 +205,18 @@ fn closed_population_proves_and_replays_a_joint_position_refutation() {
                 .iter()
                 .any(|tuple| tuple["traces"] == json!(["a", "b"]) && tuple["position"] == 1)
         }));
+
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(ws.path("analyze.json")).unwrap()).unwrap();
+    request["request"]["evidence"] = json!("checked");
+    let path = ws.write("checked.json", &serde_json::to_vec(&request).unwrap());
+    let replayed = analyze(&path);
+    let replayed = replayed.item(0);
+    assert_eq!(label(&replayed), "refuted");
+    assert_eq!(replayed["checking"], "checked");
+    assert_eq!(replayed["counterexample"], item["counterexample"]);
+    assert_eq!(replayed["replay"]["reproduced"], true);
+    assert_eq!(replayed["replay"]["target"]["hyperproperty"], "Det");
 }
 
 /// FR-898-AC-4: quantifier order matters; an open population never proves,
@@ -261,7 +274,7 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
     );
     let item = open_refuted.item(0);
     assert_eq!(label(&item), "refuted");
-    assert_eq!(item["replay"]["reproduced"], true);
+    assert!(item.get("replay").is_none());
     assert_eq!(
         item["counterexample"]["false_tuples"],
         json!([
@@ -427,6 +440,7 @@ fn bytes_only(path: &std::path::Path) -> Value {
             engines: &engines,
             limits: input.limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
             source_observation: None,
             selections: &selections,
@@ -482,7 +496,7 @@ fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() 
     );
     let item = canonical.item(0);
     assert_eq!(label(&item), "refuted", "{item}");
-    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    assert!(item.get("replay").is_none(), "{item}");
 
     let ws = Workspace::new("finite-hyper-canonical-duplicate-id");
     let repeated = request(

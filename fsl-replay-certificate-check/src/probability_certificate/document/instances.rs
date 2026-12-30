@@ -3235,7 +3235,7 @@ fn replay_on_each_optimum_subsystem(
         subsystem.as_bytes(),
         limits,
         cancel,
-        work,
+        work.into(),
         OnEachDocumentRole::Refutation,
     )?;
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
@@ -3667,7 +3667,7 @@ fn replay_on_each_window_subsystem(
             subsystem.as_bytes(),
             limits,
             cancel,
-            Some(meter),
+            Some(meter).into(),
             false,
         )?;
         let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
@@ -5512,7 +5512,7 @@ fn check_optimum_document(
             certificate: ExactProbabilityCertificate {
                 values: rows_of(&reset_values, meter)?,
             },
-            document: Some(bytes.into()),
+            document: meter.copy_document(bytes),
         },
     )))
 }
@@ -5597,7 +5597,7 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_in_role(
         system,
@@ -5606,7 +5606,7 @@ pub(super) fn check(
         bytes,
         limits,
         cancel,
-        work,
+        scope,
         OnEachDocumentRole::Claim,
     )
 }
@@ -5620,11 +5620,11 @@ fn check_in_role(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
     role: OnEachDocumentRole,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let document = decode(bytes, limits, cancel, meter)?;
         if &document.identity != item {
             return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -5755,7 +5755,7 @@ fn check_in_role(
                     ),
                     None => ExactProbabilityCertificateCheck::AcceptedVacuous(
                         ProbabilityValueFreeAcceptance {
-                            document: bytes.into(),
+                            document: meter.copy_document(bytes),
                             side,
                         },
                     ),
@@ -5914,7 +5914,7 @@ fn check_in_role(
                 certificate: ExactProbabilityCertificate {
                     values: rows_of(&numerator, meter)?,
                 },
-                document: Some(bytes.into()),
+                document: meter.copy_document(bytes),
             },
         )))
     })
@@ -5932,9 +5932,9 @@ pub(super) fn check_timed_windows(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_timed_windows_mode(system, claims, item, bytes, limits, cancel, work, true)
+    check_timed_windows_mode(system, claims, item, bytes, limits, cancel, scope, true)
 }
 
 #[allow(
@@ -5949,11 +5949,11 @@ fn check_timed_windows_mode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
     enforce_bound: bool,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let mut storage = 0_u64;
         let (identity, roots) = decode_timed_windows(bytes, limits, cancel, meter)?;
         if &identity != item {
@@ -6070,7 +6070,8 @@ fn check_timed_windows_mode(
                             .ok_or(ProbabilityDocumentError::Malformed)?;
                         let (checked, checked_initial) =
                             super::timed::check_window_from_activation(
-                                system, claims, item, inner, start, reference, limits, cancel, work,
+                                system, claims, item, inner, start, reference, limits, cancel,
+                                scope,
                             )?;
                         if &checked_initial != window_initial {
                             return Err(ProbabilityDocumentError::Malformed);
@@ -6142,7 +6143,7 @@ fn check_timed_windows_mode(
             }
             return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                 ProbabilityValueFreeAcceptance {
-                    document: bytes.into(),
+                    document: meter.copy_document(bytes),
                     side,
                 },
             ));
@@ -6159,7 +6160,7 @@ fn check_timed_windows_mode(
                 value,
                 side,
                 certificate: ExactProbabilityCertificate { values: Vec::new() },
-                document: Some(bytes.into()),
+                document: meter.copy_document(bytes),
             },
         )))
     })
@@ -6243,7 +6244,6 @@ mod tests {
             state_edge_visits: 10_000_000,
         }
     }
-
 
     fn active_state(choices: Vec<Vec<(Key, Rational)>>, terminal: Option<bool>) -> WalkState {
         WalkState {

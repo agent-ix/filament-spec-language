@@ -17,7 +17,79 @@ use super::super::{
 use crate::context::EvalContext;
 use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceStep, StateKey};
 
+mod catalog;
 mod guided;
+
+#[implements("FR-1074-AC-2")]
+pub(super) fn supports_explicit_snapshots(system: &ModelSystem<'_>) -> bool {
+    let request = &system.worker_request;
+    let source_owner =
+        request.input.source_package().is_some() && request.input.reference_budget().is_none();
+    let package_owner = has_original_package_budget(&request.input);
+    let covered = system.worker_initial_set == super::super::InitialSet::Snapshots
+        && !system.initial_domain
+        && !system.probability_worker
+        && system.shared_expansions.is_none()
+        && system.worker_other_populations.is_none()
+        && system.worker_selections.len() == 1
+        && (source_owner || package_owner)
+        && request.input.source_read.is_none()
+        && request.input.claim_expansions.is_none()
+        && request.input.timed_models.is_empty()
+        && request.input.probabilistic.random_parameters().is_empty()
+        && request.input.probabilistic.rewards().is_empty()
+        && request.input.probabilistic.read_rewards().is_empty()
+        && request.input.probabilistic.workloads().is_empty()
+        && request.input.probabilistic.delays().is_empty();
+    #[cfg(feature = "engine-probe")]
+    let covered = covered && request.input.work_observer.is_none();
+    covered
+}
+
+/// Whether a checked-package input retains exactly its owner's original
+/// reference-execution budget and identity policy.
+#[implements("FR-1074-AC-6")]
+pub(super) fn has_original_package_budget(input: &super::super::ModelCheckInput<'_>) -> bool {
+    let Some(owner) = input.package_owner() else {
+        return false;
+    };
+    let Some((actual, actual_identity)) = input.reference_budget() else {
+        return false;
+    };
+    owner
+        .original_preparation_budget()
+        .is_some_and(|(original, original_identity)| {
+            std::sync::Arc::ptr_eq(original, actual) && *original_identity == actual_identity
+        })
+}
+
+/// Whether this prepared model fits the finite scalar guided-coverage route.
+///
+/// The model-test runner uses this before ordinary candidate execution so a
+/// guided request outside the supported subject shape is refused at request
+/// admission, rather than serialized later as a native-expansion failure.
+pub(super) fn supports_guided_subject(
+    system: &ModelSystem<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<bool, NotSimulated> {
+    let scalar = |ty: &ValueType| matches!(ty, ValueType::Boolean | ValueType::Int(_));
+    if !supports_explicit_snapshots(system)
+        || system.max_value_bits.load(Ordering::Relaxed) != 0
+        || system
+            .fields
+            .values()
+            .flat_map(|fields| fields.iter())
+            .any(|field| field.optional || !scalar(&field.value_type))
+    {
+        return Ok(false);
+    }
+    Ok(!system
+        .generation_domains(ctx)
+        .map_err(NotSimulated::from)?
+        .iter()
+        .any(|(_, path, ty)| matches!(path.first(), Some(1 | 2)) && !scalar(ty)))
+}
+
 pub use guided::{
     run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, GuidedCoverageCase, GuidedModelSuite,
@@ -55,7 +127,7 @@ pub struct CoverageReplayPath<'a> {
     pub steps: &'a [SimulationTraceStep<ModelTransition>],
 }
 
-/// The horizon and work allowances of one opt-in finite suite.
+/// The horizon and work allowances of one finite suite.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundedCoverageLimits {
     /// Maximum traversed edges when closing the exact feasible denominator.
@@ -123,6 +195,8 @@ pub struct BoundedCoverageReport {
     pub observed_edges: BTreeSet<Arc<ConcreteModelEdge>>,
     /// Consecutive pairs authenticated by replaying submitted paths.
     pub observed_pairs: BTreeSet<ConcreteModelPair>,
+    /// Exact outgoing successor rows in closure insertion and sampler order.
+    outgoing: OutgoingRows,
 }
 
 impl BoundedCoverageReport {
@@ -148,9 +222,12 @@ pub enum BoundedCoverageError {
     /// The native finite-model admission refused.
     #[error(transparent)]
     Admission(#[from] NotSimulated),
-    /// Path count, summed steps or a single path's horizon exceeds its bound.
-    #[error("coverage suite exceeds its submitted path bounds")]
-    SuiteLimit,
+    /// Path count exceeds its submitted bound.
+    #[error("coverage suite exceeds its submitted path-count bound")]
+    SuitePathLimit,
+    /// A path horizon or total step count exceeds its submitted bound.
+    #[error("coverage suite exceeds its submitted step bound")]
+    SuiteStepLimit,
     /// The replay-covered evidence cannot fit in the report allowance.
     #[error("replayed coverage exceeds the report allowance of {0} bytes")]
     ObservedBytes(usize),
@@ -174,6 +251,81 @@ pub enum BoundedCoverageError {
 struct CoverageSet {
     edges: BTreeSet<Arc<ConcreteModelEdge>>,
     pairs: BTreeSet<ConcreteModelPair>,
+    outgoing: OutgoingRows,
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+struct OutgoingRows {
+    states: Vec<StateKey>,
+    edges: Vec<Arc<ConcreteModelEdge>>,
+    offsets: Vec<usize>,
+}
+
+impl OutgoingRows {
+    fn begin(&mut self, state: &StateKey, remaining: &mut usize) -> Option<bool> {
+        if self.states.iter().any(|existing| existing == state) {
+            return Some(false);
+        }
+        let key_bytes = state.as_bytes().len();
+        *remaining = remaining.checked_sub(key_bytes)?;
+        let new_offsets = if self.offsets.is_empty() { 2 } else { 1 };
+        if !reserve_rows(&mut self.states, 1, remaining)
+            || !reserve_rows(&mut self.offsets, new_offsets, remaining)
+        {
+            *remaining = remaining.saturating_add(key_bytes);
+            return None;
+        }
+        self.states.push(state.clone());
+        if self.offsets.is_empty() {
+            self.offsets.push(self.edges.len());
+        }
+        Some(true)
+    }
+
+    fn finish(&mut self) {
+        self.offsets.push(self.edges.len());
+    }
+
+    fn choices(&self, state: &StateKey) -> Option<&[Arc<ConcreteModelEdge>]> {
+        let index = self.states.iter().position(|existing| existing == state)?;
+        let start = *self.offsets.get(index)?;
+        let end = *self.offsets.get(index + 1)?;
+        self.edges.get(start..end)
+    }
+
+    fn append(&mut self, edge: Arc<ConcreteModelEdge>, remaining: &mut usize) -> Option<()> {
+        if !reserve_rows(&mut self.edges, 1, remaining) {
+            return None;
+        }
+        self.edges.push(edge);
+        Some(())
+    }
+}
+
+fn reserve_rows<T>(rows: &mut Vec<T>, additional: usize, remaining: &mut usize) -> bool {
+    let Some(minimum_bytes) = additional.checked_mul(size_of::<T>()) else {
+        return false;
+    };
+    let Some(after_minimum) = remaining.checked_sub(minimum_bytes) else {
+        return false;
+    };
+    let before = rows.capacity();
+    if rows.try_reserve_exact(additional).is_err() {
+        return false;
+    }
+    let Some(allocated_bytes) = rows
+        .capacity()
+        .saturating_sub(before)
+        .checked_mul(size_of::<T>())
+    else {
+        return false;
+    };
+    let extra_bytes = allocated_bytes.saturating_sub(minimum_bytes);
+    let Some(after_allocation) = after_minimum.checked_sub(extra_bytes) else {
+        return false;
+    };
+    *remaining = after_allocation;
+    true
 }
 
 impl CoverageSet {
@@ -234,35 +386,22 @@ fn assess_with_remaining(
     limits: BoundedCoverageLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(BoundedCoverageReport, usize), BoundedCoverageError> {
-    let scalar = |ty: &ValueType| matches!(ty, ValueType::Boolean | ValueType::Int(_));
-    if !super::proposals::supports_explicit_snapshots(system)
-        || system.max_value_bits.load(Ordering::Relaxed) != 0
-        || system
-            .fields
-            .values()
-            .flat_map(|fields| fields.iter())
-            .any(|field| field.optional || !scalar(&field.value_type))
-        || system
-            .generation_domains(ctx)
-            .map_err(NotSimulated::from)?
-            .iter()
-            .any(|(_, path, ty)| matches!(path.first(), Some(1 | 2)) && !scalar(ty))
-    {
+    if !supports_guided_subject(system, ctx).map_err(BoundedCoverageError::Admission)? {
         return Err(BoundedCoverageError::UnsupportedSubject);
     }
     check_model_bounds(system, limits.position_limit, ctx)?;
-    if suite.len() > limits.max_suite_paths
-        || suite
-            .iter()
-            .try_fold(0usize, |total, path| {
-                (path.steps.len() <= limits.max_path_steps).then_some(())?;
-                total
-                    .checked_add(path.steps.len())
-                    .filter(|sum| *sum <= limits.max_suite_steps)
-            })
-            .is_none()
-    {
-        return Err(BoundedCoverageError::SuiteLimit);
+    if suite.len() > limits.max_suite_paths {
+        return Err(BoundedCoverageError::SuitePathLimit);
+    }
+    let mut total_steps = 0usize;
+    for path in suite {
+        if path.steps.len() > limits.max_path_steps {
+            return Err(BoundedCoverageError::SuiteStepLimit);
+        }
+        total_steps = total_steps
+            .checked_add(path.steps.len())
+            .filter(|sum| *sum <= limits.max_suite_steps)
+            .ok_or(BoundedCoverageError::SuiteStepLimit)?;
     }
 
     let mut remaining = limits.max_report_bytes;
@@ -320,6 +459,7 @@ fn assess_with_remaining(
             feasible_pairs: feasible.pairs,
             observed_edges: observed.edges,
             observed_pairs: observed.pairs,
+            outgoing: feasible.outgoing,
         },
         remaining,
     ))
@@ -369,6 +509,10 @@ fn close(
     // the native state. A shared state key alone cannot merge two paths.
     while let Some(current) = pending.pop_front() {
         cancelled(ctx)?;
+        let new_row = feasible
+            .outgoing
+            .begin(&current.key, bytes)
+            .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
         let successors = match order::expand(&view, &current.state, identity_limits(), ctx)
             .map_err(BoundedCoverageStop::Ordering)?
         {
@@ -400,6 +544,12 @@ fn close(
             let edge = feasible
                 .record(edge, current.incoming.as_ref(), bytes)
                 .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
+            if new_row {
+                feasible
+                    .outgoing
+                    .append(edge.clone(), bytes)
+                    .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
+            }
             if current.remaining > 1 {
                 if contexts == limits.max_contexts {
                     return Err(BoundedCoverageStop::ContextLimit(limits.max_contexts));
@@ -413,6 +563,9 @@ fn close(
                 });
             }
             previous = Some(edge);
+        }
+        if new_row {
+            feasible.outgoing.finish();
         }
     }
     cancelled(ctx)

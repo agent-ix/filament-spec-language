@@ -97,7 +97,9 @@ decisive refutation, its result remains `inconclusive`. A refutation is decisive
 contract governs the open/closed distinction in FSpec FR-191's general
 finite-domain reading.
 
-**Replay.** `fsl-replay` reproduces a refutation from the population
+**Replay.** The ordinary analysis settles from its checked evaluation of the original
+population and retains the false tuples with `checking: not-checked`.
+With independent checking requested, `fsl-replay` reproduces a refutation from the population
 document and the counterexample alone, by re-evaluating the body over the
 named traces. A counterexample whose trace identities or positions are
 edited does not reproduce.
@@ -126,7 +128,7 @@ stays incomplete, because FSpec FR-191 forbids comparing unrelated positions.
 | --- | --- | --- |
 | FR-898-AC-1 | `hyper Det using ep over t in Obs bounded 3 forall trace a forall trace b { (a.in = b.in) -> (a.out = b.out) }`, `Obs` a record `{in: Int[0, 3]; out: Int[0, 3]}`, checks and compiles to a hyperproperty node carrying `Obs`, bound 3 and the prefix. | Test (TC-2534) |
 | FR-898-AC-2 | Refusals, each at its span: `Q` naming no declaration; `Q` naming an object type; `bounded 0`; an infinite-trace profile; two quantifiers named `a`; a body reading `c`, which is not quantified; and a non-Boolean body. | Test (TC-2534) |
-| FR-898-AC-3 | Over a closed population of three traces in which equal `in` values always give equal `out` values, `Det` settles `proved`. With a third trace whose `out` differs at position 1, it settles `refuted`, naming the two traces and joint position 1. | Test (TC-2535) |
+| FR-898-AC-3 | Over a closed population of three traces in which equal `in` values always give equal `out` values, `Det` settles `proved`. With a third trace whose `out` differs at position 1, it settles `refuted`, naming the two traces and joint position 1. The ordinary analysis reports `not-checked` and retains the original false tuples without a replay receipt. An otherwise identical opt-in run retains those tuples, reports `checked` and includes the reproducing replay. | Test (TC-2535) |
 | FR-898-AC-4 | `forall trace a exists trace b { a.out = b.in }` and `exists trace b forall trace a { a.out = b.in }` over one population give different results, as FSpec FR-191-AC-2 requires. A population of four traces under `bounded 3` settles `requires-bound` naming 3. An open population with AC-3's actual violating tuple settles `refuted`; an open population with no decisive refutation settles `inconclusive`. A duplicate trace identity, including an identical repeated trace, refuses at its `identity` member. | Test (TC-2535) |
 | FR-898-AC-5 | A body that reads `a` at position 2 when trace `a` has two records leaves that tuple incomplete: the clause settles `inconclusive`, unless another tuple refutes it. | Test (TC-2535) |
 | FR-898-AC-6 | `fsl-replay` reproduces AC-3's refutation from the population and the counterexample. The counterexample with one trace identity swapped, or the joint position changed, does not reproduce. Replay applies its finite caller-owned tuple and position bounds across the search, and a denied next tuple or visit returns the common `StopRecord`; no work total is compared. Cancellation preserves its cause in that record. | Test (TC-2535) |

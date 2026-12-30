@@ -77,6 +77,7 @@ pub(super) fn hybrid_item<'a>(
     request_index: RequestIndex,
     claim: &'a OccurrenceKey,
     form: &'a HybridItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     limits: super::AnalyzeLimits,
     deadline: DeadlineSupply,
     provider_limits: crate::provider::ProviderLimits,
@@ -95,6 +96,7 @@ pub(super) fn hybrid_item<'a>(
         request_index,
         claim,
         form,
+        evidence_mode,
         limits,
         deadline,
         provider_limits,
@@ -121,6 +123,7 @@ pub(super) fn package_item<'a>(
     supply: fsl_replay::HandoffSupply<'a>,
     request_index: RequestIndex,
     form: &'a HybridItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     limits: super::AnalyzeLimits,
     deadline: DeadlineSupply,
     provider_limits: crate::provider::ProviderLimits,
@@ -131,6 +134,7 @@ pub(super) fn package_item<'a>(
         request_index,
         selected.occurrence(),
         form,
+        evidence_mode,
         limits,
         deadline,
         provider_limits,
@@ -150,11 +154,12 @@ pub(super) fn package_item<'a>(
     clippy::too_many_arguments,
     reason = "one shared execution owner retains all negotiated item controls"
 )]
-#[implements("FR-447-AC-20", "FR-751-AC-1", "FR-751-AC-8")]
+#[implements("FR-447-AC-20", "FR-750-AC-26", "FR-751-AC-1", "FR-751-AC-8")]
 fn run_item<'a>(
     request_index: RequestIndex,
     claim: &'a OccurrenceKey,
     form: &'a HybridItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     limits: super::AnalyzeLimits,
     deadline: DeadlineSupply,
     provider_limits: crate::provider::ProviderLimits,
@@ -355,7 +360,7 @@ fn run_item<'a>(
                         HybridTerminalSubject::Package(selected)
                     }
                 };
-                let settled = fsl_replay::settle::hybrid::settle_hybrid_answer(
+                let settled = fsl_replay::settle::hybrid::settle_hybrid_answer_with_evidence(
                     request_index,
                     engine.descriptor().id().clone(),
                     native_subject,
@@ -363,6 +368,7 @@ fn run_item<'a>(
                     answer.verdict,
                     certificate.as_ref(),
                     party,
+                    evidence_mode,
                     bounds,
                     &exec,
                 );

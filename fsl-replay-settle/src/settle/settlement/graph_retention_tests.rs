@@ -16,6 +16,8 @@ fn storage(bytes: u64) -> filament_exact::StorageBudget {
 fn report(value: TerminalValue) -> crate::model_check::graph_settle::StateGraphRecord {
     crate::model_check::graph_settle::StateGraphRecord {
         transfer_context: None,
+        independently_checked: false,
+        replay_reproduced: false,
         value,
         state_constraint: true,
         label: ResultLabel::Unsupported,

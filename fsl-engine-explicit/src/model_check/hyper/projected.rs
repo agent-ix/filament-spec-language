@@ -44,6 +44,12 @@ impl<'a> Run<'_, 'a> {
                         stats: totals.stats(),
                     });
                 }
+                if !self.evidence_mode.is_checked() {
+                    return Ok(HyperOutcome::HoldsProductUnchecked {
+                        reductions: None,
+                        stats: totals.stats(),
+                    });
+                }
                 Ok(HyperOutcome::Holds {
                     certificates: self.certificates(explored, ctx)?,
                     stats: totals.stats(),

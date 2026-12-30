@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::context::EvalContext;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{Combined, HyperOutcome, InstanceRecordStep, InstanceVerdict};
 use ix_trace_rs::implements;
@@ -32,12 +33,14 @@ pub fn check_hyper(
 
 pub(crate) fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
+    evidence_mode: EvidenceMode,
     used: &Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     exec: &mut EvalContext<'_>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    fsl_engine_explicit::model_check::check_hyper_capturing_reductions(
+    fsl_engine_explicit::model_check::check_hyper_capturing_reductions_with_evidence(
         request,
+        evidence_mode,
         used,
         accounting,
         combine_instances,

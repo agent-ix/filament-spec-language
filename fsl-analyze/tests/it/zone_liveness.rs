@@ -4,6 +4,7 @@
 //! replayed by FR-237.
 
 use filament_exact::{Cancel, Rational};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_replay::{
     AcceptanceSet, CertificateLocus, CertificateRejection, CertificateRule, ComponentReason,
@@ -85,6 +86,43 @@ fn a_response_claim_holds_and_a_zeno_loop_is_not_reported() {
     assert!(names(&counterexample, entry)
         .iter()
         .all(|name| name == "echo"));
+}
+
+/// EN-6's Off mode preserves the native liveness finding while skipping its
+/// proof certificate and independent replay of a concrete counterexample.
+#[test]
+fn evidence_off_preserves_liveness_result_and_counterexample() {
+    let holding = rpc_reply_loop();
+    let checked = decide(&holding);
+    let unchecked = crate::zone_search::claim_with_evidence(
+        &holding,
+        ZoneCheckLimits::default(),
+        &Cancel::new(),
+        &fsl_route::reductions::Reductions::default(),
+        EvidenceMode::Off,
+    )
+    .expect("native EN-6 check succeeds");
+    let ZoneCheckOutcome::Holds { certificate, .. } = checked else {
+        panic!("checked liveness run holds");
+    };
+    let ZoneCheckOutcome::HoldsUnchecked { non_zeno, .. } = unchecked else {
+        panic!("Off liveness run holds without certificate evidence");
+    };
+    assert_eq!(non_zeno, certificate.non_zeno);
+
+    let refuting = late_serve(false, "fair weak M::Call::serve;");
+    let checked = decide(&refuting);
+    let unchecked = crate::zone_search::claim_with_evidence(
+        &refuting,
+        ZoneCheckLimits::default(),
+        &Cancel::new(),
+        &fsl_route::reductions::Reductions::default(),
+        EvidenceMode::Off,
+    )
+    .expect("native EN-6 check succeeds");
+    let checked = violated(checked);
+    let unchecked = violated(unchecked);
+    assert_eq!(unchecked, checked);
 }
 
 /// FR-240-AC-1's variant of [`response`] over `Rpc` with `T = 4 ms`, where

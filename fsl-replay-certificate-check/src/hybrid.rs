@@ -354,6 +354,20 @@ impl SolverResult {
         certificate: Option<&HybridCertificate>,
         bounds: HybridBounds<'_>,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
+        self.settle_certified_for_with_record(input, certificate, bounds, true)
+    }
+
+    /// [`Self::settle_certified_for`] without retaining a portable certificate
+    /// record. Certificate parsing and every check needed to establish the
+    /// result still run; only `CertificateRecord` construction is omitted.
+    #[implements("FR-750-AC-26", "FR-751-AC-11")]
+    pub fn settle_certified_for_with_record(
+        &self,
+        input: HybridInput<'_>,
+        certificate: Option<&HybridCertificate>,
+        bounds: HybridBounds<'_>,
+        retain_certificate_record: bool,
+    ) -> Result<HybridSettlement, HybridReplayRefusal> {
         let meter = HybridCheck::replay(bounds.replay);
         let value = match claim_horizon(input.claim(), &meter)
             .and_then(|claim| self.terminal_value(&claim, &meter))
@@ -369,7 +383,13 @@ impl SolverResult {
         let Some(trace) = self.outcome.trace() else {
             let mut settled = HybridSettlement::without_counterexample(value);
             if let Some(certificate) = certificate {
-                self.certify_proof(input, certificate, &mut settled, bounds)?;
+                self.certify_proof(
+                    input,
+                    certificate,
+                    &mut settled,
+                    bounds,
+                    retain_certificate_record,
+                )?;
             }
             return Ok(settled);
         };
@@ -378,7 +398,9 @@ impl SolverResult {
             TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
         ) {
             let mut settled = HybridSettlement::without_counterexample(value);
-            settled.certificate = certificate.map(CertificateRecord::unchecked);
+            if retain_certificate_record {
+                settled.certificate = certificate.map(CertificateRecord::unchecked);
+            }
             return Ok(settled);
         }
         let exhausted =
@@ -393,7 +415,9 @@ impl SolverResult {
                 return Ok(HybridSettlement {
                     value: TerminalValue::Refuted,
                     counterexample: Some(*counterexample),
-                    certificate: certificate.map(CertificateRecord::unchecked),
+                    certificate: retain_certificate_record
+                        .then(|| certificate.map(CertificateRecord::unchecked))
+                        .flatten(),
                 });
             }
             Ok(ExactReplay::NotReproduced { at, check }) => {
@@ -403,7 +427,9 @@ impl SolverResult {
             Err(HybridReplayRefusal::Stopped { stop }) => return Ok(exhausted(stop)),
             Err(refusal) => return Err(refusal),
         };
-        let mut record = certificate.map(CertificateRecord::unchecked);
+        let mut record = retain_certificate_record
+            .then(|| certificate.map(CertificateRecord::unchecked))
+            .flatten();
         if matches!(exact, Some(ExactRecord::NotExact)) {
             match run_witness(input, certificate, trace, bounds)? {
                 Witnessed::Absent => {}
@@ -414,16 +440,22 @@ impl SolverResult {
                             kind: decisive.kind,
                             trace: copy_trace(trace, &meter)?,
                         }),
-                        certificate: certificate.map(CertificateRecord::accepted),
+                        certificate: retain_certificate_record
+                            .then(|| certificate.map(CertificateRecord::accepted))
+                            .flatten(),
                     });
                 }
                 Witnessed::Rejected(at, rule) => {
-                    record = certificate
-                        .map(|certificate| {
-                            RejectedCertificatePointer::admit(rule, at, bounds)
-                                .map(|at| CertificateRecord::rejected(certificate, rule, at))
-                        })
-                        .transpose()?;
+                    record = if retain_certificate_record {
+                        certificate
+                            .map(|certificate| {
+                                RejectedCertificatePointer::admit(rule, at, bounds)
+                                    .map(|at| CertificateRecord::rejected(certificate, rule, at))
+                            })
+                            .transpose()?
+                    } else {
+                        None
+                    };
                 }
                 Witnessed::Stopped(stop) => {
                     let mut settled = exhausted(stop);
@@ -457,8 +489,11 @@ impl SolverResult {
         certificate: &HybridCertificate,
         settled: &mut HybridSettlement,
         bounds: HybridBounds<'_>,
+        retain_certificate_record: bool,
     ) -> Result<(), HybridReplayRefusal> {
-        settled.certificate = Some(CertificateRecord::unchecked(certificate));
+        if retain_certificate_record {
+            settled.certificate = Some(CertificateRecord::unchecked(certificate));
+        }
         let TerminalValue::Proved { certification, .. } = &mut settled.value else {
             return Ok(());
         };
@@ -491,7 +526,9 @@ impl SolverResult {
         match outcome {
             CertificateOutcome::Accepted(_) => {
                 *certification = Certification::Certified;
-                settled.certificate = Some(CertificateRecord::accepted(certificate));
+                if retain_certificate_record {
+                    settled.certificate = Some(CertificateRecord::accepted(certificate));
+                }
             }
             CertificateOutcome::Rejected(rejection) => {
                 let rule = rejection.rule;
@@ -501,7 +538,9 @@ impl SolverResult {
                         rule: CertificateRule::Hybrid(rule),
                         at: at.0.clone(),
                     });
-                settled.certificate = Some(CertificateRecord::rejected(certificate, rule, at));
+                if retain_certificate_record {
+                    settled.certificate = Some(CertificateRecord::rejected(certificate, rule, at));
+                }
             }
         }
         Ok(())
@@ -836,6 +875,7 @@ impl HybridSettlement {
             counterexample,
             None,
             bounds,
+            true,
         )
     }
 
@@ -872,7 +912,33 @@ impl HybridSettlement {
         certificate: Option<&HybridCertificate>,
         bounds: HybridBounds<'_>,
     ) -> Result<Self, HybridReplayRefusal> {
-        Self::from_provider_certified_inner(input, counterexample, certificate, bounds)
+        Self::from_provider_certified_for_with_record(
+            input,
+            counterexample,
+            certificate,
+            bounds,
+            true,
+        )
+    }
+
+    /// [`Self::from_provider_certified_for`] without retaining a portable
+    /// certificate record. Exact replay and any witness check that determines
+    /// the result remain active.
+    #[implements("FR-750-AC-26", "FR-751-AC-11")]
+    pub fn from_provider_certified_for_with_record(
+        input: HybridInput<'_>,
+        counterexample: HybridCounterexample,
+        certificate: Option<&HybridCertificate>,
+        bounds: HybridBounds<'_>,
+        retain_certificate_record: bool,
+    ) -> Result<Self, HybridReplayRefusal> {
+        Self::from_provider_certified_inner(
+            input,
+            counterexample,
+            certificate,
+            bounds,
+            retain_certificate_record,
+        )
     }
 
     fn from_provider_certified_inner(
@@ -880,9 +946,12 @@ impl HybridSettlement {
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
         bounds: HybridBounds<'_>,
+        retain_certificate_record: bool,
     ) -> Result<Self, HybridReplayRefusal> {
         let exhausted = |stop: Box<StopRecord>| Self::without_counterexample(stopped_value(stop));
-        let unchecked = certificate.map(CertificateRecord::unchecked);
+        let unchecked = retain_certificate_record
+            .then(|| certificate.map(CertificateRecord::unchecked))
+            .flatten();
         let settle = |value, certificate| Self {
             value,
             counterexample: None,
@@ -930,7 +999,9 @@ impl HybridSettlement {
                 match run_witness(input, certificate, &counterexample.trace, bounds)? {
                     Witnessed::Absent => Ok(settle(not_exact(counterexample), unchecked)),
                     Witnessed::Accepted(decisive) => {
-                        let record = certificate.map(CertificateRecord::accepted);
+                        let record = retain_certificate_record
+                            .then(|| certificate.map(CertificateRecord::accepted))
+                            .flatten();
                         let agreed =
                             match witness_agrees(&counterexample.kind, &decisive, bounds.replay) {
                                 Ok(agreed) => agreed,
@@ -955,12 +1026,17 @@ impl HybridSettlement {
                         }
                     }
                     Witnessed::Rejected(at, rule) => {
-                        let record = certificate
-                            .map(|certificate| {
-                                RejectedCertificatePointer::admit(rule, at, bounds)
-                                    .map(|at| CertificateRecord::rejected(certificate, rule, at))
-                            })
-                            .transpose()?;
+                        let record = if retain_certificate_record {
+                            certificate
+                                .map(|certificate| {
+                                    RejectedCertificatePointer::admit(rule, at, bounds).map(|at| {
+                                        CertificateRecord::rejected(certificate, rule, at)
+                                    })
+                                })
+                                .transpose()?
+                        } else {
+                            None
+                        };
                         Ok(settle(not_exact(counterexample), record))
                     }
                     Witnessed::Stopped(stop) => {

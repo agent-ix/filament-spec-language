@@ -1,0 +1,70 @@
+# QSL-5114 results
+
+TLC evidence is independent of the FSL route observations. All TLC runs used
+the official TLA+ Tools 2.0 build dated 2026-12-27 (revision
+`52a6ba2d8259ab43c365cc525d4f36e4da2986c9`), `tla2tools.jar` (SHA-256
+`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`) in
+`eclipse-temurin:21-jre-noble` (Eclipse Adoptium 21.0.13.1), one worker,
+`-fp 0 -deadlock -cleanup -noGenerateSpecTE`, with a 4 GiB heap. The executable
+was run in Docker because the host has no Java or TLC executable. Generated
+and distinct totals below are copied from TLC output. A count is a closure
+reference only for a completed search.
+
+| Family | FSL input | TLA module / config | Selected property | TLC result | TLC exit | Generated | Distinct closure states | FSL public route |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
+| Hanoi, N=3 | `Hanoi.native` + initial doc | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Die Hard, 5/3 gallon | `DieHard.native` + initial doc | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Coffee Can, max 4 beans | `CoffeeCan.native` + initial docs | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Dining Philosophers, N=3 | `DiningPhilosophers.native` + initial doc | `DiningPhilosophers.tla` / `DiningPhilosophers.cfg` | `TypeOK`, `NoDeadlock` | hold; completed | 0 | 23 | 12 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Dijkstra mutual exclusion, 2 processes | `DijkstraMutex.native` + initial docs | `DijkstraMutex.tla` / `DijkstraMutex.cfg` | `MutualExclusion` | holds; completed | 0 | 1,322 | 660 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| EWD426 token stabilization, N=3, M=3 | `TokenRing.native` + initial docs | `TokenRing.tla` / `TokenRing.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 72 | 27 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| PaxosCommit, 1 RM, 1 acceptor, 2 ballots | `PaxosCommit.native` + initial doc | `PaxosCommit.tla` / `PaxosCommit.cfg` | `PCTypeOK` | holds; completed | 0 | 167 | 45 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Resource Allocator, 2 clients, 1 resource | `SimpleAllocator.native` + initial doc | `SimpleAllocator.tla` / `SimpleAllocator.cfg` | `TypeInvariant`, `ResourceMutex` | hold; completed | 0 | 15 | 8 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| German cache, 2 nodes, 2 data values | `MCGermanData.native` + initial docs | `MCGermanData.tla` / `MCGermanData.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 9,914 | 3,390 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Blocking Queue, 2 producers, 2 consumers, capacity 1 | `BlockingQueue.native` + initial doc | `BlockingQueue.tla` / `BlockingQueue.cfg` | `Invariant`, `TypeInv` (safety subset) | hold; completed | 0 | 97 | 36 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Paxos, finite one-acceptor safety instance | `MCPaxos.native` + initial doc | `MCPaxos.tla` / `MCPaxos.cfg` | `Inv1` (`TypeOK`) | holds; completed | 0 | 82 | 25 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Raft, 1 server, empty value set, term/message bounded | `raft.native` + initial doc | `raft.tla` / `raft.cfg` | `ServerStateTypeOK` | holds; completed | 0 | 57 | 16 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+
+The TLC invocation for each row was:
+
+```sh
+docker run --rm -v "$PWD:/work" \
+  -w /work/fsl-bench/models/qsl-5114 eclipse-temurin:21-jre-noble \
+  java -Xms64m -Xmx4g -XX:ActiveProcessorCount=1 \
+  -cp /work/target/tla2tools.jar tlc2.TLC \
+  -workers 1 -fp 0 -deadlock \
+  -metadir /work/target/tlc/qsl-5114/<family> -cleanup -noGenerateSpecTE \
+  -config <module>.cfg <module>.tla
+```
+
+The FSL route was not run. `native-analyze/1` accepts model sources encoded as
+`semantic-ir/2.0.0` or `native-model-unit/1`. The native model-unit route needs
+a domain source with a `domain` declaration immediately after the language
+declaration, a separate rule-program source that imports that domain, and
+initial snapshot documents. This corpus has combined `.native` domain and
+rule sources plus snapshot sidecars; it has no prepared request using the
+accepted model-source forms and no successful admission evidence for these
+inputs. The public `fsl` executable is absent on titan; `fsl-command` in this
+repository is a library crate, not a binary. These route observations are not
+FSL results.
+
+For Hanoi, the working directory was `fsl-bench/models/qsl-1907` and the
+configuration path was `/work/fsl-bench/models/qsl-5114/Hanoi.cfg`. The
+Die Hard property run used `DieHard.cfg`; its closure run used
+`DieHard-closure.cfg`. Raw output was retained under the ignored
+`target/tlc-*.log` files in the assigned worktree. The final PaxosCommit run
+used the reduced one-RM/one-acceptor config; its raw output is
+`target/tlc-PaxosCommit-small.log`.
+
+For Die Hard, the property run checked `TypeOK` and `NotSolved`; `TypeOK`
+held and TLC found the intended 4-gallon solution, violating `NotSolved`. The
+run stopped at 14 distinct states. `DieHard-closure.cfg` keeps the same `Spec`
+and model with only `NotSolved` omitted and completed at 16 distinct states
+(97 generated).
+
+Raft uses an explicit finite safety subset in `raft.cfg`: one server, no client
+values, term numbers at most 2, empty logs and zero commit indexes, at most one
+message key and at most one copy per message. The one-server bound disables
+self `AppendEntries`; the empty value set disables client requests. Vote RPCs,
+timeouts, restart, network drop and election remain in the transition system.
+The final Raft run output is `target/tlc-raft-small.log`.

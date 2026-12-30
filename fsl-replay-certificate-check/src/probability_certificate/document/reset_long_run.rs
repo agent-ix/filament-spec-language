@@ -3406,10 +3406,10 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let mut cx = Context::new(limits, cancel, meter);
         let (document, graph, bound) = match checked_subject(system, claims, item, bytes, &mut cx) {
             Ok(SubjectCheck::Checked(document, graph, bound)) => (document, graph, bound),
@@ -3471,7 +3471,7 @@ pub(super) fn check(
                 certificate: ExactProbabilityCertificate {
                     values: document.certificate.values,
                 },
-                document: Some(bytes.into()),
+                document: meter.copy_document(bytes),
                 bound: None,
                 policy: Vec::new(),
             },

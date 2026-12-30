@@ -1,0 +1,24 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+object Can {
+  black: Int[0, 4];
+  white: Int[0, 4];
+  population cans;
+  operation terminate() modifies self.black, self.white;
+  operation pickBlackPair() modifies self.black;
+  operation pickWhitePair() modifies self.black, self.white;
+  operation pickMixedPair() modifies self.black;
+}
+pre BlackPair using v on Can::pickBlackPair { self.black >= 2 and self.black + self.white > 1 }
+pre WhitePair using v on Can::pickWhitePair { self.white >= 2 and self.black + self.white > 1 }
+pre MixedPair using v on Can::pickMixedPair { self.black >= 1 and self.white >= 1 }
+invariant TypeInvariant using v on Can at current { self.black >= 0 and self.black <= 4 and self.white >= 0 and self.white <= 4 }
+post PickBlackPair using v on Can::pickBlackPair { self.black = pre(self.black) - 1 }
+post PickWhitePair using v on Can::pickWhitePair {
+  self.black = pre(self.black) + 1 and self.white = pre(self.white) - 2
+}
+post PickMixedPair using v on Can::pickMixedPair { self.black = pre(self.black) - 1 }
+pre TerminalCan using v on Can::terminate { self.black + self.white = 1 }
+post TerminalNoOp using v on Can::terminate {
+  self.black = pre(self.black) and self.white = pre(self.white)
+}

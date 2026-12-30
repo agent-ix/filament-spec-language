@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Consuming-use rows from original compiler captures, without occurrence joins.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    collections::BTreeSet,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use filament_contract_model::{
-    CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTraversalBudget,
-    CheckedUseLocation, CheckedUseLocationRoot, CheckedUseSemanticLocation,
+    CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
+    CheckedTraversalBudget, CheckedUseLocation, CheckedUseLocationRoot, CheckedUseSemanticLocation,
 };
 use filament_exact::{length_amount, LimitKind, NodeKey};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -45,7 +48,16 @@ pub(super) struct UseGraph<'a> {
     pub substitutions: &'a [(NodeKey, NodeKey)],
     pub omitted_keys: &'a [&'a NodeKey],
     pub source_map: &'a [CheckedSourceMapEntry],
-    pub excluded_regions: &'a [CheckedSourceRegion],
+    pub excluded_reset_equality_keys: &'a BTreeSet<NodeKey>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub probe: &'a mut dyn super::EmitProbe,
+}
+
+#[derive(Clone, Copy)]
+struct ExcludedRegion<'a> {
+    source: &'a CheckedSourceRef,
+    start: u64,
+    end: u64,
 }
 
 /// Materialize complete rows under the invocation's single producer allowance.
@@ -71,7 +83,9 @@ pub(super) fn checked_use_locations(
         substitutions,
         omitted_keys,
         source_map,
-        excluded_regions,
+        excluded_reset_equality_keys,
+        #[cfg(any(test, feature = "test-support"))]
+        probe,
     } = graph_rows;
     let mut rows = Vec::new();
     let mut structural_roots = Vec::new();
@@ -86,6 +100,20 @@ pub(super) fn checked_use_locations(
     if nodes.len() != canonical_keys.len() || source_map.len() != source_keys.len() {
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
+    let (excluded_regions, ordered_regions, source_region_count) = excluded_reset_regions(
+        source_map,
+        source_keys,
+        excluded_reset_equality_keys,
+        budget,
+    )?;
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = (ordered_regions, source_region_count);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(super::EmitProbeEvent::ResetRegionIndex {
+        ordered: ordered_regions,
+        source_regions: source_region_count,
+        merged_regions: excluded_regions.len(),
+    });
     let mut canonical = Vec::new();
     let mut order = SourceUseKeyOrder::new();
     let mut canonical_classes = Vec::new();
@@ -193,13 +221,13 @@ pub(super) fn checked_use_locations(
                 start: selected_region.start(),
                 end: selected_region.end(),
             };
-            if excludes_region(excluded_regions, &region, budget, locus)? {
-                continue;
-            }
             let class = order
                 .class(selected.application, budget, locus)
                 .map_err(super::source_use_refusal)?;
             let application_key = canonical_position(&canonical, class, budget, locus)?;
+            if excludes_reset_region(&excluded_regions, &region, budget, locus)? {
+                continue;
+            }
             let application = &nodes[application_key].node_id;
             let occurrence = checked_occurrence(selected.occurrence)
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -318,12 +346,111 @@ pub(super) fn checked_use_locations(
     Ok(rows)
 }
 
-/// Whether a selected source use lies within one projected reset expression.
-/// The regions are sorted and merged by source identity and range, so this
-/// predecessor lookup is logarithmic and every comparison is charged.
+/// Build a compact index of selected reset regions. Canonical source-map order
+/// streams directly into the merged index. Only unordered groups need a
+/// temporary vector of borrowed rows to resolve their order.
 #[implements("FR-531-AC-68", "FR-940-AC-29")]
-fn excludes_region(
-    excluded: &[CheckedSourceRegion],
+fn excluded_reset_regions<'a>(
+    source_map: &'a [CheckedSourceMapEntry],
+    source_keys: &[NodeKey],
+    excluded_keys: &BTreeSet<NodeKey>,
+    budget: &mut impl UseProducerBudget,
+) -> Result<(Vec<ExcludedRegion<'a>>, bool, usize), EmitRefusal> {
+    if excluded_keys.is_empty() {
+        return Ok((Vec::new(), true, 0));
+    }
+    if source_map.len() != source_keys.len() {
+        return Err(EmitRefusal::SourceMapInvariant);
+    }
+    let mut ordered = true;
+    let mut previous: Option<&CheckedSourceRegion> = None;
+    let mut source_region_count = 0_usize;
+    for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
+        budget.visit(1, SourceUseLocus::SourceMap(index))?;
+        if !excluded_keys.contains(key) {
+            continue;
+        }
+        for region in &entry.regions {
+            budget.visit(1, SourceUseLocus::SourceMap(index))?;
+            if previous.is_some_and(|last| compare_regions(last, region).is_gt()) {
+                ordered = false;
+            }
+            previous = Some(region);
+            source_region_count = source_region_count.checked_add(1).ok_or_else(|| {
+                super::source_use_refusal(fsl_semantics::check::SourceUseRefusal::SizeOverflow(
+                    SourceUseLocus::SourceMap(index),
+                ))
+            })?;
+        }
+    }
+    let mut merged = Vec::new();
+    if ordered {
+        for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
+            budget.visit(1, SourceUseLocus::SourceMap(index))?;
+            if excluded_keys.contains(key) {
+                for region in &entry.regions {
+                    push_merged(
+                        &mut merged,
+                        region,
+                        budget,
+                        SourceUseLocus::SourceMap(index),
+                    )?;
+                }
+            }
+        }
+        return Ok((merged, true, source_region_count));
+    }
+
+    let mut unordered = Vec::new();
+    for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
+        budget.visit(1, SourceUseLocus::SourceMap(index))?;
+        if excluded_keys.contains(key) {
+            for region in &entry.regions {
+                reserve_slot(&mut unordered, budget, SourceUseLocus::SourceMap(index))?;
+                unordered.push(region);
+            }
+        }
+    }
+    unordered.sort_unstable_by(|left, right| compare_regions(left, right));
+    for region in unordered {
+        push_merged(&mut merged, region, budget, SourceUseLocus::Root(0))?;
+    }
+    Ok((merged, false, source_region_count))
+}
+
+fn compare_regions(left: &CheckedSourceRegion, right: &CheckedSourceRegion) -> std::cmp::Ordering {
+    left.source
+        .cmp(&right.source)
+        .then(left.start.cmp(&right.start))
+        .then(left.end.cmp(&right.end))
+}
+
+fn push_merged<'a>(
+    merged: &mut Vec<ExcludedRegion<'a>>,
+    region: &'a CheckedSourceRegion,
+    budget: &mut impl UseProducerBudget,
+    locus: SourceUseLocus,
+) -> Result<(), EmitRefusal> {
+    budget.visit(1, locus)?;
+    if let Some(previous) = merged.last_mut() {
+        if previous.source == &region.source && region.start <= previous.end {
+            previous.end = previous.end.max(region.end);
+            return Ok(());
+        }
+    }
+    reserve_slot(merged, budget, locus)?;
+    merged.push(ExcludedRegion {
+        source: &region.source,
+        start: region.start,
+        end: region.end,
+    });
+    Ok(())
+}
+
+/// Whether a source use falls inside one of the merged reset intervals.
+#[implements("FR-531-AC-68", "FR-940-AC-29")]
+fn excludes_reset_region(
+    excluded: &[ExcludedRegion<'_>],
     region: &CheckedSourceRegion,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
@@ -333,7 +460,7 @@ fn excludes_region(
     while low < high {
         budget.visit(1, locus)?;
         let middle = low + (high - low) / 2;
-        let candidate = &excluded[middle];
+        let candidate = excluded[middle];
         let order = candidate
             .source
             .cmp(&region.source)
@@ -348,7 +475,7 @@ fn excludes_region(
         return Ok(false);
     };
     budget.visit(1, locus)?;
-    Ok(candidate.source == region.source
+    Ok(candidate.source == &region.source
         && candidate.start <= region.start
         && region.end <= candidate.end)
 }

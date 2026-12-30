@@ -18,7 +18,7 @@ use fsl_replay::CertificationPolicy;
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
 mod frame;
-mod model_test;
+pub(crate) mod model_test;
 mod plan;
 
 /// The FR-517 files a `{directory}` selection reads.
@@ -2451,6 +2451,7 @@ fn settle_value_call(
         })?;
     fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
         PackageRun {
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             package: bare,
             package_bytes: bytes,
             supply: fsl_replay::HandoffSupply {

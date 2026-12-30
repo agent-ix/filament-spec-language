@@ -412,6 +412,7 @@ fn package_release_backing_admits_task_product_candidates() {
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
             ),
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
             source_observation: None,
         },

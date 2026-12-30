@@ -2,6 +2,7 @@
 //! Public settlement paths and the remaining coordinated zone adapter.
 
 pub use fsl_replay_base::statistical::settle::vocabulary::UnsettledRefusal;
+pub use fsl_replay_settle::model_check::finite_hyper;
 pub use fsl_replay_settle::result::wire::replay::replay_result_function_json;
 pub use fsl_replay_settle::settle::closed_form::{closed_form_terminal, ClosedFormTerminalRefusal};
 pub use fsl_replay_settle::settle::zone_check;
@@ -28,7 +29,7 @@ pub mod model_check {
     /// Native state-graph completion and refutation settlement.
     pub mod graph_settle {
         pub use fsl_replay_settle::model_check::graph_settle::{
-            settle_graph_refutation, settle_timed_graph_completion,
+            settle_graph_refutation, settle_timed_graph_completion, settle_timed_graph_unchecked,
         };
     }
 
@@ -60,7 +61,8 @@ pub mod composition {
 /// Hybrid answer settlement against the original selected claim.
 pub mod hybrid {
     pub use fsl_replay_settle::settle::hybrid::{
-        settle_hybrid_answer, HybridTerminalRefusal, HybridTerminalSubject,
+        settle_hybrid_answer, settle_hybrid_answer_with_evidence, HybridTerminalRefusal,
+        HybridTerminalSubject,
     };
 }
 

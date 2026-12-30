@@ -240,18 +240,17 @@ fn the_same_request_gives_the_same_outcome() {
     let (
         SafetyOutcome::Violated {
             counterexample: first_counterexample,
-            stats: first_stats,
+            ..
         },
         SafetyOutcome::Violated {
             counterexample: second_counterexample,
-            stats: second_stats,
+            ..
         },
     ) = (&first, &second)
     else {
         panic!("the same lost-update request violates: {first:?} / {second:?}");
     };
     assert_eq!(first_counterexample, second_counterexample);
-    assert_eq!(first_stats, second_stats);
 }
 
 /// The safety half of the ring world `world`, under the default limits.

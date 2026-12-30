@@ -13,11 +13,13 @@ use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput, PopulationUniverse,
     SubjectRunLimits,
 };
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_package_base::CheckedPackage;
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, DocumentRef};
 
+use super::check::DocumentCheckScope;
 use super::{
     bind_claim, instancing_outcome, CertificateRole, ExactProbabilityCertificate,
     ExactProbabilityCertificateCheck, ExactProbabilityGraphError, OnEachOutcome,
@@ -124,6 +126,7 @@ impl<P: Copy + PartialEq> PhaseProbe<P> {
 /// The `ModelSystem` of one checked package, built by the checker.
 pub struct ProbabilityCheckSubject<'p> {
     system: ModelSystem<'p>,
+    evidence_mode: EvidenceMode,
 }
 
 type Claims<'c> = &'c [CheckedProbabilisticClaim];
@@ -157,7 +160,10 @@ impl<'p> ProbabilityCheckSubject<'p> {
         input: ProbabilitySubjectInput<'p>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(ModelCheckInput::source(package), input, ctx).map(|system| Self { system })
+        Self::build(ModelCheckInput::source(package), input, ctx).map(|system| Self {
+            system,
+            evidence_mode: EvidenceMode::Checked,
+        })
     }
 
     /// The subject constructor of the package route: builds the system from
@@ -170,7 +176,18 @@ impl<'p> ProbabilityCheckSubject<'p> {
         input: ProbabilitySubjectInput<'p>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(owner.input(), input, ctx).map(|system| Self { system })
+        Self::build(owner.input(), input, ctx).map(|system| Self {
+            system,
+            evidence_mode: EvidenceMode::Checked,
+        })
+    }
+
+    /// Choose whether document validation retains portable certificate bytes.
+    /// Mathematical checks and typed acceptance are identical in either mode.
+    #[must_use]
+    pub fn with_evidence_mode(mut self, mode: EvidenceMode) -> Self {
+        self.evidence_mode = mode;
+        self
     }
 
     /// Settle the exact `on each` profile over the subject built by this
@@ -212,7 +229,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         super::document::on_each_outcome(&self.system, claims, item, limits, max_paths, cancel)
     }
 
-    /// `check_probability_certificate_document` over this subject.
+    /// Check a document as the claim side over this subject.
     ///
     /// # Errors
     /// The checker's document refusals.
@@ -224,14 +241,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
     ) -> Check {
-        super::check_probability_certificate_document(
-            &self.system,
-            claims,
-            item,
-            bytes,
-            limits,
-            cancel,
-        )
+        self.check_document_as(claims, item, bytes, CertificateRole::Claim, limits, cancel)
     }
 
     /// `check_probability_certificate_document_as` over this subject.
@@ -255,6 +265,10 @@ impl<'p> ProbabilityCheckSubject<'p> {
             role,
             limits,
             cancel,
+            DocumentCheckScope {
+                work: None,
+                mode: self.evidence_mode,
+            },
         )
     }
 
@@ -273,7 +287,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
         work: &ProbabilityCheck<'_>,
     ) -> Check {
-        super::check_probability_certificate_document_as_with_work_scope(
+        super::check_probability_certificate_document_as(
             &self.system,
             claims,
             item,
@@ -281,7 +295,10 @@ impl<'p> ProbabilityCheckSubject<'p> {
             role,
             limits,
             cancel,
-            work,
+            DocumentCheckScope {
+                work: Some(work),
+                mode: self.evidence_mode,
+            },
         )
     }
 

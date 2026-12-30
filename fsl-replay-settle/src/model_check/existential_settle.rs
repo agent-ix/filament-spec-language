@@ -9,7 +9,7 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_certificate_check::certificate::product::ProductInputs as _;
 use ix_trace_rs::implements;
 
-use super::graph_settle::{StateGraphMethod, StateGraphRecord};
+use super::graph_settle::{record_of, StateGraphMethod, StateGraphRecord};
 use super::settle::{
     row_failed, row_inconclusive, row_proof, row_proved, row_refused, row_refuted, row_stopped_run,
     row_stopped_shared_run, Row,
@@ -126,6 +126,111 @@ pub fn settle_package_existential(
     settle_existential_from(request, instance, method, output_owner, ctx)
 }
 
+/// Publish the exact HP-5 producer's terminal row and original concrete finding.
+///
+/// # Errors
+/// Returns the original typed refusal if the instance binding cannot be read
+/// from the admitted model.
+#[implements("FR-181-AC-5", "FR-181-AC-12")]
+pub fn settle_existential_unchecked(
+    system: &ModelSystem<'_>,
+    clause: &CheckedHyperClause,
+    instance: ExistentialInstanceOutcome,
+    method: &StateGraphMethod,
+    ctx: &EvalContext<'_>,
+) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
+    let (instance, over) = bind_checked(instance, clause, |ty| {
+        system.claim_instances(ty, ctx.bounds(), ctx.builder())
+    })?;
+    let mut evidence = None;
+    let mut end = None;
+    let mut undefined = None;
+    let row = match instance.outcome {
+        ExistentialOutcome::Witnessed { lassos } => {
+            let sources = lassos
+                .iter()
+                .map(|witness| witness.source.clone())
+                .collect();
+            evidence = Some(GraphEvidence::Witness {
+                paths: lassos
+                    .into_iter()
+                    .map(|witness| (WitnessPath::Lasso(witness.lasso), witness.source))
+                    .collect(),
+                over,
+            });
+            row_proof(
+                ProofBasis::Witness { sources },
+                Certification::Uncertified,
+                SettlementBasis::DecisiveWitness,
+            )
+        }
+        ExistentialOutcome::WitnessedUnchecked {
+            lassos,
+            end: run_end,
+            ..
+        } => {
+            end = Some(run_end);
+            let sources = lassos
+                .iter()
+                .map(|witness| witness.source.clone())
+                .collect();
+            evidence = Some(GraphEvidence::Witness {
+                paths: lassos
+                    .into_iter()
+                    .map(|witness| (WitnessPath::Lasso(witness.lasso), witness.source))
+                    .collect(),
+                over,
+            });
+            row_inconclusive(InconclusiveCause::WellDefinednessUnchecked { sources })
+        }
+        ExistentialOutcome::ClosedWitnessed { paths } => {
+            let sources = vec![WitnessSource::Explored; paths.len()];
+            evidence = Some(GraphEvidence::Witness {
+                paths: paths
+                    .into_iter()
+                    .map(|path| (WitnessPath::Path(path), WitnessSource::Explored))
+                    .collect(),
+                over,
+            });
+            row_proof(
+                ProofBasis::Witness { sources },
+                Certification::Uncertified,
+                SettlementBasis::DecisiveWitness,
+            )
+        }
+        ExistentialOutcome::Trapped { stem } => {
+            evidence = Some(GraphEvidence::Trap {
+                stem,
+                closure: TrapClosure::Product,
+                over,
+            });
+            row_refuted(SettlementBasis::EngineFinding)
+        }
+        ExistentialOutcome::Undefined {
+            stem,
+            undefined: finding,
+        } => {
+            let found = graph_undefined(clause, finding, |name| {
+                contract_location(system.input().source, name)
+            });
+            undefined = Some(found.clone());
+            evidence = Some(GraphEvidence::Undefined {
+                stem,
+                undefined: found,
+                over,
+            });
+            row_refuted(SettlementBasis::EngineFinding)
+        }
+        outcome => undecided_row(outcome, method),
+    };
+    Ok(ExistentialRecord {
+        record: record_of(row, instance.walks_stopped, method, end, undefined),
+        instance: instance.instance,
+        evidence,
+        original: None,
+    })
+}
+
 #[derive(Clone, Copy)]
 struct ExistentialRequest<'r, 'a> {
     original: &'r ProductClosureRequest<'a>,
@@ -168,12 +273,43 @@ impl ExistentialRequest<'_, '_> {
         &self,
         name: &str,
     ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-        self.checked_package()?
-            .checked()
-            .state_clauses()
-            .iter()
-            .find(|candidate| candidate.name() == name)
-            .map(|candidate| candidate.body().root().location().clone())
+        contract_location(self.checked_package(), name)
+    }
+}
+
+fn contract_location(
+    package: Option<&fsl_package::CheckedPackage>,
+    name: &str,
+) -> Option<filament_semantic_value::location::ExpressionLocation> {
+    package?
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|candidate| candidate.name() == name)
+        .map(|candidate| candidate.body().root().location().clone())
+}
+
+fn graph_undefined(
+    clause: &CheckedHyperClause,
+    finding: fsl_replay_base::model_check::counterexample::UndefinedEvaluation,
+    contract_location: impl FnOnce(
+        &str,
+    ) -> Option<filament_semantic_value::location::ExpressionLocation>,
+) -> GraphUndefined {
+    use filament_checked::model::state_graph::PredicateRole;
+    let contract = matches!(finding.site.locus, UndefinedLocus::Contract(_));
+    GraphUndefined {
+        predicate: (!contract).then_some(PredicateRole::Target),
+        transition: finding.site.transition,
+        state_key: finding.site.state_key,
+        locus: match finding.site.locus {
+            UndefinedLocus::Atom(atom) => clause
+                .condition(atom)
+                .map(|condition| condition.body().root().location().clone()),
+            UndefinedLocus::Contract(name) => contract_location(&name),
+            _ => None,
+        },
+        cause: finding.cause,
     }
 }
 
@@ -530,15 +666,6 @@ fn settle_existential_read(
                 ctx,
             )?
         }
-        ExistentialOutcome::FingerprintComplete {
-            fingerprint_bits,
-            fingerprint_seed,
-            fingerprint_key_inputs,
-        } => row_inconclusive(InconclusiveCause::FingerprintCollisionBound {
-            fingerprint_bits,
-            fingerprint_seed,
-            fingerprint_key_inputs,
-        }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
             return Err(ProductClosureRefusal::Input("HP-5-closed-witness").into());
         }
@@ -558,22 +685,11 @@ fn settle_existential_read(
             stem,
             undefined: finding,
         } => {
-            let contract = matches!(finding.site.locus, UndefinedLocus::Contract(_));
-            let found = GraphUndefined {
-                // A contract conjunction with no value is no claim predicate.
-                predicate: (!contract)
-                    .then_some(filament_checked::model::state_graph::PredicateRole::Target),
-                transition: finding.site.transition.clone(),
-                state_key: finding.site.state_key.clone(),
-                locus: match &finding.site.locus {
-                    UndefinedLocus::Atom(atom) => clause
-                        .condition(*atom)
-                        .map(|condition| condition.body().root().location().clone()),
-                    UndefinedLocus::Contract(name) => request.contract_location(name),
-                    _ => None,
-                },
-                cause: finding.cause.clone(),
+            let contract_name = match &finding.site.locus {
+                UndefinedLocus::Contract(name) => Some(name.clone()),
+                _ => None,
             };
+            let found = graph_undefined(clause, finding, |name| request.contract_location(name));
             undefined = Some(found.clone());
             replay(
                 GraphEvidence::Undefined {
@@ -584,13 +700,34 @@ fn settle_existential_read(
                     over: over.clone(),
                 },
                 row_refuted(SettlementBasis::DecisiveCounterexample),
-                match &finding.site.locus {
-                    UndefinedLocus::Contract(name) => Some(name.as_str()),
-                    _ => None,
-                },
+                contract_name.as_deref(),
                 ctx,
             )?
         }
+        outcome => undecided_row(outcome, method),
+    };
+    if !matches!(row.value.native_value(), TerminalValue::Refuted) {
+        undefined = None;
+    }
+    Ok(ExistentialRecord {
+        record: record_of(row, walks_stopped, method, end, undefined),
+        instance: binding,
+        evidence,
+        original,
+    })
+}
+
+fn undecided_row(outcome: ExistentialOutcome, method: &StateGraphMethod) -> Row {
+    match outcome {
+        ExistentialOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } => row_inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        }),
         ExistentialOutcome::NoInitialState => row_inconclusive(InconclusiveCause::NoInitialState),
         ExistentialOutcome::NoDecision {
             end: RunEnd::Stopped(stop),
@@ -625,32 +762,8 @@ fn settle_existential_read(
                 row_failed()
             }
         }
-    };
-    if !matches!(row.value.native_value(), TerminalValue::Refuted) {
-        undefined = None;
+        _ => row_failed(),
     }
-    Ok(ExistentialRecord {
-        record: StateGraphRecord {
-            transfer_context: None,
-            value: row.value,
-            state_constraint: method.state_constraint,
-            label: row.label,
-            basis: row.basis,
-            execution: row.execution,
-            truth: row.truth,
-            method: super::settle::EXPLICIT_STATE,
-            max_depth: method.max_depth,
-            limits: method.limits.used(),
-            seed: method.seed,
-            witness_samples: method.limits.witness_samples,
-            walks_stopped,
-            end,
-            undefined,
-        },
-        instance: binding,
-        evidence,
-        original,
-    })
 }
 
 /// Settle an event-position HP-5 binding over closed finite executions (FR-173
@@ -878,6 +991,8 @@ fn settle_closed(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             transfer_context: None,
+            independently_checked: false,
+            replay_reproduced: false,
             value: row.value,
             state_constraint: method.state_constraint,
             label: row.label,

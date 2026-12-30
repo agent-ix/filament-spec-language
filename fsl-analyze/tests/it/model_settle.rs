@@ -183,7 +183,7 @@ fn a_model_replay_acquisition_allocation_keeps_the_actual_item_resource_evidence
     assert!(
         matches!(&case.outcome, ModelCheckOutcome::Violated { counterexample, .. } if !counterexample.prefix.is_empty())
     );
-    item.replay = Err(allocation_refusal(7331));
+    item.replay = Some(Err(allocation_refusal(7331)));
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );

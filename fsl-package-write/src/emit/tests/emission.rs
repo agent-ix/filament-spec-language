@@ -46,6 +46,118 @@ pub(super) fn emit_checked_with_typed_graph(
     )
 }
 
+/// Emit through the ordinary writer while recording reset-region index path
+/// selection. The optional override duplicates source regions to exercise
+/// stable ties through the same checked-use consumer.
+pub(super) fn emit_checked_with_reset_region_index(
+    package: &CheckedPackage,
+    duplicate_source_region_ties: bool,
+    reverse_source_map: bool,
+) -> (Emission, Vec<(bool, usize, usize)>) {
+    let mut events = Vec::new();
+    let mut observer = |event: crate::test_support::EmitProbeEvent<'_>| {
+        if let crate::test_support::EmitProbeEvent::ResetRegionIndex {
+            ordered,
+            source_regions,
+            merged_regions,
+        } = event
+        {
+            events.push((ordered, source_regions, merged_regions));
+        }
+    };
+    let probe = crate::test_support::EmissionProbe::new(&mut observer);
+    let probe = if duplicate_source_region_ties && reverse_source_map {
+        probe.with_source_map_override(unordered_tied_reset_regions)
+    } else if duplicate_source_region_ties {
+        probe.with_source_map_override(duplicate_source_regions)
+    } else if reverse_source_map {
+        probe.with_source_map_override(unordered_reset_regions)
+    } else {
+        probe
+    };
+    let probe = std::cell::RefCell::new(probe);
+    let emission = crate::emit(package, &crate::EmitRequest::new(ceiling()).probe(&probe))
+        .map(owned)
+        .expect("the package emits through the ordinary writer");
+    (emission, events)
+}
+
+fn unordered_reset_regions(
+    keys: &[filament_exact::NodeKey],
+    excluded_keys: &std::collections::BTreeSet<filament_exact::NodeKey>,
+    rows: &[filament_contract_model::CheckedSourceMapEntry],
+) -> Option<(
+    Vec<filament_exact::NodeKey>,
+    Vec<filament_contract_model::CheckedSourceMapEntry>,
+)> {
+    let mut rows = rows.to_vec();
+    let mut changed = false;
+    for (key, row) in keys.iter().zip(&mut rows) {
+        if excluded_keys.contains(key) {
+            let mut regions = Vec::new();
+            for region in &row.regions {
+                let mut inner = region.clone();
+                inner.end = inner.end.checked_sub(1)?;
+                if inner.end <= inner.start {
+                    return None;
+                }
+                regions.push(region.clone());
+                regions.push(inner);
+                changed = true;
+            }
+            row.regions = regions;
+        }
+    }
+    changed.then(|| (keys.to_vec(), rows))
+}
+
+fn unordered_tied_reset_regions(
+    keys: &[filament_exact::NodeKey],
+    excluded_keys: &std::collections::BTreeSet<filament_exact::NodeKey>,
+    rows: &[filament_contract_model::CheckedSourceMapEntry],
+) -> Option<(
+    Vec<filament_exact::NodeKey>,
+    Vec<filament_contract_model::CheckedSourceMapEntry>,
+)> {
+    let mut rows = rows.to_vec();
+    let mut changed = false;
+    for (key, row) in keys.iter().zip(&mut rows) {
+        if excluded_keys.contains(key) {
+            let mut regions = Vec::new();
+            for region in &row.regions {
+                let mut inner = region.clone();
+                inner.end = inner.end.checked_sub(1)?;
+                if inner.end <= inner.start {
+                    return None;
+                }
+                regions.extend([region.clone(), inner.clone(), region.clone(), inner]);
+                changed = true;
+            }
+            row.regions = regions;
+        }
+    }
+    changed.then(|| (keys.to_vec(), rows))
+}
+
+fn duplicate_source_regions(
+    keys: &[filament_exact::NodeKey],
+    excluded_keys: &std::collections::BTreeSet<filament_exact::NodeKey>,
+    rows: &[filament_contract_model::CheckedSourceMapEntry],
+) -> Option<(
+    Vec<filament_exact::NodeKey>,
+    Vec<filament_contract_model::CheckedSourceMapEntry>,
+)> {
+    let mut rows = rows.to_vec();
+    for (key, row) in keys.iter().zip(&mut rows) {
+        if !excluded_keys.contains(key) {
+            continue;
+        }
+        let duplicate = row.regions.clone();
+        row.regions.extend(duplicate);
+    }
+    Some((keys.to_vec(), rows))
+}
+
 /// The entry with an explicit ceiling for a measured large fixture.
 pub(super) fn emit_checked_with_limits(
     package: &CheckedPackage,

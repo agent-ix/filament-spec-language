@@ -40,9 +40,10 @@ relationships:
 `replay_model_trace`, SHALL verify a zone certificate with its own DBM code
 in exact arithmetic, reading nothing from the search but the certificate
 (ADR-026 CF-3, CF-4, CF-6). It is the in-core certificate checker through
-which a zone-engine proof enters the qualified core: the checker is inside
-the core and the engine outside it, and a zone-engine `proved` counts only
-once the checker accepts its certificate.
+which a zone-engine proof enters the qualified core. A checked zone proof
+is certified after this checker accepts its certificate. Ordinary zone
+execution under ADR-029 returns the native verdict without building or
+checking the certificate and marks any proof uncertified.
 
 ## Use case
 

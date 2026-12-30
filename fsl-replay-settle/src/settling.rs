@@ -418,6 +418,40 @@ pub(crate) fn checked_record_value(
     record
 }
 
+/// Settle a native unchecked refutation while its producer's finding is in
+/// the model-check settlement's custody. This writes no replay evidence.
+pub(crate) fn engine_finding_record_value<T: fsl_eval::simulation::SubjectTransition>(
+    request_index: RequestIndex,
+    backend: BackendId,
+    _finding: &fsl_replay_base::model_check::counterexample::TemporalCounterexample<T>,
+    value: TerminalValue,
+) -> TerminalRecord {
+    debug_assert!(matches!(value.native_value(), TerminalValue::Refuted));
+    let mut record = TerminalRecord::failed(request_index, backend);
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(value, None, None, None, None),
+    );
+    record
+}
+
+/// Settle an unchecked native probability refutation while its producer's
+/// exact counterexample remains in custody. No replay receipt is written.
+pub(crate) fn probability_finding_record_value<C>(
+    request_index: RequestIndex,
+    backend: BackendId,
+    _finding: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample<C>,
+    value: TerminalValue,
+) -> TerminalRecord {
+    debug_assert!(matches!(value.native_value(), TerminalValue::Refuted));
+    let mut record = TerminalRecord::failed(request_index, backend);
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(value, None, None, None, None),
+    );
+    record
+}
+
 /// Retain native protocol observations without copying its structural key.
 #[implements("FR-289-AC-3")]
 pub(crate) fn protocol_metadata(

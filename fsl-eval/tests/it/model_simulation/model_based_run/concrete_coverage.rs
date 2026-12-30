@@ -4,7 +4,7 @@
 use fsl_eval::simulation::model::{
     assess_bounded_model_coverage, run_guided_model_suite, sample_model_walk,
     BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits, BoundedCoverageStop,
-    CoverageReplayPath, GuidedSuiteRequest, GuidedSuiteStop, SeededProposalLimits,
+    CoverageReplayPath, GuidedSuiteRequest, GuidedSuiteStop,
 };
 
 use super::*;
@@ -198,9 +198,9 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
     ));
 }
 
-#[trace("FR-1074-AC-2")]
+#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
 #[test]
-fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
+fn guided_windows_keep_the_same_selected_native_pairs() {
     use std::num::NonZeroUsize;
 
     use fsl_eval::simulation::SimulationTraceStep;
@@ -215,7 +215,7 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
     let system = system(&fixture, vec![root], &["c1"]);
     let profile = sampler();
     let window = NonZeroUsize::new(4).unwrap();
-    let run = |proposals| {
+    let run = || {
         run_guided_model_suite(
             &system,
             GuidedSuiteRequest {
@@ -225,14 +225,17 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
                 window_cases: window,
                 walk_horizon: 2,
                 coverage: limits(),
-                proposals,
             },
             &mut route::root(&route::bounds()),
         )
         .unwrap()
     };
-    let serial = run(None);
-    assert!(serial.stopped.is_none());
+    let serial = run();
+    assert!(
+        serial.stopped.is_none(),
+        "suite stopped: {:?}",
+        serial.stopped
+    );
     assert_eq!(serial.coverage.feasible_pairs.len(), 4);
     assert_eq!(
         serial.selected.first().unwrap().ordinal,
@@ -276,38 +279,12 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
     )
     .unwrap();
     assert_eq!(serial.coverage, independently_replayed);
-    assert_eq!(run(None).selected, serial.selected);
-
-    for width in [1, 2, 4] {
-        let scratch = SeededProposalLimits {
-            workers: NonZeroUsize::new(width).unwrap(),
-            window_cases: NonZeroUsize::MIN,
-            scratch_bytes: 256 << 20,
-            return_bytes: 1 << 20,
-            candidate_visits: 16_000_000,
-        };
-        let proposed = run(Some(scratch));
-        assert!(proposed.stopped.is_none());
-        assert_eq!(proposed.selected, serial.selected);
-        assert_eq!(proposed.coverage, serial.coverage);
-        assert_eq!(proposed.proposal_stats.validated_windows, 3);
-        assert_eq!(proposed.proposal_stats.matching_cases, 12);
-        assert_eq!(proposed.proposal_stats.discarded_windows, 0);
-
-        let fallback = run(Some(SeededProposalLimits {
-            return_bytes: 1,
-            ..scratch
-        }));
-        assert_eq!(fallback.selected, serial.selected);
-        assert_eq!(fallback.coverage, serial.coverage);
-        assert_eq!(fallback.proposal_stats.discarded_windows, 3);
-        assert_eq!(fallback.proposal_stats.matching_cases, 0);
-    }
+    assert_eq!(run().selected, serial.selected);
 }
 
-#[trace("FR-1074-AC-2")]
+#[trace("FR-1074-AC-2", "FR-1074-AC-5")]
 #[test]
-fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
+fn guided_incomplete_closure_reports_undetermined_without_global_claim() {
     use std::num::NonZeroUsize;
 
     let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
@@ -325,7 +302,6 @@ fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
                 window_cases: NonZeroUsize::new(2).unwrap(),
                 walk_horizon: 2,
                 coverage,
-                proposals: None,
             },
             &mut route::root(&route::bounds()),
         )
@@ -366,9 +342,9 @@ fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
     assert!(partial.selected.is_empty());
 }
 
-#[trace("FR-1074-AC-4")]
+#[trace("FR-1074-AC-2")]
 #[test]
-fn guided_selected_winner_replays_beyond_same_closed_denominator() {
+fn guided_long_candidate_walk_credits_only_closed_denominator_facts() {
     use std::num::NonZeroUsize;
 
     let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
@@ -388,16 +364,19 @@ fn guided_selected_winner_replays_beyond_same_closed_denominator() {
             sampler: &profile,
             seed: 23,
             candidate_cases: 4,
-            window_cases: NonZeroUsize::new(2).unwrap(),
+            window_cases: NonZeroUsize::new(4).unwrap(),
             walk_horizon: 17,
             coverage,
-            proposals: None,
         },
         &mut route::root(&route::bounds()),
     )
     .unwrap();
 
-    assert!(suite.stopped.is_none());
+    assert!(
+        suite.stopped.is_none(),
+        "suite stopped: {:?}",
+        suite.stopped
+    );
     assert_eq!(
         suite.coverage.closure,
         BoundedCoverageClosure::ClosedWithinBound
@@ -412,47 +391,39 @@ fn guided_selected_winner_replays_beyond_same_closed_denominator() {
         .is_subset(&suite.coverage.feasible_pairs));
     assert!(suite.selected.iter().all(|case| case.steps.len() <= 17));
 
-    use fsl_eval::simulation::SimulationTraceStep;
-
     let selected = suite
         .selected
         .first()
         .expect("the guided suite selected one closed-denominator path");
     assert!(selected.steps.len() > coverage.horizon);
-    let replay_steps = selected
-        .steps
-        .iter()
-        .map(|edge| SimulationTraceStep {
-            transition: edge.transition.clone(),
-            ordinal: edge.ordinal,
-            key: edge.target.clone(),
-        })
-        .collect::<Vec<_>>();
-    let replay_paths = [CoverageReplayPath {
-        initial: &selected.initial,
-        steps: &replay_steps,
-    }];
-    let replayed = assess_bounded_model_coverage(
-        &system,
-        &replay_paths,
-        coverage,
-        &mut route::root(&route::bounds()),
-    )
-    .expect("a longer replay path is independent from the closure horizon");
-    assert_eq!(replayed.feasible_edges, suite.coverage.feasible_edges);
-    assert_eq!(replayed.feasible_pairs, suite.coverage.feasible_pairs);
     let selected_edges = selected
         .steps
         .iter()
+        .filter(|edge| suite.coverage.feasible_edges.contains(*edge))
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(selected_edges, replayed.observed_edges);
-    assert!(replayed.observed_edges.is_subset(&replayed.feasible_edges));
+    let selected_pairs = selected
+        .steps
+        .windows(2)
+        .filter_map(|edges| {
+            let pair = fsl_eval::simulation::model::ConcreteModelPair {
+                first: edges[0].clone(),
+                second: edges[1].clone(),
+            };
+            suite
+                .coverage
+                .feasible_pairs
+                .contains(&pair)
+                .then_some(pair)
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(suite.coverage.observed_edges, selected_edges);
+    assert_eq!(suite.coverage.observed_pairs, selected_pairs);
 }
 
-#[trace("FR-1074-AC-4")]
+#[trace("FR-1074-AC-2")]
 #[test]
-fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
+fn guided_candidate_keeps_its_full_walk_but_credits_the_closed_prefix() {
     use std::num::NonZeroUsize;
 
     let mut fixture = scalar_counter(&["inc"], INC);
@@ -468,17 +439,138 @@ fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
             window_cases: NonZeroUsize::new(1).unwrap(),
             walk_horizon: 3,
             coverage: limits(),
-            proposals: None,
         },
         &mut route::root(&route::bounds()),
     )
     .unwrap();
 
-    assert!(matches!(
-        suite.stopped,
-        Some(GuidedSuiteStop::InconsistentCase(0))
-    ));
-    assert!(suite.coverage.observed_edges.is_empty());
-    assert!(suite.coverage.observed_pairs.is_empty());
-    assert!(suite.selected.is_empty());
+    assert!(
+        suite.stopped.is_none(),
+        "suite stopped: {:?}",
+        suite.stopped
+    );
+    assert_eq!(suite.selected.len(), 1);
+    let selected = &suite.selected[0];
+    assert_eq!(selected.steps.len(), 3);
+    assert_eq!(suite.coverage.feasible_edges.len(), 2);
+    assert_eq!(suite.coverage.observed_edges, suite.coverage.feasible_edges);
+    assert_eq!(suite.coverage.feasible_pairs.len(), 1);
+    assert_eq!(suite.coverage.observed_pairs, suite.coverage.feasible_pairs);
+    assert!(!suite
+        .coverage
+        .feasible_edges
+        .contains(selected.steps.last().unwrap()));
+}
+
+#[trace("FR-1074-AC-5")]
+#[test]
+fn guided_native_draw_stop_precedes_scoring_and_credits_nothing() {
+    use std::num::{NonZeroU64, NonZeroUsize};
+
+    let mut fixture = scalar_counter(&["inc"], INC);
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let profile = sampler();
+    let request = || GuidedSuiteRequest {
+        sampler: &profile,
+        seed: 31,
+        candidate_cases: 1,
+        window_cases: NonZeroUsize::new(1).unwrap(),
+        walk_horizon: 3,
+        coverage: limits(),
+    };
+
+    let mut observed_stop = None;
+    for stop_step in 1..=256 {
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds).stopping_at(filament_eval::StopAtStep {
+            step: NonZeroU64::new(stop_step).unwrap(),
+            cause: CancelCause::Requested,
+        });
+        let suite = run_guided_model_suite(&system, request(), &mut ctx).unwrap();
+        let stopped_at_candidate_zero = match suite.stopped.as_ref() {
+            Some(GuidedSuiteStop::StoppedWalk { ordinal: 0, .. }) => true,
+            Some(GuidedSuiteStop::Replay { ordinal: 0, cause }) => matches!(
+                cause.as_ref(),
+                fsl_eval::simulation::model::ModelSampleError::NotSimulated(
+                    fsl_eval::simulation::NotSimulated::Stopped(_)
+                ) | fsl_eval::simulation::model::ModelSampleError::Replay(
+                    fsl_eval::simulation::ReplayError::Stopped { .. }
+                )
+            ),
+            _ => false,
+        };
+        if stopped_at_candidate_zero {
+            assert!(suite.coverage.observed_edges.is_empty());
+            assert!(suite.coverage.observed_pairs.is_empty());
+            assert!(suite.selected.is_empty());
+            observed_stop = Some(stop_step);
+            break;
+        }
+    }
+    assert!(
+        observed_stop.is_some(),
+        "no candidate draw stop was observed"
+    );
+}
+
+#[trace("FR-1074-AC-2", "FR-1074-AC-3")]
+#[test]
+fn guided_selected_walk_executes_and_matches_independent_native_check() {
+    use std::num::NonZeroUsize;
+
+    use fsl_eval::simulation::SimulationTraceStep;
+
+    let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let profile = sampler();
+    let mut coverage = limits();
+    coverage.horizon = 3;
+    coverage.max_path_steps = 3;
+    coverage.max_contexts = 512;
+    coverage.max_transition_visits = 4_096;
+    coverage.max_suite_paths = 4;
+    coverage.max_suite_steps = 4 * 3;
+    let request = GuidedSuiteRequest {
+        sampler: &profile,
+        seed: 31,
+        candidate_cases: 4,
+        window_cases: NonZeroUsize::new(4).unwrap(),
+        walk_horizon: 3,
+        coverage,
+    };
+    let suite =
+        run_guided_model_suite(&system, request, &mut route::root(&route::bounds())).unwrap();
+    assert!(
+        suite.stopped.is_none(),
+        "suite stopped: {:?}",
+        suite.stopped
+    );
+    assert_eq!(suite.selected.len(), 1);
+
+    let selected = &suite.selected[0];
+    let steps = selected
+        .steps
+        .iter()
+        .map(|edge| SimulationTraceStep {
+            transition: edge.transition.clone(),
+            ordinal: edge.ordinal,
+            key: edge.target.clone(),
+        })
+        .collect::<Vec<_>>();
+    let checked = assess_bounded_model_coverage(
+        &system,
+        &[CoverageReplayPath {
+            initial: &selected.initial,
+            steps: &steps,
+        }],
+        coverage,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the selected path passes the separate native check");
+    assert_eq!(checked.observed_edges, suite.coverage.observed_edges);
+    assert_eq!(checked.observed_pairs, suite.coverage.observed_pairs);
+    assert!(checked.observed_edges.is_subset(&checked.feasible_edges));
+    assert!(checked.observed_pairs.is_subset(&checked.feasible_pairs));
 }
