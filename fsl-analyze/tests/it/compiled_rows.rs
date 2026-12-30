@@ -225,10 +225,13 @@ fn compare_with(
                 assert_eq!(output.edges, reference.edges);
                 assert_eq!(output.writes, reference.writes);
                 if model.operations.len() == 1 {
-                    assert!(output
-                        .writes
-                        .iter()
-                        .all(|writes| writes.len() == model.operations[0].modifies.len()));
+                    for writes in &output.writes {
+                        let fields = &model.operations[0].modifies;
+                        assert_eq!(writes.len(), fields.len());
+                        for (write, name) in writes.iter().zip(fields) {
+                            assert_eq!(write.field, world.key(&format!("{}/{name}", model.object)));
+                        }
+                    }
                 }
             })
             .unwrap();
@@ -554,6 +557,29 @@ fn a_declined_table_allocation_leaves_the_interpreter_installed() {
         .with_row_view(|row| relation.holds(row))
         .unwrap()
         .unwrap());
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn ordered_effects_include_unchanged_fields_in_small_and_spilled_frames() {
+    for width in [1, 4, 5] {
+        let mut source = fsl_bench::mc::ring(1, 2, false, "");
+        let mut updates = vec!["self.v = 1".to_owned()];
+        for index in 1..width {
+            let name = format!("w{index}");
+            source.fields.push((name.clone(), source.int("Level")));
+            source.objects[0].1.push((name.clone(), 0));
+            source.operations[0].modifies.push(name.clone());
+            updates.push(format!("self.{name} = 0"));
+        }
+        source.body = format!(
+            "post Set using v on M::Cell::step {{ {} }}\n\
+             invariant TypeSafety using v on M::Cell at current {{ self.v <= 1 }}\n",
+            updates.join(" and ")
+        );
+        // First step changes only v. At the second state every write is a no-op.
+        assert_eq!(compare(source, 2, false).writes, 1);
+    }
 }
 
 #[test]

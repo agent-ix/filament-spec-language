@@ -516,10 +516,17 @@ impl BorrowedRelation<'_, '_> {
                 };
                 let object = &self.model.layout.objects[action.object];
                 let receiver = &self.model.layout.references[action.reference].reference;
-                let effects = if let Some(frame) = &action.membership {
+                // Both the writer and the sink borrow this same ordered slice.
+                // Keep small frames inline, including writes that left a field unchanged.
+                const INLINE_WRITES: usize = 4;
+                let single;
+                let mut inline;
+                let mut owned;
+                let effects: &[RowUpdate<'_>] = if let Some(frame) = &action.membership {
                     let rank = (index - action.positions.start) % action.width;
                     let choice = frame.select(parent, rank)?;
-                    frame.updates(&self.model, &choice, &mut values, eval)?
+                    owned = frame.updates(&self.model, &choice, &mut values, eval)?;
+                    &owned
                 } else {
                     values.clear();
                     values.try_reserve(results.len()).map_err(|_| {
@@ -536,24 +543,39 @@ impl BorrowedRelation<'_, '_> {
                             eval,
                         )?);
                     }
-                    let mut effects = Vec::new();
-                    effects.try_reserve(action.writes.len()).map_err(|_| {
-                        ExpansionFailure::allocation(
-                            action
-                                .writes
-                                .len()
-                                .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
-                        )
-                    })?;
-                    for (assignment, value) in action.writes.iter().zip(&values) {
-                        effects.push(RowUpdate::Field {
-                            population: &object.identity.population,
-                            object: receiver,
-                            field: &object.variants[0].fields[assignment.field].declaration,
-                            value,
-                        });
+                    let mut updates =
+                        action
+                            .writes
+                            .iter()
+                            .zip(&values)
+                            .map(|(assignment, value)| RowUpdate::Field {
+                                population: &object.identity.population,
+                                object: receiver,
+                                field: &object.variants[0].fields[assignment.field].declaration,
+                                value,
+                            });
+                    let count = updates.len();
+                    if count == 0 {
+                        &[]
+                    } else if count == 1 {
+                        single = updates.next().ok_or_else(|| stop(BROKEN))?;
+                        std::slice::from_ref(&single)
+                    } else if count <= INLINE_WRITES {
+                        inline = [updates.next().ok_or_else(|| stop(BROKEN))?; INLINE_WRITES];
+                        for (slot, update) in inline[1..].iter_mut().zip(updates) {
+                            *slot = update;
+                        }
+                        &inline[..count]
+                    } else {
+                        owned = Vec::new();
+                        owned.try_reserve(count).map_err(|_| {
+                            ExpansionFailure::allocation(
+                                count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
+                            )
+                        })?;
+                        owned.extend(updates);
+                        &owned
                     }
-                    effects
                 };
                 // Every rank and origin in this specialization fits i128.
                 // A tighter ordinary value limit still uses the checked C1 writer.
@@ -563,7 +585,7 @@ impl BorrowedRelation<'_, '_> {
                     }
                     _ => {
                         self.layout
-                            .apply_updates(parent, &effects, out, eval.bounds(), eval.builder())
+                            .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
                             .map_err(|error| match error.code {
                                 RowLayoutErrorCode::Allocation => {
                                     ExpansionFailure::allocation(parent.bytes().len())
@@ -630,7 +652,7 @@ impl BorrowedRelation<'_, '_> {
                         )
                     },
                     result,
-                    effects: &effects,
+                    effects,
                     label: &label,
                 };
                 summary.enabled = true;
