@@ -2036,7 +2036,7 @@ impl PackedValueType {
             Self::Option { payload, .. } => payload.supports_exact_key(),
             Self::Collection { element, .. } => element.supports_exact_key(),
             Self::Binary64 => true,
-            Self::Map { .. } => false,
+            Self::Map { key, value, .. } => key.supports_exact_key() && value.supports_exact_key(),
         }
     }
 
@@ -2818,7 +2818,56 @@ impl PackedValueType {
                     Some(ordering)
                 }
             }
-            Self::Map { .. } => None,
+            Self::Map {
+                minimum,
+                maximum,
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let (Some(left_count), Some(right_count)) =
+                    (left.read(*length_bits), right.read(*length_bits))
+                else {
+                    return Ok(None);
+                };
+                if left_count < *minimum
+                    || right_count < *minimum
+                    || left_count > *maximum
+                    || right_count > *maximum
+                {
+                    return Ok(None);
+                }
+                let common = usize::try_from(left_count.min(right_count)).ok();
+                let Some(common) = common else {
+                    return Ok(None);
+                };
+                let mut ordering = Ordering::Equal;
+                for _ in 0..common {
+                    bounds.poll()?;
+                    match key.compare_bits(left, right, bounds)? {
+                        Some(Ordering::Equal) => {}
+                        Some(found) => {
+                            ordering = found;
+                            break;
+                        }
+                        None => return Ok(None),
+                    }
+                    match value.compare_bits(left, right, bounds)? {
+                        Some(Ordering::Equal) => {}
+                        Some(found) => {
+                            ordering = found;
+                            break;
+                        }
+                        None => return Ok(None),
+                    }
+                }
+                if ordering.is_eq() {
+                    Some(left_count.cmp(&right_count))
+                } else {
+                    Some(ordering)
+                }
+            }
         })
     }
 
@@ -4845,8 +4894,8 @@ mod tests {
             references: vec![high, low],
             bits: 1,
         };
-        let high_rank = [0_u8];
-        let low_rank = [1_u8];
+        let high_rank = 0_u64.to_le_bytes();
+        let low_rank = 1_u64.to_le_bytes();
         let mut high_reader = BitReader {
             bytes: &high_rank,
             bit_len: 1,
@@ -4870,6 +4919,67 @@ mod tests {
                     .expect("reference comparison is bounded"),
                 Some(Ordering::Greater)
             );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_set_of_maps_survives_empty_update_validation() {
+        roomy(|bounds, storage| {
+            let map_bound = Some(filament_exact::CardinalityBound::new(0, 1).expect("map bound"));
+            let map_type = MapType::new(ValueType::Boolean, ValueType::Boolean, map_bound)
+                .expect("Boolean map type is admitted");
+            let empty_map = from_admitted_map(
+                map_type
+                    .checked_copy(bounds, storage)
+                    .expect("empty map type copy"),
+                Vec::new(),
+                bounds,
+                storage,
+            )
+            .expect("empty map is admitted");
+            let one_entry_map = from_admitted_map(
+                map_type
+                    .checked_copy(bounds, storage)
+                    .expect("one-entry map type copy"),
+                vec![(Value::Boolean(false), Value::Boolean(true))],
+                bounds,
+                storage,
+            )
+            .expect("one-entry map is admitted");
+            let set_type = CollectionType::new(
+                CollectionKind::Set,
+                ValueType::Map(admitted(
+                    map_type
+                        .checked_copy(bounds, storage)
+                        .expect("nested map type copy"),
+                )),
+                Some(filament_exact::CardinalityBound::new(0, 2).expect("set bound")),
+            );
+            let set = completed(form_collection(
+                &set_type,
+                vec![empty_map, one_entry_map],
+                bounds,
+                storage,
+            ))
+            .expect("set of maps is admitted");
+            let layout = layout(ValueType::Collection(admitted(
+                set_type
+                    .checked_copy(bounds, storage)
+                    .expect("set type copy"),
+            )));
+            let row = pack(&layout, &state_with_value(set)).expect("set-of-maps row packs");
+            let expected = row
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("row remains retained");
+            let mut output = RowBuffer::new();
+            row.with_row_view(|parent| {
+                layout
+                    .apply_updates(parent, &[], &mut output, bounds, storage)
+                    .expect("nested map keys validate under Exact ordering")
+            })
+            .expect("row remains retained");
+            assert_eq!(output.as_slice(), expected);
         });
     }
 
