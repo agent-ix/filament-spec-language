@@ -105,7 +105,10 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
                 .graph
                 .state_at(
                     &product,
-                    fsl_analyze::model_check::ProductStateId::from_index(index),
+                    explored
+                        .graph
+                        .id_at(index)
+                        .expect("retained graph issues ids"),
                     &exec,
                 )
                 .expect("the retained product path replays");

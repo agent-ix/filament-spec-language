@@ -11,7 +11,7 @@ use fsl_eval::simulation::Permutation;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
-/// Opaque handle issued by one exact discovery store.
+/// Opaque handle issued by one state store.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct StoreProductStateId {
     owner: u64,
@@ -33,7 +33,8 @@ impl StoreProductStateId {
         self.owner
     }
 
-    pub(super) const fn index(self) -> usize {
+    /// Zero-based position within the owning store.
+    pub const fn index(self) -> usize {
         self.index
     }
 }

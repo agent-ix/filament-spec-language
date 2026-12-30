@@ -142,7 +142,8 @@ impl<'a> Run<'_, 'a> {
         totals: &Totals,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), HyperOutcome>, ModelCheckRefusal> {
-        let (root, path) = tree_path(&run.graph, at);
+        let (root, path) = tree_path(&run.graph, at)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         let mut retained = vec![run.state_at(root, ctx)?];
         // Projected position 0 is the initial state; each later one is the
         // state a visible move entered (PA-2).
@@ -186,7 +187,8 @@ impl<'a> Run<'_, 'a> {
         at: ProductStateId,
         ctx: &mut EvalContext<'_>,
     ) -> Result<HyperCounterexample, ModelCheckRefusal> {
-        let (root, path) = tree_path(&run.graph, at);
+        let (root, path) = tree_path(&run.graph, at)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         let trace_position = self.position_of(run, &path);
         let lifted = self.lift(run, root, &path, ctx)?;
         let traces = self.traces(run, &lifted, None, None, true, ctx)?;

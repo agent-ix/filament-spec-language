@@ -1524,7 +1524,7 @@ impl<'a> Run<'_, 'a> {
         let component: BTreeSet<Vertex> = passing.vertices().iter().copied().collect();
         let walk = model.greedy_loop(&component, passing.removed(), entry)?;
         model
-            .loop_edges(&walk)?
+            .loop_edges_with(&walk, |vertex| graph.id_at(vertex.index()))?
             .into_iter()
             .map(|(source, position)| {
                 graph
@@ -1551,7 +1551,9 @@ impl<'a> Run<'_, 'a> {
         let graph = &run.graph;
         let mut empty = BTreeSet::new();
         for index in 0..graph.states().len() {
-            let id = ProductStateId(index);
+            let id = graph
+                .id_at(index)
+                .expect("exhaustion indices name retained states");
             if matches!(&run.state_at(id, ctx)?.property, Property::Witnesses(set) if set.is_empty())
             {
                 empty.insert(id);
@@ -1568,7 +1570,11 @@ impl<'a> Run<'_, 'a> {
         let within: BTreeSet<Vertex> = model
             .graph
             .vertices()
-            .filter(|vertex| empty.contains(&ProductStateId(vertex.index())))
+            .filter(|vertex| {
+                graph
+                    .id_at(vertex.index())
+                    .is_some_and(|id| empty.contains(&id))
+            })
             .collect();
         let analyses = match self.analysed(&model, &within, totals)? {
             Ok(analyses) => analyses,
@@ -1578,7 +1584,7 @@ impl<'a> Run<'_, 'a> {
         let fair_states: BTreeSet<ProductStateId> = fair
             .iter()
             .flat_map(|analysis| analysis.vertices())
-            .map(|vertex| ProductStateId(vertex.index()))
+            .filter_map(|vertex| graph.id_at(vertex.index()))
             .collect();
         // The empty-`X` states from which a fair component is reachable, by
         // walking the empty part of the graph backwards.
@@ -1633,17 +1639,18 @@ impl<'a> Run<'_, 'a> {
                 analysis
                     .vertices()
                     .iter()
-                    .any(|vertex| ProductStateId(vertex.index()) == entry)
+                    .any(|vertex| graph.id_at(vertex.index()) == Some(entry))
             })
             .ok_or_else(|| fault("an-entry-lies-in-a-fair-component"))?;
         let vertex = passing
             .vertices()
             .iter()
             .copied()
-            .find(|vertex| ProductStateId(vertex.index()) == entry)
+            .find(|vertex| graph.id_at(vertex.index()) == Some(entry))
             .ok_or_else(|| fault("an-entry-is-a-vertex"))?;
         let loop_path = Self::loop_path(&model, graph, passing, vertex)?;
-        let (root, mut stem) = tree_path(graph, first);
+        let (root, mut stem) = tree_path(graph, first)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         stem.extend(connect);
         let mut path = stem.clone();
         path.extend(loop_path.iter().copied());
@@ -2265,7 +2272,10 @@ impl<'a> Run<'_, 'a> {
             }
         };
         for (index, state) in run.graph.states().iter().enumerate() {
-            let id = ProductStateId(index);
+            let id = run
+                .graph
+                .id_at(index)
+                .expect("candidate indices name retained states");
             let rebuilt = run.state_at(id, ctx)?;
             match &rebuilt.property {
                 Property::Undefined {
@@ -2609,7 +2619,8 @@ impl<'a> Run<'_, 'a> {
         found: Found,
         ctx: &mut EvalContext<'_>,
     ) -> Result<HyperCounterexample, ModelCheckRefusal> {
-        let (root, path) = tree_path(&run.graph, at);
+        let (root, path) = tree_path(&run.graph, at)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         let lifted = self.lift(run, root, &path, ctx)?;
         // The stored state the finding was made at, as the concrete tuple of
         // the lifted path (FR-174): its components, and what the finding says
@@ -2896,7 +2907,9 @@ impl<'a> Run<'_, 'a> {
                 .ok_or_else(|| fault("an-edge-names-a-retained-state"))
         };
         for index in 0..graph.states().len() {
-            let source = ProductStateId(index);
+            let source = graph
+                .id_at(index)
+                .expect("fair graph indices name retained states");
             for edge in graph.outgoing(source) {
                 let transition = graph
                     .transition(edge)
@@ -2982,7 +2995,13 @@ impl<'a> Run<'_, 'a> {
             let mut live = Vec::new();
             for (index, _) in run.graph.states().iter().enumerate() {
                 if matches!(
-                    run.state_at(ProductStateId(index), ctx)?.property,
+                    run.state_at(
+                        run.graph
+                            .id_at(index)
+                            .expect("state indices name retained states"),
+                        ctx,
+                    )?
+                    .property,
                     Property::After(_)
                 ) {
                     live.push(
@@ -3000,7 +3019,12 @@ impl<'a> Run<'_, 'a> {
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, _) in run.graph.states().iter().enumerate() {
-                let state = run.state_at(ProductStateId(index), ctx)?;
+                let state = run.state_at(
+                    run.graph
+                        .id_at(index)
+                        .expect("state indices name retained states"),
+                    ctx,
+                )?;
                 let is_accepting = match &state.property {
                     Property::After(at) => run.product.automaton().is_accepting_in(set, *at),
                     Property::Dead
@@ -3066,7 +3090,12 @@ impl<'a> Run<'_, 'a> {
             return Err(fault("a-component-has-a-vertex"));
         };
         let loop_path = Self::loop_path(&model, &run.graph, passing, entry)?;
-        let (root, stem) = tree_path(&run.graph, ProductStateId(entry.index()));
+        let entry = run
+            .graph
+            .id_at(entry.index())
+            .expect("fair entry names a retained state");
+        let (root, stem) = tree_path(&run.graph, entry)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         // Under the copy group the loop may close on a permuted state, and is
         // then traversed until the concrete tuple closes (FR-174).
         let components = run.state_at(root, ctx)?.components.len();

@@ -25,6 +25,12 @@ use fsl_replay_base::model_check::refusal::{LivenessRefusal, ModelCheckRefusal};
 /// its outgoing edges.
 pub type LoopEdge = (ProductStateId, usize);
 
+/// Maps a fair-graph vertex back to the owner-scoped retained state handle.
+pub trait ProductStateGraphView: GraphView {
+    /// Resolve a fairness vertex to its graph-owned state identity.
+    fn product_state_id(&self, vertex: Vertex) -> Option<ProductStateId>;
+}
+
 /// The kernels' constraints for `fairness` over `transitions`, the
 /// transition identities the graph holds, numbered by `identity`: a `whole`
 /// constraint covers every transition of its operation, an `each` constraint
@@ -73,7 +79,8 @@ pub fn fairness_constraints(
 pub fn tree_path<S, T, F, R>(
     graph: &RetainedGraph<S, T, F, R>,
     at: ProductStateId,
-) -> (ProductStateId, Vec<&RetainedEdge<T>>) {
+) -> Option<(ProductStateId, Vec<&RetainedEdge<T>>)> {
+    graph.index_of(at)?;
     let mut discovered_by: BTreeMap<ProductStateId, &RetainedEdge<T>> = BTreeMap::new();
     let initial: BTreeSet<ProductStateId> = graph.initial().iter().copied().collect();
     for edge in graph.edges() {
@@ -88,7 +95,7 @@ pub fn tree_path<S, T, F, R>(
         cursor = edge.source;
     }
     path.reverse();
-    (cursor, path)
+    Some((cursor, path))
 }
 
 /// One graph as the fairness kernels read it: vertices and edges of the
@@ -159,12 +166,13 @@ impl<S, T, F, R> GraphView for RetainedFairGraph<'_, S, T, F, R> {
     }
 
     fn edges_from(&self, vertex: Vertex) -> Self::Edges<'_> {
+        let id = self
+            .graph
+            .id_at(vertex.index())
+            .expect("fair graph vertices originate from retained states");
         RetainedFairEdges {
             edges: self.graph.edges(),
-            indices: self
-                .graph
-                .outgoing_indices(ProductStateId(vertex.index()))
-                .iter(),
+            indices: self.graph.outgoing_indices(id).iter(),
             labels: &self.labels,
         }
     }
@@ -175,6 +183,12 @@ impl<S, T, F, R> GraphView for RetainedFairGraph<'_, S, T, F, R> {
 
     fn acceptance_sets(&self) -> &[BTreeSet<Vertex>] {
         &self.acceptance
+    }
+}
+
+impl<S, T, F, R> ProductStateGraphView for RetainedFairGraph<'_, S, T, F, R> {
+    fn product_state_id(&self, vertex: Vertex) -> Option<ProductStateId> {
+        self.graph.id_at(vertex.index())
     }
 }
 
@@ -192,14 +206,34 @@ impl<G: GraphView> FairModel<G> {
         clippy::result_large_err,
         reason = "ModelCheckRefusal preserves the complete caller-visible failure"
     )]
-    pub fn loop_edges(&self, walk: &[(Vertex, Edge)]) -> Result<Vec<LoopEdge>, ModelCheckRefusal> {
+    pub fn loop_edges(&self, walk: &[(Vertex, Edge)]) -> Result<Vec<LoopEdge>, ModelCheckRefusal>
+    where
+        G: ProductStateGraphView,
+    {
+        self.loop_edges_with(walk, |vertex| self.graph.product_state_id(vertex))
+    }
+
+    /// Resolve loop edges with the owner-scoped state identity held by the
+    /// retained product behind a projected fairness graph.
+    #[allow(
+        clippy::result_large_err,
+        reason = "ModelCheckRefusal preserves the complete caller-visible failure"
+    )]
+    pub fn loop_edges_with(
+        &self,
+        walk: &[(Vertex, Edge)],
+        mut product_state_id: impl FnMut(Vertex) -> Option<ProductStateId>,
+    ) -> Result<Vec<LoopEdge>, ModelCheckRefusal> {
         walk.iter()
             .map(|(source, edge)| {
-                self.graph
+                let source_id = product_state_id(*source)
+                    .ok_or_else(|| fault("a-walk-vertex-is-a-retained-state"))?;
+                let position = self
+                    .graph
                     .edges_from(*source)
                     .position(|held| held == *edge)
-                    .map(|position| (ProductStateId(source.index()), position))
-                    .ok_or_else(|| fault("a-walk-edge-is-a-graph-edge"))
+                    .ok_or_else(|| fault("a-walk-edge-is-a-graph-edge"))?;
+                Ok((source_id, position))
             })
             .collect()
     }

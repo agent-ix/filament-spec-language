@@ -40,16 +40,19 @@ fn a_product_key_keeps_the_callers_nondefault_identity_limit() {
     let matcher = CheckedStepMatch::new(&world.package, &world.extra.evaluator_clause);
     let instance = instance();
     let limits = ModelCheckLimits::default();
-    let mut product = ProjectedProduct::new(ProjectedInputs {
-        systems,
-        instance: &instance,
-        body: world.extra.evaluator_clause.formula(),
-        profile: world.extra.evaluator_clause.profile(),
-        align_skip: world.extra.evaluator_clause.align_skip(),
-        letters: &letters,
-        matcher: Some(&matcher),
-        max_automaton_states: limits.max_automaton_states,
-    }, &exec)
+    let mut product = ProjectedProduct::new(
+        ProjectedInputs {
+            systems,
+            instance: &instance,
+            body: world.extra.evaluator_clause.formula(),
+            profile: world.extra.evaluator_clause.profile(),
+            align_skip: world.extra.evaluator_clause.align_skip(),
+            letters: &letters,
+            matcher: Some(&matcher),
+            max_automaton_states: limits.max_automaton_states,
+        },
+        &exec,
+    )
     .expect("projected product");
     product.start(&mut exec).expect("initial letters");
     let explored = retain(
@@ -63,7 +66,11 @@ fn a_product_key_keeps_the_callers_nondefault_identity_limit() {
     .expect("retained product");
     let state = explored
         .graph
-        .state_at(&product, ProductStateId::from_index(0), &exec)
+        .state_at(
+            &product,
+            explored.graph.id_at(0).expect("retained graph issues ids"),
+            &exec,
+        )
         .expect("the retained product path replays");
     let key = product.key(&state);
 

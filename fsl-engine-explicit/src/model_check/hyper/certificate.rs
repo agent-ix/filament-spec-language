@@ -19,7 +19,7 @@ use fsl_replay_base::model_check::outcome::{
 };
 use fsl_replay_base::proof_result::proof_certificate::{Component, ComponentWitness};
 
-use super::{fault, Explored, ModelCheckRefusal, ProductStateId, Run};
+use super::{fault, Explored, ModelCheckRefusal, Run};
 
 impl<'a> Run<'_, 'a> {
     pub(super) fn certificates(
@@ -49,7 +49,11 @@ impl<'a> Run<'_, 'a> {
                     .iter()
                     .enumerate()
                     .map(|(index, member)| {
-                        let state = run.state_at(ProductStateId(index), ctx)?;
+                        let id = run
+                            .graph
+                            .id_at(index)
+                            .expect("certificate indices name retained states");
+                        let state = run.state_at(id, ctx)?;
                         let key = (self.encode_product_key)(
                             &run.product.key(&state),
                             self.request.limits.identity,

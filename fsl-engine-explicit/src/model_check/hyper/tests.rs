@@ -5,13 +5,15 @@ use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
 
 use super::{finalize_refused_candidate, member_contract_candidates, Candidate, FirstHit};
-use crate::model_check::ProductStateId;
+use crate::model_check::RetainedGraph;
 
 #[test]
 #[trace("TC-602", "FR-177-AC-7")]
 fn qsl3561_refused_only_member_conjunction_is_undecided() {
     let findings = [HyperFinding::MemberContract];
-    let mut candidates = member_contract_candidates(ProductStateId(0), 3, &findings);
+    let mut graph = RetainedGraph::<(), (), (), ()>::store();
+    let id = graph.push_state((), ());
+    let mut candidates = member_contract_candidates(id, 3, &findings);
 
     assert_eq!(
         candidates.len(),

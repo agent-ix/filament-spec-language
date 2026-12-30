@@ -167,7 +167,11 @@ fn ample_sets<'a, S: Clone>(
         .enumerate()
         .map(|(index, _state)| {
             let source_state = graph
-                .state_at(system, ProductStateId::from_index(index), &exec)
+                .state_at(
+                    system,
+                    graph.id_at(index).expect("retained graph issues ids"),
+                    &exec,
+                )
                 .expect("retained metadata restores the source state");
             let operations = graph
                 .edges()
@@ -1179,7 +1183,7 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
                     &graph
                         .state_at(
                             &system,
-                            ProductStateId::from_index(index),
+                            graph.id_at(index).expect("retained graph issues ids"),
                             &TestRoot::new().exec(),
                         )
                         .expect("metadata restores each state"),
