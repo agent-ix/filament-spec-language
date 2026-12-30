@@ -3276,8 +3276,8 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     assert_eq!(successors.len(), 1);
     let (action, row) = successors[0];
     assert_eq!(plan.key_bits(), 2);
-    assert_eq!(plan.dense_key(plan.root()), 0);
-    assert_eq!(plan.dense_key(row), 3);
+    assert_eq!(plan.scalar_key(plan.root()), 0);
+    assert_eq!(plan.scalar_key(row), 3);
     let label = plan.action(action).unwrap();
     assert_eq!(
         label.key,
@@ -3338,10 +3338,68 @@ fn scalar_plan_copies_both_fields_from_the_predecessor() {
         next.unwrap()
     };
     let swapped = step(plan.root());
-    assert_ne!(plan.dense_key(swapped), plan.dense_key(plan.root()));
+    assert_ne!(plan.scalar_key(swapped), plan.scalar_key(plan.root()));
     assert_eq!(plan.holds(plan.root()), Some(true));
     assert_eq!(plan.holds(swapped), Some(false));
     assert_eq!(step(swapped), plan.root());
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    for i in 0..16 {
+        let name = format!("a{i:02}");
+        source
+            .fields
+            .insert(i, (name.clone(), source.fields[0].1.clone()));
+        source.objects[0].1.push((name, 0));
+    }
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.body = concat!(
+        "post Step using v on M::Cell::step { pre(self.v) = 0 and self.v = 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.v = 0 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .unwrap());
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let plan = system
+        .native_scalar_plan(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(plan.key_bits(), 34);
+    assert_eq!(plan.scalar_key(plan.root()), 0);
+    let mut next = None;
+    plan.expand(plan.root(), &mut |_, row| {
+        assert!(next.replace(row).is_none());
+        true
+    });
+    let row = next.unwrap();
+    assert_eq!(plan.scalar_key(row), 1_u64 << 32);
+    assert_eq!(plan.holds(plan.root()), Some(true));
+    assert_eq!(plan.holds(row), Some(false));
+    assert_ne!(
+        system
+            .native_scalar_state_key(plan.root(), &ctx)
+            .unwrap()
+            .unwrap(),
+        system.native_scalar_state_key(row, &ctx).unwrap().unwrap()
+    );
 }
 
 #[test]

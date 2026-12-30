@@ -171,6 +171,8 @@ use smallvec::SmallVec;
 
 mod lanes;
 mod product;
+#[cfg(test)]
+mod scalar_seen;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
