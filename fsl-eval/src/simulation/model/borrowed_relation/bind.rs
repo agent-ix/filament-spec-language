@@ -152,10 +152,10 @@ impl Action {
     }
 }
 
-struct Fields<'a> {
+pub(super) struct Fields<'a> {
     fields: &'a [NativeFieldLayout],
     ids: Vec<FieldId>,
-    reference: usize,
+    pub(super) reference: usize,
 }
 
 impl Fields<'_> {
@@ -163,7 +163,7 @@ impl Fields<'_> {
         self.fields.iter().position(|f| f.index == slot)
     }
 
-    fn field(&self, slot: u32) -> Option<FieldId> {
+    pub(super) fn field(&self, slot: u32) -> Option<FieldId> {
         self.ids.get(self.index(slot)?).copied()
     }
 
@@ -173,9 +173,10 @@ impl Fields<'_> {
         object: usize,
         operation: &NativeOperation,
         domains: &ResultDomains,
-        single: bool,
+        receivers: &[Fields<'_>],
         start: usize,
     ) -> Option<Action> {
+        let single = receivers.len() == 1;
         let mut arguments = Vec::new();
         let mut families = Vec::new();
         let mut bindings = 1usize;
@@ -221,7 +222,7 @@ impl Fields<'_> {
         for clause in &operation.preconditions {
             guard.bind(
                 clause,
-                Phase::Guard,
+                Phase::Guard(self.reference, receivers),
                 &operation.parameters,
                 |slot| self.field(slot),
                 |_, _| None,
@@ -425,7 +426,7 @@ impl Plan {
                 let mut condition = Conditions::default();
                 condition.bind(
                     property,
-                    Phase::Invariant,
+                    Phase::Invariant(fields.reference, &receivers),
                     &[],
                     |slot| fields.field(slot),
                     |_, _| None,
@@ -450,14 +451,7 @@ impl Plan {
             }
             for &object in &order {
                 let fields = &receivers[object];
-                let action = fields.action(
-                    index,
-                    object,
-                    operation,
-                    domains,
-                    receivers.len() == 1,
-                    start,
-                )?;
+                let action = fields.action(index, object, operation, domains, &receivers, start)?;
                 start = action.positions.end;
                 actions.push(action);
             }

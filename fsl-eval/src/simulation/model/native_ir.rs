@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 mod checked_narrowing;
+mod specialize;
 
 /// One immutable object identity in the finite model universe.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -1421,6 +1422,7 @@ impl NativeClause {
     #[implements("FR-1070-AC-5")]
     pub(crate) fn from_checked_body<E>(
         body: &CheckedBody,
+        fixed: Option<(&filament_checked::CheckedGraph, &NativeStateLayout)>,
         name: String,
         identity: NodeKey,
         declaration: DeclarationKey,
@@ -1456,12 +1458,34 @@ impl NativeClause {
         let mut work = |_: u64| Ok::<(), NativeIrExportError<E>>(());
         body.try_for_each_node_with_work(&mut work, &mut |node| {
             meter().map_err(NativeIrExportError::Meter)?;
-            checked_nodes.push(node);
+            checked_nodes.push(specialize::Item {
+                node,
+                term: specialize::Term::Original,
+            });
             Ok(())
         })?;
+        use specialize::Term;
+        let mut root = body.root().id().index();
+        if let Some((graph, layout)) = fixed {
+            if checked_nodes.iter().any(|item| {
+                matches!(
+                    item.node.kind(),
+                    NodeKind::Call { .. } | NodeKind::Query { .. }
+                )
+            }) {
+                let locus = NativeSourceLocus {
+                    declaration: declaration.clone(),
+                    node: NativeIrNodeIdentity::Clause(identity.clone()),
+                    artifact_id: None,
+                    coordinates: None,
+                };
+                (checked_nodes, root) =
+                    specialize::expand(body.root(), graph, layout, &locus, meter)?;
+            }
+        }
         let mut nodes = Vec::with_capacity(checked_nodes.len());
         let mut narrowings = Vec::new();
-        for (index, node) in checked_nodes.into_iter().enumerate() {
+        for (index, specialize::Item { node, term }) in checked_nodes.into_iter().enumerate() {
             let Ok(index_u32) = u32::try_from(index) else {
                 return Err(NativeIrExportError::UnrepresentableLayout);
             };
@@ -1475,9 +1499,53 @@ impl NativeClause {
                 artifact_id: artifact_id.clone(),
                 coordinates: coordinates.clone(),
             };
+            let children = match term {
+                Term::Original => None,
+                Term::Node(children) => Some(children),
+                _ => {
+                    let (expression, domain) = match term {
+                        Term::Member(rank) => {
+                            let (_, layout) =
+                                fixed.ok_or(NativeIrExportError::UnrepresentableLayout)?;
+                            let reference = &layout.references[rank as usize].reference;
+                            (
+                                NativeExpression::Literal(NativeLiteral::ObjectIdentity(rank)),
+                                NativeValueDomain::Reference {
+                                    target: reference.object_type().clone(),
+                                    identities: layout.references.clone(),
+                                },
+                            )
+                        }
+                        Term::Boolean(value) => (
+                            NativeExpression::Literal(NativeLiteral::Boolean(value)),
+                            NativeValueDomain::Boolean,
+                        ),
+                        Term::Fold(true, a, b) => {
+                            (NativeExpression::And(a, b), NativeValueDomain::Boolean)
+                        }
+                        Term::Fold(false, a, b) => {
+                            (NativeExpression::Or(a, b), NativeValueDomain::Boolean)
+                        }
+                        _ => return Err(NativeIrExportError::UnrepresentableLayout),
+                    };
+                    nodes.push(NativeExpressionNode {
+                        expression,
+                        domain,
+                        locus,
+                    });
+                    continue;
+                }
+            };
+            let child = |id: filament_checked::node::NodeId| match &children {
+                None => id.index(),
+                Some(map) => map
+                    .iter()
+                    .find(|(key, _)| *key == id.index())
+                    .map_or(usize::MAX, |(_, index)| *index),
+            };
             let domain = expression_domain(
                 node.kind(),
-                |id| id.index(),
+                child,
                 node.value_type(),
                 &nodes,
                 &parameters,
@@ -1489,7 +1557,7 @@ impl NativeClause {
             )?;
             let expression = lower_expression(
                 node.kind(),
-                |id| id.index(),
+                child,
                 &domain,
                 &nodes,
                 observation,
@@ -1499,13 +1567,18 @@ impl NativeClause {
                 &mut reference_value_index,
                 integer_ordinal,
             )?;
-            if let Err(error) =
-                validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)
-            {
-                if !matches!(expression, NativeExpression::Coerce { .. }) {
-                    return Err(error);
+            let member = fixed.is_some()
+                && matches!(&expression, NativeExpression::Field { object: Some(index), .. }
+                if matches!(nodes.get(*index).map(|node| &node.expression), Some(NativeExpression::Literal(NativeLiteral::ObjectIdentity(_)))));
+            if !member {
+                if let Err(error) =
+                    validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)
+                {
+                    if !matches!(expression, NativeExpression::Coerce { .. }) {
+                        return Err(error);
+                    }
+                    narrowings.push(index);
                 }
-                narrowings.push(index);
             }
             nodes.push(NativeExpressionNode {
                 expression,
@@ -1513,7 +1586,6 @@ impl NativeClause {
                 locus,
             });
         }
-        let root = body.root().id().index();
         checked_narrowing::prove(&mut nodes, root, &narrowings, &parameters, guards, meter)?;
         Ok(Self {
             name,
@@ -1753,11 +1825,16 @@ fn arithmetic_image<Child: Copy>(
                 )),
                 Arithmetic::Multiply => {
                     let products = [
-                        lo.checked_mul(min)?, lo.checked_mul(max)?,
-                        hi.checked_mul(min)?, hi.checked_mul(max)?,
+                        lo.checked_mul(min)?,
+                        lo.checked_mul(max)?,
+                        hi.checked_mul(min)?,
+                        hi.checked_mul(max)?,
                     ];
-                    Some((NativeExpression::IntegerMultiply(a, b),
-                        *products.iter().min()?, *products.iter().max()?))
+                    Some((
+                        NativeExpression::IntegerMultiply(a, b),
+                        *products.iter().min()?,
+                        *products.iter().max()?,
+                    ))
                 }
             }
         }

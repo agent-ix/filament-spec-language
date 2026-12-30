@@ -8,16 +8,16 @@ use super::super::native_ir::{
     NativeValueDomain,
 };
 use super::super::{walk::stop, ExpansionFailure, BROKEN};
-use super::bind::Plan;
+use super::bind::{Fields, Plan};
 use filament_exact::{FieldValue, Integer, Value};
 use fsl_eval_kernel::row_view::{FieldId, RowRef};
 
 #[derive(Clone, Copy)]
 pub(super) enum Phase<'a> {
-    Guard,
+    Guard(usize, &'a [Fields<'a>]),
     Relation,
     Residual(&'a [FieldId], Option<&'a NativeValueDomain>),
-    Invariant,
+    Invariant(usize, &'a [Fields<'a>]),
 }
 
 #[derive(Clone, Copy)]
@@ -236,6 +236,19 @@ impl Expression {
             };
             remaining = remaining.checked_sub(1)?;
             let node = clause.nodes.get(index)?;
+            if let Phase::Guard(reference, _) | Phase::Invariant(reference, _) = phase {
+                match node.expression {
+                    Expr::Local(_) if receiver(clause, Some(index)).is_some() => {
+                        code.push(Op::Literal(reference as i128));
+                        continue;
+                    }
+                    Expr::Literal(NativeLiteral::ObjectIdentity(rank)) => {
+                        code.push(Op::Literal(i128::from(rank)));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let domain = Domain::bind(&node.domain)?;
             let pair = match node.expression {
                 Expr::Local(slot) => {
@@ -275,11 +288,32 @@ impl Expression {
                     field: slot,
                     observation,
                 } => {
-                    receiver(clause, object)?;
+                    let read = match (phase, object) {
+                        (Phase::Guard(_, receivers) | Phase::Invariant(_, receivers), Some(id))
+                            if matches!(
+                                clause.nodes.get(id)?.expression,
+                                Expr::Literal(NativeLiteral::ObjectIdentity(_))
+                            ) =>
+                        {
+                            let Expr::Literal(NativeLiteral::ObjectIdentity(rank)) =
+                                clause.nodes.get(id)?.expression
+                            else {
+                                return None;
+                            };
+                            receivers
+                                .iter()
+                                .find(|r| r.reference == rank as usize)?
+                                .field(slot)?
+                        }
+                        _ => {
+                            receiver(clause, object)?;
+                            field(slot)?
+                        }
+                    };
                     match (phase, observation) {
-                        (Phase::Invariant, NativeObservation::Current)
+                        (Phase::Invariant(..), NativeObservation::Current)
                         | (
-                            Phase::Guard | Phase::Relation | Phase::Residual(..),
+                            Phase::Guard(..) | Phase::Relation | Phase::Residual(..),
                             NativeObservation::Pre,
                         ) => {}
                         (Phase::Relation | Phase::Residual(..), NativeObservation::Post)
@@ -294,7 +328,7 @@ impl Expression {
                         }
                         _ => return None,
                     }
-                    code.push(Op::Field(field(slot)?));
+                    code.push(Op::Field(read));
                     continue;
                 }
                 Expr::Pre(child) if matches!(phase, Phase::Relation | Phase::Residual(..)) => {
