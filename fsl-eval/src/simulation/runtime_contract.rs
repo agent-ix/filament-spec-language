@@ -11,7 +11,7 @@ use super::NativeRowOrdinal;
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, ObjectReference, StorageBudget, Value};
+use filament_exact::{Bounds, FieldValue, ObjectReference, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
@@ -125,7 +125,7 @@ pub trait RowLayout: Send + Sync {
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError>;
 
     /// Resolve an exact object-field identity in this checked layout.
-    fn lookup_field(
+    fn field_id(
         &self,
         population: &DeclarationKey,
         object: &ObjectReference,
@@ -171,19 +171,28 @@ pub trait RowLayout: Send + Sync {
 pub enum RowUpdate<'a> {
     /// Replace one checked field value.
     Field {
-        /// Field returned by this layout's checked lookup.
-        field: FieldId,
-        /// New exact value.
-        value: &'a Value,
+        /// Population declaration owning the field.
+        population: &'a DeclarationKey,
+        /// Object identity in its exact model universe.
+        object: &'a ObjectReference,
+        /// Checked field declaration.
+        field: &'a DeclarationKey,
+        /// Explicit field state; absence, null and a present value are distinct.
+        value: &'a FieldValue,
     },
-    /// Select a checked object variant, or remove that object from its population.
-    ObjectMembership {
+    /// Create one object with the concrete variant named by its reference type.
+    Create {
         /// Population declaration owning the object.
         population: &'a DeclarationKey,
         /// Object identity in its exact model universe.
         object: &'a ObjectReference,
-        /// Checked active variant to install, or `None` to remove the object.
-        variant: Option<&'a DeclarationKey>,
+    },
+    /// Remove one existing object from its population.
+    Remove {
+        /// Population declaration owning the object.
+        population: &'a DeclarationKey,
+        /// Object identity in its exact model universe.
+        object: &'a ObjectReference,
     },
 }
 
@@ -511,7 +520,7 @@ mod compile_controls {
             Ok(row_field(self.schema().id, field, 0, 0))
         }
 
-        fn lookup_field(
+        fn field_id(
             &self,
             _population: &DeclarationKey,
             _object: &ObjectReference,

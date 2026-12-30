@@ -8,9 +8,9 @@ use std::sync::Arc;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
-    CollectionType, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer, IntegerArithmetic,
-    MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
-    Value, ValueType,
+    CollectionType, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth, Integer,
+    IntegerArithmetic, MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop,
+    StorageBox, StorageBudget, Value, ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, RowTiles};
 use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowRef, RowSchema, RowSchemaId};
@@ -537,7 +537,7 @@ impl PackedLayout {
     /// Resolve one checked population/object/field identity to its concrete
     /// field slot in this layout.
     #[implements("FR-1097-AC-7")]
-    pub fn lookup_field(
+    pub fn field_id(
         &self,
         population: &DeclarationKey,
         object: &ObjectReference,
@@ -615,46 +615,42 @@ impl PackedLayout {
                     .poll()
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
                 let target = match update {
-                    RowUpdate::Field { field, .. } => {
-                        let (population, object, key) = self
-                            .field_slot(*field)
+                    RowUpdate::Field {
+                        population,
+                        object,
+                        field,
+                        ..
+                    } => {
+                        let field_id = self
+                            .field_id(population, object, field)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
+                        let (population_slot, object_slot, key) = self
+                            .field_slot(field_id)
                             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
                         Target::Field(
                             self.schema
                                 .populations
                                 .iter()
-                                .position(|candidate| candidate.key == population.key)
+                                .position(|candidate| candidate.key == population_slot.key)
                                 .ok_or_else(|| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?,
-                            population
+                            population_slot
                                 .objects
                                 .iter()
-                                .position(|candidate| candidate.key == object.key)
+                                .position(|candidate| candidate.key == object_slot.key)
                                 .ok_or_else(|| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?,
                             key.clone(),
                         )
                     }
-                    RowUpdate::ObjectMembership {
-                        population,
-                        object,
-                        variant,
-                    } => {
+                    RowUpdate::Create { population, object }
+                    | RowUpdate::Remove { population, object } => {
                         let (population_slot, object_slot) =
                             self.object_slot(population, object).ok_or_else(|| {
                                 RowLayoutError::new(RowLayoutErrorCode::UnknownTarget)
                             })?;
-                        if let Some(variant) = variant {
-                            if !object_slot
-                                .variants
-                                .iter()
-                                .any(|candidate| &candidate.identity == *variant)
-                            {
-                                return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
-                            }
-                        }
                         Target::Membership(
                             self.schema
                                 .populations
@@ -680,54 +676,19 @@ impl PackedLayout {
             }
 
             for (update, target) in updates.iter().zip(&targets) {
-                let RowUpdate::ObjectMembership { variant: None, .. } = update else {
+                let RowUpdate::Remove { .. } = update else {
                     continue;
                 };
                 if let Target::Membership(population, object) = target {
                     if targets.iter().any(|candidate| {
                         matches!(candidate, Target::Field(field_population, field_object, _)
-                            if *field_population == population && *field_object == object)
+                        if *field_population == *population && *field_object == *object)
                     }) {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
                     }
                 }
             }
 
-            for (update, target) in updates.iter().zip(&targets) {
-                let RowUpdate::ObjectMembership {
-                    variant: Some(variant),
-                    ..
-                } = update
-                else {
-                    continue;
-                };
-                let Target::Membership(population_index, object_index) = target else {
-                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
-                };
-                let object = self
-                    .schema
-                    .populations
-                    .get(population_index)
-                    .and_then(|population| population.objects.get(object_index))
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let variant = object
-                    .variants
-                    .iter()
-                    .find(|candidate| &candidate.identity == *variant)
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
-                for field in variant.fields.iter().filter(|field| !field.optional) {
-                    let covered = updates.iter().zip(&targets).any(|(candidate, target)| {
-                        matches!(candidate, RowUpdate::Field { .. })
-                            && matches!(target, Target::Field(population, object, key)
-                                if population == population_index
-                                    && object == object_index
-                                    && key == &field.key)
-                    });
-                    if !covered {
-                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
-                    }
-                }
-            }
             let parent_bytes = parent.bytes();
             let _row_lease = storage
                 .reserve(u64::try_from(parent_bytes.len()).unwrap_or(u64::MAX))
@@ -773,6 +734,68 @@ impl PackedLayout {
                     .map(|_| Some(index))
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))
             };
+            let variant_for_reference = |object: &PackedObject,
+                                         reference: &ObjectReference|
+             -> Result<usize, RowLayoutError> {
+                let original = reference.object_type().original();
+                let identity = DeclarationKey {
+                    package: original.package().to_owned(),
+                    node: original.node().to_owned(),
+                };
+                object
+                    .variants
+                    .iter()
+                    .position(|variant| variant.identity == identity)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))
+            };
+
+            for (update, target) in updates.iter().zip(&targets) {
+                let Target::Membership(population_index, object_index) = target else {
+                    continue;
+                };
+                let existing = parent_variant(*population_index, *object_index)?;
+                let (is_create, reference) = match update {
+                    RowUpdate::Create { object, .. } => (true, object),
+                    RowUpdate::Remove { object, .. } => (false, object),
+                    RowUpdate::Field { .. } => {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))
+                    }
+                };
+                if is_create && existing.is_some() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::DuplicateTarget));
+                }
+                if !is_create && existing.is_none() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
+                }
+                if is_create {
+                    let object = object_start(*population_index, *object_index)
+                        .map(|(_, object)| object)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let variant_index = variant_for_reference(object, reference)?;
+                    let variant = object
+                        .variants
+                        .get(variant_index)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    for field in variant.fields.iter().filter(|field| !field.optional) {
+                        let initialized =
+                            updates.iter().zip(&targets).any(|(candidate, target)| {
+                                matches!(
+                                    candidate,
+                                    RowUpdate::Field {
+                                        value: FieldValue::Present(_),
+                                        ..
+                                    }
+                                ) && matches!(target, Target::Field(population, object, key)
+                                    if *population == *population_index
+                                        && *object == *object_index
+                                        && key == &field.key)
+                            });
+                        if !initialized {
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
+                        }
+                    }
+                }
+            }
 
             let mut active_variants = Vec::new();
             active_variants
@@ -783,45 +806,47 @@ impl PackedLayout {
                     active_variants.push(None);
                     continue;
                 };
-                let selected =
-                    updates
-                        .iter()
-                        .zip(&targets)
-                        .find_map(|(candidate, candidate_target)| {
-                            match (candidate, candidate_target) {
-                                (
-                                    RowUpdate::ObjectMembership { variant, .. },
-                                    Target::Membership(candidate_population, candidate_object),
-                                ) if *candidate_population == population_index
-                                    && *candidate_object == object_index =>
-                                {
-                                    Some(*variant)
-                                }
-                                _ => None,
+                let selected: Option<Option<&ObjectReference>> = updates
+                    .iter()
+                    .zip(&targets)
+                    .find_map(|(candidate, candidate_target)| {
+                        match (candidate, candidate_target) {
+                            (
+                                RowUpdate::Create { object, .. },
+                                Target::Membership(candidate_population, candidate_object),
+                            ) if *candidate_population == *population_index
+                                && *candidate_object == *object_index =>
+                            {
+                                Some(Some(*object))
                             }
-                        });
-                let variant_index = if let Some(selected) = selected {
-                    let Some(identity) = selected else {
-                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
-                    };
-                    let object = object_start(population_index, object_index)
-                        .map(|(_, object)| object)
-                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                    Some(
-                        object
-                            .variants
-                            .iter()
-                            .position(|variant| &variant.identity == identity)
+                            (
+                                RowUpdate::Remove { .. },
+                                Target::Membership(candidate_population, candidate_object),
+                            ) if *candidate_population == *population_index
+                                && *candidate_object == *object_index =>
+                            {
+                                Some(None)
+                            }
+                            _ => None,
+                        }
+                    });
+                let variant_index = match selected {
+                    Some(Some(reference)) => {
+                        let object = object_start(*population_index, *object_index)
+                            .map(|(_, object)| object)
                             .ok_or_else(|| {
-                                RowLayoutError::new(RowLayoutErrorCode::UnknownTarget)
-                            })?,
-                    )
-                } else {
-                    parent_variant(population_index, object_index)?
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                            })?;
+                        Some(variant_for_reference(object, reference)?)
+                    }
+                    Some(None) => {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
+                    }
+                    None => parent_variant(*population_index, *object_index)?,
                 };
                 let variant_index = variant_index
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
-                let object = object_start(population_index, object_index)
+                let object = object_start(*population_index, *object_index)
                     .map(|(_, object)| object)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if !object.variants.get(variant_index).is_some_and(|variant| {
@@ -834,9 +859,9 @@ impl PackedLayout {
             }
 
             for (update, target) in updates.iter().zip(&targets) {
-                let RowUpdate::ObjectMembership { variant, .. } = update else {
+                if !matches!(update, RowUpdate::Create { .. } | RowUpdate::Remove { .. }) {
                     continue;
-                };
+                }
                 let Target::Membership(population_index, object_index) = target else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
@@ -848,12 +873,11 @@ impl PackedLayout {
                     1 + usize::from(object.type_bits) + object.payload_bits,
                 )
                 .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                if let Some(variant) = variant {
-                    let index = object
-                        .variants
-                        .iter()
-                        .position(|candidate| &candidate.identity == *variant)
-                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+                if let RowUpdate::Create {
+                    object: reference, ..
+                } = update
+                {
+                    let index = variant_for_reference(object, reference)?;
                     set_row_bits(&mut bytes, start, 1, 1)
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                     set_row_bits(&mut bytes, start + 1, object.type_bits, index as u64)
@@ -868,7 +892,7 @@ impl PackedLayout {
                 let Target::Field(population_index, object_index, field_key) = target else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
-                let (object_start, object) = object_start(population_index, object_index)
+                let (object_start, object) = object_start(*population_index, *object_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let variant_index = active_variants[index]
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
@@ -907,22 +931,41 @@ impl PackedLayout {
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
                 let mut encoded = BitWriter::with_capacity(field_bits)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                if field
-                    .value
-                    .pack(value, &mut encoded, bounds, storage)
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
-                    .is_none()
-                    || encoded.failed
-                {
-                    return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
-                }
                 let payload_offset = field_offset + usize::from(field.optional);
-                if field.optional {
-                    set_row_bits(&mut bytes, field_offset, 1, 1)
+                match value {
+                    FieldValue::Present(value) => {
+                        if field
+                            .value
+                            .pack(value, &mut encoded, bounds, storage)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
+                            .is_none()
+                            || encoded.failed
+                        {
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+                        }
+                        if field.optional {
+                            set_row_bits(&mut bytes, field_offset, 1, 1).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                        }
+                        set_row_bit_slice(&mut bytes, payload_offset, &encoded.bytes, field_bits)
+                            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    }
+                    FieldValue::Absent if field.optional => {
+                        zero_row_bits(
+                            &mut bytes,
+                            field_offset,
+                            usize::from(field.optional) + field_bits,
+                        )
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    }
+                    FieldValue::Absent => {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
+                    }
+                    FieldValue::Null => {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+                    }
                 }
-                set_row_bit_slice(&mut bytes, payload_offset, &encoded.bytes, field_bits)
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
             }
 
             out.try_extend_from_slice(&bytes)
@@ -3190,8 +3233,8 @@ mod tests {
             ValueType::Boolean,
             &BTreeMap::from([(target, vec![reference.clone()])]),
         );
-        let field = layout
-            .lookup_field(
+        layout
+            .field_id(
                 &declaration("population"),
                 &reference,
                 &declaration("field"),
@@ -3211,8 +3254,10 @@ mod tests {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
-                            field,
-                            value: &Value::Boolean(true),
+                            population: &declaration("population"),
+                            object: &reference,
+                            field: &declaration("field"),
+                            value: &FieldValue::Present(Value::Boolean(true)),
                         }],
                         &mut output,
                         bounds,
@@ -3244,8 +3289,8 @@ mod tests {
             ValueType::Boolean,
             &BTreeMap::from([(target, vec![reference.clone()])]),
         );
-        let field = layout
-            .lookup_field(
+        layout
+            .field_id(
                 &declaration("population"),
                 &reference,
                 &declaration("field"),
@@ -3263,12 +3308,16 @@ mod tests {
                         row,
                         &[
                             RowUpdate::Field {
-                                field,
-                                value: &Value::Boolean(true),
+                                population: &declaration("population"),
+                                object: &reference,
+                                field: &declaration("field"),
+                                value: &FieldValue::Present(Value::Boolean(true)),
                             },
                             RowUpdate::Field {
-                                field,
-                                value: &Value::Boolean(false),
+                                population: &declaration("population"),
+                                object: &reference,
+                                field: &declaration("field"),
+                                value: &FieldValue::Present(Value::Boolean(false)),
                             },
                         ],
                         &mut output,
@@ -3327,7 +3376,7 @@ mod tests {
         .expect("bounded scalar type has a packed layout");
 
         let error = layout
-            .lookup_field(
+            .field_id(
                 &declaration("first-population"),
                 &reference,
                 &declaration("field"),
@@ -3345,8 +3394,8 @@ mod tests {
             ValueType::Boolean,
             &BTreeMap::from([(target, vec![reference.clone()])]),
         );
-        let field = layout
-            .lookup_field(
+        layout
+            .field_id(
                 &declaration("population"),
                 &reference,
                 &declaration("field"),
@@ -3364,14 +3413,15 @@ mod tests {
                     layout.apply_updates(
                         row,
                         &[
-                            RowUpdate::ObjectMembership {
+                            RowUpdate::Create {
                                 population: &declaration("population"),
                                 object: &reference,
-                                variant: Some(&declaration("object-type")),
                             },
                             RowUpdate::Field {
-                                field,
-                                value: &Value::Boolean(true),
+                                population: &declaration("population"),
+                                object: &reference,
+                                field: &declaration("field"),
+                                value: &FieldValue::Present(Value::Boolean(true)),
                             },
                         ],
                         &mut output,
@@ -3395,10 +3445,9 @@ mod tests {
                 roomy(|bounds, storage| {
                     layout.apply_updates(
                         row,
-                        &[RowUpdate::ObjectMembership {
+                        &[RowUpdate::Create {
                             population: &declaration("population"),
                             object: &reference,
-                            variant: Some(&declaration("object-type")),
                         }],
                         &mut refused,
                         bounds,
