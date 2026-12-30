@@ -43,7 +43,7 @@ impl WireLocusExt for WireLocus {
         Ok(Some(
             filament_semantic_value::provenance::OccurrenceKey::new(
                 self.node.0.clone(),
-                filament_exact::Origin::construct(role, self.occurrence.ordinal, bounds, storage)?,
+                filament_exact::Origin::construct(role, self.occurrence.ordinal),
             ),
         ))
     }

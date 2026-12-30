@@ -214,7 +214,7 @@ mod tests {
             )
             .unwrap();
         let (bounds, storage) = crate::shared_wire::serde_context();
-        let copy = |value: &Value| value.checked_copy(bounds, storage).unwrap();
+        let copy = |value: &Value| value.checked_copy(bounds).unwrap();
         let holder = types
             .record(
                 pair,

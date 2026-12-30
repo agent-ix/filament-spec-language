@@ -990,8 +990,7 @@ fn read_undefined_kind(value: &Json) -> Result<OccurrenceKey, TemporalCounterexa
         }
         Err(stop) => return Err(TemporalCounterexampleReadRefusal::Stopped(stop)),
     };
-    let origin = filament_exact::Origin::construct(role, ordinal, bounds, storage)
-        .map_err(TemporalCounterexampleReadRefusal::Stopped)?;
+    let origin = filament_exact::Origin::construct(role, ordinal);
     Ok(OccurrenceKey::new(node, origin))
 }
 
