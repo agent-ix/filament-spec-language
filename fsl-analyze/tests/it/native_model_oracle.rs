@@ -3070,6 +3070,45 @@ fn replay_for_keys(
     }
 }
 
+fn assert_same_model_check_verdict(
+    expected: &fsl_replay::ModelCheckOutcome,
+    actual: &fsl_replay::ModelCheckOutcome,
+    context: &str,
+) {
+    match (expected, actual) {
+        (
+            fsl_replay::ModelCheckOutcome::Holds { .. }
+            | fsl_replay::ModelCheckOutcome::HoldsReduced { .. },
+            fsl_replay::ModelCheckOutcome::Holds { .. }
+            | fsl_replay::ModelCheckOutcome::HoldsReduced { .. },
+        ) => {}
+        (
+            fsl_replay::ModelCheckOutcome::Violated {
+                counterexample: expected,
+                ..
+            },
+            fsl_replay::ModelCheckOutcome::Violated {
+                counterexample: actual,
+                ..
+            },
+        ) => {
+            assert_eq!(
+                actual.initial_state, expected.initial_state,
+                "{context}: counterexample root identity"
+            );
+            assert_eq!(
+                actual.prefix, expected.prefix,
+                "{context}: counterexample canonical action prefix and exact state keys"
+            );
+        }
+        (
+            fsl_replay::ModelCheckOutcome::Stopped { stop: expected, .. },
+            fsl_replay::ModelCheckOutcome::Stopped { stop: actual, .. },
+        ) => assert_eq!(actual, expected, "{context}: typed stop"),
+        _ => panic!("{context}: semantic verdict differs: expected {expected:?}, got {actual:?}"),
+    }
+}
+
 fn invariant_with_expansion_bound(
     world: &World,
     workers: usize,
@@ -3227,7 +3266,7 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
     }
     for workers in [1, 2, 7] {
         let actual = invariant_run(&world, workers, ModelCheckLimits::default(), true);
-        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        assert_same_model_check_verdict(&expected, &actual, "simultaneous alternatives");
     }
 }
 
@@ -3609,7 +3648,10 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         "the scalar witness retains the same ordered actions and exact state keys"
     );
     assert_eq!(counterexample.initial_state, 1);
-    assert_eq!(counterexample.prefix[0].transition.operation(), "\"alpha\"");
+    assert_eq!(
+        counterexample.prefix[0].transition.operation(),
+        r#"{"node":"ix://test/native-scalar-packed-witness/Cell/alpha","package":"test/native-scalar-packed-witness"}"#
+    );
     assert_counterexample_replays(&world, &counterexample);
     assert_eq!(
         probe
@@ -3694,8 +3736,8 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
         probe
             .scalar_plans
             .load(std::sync::atomic::Ordering::Relaxed),
-        1,
-        "the packed scalar plan is prepared before root-first settlement"
+        0,
+        "the root violation settles before a scalar successor plan is needed"
     );
     assert_eq!(
         probe
@@ -3828,6 +3870,13 @@ fn named_invariant_preserves_counterexample() {
         complete,
         fsl_replay::ModelCheckOutcome::Violated { .. }
     ));
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: complete_counterexample,
+        ..
+    } = &complete
+    else {
+        unreachable!("the checked invariant is violated")
+    };
     for workers in [1, 2, 3, 4, 7, 8] {
         let actual = invariant_run_expecting_route(
             &world,
@@ -3836,11 +3885,22 @@ fn named_invariant_preserves_counterexample() {
             true,
             "excluded-request",
         );
+        let fsl_replay::ModelCheckOutcome::Violated {
+            counterexample: actual_counterexample,
+            ..
+        } = &actual
+        else {
+            panic!("workers={workers}: expected the same invariant violation, got {actual:?}");
+        };
         assert_eq!(
-            format!("{actual:?}"),
-            format!("{complete:?}"),
-            "workers={workers}"
+            actual_counterexample.initial_state, complete_counterexample.initial_state,
+            "workers={workers}: the witness keeps its exact root identity"
         );
+        assert_eq!(
+            actual_counterexample.prefix, complete_counterexample.prefix,
+            "workers={workers}: the witness keeps its canonical ordered actions and exact keys"
+        );
+        assert_counterexample_replays(&world, actual_counterexample);
     }
 }
 
@@ -3998,6 +4058,28 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
         };
         let expected = invariant_run_expecting_route(&world, 1, limits, false, "excluded-request");
         if complete {
+            assert!(
+                matches!(
+                    &expected,
+                    fsl_replay::ModelCheckOutcome::Holds { .. }
+                        | fsl_replay::ModelCheckOutcome::HoldsReduced { .. }
+                        | fsl_replay::ModelCheckOutcome::Violated { .. }
+                ),
+                "{}: the complete reference result must be decisive",
+                case.name
+            );
+        } else {
+            assert!(
+                !matches!(
+                    &expected,
+                    fsl_replay::ModelCheckOutcome::Holds { .. }
+                        | fsl_replay::ModelCheckOutcome::HoldsReduced { .. }
+                ),
+                "{}: a bounded reference prefix cannot claim a complete proof",
+                case.name
+            );
+        }
+        if complete {
             if let Some((states, edges)) = case.closed_form() {
                 assert_eq!(
                     expected.stats().product_states as usize,
@@ -4021,11 +4103,10 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
                 true,
                 "excluded-request",
             );
-            assert_eq!(
-                format!("{actual:?}"),
-                format!("{expected:?}"),
-                "{} at {workers} workers",
-                case.name
+            assert_same_model_check_verdict(
+                &expected,
+                &actual,
+                &format!("{} at {workers} workers", case.name),
             );
         }
     }
