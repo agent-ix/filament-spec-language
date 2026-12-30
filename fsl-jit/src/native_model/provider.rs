@@ -127,6 +127,24 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         super::scalar::prepare(self, system, root, invariant, ctx)
     }
 
+    fn scalar_relation(
+        &self,
+        system: &ModelSystem<'_>,
+        root: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<
+        Option<Box<dyn fsl_eval::simulation::model::NativeScalarRelation>>,
+        fsl_eval::simulation::model::ModelKeyExpansionError,
+    > {
+        if !self
+            .candidate_ceiling
+            .is_some_and(|count| count <= system.native_candidate_meter().limit())
+        {
+            return Ok(None);
+        }
+        super::scalar::prepare_relation(self, system, root, ctx)
+    }
+
     fn supports_candidate_cursor(&self) -> bool {
         true
     }

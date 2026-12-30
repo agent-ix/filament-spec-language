@@ -8,7 +8,7 @@
 
 use super::provider::{bind_clause_locals, PreparedNativeModel};
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, NativeScalarRelation};
 use fsl_eval::simulation::{
     model::ModelSystem, NativeClause, NativeExpression as Expr, NativeFieldLayout,
     NativeFrameAction, NativeFrameObject, NativeLiteral, NativeObservation, NativeScalarAction,
@@ -64,12 +64,39 @@ struct FieldCopy {
 struct Plan<'a> {
     model: &'a PreparedNativeModel,
     root: u64,
-    actions: Vec<Action>,
-    labels: Vec<NativeScalarAction>,
+    relation: ActionTable,
     invariant: usize,
     locals: Vec<Vec<u128>>,
     shift: u32,
     bits: u32,
+}
+
+struct ActionTable {
+    actions: Vec<Action>,
+    labels: Vec<NativeScalarAction>,
+}
+
+impl NativeScalarRelation for ActionTable {
+    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
+        for (index, action) in self.actions.iter().enumerate() {
+            if parent & action.guard.mask != action.guard.value {
+                continue;
+            }
+            let mut successor = (parent & !action.write.mask) | action.write.value;
+            for copy in &action.copies {
+                let rank = (parent & copy.source_mask) >> copy.source_shift;
+                successor |= (rank + copy.bias) << copy.destination_shift;
+            }
+            if !emit(index as u32, successor) {
+                return index as u32 + 1;
+            }
+        }
+        self.actions.len() as u32
+    }
+
+    fn action(&self, index: u32) -> Option<&NativeScalarAction> {
+        self.labels.get(index as usize)
+    }
 }
 
 #[implements("FR-1070-AC-1")]
@@ -98,24 +125,11 @@ impl NativeScalarPlan for Plan<'_> {
     }
 
     fn action_count(&self) -> u32 {
-        self.actions.len() as u32
+        self.relation.actions.len() as u32
     }
 
     fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
-        for (index, action) in self.actions.iter().enumerate() {
-            if parent & action.guard.mask != action.guard.value {
-                continue;
-            }
-            let mut successor = (parent & !action.write.mask) | action.write.value;
-            for copy in &action.copies {
-                let rank = (parent & copy.source_mask) >> copy.source_shift;
-                successor |= (rank + copy.bias) << copy.destination_shift;
-            }
-            if !emit(index as u32, successor) {
-                return index as u32 + 1;
-            }
-        }
-        self.action_count()
+        self.relation.expand(parent, emit)
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -134,7 +148,7 @@ impl NativeScalarPlan for Plan<'_> {
     }
 
     fn action(&self, index: u32) -> Option<&NativeScalarAction> {
-        self.labels.get(index as usize)
+        self.relation.action(index)
     }
 }
 
@@ -395,7 +409,7 @@ struct Shape {
     largest: u64,
 }
 
-fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shape> {
+fn shape(model: &PreparedNativeModel, root: u64) -> Option<Shape> {
     let ir = &model.ir;
     if !ir.homogeneous_scalar_receivers() {
         return None;
@@ -404,15 +418,7 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
     let [variant] = object.variants.as_slice() else {
         return None;
     };
-    let [property] = ir.invariants.as_slice() else {
-        return None;
-    };
-    if property.name != invariant
-        || !pure_predicate(property)
-        || object.presence_bit != 0
-        || object.variant_bit != 1
-        || variant.effective.is_none()
-    {
+    if object.presence_bit != 0 || object.variant_bit != 1 || variant.effective.is_none() {
         return None;
     }
     let shift = object
@@ -421,8 +427,6 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
     let mut end = 0usize;
     if ir.layout.bit_len > 64
         || root & (1u64.checked_shl(object.presence_bit.try_into().ok()?)?) == 0
-        || (variant.declaration != property.locus.declaration
-            && !variant.conforms_to.contains(&property.locus.declaration))
     {
         return None;
     }
@@ -550,11 +554,89 @@ pub(super) fn prepare<'a>(
     invariant: &str,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
-    let Some(shape) = shape(model, root, invariant) else {
+    let Some(shape) = shape(model, root) else {
         return Ok(None);
     };
     let ir = &model.ir;
     let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
+    let [property] = ir.invariants.as_slice() else {
+        return Ok(None);
+    };
+    let variant = &ir.layout.objects[0].variants[0];
+    if property.name != invariant
+        || !pure_predicate(property)
+        || (variant.declaration != property.locus.declaration
+            && !variant.conforms_to.contains(&property.locus.declaration))
+    {
+        return Ok(None);
+    }
+    let Some(relation) = action_table(model, system, ctx)? else {
+        return Ok(None);
+    };
+    if !system.native_scalar_matches(ir) {
+        return Err(invalid().into());
+    }
+    system
+        .native_scalar_state_key(shape.largest, ctx)?
+        .ok_or_else(invalid)?;
+    use super::provider::RunError;
+    use fsl_eval::simulation::NativeKernelProviderFailure;
+    let mut locals = reserved(ir.layout.objects.len())?;
+    for receiver in 0..ir.layout.objects.len() {
+        locals.push(
+            bind_clause_locals(property, None, &[], ir, receiver as u64).map_err(
+                |error| -> ModelKeyExpansionError {
+                    match error {
+                        RunError::Provider(NativeKernelProviderFailure::Allocation) => {
+                            allocation(usize::MAX)
+                        }
+                        RunError::Semantic(failure) => failure.into(),
+                        _ => invalid().into(),
+                    }
+                },
+            )?,
+        );
+    }
+    let invariant = *model
+        .clauses
+        .invariant_indices()
+        .first()
+        .ok_or_else(invalid)?;
+    Ok(Some(Box::new(Plan {
+        model,
+        root,
+        relation,
+        invariant,
+        locals,
+        shift: shape.shift,
+        bits: shape.bits,
+    })))
+}
+
+#[implements("FR-1070-AC-1")]
+pub(super) fn prepare_relation(
+    model: &PreparedNativeModel,
+    system: &ModelSystem<'_>,
+    root: u64,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Box<dyn NativeScalarRelation>>, ModelKeyExpansionError> {
+    let ir = &model.ir;
+    if shape(model, root).is_none()
+        || !ir.invariants.iter().all(pure_predicate)
+        || !system.native_scalar_actions_match(ir)
+    {
+        return Ok(None);
+    }
+    Ok(action_table(model, system, ctx)?
+        .map(|relation| Box::new(relation) as Box<dyn NativeScalarRelation>))
+}
+
+fn action_table(
+    model: &PreparedNativeModel,
+    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<ActionTable>, ModelKeyExpansionError> {
+    let ir = &model.ir;
     let count = ir.operations.len() * ir.layout.objects.len();
     let mut actions = reserved(count)?;
     let max_nodes = ir
@@ -579,15 +661,6 @@ pub(super) fn prepare<'a>(
             actions.push(action);
         }
     }
-    // The exporter already refused result-bearing operations, probabilistic
-    // effects and constraints before installing this kernel. Any disagreement
-    // here is a broken binding, never a capability downgrade.
-    if !system.native_scalar_matches(ir) {
-        return Err(invalid().into());
-    }
-    system
-        .native_scalar_state_key(shape.largest, ctx)?
-        .ok_or_else(invalid)?;
     let mut pairs = reserved(actions.len())?;
     for (index, action) in actions.drain(..).enumerate() {
         ctx.bounds().poll()?;
@@ -610,39 +683,7 @@ pub(super) fn prepare<'a>(
         labels.push(label);
         actions.push(action);
     }
-    use super::provider::RunError;
-    use fsl_eval::simulation::NativeKernelProviderFailure;
-    let mut locals = reserved(ir.layout.objects.len())?;
-    for receiver in 0..ir.layout.objects.len() {
-        locals.push(
-            bind_clause_locals(&ir.invariants[0], None, &[], ir, receiver as u64).map_err(
-                |error| -> ModelKeyExpansionError {
-                    match error {
-                        RunError::Provider(NativeKernelProviderFailure::Allocation) => {
-                            allocation(usize::MAX)
-                        }
-                        RunError::Semantic(failure) => failure.into(),
-                        _ => invalid().into(),
-                    }
-                },
-            )?,
-        );
-    }
-    let invariant = *model
-        .clauses
-        .invariant_indices()
-        .first()
-        .ok_or_else(invalid)?;
-    Ok(Some(Box::new(Plan {
-        model,
-        root,
-        actions,
-        labels,
-        invariant,
-        locals,
-        shift: shape.shift,
-        bits: shape.bits,
-    })))
+    Ok(Some(ActionTable { actions, labels }))
 }
 
 fn reserved<T>(count: usize) -> Result<Vec<T>, ModelKeyExpansionError> {

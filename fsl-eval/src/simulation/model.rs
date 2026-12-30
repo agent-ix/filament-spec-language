@@ -57,13 +57,15 @@ mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 pub use frames::CandidateValues;
+mod borrowed_relation;
 mod initial_domain;
 mod input;
-mod borrowed_relation;
 pub use borrowed_relation::BorrowedRelation;
 mod native_expansion;
 mod native_scalar;
-pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
+pub use native_scalar::{
+    BoundNativeScalarRelation, NativeScalarAction, NativeScalarPlan, NativeScalarRelation,
+};
 mod native_export;
 pub mod native_ir;
 mod native_stored_range;
@@ -1774,6 +1776,16 @@ pub trait NativeSuccessorKernel: Send + Sync {
         Ok(None)
     }
 
+    /// Bind the checked one-word action table for bounded exact discovery.
+    fn scalar_relation(
+        &self,
+        _system: &ModelSystem<'_>,
+        _root: u64,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Option<Box<dyn NativeScalarRelation>>, ModelKeyExpansionError> {
+        Ok(None)
+    }
+
     /// Evaluate the model's ordered state invariants for one packed parent,
     /// before any operation candidate is enumerated.
     fn invariant_outcomes<'a>(
@@ -2984,6 +2996,19 @@ impl<'a> ModelSystem<'a> {
         meter: &mut dyn NativeKernelPreparationMeter,
         admits: impl FnOnce(&native_ir::NativeModelIr) -> bool,
     ) -> Result<bool, NativeModelPreparationError> {
+        self.prepare_native_successors_observing_compile(ctx, meter, admits, None)
+    }
+
+    /// Prepare an admitted native provider and optionally observe the compiler
+    /// call, excluding checked IR export and provider installation.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+    pub fn prepare_native_successors_observing_compile(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+        admits: impl FnOnce(&native_ir::NativeModelIr) -> bool,
+        compiled: Option<&dyn Fn(std::time::Duration)>,
+    ) -> Result<bool, NativeModelPreparationError> {
         let Some(compiler) = self.input.native_kernel_compiler() else {
             return Err(NativeModelPreparationError::CompilerUnavailable);
         };
@@ -2997,9 +3022,12 @@ impl<'a> ModelSystem<'a> {
             return Ok(false);
         }
         let ir = Arc::new(ir);
-        let kernel = compiler
-            .compile(Arc::clone(&ir), meter)
-            .map_err(NativeModelPreparationError::Compile)?;
+        let start = compiled.map(|_| std::time::Instant::now());
+        let result = compiler.compile(Arc::clone(&ir), meter);
+        if let Some((start, observe)) = start.zip(compiled) {
+            observe(start.elapsed());
+        }
+        let kernel = result.map_err(NativeModelPreparationError::Compile)?;
         if kernel
             .prepared_model()
             .is_none_or(|bound| !Arc::ptr_eq(&ir, bound))

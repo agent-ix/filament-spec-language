@@ -2,9 +2,12 @@
 //! One-word state specialization for a pure invariant search.
 
 use super::{
-    encode, frames, native_ir::NativeModelIr, ModelSimState, ModelSystem, ModelTransition,
+    encode, frames,
+    native_ir::{NativeModelIr, NativeParentOrdinal, NativeRowOrdinal},
+    ModelSimState, ModelSystem, ModelTransition,
 };
 use crate::context::EvalContext;
+use crate::simulation::runtime_contract::ActionOccurrence;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -14,6 +17,56 @@ pub struct NativeScalarAction {
     pub key: Arc<[u8]>,
     /// Original label for witness lifting.
     pub transition: ModelTransition,
+}
+
+/// The complete action relation of a fixed, one-word model layout.
+/// Roots must be packed by the admitted model. Successors can feed back
+/// into this same relation without decoding or re-encoding a value.
+pub trait NativeScalarRelation: Send + Sync {
+    /// Emit checked successors in canonical action order until the sink stops,
+    /// returning the number of guard positions reached.
+    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32;
+
+    /// Lift an emitted action to its canonical concrete transition.
+    fn action(&self, index: u32) -> Option<&NativeScalarAction>;
+}
+
+/// A compiled scalar relation bound to the admitted model that issues its
+/// enabled action occurrences.
+pub struct BoundNativeScalarRelation {
+    plan: Box<dyn NativeScalarRelation>,
+    binding: u64,
+}
+
+impl BoundNativeScalarRelation {
+    /// Visit this parent's complete canonical successor stream.
+    #[implements("FR-1097-AC-9")]
+    pub fn expand(
+        &self,
+        parent: NativeParentOrdinal,
+        word: u64,
+        emit: &mut dyn FnMut(ActionOccurrence, u64) -> bool,
+    ) {
+        self.plan.expand(word, &mut |action, successor| {
+            let occurrence = ActionOccurrence::general(
+                self.binding,
+                parent,
+                self.binding,
+                NativeRowOrdinal(u128::from(action)),
+            );
+            emit(occurrence, successor)
+        });
+    }
+
+    /// Recover a retained transition from an occurrence of the same relation and parent.
+    pub fn action(
+        &self,
+        parent: NativeParentOrdinal,
+        occurrence: ActionOccurrence,
+    ) -> Option<&NativeScalarAction> {
+        let index = occurrence.index_in(self.binding, parent)?;
+        self.plan.action(u32::try_from(index).ok()?)
+    }
 }
 
 /// Only feed back the root and successors from this same prepared plan.
@@ -113,6 +166,57 @@ impl NativeModelIr {
 }
 
 impl ModelSystem<'_> {
+    /// Bind the checked packed action relation independently of an invariant.
+    #[implements("FR-1070-AC-1")]
+    pub fn native_scalar_relation(
+        &self,
+        root: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<BoundNativeScalarRelation>, super::ModelKeyExpansionError> {
+        let Some(kernel) = self.native_successors.get() else {
+            return Ok(None);
+        };
+        let Some(plan) = kernel.scalar_relation(self, root, ctx)? else {
+            return Ok(None);
+        };
+        let binding = super::borrowed_relation::next_relation_position().ok_or_else(|| {
+            super::ModelKeyError::Unsupported("packed relation identity exhausted")
+        })?;
+        Ok(Some(BoundNativeScalarRelation { plan, binding }))
+    }
+
+    /// Pack a concrete state in this exact model's one-word layout.
+    pub fn native_scalar_word(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u64>, crate::simulation::ExpansionFailure> {
+        let Some(layout) = self.packed_layout(ctx)? else {
+            return Ok(None);
+        };
+        layout
+            .scalar_root(state.state(), ctx.bounds(), ctx.builder())
+            .map_err(Into::into)
+    }
+
+    /// Lift a discovered scalar row for ordinary current-state predicate reads.
+    pub fn native_scalar_state(
+        &self,
+        word: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ModelSimState>, crate::simulation::ExpansionFailure> {
+        let Some(layout) = self.packed_layout(ctx)? else {
+            return Ok(None);
+        };
+        if layout.packed_row_bytes() != 8 {
+            return Ok(None);
+        }
+        layout
+            .unpack_bytes(&word.to_le_bytes(), ctx.bounds(), ctx.builder())
+            .map(|state| state.map(ModelSimState::restored))
+            .map_err(Into::into)
+    }
+
     /// Prepare before starting search. None retains ordinary expansion.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_plan(
@@ -187,6 +291,24 @@ impl ModelSystem<'_> {
     /// table before trusting ordinal-only witness labels.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_matches(&self, ir: &NativeModelIr) -> bool {
+        let [property] = ir.invariants.as_slice() else {
+            return false;
+        };
+        let [selected] = self.clauses.invariants.as_slice() else {
+            return false;
+        };
+        selected.identity == property.identity
+            && selected.name == property.name
+            && self.scalar_actions_match(ir, false)
+    }
+
+    /// Check the packed action table against the admitted effective operations.
+    #[implements("FR-1070-AC-1")]
+    pub fn native_scalar_actions_match(&self, ir: &NativeModelIr) -> bool {
+        self.scalar_actions_match(ir, true)
+    }
+
+    fn scalar_actions_match(&self, ir: &NativeModelIr, require_total_contracts: bool) -> bool {
         let Some(object) = ir.layout.objects.first() else {
             return false;
         };
@@ -196,15 +318,6 @@ impl ModelSystem<'_> {
         let Some(effective) = variant.effective.as_ref() else {
             return false;
         };
-        let [property] = ir.invariants.as_slice() else {
-            return false;
-        };
-        let [selected] = self.clauses.invariants.as_slice() else {
-            return false;
-        };
-        if selected.identity != property.identity || selected.name != property.name {
-            return false;
-        }
         let apps = self
             .applications
             .get(effective)
@@ -219,6 +332,8 @@ impl ModelSystem<'_> {
             };
             if !app.declaration.parameters().is_empty()
                 || app.declaration.result().is_some()
+                || (require_total_contracts
+                    && (!app.clauses.requires.is_empty() || !app.clauses.ensures.is_empty()))
                 || op.operation_text != app.text
                 || !op.parameters.is_empty()
                 || !op.preconditions.is_empty()

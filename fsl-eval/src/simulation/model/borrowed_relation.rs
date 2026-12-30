@@ -28,6 +28,12 @@ use std::sync::{
 
 static NEXT_RELATION: AtomicU64 = AtomicU64::new(1);
 
+pub(super) fn next_relation_position() -> Option<u64> {
+    NEXT_RELATION
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+        .ok()
+}
+
 /// A checked, fixed-membership relation with simultaneous deterministic writes.
 /// No compiler or scalar exploration plan is installed by preparation.
 pub struct BorrowedRelation<'s, 'm> {
@@ -126,9 +132,7 @@ impl<'m> ModelSystem<'m> {
         if !present {
             return Ok(None);
         }
-        let binding = NEXT_RELATION
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+        let binding = next_relation_position().ok_or(NativeIrExportError::UnrepresentableLayout)?;
         Ok(Some(BorrowedRelation {
             system: self,
             layout,
@@ -179,9 +183,7 @@ impl BorrowedRelation<'_, '_> {
         if self.layout.row_schema() != row.schema() {
             return Err(stop(BROKEN));
         }
-        let visit = NEXT_RELATION
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| stop(BROKEN))?;
+        let visit = next_relation_position().ok_or_else(|| stop(BROKEN))?;
         Ok(ObservationContext {
             owner: &self.system.observation_owner,
             relation: Some((self.binding, parent, visit, row)),
