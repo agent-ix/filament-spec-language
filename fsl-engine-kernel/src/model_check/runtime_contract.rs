@@ -232,7 +232,7 @@ pub trait CandidateDiscovery<K, Q: ?Sized>: StateStore<K> {
     fn lookup_projection(
         &self,
         key: &Q,
-    ) -> Result<Option<ProductStateId>, StoreError>;
+    ) -> Result<Option<StoreProductStateId>, StoreError>;
 }
 
 /// Ordered edge retention is optional for products that only need discovery.
@@ -240,24 +240,24 @@ pub trait OrderedEdges<E> {
     /// Both endpoints must have been published by this store. Preserve duplicates.
     fn append_edge(
         &mut self,
-        source: ProductStateId,
-        target: ProductStateId,
+        source: StoreProductStateId,
+        target: StoreProductStateId,
         edge: E,
     ) -> Result<(), StoreError>;
     /// Visit in the original edge order, including self-loops.
     fn visit_outgoing(
         &self,
-        source: ProductStateId,
-        visit: impl FnMut(ProductStateId, &E) -> Result<(), StoreError>,
+        source: StoreProductStateId,
+        visit: impl FnMut(StoreProductStateId, &E) -> Result<(), StoreError>,
     ) -> Result<(), StoreError>;
 }
 
 /// The queue owner validates discovery IDs and completes each parent exactly once.
 pub trait DiscoveryFrontier {
     /// First unfinished parent in discovery order.
-    fn next_parent(&mut self) -> Result<Option<ProductStateId>, StoreError>;
+    fn next_parent(&mut self) -> Result<Option<StoreProductStateId>, StoreError>;
     /// Commit a completed parent only after its findings are settled.
-    fn finish_parent(&mut self, parent: ProductStateId) -> Result<(), StoreError>;
+    fn finish_parent(&mut self, parent: StoreProductStateId) -> Result<(), StoreError>;
 }
 
 /// Worker-owned scratch for advancing one property product.

@@ -300,7 +300,7 @@ stores SHALL visit in discovery order, pin spilled data only during borrowed
 access, and retain history through witness selection. Failure publishes no
 partial entry. Approximate fingerprint completion cannot prove closure.
 
-`ProductStateId` SHALL be opaque and store-scoped. The store SHALL construct
+`StoreProductStateId` SHALL be opaque and store-scoped. The store SHALL construct
 predecessors from an admitted root stream or an already-published parent and
 producer-issued transition occurrence; callers SHALL not submit arbitrary
 parent IDs, roots, or ranks as if they were validated. Discovery SHALL probe
@@ -323,15 +323,15 @@ fn discover<Q>(
 fn lookup_projection<Q: ?Sized>(
     &self,
     key: &Q,
-) -> Result<Option<ProductStateId>, StoreError>;
+) -> Result<Option<StoreProductStateId>, StoreError>;
 
-fn append_edge(&mut self, source: ProductStateId, target: ProductStateId, edge: E)
+fn append_edge(&mut self, source: StoreProductStateId, target: StoreProductStateId, edge: E)
     -> Result<(), StoreError>;
 
 fn visit_outgoing(
     &self,
-    source: ProductStateId,
-    visit: impl FnMut(ProductStateId, &E) -> Result<(), StoreError>,
+    source: StoreProductStateId,
+    visit: impl FnMut(StoreProductStateId, &E) -> Result<(), StoreError>,
 ) -> Result<(), StoreError>;
 ```
 
