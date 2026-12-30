@@ -15,6 +15,7 @@ filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
+fsl-eval-kernel = { path = "../fsl-eval-kernel" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-package-base = { workspace = true }

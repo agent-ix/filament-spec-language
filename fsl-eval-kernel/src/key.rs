@@ -293,7 +293,7 @@ pub struct StateKeySet {
 #[derive(Debug)]
 struct StateKeyHashProbe {
     keys: Vec<StateKey>,
-    index: super::state_key_index::StateKeyIndex,
+    index: super::state_key_index::StateKeyIndex<super::state_key_index::CallbackBuildHasher>,
 }
 
 impl StateKeySet {
@@ -340,15 +340,27 @@ impl StateKeySet {
     /// Insert the key, returning whether it was newly present.
     pub fn insert(&mut self, key: StateKey) -> bool {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(probe) = &mut self.hash_probe {
+        let probe_inserted = if let Some(probe) = &mut self.hash_probe {
             let at = probe.keys.len();
             if self.ordered.insert(key.clone(), ()).is_some() {
                 return false;
             }
-            probe.keys.push(key);
-            probe.index.insert(probe.keys[at].as_bytes(), at, |at| {
-                probe.keys[at].as_bytes()
-            });
+            probe.keys.push(key.clone());
+            let failed = probe
+                .index
+                .try_insert(probe.keys[at].as_bytes(), at, |at| {
+                    probe.keys[at].as_bytes()
+                })
+                .is_err();
+            Some(failed)
+        } else {
+            None
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(failed) = probe_inserted {
+            if failed {
+                self.hash_probe = None;
+            }
             return true;
         }
         self.ordered.insert(key, ()).is_none()

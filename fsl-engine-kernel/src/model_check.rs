@@ -15,6 +15,7 @@ pub mod refinement_protocol_system;
 pub mod refusal;
 pub mod runtime_contract;
 pub mod scc;
+pub mod store;
 
 /// Classify a state-key failure which is not a portable stop record.
 pub(crate) fn state_key_failure(
