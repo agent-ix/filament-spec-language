@@ -4415,6 +4415,9 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if !self.schema.semantic_row {
             return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
         }
+        if field.schema_id() != self.schema.row.id() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
         let Some((descriptor, _)) = self.field_slot(field) else {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         };
@@ -4442,6 +4445,9 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
         }
         if row.schema() != self.schema.row {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        if field.schema_id() != self.schema.row.id() {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
         }
         let Some((descriptor, packed_field)) = self.field_slot(field) else {
@@ -8431,6 +8437,20 @@ mod tests {
                 Err(super::super::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::WrongSchema
                 ))
+            );
+            assert_eq!(
+                layout.read(valid_row, sibling.schema().field_id(0)),
+                Err(super::super::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::WrongSchema
+                )),
+                "a field handle cannot cross its layout owner",
+            );
+            assert_eq!(
+                layout.field(sibling.schema().field_id(0)),
+                Err(super::super::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::WrongSchema
+                )),
+                "field metadata resolves only owner-issued handles",
             );
             let mut malformed_tag = RowBuffer::new();
             malformed_tag
