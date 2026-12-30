@@ -14,11 +14,11 @@ post PourBigToSmall using v on M::Jugs::pourBigToSmall {
   (pre(self.big) + pre(self.small) <= 3
     and self.small = pre(self.big) + pre(self.small) and self.big = 0)
     or (pre(self.big) + pre(self.small) > 3
-      and self.small = 3 and self.big = pre(self.big) - (3 - pre(self.small)))
+      and self.small = 3 and self.big = pre(self.big) + pre(self.small) - 3)
 }
 post PourSmallToBig using v on M::Jugs::pourSmallToBig {
   (pre(self.big) + pre(self.small) <= 5
     and self.big = pre(self.big) + pre(self.small) and self.small = 0)
     or (pre(self.big) + pre(self.small) > 5
-      and self.big = 5 and self.small = pre(self.small) - (5 - pre(self.big)))
+      and self.big = 5 and self.small = pre(self.big) + pre(self.small) - 5)
 }

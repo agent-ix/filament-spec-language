@@ -6,7 +6,7 @@ pre BlackPair using v on M::Can::pickBlackPair {
   self.black >= 2 and self.black + self.white > 1
 }
 pre WhitePair using v on M::Can::pickWhitePair {
-  self.white >= 2 and self.black + self.white > 1
+  self.white >= 2 and self.black + self.white > 1 and self.black < 4
 }
 pre MixedPair using v on M::Can::pickMixedPair {
   self.black >= 1 and self.white >= 1

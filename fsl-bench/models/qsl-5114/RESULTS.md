@@ -12,9 +12,9 @@ reference only for a completed search.
 
 | Family | FSL input | TLA module / config | Selected property | TLC result | TLC exit | Generated | Distinct closure states | FSL public route |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
-| Hanoi, N=3 | `requests/hanoi/{model.fsl,program.fsl,analyze.json}` | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | refused, request `r49537`, exit 20 at I1: FCD rejects hierarchical identity/module values (`<owner>/<name>` schema) |
-| Die Hard, 5/3 gallon | `requests/die-hard/{model.fsl,program.fsl,analyze.json}` | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | refused, request `r49557`, exit 20 at I1: FCD rejects hierarchical identity/module values (`<owner>/<name>` schema) |
-| Coffee Can, max 4 beans | `requests/coffee-can/{model.fsl,program.fsl,analyze.json}` | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | refused, request `r49561`, exit 20 at I1: FCD rejects hierarchical identity/module values (`<owner>/<name>` schema) |
+| Hanoi, N=3 | `requests/hanoi/{model.fsl,program.fsl,analyze.json}` | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | `en-1` exploration proved `HanoiInvariant`; 27 states, 78 transitions |
+| Die Hard, 5/3 gallon | `requests/die-hard/{model.fsl,program.fsl,analyze.json}` | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | `en-1` exploration proved TypeOK at 16 states; NotSolved was refuted with a concrete four-gallon witness (13 states, 65 transitions) |
+| Coffee Can, max 4 beans | `requests/coffee-can/{model.fsl,program.fsl,analyze.json}` | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | `en-1` exploration proved `TypeInvariant`; 14 states, 20 transitions |
 | Dining Philosophers, N=3 | `DiningPhilosophers.native` + initial doc | `DiningPhilosophers.tla` / `DiningPhilosophers.cfg` | `TypeOK`, `NoDeadlock` | hold; completed | 0 | 23 | 12 | not run: no native-analyze/1 request in the accepted model-source form |
 | Dijkstra mutual exclusion, 2 processes | `DijkstraMutex.native` + initial docs | `DijkstraMutex.tla` / `DijkstraMutex.cfg` | `MutualExclusion` | holds; completed | 0 | 1,322 | 660 | not run: no native-analyze/1 request in the accepted model-source form |
 | EWD426 token stabilization, N=3, M=3 | `TokenRing.native` + initial docs | `TokenRing.tla` / `TokenRing.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 72 | 27 | not run: no native-analyze/1 request in the accepted model-source form |
@@ -55,8 +55,14 @@ are in its message. For Hanoi, the population and type diagnostic owners are
 `ix://example/qsl-5114/hanoi/Hanoi`. The Driver binary used for these
 observations resolved `agent-ix-semantic-ir` from `filament-core-data` rev
 `6a87bfe5bfe3f1f3a483ec8f05bb6f137b4dd7a6`, which restricted `packageIdentity`
-to exactly two segments. No FSL admission, execution result
-or state count is claimed. The other nine families remain as combined `.native`
+to exactly two segments. This historical run claims no FSL admission, execution
+result or state count. After #7074 added hierarchical identity support, the
+exact public requests were rerun on the supplied `fsl-8f52b0a1` binary (version
+0.4.3; FSL revision `8c9f0d78c956afcf7caf7c90709cfb56a129f3a4`). The Die Hard
+and Coffee Can source declarations use finite integer ranges matching their
+TLA instances. Both execute through `en-1` and return the expected state-count
+results; Die Hard also returns the concrete four-gallon counterexample. The
+other nine families remain as combined `.native`
 domain and rule sources with snapshot sidecars and have no prepared request in
 the accepted model-source form. The public CLI is available, but those
 requests have not been prepared or run.

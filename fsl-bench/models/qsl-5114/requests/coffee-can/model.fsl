@@ -2,8 +2,8 @@ language "ix:native" edition "1-draft";
 domain "example/qsl-5114/coffee-can";
 
 object Can {
-  black: Integer;
-  white: Integer;
+  black: Int[0, 4];
+  white: Int[0, 4];
   operation terminate() modifies self.black, self.white;
   operation pickBlackPair() modifies self.black;
   operation pickWhitePair() modifies self.black, self.white;
