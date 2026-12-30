@@ -125,18 +125,16 @@ pub use operation_coverage::{
 };
 use packed::CanonicalModelSnapshot;
 pub use packed::{
-    PackedBitOrder, PackedByteOrder, PackedFieldView, PackedLayout, PackedLayoutView,
-    PackedModelSnapshot, PackedModelState, PackedObjectView, PackedPadding, PackedValueCode,
-    PackedVariantView, PackedWordOrder,
+    PackedBitOrder, PackedByteOrder, PackedFieldView, PackedLayout, PackedLayoutEncodeError,
+    PackedLayoutView, PackedModelSnapshot, PackedModelState, PackedObjectView, PackedPadding,
+    PackedValueCode, PackedVariantView, PackedWordOrder,
 };
 #[cfg(feature = "test-support")]
 pub use product_packed::test_support::{
-    begin_product_observation, observe_first_backed_product_decline, observe_product_boundaries,
-    observe_product_charges, observe_product_packing, product_packing_events,
-    record_native_product_state, record_product_boundary, record_product_charge,
-    ProductObservation, ProductPackingEvents, ProductRouteBoundary, ProductRouteCharge,
+    begin_product_observation, observe_product_boundaries, record_product_boundary,
+    ProductObservation, ProductRouteBoundary,
 };
-pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
+pub use product_packed::PackedProductDirectory;
 mod model_based_test;
 pub use model_based_test::{
     assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_timings,
@@ -4489,7 +4487,9 @@ impl<'a> ModelSystem<'a> {
                 match triomphe::Arc::try_new(layout) {
                     Ok(layout) => Some(layout),
                     Err(_) if strict => {
-                        return Err(ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()));
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<
+                            PackedLayout,
+                        >()));
                     }
                     Err(_) => return Ok(None),
                 }
