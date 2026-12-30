@@ -9691,9 +9691,9 @@ mod tests {
 
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
-    fn unbounded_integer_type_has_no_packed_layout() {
+    fn unbounded_integer_uses_the_dynamic_row_payload_layout() {
         assert!(roomy(|bounds, storage| {
-            PackedValueType::new(
+            let value = PackedValueType::new(
                 &StorageBox::admitted(ValueType::Integer, bounds, storage)
                     .expect("roomy test owner"),
                 &BTreeMap::new(),
@@ -9702,9 +9702,10 @@ mod tests {
                 bounds,
                 storage,
             )
-        })
-        .expect("roomy bounds")
-        .is_none());
+            .expect("roomy bounds")
+            .expect("unbounded integers use typed payload storage");
+            matches!(value, PackedValueType::Dynamic(_))
+        }));
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
