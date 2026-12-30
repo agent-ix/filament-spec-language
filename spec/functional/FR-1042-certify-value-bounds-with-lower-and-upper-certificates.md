@@ -43,8 +43,8 @@ independently and checks the supplied documents by FSpec FR-412's `lower` or
 does not invoke the checker. A result is `certified` only when a selected
 check accepts the required evidence; otherwise a mathematically established
 result is `uncertified`. A value whose exact rational is too long to carry
-(§15.1's has 23,254 bits) is then still certified on both sides, rather than
-written as a rational it is not.
+(§15.1's has 23,254 bits) can still be proved from the interval without
+writing that rational as a result value.
 
 ## Use case
 
@@ -71,11 +71,12 @@ at both ends.
 
 ## Outputs
 
-- When evidence writing is requested, two documents, `lower` and `upper`.
-  Evidence checking is independently requested and checks supplied documents;
-  writing alone does not invoke the checker. Without evidence writing, EN-5
-  writes no documents and the mathematical interval remains eligible for
-  settlement.
+- When evidence writing is requested for a complete interval, EN-5 writes
+  `lower` and `upper` documents; for a sound lower proof on a partial product,
+  it writes only the `lower` document. Evidence checking is independently
+  requested and checks supplied documents; writing alone does not invoke the
+  checker. Without evidence writing, EN-5 writes no documents and the
+  mathematically established interval remains eligible for settlement.
 
 ## Behavior
 

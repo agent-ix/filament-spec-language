@@ -65,22 +65,22 @@ family's kind").
 ## Behavior
 
 - EN-1 SHALL establish an invariant by either reachable-state exploration or
-  finite induction. Exploration evaluates `I` at each stored state and reports
+  finite-induction over a finite covering set `C` of product states. A valid
+  covering set SHALL contain every admitted initial product state, preserve
+  the complete invariant root, and include the exact subject transition
+  relation: each enabled transition from a state in `C` has its defined target
+  in `C`. The proof SHALL establish that `I` is defined and true at every state
+  in `C`. These obligations establish the `finite-induction` basis under
+  FR-127; a finite prefix without transition closure does not. When the request
+  selects an explicit exploration ceiling, EN-1 SHALL use reachable-state
+  exploration and preserve its typed stop if that ceiling is reached.
+- Reachable-state exploration evaluates `I` at each stored state and reports
   `Violated` at the first state in canonical search order where `I` is false
-  or undefined. A finite-induction proof of depth `k` SHALL establish `I` for
-  every admitted initial state and every state reachable in fewer than `k`
-  transitions, then establish that for every admitted state sequence of `k`
-  transitions whose first state satisfies `I`, the successor also satisfies
-  `I`. The proof SHALL use the complete invariant root and preserve the exact
-  checked subject transition relation, including transition definedness. Only
-  these obligations establish `Inductive{depth: k}` under FR-127; a bounded
-  prefix alone does not.
-- A finite-induction result SHALL report its `Inductive{depth: k}` basis and
-  truthful exploration statistics: it SHALL NOT report a reachable-state
-  count or exploration completion that the induction route did not compute.
-  If exploration finds a counterexample, the canonical first reached false or
-  undefined state remains the semantic refutation regardless of optional
-  evidence work.
+  or undefined. A finite-induction result SHALL report its `finite-induction`
+  basis without inventing reachable-state counts or exploration completion
+  that the proof route did not compute. If exploration finds a counterexample,
+  the canonical first reached false or undefined state remains the semantic
+  refutation regardless of optional evidence work.
 - The closure checker SHALL resolve the invariant root in the recompiled
   package, rederive `I`, and reject the certificate with `BadState` at a
   product state whose model state makes `I` false or undefined.
