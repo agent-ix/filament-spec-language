@@ -24,6 +24,10 @@ enum Frame {
 }
 
 fn world(kind: Frame) -> World {
+    world_with_predicate(kind, "self.v = 1")
+}
+
+fn world_with_predicate(kind: Frame, predicate: &str) -> World {
     let model = Model {
         package: "test/borrowed-membership",
         alias: "M",
@@ -77,7 +81,7 @@ fn world(kind: Frame) -> World {
         model,
         serde_json::to_vec(&doc).unwrap(),
         "",
-        "invariant Live using v on M::Cell at current { self.v = 1 }\n",
+        &format!("invariant Live using v on M::Cell at current {{ {predicate} }}\n"),
         if matches!(kind, Frame::DeleteSelf | Frame::DeleteBase) {
             &[&[("x", &[("v", 1)]), ("y", &[("v", 1)])]]
         } else {
@@ -224,6 +228,34 @@ fn compare(world: &World, expected: (usize, usize)) {
 #[trace("FR-120-AC-3", "FR-1097-AC-9")]
 fn fixed_sparse_population_enumerates_only_the_live_receiver() {
     compare(&world(Frame::WriteSelf), (2, 4));
+}
+
+#[test]
+#[trace("FR-1000-AC-4", "FR-120-AC-5", "FR-1097-AC-10")]
+fn a_vacant_reference_literal_cannot_be_folded_to_a_distinct_receiver() {
+    use filament_semantic_value::catalog::UndefinedReason;
+    use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding};
+
+    let source = world_with_predicate(Frame::WriteSelf, r#"self != M::Cell#"y""#);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(source.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
+    let start = &system.initial_states(&ctx).unwrap()[0];
+    let oracle = system.successors(start, &mut ctx).unwrap();
+    assert!(
+        matches!(
+            oracle.findings.as_slice(),
+            [ModelFinding::InvariantUndetermined { clause, self_object, evaluation, .. }]
+                if clause == "Live" && self_object.object().as_str() == "x"
+                    && matches!(evaluation.as_ref(), ClauseOutcome::FamilyUndefined(UndefinedReason::AbsentKey))
+        ),
+        "{:?}",
+        oracle.findings
+    );
+    assert!(system
+        .borrowed_relation(start, "Live", &mut ctx)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
