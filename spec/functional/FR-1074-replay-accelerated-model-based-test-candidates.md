@@ -11,11 +11,14 @@ relationships:
 
 ## Description
 
-The ordinary released model-based test product SHALL expose an opt-in guided
-coverage request through the existing request and result route. The guided
-tester SHALL use the request's existing seeded sampler and a request-local
-prepared transition catalog. It SHALL not require another draw source, a
-serialized catalog, or independent checking in the ordinary request.
+The ordinary released finite state model-based test product SHALL use guided
+coverage through its existing request and result route. An explicit `guided`
+member overrides the derived guided limits; omission uses the existing
+model-based request limits. Value and function model-based requests retain
+their existing route when `guided` is omitted. The guided tester SHALL use the
+request's existing seeded sampler and a request-local prepared transition
+catalog. It SHALL not require another draw source, a serialized catalog, or
+independent checking in the ordinary request.
 
 ## Behavior
 
@@ -49,8 +52,20 @@ adjacent on one admitted walk. Candidate walks have their own sampling bound.
 Sampling or bounded closure does not establish global unreachability; an
 unfinished closure remains undetermined outside its explicitly closed bound.
 
-The public JSON member is `model_based_test.guided`, a closed object with
-exactly `window_cases`, `walk_horizon`, and `coverage`. The enclosing
+The optional public JSON member is `model_based_test.guided`, a closed object
+with exactly `window_cases`, `walk_horizon`, and `coverage`. If omitted for a
+finite state model-based request, the route uses `window_cases = 8`,
+`walk_horizon = min(max_trace_length, max_steps)`, and uses that same effective
+trace bound for `coverage.horizon` and `coverage.max_path_steps`. Its other
+defaults are `position_limit = model_based_test.position_limit`,
+`max_contexts = model_based_test.exploration.max_states`,
+`max_transition_visits = model_based_test.exploration.max_transitions`,
+`max_suite_paths = model_based_test.max_cases`,
+`max_suite_steps = model_based_test.max_steps`, and
+`max_report_bytes = model_based_test.emit.output_bytes`. A finite state
+request without `max_trace_length` refuses with the existing typed request
+refusal; it does not infer an unbounded horizon. The explicit `guided` member
+overrides these derived values as a whole. The enclosing
 `model_based_test.seed` and existing sampler profile govern all draws, and
 `model_based_test.max_cases` bounds candidate positions. `coverage` is a
 closed object with exactly `horizon`, `max_path_steps`, `position_limit`,
@@ -59,8 +74,10 @@ and `max_report_bytes`; each member is a nonnegative JSON integer within its
 corresponding Rust bound. `window_cases` and `walk_horizon` are positive JSON
 integers. Unknown members are refused.
 
-The ordinary model-based result SHALL contain a `guided` object only for a
-guided request. The closed object has exactly `status`, `cause`,
+The ordinary model-based result SHALL contain a `guided` object for every
+finite state model-based request, including one using derived defaults, and
+only when an explicit guided request is supplied for a request type that
+supports the guided route. The closed object has exactly `status`, `cause`,
 `selected_ordinals`, and `coverage`. `status` is one of `bounded`,
 `incomplete`, or `stopped`. `cause` is `null` for `bounded`; otherwise it is
 one of `closure-context-limit`, `closure-transition-limit`,
