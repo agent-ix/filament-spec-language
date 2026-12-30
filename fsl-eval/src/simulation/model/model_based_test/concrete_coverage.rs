@@ -194,14 +194,17 @@ impl OutgoingRows {
         }
         let key_bytes = state.as_bytes().len();
         *remaining = remaining.checked_sub(key_bytes)?;
+        let new_offsets = if self.offsets.is_empty() { 2 } else { 1 };
         if !reserve_rows(&mut self.states, 1, remaining)
-            || !reserve_rows(&mut self.offsets, 2, remaining)
+            || !reserve_rows(&mut self.offsets, new_offsets, remaining)
         {
             *remaining = remaining.saturating_add(key_bytes);
             return None;
         }
         self.states.push(state.clone());
-        self.offsets.push(self.edges.len());
+        if self.offsets.is_empty() {
+            self.offsets.push(self.edges.len());
+        }
         Some(true)
     }
 
