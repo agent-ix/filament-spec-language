@@ -15,10 +15,7 @@ use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use filament_canonical::{
-    Error as CanonicalError, LimitExceeded, LimitKind, Limits as CanonicalLimits, Reservation,
-    ReservationDenied, Sink,
-};
+use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::model::operation_clause::CheckedOperationClause;
@@ -74,106 +71,6 @@ type ComputedCollection = (Value, ReferenceOrigins, Vec<(Value, Provenance)>);
 /// order; a larger one stops the expansion.
 const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 
-/// A canonical key whose output bytes are reserved before the vector grows.
-/// A failed reservation is kept separately from the encoder's error so the
-/// caller can return the route's storage-limit stop unchanged.
-struct OrderedKeySink<'a> {
-    budget: &'a StorageBudget,
-    bytes: Vec<u8>,
-    lease: Option<filament_exact::StorageLease>,
-    denied: Option<Stop>,
-}
-
-impl<'a> OrderedKeySink<'a> {
-    fn new(budget: &'a StorageBudget) -> Self {
-        Self {
-            budget,
-            bytes: Vec::new(),
-            lease: None,
-            denied: None,
-        }
-    }
-
-    fn finish(self) -> (Vec<u8>, Option<filament_exact::StorageLease>) {
-        (self.bytes, self.lease)
-    }
-}
-
-impl Sink for OrderedKeySink<'_> {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CanonicalError> {
-        let growth = u64::try_from(bytes.len()).map_err(|_| {
-            CanonicalError::Limit(LimitExceeded {
-                kind: LimitKind::CanonicalBytes,
-                bound: 0,
-                required: u64::MAX,
-            })
-        })?;
-        let reservation = match self.budget.reserve(growth) {
-            Ok(reservation) => reservation,
-            Err(stop) => {
-                self.denied = Some(stop);
-                return Err(CanonicalError::Limit(LimitExceeded {
-                    kind: LimitKind::CanonicalBytes,
-                    bound: 0,
-                    required: growth.max(1),
-                }));
-            }
-        };
-        if self.bytes.try_reserve(bytes.len()).is_err() {
-            return Err(CanonicalError::Allocation {
-                requested: bytes.len(),
-            });
-        }
-        self.bytes.extend_from_slice(bytes);
-        self.lease = Some(match self.lease.take() {
-            Some(mut held) => {
-                held.merge(reservation)
-                    .expect("key leases share one budget");
-                held
-            }
-            None => reservation,
-        });
-        Ok(())
-    }
-}
-
-/// Reservations for canonical writer scratch that must be admitted before
-/// the writer grows its own pending buffers. They live only for one encode.
-struct OrderedKeyReservation<'a> {
-    budget: &'a StorageBudget,
-    lease: Option<filament_exact::StorageLease>,
-    denied: Option<Stop>,
-}
-
-impl<'a> OrderedKeyReservation<'a> {
-    fn new(budget: &'a StorageBudget) -> Self {
-        Self {
-            budget,
-            lease: None,
-            denied: None,
-        }
-    }
-}
-
-impl Reservation for OrderedKeyReservation<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let bytes = u64::try_from(bytes).map_err(|_| ReservationDenied)?;
-        let lease = self.budget.reserve(bytes).map_err(|stop| {
-            self.denied = Some(stop);
-            ReservationDenied
-        })?;
-        self.lease = Some(match self.lease.take() {
-            Some(mut held) => {
-                held.merge(lease)
-                    .expect("key writer leases share one budget");
-                held
-            }
-            None => lease,
-        });
-        Ok(())
-    }
-}
-
 /// Ordinary calls keep the original value vector; paid native diagnostic calls
 /// retain the source domain and only its charged ordering indices.
 enum OrderedResults {
@@ -190,37 +87,17 @@ fn order_result_candidates(
     // Coalesce equal results as they are keyed, and stop as soon as the
     // distinct results outnumber the limit: the limit is on distinct results,
     // so duplicates never count, and no key past it is encoded or retained.
-    // Each retained key is reserved from the builder budget before it is
-    // inserted, and stays reserved until the ordering is done.
     let mut distinct = std::collections::BTreeMap::new();
-    let mut leases = Vec::new();
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        let mut sink = OrderedKeySink::new(ctx.builder());
-        let mut reservation = OrderedKeyReservation::new(ctx.builder());
-        if filament_canonical::encode_with_reservation(
-            &mut sink,
-            &value_enc(&value, typing),
-            text_limits(),
-            &mut reservation,
-        )
-        .is_err()
+        let mut bytes = Vec::new();
+        if filament_canonical::encode(&mut bytes, &value_enc(&value, typing), text_limits())
+            .is_err()
         {
-            let denied = reservation.denied.or(sink.denied);
-            return Err(denied.map_or_else(|| stop(BROKEN), ExpansionFailure::from_stop));
+            return Err(stop(BROKEN));
         }
-        let (bytes, key_lease) = sink.finish();
         if distinct.contains_key(&bytes) {
             continue;
-        }
-        let retained = u64::try_from(std::mem::size_of::<Value>()).map_err(|_| stop(EXHAUSTED))?;
-        leases.push(
-            ctx.builder()
-                .reserve(retained)
-                .map_err(ExpansionFailure::from_stop)?,
-        );
-        if let Some(key_lease) = key_lease {
-            leases.push(key_lease);
         }
         distinct.insert(bytes, value);
         if distinct.len() as u128 > RESULT_ORDER_LIMIT {

@@ -1,29 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! One temporal visit is one dispatch of the evaluation's step counter.
-//!
-//! The temporal loop shares the evaluator's single counter, frame stack and
-//! cancellation poll through the [`EvalContext`] it is handed: a visit of an
-//! operator node at a position, an atom read, and a position scan each begin
-//! one dispatch. No visit is priced and none is refused for the work it has
-//! done; the only stops a visit reports are a cancellation, a deadline and the
-//! reproduce-at-step request, each of them an interruption and never a verdict.
+//! Temporal visit boundaries keep the evaluator's diagnostic dispatch count
+//! and check cancellation without imposing per-operation accounting.
 
 use filament_exact::{PhysicalStop, Stop};
 use fsl_foundation::stop_record::StopRecord;
 
 use crate::context::EvalContext;
 
-/// Begin the next dispatch of the shared step counter.
+/// Record a diagnostic visit and check cancellation at this loop boundary.
 ///
 /// # Errors
 ///
-/// The portable stop record of the cancellation, deadline or stop-at-step
-/// request observed at this dispatch, located where the counter stands.
+/// The portable stop record of the cancellation or deadline observed here.
 pub(crate) fn visit(ctx: &mut EvalContext<'_>) -> Result<(), Box<StopRecord>> {
-    match ctx.begin_dispatch() {
-        Ok(_) => Ok(()),
-        Err(stop) => Err(interruption(ctx, stop)),
-    }
+    ctx.begin_dispatch().expect("diagnostic dispatch count");
+    ctx.bounds().poll().map_err(|stop| interruption(ctx, stop))
 }
 
 /// Poll cancellation where no dispatch is taken.
@@ -35,11 +26,11 @@ pub(crate) fn poll(ctx: &EvalContext<'_>) -> Result<(), Box<StopRecord>> {
     ctx.poll()
 }
 
-/// The portable record of the interruption a dispatch reported.
+/// The portable record of the interruption a boundary poll reported.
 fn interruption(ctx: &EvalContext<'_>, stop: Stop) -> Box<StopRecord> {
     let at = ctx.stop_record(None, None);
     ctx.portable_stop(stop, Some(&at))
-        .expect("a dispatch reports only a cancellation, which is a portable stop")
+        .expect("a boundary poll reports only a cancellation, which is a portable stop")
 }
 
 /// The portable record of a kernel `stop` that arose at this point of the

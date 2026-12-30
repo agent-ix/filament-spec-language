@@ -118,7 +118,8 @@ fn successors<B>(
     state: &ModelSimState,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Result<Frame, BehavioursEnd<B>>, NotSimulated> {
-    if let Err(stop) = ctx.begin_dispatch() {
+    ctx.begin_dispatch().expect("diagnostic dispatch count");
+    if let Err(stop) = ctx.bounds().poll() {
         return Ok(Err(BehavioursEnd::Stopped(ExpansionFailure::from_stop(
             stop,
         ))));

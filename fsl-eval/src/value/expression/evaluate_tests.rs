@@ -1613,19 +1613,15 @@ mod tests {
         fsl_package::CheckedPackage::link(graph)
     }
 
-    /// A deadline observed while a checked recursion runs stops it with a
-    /// location, a call stack and the dispatch it stopped at, and a fresh
-    /// context asked to stop at that dispatch reports the same location, the
-    /// same call stack and the same step. This is the one test that asserts an
-    /// exact step count: both runs are one build on one context shape.
+    /// A deadline observed while a checked recursion runs stops it with its
+    /// expression location and call stack. The step count is diagnostic only.
     #[trace("FR-286-AC-5", "FR-620-AC-6")]
     #[test]
-    fn a_deadline_stop_of_a_recursion_replays_at_its_recorded_step() {
+    fn a_deadline_stops_checked_recursion_at_a_loop_boundary() {
         use crate::context::EvalContext;
         use crate::value::expression::native_allocation_tests::{test_limits, TEST_SETTINGS};
         use crate::value::expression::CheckedPackageEvaluation as _;
-        use core::num::NonZeroU64;
-        use filament_eval::{FamilyOutcome, StopAtStep};
+        use filament_eval::FamilyOutcome;
         use filament_exact::{Bounds, Cancel, CancelCause, Outcome, Stop};
         use std::time::Duration;
 
@@ -1666,27 +1662,5 @@ mod tests {
         assert!(stopped.location.is_some(), "the stop is located");
         assert!(!recorded.frames.is_empty(), "the stop has a call stack");
         assert!(recorded.steps >= 1, "the stop is numbered");
-
-        let fresh = test_bounds();
-        let step = NonZeroU64::new(recorded.steps).expect("dispatches are numbered from 1");
-        let mut replay =
-            EvalContext::route_root(&fresh, test_limits(), TEST_SETTINGS).stopping_at(StopAtStep {
-                step,
-                cause: CancelCause::Deadline,
-            });
-        let name = QualifiedName::unqualified("d", replay.bounds(), replay.builder())
-            .expect("a function name is an identifier");
-        let replayed = package
-            .call(&name, depth(), &objects, &mut replay)
-            .expect("the replayed call runs");
-        assert_eq!(stop_of(&replayed), CancelCause::Deadline);
-        let reproduced = replayed
-            .stop
-            .as_deref()
-            .expect("the replayed evaluation carries its stop record");
-        assert_eq!(replayed.location, stopped.location);
-        assert_eq!(reproduced.frames, recorded.frames);
-        assert_eq!(reproduced.steps, recorded.steps);
-        assert_eq!(reproduced, recorded);
     }
 }

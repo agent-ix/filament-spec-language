@@ -27,19 +27,10 @@ fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionFa
 }
 
 #[implements("FR-204-AC-45")]
-fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionFailure> {
-    if let Some(policy) = policy {
-        policy.poll()?;
-    }
-    Ok(())
-}
-
-#[implements("FR-204-AC-45")]
 pub(in crate::simulation::model) fn text(
     value: &str,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionFailure> {
-    visit(policy)?;
     admit(policy, value.len())
 }
 
@@ -106,14 +97,12 @@ pub(in crate::simulation::model) fn admit_transition_clone(
     value: &filament_semantic_value::model_transition::ModelTransition,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionFailure> {
-    visit(policy)?;
     text(value.operation(), policy)?;
     if let Some(receiver) = value.receiver() {
         text(receiver, policy)?;
     }
     admit(policy, std::mem::size_of_val(value.arguments()))?;
     for argument in value.arguments() {
-        visit(policy)?;
         text(argument, policy)?;
     }
     Ok(())
@@ -121,7 +110,6 @@ pub(in crate::simulation::model) fn admit_transition_clone(
 
 #[implements("FR-204-AC-45")]
 fn map<K, V>(len: usize, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionFailure> {
-    visit(policy)?;
     // The existing map owner accounts a complete branching node per entry.
     let bytes = super::super::retained::map::<K, V>(len)
         .checked_sub(size_of::<std::collections::BTreeMap<K, V>>())
@@ -217,7 +205,6 @@ fn effect(
             .saturating_mul(size_of::<super::super::FieldChange>()),
     )?;
     for field in &value.changed {
-        visit(policy)?;
         text(&field.field, policy)?;
         if let Some(value) = &field.pre {
             text(value, policy)?;
@@ -237,7 +224,6 @@ fn effect(
             .saturating_mul(size_of::<super::super::WrittenSlots>()),
     )?;
     for written in &value.written {
-        visit(policy)?;
         text(&written.field, policy)?;
         admit(
             policy,
@@ -247,7 +233,6 @@ fn effect(
                 .saturating_mul(size_of::<crate::value::Provenance>()),
         )?;
         for origin in &written.provenance {
-            visit(policy)?;
             match origin {
                 crate::value::Provenance::Carried { field, .. } => text(field, policy)?,
                 crate::value::Provenance::Fresh(clocks) => {
@@ -292,7 +277,6 @@ pub(in crate::simulation::model) fn admit_state_clone(
     }
     admit(policy, std::mem::size_of_val(model.extents.as_slice()))?;
     for extent in model.extents {
-        visit(policy)?;
         declaration(&extent.relationship, policy)?;
         admit(policy, std::mem::size_of_val(extent.instances.as_slice()))?;
     }

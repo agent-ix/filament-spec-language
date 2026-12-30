@@ -2652,10 +2652,16 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             let on_clause_frame = self.trail.is_some() && self.frames.len() == 1;
             let stepped = match self.entry_stop.take() {
                 Some(stop) => Err(Halt::Stop(stop)),
-                None => match self.ctx.begin_dispatch() {
-                    Ok(_) => self.step(task),
-                    Err(stop) => Err(Halt::Stop(stop)),
-                },
+                None => {
+                    self.ctx
+                        .begin_dispatch()
+                        .expect("diagnostic dispatch count");
+                    self.ctx
+                        .bounds()
+                        .poll()
+                        .map_err(Halt::Stop)
+                        .and_then(|()| self.step(task))
+                }
             };
             // FR-269 (TC-3121): a call the clause's own frame makes into a
             // function body, kept so a stop inside it names the clause's call.
@@ -7989,9 +7995,8 @@ pub use named_sum::{NamedSumObserver, NamedSumSite};
 pub use named_sum::PreparedNamedPopulation;
 pub(super) use named_sum::NamedSumObservation;
 #[cfg(test)]
-mod invariants;
-#[cfg(test)]
 mod reference_lookup_tests;
+mod invariants;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
 

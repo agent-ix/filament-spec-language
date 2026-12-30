@@ -311,6 +311,7 @@ impl ExactModelQuery<'_> {
                 return Ok(Some(self.prefix(initial_state, steps, None, held)));
             }
             ctx.begin_dispatch()?;
+            ctx.bounds().poll()?;
             let expanded = self
                 .system
                 .successors(&state, ctx)
