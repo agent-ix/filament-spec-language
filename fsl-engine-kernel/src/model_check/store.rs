@@ -671,7 +671,7 @@ impl<K> ExactStateStore<K> {
                 |index| self.keys.get(index),
                 |stored, query| Ok::<_, Infallible>(stored.borrow() == query),
             )
-            .map_err(into_store_error)?
+            .map_err(|never: Infallible| match never {})?
         {
             self.next_root_ordinal = next_ordinal;
             return Ok(Insertion::Existing(self.id(index)));
@@ -822,7 +822,7 @@ impl<K> ExactStateStore<K> {
                     |index| keys.get(index),
                     |stored, query| Ok::<_, Infallible>(stored == query),
                 )
-                .map_err(into_store_error)?
+                .map_err(|never: Infallible| match never {})?
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             return Ok(Insertion::Existing(self.id(existing)));
         }
@@ -911,7 +911,7 @@ impl<K: Eq + ExactKeyFingerprint> StateStore<K> for ExactStateStore<K> {
                 |index| self.keys.get(index),
                 |stored, query| Ok::<_, Infallible>(stored.borrow() == query),
             )
-            .map_err(into_store_error)?
+            .map_err(|never: Infallible| match never {})?
             .map(|index| self.id(index)))
     }
 
@@ -924,7 +924,7 @@ impl<K: Eq + ExactKeyFingerprint> StateStore<K> for ExactStateStore<K> {
                 |index| self.keys.get(index),
                 |stored, query| Ok::<_, Infallible>(stored == query),
             )
-            .map_err(into_store_error)?
+            .map_err(|never: Infallible| match never {})?
             .map(|index| self.id(index))
         {
             self.advance_root(predecessor.record());
