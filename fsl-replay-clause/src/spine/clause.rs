@@ -1450,7 +1450,7 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_under(run.into(), None, None, None, None).map(|(report, _)| report)
+    run_clause_under(run.into(), None, None, None, None, false).map(|(report, _)| report)
 }
 
 /// Execute a clause with the cancellation handle supplied at route intake.
@@ -1469,7 +1469,7 @@ pub fn run_clause_retaining_selection<'a>(
     run: impl Into<ClauseRun<'a>>,
     cancel: &Cancel,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
-    run_clause_under(run.into(), Some(cancel), None, None, None)
+    run_clause_under(run.into(), Some(cancel), None, None, None, false)
 }
 
 /// Execute a clause and return its original selection for result writing.
@@ -1477,7 +1477,7 @@ pub fn run_clause_with_cancel_and_selection<'a>(
     run: impl Into<ClauseRun<'a>>,
     cancel: &Cancel,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
-    run_clause_retaining_selection(run, cancel)
+    run_clause_under(run.into(), Some(cancel), None, None, None, true)
 }
 
 /// A phase of source clause execution owned by the ordinary clause route.
@@ -1524,7 +1524,7 @@ pub fn run_clause_observing_phases(
     cancel: &Cancel,
     observe: &dyn Fn(ClauseRunPhase, std::time::Duration),
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
-    run_clause_under(run, Some(cancel), None, None, Some(observe))
+    run_clause_under(run, Some(cancel), None, None, Some(observe), true)
 }
 
 /// Run an ordinary clause and optionally retain a scratch projection of an
@@ -1552,7 +1552,7 @@ pub fn run_clause_with_finite_window_probe(
         _ => false,
     };
     capture.set(None);
-    run_clause_under(run, Some(cancel), selected.then_some(capture), None, None)
+    run_clause_under(run, Some(cancel), selected.then_some(capture), None, None, false)
 }
 
 /// Run the ordinary source clause route and retain one activation when its
@@ -1567,7 +1567,7 @@ pub fn run_model_clause_observing_activation<'a>(
         at,
         observation: std::cell::Cell::new(None),
     };
-    let (report, _) = run_clause_under(run.into(), Some(cancel), None, Some(&probe), None)?;
+    let (report, _) = run_clause_under(run.into(), Some(cancel), None, Some(&probe), None, false)?;
     Ok((report, probe.observation.into_inner()))
 }
 
@@ -1582,6 +1582,7 @@ fn run_clause_under(
     finite_window_probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
     model_activation: Option<&ModelActivationProbe>,
     phases: Option<ClausePhaseObserver<'_>>,
+    ordinary_temporal: bool,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let ClauseRun {
         request,
@@ -1610,6 +1611,7 @@ fn run_clause_under(
                 finite_window_probe,
                 model_activation,
                 phases,
+                ordinary_temporal,
             },
             &mut binding,
         )?;
@@ -1740,6 +1742,7 @@ fn run_clause_reading(
             finite_window_probe: None,
             model_activation: None,
             phases: None,
+            ordinary_temporal: false,
         },
         &mut binding,
     )?;
@@ -1772,6 +1775,7 @@ struct ClauseObservers<'capture> {
         Option<&'capture std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
     model_activation: Option<&'capture ModelActivationProbe>,
     phases: Option<ClausePhaseObserver<'capture>>,
+    ordinary_temporal: bool,
 }
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
@@ -1797,6 +1801,7 @@ fn run_compiling(
         finite_window_probe,
         model_activation,
         phases,
+        ordinary_temporal,
     } = observers;
     let preparation = ClauseRunPhase::Preparation.begin(phases);
     let unit = request.source.unit();
@@ -1948,6 +1953,7 @@ fn run_compiling(
     let sources = compiled_sources(&checked);
 
     let run = CompiledRun {
+        ordinary_temporal,
         bounds: &bounds,
         consequent_limits,
         packages: &request.packages,
@@ -3042,6 +3048,7 @@ fn evaluate_compiled_selection(
     };
     let package = compiled.checked.package();
     let run = CompiledRun {
+        ordinary_temporal: false,
         bounds: &bounds,
         consequent_limits: None,
         packages: &request.packages,
@@ -3192,6 +3199,8 @@ fn evaluate_compiled_selection(
 /// FR-122's state-clause replay (`crate::execute`) from the recompiled
 /// package and byte provision.
 pub(crate) struct CompiledRun<'a> {
+    /// Only the ordinary source command may select the adopted TL producer.
+    pub(crate) ordinary_temporal: bool,
     /// The route's bounds: its value limits and the caller's cancel, the
     /// same bounds the route's [`EvalContext`]
     /// holds.

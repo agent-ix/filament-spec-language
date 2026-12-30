@@ -554,6 +554,10 @@ fn run_goal<L: TemporalLetters>(
             *observers.inactive = evaluator.inactive;
             outcome
         });
+    settle(evaluation)
+}
+
+pub(super) fn settle(evaluation: Result<TemporalOutcome, Stop>) -> Result<TemporalOutcome, TemporalRefusal> {
     match evaluation {
         Ok(outcome) => Ok(outcome),
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),

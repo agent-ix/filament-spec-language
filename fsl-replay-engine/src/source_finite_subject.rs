@@ -981,6 +981,34 @@ pub fn run_source_subject<'a>(
     max_window_values: u64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
+    evaluate_source_subject(package, name, subject, input, max_window_values, false, ctx)
+}
+
+/// Evaluate an ordinary source request through its checked subject route.
+///
+/// # Errors
+///
+/// As [`run_source_subject`].
+pub fn run_ordinary_source_subject<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    name: &str,
+    subject: &ValueType,
+    input: SubjectInput<'_>,
+    max_window_values: u64,
+    ctx: &mut EvalContext<'_>,
+) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
+    evaluate_source_subject(package, name, subject, input, max_window_values, true, ctx)
+}
+
+fn evaluate_source_subject<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    name: &str,
+    subject: &ValueType,
+    input: SubjectInput<'_>,
+    max_window_values: u64,
+    ordinary_temporal: bool,
+    ctx: &mut EvalContext<'_>,
+) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
     if let Some(cause) = ctx.bounds().cancel().cause() {
         return Err(SourceSubjectRefusal::Cancelled(cause));
     }
@@ -1039,6 +1067,18 @@ pub fn run_source_subject<'a>(
             let (result, at) =
                 fsl_eval::temporal::evaluate_observed_root(node.clause(), len, &mut letters, ctx);
             (result, false, at)
+        } else if let Some(result) = ordinary_temporal
+            .then(|| {
+                fsl_eval::temporal::evaluate_closed_sample_origin(
+                    node.clause(),
+                    TemporalTrace::Finite { len },
+                    &mut letters,
+                    ctx,
+                )
+            })
+            .flatten()
+        {
+            (result, false, None)
         } else {
             let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
                 node.clause(), TemporalTrace::Finite { len }, &mut letters, ctx,

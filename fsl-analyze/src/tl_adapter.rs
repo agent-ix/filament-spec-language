@@ -14,6 +14,7 @@ use filament_checked::model::temporal::{
     BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
 use filament_exact::{Bounds, StorageBudget};
+use fsl_eval::temporal::discrete_interval;
 use fsl_package::checked_views::{
     DirectionPresence as TlDirectionPresence, IntervalExtent as TlIntervalExtent,
 };
@@ -1090,13 +1091,7 @@ impl Lower<'_, '_> {
                 }
             }
             Lowering::Unary(operator, interval) => {
-                let operand = self.operand()?;
-                match operator {
-                    UnaryTemporal::Eventually => NodeKind::Future { interval, operand },
-                    UnaryTemporal::Always => NodeKind::Globally { interval, operand },
-                    UnaryTemporal::Once => NodeKind::Once { interval, operand },
-                    UnaryTemporal::Historically => NodeKind::Historically { interval, operand },
-                }
+                fsl_eval::temporal::lower_bounded_unary(operator, interval, self.operand()?)
             }
             Lowering::Binary(operator, interval) => {
                 let right = self.operand()?;
@@ -1773,98 +1768,6 @@ impl<'values, 'context, 'bounds> CrossEvaluationHost<'values, 'context, 'bounds>
     }
 }
 
-fn shared_interval(interval: Interval) -> DiscreteInterval {
-    DiscreteInterval {
-        start: u64::from(interval.start()),
-        end: Some(u64::from(interval.end())),
-    }
-}
-
-fn discrete_kind(kind: NodeKind) -> DiscreteNodeKind {
-    use DiscreteNodeKind as D;
-    match kind {
-        NodeKind::False => D::False,
-        NodeKind::True => D::True,
-        NodeKind::Proposition { proposition } => D::Atom {
-            slot: u64::from(proposition.0),
-        },
-        NodeKind::Not { operand } => D::Not {
-            operand: u64::from(operand.0),
-        },
-        NodeKind::And { left, right } => D::And {
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-        NodeKind::Or { left, right } => D::Or {
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-        NodeKind::Implies { left, right } => D::Implies {
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-        NodeKind::Equivalent { left, right } => D::Equivalent {
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-        NodeKind::Future { interval, operand } => D::Future {
-            interval: shared_interval(interval),
-            operand: u64::from(operand.0),
-        },
-        NodeKind::Globally { interval, operand } => D::Globally {
-            interval: shared_interval(interval),
-            operand: u64::from(operand.0),
-        },
-        NodeKind::Until {
-            interval,
-            left,
-            right,
-        } => D::Until {
-            interval: shared_interval(interval),
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-        NodeKind::Release {
-            interval,
-            left,
-            right,
-        } => D::Release {
-            interval: shared_interval(interval),
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-        NodeKind::Once { interval, operand } => D::Once {
-            interval: shared_interval(interval),
-            operand: u64::from(operand.0),
-        },
-        NodeKind::Historically { interval, operand } => D::Historically {
-            interval: shared_interval(interval),
-            operand: u64::from(operand.0),
-        },
-        NodeKind::StrongPrevious { operand } => D::StrongPrevious {
-            operand: u64::from(operand.0),
-        },
-        NodeKind::Since {
-            interval,
-            left,
-            right,
-        } => D::Since {
-            interval: shared_interval(interval),
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-        NodeKind::Triggered {
-            interval,
-            left,
-            right,
-        } => D::Triggered {
-            interval: shared_interval(interval),
-            left: u64::from(left.0),
-            right: u64::from(right.0),
-        },
-    }
-}
-
 // The formula arena and atom slots are common to every valuation in a request.
 struct ComparisonGraph {
     nodes: Vec<DiscreteNode>,
@@ -1879,7 +1782,9 @@ impl ComparisonGraph {
                 .nodes()
                 .iter()
                 .enumerate()
-                .map(|(index, node)| comparison_node(index, discrete_kind(node.kind)))
+                .map(|(index, node)| {
+                    comparison_node(index, fsl_eval::temporal::discrete_kind(node.kind))
+                })
                 .collect::<std::result::Result<Vec<_>, _>>()?,
             LoweredFormula::Unbounded(formula) => formula
                 .nodes()
@@ -2316,7 +2221,7 @@ fn infinite_interval(
     interval: TemporalInterval,
 ) -> std::result::Result<DiscreteInterval, TlLoweringError> {
     match interval {
-        TemporalInterval::Closed(interval) => Ok(shared_interval(interval)),
+        TemporalInterval::Closed(interval) => Ok(discrete_interval(interval)),
         TemporalInterval::Unbounded(_) => Err(TlLoweringError::StepInterval),
     }
 }
