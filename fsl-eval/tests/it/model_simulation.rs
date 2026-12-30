@@ -58,6 +58,8 @@ mod model_based_preparation;
 mod model_based_run;
 #[path = "model_simulation/reference_literals.rs"]
 mod reference_literals;
+#[path = "model_simulation/row_layout_contract.rs"]
+mod row_layout_contract;
 
 #[path = "../support/model_simulation_fixtures.rs"]
 #[allow(dead_code, reason = "some fixtures are used only by other binaries")]
