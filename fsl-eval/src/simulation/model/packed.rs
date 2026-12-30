@@ -38,7 +38,7 @@ pub struct PackedLayout {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PackedSchema {
     populations: Vec<PackedPopulation>,
-    references: BTreeMap<EffectiveId, Vec<ObjectReference>>,
+    population_references: BTreeMap<DeclarationKey, Vec<ObjectReference>>,
     row: RowSchema,
     bit_len: usize,
 }
@@ -515,9 +515,9 @@ impl PackedLayout {
     ) -> Option<(&PackedPopulation, &PackedObject)> {
         if !self
             .schema
-            .references
-            .values()
-            .any(|references| references.iter().any(|candidate| candidate == object))
+            .population_references
+            .get(population)
+            .is_some_and(|references| references.iter().any(|candidate| candidate == object))
         {
             return None;
         }
@@ -1319,9 +1319,36 @@ impl PackedLayout {
                 |next| next.checked_add(1),
             )
             .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes: 0 }))?;
+        let mut population_references = BTreeMap::new();
+        for reference in references.values().flatten() {
+            let original = reference.object_type().original();
+            let object_key = reference.object().as_str();
+            let mut owner = None;
+            let mut owner_count = 0usize;
+            for population in populations {
+                let member_type = population.member_types.iter().any(|member_type| {
+                    member_type.package == original.package() && member_type.node == original.node()
+                });
+                let member_key = universes
+                    .get(&population.key)
+                    .is_some_and(|keys| keys.iter().any(|key| key == object_key));
+                if member_type && member_key {
+                    owner = Some(population.key.clone());
+                    owner_count = owner_count.saturating_add(1);
+                }
+            }
+            if owner_count == 1 {
+                if let Some(owner) = owner {
+                    population_references
+                        .entry(owner)
+                        .or_insert_with(Vec::new)
+                        .push(reference.clone());
+                }
+            }
+        }
         let schema = SharedArc::try_new(PackedSchema {
             populations: packed_populations,
-            references: references.clone(),
+            population_references,
             row: RowSchema::new(RowSchemaId(u128::from(schema_id)), row_bytes, bit_len),
             bit_len,
         })
@@ -3258,6 +3285,59 @@ mod tests {
         assert!(
             output.as_slice().is_empty(),
             "refusal clears pending output"
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_lookup_rejects_reference_with_ambiguous_population_owner() {
+        let reference = object_reference();
+        let target = reference.object_type().clone();
+        let population = |name: &str| StatePopulation {
+            key: declaration(name),
+            member_types: vec![declaration("object-type")],
+            symmetric: false,
+        };
+        let fields = BTreeMap::from([(
+            declaration("object-type"),
+            Arc::new(vec![StateField {
+                key: declaration("field"),
+                name: "value".to_owned(),
+                value_type: admitted(ValueType::Boolean),
+                optional: false,
+            }]),
+        )]);
+        let populations = [
+            population("first-population"),
+            population("second-population"),
+        ];
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                &populations,
+                &BTreeMap::from([
+                    (declaration("first-population"), vec!["member".to_owned()]),
+                    (declaration("second-population"), vec!["member".to_owned()]),
+                ]),
+                &fields,
+                &BTreeMap::from([(target, vec![reference.clone()])]),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("roomy bounds")
+        })
+        .expect("bounded scalar type has a packed layout");
+
+        let error = layout
+            .lookup_field(
+                &declaration("first-population"),
+                &reference,
+                &declaration("field"),
+            )
+            .expect_err("ambiguous reference owner is not admitted to either population");
+        assert_eq!(
+            error.code,
+            super::super::runtime_contract::RowLayoutErrorCode::UnknownTarget
         );
     }
 
