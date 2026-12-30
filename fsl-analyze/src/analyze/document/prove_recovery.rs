@@ -1099,10 +1099,7 @@ fn check_terminal_item(
     }
     let members = item.as_object().ok_or(RecoveryRefusal::Malformed)?;
     let replayed = item["replay"]["reproduced"] == true;
-    let ordinary_finding = item["checking"] == "not-checked"
-        && item["axes"]["settlement"] == "engine-finding"
-        && item["counterexample"]["trace"] == "model"
-        && item.get("replay").is_none();
+    let ordinary_finding = ordinary_model_witness(item);
     let native_refutation = contextual
         && member.backend.as_deref() == Some("en-1")
         && member.kind.as_deref() == Some("temporal-satisfaction")
@@ -1162,6 +1159,16 @@ fn check_terminal_item(
         return Err(RecoveryRefusal::Association);
     }
     Ok(())
+}
+
+fn ordinary_model_witness(item: &Value) -> bool {
+    item["checking"] == "not-checked"
+        && matches!(
+            item["axes"]["settlement"].as_str(),
+            Some("engine-finding" | "decisive-counterexample")
+        )
+        && item["counterexample"]["trace"] == "model"
+        && item.get("replay").is_none()
 }
 
 fn check_native_protocol_refutation(
@@ -1721,9 +1728,31 @@ fn grow_workspace(
 #[cfg(test)]
 mod tests {
     use super::{
-        graph_free, held_identity, json, location_free_diagnostic, reserve_native_terminal,
-        reserve_terminal_read, terminal_node_count, RecoveryLimits, RecoveryRefusal,
+        graph_free, held_identity, json, location_free_diagnostic, ordinary_model_witness,
+        reserve_native_terminal, reserve_terminal_read, terminal_node_count, RecoveryLimits,
+        RecoveryRefusal,
     };
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-127-AC-21")]
+    fn authenticated_prove_accepts_an_ordinary_model_counterexample_basis() {
+        let item = json!({
+            "checking": "not-checked",
+            "axes": {"settlement": "decisive-counterexample"},
+            "counterexample": {"trace": "model"},
+            "record": {"result": "refuted"}
+        });
+        assert!(ordinary_model_witness(&item));
+
+        let mut replayed = item.clone();
+        replayed["replay"] = json!({"reproduced": true});
+        assert!(!ordinary_model_witness(&replayed));
+
+        let mut checked = item;
+        checked["checking"] = json!("checked");
+        assert!(!ordinary_model_witness(&checked));
+    }
 
     #[test]
     fn private_terminal_diagnostics_require_location_free_payloads() {
