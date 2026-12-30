@@ -15,7 +15,7 @@ use filament_exact::{
 #[cfg(test)]
 use fsl_eval_kernel::model_rows::ModelRowArena;
 use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
-use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowRef, RowSchema};
+use fsl_eval_kernel::row_view::{FieldId, PayloadIssuer, RowBuffer, RowRef, RowSchema};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
@@ -66,6 +66,7 @@ struct PackedSchema {
     reference_universe_bytes: Vec<(EffectiveId, Vec<u8>)>,
     composite_record_fields: Vec<(filament_exact::NodeKey, usize)>,
     row: RowSchema,
+    payload_issuer: PayloadIssuer,
     bit_len: usize,
     has_reference_fields: bool,
     semantic_row: bool,
@@ -1236,7 +1237,7 @@ impl PackedLayout {
         let row_bytes = packed_word_count(bit_len)
             .and_then(|words| words.checked_mul(8))
             .ok_or_else(invalid)?;
-        let row = RowSchema::try_new(row_bytes, bit_len)
+        let (row, payload_issuer) = PayloadIssuer::try_new(row_bytes, bit_len)
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
         let mut composites = Vec::new();
         composites
@@ -1310,6 +1311,7 @@ impl PackedLayout {
             reference_universe_bytes,
             composite_record_fields,
             row,
+            payload_issuer,
             bit_len,
             has_reference_fields,
             semantic_row: true,
@@ -2676,7 +2678,7 @@ impl PackedLayout {
                                     &mut fixed,
                                     value_offset,
                                     64,
-                                    location.segment.index(),
+                                    location.segment().index(),
                                 )
                                 .ok_or_else(|| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
@@ -2773,6 +2775,7 @@ impl PackedLayout {
             if parent.schema() != self.schema.row {
                 return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
             }
+            parent.check_publication().map_err(Self::row_error)?;
             for ordinal in 0..parent.payload_count() {
                 bounds
                     .poll()
@@ -3204,7 +3207,7 @@ impl PackedLayout {
                                     &mut bytes,
                                     payload_offset,
                                     64,
-                                    location.segment.index(),
+                                    location.segment().index(),
                                 )
                                 .ok_or_else(|| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
@@ -3285,7 +3288,7 @@ impl PackedLayout {
                                     &mut bytes,
                                     payload_offset,
                                     64,
-                                    location.segment.index(),
+                                    location.segment().index(),
                                 )
                                 .ok_or_else(|| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
@@ -3308,6 +3311,7 @@ impl PackedLayout {
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
             let canonical = self.canonicalize_pending_payloads(source, bounds)?;
             *out = canonical;
+            self.schema.payload_issuer.finish(out).map_err(Self::row_error)?;
             Ok(())
         })();
         if result.is_err() {
@@ -3895,7 +3899,7 @@ impl PackedLayout {
             .flat_map(|object| &object.variants)
             .flat_map(|variant| &variant.fields)
             .any(|field| field.value.has_reference_fields());
-        let row = RowSchema::try_new(row_bytes, bit_len).map_err(|_| {
+        let (row, payload_issuer) = PayloadIssuer::try_new(row_bytes, bit_len).map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: std::mem::size_of::<RowSchema>(),
             })
@@ -3912,6 +3916,7 @@ impl PackedLayout {
             reference_universe_bytes: Vec::new(),
             composite_record_fields: Vec::new(),
             row,
+            payload_issuer,
             bit_len,
             has_reference_fields,
             semantic_row: false,
@@ -4384,7 +4389,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                             let location = out
                                 .try_push_payload(&payload)
                                 .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
-                            writer.write(location.segment.index(), 64);
+                            writer.write(location.segment().index(), 64);
                         }
                         _ => return Err(fail(RowLayoutErrorCode::UnsupportedDomain)),
                     }
@@ -4402,6 +4407,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         }
         out.try_extend_from_slice(&writer.bytes)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        self.schema.payload_issuer.finish(out).map_err(Self::row_error)?;
         pending_output.committed = true;
         Ok(())
     }
@@ -7819,7 +7825,7 @@ mod tests {
         enum_families: Vec<filament_exact::NodeKey>,
         bounds: &Bounds,
     ) -> PackedLayout {
-        let row = RowSchema::try_new(16, 65).expect("dynamic test schema");
+        let (row, payload_issuer) = PayloadIssuer::try_new(16, 65).expect("dynamic test schema");
         let field = PackedField {
             key: declaration("field"),
             optional: false,
@@ -7895,6 +7901,7 @@ mod tests {
             reference_universe_bytes: Vec::new(),
             composite_record_fields,
             row,
+            payload_issuer,
             bit_len: 65,
             has_reference_fields: false,
             semantic_row: true,
@@ -8462,6 +8469,11 @@ mod tests {
             let malformed_tag = malformed_tag
                 .try_row(layout.schema())
                 .expect("tag is a typed-layout concern");
+            assert!(malformed_tag.payload_value(0).is_err());
+            assert_eq!(
+                ModelRowArena::new().intern(malformed_tag),
+                Err(ModelRowError::InvalidSchema)
+            );
             let mut visits = 0;
             assert!(layout
                 .visit_children(malformed_tag, field, &[], |_| {
@@ -8503,33 +8515,28 @@ mod tests {
             let layout = semantic_dynamic_layout(bounds);
             let schema = layout.schema();
             let mut left = ModelRowArena::new();
+            let state = ModelSimState::new(
+                state_with_value(Value::Boolean(true)),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
             let left_id = {
                 let mut pending = RowBuffer::new();
-                let mut header = [0; 16];
-                header[0] = 1;
-                pending
-                    .try_extend_from_slice(&header)
-                    .expect("left fixed bytes reserve");
-                pending
-                    .try_push_payload(&[0, 0, 0, 0, 1, 1])
-                    .expect("left payload reserve");
-                left.intern(pending.try_row(schema).expect("left row validates"))
-                    .expect("left row publishes")
+                layout
+                    .encode(&state, &mut pending, bounds)
+                    .expect("encode parent");
+                left.intern(pending.try_row(schema).unwrap())
+                    .expect("retain parent")
             };
             let mut right = ModelRowArena::new();
             let right_id = {
-                let mut pending = RowBuffer::new();
-                let mut header = [0; 16];
-                header[0] = 1;
-                pending
-                    .try_extend_from_slice(&header)
-                    .expect("right fixed bytes reserve");
-                pending
-                    .try_push_payload(&[0, 0, 0, 0, 1, 1])
-                    .expect("right payload reserve");
+                let parent = left.row(left_id).expect("borrow retained parent");
+                let mut output = RowBuffer::new();
+                layout
+                    .apply_updates(parent, &[], &mut output, bounds)
+                    .expect("preserve untouched payloads");
                 right
-                    .intern(pending.try_row(schema).expect("right row validates"))
-                    .expect("right row publishes")
+                    .intern(output.try_row(schema).unwrap())
+                    .expect("retain updated row")
             };
             assert_ne!(left_id, right_id, "row IDs are owner scoped");
             assert!(left
