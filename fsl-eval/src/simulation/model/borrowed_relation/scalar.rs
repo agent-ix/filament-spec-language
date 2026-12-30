@@ -60,7 +60,7 @@ impl ModelSystem<'_> {
             .model;
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
         let Some(mut bound) =
-            bind::Plan::bind(model, &layout, invariant, &Default::default(), ctx.bounds())
+            bind::Plan::bind(model, &layout, invariant, &Default::default(), ctx.bounds())?
         else {
             return Ok(None);
         };
@@ -71,7 +71,7 @@ impl ModelSystem<'_> {
             || bound
                 .actions
                 .iter()
-                .any(|a| !a.arguments.is_empty() || a.result.is_some())
+                .any(|a| !a.arguments.is_empty() || a.signature.result.is_some())
         {
             return Ok(None);
         }

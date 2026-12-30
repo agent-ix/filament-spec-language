@@ -11,7 +11,7 @@ use super::super::{
 };
 use super::conditions::{Argument, Conditions, Expression, Phase, RegisterRange};
 use super::membership::Membership;
-use super::results::ValueProjection;
+use super::results::Signature;
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::RowLayout;
 use filament_exact::ObjectReference;
@@ -37,12 +37,11 @@ pub(super) struct Load(usize);
 
 pub(super) struct Action {
     pub(super) membership: Option<Membership>,
-    pub(super) parameters: Vec<ValueProjection>,
+    pub(super) signature: triomphe::Arc<Signature>,
     pub(super) positions: std::ops::Range<usize>,
     pub(super) arguments: Vec<Argument>,
     pub(super) width: usize,
     residual: Conditions,
-    pub(super) result: Option<ValueProjection>,
     pub(super) operation: usize,
     pub(super) object: usize,
     pub(super) reference: usize,
@@ -93,7 +92,7 @@ impl Action {
         let slots = self
             .writes
             .len()
-            .saturating_add(usize::from(self.result.is_some()));
+            .saturating_add(usize::from(self.signature.result.is_some()));
         results.try_reserve(slots).map_err(|_| {
             ExpansionFailure::allocation(slots.saturating_mul(std::mem::size_of::<i128>()))
         })?;
@@ -130,7 +129,7 @@ impl Action {
             return Ok(Evaluation::Disabled);
         }
         let binding = self.binding(index);
-        let Some(result) = &self.result else {
+        let Some(result) = &self.signature.result else {
             return Ok(
                 if self.residual.holds(plan, row, stack, results, binding)? {
                     Evaluation::Enabled(None)
@@ -183,22 +182,17 @@ impl Fields<'_> {
         object: usize,
         operation: &NativeOperation,
         domains: &ResultDomains,
-        bounds: &filament_exact::Bounds,
+        signature: &triomphe::Arc<Signature>,
         receivers: &[Fields<'_>],
         ir: &NativeModelIr,
         start: usize,
     ) -> Option<Action> {
         let single = receivers.len() == 1;
         let mut arguments = Vec::new();
-        let mut parameters = Vec::new();
         let mut bindings = 1usize;
         for slot in 0..operation.parameters.len() {
             let argument = Argument::bind(&operation.parameters, slot)?;
             bindings = bindings.checked_mul(argument.domain.count()?)?;
-            parameters.push(ValueProjection::bind(
-                &operation.parameters[slot].domain,
-                bounds,
-            )?);
             arguments.push(argument);
         }
         let membership = if operation.frame.iter().any(|action| {
@@ -248,13 +242,9 @@ impl Fields<'_> {
             guards.push(guard);
         }
         let declared = domains.get(&operation.declaration);
-        let result = match declared {
-            Some(domain) => Some(ValueProjection::bind(domain, bounds)?),
-            None => None,
-        };
         let mut residual = Conditions::default();
         let mut width = membership.as_ref().map_or(1, Membership::width);
-        let computed = if result.is_some() {
+        let computed = if signature.result.is_some() {
             None
         } else {
             self.computed(operation, &frame)
@@ -300,11 +290,10 @@ impl Fields<'_> {
             membership,
             guards,
             residual,
-            result,
             writes,
             positions: start..start.checked_add(bindings.checked_mul(width)?)?,
             arguments,
-            parameters,
+            signature: signature.clone(),
             width,
             operation: index,
             object,
@@ -455,6 +444,34 @@ impl Plan {
         invariant: &str,
         domains: &ResultDomains,
         bounds: &filament_exact::Bounds,
+    ) -> Result<Option<Self>, ExpansionFailure> {
+        let mut signatures = Vec::new();
+        signatures
+            .try_reserve_exact(ir.operations.len())
+            .map_err(|_| {
+                ExpansionFailure::allocation(
+                    ir.operations
+                        .len()
+                        .saturating_mul(std::mem::size_of::<triomphe::Arc<Signature>>()),
+                )
+            })?;
+        for operation in &ir.operations {
+            let Some(signature) =
+                Signature::prepare(operation, domains.get(&operation.declaration), bounds)?
+            else {
+                return Ok(None);
+            };
+            signatures.push(signature);
+        }
+        Ok(Self::bind_plan(ir, layout, invariant, domains, &signatures))
+    }
+
+    fn bind_plan(
+        ir: &NativeModelIr,
+        layout: &triomphe::Arc<PackedLayout>,
+        invariant: &str,
+        domains: &ResultDomains,
+        signatures: &[triomphe::Arc<Signature>],
     ) -> Option<Self> {
         if ir.layout.objects.len() > 64 || !ir.homogeneous_scalar_receivers() {
             return None;
@@ -533,7 +550,14 @@ impl Plan {
             for &object in &order {
                 let fields = &receivers[object];
                 let action = fields.action(
-                    index, object, operation, domains, bounds, &receivers, ir, start,
+                    index,
+                    object,
+                    operation,
+                    domains,
+                    &signatures[index],
+                    &receivers,
+                    ir,
+                    start,
                 )?;
                 start = action.positions.end;
                 actions.push(action);

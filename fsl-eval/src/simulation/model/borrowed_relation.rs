@@ -131,6 +131,7 @@ impl<'m> ModelSystem<'m> {
             Err(error) => return Err(error),
         };
         let Some(mut plan) = bind::Plan::bind(&model, &layout, invariant, &domains, ctx.bounds())
+            .map_err(NativeIrExportError::Model)?
         else {
             return Ok(None);
         };
@@ -674,7 +675,7 @@ impl BorrowedRelation<'_, '_> {
                 })?;
                 for (slot, argument) in action.arguments.iter().enumerate() {
                     let value = argument.value(binding)?;
-                    arguments.push(action.parameters[slot].select(value)?);
+                    arguments.push(action.signature.parameters[slot].select(value)?);
                     ranks.push(NativeRank::Present(argument.rank(binding)));
                 }
                 let step = StepRef {

@@ -172,12 +172,12 @@ impl BorrowedRelation<'_, '_> {
         }
         for action in &self.plan.actions {
             let compiled = &mut rows.actions[action.object][action.operation];
-            if action.result.is_some() {
+            if action.signature.result.is_some() {
                 compiled.write = None;
             }
             // Only the general binder knows whether a frame is enumerated or
             // computed. Compiled filtering must use that exact position space.
-            if action.result.is_some() || !action.arguments.is_empty() {
+            if action.signature.result.is_some() || !action.arguments.is_empty() {
                 compiled.filters = None;
             }
             if let Some(filters) = &compiled.filters {
