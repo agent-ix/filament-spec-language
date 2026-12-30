@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical packed rows for finite typed model products.
 
-use filament_checked::key::DeclarationKey;
-use filament_exact::{Value, ValueType};
-use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, ProductKey};
-use fsl_eval_kernel::row_view::{RowBuffer, RowRef, RowSchema};
-use fsl_semantics::model::state::ModelState;
+use filament_exact::Bounds;
+use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, ProductKey, SchemaRows};
+use fsl_eval_kernel::row_view::{RowBuffer, RowRef};
 use ix_trace_rs::implements;
 
-use super::{ModelSimState, ModelSystem};
-
-const PRODUCT_RECORD_BYTES: usize = 64;
+use super::super::runtime_contract::RowLayout;
+use super::super::runtime_contract::RowLayoutErrorCode;
+use super::{ModelSimState, PackedLayout};
 
 /// A product key and its owner-scoped canonical row storage.
 #[derive(Debug)]
 pub struct PackedProductDirectory {
-    rows: ModelRowArena,
     key: ProductKey,
 }
 
@@ -27,227 +24,63 @@ impl PackedProductDirectory {
     }
 
     /// Borrow one canonical product row while its arena remains borrowed.
-    pub fn row(&self, id: ModelRowId) -> Result<RowRef<'_>, ModelRowError> {
-        self.rows.row(id)
+    pub fn row<'a, R: SchemaRows>(
+        &self,
+        rows: &'a R,
+        id: ModelRowId,
+    ) -> Result<RowRef<'a>, ModelRowError> {
+        rows.with_row_view(&id, Ok)?
     }
 
-    /// Compare product identity with another owner by exact schema and row contents.
-    pub fn structurally_eq(&self, other: &Self) -> Result<bool, ModelRowError> {
-        self.key
-            .structurally_eq(&self.rows, &other.key, &other.rows)
+    /// Compare product identity with two request-owned row stores.
+    pub fn structurally_eq<R: SchemaRows>(
+        &self,
+        rows: &R,
+        other: &Self,
+        other_rows: &R,
+    ) -> Result<bool, ModelRowError> {
+        self.key.structurally_eq(rows, &other.key, other_rows)
     }
 }
 
-impl ModelSystem<'_> {
-    #[implements("FR-101-AC-21")]
-    fn product_key_schema_bytes(&self) -> Option<usize> {
-        let mut bytes = 1_usize;
-        for population in &self.populations {
-            bytes = identity_text_len(bytes, population.key.package.len())?;
-            bytes = identity_text_len(bytes, population.key.node.len())?;
-            let [member_type] = population.member_types.as_slice() else {
-                return None;
-            };
-            bytes = identity_text_len(bytes, member_type.package.len())?;
-            bytes = identity_text_len(bytes, member_type.node.len())?;
-            let universe = self.universes.get(&population.key)?;
-            bytes = bytes.checked_add(8)?;
-            for object in universe {
-                bytes = identity_text_len(bytes, object.len())?;
-            }
-            let fields = self.fields.get(member_type)?;
-            bytes = bytes.checked_add(8)?;
-            for field in fields.iter() {
-                bytes = identity_text_len(bytes, field.key.package.len())?;
-                bytes = identity_text_len(bytes, field.key.node.len())?;
-                bytes = bytes.checked_add(2)?;
-                match &*field.value_type {
-                    ValueType::Boolean => {}
-                    ValueType::Int(interval) => {
-                        interval.lower().to_u64()?;
-                        interval.upper().to_u64()?;
-                        bytes = bytes.checked_add(16)?;
-                    }
-                    _ => return None,
-                }
-            }
-        }
-        Some(bytes)
-    }
-
-    #[implements("FR-101-AC-21")]
-    fn product_key_schema(&self) -> Option<Vec<u8>> {
-        let schema_bytes = self.product_key_schema_bytes()?;
-        let mut identity = Vec::new();
-        identity.try_reserve_exact(schema_bytes).ok()?;
-        identity.push(1);
-        for population in &self.populations {
-            append_identity_text(&mut identity, &population.key.package)?;
-            append_identity_text(&mut identity, &population.key.node)?;
-            let [member_type] = population.member_types.as_slice() else {
-                return None;
-            };
-            append_identity_text(&mut identity, &member_type.package)?;
-            append_identity_text(&mut identity, &member_type.node)?;
-            let universe = self.universes.get(&population.key)?;
-            identity.try_reserve(8).ok()?;
-            identity.extend_from_slice(&u64::try_from(universe.len()).ok()?.to_le_bytes());
-            for object in universe {
-                append_identity_text(&mut identity, object)?;
-            }
-            let fields = self.fields.get(member_type)?;
-            identity.try_reserve(8).ok()?;
-            identity.extend_from_slice(&u64::try_from(fields.len()).ok()?.to_le_bytes());
-            for field in fields.iter() {
-                append_identity_text(&mut identity, &field.key.package)?;
-                append_identity_text(&mut identity, &field.key.node)?;
-                identity.push(u8::from(field.optional));
-                match &*field.value_type {
-                    ValueType::Boolean => identity.push(0),
-                    ValueType::Int(interval) => {
-                        let lower = interval.lower().to_u64()?;
-                        let upper = interval.upper().to_u64()?;
-                        identity.try_reserve(16).ok()?;
-                        identity.push(1);
-                        identity.extend_from_slice(&lower.to_le_bytes());
-                        identity.extend_from_slice(&upper.to_le_bytes());
-                    }
-                    _ => return None,
-                }
-            }
-        }
-        (identity.len() == schema_bytes).then_some(identity)
-    }
-
+impl PackedLayout {
     /// Encode one finite product state into its owner-scoped canonical row.
     #[must_use]
     #[implements("FR-101-AC-21")]
-    pub fn pack_product_directory(
+    pub fn pack_product_directory<R: SchemaRows>(
         &self,
         state: &ModelSimState,
+        rows: &mut R,
+        bounds: &Bounds,
     ) -> Result<Option<PackedProductDirectory>, ModelRowError> {
-        let Some(schema_bytes) = self.product_key_schema() else {
-            return Ok(None);
-        };
-        let mut record = [0; PRODUCT_RECORD_BYTES];
-        let mut offset = 0;
-        if self
-            .product_bits(state.state(), |word, width| {
-                for bit in 0..width {
-                    let slot = record.get_mut(offset / 8)?;
-                    if word & (1 << bit) != 0 {
-                        *slot |= 1 << (offset % 8);
-                    }
-                    offset += 1;
-                }
-                Some(())
-            })
-            .is_none()
-        {
-            return Ok(None);
+        if rows.schema() != self.schema() {
+            return Err(ModelRowError::WrongSchema);
         }
-        let schema = RowSchema::try_new(PRODUCT_RECORD_BYTES, PRODUCT_RECORD_BYTES * 8)
-            .map_err(|_| ModelRowError::InvalidSchema)?;
         let mut buffer = RowBuffer::new();
-        buffer
-            .try_extend_from_slice(&record)
-            .map_err(|_| ModelRowError::Allocation)?;
-        let row = buffer.try_row(schema)?;
-        let mut rows = ModelRowArena::try_new()?;
-        let row_id = rows.intern(row)?;
+        if let Err(error) = self.encode_fields(state, &mut buffer, bounds) {
+            return match error.code {
+                RowLayoutErrorCode::UnsupportedDomain => Ok(None),
+                RowLayoutErrorCode::Allocation => Err(ModelRowError::Allocation),
+                RowLayoutErrorCode::InvalidSchema => Err(ModelRowError::InvalidSchema),
+                RowLayoutErrorCode::InvalidLength => Err(ModelRowError::InvalidLength),
+                RowLayoutErrorCode::NonCanonicalPadding => Err(ModelRowError::NonCanonicalPadding),
+                RowLayoutErrorCode::WrongSchema => Err(ModelRowError::WrongSchema),
+                RowLayoutErrorCode::UnknownField => Err(ModelRowError::UnknownField),
+                RowLayoutErrorCode::InvalidPath => Err(ModelRowError::InvalidPath),
+                RowLayoutErrorCode::DuplicateTarget => Err(ModelRowError::DuplicateTarget),
+                RowLayoutErrorCode::UnknownTarget => Err(ModelRowError::UnknownTarget),
+                RowLayoutErrorCode::Stopped => Err(ModelRowError::Stopped),
+            };
+        }
+        let row = buffer.try_row(self.schema())?;
+        let row_id = rows.intern_row(row)?;
         let mut product_rows = Vec::new();
         product_rows
             .try_reserve_exact(1)
             .map_err(|_| ModelRowError::Allocation)?;
         product_rows.push(row_id);
-        let key = ProductKey::new_scoped(&rows, product_rows, schema_bytes)?;
-        Ok(Some(PackedProductDirectory { rows, key }))
-    }
-
-    /// Walk the checked finite scalar shape in its canonical field order.
-    fn product_bits(
-        &self,
-        state: &ModelState,
-        mut bits: impl FnMut(u64, u8) -> Option<()>,
-    ) -> Option<()> {
-        if !state.extents.is_empty() || state.populations.len() != self.populations.len() {
-            return None;
-        }
-        for population in &self.populations {
-            let [identity] = population.member_types.as_slice() else {
-                return None;
-            };
-            let fields = self.fields.get(identity)?;
-            let members = state.populations.get(&population.key)?;
-            let mut matched_members = 0;
-            for key in self.universes.get(&population.key)? {
-                let object = members.get(key.as_str());
-                if object.is_some_and(|object| object.type_identity != *identity) {
-                    return None;
-                }
-                bits(u64::from(object.is_some()), 1)?;
-                let mut matched_fields = 0;
-                for field in fields.iter() {
-                    let value = object.and_then(|object| object.fields.get(&field.key));
-                    if field.optional {
-                        bits(u64::from(value.is_some()), 1)?;
-                    } else if object.is_some() && value.is_none() {
-                        return None;
-                    }
-                    matched_fields += usize::from(value.is_some());
-                    let (word, width) = scalar(&field.value_type, value.map(|value| &**value))?;
-                    bits(word, width)?;
-                }
-                if let Some(object) = object {
-                    if matched_fields != object.fields.len() {
-                        return None;
-                    }
-                    matched_members += 1;
-                }
-            }
-            if matched_members != members.len() {
-                return None;
-            }
-        }
-        Some(())
-    }
-}
-
-#[implements("FR-101-AC-21")]
-fn append_identity_text(identity: &mut Vec<u8>, value: &str) -> Option<()> {
-    identity
-        .try_reserve(8_usize.checked_add(value.len())?)
-        .ok()?;
-    identity.extend_from_slice(&u64::try_from(value.len()).ok()?.to_le_bytes());
-    identity.extend_from_slice(value.as_bytes());
-    Some(())
-}
-
-#[implements("FR-101-AC-21")]
-fn identity_text_len(current: usize, text_len: usize) -> Option<usize> {
-    current.checked_add(8)?.checked_add(text_len)
-}
-
-fn scalar(ty: &ValueType, value: Option<&Value>) -> Option<(u64, u8)> {
-    match ty {
-        ValueType::Boolean => match value {
-            None => Some((0, 1)),
-            Some(Value::Boolean(value)) => Some((u64::from(*value), 1)),
-            _ => None,
-        },
-        ValueType::Int(interval) => {
-            let lower = interval.lower().to_u64()?;
-            let upper = interval.upper().to_u64()?;
-            let span = upper.checked_sub(lower)?;
-            let width = u8::try_from(u64::BITS - span.leading_zeros()).ok()?;
-            let word = match value {
-                None => 0,
-                Some(Value::Integer(value)) => value.to_u64()?.checked_sub(lower)?,
-                _ => return None,
-            };
-            (word <= span).then_some((word, width))
-        }
-        _ => None,
+        let key = ProductKey::new(rows, product_rows)?;
+        Ok(Some(PackedProductDirectory { key }))
     }
 }
 
