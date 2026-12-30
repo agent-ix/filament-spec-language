@@ -494,7 +494,11 @@ impl<'a> Run<'_, 'a, '_> {
                     .iter()
                     .enumerate()
                     .map(|(index, member)| {
-                        let state = product.state_at(ProductStateId(index), ctx)?;
+                        let id = product
+                            .graph
+                            .id_at(index)
+                            .expect("certificate indices name retained states");
+                        let state = product.state_at(id, ctx)?;
                         let key = match &member.key {
                             Some(bytes) => {
                                 fsl_eval::simulation::StateKey::from_canonical_bytes(bytes.clone())
@@ -1116,7 +1120,10 @@ impl<'a> Run<'_, 'a, '_> {
     ) -> Result<BTreeMap<ProductStateId, OpenCause>, ModelCheckRefusal> {
         let mut open = BTreeMap::new();
         for (index, state) in product.graph.states().iter().enumerate() {
-            let id = ProductStateId(index);
+            let id = product
+                .graph
+                .id_at(index)
+                .expect("open-state indices name retained states");
             if matches!(
                 product.state_at(id, ctx)?.property,
                 Property::Undefined { .. }
@@ -1234,7 +1241,15 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         let mut undefined = None;
         for (index, state) in graph.states().iter().enumerate() {
             if matches!(
-                self.product.state_at(ProductStateId(index), ctx)?.property,
+                self.product
+                    .state_at(
+                        self.product
+                            .graph
+                            .id_at(index)
+                            .expect("state indices name retained states"),
+                        ctx,
+                    )?
+                    .property,
                 Property::Undefined { .. }
             ) || Self::undefined_contract_of(&state.findings).is_some()
             {
@@ -1243,8 +1258,20 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             }
         }
         match (undefined, trap) {
-            (Some(at), Some((_, rank))) if at <= rank => self.undefined(ProductStateId(at), ctx),
-            (Some(at), None) => self.undefined(ProductStateId(at), ctx),
+            (Some(at), Some((_, rank))) if at <= rank => self.undefined(
+                self.product
+                    .graph
+                    .id_at(at)
+                    .expect("undefined index names a retained state"),
+                ctx,
+            ),
+            (Some(at), None) => self.undefined(
+                self.product
+                    .graph
+                    .id_at(at)
+                    .expect("undefined index names a retained state"),
+                ctx,
+            ),
             (_, Some((initial, _))) => {
                 if let Some(options) = self.run.request.fingerprint {
                     Ok(ExistentialOutcome::FingerprintComplete {
@@ -1418,7 +1445,9 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
                 .ok_or_else(|| fault("an-edge-names-a-retained-state"))
         };
         for index in 0..graph.states().len() {
-            let source = ProductStateId(index);
+            let source = graph
+                .id_at(index)
+                .expect("fair graph indices name retained states");
             for edge in graph.outgoing(source) {
                 let transition = graph
                     .transition(edge)
@@ -1439,7 +1468,13 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         let accepting = |set: Option<usize>| -> Result<Vec<Vertex>, ModelCheckRefusal> {
             let mut members = Vec::new();
             for (index, _) in graph.states().iter().enumerate() {
-                let state = self.product.state_at(ProductStateId(index), ctx)?;
+                let state = self.product.state_at(
+                    self.product
+                        .graph
+                        .id_at(index)
+                        .expect("state indices name retained states"),
+                    ctx,
+                )?;
                 let accepts = match (&state.property, set) {
                     (Property::After(at), Some(set)) => automaton.is_accepting_in(set, *at),
                     (Property::After(_), None) => true,
@@ -1496,7 +1531,14 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             .iter()
             .enumerate()
             .filter(|(index, state)| {
-                state.expanded && !self.open.contains_key(&ProductStateId(*index))
+                state.expanded
+                    && !self.open.contains_key(
+                        &self
+                            .product
+                            .graph
+                            .id_at(*index)
+                            .expect("open-state index names a retained state"),
+                    )
             })
             .filter_map(|(index, _)| vertices.get(index).copied())
             .collect();
@@ -1566,7 +1608,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         let component: BTreeSet<Vertex> = passing.vertices().iter().copied().collect();
         let walk = fair.greedy_loop(&component, passing.removed(), entry)?;
         let loop_path = fair
-            .loop_edges(&walk)?
+            .loop_edges_with(&walk, |vertex| graph.id_at(vertex.index()))?
             .into_iter()
             .map(|(source, position)| {
                 graph
@@ -1575,7 +1617,12 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
                     .ok_or_else(|| fault("a-loop-edge-is-retained"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let stem = self.stem(part, ProductStateId(entry.index()))?;
+        let entry = self
+            .product
+            .graph
+            .id_at(entry.index())
+            .expect("fair entry names a retained state");
+        let stem = self.stem(part, entry)?;
         let terminal = loop_path.iter().any(|edge| {
             self.product
                 .graph

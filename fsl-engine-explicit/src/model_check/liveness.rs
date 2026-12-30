@@ -185,7 +185,7 @@ use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
 use super::quotient::{
     Analysis as QuotientAnalysis, Analyzer, Quotient, QuotientConstraint, QuotientEdge,
-    QuotientStop,
+    QuotientStateId, QuotientStateIds, QuotientStop,
 };
 use super::reduce;
 use crate::model_check::refusal::LivenessRefusal;
@@ -3608,8 +3608,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let permuter = self.system.permuter();
         let identity = run.product.identity;
-        let all: BTreeSet<ProductStateId> =
-            (0..quotient.enabled.len()).map(ProductStateId).collect();
+        let all: BTreeSet<QuotientStateId> = (0..quotient.enabled.len())
+            .filter_map(|index| quotient.id_at(index))
+            .collect();
         // The filter reads the route's context while it lives, so the loop's
         // pass builds it again once the stem's lift has used the context.
         let analyses = {
@@ -3639,10 +3640,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let Some(fair) = QuotientAnalysis::first_fair_in(&analyses) else {
             return Ok(Second::NoneFair);
         };
-        let entry = *fair
+        let quotient_entry = *fair
             .states
             .first()
             .ok_or_else(|| fault("a-component-has-a-state"))?;
+        let entry = run
+            .graph
+            .id_at(
+                quotient
+                    .index_of(quotient_entry)
+                    .ok_or_else(|| fault("a-fair-entry-is-in-the-quotient"))?,
+            )
+            .expect("quotient entry names a retained state");
         let greedy = constraints.iter().all(|constraint| {
             constraint.strength == Strength::Weak
                 && constraint.granularity == FairnessGranularity::Whole
@@ -3654,9 +3663,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 if greedy {
                     let fair_model = build_fair_model(self.system, self.fairness, run)?;
                     let vertices: Vec<Vertex> = fair_model.vertices().collect();
-                    let vertex = |id: &ProductStateId| {
+                    let vertex = |id: &QuotientStateId| {
                         vertices
-                            .get(id.index())
+                            .get(
+                                quotient
+                                    .index_of(*id)
+                                    .ok_or_else(|| fault("a-fair-state-is-in-the-quotient"))?,
+                            )
                             .copied()
                             .ok_or_else(|| fault("a-state-is-a-vertex"))
                     };
@@ -3665,8 +3678,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         .iter()
                         .map(vertex)
                         .collect::<Result<BTreeSet<Vertex>, _>>()?;
-                    let walk =
-                        fair_model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
+                    let walk = fair_model.greedy_loop(
+                        &component,
+                        &BTreeSet::new(),
+                        vertex(&quotient_entry)?,
+                    )?;
                     return Ok(fair_model.loop_edges(&walk)?);
                 }
                 let shared: &EvalContext<'_> = ctx;
@@ -3682,6 +3698,21 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 };
                 Analyzer::new(&quotient, &constraints, &renamed, &quotient_exec, u64::MAX)
                     .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
+                    .map(|edges| {
+                        edges
+                            .into_iter()
+                            .map(|(source, position)| {
+                                let index = quotient
+                                    .index_of(source)
+                                    .expect("quotient edge source belongs to its store");
+                                let source = run
+                                    .graph
+                                    .id_at(index)
+                                    .expect("quotient edge source names a retained state");
+                                (source, position)
+                            })
+                            .collect()
+                    })
                     .map_err(LoopStop::Quotient)
             },
             ctx,
@@ -3693,6 +3724,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         run: &Explored<'_, S>,
     ) -> Result<Result<AnnotatedFor<Tr<S>>, QuotientStop>, ModelCheckRefusal> {
         let graph = &run.graph;
+        let ids = QuotientStateIds::new();
         let mut enabled = Vec::with_capacity(graph.states().len());
         let mut edges = Vec::with_capacity(graph.states().len());
         let mut seen: BTreeSet<Tr<S>> = BTreeSet::new();
@@ -3706,7 +3738,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             seen.extend(here.iter().cloned());
             enabled.push(here);
             let mut outgoing = Vec::new();
-            for edge in graph.outgoing(ProductStateId(index)) {
+            let source = graph
+                .id_at(index)
+                .expect("quotient indices name retained states");
+            for edge in graph.outgoing(source) {
                 let transition = graph
                     .transition(edge)
                     .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
@@ -3719,7 +3754,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 };
                 outgoing.push(QuotientEdge {
                     label,
-                    target: edge.target,
+                    target: ids.issue(edge.target.index()),
                     permutation: graph.permutation(edge),
                 });
             }
@@ -3735,7 +3770,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     Property::Undefined { .. } => false,
                 };
                 if is_accepting {
-                    members.push(ProductStateId(index));
+                    members.push(ids.issue(index));
                 }
             }
             acceptance.push(members.into_iter().collect());
@@ -3749,6 +3784,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let constraints: Vec<QuotientConstraint<Tr<S>>> = Vec::new();
         Ok(Ok((
             Quotient {
+                ids,
                 enabled,
                 edges,
                 acceptance,
@@ -4441,7 +4477,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     ) -> Result<Option<Ranked<Tr<S>>>, ModelCheckRefusal> {
         let mut refused = false;
         for (index, state) in run.graph.states().iter().enumerate() {
-            let id = ProductStateId(index);
+            let id = run
+                .graph
+                .id_at(index)
+                .expect("candidate indices name retained states");
             let violated = |kind, ctx: &mut EvalContext<'_>| {
                 let built = self.prefix_counterexample(run, id, kind, ctx)?;
                 Ok::<_, ModelCheckRefusal>(Some((
@@ -4606,7 +4645,14 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             let state_key = reconstruction.model_key.clone();
             examined.reach(state_key.clone(), reconstruction.depth);
             if let Property::After(at) = &reconstruction.property {
-                insert_live_product(&mut live, state_key, *at, ProductStateId(index));
+                insert_live_product(
+                    &mut live,
+                    state_key,
+                    *at,
+                    run.graph
+                        .id_at(index)
+                        .expect("live index names a retained state"),
+                );
             }
         }
         let mut nodes: Vec<DeadNode<S::State, Tr<S>>> = Vec::new();
@@ -5084,7 +5130,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             };
             let walk = full_model.greedy_loop(&component, full_passing.removed(), entry)?;
             let loop_edges = full_model.loop_edges(&walk)?;
-            let entry = ProductStateId(entry.index());
+            let entry = run
+                .graph
+                .id_at(entry.index())
+                .expect("quotient entry names a retained state");
             return self.lasso(run, entry, |_, _| Ok(loop_edges), ctx);
         }
         let component: BTreeSet<Vertex> = passing.vertices().iter().copied().collect();
@@ -5093,7 +5142,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let walk = model.greedy_loop(&component, passing.removed(), entry)?;
         let loop_edges = model.loop_edges(&walk)?;
-        let entry = ProductStateId(entry.index());
+        let entry = run
+            .graph
+            .id_at(entry.index())
+            .expect("quotient entry names a retained state");
         self.lasso(run, entry, |_, _| Ok(loop_edges), ctx)
     }
 
@@ -5256,8 +5308,9 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             Err(stop) => return self.quotient_stop(stop, ctx),
         };
         let identity = run.product.identity;
-        let all: BTreeSet<ProductStateId> =
-            (0..quotient.enabled.len()).map(ProductStateId).collect();
+        let all: BTreeSet<QuotientStateId> = (0..quotient.enabled.len())
+            .filter_map(|index| quotient.id_at(index))
+            .collect();
         // The filter reads the route's context while it lives, so the loop's
         // pass builds it again once the stem's lift has used the context.
         let analyses = {
@@ -5286,10 +5339,18 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         let Some(fair) = QuotientAnalysis::first_fair_in(&analyses) else {
             return Ok(Second::NoneFair);
         };
-        let entry = *fair
+        let quotient_entry = *fair
             .states
             .first()
             .ok_or_else(|| fault("a-component-has-a-state"))?;
+        let entry = run
+            .graph
+            .id_at(
+                quotient
+                    .index_of(quotient_entry)
+                    .ok_or_else(|| fault("a-fair-entry-is-in-the-quotient"))?,
+            )
+            .expect("quotient entry names a retained state");
         let greedy = constraints.iter().all(|constraint| {
             constraint.strength == Strength::Weak
                 && constraint.granularity == FairnessGranularity::Whole
@@ -5301,9 +5362,13 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 if greedy {
                     let model = build_fair_model(self.system, self.fairness, run)?;
                     let vertices: Vec<Vertex> = model.vertices().collect();
-                    let vertex = |id: &ProductStateId| {
+                    let vertex = |id: &QuotientStateId| {
                         vertices
-                            .get(id.index())
+                            .get(
+                                quotient
+                                    .index_of(*id)
+                                    .ok_or_else(|| fault("a-fair-state-is-in-the-quotient"))?,
+                            )
                             .copied()
                             .ok_or_else(|| fault("a-state-is-a-vertex"))
                     };
@@ -5313,7 +5378,11 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                         .map(vertex)
                         .collect::<Result<BTreeSet<Vertex>, _>>()?;
                     // The quotient's own filter removes no edge.
-                    let walk = model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
+                    let walk = model.greedy_loop(
+                        &component,
+                        &BTreeSet::new(),
+                        vertex(&quotient_entry)?,
+                    )?;
                     return Ok(model.loop_edges(&walk)?);
                 }
                 let shared: &EvalContext<'_> = ctx;
@@ -5332,6 +5401,21 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 };
                 Analyzer::new(&quotient, &constraints, &rename, &quotient_exec, u64::MAX)
                     .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
+                    .map(|edges| {
+                        edges
+                            .into_iter()
+                            .map(|(source, position)| {
+                                let index = quotient
+                                    .index_of(source)
+                                    .expect("quotient edge source belongs to its store");
+                                let source = run
+                                    .graph
+                                    .id_at(index)
+                                    .expect("quotient edge source names a retained state");
+                                (source, position)
+                            })
+                            .collect()
+                    })
                     .map_err(LoopStop::Quotient)
             },
             ctx,
@@ -5350,6 +5434,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         ctx: &EvalContext<'_>,
     ) -> Result<Result<Annotated, QuotientStop>, ModelCheckRefusal> {
         let graph = &run.graph;
+        let ids = QuotientStateIds::new();
         let mut enabled = Vec::with_capacity(graph.states().len());
         let mut edges = Vec::with_capacity(graph.states().len());
         let mut seen: BTreeSet<ModelTransition> = BTreeSet::new();
@@ -5363,7 +5448,10 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             seen.extend(here.iter().cloned());
             enabled.push(here);
             let mut outgoing = Vec::new();
-            for edge in graph.outgoing(ProductStateId(index)) {
+            let source = graph
+                .id_at(index)
+                .expect("quotient indices name retained states");
+            for edge in graph.outgoing(source) {
                 let transition = graph
                     .transition(edge)
                     .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
@@ -5376,7 +5464,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 };
                 outgoing.push(QuotientEdge {
                     label,
-                    target: edge.target,
+                    target: ids.issue(edge.target.index()),
                     permutation: graph.permutation(edge),
                 });
             }
@@ -5398,7 +5486,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     Property::Undefined { .. } => false,
                 };
                 if is_accepting {
-                    members.push(ProductStateId(index));
+                    members.push(ids.issue(index));
                 }
             }
             acceptance.push(members.into_iter().collect());
@@ -5447,6 +5535,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         }
         Ok(Ok((
             Quotient {
+                ids,
                 enabled,
                 edges,
                 acceptance,

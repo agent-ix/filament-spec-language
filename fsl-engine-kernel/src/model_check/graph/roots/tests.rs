@@ -150,7 +150,9 @@ fn root_order_keeps_the_first_declaration_and_the_stopped_frontier() {
                 assert_eq!(core.fingerprint().map_or(0, |fp| fp.key_inputs()), inputs);
                 assert_eq!(
                     run.graph.initial(),
-                    &(0..max).map(ProductStateId).collect::<Vec<_>>()
+                    &(0..max)
+                        .filter_map(|index| run.graph.id_at(index))
+                        .collect::<Vec<_>>()
                 );
                 assert_eq!(
                     run.graph
@@ -350,16 +352,14 @@ fn distinct_root_offsets_stay_on_disk_at_zero_partial_and_full_admission() {
                 assert_eq!(run.graph.initial().len(), max);
                 assert_eq!(run.graph.states().len(), max);
                 for (i, (bytes, value)) in expected.iter().take(max).enumerate() {
-                    assert_eq!(run.graph.initial()[i], ProductStateId(i));
+                    let id = run.graph.id_at(i).expect("each retained state has an id");
+                    assert_eq!(run.graph.initial()[i], id);
                     assert_eq!(run.graph.states()[i].reconstruction, *value);
                     let identity = fingerprint.map_or_else(
                         || bytes.clone(),
                         |fp| fsl_replay_base::model_check::fingerprint::fingerprint(fp, bytes),
                     );
-                    assert_eq!(
-                        run.graph.identity(ProductStateId(i)),
-                        Some(identity.as_slice())
-                    );
+                    assert_eq!(run.graph.identity(id), Some(identity.as_slice()));
                 }
                 if max == 512 {
                     assert_eq!(run.outcome, Outcome::Exhaustive(stats(max)));

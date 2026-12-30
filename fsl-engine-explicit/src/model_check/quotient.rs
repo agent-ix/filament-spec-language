@@ -30,20 +30,49 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::model_check::exec;
+#[cfg(test)]
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Strength, Vertex};
 use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::Permutation;
 use fsl_foundation::exec::Exec;
 #[cfg(test)]
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
-#[cfg(test)]
 use fsl_foundation::exec::StorageOwner;
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
-use super::fair_walk::LoopEdge;
-use super::graph::ProductStateId;
+/// Index identity owned by an independent quotient graph.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(crate) struct QuotientStateId {
+    owner: u64,
+    index: usize,
+}
+
+static NEXT_QUOTIENT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[derive(Debug)]
+pub(crate) struct QuotientStateIds {
+    owner: u64,
+}
+
+impl QuotientStateIds {
+    pub(crate) fn new() -> Self {
+        Self {
+            owner: NEXT_QUOTIENT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    pub(crate) const fn issue(&self, index: usize) -> QuotientStateId {
+        QuotientStateId {
+            owner: self.owner,
+            index,
+        }
+    }
+}
+
+pub(crate) type ProductStateId = QuotientStateId;
+pub(crate) type LoopEdge = (QuotientStateId, usize);
 
 #[cfg(test)]
 fn test_bounds() -> Bounds {
@@ -88,12 +117,23 @@ pub(crate) struct QuotientEdge<I> {
 /// and outgoing edges in canonical edge order, and the property
 /// automaton's acceptance sets.
 pub(crate) struct Quotient<I> {
+    pub(crate) ids: QuotientStateIds,
     /// The identities enabled at each state, by discovery index.
     pub(crate) enabled: Vec<BTreeSet<I>>,
     /// Each state's outgoing edges, in canonical successor order.
     pub(crate) edges: Vec<Vec<QuotientEdge<I>>>,
     /// The acceptance sets.
     pub(crate) acceptance: Vec<BTreeSet<ProductStateId>>,
+}
+
+impl<I> Quotient<I> {
+    pub(crate) fn index_of(&self, id: QuotientStateId) -> Option<usize> {
+        (id.owner == self.ids.owner && id.index < self.enabled.len()).then_some(id.index)
+    }
+
+    pub(crate) fn id_at(&self, index: usize) -> Option<QuotientStateId> {
+        (index < self.enabled.len()).then(|| self.ids.issue(index))
+    }
 }
 
 /// One fairness constraint as the quotient reads it.
@@ -250,9 +290,12 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
             .collect();
         for (source, edges) in quotient.edges.iter().enumerate() {
             for edge in edges {
-                let (Some(from), Some(to)) =
-                    (vertices.get(source), vertices.get(edge.target.index()))
-                else {
+                let (Some(from), Some(to)) = (
+                    vertices.get(source),
+                    quotient
+                        .index_of(edge.target)
+                        .and_then(|index| vertices.get(index)),
+                ) else {
                     return Err(QuotientStop::Fault("an-edge-joins-two-quotient-states"));
                 };
                 graph
@@ -283,13 +326,15 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
 
     fn edges(&self, state: ProductStateId) -> &'q [QuotientEdge<I>] {
         self.quotient
-            .edges
-            .get(state.index())
+            .index_of(state)
+            .and_then(|index| self.quotient.edges.get(index))
             .map_or(&[], Vec::as_slice)
     }
 
     fn enabled(&self, state: ProductStateId) -> Option<&'q BTreeSet<I>> {
-        self.quotient.enabled.get(state.index())
+        self.quotient
+            .index_of(state)
+            .and_then(|index| self.quotient.enabled.get(index))
     }
 
     /// `fair` over `within`: its SCCs in discovery order, each classified,
@@ -347,7 +392,11 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
     ) -> Result<(), QuotientStop> {
         let vertices: BTreeSet<Vertex> = within
             .iter()
-            .map(|id| self.vertices.get(id.index()).copied())
+            .map(|id| {
+                self.quotient
+                    .index_of(*id)
+                    .and_then(|index| self.vertices.get(index).copied())
+            })
             .collect::<Option<_>>()
             .ok_or(QuotientStop::Fault("a-state-is-a-quotient-state"))?;
         let found =
@@ -364,7 +413,7 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
                 states: component
                     .vertices()
                     .iter()
-                    .map(|vertex| ProductStateId(vertex.index()))
+                    .filter_map(|vertex| self.quotient.id_at(vertex.index()))
                     .collect(),
                 trivial: component.is_trivial(),
                 parent,
@@ -1116,6 +1165,19 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn foreign_owner_quotient_ids_are_rejected() {
+        let (_, left) = configs();
+        let (_, right) = configs();
+        let left_id = left
+            .id_at(0)
+            .expect("the quotient retains its initial state");
+
+        assert_eq!(left.index_of(left_id), Some(0));
+        assert_eq!(right.index_of(left_id), None);
+    }
+
     fn population() -> DeclarationKey {
         DeclarationKey {
             package: "test/toy".to_owned(),
@@ -1188,6 +1250,7 @@ mod tests {
     ) -> (Vec<Toy<V>>, Quotient<String>) {
         let mut states = vec![canonical(&initial, class).0];
         let mut quotient = Quotient {
+            ids: QuotientStateIds::new(),
             enabled: Vec::new(),
             edges: Vec::new(),
             acceptance: Vec::new(),
@@ -1223,7 +1286,7 @@ mod tests {
                     });
                 edges.push(QuotientEdge {
                     label: Some(identity),
-                    target: ProductStateId(target),
+                    target: quotient.ids.issue(target),
                     permutation,
                 });
             }
@@ -1286,6 +1349,7 @@ mod tests {
     #[test]
     fn rename_preserves_typed_identity_encoding_refusals() {
         let quotient = Quotient::<String> {
+            ids: QuotientStateIds::new(),
             enabled: Vec::new(),
             edges: Vec::new(),
             acceptance: Vec::new(),
@@ -1318,13 +1382,15 @@ mod tests {
         assert_eq!(actual.actual(), 21);
     }
 
-    fn id(states: &[Toy<u8>], values: (u8, u8, u8)) -> ProductStateId {
-        ProductStateId(
-            states
-                .iter()
-                .position(|state| versions(state) == values)
-                .expect("a canonical state"),
-        )
+    fn id(states: &[Toy<u8>], quotient: &Quotient<String>, values: (u8, u8, u8)) -> ProductStateId {
+        quotient
+            .id_at(
+                states
+                    .iter()
+                    .position(|state| versions(state) == values)
+                    .expect("a canonical state"),
+            )
+            .expect("a canonical state belongs to the quotient")
     }
 
     /// FR-153-AC-1: under `fair weak each attemptUpdate` for `c = a`, the
@@ -1343,7 +1409,7 @@ mod tests {
         assert_eq!(states.len(), 18, "the stabiliser quotient");
         let waiting: BTreeSet<ProductStateId> = (0..states.len())
             .filter(|index| states[*index]["a"] != 2)
-            .map(ProductStateId)
+            .filter_map(|index| quotient.id_at(index))
             .collect();
         quotient.acceptance = vec![waiting.clone()];
         let constraints = [weak_each(ids(&["upd(a)", "upd(b)", "upd(c)"]))];
@@ -1354,12 +1420,18 @@ mod tests {
         let analyses = analyzer.analyze(&waiting).expect("the analysis completes");
         let accepting = analyses
             .iter()
-            .find(|analysis| analysis.states.contains(&id(&states, (0, 0, 0))))
+            .find(|analysis| analysis.states.contains(&id(&states, &quotient, (0, 0, 0))))
             .expect("the va = 0 component");
         let mut members: Vec<(u8, u8, u8)> = accepting
             .states
             .iter()
-            .map(|state| versions(&states[state.index()]))
+            .map(|state| {
+                versions(
+                    &states[quotient
+                        .index_of(*state)
+                        .expect("state belongs to quotient")],
+                )
+            })
             .collect();
         members.sort_unstable();
         assert_eq!(
@@ -1374,9 +1446,9 @@ mod tests {
             ]
         );
         let spanning = accepting.spanning.as_ref().expect("a cycle group");
-        assert_eq!(spanning.group.entry, id(&states, (0, 0, 0)));
+        assert_eq!(spanning.group.entry, id(&states, &quotient, (0, 0, 0)));
         assert_eq!(
-            spanning.group.tree_word[&id(&states, (0, 0, 1))],
+            spanning.group.tree_word[&id(&states, &quotient, (0, 0, 1))],
             swap("b", "c")
         );
         assert_eq!(spanning.group.generators, [swap("b", "c")]);
@@ -1418,7 +1490,10 @@ mod tests {
         let mut sigma = Permutation::identity();
         let mut labels = Vec::new();
         for (source, position) in walk {
-            let edge = &quotient.edges[source.index()][*position];
+            let source_index = quotient
+                .index_of(*source)
+                .expect("loop source belongs to quotient");
+            let edge = &quotient.edges[source_index][*position];
             labels
                 .push(rename(edge.label.as_ref().expect("a model edge"), &sigma).expect("renamed"));
             sigma = sigma.compose(&edge.permutation.inverse());
@@ -1437,11 +1512,18 @@ mod tests {
     #[test]
     fn weak_each_passes_the_component_whose_orbits_cover_every_identity() {
         let (states, mut quotient) = configs();
-        let all: BTreeSet<ProductStateId> = (0..states.len()).map(ProductStateId).collect();
+        let all: BTreeSet<ProductStateId> = (0..states.len())
+            .filter_map(|index| quotient.id_at(index))
+            .collect();
         quotient.acceptance = vec![all
             .iter()
             .copied()
-            .filter(|state| states[state.index()]["a"] == 2)
+            .filter(|state| {
+                let index = quotient
+                    .index_of(*state)
+                    .expect("state belongs to quotient");
+                states[index]["a"] == 2
+            })
             .collect()];
         let labels: BTreeSet<String> = quotient
             .edges
@@ -1477,7 +1559,10 @@ mod tests {
         let (last, position) = walk.last().expect("a non-empty loop");
         assert_eq!(*first, spanning.group.entry);
         assert_eq!(
-            quotient.edges[last.index()][*position].target,
+            quotient.edges[quotient
+                .index_of(*last)
+                .expect("loop state belongs to quotient")][*position]
+                .target,
             spanning.group.entry
         );
         let bounds = test_bounds();
@@ -1525,7 +1610,9 @@ mod tests {
             },
             |state| !state.values().all(|(_, fired)| *fired),
         );
-        let all: BTreeSet<ProductStateId> = (0..states.len()).map(ProductStateId).collect();
+        let all: BTreeSet<ProductStateId> = (0..states.len())
+            .filter_map(|index| quotient.id_at(index))
+            .collect();
         quotient.acceptance = vec![all.clone()];
         let fires = ids(&["fire(a)", "fire(b)"]);
         let constraints = [
@@ -1544,7 +1631,11 @@ mod tests {
         let (index, looping) = analyses
             .iter()
             .enumerate()
-            .find(|(_, analysis)| analysis.states.contains(&ProductStateId(0)))
+            .find(|(_, analysis)| {
+                quotient
+                    .id_at(0)
+                    .is_some_and(|id| analysis.states.contains(&id))
+            })
             .expect("the initial state's component");
         assert!(
             matches!(looping.verdict, Verdict::UnfairStrong),
@@ -1566,7 +1657,12 @@ mod tests {
             .states
             .iter()
             .copied()
-            .filter(|state| !quotient.enabled[state.index()].is_disjoint(&fires))
+            .filter(|state| {
+                let index = quotient
+                    .index_of(*state)
+                    .expect("state belongs to quotient");
+                !quotient.enabled[index].is_disjoint(&fires)
+            })
             .collect();
         assert!(!removed.is_empty());
         assert_eq!(removed, enabling);
@@ -1590,7 +1686,9 @@ mod tests {
         let mut analyzer = filter(&quotient, &weak, &route, max_visits);
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
         let fair = Analysis::first_fair_in(&analyses).expect("a fair component");
-        assert!(fair.states.contains(&ProductStateId(0)));
+        assert!(quotient
+            .id_at(0)
+            .is_some_and(|id| fair.states.contains(&id)));
     }
 
     #[trace("FR-259-AC-7")]
@@ -1626,7 +1724,9 @@ mod tests {
     #[test]
     fn the_analysis_admits_visits() {
         let (states, mut quotient) = configs();
-        let all: BTreeSet<ProductStateId> = (0..states.len()).map(ProductStateId).collect();
+        let all: BTreeSet<ProductStateId> = (0..states.len())
+            .filter_map(|index| quotient.id_at(index))
+            .collect();
         quotient.acceptance = vec![all.clone()];
         let constraints = [weak_each(ids(&["upd(a)", "upd(b)", "upd(c)"]))];
         let bounds = test_bounds();

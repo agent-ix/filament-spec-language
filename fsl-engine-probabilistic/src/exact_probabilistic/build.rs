@@ -523,8 +523,18 @@ impl Product {
         self.0.edge_count()
     }
 
+    fn id(&self, index: usize) -> ProductStateId {
+        self.0
+            .id_at(index)
+            .expect("product graph indices name retained states")
+    }
+
     fn iter(&self) -> impl Iterator<Item = &Node> {
-        (0..self.len()).map(|index| self.0.payload(ProductStateId::from_index(index)))
+        (0..self.len()).map(|index| {
+            self.0
+                .payload(self.id(index))
+                .expect("product graph indices name retained states")
+        })
     }
 
     fn push(&mut self, node: Node) {
@@ -532,11 +542,9 @@ impl Product {
     }
 
     fn push_edge(&mut self, from: usize, to: usize, label: EdgeLabel) {
-        self.0.push_edge(
-            ProductStateId::from_index(from),
-            ProductStateId::from_index(to),
-            label,
-        );
+        self.0
+            .push_edge(self.id(from), self.id(to), label)
+            .expect("product edges reference retained states");
     }
 
     /// The states' keys and the edges, moving both out of the graph.
@@ -564,13 +572,18 @@ impl std::ops::Index<usize> for Product {
     type Output = Node;
 
     fn index(&self, index: usize) -> &Node {
-        self.0.payload(ProductStateId::from_index(index))
+        self.0
+            .payload(self.id(index))
+            .expect("product graph indices name retained states")
     }
 }
 
 impl std::ops::IndexMut<usize> for Product {
     fn index_mut(&mut self, index: usize) -> &mut Node {
-        self.0.payload_mut(ProductStateId::from_index(index))
+        let id = self.id(index);
+        self.0
+            .payload_mut(id)
+            .expect("product graph indices name retained states")
     }
 }
 
