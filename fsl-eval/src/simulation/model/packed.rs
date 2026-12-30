@@ -1679,6 +1679,7 @@ impl PackedLayout {
                     .enum_family_bytes(value.variant().owner())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 sized(&mut bytes, &family)?;
+                sized(&mut bytes, value.variant().case().as_bytes())?;
             }
             Value::Reference(value) => {
                 byte(&mut bytes, 12)?;
@@ -2132,6 +2133,7 @@ impl PackedLayout {
                     .map_err(|_| fail())?;
                 let mut cursor = 4usize;
                 let family = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let case = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
                 if cursor != body.len() {
                     return Err(fail());
                 }
@@ -2141,15 +2143,20 @@ impl PackedLayout {
                 };
                 let owner = first.owner();
                 let count = u32::try_from(shape.variants().count()).map_err(|_| fail())?;
+                let ordinal_value = u32::from_le_bytes(ordinal);
                 if variants.any(|variant| variant.owner() != owner)
                     || self.enum_family_bytes(owner) != Some(family)
-                    || u32::from_le_bytes(ordinal) >= count
+                    || ordinal_value >= count
+                    || shape
+                        .variants()
+                        .nth(ordinal_value as usize)
+                        .is_none_or(|variant| variant.case().as_bytes() != case)
                 {
                     return Err(fail());
                 }
                 Ok(ValueRef::Enumeration {
                     family,
-                    ordinal: u128::from(u32::from_le_bytes(ordinal)),
+                    ordinal: u128::from(ordinal_value),
                 })
             }
             (12, ValueType::Reference(target)) if self.reference_payload_matches(body, target) => {
@@ -6579,6 +6586,10 @@ mod tests {
             assert_eq!(first_family, second_family);
             assert_ne!(first_ordinal, second_ordinal);
             assert_ne!(first_family, other_family);
+
+            let mut mismatched_case = first_bytes;
+            mismatched_case[..4].copy_from_slice(&1u32.to_le_bytes());
+            assert!(layout.payload_value(&mismatched_case, &enum_type).is_err());
         });
     }
 
