@@ -1703,7 +1703,7 @@ fn native_scalar_invariant(
         if let Some(probe) = system.input().native_probe() {
             probe.scalar_probes(1);
         }
-        if existing.is_none() {
+        let next_states = if existing.is_none() {
             if store.len() >= limits.max_states {
                 return Ok(Some(scalar_limit_outcome(
                     ModelCheckLimit::MaxStates,
@@ -1713,15 +1713,32 @@ fn native_scalar_invariant(
             }
             scratch.grow_one(&mut frontier, limits.max_states)?;
             scratch.grow_one(&mut depths, limits.max_states)?;
-            let next_states = store
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
-            scratch.admit_store_capacity(next_states)?;
-        }
+            Some(
+                store
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?,
+            )
+        } else {
+            None
+        };
+        let mut store_admission_failure = None;
         let insertion = store
-            .discover_root(&root_bytes[..], || scalar_copy_key(&root_bytes))
-            .map_err(native_scalar_store_refusal)?;
+            .discover_root(&root_bytes[..], || {
+                let Some(next_states) = next_states else {
+                    return Err(StoreError::new(StoreErrorCode::UnknownId));
+                };
+                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
+                    store_admission_failure = Some(refusal);
+                    return Err(StoreError::allocation(0));
+                }
+                scalar_copy_key(&root_bytes)
+            })
+            .map_err(|error| {
+                store_admission_failure
+                    .take()
+                    .unwrap_or_else(|| native_scalar_store_refusal(error))
+            })?;
         if let Insertion::New(id) = insertion {
             let index = store
                 .discovery_ordinal(id)
@@ -2010,18 +2027,25 @@ impl NativeScalarStoreSink<'_, '_, '_> {
         for result in [
             self.scratch.grow_one(self.queue, self.max_states),
             self.scratch.grow_one(self.depths, self.max_states),
-            self.scratch.admit_store_capacity(next_states),
         ] {
             if let Err(error) = result {
                 return Err(self.record_storage_failure(error));
             }
         }
-        let insertion = self
-            .store
+        let mut store_admission_failure = None;
+        let (store, scratch) = (&mut self.store, &mut self.scratch);
+        let insertion = store
             .discover_step(self.parent, self.parent_row, step, || {
+                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
+                    store_admission_failure = Some(refusal);
+                    return Err(StoreError::allocation(0));
+                }
                 scalar_copy_key(post_state.bytes())
             })
-            .map_err(|error| self.expansion_for_store_error(error))?;
+            .map_err(|error| match store_admission_failure.take() {
+                Some(refusal) => self.record_storage_failure(refusal),
+                None => self.expansion_for_store_error(error),
+            })?;
         if let Insertion::New(id) = insertion {
             let index = self
                 .store
