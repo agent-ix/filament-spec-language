@@ -4294,7 +4294,7 @@ impl Run<'_, '_, '_, '_> {
         if count > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
-        let storage = self.walk.ctx().builder();
+        let storage = self.walk.ctx().builder().clone();
         let mut candidates = CandidateBuffer::new();
         for index in 0..count {
             let candidate = domain
@@ -4302,7 +4302,7 @@ impl Run<'_, '_, '_, '_> {
                 .map_err(construction_stop)?
                 .ok_or_else(|| stop(BROKEN))?;
             candidates
-                .push(storage, candidate)
+                .push(&storage, candidate)
                 .map_err(ExpansionFailure::from_stop)?;
         }
         let CandidateValues {
