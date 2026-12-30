@@ -830,7 +830,7 @@ mod tests {
             base: fixture::effective(None, fixture::original("proof-shapes", "Base")),
             child: fixture::effective(None, fixture::original("proof-shapes", "Child")),
         };
-        let population = PopulationId::construct(node("objects"), &bounds, &storage).unwrap();
+        let population = PopulationId::construct(node("objects"));
         let original = UniverseId::construct(node("original"), &bounds, &storage).unwrap();
         let foreign = UniverseId::construct(node("foreign"), &bounds, &storage).unwrap();
         let declared = [
@@ -842,10 +842,7 @@ mod tests {
                 universe,
                 dynamic,
                 ObjectId::construct("unresolved-key".into(), &bounds, &storage).unwrap(),
-                &bounds,
-                &storage,
             )
-            .unwrap()
         };
         let domain = ReferenceDomain::project_members(&model.base, &population, &declared, &model);
         let child = ReferenceDomain::project_members(&model.child, &population, &declared, &model);
@@ -857,7 +854,7 @@ mod tests {
             domain.admits_upcast(&child, &bounds, &storage).unwrap(),
             Some(false)
         );
-        let foreign_population = PopulationId::construct(node("other"), &bounds, &storage).unwrap();
+        let foreign_population = PopulationId::construct(node("other"));
         let foreign_domain =
             ReferenceDomain::project_members(&model.base, &foreign_population, &declared, &model);
         assert_eq!(
@@ -1026,9 +1023,7 @@ mod tests {
                     && matches!(map.key(), ValueType::String)
                     && matches!(map.values(), ValueType::Boolean)
         );
-        let population =
-            PopulationId::construct(node("Objects"), &fixture::bounds(), &fixture::storage())
-                .unwrap();
+        let population = PopulationId::construct(node("Objects"));
         let domain = ReferenceDomain::project(&reference, &population);
         assert!(std::ptr::eq(domain.target(), &reference));
         assert!(std::ptr::eq(domain.population(), &population));
