@@ -11,8 +11,8 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
-use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::field_fixture::{fixture, Family, Variant};
+use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::world::World;
 use fsl_cst::ParserContext;
 use fsl_replay::{ModelCheckLimits, RunEnd};
@@ -393,6 +393,8 @@ struct Measurement {
     version: Option<String>,
     levels: String,
     projection: String,
+    frontier_capacity_bytes: u64,
+    seen_set_capacity_bytes: u64,
 }
 
 impl Measurement {
@@ -443,7 +445,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_level_buckets,oracle_projected_multigraph_rows,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_ordinary_states,tlc_ordinary_successors,tlc_ordinary_wall_s,tlc_ordinary_states_s,tlc_ordinary_peak_rss_kib,tlc_ordinary_workers,tlc_c1_states,tlc_c1_successors,tlc_c1_wall_s,tlc_c1_states_s,tlc_c1_peak_rss_kib,tlc_c1_workers,tlc_version,tlc_jvm_version,tlc_ordinary_options,tlc_c1_options,expected_states,counts_match,action_edges_match,oracle_level_match,oracle_multigraph_match,stateright_match,tlc_tiers_match,qsl_parent_wall_s,oracle_parent_wall_s,stateright_parent_wall_s,tlc_ordinary_parent_wall_s,tlc_c1_parent_wall_s");
+    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_frontier_capacity_bytes,qsl_seen_set_capacity_bytes,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_level_buckets,oracle_projected_multigraph_rows,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_ordinary_states,tlc_ordinary_successors,tlc_ordinary_wall_s,tlc_ordinary_states_s,tlc_ordinary_peak_rss_kib,tlc_ordinary_workers,tlc_c1_states,tlc_c1_successors,tlc_c1_wall_s,tlc_c1_states_s,tlc_c1_peak_rss_kib,tlc_c1_workers,tlc_version,tlc_jvm_version,tlc_ordinary_options,tlc_c1_options,expected_states,counts_match,action_edges_match,oracle_level_match,oracle_multigraph_match,stateright_match,tlc_tiers_match,qsl_parent_wall_s,oracle_parent_wall_s,stateright_parent_wall_s,tlc_ordinary_parent_wall_s,tlc_c1_parent_wall_s");
     let mut failed = false;
     for family in [
         Family::TwoPhaseCommit,
@@ -492,10 +494,10 @@ fn run_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
         return match run_qsl_graph_child(family, size, variant) {
             Ok(measurement) => {
                 println!(
-                    "variant,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers"
+                    "variant,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_frontier_capacity_bytes,qsl_seen_set_capacity_bytes,qsl_workers"
                 );
                 println!(
-                    "{},{size},{},{},{},{},{:.3},{:.3},{},{}",
+                    "{},{size},{},{},{},{},{:.3},{:.3},{},{},{},{}",
                     variant.label(),
                     measurement.states,
                     measurement.edges,
@@ -506,6 +508,8 @@ fn run_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
                     measurement
                         .peak_rss_kib
                         .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+                    measurement.frontier_capacity_bytes,
+                    measurement.seen_set_capacity_bytes,
                     measurement.workers
                 );
                 ExitCode::SUCCESS
@@ -599,6 +603,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         format!("{:.3}", qsl.states_per_second()),
         qsl.peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+        qsl.frontier_capacity_bytes.to_string(),
+        qsl.seen_set_capacity_bytes.to_string(),
         qsl.workers.to_string(),
         oracle.states.to_string(),
         oracle.edges.to_string(),
@@ -754,7 +760,7 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     match check_qsl(family, size, variant) {
         Ok(measurement) => {
             println!(
-                "{} {} {} {} {} {:.9} {} {} {} {} {}",
+                "{} {} {} {} {} {:.9} {} {} {} {} {} {} {}",
                 family.label(),
                 size,
                 measurement.states,
@@ -768,6 +774,8 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
                 measurement.levels,
                 measurement.projection,
                 measurement.depth.unwrap_or_default(),
+                measurement.frontier_capacity_bytes,
+                measurement.seen_set_capacity_bytes,
             );
             ExitCode::SUCCESS
         }
@@ -921,6 +929,8 @@ fn parse_qsl_measurement(output: &[u8]) -> Result<Measurement, String> {
         .next()
         .ok_or_else(|| "missing QSL projection profile".to_owned())?
         .to_owned();
+    let frontier_capacity_bytes = parse_u64(fields.next(), "QSL Frontier capacity bytes")?;
+    let seen_set_capacity_bytes = parse_u64(fields.next(), "QSL SeenSet capacity bytes")?;
     Ok(Measurement {
         states,
         edges,
@@ -932,10 +942,14 @@ fn parse_qsl_measurement(output: &[u8]) -> Result<Measurement, String> {
         depth: Some(parse_u64(fields.next(), "QSL graph depth")?),
         levels,
         projection,
+        frontier_capacity_bytes,
+        seen_set_capacity_bytes,
     })
 }
 
 fn check_qsl(family: Family, size: usize, variant: Variant) -> Result<Measurement, String> {
+    #[cfg(feature = "capacity-measure")]
+    fsl_replay_base::measurement_support::reset_spill_collection_capacities();
     let started = Instant::now();
     let model = fixture(family, size, variant);
     let parser = ParserContext::new();
@@ -971,6 +985,10 @@ fn check_qsl(family: Family, size: usize, variant: Variant) -> Result<Measuremen
         &mut context,
     )
     .map_err(|error| format!("QSL model check: {error:?}"))?;
+    #[cfg(feature = "capacity-measure")]
+    let capacities = fsl_replay_base::measurement_support::take_spill_collection_capacities();
+    #[cfg(not(feature = "capacity-measure"))]
+    let capacities = fsl_replay_base::measurement_support::SpillCollectionCapacities::default();
     let elapsed_secs = started.elapsed().as_secs_f64();
     if !matches!(&run.graph.end, RunEnd::Completed) || !run.graph.open.is_empty() {
         let category = match &run.graph.end {
@@ -996,6 +1014,8 @@ fn check_qsl(family: Family, size: usize, variant: Variant) -> Result<Measuremen
         depth: Some(run.graph.stats.depth),
         levels,
         projection,
+        frontier_capacity_bytes: capacities.frontier_bytes,
+        seen_set_capacity_bytes: capacities.seen_set_bytes,
     })
 }
 
@@ -1107,6 +1127,8 @@ fn parse_tlc_measurement(stdout: &[u8], stderr: &[u8]) -> Result<Measurement, St
         version: Some(version),
         levels: String::new(),
         projection: String::new(),
+        frontier_capacity_bytes: 0,
+        seen_set_capacity_bytes: 0,
     })
 }
 

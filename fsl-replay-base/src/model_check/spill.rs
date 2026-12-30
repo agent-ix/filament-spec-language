@@ -89,6 +89,37 @@ pub struct SeenSet {
     entries: u64,
 }
 
+#[cfg(feature = "capacity-measure")]
+impl Drop for Frontier {
+    fn drop(&mut self) {
+        crate::measurement_support::record_spill_collection_capacity(
+            "frontier",
+            usize_bytes(self.memory.capacity(), std::mem::size_of::<usize>()),
+        );
+    }
+}
+
+#[cfg(feature = "capacity-measure")]
+impl Drop for SeenSet {
+    fn drop(&mut self) {
+        crate::measurement_support::record_spill_collection_capacity(
+            "seen-set",
+            usize_bytes(
+                self.memory.slots.capacity(),
+                std::mem::size_of::<Option<MemorySeenEntry>>(),
+            )
+            .saturating_add(usize_bytes(self.memory.keys.capacity(), 1)),
+        );
+    }
+}
+
+#[cfg(feature = "capacity-measure")]
+fn usize_bytes(capacity: usize, element_size: usize) -> u64 {
+    u64::try_from(capacity)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(u64::try_from(element_size).unwrap_or(u64::MAX))
+}
+
 const INITIAL_SEEN_SLOTS: u64 = 64;
 const SEEN_SLOT_BYTES: u64 = 32;
 

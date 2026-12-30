@@ -335,6 +335,13 @@ multiplicities. QSL reports explicit no-op edges separately. TLC's generated
 count includes the initial state, which the harness subtracts for successor
 counts.
 
+For an owner-capacity sample, build this binary with the `capacity-measure`
+feature. The QSL columns `qsl_frontier_capacity_bytes` and
+`qsl_seen_set_capacity_bytes` report the largest actual backing capacities of
+the Frontier and SeenSet Vec owners observed during that run. The remaining
+process RSS is unattributed payload and allocator overhead; it is not assigned
+to either owner.
+
 Build the release binary in a separate admitted job before running any case.
 The matrix records parent-wall columns for QSL, the byte-vector oracle,
 Stateright, ordinary TLC and C1 TLC. The large graph output also reports
