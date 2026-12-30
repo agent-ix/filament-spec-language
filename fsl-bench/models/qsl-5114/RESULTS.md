@@ -12,9 +12,9 @@ reference only for a completed search.
 
 | Family | FSL input | TLA module / config | Selected property | TLC result | TLC exit | Generated | Distinct closure states | FSL public route |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
-| Hanoi, N=3 | `requests/hanoi/{model.fsl,program.fsl,analyze.json}` | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | refused, request `r49466`, exit 20: `wrong-role-mapping` for preserved population `ix://example/qsl-5114/hanoi/towers` |
-| Die Hard, 5/3 gallon | `requests/die-hard/{model.fsl,program.fsl,analyze.json}` | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | refused, request `r49482`, exit 20: `wrong-role-mapping` for preserved population `ix://example/qsl-5114/die-hard/states` |
-| Coffee Can, max 4 beans | `requests/coffee-can/{model.fsl,program.fsl,analyze.json}` | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | refused, request `r49483`, exit 20: `wrong-role-mapping` for preserved population `ix://example/qsl-5114/coffee-can/cans` |
+| Hanoi, N=3 | `requests/hanoi/{model.fsl,program.fsl,analyze.json}` | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | refused, request `r49537`, exit 20 at I1: FCD rejects hierarchical identity/module values (`<owner>/<name>` schema) |
+| Die Hard, 5/3 gallon | `requests/die-hard/{model.fsl,program.fsl,analyze.json}` | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | refused, request `r49557`, exit 20 at I1: FCD rejects hierarchical identity/module values (`<owner>/<name>` schema) |
+| Coffee Can, max 4 beans | `requests/coffee-can/{model.fsl,program.fsl,analyze.json}` | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | refused, request `r49561`, exit 20 at I1: FCD rejects hierarchical identity/module values (`<owner>/<name>` schema) |
 | Dining Philosophers, N=3 | `DiningPhilosophers.native` + initial doc | `DiningPhilosophers.tla` / `DiningPhilosophers.cfg` | `TypeOK`, `NoDeadlock` | hold; completed | 0 | 23 | 12 | not run: no native-analyze/1 request in the accepted model-source form |
 | Dijkstra mutual exclusion, 2 processes | `DijkstraMutex.native` + initial docs | `DijkstraMutex.tla` / `DijkstraMutex.cfg` | `MutualExclusion` | holds; completed | 0 | 1,322 | 660 | not run: no native-analyze/1 request in the accepted model-source form |
 | EWD426 token stabilization, N=3, M=3 | `TokenRing.native` + initial docs | `TokenRing.tla` / `TokenRing.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 72 | 27 | not run: no native-analyze/1 request in the accepted model-source form |
@@ -44,16 +44,21 @@ rule-program source that imports that domain, and initial snapshot documents.
 Hanoi, Die Hard and Coffee Can have requests in that shape, with the existing
 initial snapshots selected as documents. The public `fsl` CLI was built from
 the filament-driver checkout and each request was run separately through
-`ix-build`. Hanoi (`r49466`), Die Hard (`r49482`) and Coffee Can (`r49483`)
-were refused at S4 with `invalid_runtime_input/wrong-role-mapping`. Each
-refusal names the preserved snapshot population URI shown in the table. The
-initial three-part domain identities were rejected by FCD schema validation;
-the two-component model-unit domains required by FCD cannot bind these preserved
-`example/qsl-5114/<family>` package, population and type identities. No FSL
-admission, execution result or state count is claimed. The other nine families
-remain as combined `.native` domain and rule sources with snapshot sidecars
-and have no prepared request in the accepted model-source form. The public
-CLI is available, but those requests have not been prepared or run.
+`ix-build`. Hanoi (`r49537`), Die Hard (`r49557`) and Coffee Can (`r49561`)
+were refused at I1 with `invalid_model_binding/malformed-declaration`. FCD
+reports schema violations at `/ir/package/identity`, two construct kind
+`module` values, the population kind `module` and the type kind `module`; each
+message says a package identity must be `<owner>/<name>`. Each public
+diagnostic has `details: null` and `locus: null`; the FCD pointers and owners
+are in its message. For Hanoi, the population and type diagnostic owners are
+`ix://example/qsl-5114/hanoi/towers` and
+`ix://example/qsl-5114/hanoi/Hanoi`. The current `agent-ix-semantic-ir` dependency, pinned from
+`filament-core-data` rev `6a87bfe5bfe3f1f3a483ec8f05bb6f137b4dd7a6`, restricts
+`packageIdentity` to exactly two segments. No FSL admission, execution result
+or state count is claimed. The other nine families remain as combined `.native`
+domain and rule sources with snapshot sidecars and have no prepared request in
+the accepted model-source form. The public CLI is available, but those
+requests have not been prepared or run.
 
 For Hanoi, the working directory was `fsl-bench/models/qsl-1907` and the
 configuration path was `/work/fsl-bench/models/qsl-5114/Hanoi.cfg`. The

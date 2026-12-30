@@ -1,6 +1,6 @@
 language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
-model M = "qsl-5114/hanoi";
+model M = "example/qsl-5114/hanoi";
 
 pre Move0Guard using v on M::Hanoi::move0 {
   destination >= 0 and destination <= 2 and self.disk0 != destination

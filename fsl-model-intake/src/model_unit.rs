@@ -350,8 +350,8 @@ pub fn compile_model_unit_with_causes(
             CompleteCode::InvalidModelBinding,
             CompleteCause::MalformedDeclaration,
             span,
-            "a domain is <owner>/<name>, each starting with a lowercase letter or digit and \
-             holding lowercase letters, digits, `.`, `_` and `-`",
+            "a domain has at least two `/`-separated segments, each starting with a lowercase \
+             letter or digit and holding lowercase letters, digits, `.`, `_` and `-`",
         )]
         .into());
     }
@@ -1406,13 +1406,14 @@ fn read_identity(tokens: &[Token], cursor: &mut usize) -> Option<String> {
     Some(identity)
 }
 
-/// Whether `identity` has the semantic IR `packageIdentity` form
-/// `<owner>/<name>`, which admission of the compiled document requires.
+/// Whether `identity` has the semantic IR `packageIdentity` segment form,
+/// which admission of the compiled document requires.
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-17")]
+#[implements("FR-710-AC-25")]
 fn is_package_identity(identity: &str) -> bool {
-    let part = |part: &str| {
-        let mut bytes = part.bytes();
+    let valid_segment = |segment: &str| {
+        let mut bytes = segment.bytes();
         bytes
             .next()
             .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
@@ -1420,9 +1421,8 @@ fn is_package_identity(identity: &str) -> bool {
                 byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
             })
     };
-    identity
-        .split_once('/')
-        .is_some_and(|(owner, name)| part(owner) && part(name))
+    let segments = identity.split('/').collect::<Vec<_>>();
+    segments.len() >= 2 && segments.iter().all(|segment| valid_segment(segment))
 }
 
 /// Keep the generic member reader within FR-710's per-declaration grammar.

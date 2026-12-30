@@ -1,6 +1,6 @@
 language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
-model M = "qsl-5114/die-hard";
+model M = "example/qsl-5114/die-hard";
 
 invariant TypeOK using v on M::Jugs at current {
   self.big >= 0 and self.big <= 5 and self.small >= 0 and self.small <= 3

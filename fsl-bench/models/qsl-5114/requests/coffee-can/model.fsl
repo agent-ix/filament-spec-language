@@ -1,5 +1,5 @@
 language "ix:native" edition "1-draft";
-domain "qsl-5114/coffee-can";
+domain "example/qsl-5114/coffee-can";
 
 object Can {
   black: Integer;

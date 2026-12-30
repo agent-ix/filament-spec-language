@@ -251,6 +251,86 @@ fn a_model_unit_for_another_identity_is_refused_wrong_model_selection() {
     assert!(refusal.contains("WrongModelSelection"), "{refusal}");
 }
 
+/// A hierarchical package identity keeps every path segment in the emitted
+/// package and construct module identities, while malformed segments still
+/// refuse at the authored domain string.
+#[trace("FR-710-AC-25", "TC-1942")]
+#[test]
+fn a_hierarchical_domain_identity_is_compiled_without_truncation() {
+    let parser = fsl_cst::ParserContext::new();
+    let domain = "example/qsl-5114/hanoi";
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\"; domain \"{domain}\"; \
+         object Hanoi {{ disk: Integer; }} population towers: Hanoi;"
+    );
+    let parsed = fsl_forms::cst::parse(
+        &parser,
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-5114-hanoi"),
+        "hanoi.fsl",
+        source.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("hierarchical model unit source parses");
+    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
+        .expect("hierarchical model unit compiles");
+    let repeated = compile_model_unit(&parsed, ModelNormalizationLimits::default())
+        .expect("hierarchical model unit compiles deterministically");
+    assert_eq!(compiled.identity(), domain);
+    assert_eq!(compiled.bytes(), repeated.bytes());
+
+    let document: serde_json::Value =
+        serde_json::from_slice(compiled.bytes()).expect("compiled document is JSON");
+    assert_eq!(document["package"]["identity"], domain);
+    let expected_module = domain;
+    for construct in document["constructs"].as_array().unwrap() {
+        assert_eq!(construct["kind"]["module"], expected_module);
+    }
+    assert_eq!(
+        document["types"][0]["identity"],
+        format!("ix://{domain}/Hanoi")
+    );
+    assert_eq!(
+        document["populations"][0]["identity"],
+        format!("ix://{domain}/towers")
+    );
+
+    for malformed in [
+        "example//hanoi",
+        "Example/qsl-5114/hanoi",
+        "example/qsl-5114/hanoi/",
+        "shop",
+    ] {
+        let malformed_source = format!(
+            "language \"ix:native\" edition \"1-draft\"; domain \"{malformed}\"; \
+             object Hanoi {{ disk: Integer; }} population towers: Hanoi;"
+        );
+        let malformed_parsed = fsl_forms::cst::parse(
+            &parser,
+            fsl_foundation::SourceIdentity::new("agent-ix", "test:malformed-domain"),
+            "malformed.fsl",
+            malformed_source.as_bytes(),
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("malformed identity source parses");
+        let diagnostics =
+            compile_model_unit_with_causes(&malformed_parsed, ModelNormalizationLimits::default())
+                .expect_err("malformed identity refuses");
+        let [diagnostic] = diagnostics.as_slice() else {
+            panic!("one domain identity refusal expected");
+        };
+        assert_eq!(
+            diagnostic.code,
+            fsl_forms::cst::CompleteCode::InvalidModelBinding
+        );
+        assert_eq!(diagnostic.cause().as_str(), "malformed-declaration");
+        let span = diagnostic.byte_span().expect("domain string is located");
+        assert_eq!(
+            &malformed_source[span.start..span.end],
+            format!("\"{malformed}\"")
+        );
+    }
+}
+
 #[trace("FR-710-AC-6", "TC-2998")]
 #[trace("FR-710-AC-1", "TC-1942")]
 #[trace("FSpec-FR-154-AC-54")]

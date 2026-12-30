@@ -1,5 +1,5 @@
 language "ix:native" edition "1-draft";
-domain "qsl-5114/die-hard";
+domain "example/qsl-5114/die-hard";
 
 object Jugs {
   big: Integer;
