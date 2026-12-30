@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use filament_canonical::{CanonicalValue, Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{DecimalText, Integer, LimitKind, NodeKey, Value, VariantId};
+use filament_exact::{Bounds, DecimalText, Integer, LimitKind, NodeKey, Value, VariantId};
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::Setting;
@@ -1175,6 +1175,20 @@ pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
     ctx: &impl KeyRoute<'k>,
     sink: &mut S,
 ) -> Result<(), ModelKeyError> {
+    if let Value::Integer(integer) = value {
+        if let Some(native) = integer
+            .to_i128()
+            .filter(|value| value.unsigned_abs() <= (1_u128 << 53))
+        {
+            let kernel = ctx.key_bounds();
+            kernel.bounds().poll().map_err(ModelKeyError::from)?;
+            kernel
+                .bounds()
+                .check(LimitKind::IntegerBits, integer.magnitude_bits())
+                .map_err(ModelKeyError::from)?;
+            return write_inline_integer(native, kernel.bounds(), identity, sink);
+        }
+    }
     // The canonical writer is one-shot scratch bounded by the existing input
     // limit. Retained/reusable projection and result-order buffers are admitted
     // at their actual growth sites; this ephemeral writer must not take the
@@ -1182,25 +1196,7 @@ pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
     let mut writer = Writer::new(sink, Limits::new(identity.input_bytes));
     let inline = match value {
         Value::Boolean(value) => Some(writer.bool(*value)),
-        Value::Integer(integer) => {
-            ctx.bounds()
-                .check(LimitKind::IntegerBits, integer.magnitude_bits())
-                .map_err(ModelKeyError::from)?;
-            integer
-                .to_i128()
-                .filter(|value| value.unsigned_abs() <= (1_u128 << 53))
-                .map(|value| {
-                    let mut decimal = [0_u8; 40];
-                    let text = write_i128_decimal(value, &mut decimal);
-                    let mut encoded = writer.begin_object();
-                    encoded
-                        .and_then(|()| writer.name("type"))
-                        .and_then(|()| writer.text("integer"))
-                        .and_then(|()| writer.name("value"))
-                        .and_then(|()| writer.text(text))
-                        .and_then(|()| writer.end_object())
-                })
-        }
+        Value::Integer(_) => None,
         _ => None,
     };
     if let Some(result) = inline {
@@ -1231,6 +1227,45 @@ fn write_i128_decimal(value: i128, buffer: &mut [u8; 40]) -> &str {
         buffer[cursor] = b'-';
     }
     std::str::from_utf8(&buffer[cursor..]).expect("decimal digits are UTF-8")
+}
+
+fn write_inline_integer<S: Sink + ?Sized>(
+    value: i128,
+    bounds: &Bounds,
+    identity: IdentityLimits,
+    sink: &mut S,
+) -> Result<(), ModelKeyError> {
+    const PREFIX: &[u8] = br#"{"type":"integer","value":""#;
+    const SUFFIX: &[u8] = b"\"}";
+
+    let mut decimal = [0_u8; 40];
+    let text = write_i128_decimal(value, &mut decimal);
+    bounds
+        .check(LimitKind::TextInputBytes, text.len() as u64)
+        .map_err(ModelKeyError::from)?;
+    let total = PREFIX
+        .len()
+        .checked_add(text.len())
+        .and_then(|length| length.checked_add(SUFFIX.len()))
+        .ok_or(ModelKeyError::SizeOverflow)?;
+    if total as u128 > u128::from(identity.input_bytes) {
+        return Err(
+            EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+                Setting::IdentityInputBytes,
+                identity.input_bytes,
+                total as u128,
+            ))
+            .into(),
+        );
+    }
+
+    let mut encoded = [0_u8; 64];
+    let end = PREFIX.len() + text.len() + SUFFIX.len();
+    encoded[..PREFIX.len()].copy_from_slice(PREFIX);
+    encoded[PREFIX.len()..PREFIX.len() + text.len()].copy_from_slice(text.as_bytes());
+    encoded[PREFIX.len() + text.len()..end].copy_from_slice(SUFFIX);
+    sink.write_bytes(&encoded[..end])
+        .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))
 }
 
 /// The same native projection with its caller's original normalization mode.

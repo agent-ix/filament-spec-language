@@ -48,7 +48,13 @@ fn signed_safe_integer_key_tokens_preserve_canonical_bytes() {
     let bounds = test_route::bounds(Cancel::new());
     let inline_ctx = test_route::context(&bounds, 0);
     let fallback_ctx = test_route::context(&bounds, 1 << 20);
-    for value in [Integer::from(-1_i64), Integer::from(-(1_i128 << 53))] {
+    for value in [
+        Integer::from(0_i64),
+        Integer::from(1_i64),
+        Integer::from(-1_i64),
+        Integer::from(1_i128 << 53),
+        Integer::from(-(1_i128 << 53)),
+    ] {
         let value = Value::Integer(value);
         let expected = value_bytes(
             &value,
