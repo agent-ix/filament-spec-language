@@ -21,6 +21,23 @@ use ix_trace_rs::trace;
 use crate::graph_world::{Field, Model, Object, Operation, World};
 use crate::route::TestRoot;
 
+#[derive(Debug)]
+struct CountingCompiler(std::sync::atomic::AtomicUsize);
+
+impl fsl_eval::simulation::NativeKernelCompiler for CountingCompiler {
+    fn compile(
+        &self,
+        ir: fsl_eval::simulation::model::native_ir::NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<
+        std::sync::Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
+        fsl_eval::simulation::NativeKernelCompileError,
+    > {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        fsl_jit::NativeModelCompiler.compile(ir, meter)
+    }
+}
+
 fn new_stored_parent_range<'rows, 'model>(
     system: &'rows fsl_eval::simulation::model::ModelSystem<'model>,
     arena: &'rows fsl_eval::simulation::ModelRowArena,
@@ -100,6 +117,71 @@ fn outcome(
         &mut TestRoot::new().exec(),
     )
     .expect("the checked finite model produces a model-check result")
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-4")]
+fn admitted_invariant_profile_reaches_the_native_compiler() {
+    let model = Model {
+        package: "test/native-invariant-profile",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.f0 <= 1 }\n",
+    );
+    let cell: [Object<'_>; 1] = [("x", &[("f0", 0)])];
+    let world = World::new(model, body, &[&cell]);
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("the invariant is checked");
+    let compiler = std::sync::Arc::new(CountingCompiler(std::sync::atomic::AtomicUsize::new(0)));
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(compiler.clone());
+    let outcome = check_model(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the profile completes under the exact engine");
+    assert!(matches!(
+        outcome,
+        fsl_replay::ModelCheckOutcome::Holds { .. }
+    ));
+    assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[test]

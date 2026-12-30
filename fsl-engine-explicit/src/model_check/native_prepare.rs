@@ -366,6 +366,23 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
         [parameter] if parameter.name.as_deref() == Some("self") => Some(parameter.slot),
         _ => return false,
     };
+    for (index, node) in clause.nodes.iter().enumerate() {
+        if let NativeExpression::Local(slot) = &node.expression {
+            if receiver != Some(*slot)
+                || !clause.nodes.iter().any(|candidate| {
+                    matches!(
+                        &candidate.expression,
+                        NativeExpression::Field {
+                            object: Some(object),
+                            ..
+                        } if *object == index
+                    )
+                })
+            {
+                return false;
+            }
+        }
+    }
     clause.nodes.iter().all(|node| {
         if !matches!(
             node.domain,
@@ -416,8 +433,7 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
             | NativeExpression::Unwrap(_)
             | NativeExpression::Some(_)
             | NativeExpression::Coerce { .. }
-            | NativeExpression::IeeeEqual(_, _)
-            | NativeExpression::Field { .. } => false,
+            | NativeExpression::IeeeEqual(_, _) => false,
         }
     })
 }
@@ -460,12 +476,24 @@ fn post_assignment_field(
     let NativeExpression::Equal(left, right) = &clause.nodes.get(root)?.expression else {
         return None;
     };
+    let receiver = clause
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name.as_deref() == Some("self"))
+        .map(|parameter| parameter.slot);
+    let receiver_object = |object: Option<usize>| {
+        object.is_none_or(|object| {
+            clause.nodes.get(object).is_some_and(|node| {
+                matches!((&node.expression, receiver), (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver)
+            })
+        })
+    };
     let post_field = |index: usize| match &clause.nodes.get(index)?.expression {
         NativeExpression::Field {
-            object: None,
+            object,
             field,
             observation: NativeObservation::Post,
-        } => Some(*field),
+        } if receiver_object(*object) => Some(*field),
         _ => None,
     };
     let copy_or_literal = |index: usize, layout: &NativeFieldLayout| {
@@ -479,9 +507,10 @@ fn post_assignment_field(
                 ) || matches!(
                     &node.expression,
                     NativeExpression::Field {
+                        object,
                         observation: NativeObservation::Pre,
                         ..
-                    }
+                    } if receiver_object(*object)
                 ))
         })
     };
