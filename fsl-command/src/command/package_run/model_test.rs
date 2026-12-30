@@ -3,7 +3,9 @@
 
 use super::*;
 use fsl_eval::simulation::model::{
-    ModelBasedTestInput, ModelBasedTestRequest, ModelBasedTestSubject, PackageModelInput,
+    BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageStop, GuidedModelSuite,
+    GuidedSuiteRequest, GuidedSuiteStop, ModelBasedTestInput, ModelBasedTestRequest,
+    ModelBasedTestSubject, PackageModelInput,
 };
 use fsl_package::AnalysisView;
 use ix_trace_rs::implements;
@@ -108,7 +110,7 @@ pub(super) fn prepare(
     })
 }
 
-#[implements("FR-1039-AC-20", "FR-752-AC-25", "FR-752-AC-26")]
+#[implements("FR-1039-AC-20", "FR-752-AC-25", "FR-752-AC-26", "FR-1074-AC-5")]
 pub(super) fn execute(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -318,14 +320,45 @@ pub(super) fn execute(
     model
         .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
         .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
-    let record = fsl_eval::simulation::model::run_model_based_test_with_evidence_mode(
-        ModelBasedTestInput::Package(&model),
+    let guided_request = super::super::model_based_test::effective_guided_request(
         &request,
-        work.evidence_mode,
-        &fsl_eval::simulation::model::NativeAdmission,
-        &mut ctx,
-    )
-    .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
+        work.selection.guided.as_ref(),
+    )?;
+    let (record, guided) = if let Some(guided) = guided_request.as_ref() {
+        let candidate_cases = usize::try_from(work.selection.max_cases)
+            .map_err(|_| invalid("max_cases", "invalid-value"))?;
+        let (record, suite) = fsl_eval::simulation::model::run_model_based_test_with_guided(
+            ModelBasedTestInput::Package(&model),
+            &request,
+            work.evidence_mode,
+            &fsl_eval::simulation::model::NativeAdmission,
+            GuidedSuiteRequest {
+                sampler: &request.profile,
+                seed: request.seed,
+                candidate_cases,
+                window_cases: guided.window_cases,
+                walk_horizon: guided.walk_horizon,
+                coverage: guided.coverage,
+            },
+            &mut ctx,
+        )
+        .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
+        let result = suite.map(|suite| match suite {
+            Ok(suite) => guided_result(&suite),
+            Err(error) => guided_error_result(&error, guided.coverage.horizon),
+        });
+        (record, result)
+    } else {
+        let record = fsl_eval::simulation::model::run_model_based_test_with_evidence_mode(
+            ModelBasedTestInput::Package(&model),
+            &request,
+            work.evidence_mode,
+            &fsl_eval::simulation::model::NativeAdmission,
+            &mut ctx,
+        )
+        .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
+        (record, None)
+    };
     // The record is written after the run has stopped, so it runs under the
     // published value limits, not the reached bound.
     let render_bounds = fsl_replay_spine::route::route_bounds(
@@ -334,8 +367,9 @@ pub(super) fn execute(
     );
     let ctx =
         fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
-    let result =
+    let mut result =
         super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
+    result.guided = guided;
     let mut projected = super::output_owner();
     Ok(RunResult {
         exit_code: record.exit_code(),
@@ -351,4 +385,116 @@ pub(super) fn execute(
         requirements: None,
         sources: crate::Sources::default(),
     })
+}
+
+#[implements("FR-1074-AC-6")]
+pub(crate) fn guided_result(
+    suite: &GuidedModelSuite,
+) -> wire::model_based_test_result::GuidedSuiteResult {
+    use wire::model_based_test_result::{
+        GuidedCoverageResult, GuidedSuiteCause, GuidedSuiteResult, GuidedSuiteStatus,
+    };
+
+    let (status, cause) = match suite.stopped.as_ref() {
+        None => match &suite.coverage.closure {
+            BoundedCoverageClosure::ClosedWithinBound => (GuidedSuiteStatus::Bounded, None),
+            BoundedCoverageClosure::Undetermined(refusal) => (
+                GuidedSuiteStatus::Incomplete,
+                Some(match refusal {
+                    BoundedCoverageStop::ContextLimit(_) => GuidedSuiteCause::ClosureContextLimit,
+                    BoundedCoverageStop::TransitionLimit(_) => {
+                        GuidedSuiteCause::ClosureTransitionLimit
+                    }
+                    BoundedCoverageStop::ReportBytes(_) => GuidedSuiteCause::ReportByteLimit,
+                    BoundedCoverageStop::Cancelled(_) => GuidedSuiteCause::Cancelled,
+                    BoundedCoverageStop::Initial(_)
+                    | BoundedCoverageStop::Ordering(_)
+                    | BoundedCoverageStop::Expansion(_) => GuidedSuiteCause::NativeExpansionFailure,
+                }),
+            ),
+        },
+        Some(GuidedSuiteStop::Denominator) => (
+            GuidedSuiteStatus::Incomplete,
+            Some(match &suite.coverage.closure {
+                BoundedCoverageClosure::Undetermined(BoundedCoverageStop::ContextLimit(_)) => {
+                    GuidedSuiteCause::ClosureContextLimit
+                }
+                BoundedCoverageClosure::Undetermined(BoundedCoverageStop::TransitionLimit(_)) => {
+                    GuidedSuiteCause::ClosureTransitionLimit
+                }
+                BoundedCoverageClosure::Undetermined(BoundedCoverageStop::ReportBytes(_)) => {
+                    GuidedSuiteCause::ReportByteLimit
+                }
+                BoundedCoverageClosure::Undetermined(BoundedCoverageStop::Cancelled(_)) => {
+                    GuidedSuiteCause::Cancelled
+                }
+                _ => GuidedSuiteCause::NativeExpansionFailure,
+            }),
+        ),
+        Some(GuidedSuiteStop::Cancelled(_)) => (
+            GuidedSuiteStatus::Stopped,
+            Some(GuidedSuiteCause::Cancelled),
+        ),
+        Some(GuidedSuiteStop::ReportBytes(_)) => (
+            GuidedSuiteStatus::Incomplete,
+            Some(GuidedSuiteCause::ReportByteLimit),
+        ),
+        Some(GuidedSuiteStop::StoppedWalk { .. } | GuidedSuiteStop::Replay { .. }) => (
+            GuidedSuiteStatus::Stopped,
+            Some(GuidedSuiteCause::NativeExpansionFailure),
+        ),
+        Some(GuidedSuiteStop::InconsistentCase(_) | GuidedSuiteStop::WalkProbe) => (
+            GuidedSuiteStatus::Incomplete,
+            Some(GuidedSuiteCause::NativeExpansionFailure),
+        ),
+    };
+    GuidedSuiteResult {
+        status,
+        cause,
+        selected_ordinals: suite
+            .selected
+            .iter()
+            .map(|case| case.ordinal.to_string())
+            .collect(),
+        coverage: GuidedCoverageResult {
+            horizon: suite.coverage.horizon,
+            feasible_edges: suite.coverage.feasible_edges.len().to_string(),
+            observed_edges: suite.coverage.observed_edges.len().to_string(),
+            feasible_pairs: suite.coverage.feasible_pairs.len().to_string(),
+            observed_pairs: suite.coverage.observed_pairs.len().to_string(),
+        },
+    }
+}
+
+#[implements("FR-1074-AC-6")]
+pub(crate) fn guided_error_result(
+    error: &BoundedCoverageError,
+    horizon: usize,
+) -> wire::model_based_test_result::GuidedSuiteResult {
+    use wire::model_based_test_result::{
+        GuidedCoverageResult, GuidedSuiteCause, GuidedSuiteResult, GuidedSuiteStatus,
+    };
+
+    let cause = match error {
+        BoundedCoverageError::SuitePathLimit => GuidedSuiteCause::SuitePathLimit,
+        BoundedCoverageError::SuiteStepLimit => GuidedSuiteCause::SuiteStepLimit,
+        BoundedCoverageError::ObservedBytes(_) => GuidedSuiteCause::ReportByteLimit,
+        BoundedCoverageError::UnsupportedSubject
+        | BoundedCoverageError::Admission(_)
+        | BoundedCoverageError::Replay { .. }
+        | BoundedCoverageError::Coordinate(_)
+        | BoundedCoverageError::ClosureInconsistent => GuidedSuiteCause::NativeExpansionFailure,
+    };
+    GuidedSuiteResult {
+        status: GuidedSuiteStatus::Incomplete,
+        cause: Some(cause),
+        selected_ordinals: Vec::new(),
+        coverage: GuidedCoverageResult {
+            horizon,
+            feasible_edges: "0".to_owned(),
+            observed_edges: "0".to_owned(),
+            feasible_pairs: "0".to_owned(),
+            observed_pairs: "0".to_owned(),
+        },
+    }
 }

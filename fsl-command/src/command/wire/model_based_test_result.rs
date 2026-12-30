@@ -73,7 +73,12 @@ pub enum BoundedModelResultWriteError {
 impl ModelBasedTestDocument {
     /// Build the result JSON while projecting every structural node key under
     /// the caller's bounds and storage owner.
-    #[implements("FR-752-AC-21", "FSpec-FR-190-AC-24", "FSpec-FR-190-AC-36")]
+    #[implements(
+        "FR-752-AC-21",
+        "FSpec-FR-190-AC-24",
+        "FSpec-FR-190-AC-36",
+        "FR-1074-AC-6"
+    )]
     pub fn to_json_bounded(
         &self,
         bounds: &filament_exact::Bounds,
@@ -158,6 +163,9 @@ impl ModelBasedTestResultRecord {
         }
         if let Some(coverage) = &record.coverage {
             body.insert("coverage".to_owned(), json(coverage)?);
+        }
+        if let Some(guided) = &record.guided {
+            body.insert("guided".to_owned(), json(guided)?);
         }
         Ok(serde_json::Value::Object(body))
     }
@@ -1109,6 +1117,73 @@ pub struct ModelBasedTestResultRecord {
         deserialize_with = "operations_member::deserialize"
     )]
     pub coverage: Option<Option<ModelBasedCoverage>>,
+    /// Result of the optional guided seeded suite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guided: Option<GuidedSuiteResult>,
+}
+
+/// Typed disposition of a guided suite run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GuidedSuiteStatus {
+    /// The finite closure and suite completed within their declared bounds.
+    Bounded,
+    /// A declared finite bound prevented completion.
+    Incomplete,
+    /// Cancellation or native expansion failure stopped execution.
+    Stopped,
+}
+
+/// Exact public result of the guided suite request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidedSuiteResult {
+    /// The typed execution disposition.
+    pub status: GuidedSuiteStatus,
+    /// Stable machine-readable cause, null when the finite run completed.
+    pub cause: Option<GuidedSuiteCause>,
+    /// Zero-based ordinals selected by the guided route.
+    pub selected_ordinals: Vec<String>,
+    /// Bounded feasibility and observed-coverage counts.
+    pub coverage: GuidedCoverageResult,
+}
+
+/// Exact bounded coverage summary emitted by a guided suite.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidedCoverageResult {
+    /// Maximum transitions in the finite denominator.
+    pub horizon: usize,
+    /// Number of feasible concrete edges.
+    pub feasible_edges: String,
+    /// Number of observed concrete edges.
+    pub observed_edges: String,
+    /// Number of feasible consecutive edge pairs.
+    pub feasible_pairs: String,
+    /// Number of observed consecutive edge pairs.
+    pub observed_pairs: String,
+}
+
+/// Stable causes for guided-suite incompletion or stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GuidedSuiteCause {
+    /// Bounded closure stopped at its context limit.
+    ClosureContextLimit,
+    /// Bounded closure stopped at its transition limit.
+    ClosureTransitionLimit,
+    /// Bounded report reached its byte limit.
+    ReportByteLimit,
+    /// The requested suite exceeded its path limit.
+    SuitePathLimit,
+    /// The requested suite exceeded its step limit.
+    SuiteStepLimit,
+    /// A walk reached its finite horizon.
+    WalkBound,
+    /// The run was cancelled.
+    Cancelled,
+    /// Native expansion failed.
+    NativeExpansionFailure,
 }
 
 impl Serialize for ModelBasedTestResultRecord {

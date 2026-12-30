@@ -6,16 +6,15 @@ use std::process::ExitCode;
 
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_bench::guided_suites::{
-    graphwalker_model, graphwalker_steps_to_95, mutex_graph, mutex_world, quint_steps_to_95,
-    run_native, run_native_with_proposals, validate_restart_seed_grid,
+    graphwalker_model, graphwalker_steps_to_95, mutex_graph, mutex_model, mutex_world,
+    quint_steps_to_95, run_native, validate_restart_seed_grid,
 };
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{
-    sample_model, shrink_model_trace, ModelFinding, ModelSystem, ModelTrace, SeededProposalLimits,
+    sample_model, shrink_model_trace, ModelFinding, ModelSystem, ModelTrace,
 };
 use ix_trace_rs::implements;
 use serde_json::json;
-use std::num::NonZeroUsize;
 use tempfile::tempdir;
 
 const SEEDS: [u64; 30] = [
@@ -43,7 +42,7 @@ fn main() -> ExitCode {
 
 #[implements("FR-1074-AC-4")]
 fn measure() -> Result<(), String> {
-    let (nfr150_cpu_arms, artifact_override) = benchmark_options()?;
+    let artifact_override = benchmark_options()?;
     let graph = mutex_graph();
     if graph.states.len() != 20 || graph.edges.len() != 67 {
         return Err(format!(
@@ -54,11 +53,11 @@ fn measure() -> Result<(), String> {
     }
     validate_restart_seed_grid(&SEEDS, 129)?;
     let parser = ParserContext::default();
+    let product_model = mutex_model();
     let world = mutex_world(&parser).map_err(|error| format!("build FSL world: {error}"))?;
     let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
     let mut setup = fsl_bench::route::root(&bounds);
     let model_request = world.simulation();
-    let max_candidates = model_request.limits.expansion.max_candidates;
     let system = ModelSystem::new(model_request, &mut setup)
         .map_err(|error| format!("prepare FSL model: {error:?}"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
@@ -192,7 +191,7 @@ fn measure() -> Result<(), String> {
         source_hashes,
     );
     measure_mutation_shrink(&sampler, &artifact_dir)?;
-    println!("kind,seed,candidates,window,qsl_walk_horizon,qsl_edges,qsl_reachable,qsl_pairs,qsl_paths,qsl_path_lengths,qsl_steps,qsl_effects,qsl_steps95,qsl_artifact_bytes,qsl_guided_total_seconds,qsl_selection_seconds,qsl_replay_seconds,qsl_effects_seconds,qsl_output_seconds,qsl_total_seconds,qsl_peak_rss_process_highwater_kib,qsl_artifact_path,graphwalker_steps95,graphwalker_paths,graphwalker_walk_horizon,graphwalker_path_lengths,graphwalker_total_steps,graphwalker_artifact_bytes,graphwalker_seconds,quint_steps95,quint_paths,quint_walk_horizon,quint_path_lengths,quint_total_steps,quint_artifact_bytes,quint_seconds,ratio_to_fastest_competitor_steps,graphwalker_artifact_path,quint_artifact_path,restart_policy");
+    println!("kind,seed,candidates,window,qsl_walk_horizon,qsl_edges,qsl_reachable,qsl_pairs,qsl_paths,qsl_path_lengths,qsl_steps,qsl_effects,qsl_steps95,qsl_artifact_bytes,qsl_request_seconds,qsl_output_seconds,qsl_total_seconds,qsl_peak_rss_process_highwater_kib,qsl_artifact_path,graphwalker_steps95,graphwalker_paths,graphwalker_walk_horizon,graphwalker_path_lengths,graphwalker_total_steps,graphwalker_artifact_bytes,graphwalker_seconds,quint_steps95,quint_paths,quint_walk_horizon,quint_path_lengths,quint_total_steps,quint_artifact_bytes,quint_seconds,ratio_to_fastest_competitor_steps,graphwalker_artifact_path,quint_artifact_path,restart_policy");
 
     if let Some(window_text) = std::env::var("QSL5090_EXPERIMENT_WINDOW").ok() {
         let window = window_text
@@ -211,7 +210,15 @@ fn measure() -> Result<(), String> {
             "experiment,kind={experiment_kind},candidates=129,walk_horizon=17,window={window},coverage_horizon=7,competitor_paths=qsl-candidates,competitor_restart=initial-per-path"
         );
         for seed in SEEDS {
-            let qsl = run_native(&system, &sampler, seed, 129, window, &artifact_dir)?;
+            let qsl = run_native(
+                &system,
+                &product_model,
+                &sampler,
+                seed,
+                129,
+                window,
+                &artifact_dir,
+            )?;
             if qsl.reachable_edges != qsl1907_edges {
                 return Err(format!(
                     "window experiment denominator differs from frozen graph at seed {seed}: {} != {}",
@@ -323,7 +330,15 @@ fn measure() -> Result<(), String> {
         let mut minimum_edges = usize::MAX;
         let mut minimum_pairs = usize::MAX;
         for seed in SEEDS {
-            let qsl = run_native(&system, &sampler, seed, 11, 2, &artifact_dir)?;
+            let qsl = run_native(
+                &system,
+                &product_model,
+                &sampler,
+                seed,
+                11,
+                2,
+                &artifact_dir,
+            )?;
             if qsl.reachable_edges != qsl1907_edges {
                 return Err(format!(
                     "11x2 control denominator differs at seed {seed}: {} != {}",
@@ -353,16 +368,6 @@ fn measure() -> Result<(), String> {
         return Ok(());
     }
 
-    if nfr150_cpu_arms || std::env::var_os("QSL5090_NFR150_CPU_ARMS").is_some() {
-        return measure_nfr150_cpu_arms(
-            &system,
-            &sampler,
-            &artifact_dir,
-            qsl1907_edges,
-            max_candidates,
-        );
-    }
-
     let mut main_ratios = Vec::with_capacity(SEEDS.len());
     let mut main_qsl_seconds = Vec::with_capacity(SEEDS.len());
     let mut main_graphwalker_seconds = Vec::with_capacity(SEEDS.len());
@@ -370,7 +375,15 @@ fn measure() -> Result<(), String> {
     let mut minimum_pairs = usize::MAX;
     let threshold = graph.edges.len().saturating_mul(95).div_ceil(100);
     for seed in SEEDS {
-        let qsl = run_native(&system, &sampler, seed, 129, 8, &artifact_dir)?;
+        let qsl = run_native(
+            &system,
+            &product_model,
+            &sampler,
+            seed,
+            129,
+            8,
+            &artifact_dir,
+        )?;
         if qsl.reachable_edges != qsl1907_edges {
             return Err(format!(
                 "native denominator differs from frozen graph: {} != {}",
@@ -460,7 +473,15 @@ fn measure() -> Result<(), String> {
 
     let mut control_seconds = Vec::with_capacity(SEEDS.len());
     for seed in SEEDS {
-        let qsl = run_native(&system, &sampler, seed, 11, 2, &artifact_dir)?;
+        let qsl = run_native(
+            &system,
+            &product_model,
+            &sampler,
+            seed,
+            11,
+            2,
+            &artifact_dir,
+        )?;
         if qsl.reachable_edges != qsl1907_edges {
             return Err("11x2 control denominator differs from frozen graph".to_owned());
         }
@@ -487,7 +508,7 @@ fn measure() -> Result<(), String> {
     let _cpu_ratio = qsl_median / fastest_competitor_median;
     let _control_median = median(&mut control_seconds);
     println!(
-        "summary,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,main_seeds={},control_candidates=11,control_window=2,control_seeds={},median_steps_ratio={main_median_ratio:.4},qsl_warm_median_seconds={qsl_median:.6},graphwalker_warm_median_seconds={:.6},quint_warm_median_seconds={:.6},external_competitor_fastest_warm_median_seconds={fastest_competitor_median:.6},nfr150_status=unqualified_missing_paired_tuned_cpu_baselines,nfr150_pass=false,retained_pair_min={minimum_pairs},external_artifact_bytes=recorded_per_run",
+        "summary,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,main_seeds={},control_candidates=11,control_window=2,control_seeds={},median_steps_ratio={main_median_ratio:.4},qsl_warm_median_seconds={qsl_median:.6},graphwalker_warm_median_seconds={:.6},quint_warm_median_seconds={:.6},external_competitor_fastest_warm_median_seconds={fastest_competitor_median:.6},retained_pair_min={minimum_pairs},external_artifact_bytes=recorded_per_run",
         SEEDS.len(),
         SEEDS.len(),
         median(&mut main_graphwalker_seconds),
@@ -501,13 +522,11 @@ fn measure() -> Result<(), String> {
     Ok(())
 }
 
-fn benchmark_options() -> Result<(bool, Option<PathBuf>), String> {
-    let mut nfr150_cpu_arms = false;
+fn benchmark_options() -> Result<Option<PathBuf>, String> {
     let mut artifact_dir = None;
     let mut arguments = std::env::args_os().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
-            Some("--nfr150-cpu-arms") => nfr150_cpu_arms = true,
             Some("--artifact-dir") => {
                 let path = arguments
                     .next()
@@ -519,253 +538,7 @@ fn benchmark_options() -> Result<(bool, Option<PathBuf>), String> {
             None => return Err("benchmark arguments must be valid UTF-8".to_owned()),
         }
     }
-    Ok((nfr150_cpu_arms, artifact_dir))
-}
-
-fn measure_nfr150_cpu_arms(
-    system: &ModelSystem<'_>,
-    sampler: &DefinitionRef,
-    artifact_dir: &Path,
-    reachable_edges: usize,
-    max_candidates: u64,
-) -> Result<(), String> {
-    const PAIR_SEEDS: [u64; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-    const CANDIDATES: usize = 129;
-    const WINDOW: usize = 8;
-    let available = std::thread::available_parallelism()
-        .map_err(|error| format!("read host parallelism for NFR-150: {error}"))?;
-    if available.get() < 2 {
-        return Err(format!(
-            "NFR-150 multicore CPU arm requires at least two admitted workers, host reports {}",
-            available.get()
-        ));
-    }
-    let workers = available.min(NonZeroUsize::new(4).expect("four is nonzero"));
-    let walk_steps = u64::try_from(WALK_HORIZON)
-        .map_err(|error| format!("convert NFR-150 walk horizon to u64: {error}"))?;
-    let window_cases = u64::try_from(WINDOW)
-        .map_err(|error| format!("convert NFR-150 window size to u64: {error}"))?;
-    let candidate_visits = walk_steps
-        .checked_add(1)
-        .and_then(|draws_per_case| draws_per_case.checked_mul(window_cases))
-        .and_then(|visits| visits.checked_mul(max_candidates))
-        .ok_or_else(|| "NFR-150 proposal candidate-visit reservation overflow".to_owned())?;
-    let proposals = SeededProposalLimits {
-        workers,
-        window_cases: NonZeroUsize::new(WINDOW).expect("window is nonzero"),
-        scratch_bytes: 256 * 1024 * 1024,
-        return_bytes: 16 * 1024 * 1024,
-        // Match ProposalCursor's preflight reservation so the host scratch
-        // and return-byte limits, not an unrelated lower cap, govern work.
-        candidate_visits,
-    };
-
-    println!(
-        "nfr150_cpu_meta,model=qsl-5090-mutex3-reset-v1,candidates={CANDIDATES},window={WINDOW},walk_horizon={WALK_HORIZON},coverage_horizon={COVERAGE_HORIZON},paired_observations={},serial=guided-native-no-proposals,multicore=guided-native-validated-cpu-proposals,proposal_workers={},host_parallelism={},warmup_seed=0,artifact_parity=byte-for-byte",
-        PAIR_SEEDS.len(),
-        workers.get(),
-        available.get(),
-    );
-
-    let warm_serial = run_native_with_proposals(
-        system,
-        sampler,
-        0,
-        CANDIDATES,
-        WINDOW,
-        artifact_dir,
-        Some("nfr150-serial-warmup"),
-        None,
-    )?;
-    let warm_multicore = run_native_with_proposals(
-        system,
-        sampler,
-        0,
-        CANDIDATES,
-        WINDOW,
-        artifact_dir,
-        Some("nfr150-multicore-warmup"),
-        Some(proposals),
-    )?;
-    let warm_parity = artifacts_equal(artifact_dir, &warm_serial, &warm_multicore)?;
-    if !warm_parity {
-        return Err("NFR-150 warmup CPU arms emitted different suite artifacts".to_owned());
-    }
-
-    println!("seed,serial_seconds,multicore_seconds,multicore_over_serial,serial_bytes,multicore_bytes,artifact_equal,multicore_validated_windows,multicore_matching_cases,multicore_mismatched_cases,serial_artifact,multicore_artifact");
-    let mut serial_times = Vec::with_capacity(PAIR_SEEDS.len());
-    let mut multicore_times = Vec::with_capacity(PAIR_SEEDS.len());
-    let mut observations = Vec::with_capacity(PAIR_SEEDS.len());
-    let mut all_multicore_admitted = true;
-    for (index, seed) in PAIR_SEEDS.into_iter().enumerate() {
-        let (serial, multicore) = if index % 2 == 0 {
-            (
-                run_native_with_proposals(
-                    system,
-                    sampler,
-                    seed,
-                    CANDIDATES,
-                    WINDOW,
-                    artifact_dir,
-                    Some("nfr150-serial"),
-                    None,
-                )?,
-                run_native_with_proposals(
-                    system,
-                    sampler,
-                    seed,
-                    CANDIDATES,
-                    WINDOW,
-                    artifact_dir,
-                    Some("nfr150-multicore"),
-                    Some(proposals),
-                )?,
-            )
-        } else {
-            let multicore = run_native_with_proposals(
-                system,
-                sampler,
-                seed,
-                CANDIDATES,
-                WINDOW,
-                artifact_dir,
-                Some("nfr150-multicore"),
-                Some(proposals),
-            )?;
-            let serial = run_native_with_proposals(
-                system,
-                sampler,
-                seed,
-                CANDIDATES,
-                WINDOW,
-                artifact_dir,
-                Some("nfr150-serial"),
-                None,
-            )?;
-            (serial, multicore)
-        };
-        if serial.reachable_edges != reachable_edges || multicore.reachable_edges != reachable_edges
-        {
-            return Err(format!(
-                "NFR-150 seed {seed} denominator differs from frozen graph"
-            ));
-        }
-        let artifact_equal = artifacts_equal(artifact_dir, &serial, &multicore)?;
-        if !artifact_equal {
-            return Err(format!(
-                "NFR-150 serial and multicore artifacts differ for seed {seed}"
-            ));
-        }
-        let ratio = multicore.elapsed_seconds / serial.elapsed_seconds;
-        all_multicore_admitted &= multicore.proposal_stats.validated_windows > 0
-            && multicore.proposal_stats.matching_cases == CANDIDATES as u64
-            && multicore.proposal_stats.mismatched_cases == 0;
-        serial_times.push(serial.elapsed_seconds);
-        multicore_times.push(multicore.elapsed_seconds);
-        println!(
-            "{seed},{:.6},{:.6},{ratio:.6},{},{},{artifact_equal},{},{},{},{},{}",
-            serial.elapsed_seconds,
-            multicore.elapsed_seconds,
-            serial.artifact_bytes,
-            multicore.artifact_bytes,
-            multicore.proposal_stats.validated_windows,
-            multicore.proposal_stats.matching_cases,
-            multicore.proposal_stats.mismatched_cases,
-            serial.artifact_path,
-            multicore.artifact_path,
-        );
-        observations.push(json!({
-            "seed": seed,
-            "serial_seconds": serial.elapsed_seconds,
-            "multicore_seconds": multicore.elapsed_seconds,
-            "multicore_over_serial": ratio,
-            "serial_artifact": serial.artifact_path,
-            "multicore_artifact": multicore.artifact_path,
-            "serial_artifact_sha256": sha256_file(&artifact_dir.join(&serial.artifact_path))?,
-            "multicore_artifact_sha256": sha256_file(&artifact_dir.join(&multicore.artifact_path))?,
-            "artifact_equal": artifact_equal,
-            "serial_bytes": serial.artifact_bytes,
-            "multicore_bytes": multicore.artifact_bytes,
-            "multicore_proposal_stats": {
-                "validated_windows": multicore.proposal_stats.validated_windows,
-                "matching_cases": multicore.proposal_stats.matching_cases,
-                "mismatched_cases": multicore.proposal_stats.mismatched_cases,
-                "discarded_windows": multicore.proposal_stats.discarded_windows,
-            },
-        }));
-    }
-
-    let serial_median = median(&mut serial_times);
-    let multicore_median = median(&mut multicore_times);
-    let ratio = multicore_median / serial_median;
-    let manifest_path = artifact_dir.join("nfr150-cpu-arms.json");
-    let manifest = serde_json::to_vec_pretty(&json!({
-        "model": "qsl-5090-mutex3-reset-v1",
-        "fsl_revision": std::process::Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-            .unwrap_or_else(|| "unavailable".to_owned()),
-        "candidates": CANDIDATES,
-        "window": WINDOW,
-        "walk_horizon": WALK_HORIZON,
-        "coverage_horizon": COVERAGE_HORIZON,
-        "reachable_edges": reachable_edges,
-        "paired_observations": PAIR_SEEDS.len(),
-        "serial_arm": "guided native suite, no proposals",
-        "multicore_arm": "guided native suite with validated CPU proposals",
-        "host_parallelism": available.get(),
-        "proposal_workers_requested": workers.get(),
-        "proposal_scratch_bytes": proposals.scratch_bytes,
-        "proposal_return_bytes": proposals.return_bytes,
-        "proposal_candidate_visits": proposals.candidate_visits,
-        "warmup_seed": 0,
-        "warmup_artifacts_equal": warm_parity,
-        "serial_warm_median_seconds": serial_median,
-        "multicore_warm_median_seconds": multicore_median,
-        "multicore_over_serial_median": ratio,
-        "all_multicore_proposals_admitted": all_multicore_admitted,
-        "target_two_thirds_of_serial_median_met":
-            ratio <= 2.0 / 3.0 && all_multicore_admitted,
-        "observations": observations,
-    }))
-    .map_err(|error| format!("serialize NFR-150 CPU manifest: {error}"))?;
-    std::fs::write(&manifest_path, manifest).map_err(|error| {
-        format!(
-            "write NFR-150 CPU manifest {}: {error}",
-            manifest_path.display()
-        )
-    })?;
-    println!(
-        "nfr150_cpu_summary,paired_observations={},serial_warm_median_seconds={serial_median:.6},multicore_warm_median_seconds={multicore_median:.6},multicore_over_serial_median={ratio:.6},all_multicore_proposals_admitted={all_multicore_admitted},target_le_0.666667={},artifact_equal=all,manifest={}",
-        PAIR_SEEDS.len(),
-        ratio <= 2.0 / 3.0 && all_multicore_admitted,
-        manifest_path.display(),
-    );
-    Ok(())
-}
-
-fn artifacts_equal(
-    artifact_dir: &Path,
-    first: &fsl_bench::guided_suites::NativeMeasure,
-    second: &fsl_bench::guided_suites::NativeMeasure,
-) -> Result<bool, String> {
-    let first_bytes = std::fs::read(artifact_dir.join(&first.artifact_path)).map_err(|error| {
-        format!(
-            "read first NFR-150 artifact {}: {error}",
-            first.artifact_path
-        )
-    })?;
-    let second_bytes =
-        std::fs::read(artifact_dir.join(&second.artifact_path)).map_err(|error| {
-            format!(
-                "read second NFR-150 artifact {}: {error}",
-                second.artifact_path
-            )
-        })?;
-    Ok(first_bytes == second_bytes)
+    Ok(artifact_dir)
 }
 
 fn measure_mutation_shrink(
@@ -945,7 +718,7 @@ fn print_row(
     quint: Option<&fsl_bench::guided_suites::CompetitorMeasure>,
 ) {
     println!(
-        "{kind},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{:.6},{ratio:.4},{},{},one-initial-state-trace-per-qsl-candidate",
+        "{kind},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{:.6},{ratio:.4},{},{},one-initial-state-trace-per-qsl-candidate",
         qsl.seed,
         qsl.candidates,
         qsl.window,
@@ -961,9 +734,6 @@ fn print_row(
             .map_or_else(|| "not-reached".to_owned(), |value| value.to_string()),
         qsl.artifact_bytes,
         qsl.guided_total_seconds,
-        qsl.selection_seconds,
-        qsl.replay_seconds,
-        qsl.effects_seconds,
         qsl.output_seconds,
         qsl.elapsed_seconds,
         qsl.peak_rss_kib

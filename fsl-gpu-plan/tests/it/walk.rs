@@ -107,7 +107,6 @@ fn guided_request(sampler: &DefinitionRef, horizon: usize, cases: usize) -> Guid
             max_suite_steps: 11 * 17,
             max_report_bytes: 1 << 20,
         },
-        proposals: None,
     }
 }
 

@@ -461,7 +461,7 @@ fn handoff_emits_zero_or_two_sidecars_and_document_alone_selects_the_second() {
     );
 }
 
-#[trace("FR-1039-AC-20", "FSpec-FR-190-AC-10")]
+#[trace("FR-1039-AC-20", "FSpec-FR-190-AC-10", "FR-1074-AC-6")]
 #[test]
 fn matching_model_test_retains_the_source_record_without_source() {
     let directory = fixture();
@@ -473,16 +473,214 @@ fn matching_model_test_retains_the_source_record_without_source() {
         expected.1["model_based_test"]["result"], "tested",
         "{expected:?}"
     );
-    assert_eq!(expected.1["model_based_test"]["cases"]["generated"], 20);
+    assert_eq!(
+        expected.1["model_based_test"]["guided"]["status"], "bounded",
+        "{expected:?}"
+    );
+    let selected_ordinals = expected.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .expect("guided result carries selected ordinals");
+    assert!(!selected_ordinals.is_empty(), "{expected:?}");
+    assert_eq!(
+        expected.1["model_based_test"]["cases"]["generated"],
+        selected_ordinals.len(),
+        "generated case count must follow selected guided ordinals: {expected:?}"
+    );
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, expected.0, "{actual:?}");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "checked-package `fsl run` did not dispatch guided model testing: {actual:?}"
+    );
     assert_json_equal(
         &actual.1["model_based_test"],
         &expected.1["model_based_test"],
     );
     let repeated = run(root, true, request, &BTreeMap::new());
     assert_eq!(repeated.1["model_based_test"], actual.1["model_based_test"]);
+}
+
+#[trace("FR-1074-AC-6")]
+#[test]
+fn guided_model_test_writes_its_result_through_the_ordinary_run_route() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut request = model_test("Ready");
+    request["model_based_test"]["guided"] = json!({
+        "window_cases": 3,
+        "walk_horizon": 5,
+        "coverage": {
+            "horizon": 4,
+            "max_path_steps": 5,
+            "position_limit": 100,
+            "max_contexts": 100,
+            "max_transition_visits": 500,
+            "max_suite_paths": 20,
+            "max_suite_steps": 100,
+            "max_report_bytes": 65536
+        }
+    });
+
+    let actual = run(root, false, request, &BTreeMap::new());
+    assert_eq!(actual.0, 0, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"]["result"], "tested");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "ordinary fsl run omitted the guided result: {}",
+        actual.1
+    );
+    assert!(actual.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .is_some());
+}
+
+#[trace("FR-1074-AC-6", "FR-1074-AC-7")]
+#[test]
+fn finite_model_test_uses_guided_defaults_through_the_ordinary_run_route() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut request = model_test("Ready");
+    request["model_based_test"]["guided"] = json!({});
+
+    let actual = run(root, false, request, &BTreeMap::new());
+    assert_eq!(actual.0, 0, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"]["result"], "tested");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "finite model request without guided limits did not use the ordinary guided route: {}",
+        actual.1
+    );
+    assert!(actual.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .is_some());
+}
+
+#[trace("FR-1074-AC-6")]
+#[test]
+fn finite_model_test_defaults_to_guided_through_the_ordinary_run_route() {
+    let directory = fixture();
+    let root = directory.path();
+    let request = model_test("Ready");
+
+    let actual = run(root, false, request, &BTreeMap::new());
+    assert_eq!(actual.0, 0, "{}", actual.1);
+    assert_eq!(actual.1["model_based_test"]["result"], "tested");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "finite state model request without a guided member did not use the guided tester: {}",
+        actual.1
+    );
+    assert!(actual.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .is_some());
+}
+
+#[trace("FR-1074-AC-6")]
+#[test]
+fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() {
+    let model = MODEL.replace("  n: Int[0, 5];", "  n: Int[0, 5];\n  note: Boolean?;");
+    let directory = fixture_with_model_and_program(&model, PROGRAM);
+    let mut request = model_test("Ready");
+    request["model_based_test"]["max_value_bits"] = json!(8);
+    let actual = run(
+        directory.path(),
+        false,
+        request,
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(actual.0, 20, "{}", actual.1);
+    assert_eq!(actual.1["code"], "invalid_runtime_input", "{}", actual.1);
+    assert_eq!(actual.1["cause"], "unsupported-subject", "{}", actual.1);
+    assert_eq!(
+        actual.1["details"]["path"], "/model_based_test/guided",
+        "{}",
+        actual.1
+    );
+    assert!(
+        actual.1.get("model_based_test").is_none(),
+        "unsupported guided subject reached ordinary candidate execution: {}",
+        actual.1
+    );
+
+    let mut explicit_request = model_test("Ready");
+    explicit_request["model_based_test"]["guided"] = json!({});
+    explicit_request["model_based_test"]["max_value_bits"] = json!(8);
+    let explicit = run(directory.path(), false, explicit_request, &BTreeMap::new());
+    assert_eq!(explicit.0, 20, "{}", explicit.1);
+    assert_eq!(explicit.1["cause"], "unsupported-subject", "{}", explicit.1);
+    assert_eq!(
+        explicit.1["details"]["path"], "/model_based_test/guided",
+        "{}",
+        explicit.1
+    );
+}
+
+#[trace("FR-1074-AC-8")]
+#[test]
+fn guided_catalog_is_rebuilt_when_program_source_changes() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut request = model_test("Ready");
+    request["model_based_test"]["guided"] = json!({});
+    let first = run(root, false, request.clone(), &BTreeMap::new());
+    assert_eq!(first.0, 0, "{first:?}");
+    let first_edges = first.1["model_based_test"]["guided"]["coverage"]["feasible_edges"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+
+    let source = std::fs::read_to_string(root.join("program.native")).unwrap();
+    let changed = source.replace("self.n < 5", "self.n < 4");
+    assert_ne!(source, changed, "the fixture source mutation did not apply");
+    std::fs::write(root.join("program.native"), changed).unwrap();
+    let second = run(root, false, request, &BTreeMap::new());
+    assert_eq!(second.0, 0, "{second:?}");
+    let second_edges = second.1["model_based_test"]["guided"]["coverage"]["feasible_edges"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(
+        second_edges < first_edges,
+        "changed program source reused stale prepared transitions: {first_edges} -> {second_edges}; second result {}",
+        second.1
+    );
+}
+
+#[trace("FR-1074-AC-6")]
+#[test]
+fn guided_model_test_reports_suite_step_limit_separately() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut request = model_test("Ready");
+    request["model_based_test"]["guided"] = json!({
+        "window_cases": 3,
+        "walk_horizon": 5,
+        "coverage": {
+            "horizon": 4,
+            "max_path_steps": 5,
+            "position_limit": 100,
+            "max_contexts": 100,
+            "max_transition_visits": 500,
+            "max_suite_paths": 20,
+            "max_suite_steps": 99,
+            "max_report_bytes": 65536
+        }
+    });
+
+    let actual = run(root, false, request, &BTreeMap::new());
+    assert_eq!(actual.0, 0, "{actual:?}");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"],
+        "incomplete"
+    );
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["cause"],
+        "suite-step-limit"
+    );
 }
 
 #[trace("FR-1039-AC-20", "FR-940-AC-71", "FSpec-FR-190-AC-10")]
@@ -540,7 +738,9 @@ fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {
     "FR-1039-AC-20",
     "FSpec-FR-190-AC-5",
     "FSpec-FR-190-AC-10",
-    "FSpec-FR-190-AC-32"
+    "FSpec-FR-190-AC-32",
+    "FR-1074-AC-3",
+    "FR-1074-AC-6"
 )]
 #[test]
 fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
@@ -551,6 +751,7 @@ fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
     assert_eq!(expected.0, 10, "{expected:?}");
     let record = &expected.1["model_based_test"];
     assert_eq!(record["result"], "refuted", "{record}");
+    assert_eq!(record["guided"]["status"], "bounded", "{record}");
     assert_eq!(
         record["retained"],
         json!({"minimality":"1-minimal","replay":"reproduced","disposition":"invariant-violated"})
@@ -564,6 +765,10 @@ fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, 10, "{actual:?}");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "checked-package guided run did not preserve the planted finding: {actual:?}"
+    );
     assert_json_equal(&actual.1["model_based_test"], record);
     let repeated = run(root, true, request, &BTreeMap::new());
     assert_eq!(repeated.1["model_based_test"], *record);

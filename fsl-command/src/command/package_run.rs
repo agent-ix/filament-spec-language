@@ -18,7 +18,7 @@ use fsl_replay::CertificationPolicy;
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
 mod frame;
-mod model_test;
+pub(crate) mod model_test;
 mod plan;
 
 /// The FR-517 files a `{directory}` selection reads.
