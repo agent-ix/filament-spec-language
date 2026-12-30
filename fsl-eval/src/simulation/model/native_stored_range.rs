@@ -1000,7 +1000,7 @@ mod tests {
             assert!(matches!(
                 NativeStoredParentRow::from_model_state(
                     NativeParentOrdinal(20),
-                    &arena,
+                    &mut arena,
                     &other,
                     state,
                     &ctx,

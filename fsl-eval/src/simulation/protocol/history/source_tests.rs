@@ -41,9 +41,9 @@ pub(super) fn assert_values_equal(actual: &[Value], expected: &[Value]) {
     use filament_exact::{planned_equality, Outcome};
 
     assert_eq!(actual.len(), expected.len(), "native value count");
-    let (bounds, storage) = crate::test_support::context();
+    let (bounds, _) = crate::test_support::context();
     for (actual, expected) in actual.iter().zip(expected) {
-        match planned_equality(actual, expected, &bounds, &storage) {
+        match planned_equality(actual, expected, &bounds) {
             Outcome::Completed(equal) => assert!(equal, "native value differs"),
             _ => panic!("funded native test equality did not complete"),
         }

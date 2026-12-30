@@ -290,13 +290,13 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                     "Choice" => (ready != done, 2),
                     other => panic!("unexpected invariant {other}"),
                 };
-                layout.0.store(0, Ordering::Relaxed);
+                layout.reads.store(0, Ordering::Relaxed);
                 let reading = prepared.evaluate(observation, ctx, &context).unwrap();
                 assert!(matches!(
                     (expected, reading),
                     (true, PredicateReading::True) | (false, PredicateReading::False)
                 ));
-                assert_eq!(layout.0.load(Ordering::Relaxed), reads);
+                assert_eq!(layout.reads.load(Ordering::Relaxed), reads);
             }
         }
     });
