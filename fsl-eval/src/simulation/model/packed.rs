@@ -1609,15 +1609,16 @@ impl PackedLayout {
             value: &Integer,
             bounds: &Bounds,
         ) -> Result<(), RowLayoutError> {
-            let spelling = value
-                .to_decimal_string_bounded(bounds)
+            let mut spelling = Vec::new();
+            value
+                .write_canonical_decimal(&mut spelling, bounds)
                 .map_err(|stop| match stop {
                     Stop::Physical(PhysicalStop::Allocation { .. }) => {
                         RowLayoutError::new(RowLayoutErrorCode::Allocation)
                     }
                     _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
                 })?;
-            sized(bytes, spelling.as_bytes())
+            sized(bytes, &spelling)
         }
 
         fn node(
