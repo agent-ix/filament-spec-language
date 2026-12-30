@@ -1,0 +1,12 @@
+language "ix:native" edition "1-draft";
+domain "example/qsl-5114/hanoi";
+
+object Hanoi {
+  disk0: Int[0, 2];
+  disk1: Int[0, 2];
+  disk2: Int[0, 2];
+  operation move0(destination: Int[0, 2]) modifies self.disk0;
+  operation move1(destination: Int[0, 2]) modifies self.disk1;
+  operation move2(destination: Int[0, 2]) modifies self.disk2;
+}
+population towers: Hanoi;

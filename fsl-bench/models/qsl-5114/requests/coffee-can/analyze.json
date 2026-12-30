@@ -1,0 +1,75 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {
+      "source": {
+        "file": "program.fsl",
+        "authority": "example",
+        "identity": "qsl-5114:coffee-can:rules",
+        "document": "CoffeeCanRules",
+        "formal_revision": 1
+      }
+    },
+    "models": [{
+      "format": "native-model-unit/1",
+      "source": {
+        "file": "model.fsl",
+        "authority": "example",
+        "identity": "qsl-5114:coffee-can:domain",
+        "document": "CoffeeCanDomain",
+        "formal_revision": 1
+      }
+    }],
+    "documents": [
+      {"file": "../../initials/coffee-can-00.json"},
+      {"file": "../../initials/coffee-can-01.json"},
+      {"file": "../../initials/coffee-can-02.json"},
+      {"file": "../../initials/coffee-can-03.json"},
+      {"file": "../../initials/coffee-can-04.json"},
+      {"file": "../../initials/coffee-can-05.json"},
+      {"file": "../../initials/coffee-can-06.json"},
+      {"file": "../../initials/coffee-can-07.json"},
+      {"file": "../../initials/coffee-can-08.json"},
+      {"file": "../../initials/coffee-can-09.json"},
+      {"file": "../../initials/coffee-can-10.json"},
+      {"file": "../../initials/coffee-can-11.json"},
+      {"file": "../../initials/coffee-can-12.json"},
+      {"file": "../../initials/coffee-can-13.json"}
+    ],
+    "subject": {
+      "initial_states": [
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-00"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-01"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-02"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-03"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-04"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-05"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-06"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-07"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-08"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-09"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-10"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-11"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-12"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-13"}
+      ],
+      "universes": [
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-00"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-01"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-02"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-03"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-04"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-05"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-06"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-07"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-08"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-09"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-10"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-11"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-12"},
+        {"authority": "example", "identity": "ix://example/qsl-5114/coffee-can/initial-13"}
+      ]
+    },
+    "items": [{"claim": "TypeInvariant"}]
+  }
+}

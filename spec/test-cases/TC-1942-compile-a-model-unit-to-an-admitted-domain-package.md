@@ -12,7 +12,7 @@ relationships:
 
 Verify that a model unit compiles to a domain package document that FSpec
 FR-154 admits, covering the smallest model, relationships and every
-declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-24.
+declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-25.
 
 ## Test Procedure
 
@@ -45,7 +45,9 @@ type OrderId = Int[0,99];
 ```
 5. Compile the AC-17 to AC-20 units: the refused `domain` strings, a unit
    opening with comments, the `N::E::case` and `E::case` clause spellings,
-   and reserved words as member names used by a consuming unit.
+   and reserved words as member names used by a consuming unit. Confirm the
+   hierarchical AC-25 domain compiles while malformed AC-17 segments refuse
+   at their authored strings.
 6. Compile a model with the W01 Ring field `slots: Sequence<Option<Boolean>>[2,2];`,
    plus Set, Bag, OrderedSet, optional Set, unbounded Bag and
    `singleton: Sequence<Boolean>[1,1]` fields. Inspect each element type,
@@ -68,6 +70,10 @@ type OrderId = Int[0,99];
    `invalid_model_binding`/`unpreserved-model-meaning` at the second field
    suffix and no package document. Apply the same refusal expectation to
    object and machine fields.
+9. Compile the AC-25 model unit twice. Inspect `package.identity`, every
+   construct kind's `module`, and the type and population identities; confirm
+   each preserves the complete hierarchical domain identity and the compiled
+   bytes are equal.
 
 ## Expected Results
 
@@ -115,3 +121,6 @@ interface Set and OrderedSet flags remain intact, while plain interface field
 uniqueness remains false. Event and process fixtures refuse at their second
 suffix with no document, demonstrating that the shared preflight covers
 declaration forms whose grammar permits that suffix.
+Step 9: both compilations have equal bytes and retain `example/qsl-5114/hanoi`
+in the package identity, construct modules and generated type/population
+identities. No identity segment is truncated or rewritten.
