@@ -175,10 +175,7 @@ pub(crate) fn lookup_driver_context(
             universe.clone(),
             type_identity.clone(),
             object,
-            exec.bounds(),
-            exec.storage().budget(),
         )
-        .expect("a fixture object reference is well formed")
     };
     let present = reference("g1");
     let absent = reference("missing");

@@ -733,10 +733,7 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
             .expect("a universe identity"),
         object_type,
         filament_exact::ObjectId::construct("g1".to_owned(), &bounds, &storage).unwrap(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    );
     let world = filament_semantic_value::object_closure::ObjectClosure::new(
         checked.package().checked().scope().types(),
         [(
@@ -1044,10 +1041,7 @@ fn tc_792_reference_foreign_model_precedes_universe_and_type_checks() {
                 .expect("a universe identity"),
             supplied,
             filament_exact::ObjectId::construct("f1".to_owned(), &bounds, &storage).unwrap(),
-            &bounds,
-            &storage,
-        )
-        .unwrap(),
+        ),
     );
     let types = TypeEnvironment::bounded(
         [],
@@ -1112,10 +1106,7 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
                 .expect("a universe identity"),
             foreign_view.type_identities()[&foreign_type].clone(),
             filament_exact::ObjectId::construct("foreign".to_owned(), &bounds, &storage).unwrap(),
-            &bounds,
-            &storage,
-        )
-        .unwrap(),
+        ),
     );
     let unknown_type = crate::spine::fixture_ids::effective(7);
     let foreign_type_refusal = admit_model_arguments(
@@ -1150,10 +1141,7 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
                 .expect("a universe identity"),
             selected_identity.clone(),
             filament_exact::ObjectId::construct("dangling".to_owned(), &bounds, &storage).unwrap(),
-            &bounds,
-            &storage,
-        )
-        .unwrap(),
+        ),
     );
     let types = TypeEnvironment::bounded(
         [],
@@ -1235,26 +1223,17 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
         universe.clone(),
         target_id.clone(),
         filament_exact::ObjectId::construct("t".to_owned(), &bounds, &storage).unwrap(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    );
     let subtype_ref = filament_exact::ObjectReference::construct(
         universe.clone(),
         subtype_id,
         filament_exact::ObjectId::construct("s".to_owned(), &bounds, &storage).unwrap(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    );
     let unrelated_ref = filament_exact::ObjectReference::construct(
         universe,
         unrelated_id,
         filament_exact::ObjectId::construct("u".to_owned(), &bounds, &storage).unwrap(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    );
     let world = ObjectEnvironment::new(
         ObjectClosure::new(
             &types,
@@ -2700,10 +2679,7 @@ fn an_object_environment_entry_refusal_is_a_typed_run_refusal() {
                     crate::fixture_universe(7),
                     object_type.clone(),
                     ObjectId::construct("e".to_owned(), &bounds, &storage).unwrap(),
-                    &bounds,
-                    &storage,
-                )
-                .unwrap(),
+                ),
                 vec![(
                     "a",
                     FieldValue::Present(Value::Integer(Integer::from(1_i64))),

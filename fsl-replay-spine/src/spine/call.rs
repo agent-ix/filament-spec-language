@@ -2529,7 +2529,7 @@ pub(crate) fn copy_arguments(
                 parameter: argument.parameter.clone(),
                 value: argument
                     .value
-                    .checked_copy(exec.bounds(), exec.storage().budget())
+                    .checked_copy(exec.bounds())
                     .map_err(|stop| stop_refusal(exec, stop))?,
             })
         })

@@ -552,7 +552,7 @@ fn step_bindings(
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));
     for argument in &resolved.arguments {
-        bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder())?);
+        bindings.push(argument.checked_copy(ctx.bounds())?);
     }
     Ok(bindings)
 }
@@ -1162,7 +1162,7 @@ pub fn evaluate_arguments(
         for binding in &bindings {
             copied.push(
                 binding
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy(ctx.bounds())
                     .map_err(|stop| kernel_verdict(concrete_system, stop))?,
             );
         }

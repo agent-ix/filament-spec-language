@@ -56,7 +56,7 @@ pub fn history_environment(
             .map_err(|failure| MapError::admission(failure, BROKEN_INVARIANT))?;
         environment.insert(
             (reference, field.clone()),
-            value.checked_copy(ctx.bounds(), ctx.builder())?,
+            value.checked_copy(ctx.bounds())?,
         );
     }
     Ok(environment)
@@ -106,7 +106,7 @@ fn carried(
                     .entries
                     .get(&(at.clone(), row.field().to_owned()))
                     .unwrap_or_else(|| row.initial())
-                    .checked_copy(ctx.bounds(), ctx.builder())?;
+                    .checked_copy(ctx.bounds())?;
                 entries.insert((at.clone(), row.field().to_owned()), value);
             }
         }
@@ -203,7 +203,7 @@ pub(super) fn advance(
         let reading = update.read(system, (&observed_pre, &observed_post), &bindings, ctx)?;
         match reading {
             RowReading::Value(value) => {
-                if row.declared().admits(&value, ctx.bounds(), ctx.builder())? {
+                if row.declared().admits(&value, ctx.bounds())? {
                     written.push((row.field(), value));
                 } else {
                     failed.insert((receiver.clone(), row.field().to_owned()));
