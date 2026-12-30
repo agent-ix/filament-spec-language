@@ -180,11 +180,11 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
+#[cfg(feature = "engine-probe")]
+mod borrowed_checkpoint;
 mod lanes;
 mod ordered_frontier;
 mod ordered_witness;
-#[cfg(feature = "engine-probe")]
-mod borrowed_checkpoint;
 mod product;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
@@ -1933,7 +1933,7 @@ fn native_scalar_invariant(
             )));
         }
         let parent_bytes = store
-            .with_key(parent_id, |key| <[u8; 8]>::try_from(key.as_slice()).ok())
+            .with_key(parent_id, |key| <[u8; 8]>::try_from(key).ok())
             .map_err(native_scalar_store_refusal)?
             .ok_or_else(|| fault("native-scalar-parent-width-mismatch"))?;
         let parent_row = RowRef::try_from_bytes(&parent_bytes, relation.schema())
@@ -2233,11 +2233,9 @@ fn scalar_copy_key(bytes: &[u8]) -> Result<Vec<u8>, StoreError> {
 
 fn native_scalar_store_refusal(error: StoreError) -> ModelCheckRefusal {
     match error.code {
-        StoreErrorCode::Allocation => {
-            ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(
-                error.requested_bytes.unwrap_or(0),
-            ))
-        }
+        StoreErrorCode::Allocation => ModelCheckRefusal::StateUnobservable(
+            ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0)),
+        ),
         StoreErrorCode::Bound => fault("native-scalar-store-bound-exceeded-before-admission"),
         StoreErrorCode::IdOverflow => fault("native-scalar-store-id-overflow"),
         StoreErrorCode::Read => fault("native-scalar-store-read-failed"),
