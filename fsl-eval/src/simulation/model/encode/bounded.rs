@@ -325,7 +325,12 @@ fn write_arena_using<S: Sink + ?Sized>(
     let mut pending = Vec::new();
     scope.reserve(&mut pending, 1).map_err(refuse)?;
     pending.push(Emit::Node(root));
+    let mut work = 0_u64;
     while let Some(event) = pending.pop() {
+        if work % 256 == 0 {
+            scope.poll().map_err(refuse)?;
+        }
+        work = work.saturating_add(1);
         match event {
             Emit::Name(name) => writer.name(name)?,
             Emit::EndArray => writer.end_array()?,
@@ -358,6 +363,10 @@ fn write_arena_using<S: Sink + ?Sized>(
                             for at in 1..ordered_members.len() {
                                 let mut next = at;
                                 while next > 0 {
+                                    if work % 256 == 0 {
+                                        scope.poll().map_err(refuse)?;
+                                    }
+                                    work = work.saturating_add(1);
                                     let left = ordered_members[next - 1]
                                         .name
                                         .ok_or_else(|| unsupported("object member"))?;

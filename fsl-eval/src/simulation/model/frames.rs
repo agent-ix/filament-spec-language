@@ -85,17 +85,25 @@ struct ResultOrderEntry {
 /// The sorted result entries and the storage admission for their backing array.
 #[derive(Debug)]
 struct OrderedValues {
+    inline: [Option<Value>; 4],
+    inline_len: usize,
     entries: Vec<ResultOrderEntry>,
     _lease: Option<StorageLease>,
 }
 
 impl OrderedValues {
     fn len(&self) -> usize {
-        self.entries.len()
+        self.inline_len + self.entries.len()
     }
 
     fn get(&self, index: usize) -> Option<&Value> {
-        self.entries.get(index).map(|entry| &entry.value)
+        if index < self.inline_len {
+            self.inline[index].as_ref()
+        } else {
+            self.entries
+                .get(index - self.inline_len)
+                .map(|entry| &entry.value)
+        }
     }
 }
 
@@ -518,6 +526,144 @@ fn order_result_candidates(
     typing: Typing<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<OrderedValues, ExpansionFailure> {
+    let mut candidates = candidates.into_iter();
+    let mut inline = std::array::from_fn(|_| None);
+    let mut inline_len = 0;
+    let Some(first) = candidates.next() else {
+        return Ok(OrderedValues {
+            inline,
+            inline_len,
+            entries: Vec::new(),
+            _lease: None,
+        });
+    };
+    if let Some(first_scalar) = inline_scalar(&first) {
+        inline_insert(&mut inline, &mut inline_len, first, first_scalar)
+            .expect("the empty inline set accepts its first scalar");
+        let mut visited = 1_u64;
+        loop {
+            if visited % 256 == 0 {
+                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            }
+            let Some(value) = candidates.next() else {
+                return Ok(OrderedValues {
+                    inline,
+                    inline_len,
+                    entries: Vec::new(),
+                    _lease: None,
+                });
+            };
+            visited = visited.wrapping_add(1);
+            let Some(scalar) = inline_scalar(&value) else {
+                return order_result_candidates_generic(
+                    inline
+                        .into_iter()
+                        .flatten()
+                        .chain(std::iter::once(value))
+                        .chain(candidates),
+                    typing,
+                    ctx,
+                );
+            };
+            if !same_scalar_kind(first_scalar, scalar) {
+                return order_result_candidates_generic(
+                    inline
+                        .into_iter()
+                        .flatten()
+                        .chain(std::iter::once(value))
+                        .chain(candidates),
+                    typing,
+                    ctx,
+                );
+            }
+            if let Err(value) = inline_insert(&mut inline, &mut inline_len, value, scalar) {
+                return order_result_candidates_generic(
+                    inline
+                        .into_iter()
+                        .flatten()
+                        .chain(std::iter::once(value))
+                        .chain(candidates),
+                    typing,
+                    ctx,
+                );
+            }
+        }
+    }
+    order_result_candidates_generic(std::iter::once(first).chain(candidates), typing, ctx)
+}
+
+#[derive(Clone, Copy)]
+enum InlineScalar {
+    Boolean(bool),
+    Integer(u64),
+}
+
+fn inline_scalar(value: &Value) -> Option<InlineScalar> {
+    match value {
+        Value::Boolean(value) => Some(InlineScalar::Boolean(*value)),
+        Value::Integer(value) => value
+            .to_u64()
+            .filter(|value| *value <= (1_u64 << 53))
+            .map(InlineScalar::Integer),
+        _ => None,
+    }
+}
+
+fn same_scalar_kind(left: InlineScalar, right: InlineScalar) -> bool {
+    matches!(
+        (left, right),
+        (InlineScalar::Boolean(_), InlineScalar::Boolean(_))
+            | (InlineScalar::Integer(_), InlineScalar::Integer(_))
+    )
+}
+
+fn inline_order(left: InlineScalar, right: InlineScalar) -> std::cmp::Ordering {
+    match (left, right) {
+        (InlineScalar::Boolean(left), InlineScalar::Boolean(right)) => left.cmp(&right),
+        (InlineScalar::Integer(left), InlineScalar::Integer(right)) => left.cmp(&right),
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+fn inline_insert(
+    values: &mut [Option<Value>; 4],
+    len: &mut usize,
+    value: Value,
+    scalar: InlineScalar,
+) -> Result<(), Value> {
+    if values[..*len].iter().any(|entry| {
+        entry
+            .as_ref()
+            .and_then(inline_scalar)
+            .is_some_and(|existing| inline_order(existing, scalar).is_eq())
+    }) {
+        return Ok(());
+    }
+    let position = values[..*len]
+        .iter()
+        .position(|entry| {
+            entry
+                .as_ref()
+                .and_then(inline_scalar)
+                .is_some_and(|existing| inline_order(existing, scalar).is_gt())
+        })
+        .unwrap_or(*len);
+    if *len == values.len() {
+        return Err(value);
+    }
+    for at in (position..*len).rev() {
+        values[at + 1] = values[at].take();
+    }
+    values[position] = Some(value);
+    *len += 1;
+    Ok(())
+}
+
+fn order_result_candidates_generic(
+    candidates: impl IntoIterator<Item = Value>,
+    typing: Typing<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<OrderedValues, ExpansionFailure> {
     // Retain one packed key buffer, compact descriptors and an open-addressed
     // duplicate index. The buffers grow only after their capacity increase is
     // admitted by the same storage owner.
@@ -594,6 +740,8 @@ fn order_result_candidates(
         return Err(stop(BROKEN));
     }
     Ok(OrderedValues {
+        inline: std::array::from_fn(|_| None),
+        inline_len: 0,
         entries,
         _lease: lease,
     })
@@ -737,15 +885,39 @@ mod result_order_tests {
 
     #[trace("FSpec-FR-804-AC-9", "FR-255-AC-77")]
     #[test]
-    fn a_large_result_key_stops_at_the_builder_storage_limit() {
+    fn small_boolean_results_order_without_shared_storage_admission() {
         let bounds = test_context::bounds();
         let ctx = test_context::root_with_builder(&bounds, 0);
-        let stopped = order_result_candidates(
-            [Value::Integer(filament_exact::Integer::from(1_i64))],
+        let ordered = order_result_candidates(
+            [
+                Value::Boolean(true),
+                Value::Boolean(false),
+                Value::Boolean(true),
+            ],
             Typing::none(),
             &ctx,
         )
-        .expect_err("the key must be admitted before its canonical buffer grows");
+        .expect("inline Boolean ordering needs no shared storage lease");
+        assert_eq!(ordered.len(), 2);
+        assert!(matches!(ordered.get(0), Some(Value::Boolean(false))));
+        assert!(matches!(ordered.get(1), Some(Value::Boolean(true))));
+    }
+
+    #[trace("FSpec-FR-804-AC-9", "FR-255-AC-77")]
+    #[test]
+    fn key_scratch_spill_stops_at_the_builder_storage_limit() {
+        let bounds = test_context::bounds();
+        let ctx = test_context::root_with_builder(&bounds, 0);
+        let mut workspace = super::ResultOrderWorkspace::default();
+        let mut sink = workspace.begin_key(ctx.builder());
+        let inline = [b'x'; super::INLINE_KEY_BYTES];
+        filament_canonical::Sink::write_bytes(&mut sink, &inline)
+            .expect("the fixed inline prefix is local");
+        assert!(matches!(
+            filament_canonical::Sink::write_bytes(&mut sink, b"x"),
+            Err(filament_canonical::Error::Allocation { .. })
+        ));
+        let stopped = sink.failure.take().expect("the spill reports its stop");
         assert!(matches!(stopped, ExpansionFailure::Stopped(ref stop)
             if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                 && stop.setting == Some("storage.builder_bytes")));
