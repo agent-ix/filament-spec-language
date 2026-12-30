@@ -489,7 +489,6 @@ pub(crate) fn violated(index: u64) -> TemporalOutcome {
 }
 
 #[test]
-#[trace("FR-643-AC-1")]
 fn sampled_open_safety_admits_only_the_original_direct_atom() {
     use filament_checked::model::temporal::FormulaNode;
     use fsl_eval::temporal::{observed_root_atom, sampled_open_safety_atom};
