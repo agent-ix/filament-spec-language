@@ -6,8 +6,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, clause, counter_request, label, native_with_search_controls, package_selection,
-    Workspace,
+    analyze, clause, counter_request, label, native_with_search_checkpoint_evidence,
+    package_selection, Fr290, Workspace,
 };
 use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 
@@ -78,14 +78,14 @@ fn invariant_settlement_keeps_outcomes_and_gates_checking() {
 /// when ordinary evidence was requested.
 #[trace("FR-126-AC-33", "FR-127-AC-20", "FR-127-AC-21")]
 #[test]
-fn fingerprint_candidate_is_confirmed_before_ordinary_refutation() {
+fn ordinary_fingerprint_request_uses_exact_refutation_without_replay() {
     let ws = Workspace::new("qsl5118-fingerprint-confirmation");
     let path = counter_request(
         &ws,
         "invariant AtMostTwo using v on M::Counter at current { self.value <= 2 }\n",
         json!([{"claim": "AtMostTwo"}]),
     );
-    let run = native_with_search_controls(
+    let run = native_with_search_checkpoint_evidence(
         &ws,
         &path,
         Some(FingerprintOptions {
@@ -93,14 +93,80 @@ fn fingerprint_candidate_is_confirmed_before_ordinary_refutation() {
             seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid fingerprint seed"),
         }),
         None,
+        &filament_exact::Cancel::new(),
+        &mut Fr290,
+        &|_| None,
+        fsl_foundation::evidence::EvidenceMode::Off,
     );
     let item = &run["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
-    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    assert_eq!(item["checking"], "not-checked", "{item}");
+    assert!(item.get("replay").is_none(), "{item}");
+    assert_eq!(
+        item["axes"]["settlement"], "decisive-counterexample",
+        "{item}"
+    );
+    assert_eq!(item["accounting"]["fingerprint"], Value::Null, "{item}");
     assert!(!item["counterexample"]["prefix"]
         .as_array()
         .expect("confirmation retains the concrete witness")
         .is_empty());
+    fsl_replay::read_outcome_document(&serde_json::to_vec(&run).expect("outcome encodes"))
+        .expect("ordinary witness has an admitted outcome shape");
+}
+
+/// The C6 claim binding does not take ownership of source or package
+/// counterexample projection for an ordinary temporal refutation.
+#[trace("FR-127-AC-21", "FR-951-AC-1", "FR-951-AC-2")]
+#[test]
+fn ordinary_temporal_refutation_keeps_source_and_package_projection() {
+    let ws = Workspace::new("qsl5118-temporal-refutation-projection");
+    let path = counter_request(
+        &ws,
+        &clause("AtMostTwo", "", "always holds(c.value <= 2)"),
+        json!([{"claim": "AtMostTwo"}]),
+    );
+    let source_result = analyze(&path).document();
+    let source_item = &source_result["items"][0];
+    assert_eq!(label(source_item), "refuted", "{source_result}");
+    assert_eq!(source_item["checking"], "not-checked", "{source_result}");
+    assert!(source_item.get("replay").is_none(), "{source_result}");
+    assert!(source_item["counterexample"].is_object(), "{source_result}");
+    assert_eq!(
+        source_item["axes"]["settlement"], "decisive-counterexample",
+        "{source_result}"
+    );
+    fsl_replay::read_outcome_document(
+        &serde_json::to_vec(&source_result).expect("source result encodes"),
+    )
+    .expect("source result keeps its accepted output shape");
+
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the source request remains readable"))
+            .expect("the source request is valid JSON");
+    let (package_members, _) = package_selection(&ws, &request["request"]);
+    let package_path = ws.write(
+        "ordinary-package-refutation.json",
+        &serde_json::to_vec(&json!({"format": "native-analyze/1", "request": package_members}))
+            .expect("package request encodes"),
+    );
+    let package_result = analyze(&package_path).document();
+    let package_item = &package_result["items"][0];
+    assert_eq!(label(package_item), "refuted", "{package_result}");
+    assert_eq!(package_item["checking"], "not-checked", "{package_result}");
+    assert!(package_item.get("replay").is_none(), "{package_result}");
+    assert!(
+        package_item["counterexample"].is_object(),
+        "{package_result}"
+    );
+    assert_eq!(
+        package_item["axes"]["settlement"], "decisive-counterexample",
+        "{package_result}"
+    );
+    fsl_replay::read_outcome_document(
+        &serde_json::to_vec(&package_result).expect("package result encodes"),
+    )
+    .expect("package result keeps its accepted output shape");
 }
 
 /// Checked settlement retains the original nonempty universe selector list
@@ -144,8 +210,7 @@ fn checked_temporal_clause_keeps_admitted_universe_selectors() {
     assert_eq!(label(&result["items"][0]), "proved", "{result}");
     assert_eq!(result["items"][0]["checking"], "checked", "{result}");
     assert_eq!(
-        result["items"][0]["record"]["certification"],
-        "certified",
+        result["items"][0]["record"]["certification"], "certified",
         "{result}"
     );
 
@@ -158,11 +223,17 @@ fn checked_temporal_clause_keeps_admitted_universe_selectors() {
             .expect("package request encodes"),
     );
     let package_result = analyze(&package_path).document();
-    assert_eq!(label(&package_result["items"][0]), "proved", "{package_result}");
-    assert_eq!(package_result["items"][0]["checking"], "checked", "{package_result}");
     assert_eq!(
-        package_result["items"][0]["record"]["certification"],
-        "certified",
+        label(&package_result["items"][0]),
+        "proved",
+        "{package_result}"
+    );
+    assert_eq!(
+        package_result["items"][0]["checking"], "checked",
+        "{package_result}"
+    );
+    assert_eq!(
+        package_result["items"][0]["record"]["certification"], "certified",
         "{package_result}"
     );
 }

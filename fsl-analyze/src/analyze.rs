@@ -2450,13 +2450,9 @@ impl ItemDetail {
     ) -> Self {
         let mut detail = Self::of(record);
         if !evidence_mode.is_checked() {
+            detail.checking = "not-checked";
             detail.replay_completed = false;
         }
-        detail.checking = evidence_checking_detail(
-            detail.checking,
-            record.model_check.as_deref(),
-            evidence_mode,
-        );
         detail
     }
 
@@ -2625,63 +2621,6 @@ impl ItemDetail {
                     .cloned()
             }),
         }
-    }
-}
-
-fn model_check_verification_unavailable<T: fsl_eval::simulation::SubjectTransition, D>(
-    record: &ModelCheckRecord<T, D>,
-) -> bool {
-    matches!(
-        (record.value(), record.basis()),
-        (
-            fsl_replay::TerminalValue::Proved {
-                certification: fsl_replay::Certification::Uncertified,
-                ..
-            },
-            fsl_replay::SettlementBasis::ClosedScope
-        )
-    ) && !record.evidence_checked()
-}
-
-fn evidence_checking_detail<T: fsl_eval::simulation::SubjectTransition, D>(
-    current: &'static str,
-    model: Option<&ModelCheckRecord<T, D>>,
-    evidence_mode: fsl_foundation::evidence::EvidenceMode,
-) -> &'static str {
-    if !evidence_mode.is_checked() {
-        "not-checked"
-    } else if model.is_some_and(model_check_verification_unavailable) {
-        "unavailable"
-    } else {
-        current
-    }
-}
-
-#[cfg(test)]
-mod model_check_verification_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-127-AC-21", "FR-127-AC-22")]
-    fn checked_induction_without_a_checker_reports_unavailable_and_keeps_depth() {
-        let record = fsl_replay::settle_model_check_induction(
-            std::num::NonZeroU64::MIN,
-            &fsl_replay::ModelCheckLimits::default(),
-        );
-        assert!(model_check_verification_unavailable(&record));
-        assert_eq!(
-            evidence_checking_detail("not-checked", Some(&record), fsl_foundation::evidence::EvidenceMode::Checked),
-            "unavailable"
-        );
-        assert!(matches!(
-            record.value(),
-            fsl_replay::TerminalValue::Proved {
-                basis: fsl_replay::ProofBasis::Inductive { depth: 1 },
-                certification: fsl_replay::Certification::Uncertified,
-            }
-        ));
-        assert_eq!(record.exploration(), None);
     }
 }
 
