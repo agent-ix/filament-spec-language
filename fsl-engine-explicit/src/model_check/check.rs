@@ -108,7 +108,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    Insertion, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
+    ExecutedRouteClass, Insertion, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::ExactStateStore;
 use fsl_eval::automaton::{
@@ -895,6 +895,7 @@ fn published_budget(ctx: &EvalContext<'_>) -> Budget {
 
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
+#[implements("FR-127-AC-23")]
 #[doc(hidden)]
 pub struct ModelCheckRun<'a> {
     /// The result of the explicit-state run.
@@ -903,13 +904,18 @@ pub struct ModelCheckRun<'a> {
     /// The admitted system retained for analyzer-side settlement.
     #[doc(hidden)]
     pub system: Option<ModelSystem<'a>>,
+    /// The explicit-state route the producer actually selected, when a route ran.
+    #[doc(hidden)]
+    pub execution_class: Option<ExecutedRouteClass>,
 }
 
 impl ModelCheckRun<'_> {
+    #[implements("FR-127-AC-23")]
     fn without_system(outcome: ModelCheckOutcome) -> Self {
         Self {
             outcome,
             system: None,
+            execution_class: None,
         }
     }
 }
@@ -969,6 +975,34 @@ pub fn check_model_with_stutter_closure_with_accounting(
     .map(|run| run.outcome)
 }
 
+/// The same model-item run with its actual explicit-state route retained for Analyze observation.
+#[implements("FR-127-AC-23")]
+#[doc(hidden)]
+pub fn check_model_with_stutter_closure_with_accounting_and_route(
+    request: ModelCheckRequest<'_>,
+    stutter_closure: bool,
+    evidence: EvidenceMode,
+    retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRun<'static>, ModelCheckRefusal> {
+    check_model_retaining_system_with_accounting(
+        request,
+        stutter_closure,
+        evidence,
+        retained,
+        packing_workspace_bytes,
+        accounting,
+        ctx,
+    )
+    .map(|run| ModelCheckRun {
+        outcome: run.outcome,
+        system: None,
+        execution_class: run.execution_class,
+    })
+}
+
 /// A run whose refusal carries a route stop settles as that stop
 /// ([`settle_stop`]); the admitted system is not retained then.
 fn settle_run<'a>(
@@ -983,6 +1017,7 @@ fn settle_run<'a>(
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
 #[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
+#[implements("FR-127-AC-23")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
@@ -994,6 +1029,7 @@ fn check_model_with_probe<'a>(
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    let mut dispatched_class = None;
     let result = decide_model(
         request,
         stutter_closure,
@@ -1004,16 +1040,19 @@ fn check_model_with_probe<'a>(
         #[cfg(feature = "engine-probe")]
         probe,
         accounting,
+        &mut dispatched_class,
         ctx,
     );
-    settle_run(result, ctx).map(|run| ModelCheckRun {
-        outcome: run.outcome.with_evidence_mode(evidence),
-        system: run.system,
+    settle_run(result, ctx).map(|mut run| {
+        run.outcome = run.outcome.with_evidence_mode(evidence);
+        run.execution_class = combine_execution_classes(run.execution_class, dispatched_class);
+        run
     })
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
 #[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
+#[implements("FR-127-AC-23")]
 fn decide_model<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
@@ -1023,6 +1062,7 @@ fn decide_model<'a>(
     native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
@@ -1066,6 +1106,7 @@ fn decide_model<'a>(
         }
     }
     if !request.reductions.is_empty() {
+        record_execution_class(execution_class, ExecutedRouteClass::General);
         return first_refuted_instance(request.limits, |cap, limits, listed| {
             check_reduced(
                 &request,
@@ -1095,6 +1136,7 @@ fn decide_model<'a>(
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
+            execution_class,
             ctx,
         )
     })
@@ -1181,13 +1223,15 @@ fn combine_with_earlier(
     "FR-126-AC-27",
     "FR-126-AC-28",
     "FR-125-AC-16",
-    "FR-940-AC-61"
+    "FR-940-AC-61",
+    "FR-127-AC-23"
 )]
 fn combine_runs_with_earlier<'a>(
     earlier: ModelCheckRun<'a>,
     kept: ModelCheckRun<'a>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let (earlier_work, kept_work) = (earlier.outcome.stats(), kept.outcome.stats());
+    let execution_class = combine_execution_classes(earlier.execution_class, kept.execution_class);
     let verdict = match &earlier.outcome {
         ModelCheckOutcome::Violated { .. } | ModelCheckOutcome::ViolatedUnchecked { .. } => {
             InstanceVerdict::Refuted(earlier)
@@ -1236,16 +1280,41 @@ fn combine_runs_with_earlier<'a>(
             Ok(ModelCheckRun {
                 outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)),
                 system: outcome.system,
+                execution_class,
             })
         }
         Ok(Combined::Refuted { outcome, .. }) => Ok(ModelCheckRun {
             outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)),
             system: outcome.system,
+            execution_class,
         }),
         Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
             Err(fault("a-kept-refutation-settles-the-item"))
         }
     }
+}
+
+#[implements("FR-127-AC-23")]
+fn combine_execution_classes(
+    first: Option<ExecutedRouteClass>,
+    second: Option<ExecutedRouteClass>,
+) -> Option<ExecutedRouteClass> {
+    match (first, second) {
+        (Some(ExecutedRouteClass::General), Some(ExecutedRouteClass::Compiled))
+        | (Some(ExecutedRouteClass::Compiled), Some(ExecutedRouteClass::General))
+        | (Some(ExecutedRouteClass::Mixed), Some(_))
+        | (Some(_), Some(ExecutedRouteClass::Mixed)) => Some(ExecutedRouteClass::Mixed),
+        (Some(class), Some(_)) | (Some(class), None) | (None, Some(class)) => Some(class),
+        (None, None) => None,
+    }
+}
+
+#[implements("FR-127-AC-23")]
+fn record_execution_class(
+    slot: &mut Option<ExecutedRouteClass>,
+    observed: ExecutedRouteClass,
+) {
+    *slot = combine_execution_classes(*slot, Some(observed));
 }
 
 /// `outcome` with its stats replaced by `change` of them.
@@ -1336,6 +1405,7 @@ fn restat(
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-127-AC-23")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
     evidence: EvidenceMode,
@@ -1348,6 +1418,7 @@ fn check_safety<'a>(
     #[cfg(feature = "engine-probe")] native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     #[cfg(feature = "test-support")]
@@ -1569,22 +1640,32 @@ fn check_safety<'a>(
             && limits == ModelCheckLimits::default()
         {
             if let Item::Invariant { name } = &item {
-                if let Some(outcome) = native_scalar_invariant(
+                match native_scalar_invariant(
                     &system,
                     name,
                     limits.limits,
                     request.subject.simulation.limits.expansion.max_candidates,
                     ctx,
-                )? {
-                    return Ok(outcome);
+                ) {
+                    Ok(Some(outcome)) => {
+                        record_execution_class(execution_class, ExecutedRouteClass::Compiled);
+                        return Ok(outcome);
+                    }
+                    Ok(None) => {}
+                    Err(refusal) => {
+                        record_execution_class(execution_class, ExecutedRouteClass::Compiled);
+                        return Err(refusal);
+                    }
                 }
             }
         }
+        record_execution_class(execution_class, ExecutedRouteClass::General);
         run.decide(&instances, ctx)
     })();
     outcome.map(|outcome| ModelCheckRun {
         outcome,
         system: Some(system),
+        execution_class: *execution_class,
     })
 }
 
@@ -4004,6 +4085,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-127-AC-23")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
     evidence: EvidenceMode,
@@ -4345,6 +4427,7 @@ fn check_reduced<'a>(
     outcome.map(|outcome| ModelCheckRun {
         outcome,
         system: Some(system),
+        execution_class: Some(ExecutedRouteClass::General),
     })
 }
 

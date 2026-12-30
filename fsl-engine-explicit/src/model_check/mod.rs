@@ -65,6 +65,7 @@ pub use check::{
 #[doc(hidden)]
 pub use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
+    check_model_with_stutter_closure_with_accounting_and_route,
     check_protocol_finalizing_with_accounting, check_protocol_finalizing_with_evidence,
     check_protocol_with_accounting,
 };

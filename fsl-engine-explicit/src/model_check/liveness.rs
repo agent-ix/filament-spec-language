@@ -206,6 +206,7 @@ const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficien
 #[implements("FR-126-AC-34", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-126-AC-35")]
+#[implements("FR-127-AC-23")]
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
@@ -218,6 +219,7 @@ pub(super) fn check<'a>(
     let without_system = |outcome| super::check::ModelCheckRun {
         outcome,
         system: None,
+        execution_class: None,
     };
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
@@ -369,6 +371,9 @@ pub(super) fn check<'a>(
     settle_stop(outcome, ctx).map(|outcome| super::check::ModelCheckRun {
         outcome,
         system: Some(system),
+        execution_class: Some(
+            fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General,
+        ),
     })
 }
 

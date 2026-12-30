@@ -47,7 +47,8 @@ use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::model_check::{
-    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
+    check_model_retaining_system_with_accounting,
+    check_model_with_stutter_closure_with_accounting_and_route,
     manifest as en1, ModelCheckRequest,
     ProtocolCheckRequest, ProtocolFinalizer,
 };
@@ -563,6 +564,7 @@ pub(super) fn settle_model_item(
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FR-621-AC-40")]
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-127-AC-23")]
 fn settle_model_item_inner(
     index: RequestIndex,
     item: ModelItem<'_>,
@@ -636,9 +638,8 @@ fn settle_model_item_inner(
             &mut accounting,
             &mut exec,
         )
-        .map(|run| (run.outcome, run.system))
     } else {
-        check_model_with_stutter_closure_with_accounting(
+        check_model_with_stutter_closure_with_accounting_and_route(
             request,
             stutter_closure,
             evidence_mode,
@@ -647,12 +648,14 @@ fn settle_model_item_inner(
             &mut accounting,
             &mut exec,
         )
-        .map(|outcome| (outcome, None))
     };
-    let explored = checked.as_ref().ok().map(|(outcome, _)| outcome.stats());
+    let execution_class = checked.as_ref().ok().and_then(|run| run.execution_class);
+    let explored = checked.as_ref().ok().map(|run| run.outcome.stats());
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
-            Ok((outcome, system)) => {
+            Ok(run) => {
+                let outcome = run.outcome;
+                let system = run.system;
                 let (outcome, confirm_finding) = match outcome {
                     ModelCheckOutcome::ViolatedUnchecked { counterexample, stats }
                         if fingerprinted => (
@@ -707,7 +710,8 @@ fn settle_model_item_inner(
     })()?;
     Ok(report
         .with_accounting(accounting)
-        .with_exploration(explored))
+        .with_exploration(explored)
+        .with_execution_class(execution_class))
 }
 
 /// Write a reproduced clause counterexample with the selected model subject.

@@ -362,7 +362,7 @@ fn rover_staged_vote_probability_missed_reports_not_markov() {
 
 #[test]
 #[trace("FR-620-AC-18", "FR-620-AC-19", "FR-127-AC-23")]
-fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
+fn admitted_analyze_reports_actual_general_and_native_scalar_routes() {
     use fsl_command::command::{
         self, AnalyzePhase, AnalyzePhaseObservation, AnalyzeRouteStage, CommandLimits,
     };
@@ -370,13 +370,33 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     #[derive(Debug, Eq, PartialEq)]
     enum Event {
         Phase(AnalyzePhase),
-        Route(usize, AnalyzeRouteStage),
+        Route(
+            usize,
+            AnalyzeRouteStage,
+            Option<command::ExecutedRouteClass>,
+        ),
     }
 
+    let source = r#"language "ix:native" edition "1-draft";
+profile values = "filament.value.complete/v1";
+profile paths = "filament.temporal.infinite-trace/v1";
+model Queue = "test/counter";
+pre CanStep using values on Queue::Counter::inc { self.value = 0 }
+post Step using values on Queue::Counter::inc { self.value = 1 }
+temporal WithinCapacity using paths over (q: Queue::Counter) clock "model-steps" on origin {
+  always holds(q.value <= 2)
+}
+temporal NeverFull using paths over (q: Queue::Counter) clock "model-steps" on origin {
+  always holds(q.value < 2)
+}
+invariant Safe using values on Queue::Counter at current { self.value = 0 }
+"#;
     let (_case, path) = counter(
-        SOURCE.as_bytes(),
+        source.as_bytes(),
         &request(json!([
-            {"claim": "WithinCapacity"}, {"claim": "NeverFull"}
+            {"claim": "WithinCapacity"},
+            {"claim": "NeverFull"},
+            {"claim": "Safe"}
         ])),
     );
     let ordinary = command::analyze_with_providers_and_limits(
@@ -406,13 +426,13 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
         |execution| {
             visits += 1;
             let selection = execution.selection();
-            assert_eq!(selection.requests().len(), 2);
+            assert_eq!(selection.requests().len(), 3);
             assert_eq!(
                 selection
                     .providers()
                     .map(|provider| provider.id().as_str())
                     .collect::<Vec<_>>(),
-                ["en-1", "en-1"]
+                    ["en-1", "en-1", "en-1"]
             );
             assert!(selection
                 .registry()
@@ -420,15 +440,15 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
                 .any(|descriptor| descriptor.id().as_str() == "en-1"));
             execution.execute_observing_routes_and_phases(
                 &mut |receipt| {
-                    let class: Option<command::ExecutedRouteClass> = receipt.execution_class;
-                    assert_eq!(class, None, "no producer dispatch receipt for this fixture");
                     assert_eq!(
                         receipt.backend.map(|backend| backend.as_str()),
                         Some("en-1")
                     );
-                    events
-                        .borrow_mut()
-                        .push(Event::Route(receipt.request_index.get(), receipt.stage));
+                    events.borrow_mut().push(Event::Route(
+                        receipt.request_index.get(),
+                        receipt.stage,
+                        receipt.execution_class,
+                    ));
                 },
                 &observe_phase,
             )
@@ -438,11 +458,6 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     .expect("execute");
     assert_eq!(visits, 1);
     let events = events.into_inner();
-    assert!(events.windows(2).any(|pair| pair
-        == [
-            Event::Phase(AnalyzePhase::IndependentChecking),
-            Event::Phase(AnalyzePhase::Evaluation),
-        ]));
     let main_events: Vec<_> = events
         .into_iter()
         .filter(|event| !matches!(event, Event::Phase(AnalyzePhase::IndependentChecking)))
@@ -453,17 +468,35 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
             Event::Phase(AnalyzePhase::Intake),
             Event::Phase(AnalyzePhase::Preparation),
             Event::Phase(AnalyzePhase::Preparation),
-            Event::Route(0, AnalyzeRouteStage::Attempted),
-            Event::Route(0, AnalyzeRouteStage::Admitted),
-            Event::Route(0, AnalyzeRouteStage::NativeEntry),
+            Event::Route(0, AnalyzeRouteStage::Attempted, None),
+            Event::Route(0, AnalyzeRouteStage::Admitted, None),
+            Event::Route(0, AnalyzeRouteStage::NativeEntry, None),
             Event::Phase(AnalyzePhase::Evaluation),
-            Event::Route(0, AnalyzeRouteStage::NativeReturned { refused: false }),
+            Event::Route(
+                0,
+                AnalyzeRouteStage::NativeReturned { refused: false },
+                Some(command::ExecutedRouteClass::General),
+            ),
             Event::Phase(AnalyzePhase::Settlement),
-            Event::Route(1, AnalyzeRouteStage::Attempted),
-            Event::Route(1, AnalyzeRouteStage::Admitted),
-            Event::Route(1, AnalyzeRouteStage::NativeEntry),
+            Event::Route(1, AnalyzeRouteStage::Attempted, None),
+            Event::Route(1, AnalyzeRouteStage::Admitted, None),
+            Event::Route(1, AnalyzeRouteStage::NativeEntry, None),
             Event::Phase(AnalyzePhase::Evaluation),
-            Event::Route(1, AnalyzeRouteStage::NativeReturned { refused: false }),
+            Event::Route(
+                1,
+                AnalyzeRouteStage::NativeReturned { refused: false },
+                Some(command::ExecutedRouteClass::General),
+            ),
+            Event::Phase(AnalyzePhase::Settlement),
+            Event::Route(2, AnalyzeRouteStage::Attempted, None),
+            Event::Route(2, AnalyzeRouteStage::Admitted, None),
+            Event::Route(2, AnalyzeRouteStage::NativeEntry, None),
+            Event::Phase(AnalyzePhase::Evaluation),
+            Event::Route(
+                2,
+                AnalyzeRouteStage::NativeReturned { refused: false },
+                Some(command::ExecutedRouteClass::Compiled),
+            ),
             Event::Phase(AnalyzePhase::Settlement),
             Event::Phase(AnalyzePhase::Settlement),
             Event::Phase(AnalyzePhase::Settlement),

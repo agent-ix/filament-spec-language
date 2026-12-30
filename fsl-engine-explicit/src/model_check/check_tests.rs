@@ -152,6 +152,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(earlier),
+                    execution_class: None,
                 },
                 ModelCheckRun {
                     outcome: ModelCheckOutcome::BoundReached {
@@ -159,6 +160,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(kept),
+                    execution_class: None,
                 },
             )
             .expect("the native fold settles");
