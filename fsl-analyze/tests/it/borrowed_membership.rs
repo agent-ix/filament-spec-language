@@ -80,8 +80,8 @@ fn world_with_predicate(kind: Frame, predicate: &str) -> World {
     World::from_model_document(
         model,
         serde_json::to_vec(&doc).unwrap(),
-        "",
-        &format!("invariant Live using v on M::Cell at current {{ {predicate} }}\n"),
+        "profile m = \"filament.model.complete/v1\";\n",
+        &format!("invariant Live using m on M::Cell at current {{ {predicate} }}\n"),
         if matches!(kind, Frame::DeleteSelf | Frame::DeleteBase) {
             &[&[("x", &[("v", 1)]), ("y", &[("v", 1)])]]
         } else {
