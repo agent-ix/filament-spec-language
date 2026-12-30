@@ -4,11 +4,12 @@
 use super::ModelCheckRequest;
 use filament_exact::{Bounds, Needed};
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{compiled_rows::RowCoverage, BorrowedRelation};
 use fsl_eval::simulation::model::native_ir::{
     NativeClause, NativeExpression, NativeFieldLayout, NativeFrameAction, NativeFrameObject,
     NativeInitialStates, NativeLiteral, NativeModelIr, NativeObservation, NativeValueDomain,
 };
+#[cfg(feature = "engine-probe")]
+use fsl_eval::simulation::model::{compiled_rows::RowCoverage, BorrowedRelation};
 use fsl_eval::simulation::{
     model::ModelSystem, ExpansionFailure, NativeIrExportError, NativeIrUnsupported,
     NativeKernelCompileError, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
@@ -93,6 +94,7 @@ pub fn prepare_native_model(
 /// Install specializations on an already admitted borrowed relation. A
 /// capability miss keeps the interpreted relation. Preserve the caller's
 /// cancellation or generated-code limit if preparation stops.
+#[cfg(feature = "engine-probe")]
 #[implements("FR-1070-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
 pub(super) fn prepare_borrowed_relation(
     relation: &mut BorrowedRelation<'_, '_>,

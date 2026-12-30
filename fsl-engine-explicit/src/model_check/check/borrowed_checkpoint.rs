@@ -20,8 +20,8 @@ use fsl_foundation::stop_record::StopRecord;
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
 use super::ordered_witness;
 use super::{
-    widen, EvalContext, ModelCheckLimit, ModelCheckOutcome, ModelCheckRefusal, ModelSystem,
-    RunStats,
+    native_preparation_refusal, native_prepare, widen, EvalContext, ModelCheckLimit,
+    ModelCheckOutcome, ModelCheckRefusal, ModelSystem, NativePreparationLimits, RunStats,
 };
 
 trait RetainedKey: Borrow<[u8]> + Eq + Hash {
@@ -207,6 +207,7 @@ pub(super) fn measure(
     system: &ModelSystem<'_>,
     invariant: &str,
     limits: ExplorationLimits,
+    compilation: Option<NativePreparationLimits>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, CheckpointError> {
     let mut roots = system.initial_for_search(limits.max_states, None, None, None);
@@ -217,10 +218,23 @@ pub(super) fn measure(
     if roots.next_with(ctx).is_some() {
         return Err("the draft relation lends only its selected initial row".into());
     }
-    let relation = system
+    let mut relation = system
         .borrowed_relation(&initial, invariant, ctx)
         .map_err(|error| format!("borrowed relation preparation: {error:?}"))?
         .ok_or("the borrowed producer declined the checked invariant")?;
+    let route = if let Some(limits) = compilation {
+        let coverage = native_prepare::prepare_borrowed_relation(&mut relation, limits, ctx)
+            .map_err(native_preparation_refusal)
+            .map_err(CheckpointError::Refusal)?;
+        eprintln!("QSL-5107 borrowed compiler coverage={coverage:?}");
+        if coverage.is_some() {
+            "borrowed-compiler-installed"
+        } else {
+            "borrowed-interpreted"
+        }
+    } else {
+        "borrowed-interpreted"
+    };
     let (schema, root) = relation
         .root()
         .with_row_view(|row| {
@@ -231,9 +245,9 @@ pub(super) fn measure(
         })
         .map_err(|error| format!("root row loan: {error:?}"))??;
     match root.len() {
-        8 => measure_retention::<InlineKey<8>>(&relation, schema, &root, limits, ctx),
-        16 => measure_retention::<InlineKey<16>>(&relation, schema, &root, limits, ctx),
-        _ => measure_retention::<Box<[u8]>>(&relation, schema, &root, limits, ctx),
+        8 => measure_retention::<InlineKey<8>>(&relation, schema, &root, limits, route, ctx),
+        16 => measure_retention::<InlineKey<16>>(&relation, schema, &root, limits, route, ctx),
+        _ => measure_retention::<Box<[u8]>>(&relation, schema, &root, limits, route, ctx),
     }
 }
 
@@ -242,6 +256,7 @@ fn measure_retention<K: RetainedKey>(
     schema: fsl_eval_kernel::row_view::RowSchema,
     root: &[u8],
     limits: ExplorationLimits,
+    route: &str,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, CheckpointError> {
     let mut frontier =
@@ -340,7 +355,7 @@ fn measure_retention<K: RetainedKey>(
         }
     }
     eprintln!(
-        "QSL-5107 route=borrowed-interpreted states={} parents_completed={completed_parents} positions={positions} transitions={}",
+        "QSL-5107 route={route} states={} parents_completed={completed_parents} positions={positions} transitions={}",
         stats.product_states, stats.product_edges,
     );
     match stop {
