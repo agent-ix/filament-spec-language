@@ -361,7 +361,7 @@ fn settle_model_item_inner(
             &mut accounting,
             &mut exec,
         )
-        .map(|run| (run.outcome, run.system))
+        .map(fsl_engine_explicit::model_check::ModelCheckRun::into_legacy_parts)
     } else {
         check_model_with_stutter_closure_with_accounting(
             request,

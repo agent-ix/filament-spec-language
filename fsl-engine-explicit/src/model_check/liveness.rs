@@ -215,10 +215,7 @@ pub(super) fn check<'a>(
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
-    let without_system = |outcome| super::check::ModelCheckRun {
-        outcome,
-        system: None,
-    };
+    let without_system = super::check::ModelCheckRun::without_system;
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };
@@ -366,10 +363,8 @@ pub(super) fn check<'a>(
             ctx,
         )
     })();
-    settle_stop(outcome, ctx).map(|outcome| super::check::ModelCheckRun {
-        outcome,
-        system: Some(system),
-    })
+    settle_stop(outcome, ctx)
+        .map(|outcome| super::check::ModelCheckRun::legacy(outcome, Some(system)))
 }
 
 /// FR-126 and FR-212 for a liveness (TP-4) clause over a protocol subject

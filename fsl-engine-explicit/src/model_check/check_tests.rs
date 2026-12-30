@@ -112,6 +112,58 @@ mod worker_determinism_tests {
     }
 
     #[test]
+    #[trace("FR-127-AC-22")]
+    fn bound_model_outcome_issues_the_ordinary_rootless_result() {
+        use fsl_replay_base::model_check::outcome::{BoundRuntimeOutcome, RuntimeOutcome};
+
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let documents = crate::shared_world::ModelDocuments::new(document);
+        let run = with_ctx(|ctx| {
+            let retained = published_budget(ctx);
+            let mut accounting = Ok(fsl_replay_base::outcome::accounting::ItemAccounting::new(
+                fsl_foundation::RequestIndex::new(0),
+                fsl_replay_base::outcome::accounting::AccountingSettlement::Result,
+            ));
+            check_model_retaining_system_with_accounting(
+                ModelCheckRequest {
+                    subject: counter::subject(&package, &documents, Vec::new(), &["a"]),
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                false,
+                EvidenceMode::Off,
+                &retained,
+                None,
+                &mut accounting,
+                ctx,
+            )
+        })
+        .expect("the ordinary rootless subject admits");
+        let Ok(bound) = run.into_bound_outcome() else {
+            panic!("the explorer must bind the rootless result");
+        };
+        assert_eq!(*bound.claim(), Some(CheckItem::DeadlockFreedom));
+        assert!(bound.subject().simulation.initial.is_empty());
+        assert!(matches!(
+            bound.outcome(),
+            RuntimeOutcome::Exploration(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                ..
+            })
+        ));
+        assert!(bound.history().is_none());
+    }
+
+    #[test]
     #[trace("FR-126-AC-27", "FR-125-AC-16", "FR-940-AC-61")]
     fn the_instance_fold_moves_the_selected_runtime_with_its_outcome() {
         let document = counter::document(false);
@@ -146,20 +198,20 @@ mod worker_determinism_tests {
                 ModelCheckLimit::MaxStates.stop_record(2, None)
             };
             let selected = combine_runs_with_earlier(
-                ModelCheckRun {
-                    outcome: ModelCheckOutcome::Stopped {
+                ModelCheckRun::legacy(
+                    ModelCheckOutcome::Stopped {
                         stop,
                         stats: Default::default(),
                     },
-                    system: Some(earlier),
-                },
-                ModelCheckRun {
-                    outcome: ModelCheckOutcome::BoundReached {
+                    Some(earlier),
+                ),
+                ModelCheckRun::legacy(
+                    ModelCheckOutcome::BoundReached {
                         depth: 7,
                         stats: Default::default(),
                     },
-                    system: Some(kept),
-                },
+                    Some(kept),
+                ),
             )
             .expect("the native fold settles");
             let selected_system = selected.system.expect("chosen original runtime");

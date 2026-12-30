@@ -887,21 +887,51 @@ fn published_budget(ctx: &EvalContext<'_>) -> Budget {
 
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
-#[doc(hidden)]
 pub struct ModelCheckRun<'a> {
-    /// The result of the explicit-state run.
-    #[doc(hidden)]
-    pub outcome: ModelCheckOutcome,
-    /// The admitted system retained for analyzer-side settlement.
-    #[doc(hidden)]
-    pub system: Option<ModelSystem<'a>>,
+    outcome: ModelCheckOutcome,
+    system: Option<ModelSystem<'a>>,
+    binding: Option<RunSettlementBinding<'a>>,
 }
 
-impl ModelCheckRun<'_> {
-    fn without_system(outcome: ModelCheckOutcome) -> Self {
+struct RunSettlementBinding<'a> {
+    subject: ModelSubject<'a>,
+    claim: CheckItem<'a>,
+    history: Option<super::ModelDiscoveryHistory<'a>>,
+}
+
+impl<'a> ModelCheckRun<'a> {
+    pub(super) fn legacy(outcome: ModelCheckOutcome, system: Option<ModelSystem<'a>>) -> Self {
         Self {
             outcome,
-            system: None,
+            system,
+            binding: None,
+        }
+    }
+
+    pub(super) fn without_system(outcome: ModelCheckOutcome) -> Self {
+        Self::legacy(outcome, None)
+    }
+
+    /// Consume the ordinary result with the admitted runtime, if there was one.
+    pub fn into_legacy_parts(self) -> (ModelCheckOutcome, Option<ModelSystem<'a>>) {
+        (self.outcome, self.system)
+    }
+
+    /// Consume the explorer-issued result for C6. An unbound route returns
+    /// the original run with its admitted runtime intact.
+    #[implements("FR-127-AC-22")]
+    pub fn into_bound_outcome(self) -> Result<super::ModelBoundOutcome<'a>, Self> {
+        match self {
+            Self { outcome, system: Some(system), binding: Some(binding) } => {
+                Ok(super::ModelBoundOutcome::from_exploration(
+                    binding.subject,
+                    Some(binding.claim),
+                    system,
+                    fsl_replay_base::model_check::outcome::RuntimeOutcome::Exploration(outcome),
+                    binding.history,
+                ))
+            }
+            run => Err(run),
         }
     }
 }
@@ -998,9 +1028,11 @@ fn check_model_with_probe<'a>(
         accounting,
         ctx,
     );
-    settle_run(result, ctx).map(|run| ModelCheckRun {
-        outcome: run.outcome.with_evidence_mode(evidence),
-        system: run.system,
+    settle_run(result, ctx).map(|mut run| {
+        if run.binding.is_none() {
+            run.outcome = run.outcome.with_evidence_mode(evidence);
+        }
+        run
     })
 }
 
@@ -1228,11 +1260,13 @@ fn combine_runs_with_earlier<'a>(
             Ok(ModelCheckRun {
                 outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)),
                 system: outcome.system,
+                binding: outcome.binding,
             })
         }
         Ok(Combined::Refuted { outcome, .. }) => Ok(ModelCheckRun {
             outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)),
             system: outcome.system,
+            binding: outcome.binding,
         }),
         Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
             Err(fault("a-kept-refutation-settles-the-item"))
@@ -1359,6 +1393,7 @@ fn check_safety<'a>(
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = read_system(request, ctx)?;
+    let mut binding = None;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated
@@ -1505,6 +1540,16 @@ fn check_safety<'a>(
             });
         }
         if no_initial {
+            binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
+                RunSettlementBinding {
+                    subject: ModelSubject {
+                        simulation: request.subject.simulation.clone(),
+                        proof_bounds: request.subject.proof_bounds.clone(),
+                    },
+                    claim,
+                    history: None,
+                }
+            });
             return Ok(ModelCheckOutcome::Undecided {
                 cause: UndecidedCause::NoInitialState,
                 stats: run.stats(),
@@ -1577,6 +1622,7 @@ fn check_safety<'a>(
     outcome.map(|outcome| ModelCheckRun {
         outcome,
         system: Some(system),
+        binding,
     })
 }
 
@@ -4239,10 +4285,7 @@ fn check_reduced<'a>(
             }
         })
     })();
-    outcome.map(|outcome| ModelCheckRun {
-        outcome,
-        system: Some(system),
-    })
+    outcome.map(|outcome| ModelCheckRun::legacy(outcome, Some(system)))
 }
 
 /// The ample-set choice and the enforcing expansion of a partial-order run
