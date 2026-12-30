@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Compare the ordinary native Possible route to pinned incremental Apalache.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
@@ -14,6 +14,53 @@ mod apalache;
 mod native;
 
 const PAIRS: usize = 5;
+const CVC5_VERSION: &str = "1.4.2";
+const CVC5_SHA256: &str = "7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8";
+
+fn verify_digest(path: &Path, expected: &str) -> Result<(), String> {
+    let output = Command::new("/usr/bin/sha256sum")
+        .arg(path)
+        .output()
+        .map_err(|error| format!("hash {}: {error}", path.display()))?;
+    if !output.status.success()
+        || String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .next()
+            != Some(expected)
+    {
+        return Err(format!(
+            "expected {} to have SHA-256 {expected}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn verified_cvc5(path: &str) -> Result<PathBuf, String> {
+    let path = std::fs::canonicalize(path).map_err(|error| format!("resolve cvc5: {error}"))?;
+    verify_digest(&path, CVC5_SHA256)?;
+    let output = Command::new("/usr/bin/timeout")
+        .args(["--kill-after=2s", "10s"])
+        .arg(&path)
+        .arg("--version")
+        .env_clear()
+        .output()
+        .map_err(|error| format!("probe pinned cvc5: {error}"))?;
+    let version = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success()
+        || version
+            .split_whitespace()
+            .take(2)
+            .ne(["cvc5", CVC5_VERSION])
+    {
+        return Err(format!("expected cvc5 {CVC5_VERSION}, received: {version}"));
+    }
+    Ok(path)
+}
+
+fn cvc5_identity(path: &Path) -> Value {
+    json!({"path": path, "version": CVC5_VERSION, "sha256": CVC5_SHA256})
+}
 
 #[derive(Serialize)]
 struct Process {
@@ -39,7 +86,7 @@ fn bounded_command(directory: &Path, address_space_bytes: u64) -> Command {
             "600s",
         ])
         .arg("/usr/bin/prlimit")
-        .arg(format!("--as={address_space_bytes}"))
+        .arg(format!("--as={address_space_bytes}:{address_space_bytes}"))
         .arg("--")
         .current_dir(directory);
     command
@@ -118,7 +165,7 @@ fn row(
             .arg(request)
             .env("FSL_CVC5", cvc5)
             .args(["--format", "json"]);
-        let apalache = tool.prepare(size, horizon, &apalache_dir)?;
+        let apalache = tool.prepare(size, horizon, &apalache_dir, address_space_bytes)?;
         let qsl_first = (size + horizon + pair) % 2 == 0;
         let (qsl, apalache) = if qsl_first {
             let qsl = measure(qsl, &qsl_dir, false);
@@ -218,7 +265,7 @@ fn required_symbolic_control(
         "{}",
         json!({"format": "qsl.field.possible-control/v1",
             "control": "required-symbolic-possible", "participants": 7, "horizon": 9,
-            "timing_credit": false, "matched": matched,
+            "timing_credit": false, "matched": matched, "cvc5": cvc5_identity(cvc5),
             "process": process, "receipt": receipt})
     );
     Ok(matched)
@@ -240,8 +287,7 @@ fn execute(arguments: &[String]) -> Result<bool, String> {
         if control == "required-symbolic-control" {
             let driver = std::fs::canonicalize(driver)
                 .map_err(|error| format!("resolve Driver executable: {error}"))?;
-            let cvc5 =
-                std::fs::canonicalize(cvc5).map_err(|error| format!("resolve cvc5: {error}"))?;
+            let cvc5 = verified_cvc5(cvc5)?;
             let address_space_bytes = address_space_bytes
                 .parse::<u64>()
                 .map_err(|error| format!("invalid address-space cap: {error}"))?;
@@ -268,7 +314,7 @@ fn execute(arguments: &[String]) -> Result<bool, String> {
     };
     let driver = std::fs::canonicalize(driver)
         .map_err(|error| format!("resolve Driver executable: {error}"))?;
-    let cvc5 = std::fs::canonicalize(cvc5).map_err(|error| format!("resolve cvc5: {error}"))?;
+    let cvc5 = verified_cvc5(cvc5)?;
     let address_space_bytes = address_space_bytes
         .parse::<u64>()
         .map_err(|error| format!("invalid address-space cap: {error}"))?;
@@ -304,9 +350,10 @@ fn execute(arguments: &[String]) -> Result<bool, String> {
             "{}",
             json!({"format": "qsl.field.possible/v2", "reference": tool.identity(),
             "qsl": {"driver": driver.display().to_string(),
-                "cvc5": cvc5.display().to_string(),
-                "address_space_bytes": address_space_bytes},
-            "caps": {"wall_seconds": 600, "kill_grace_seconds": 5}, "row": value})
+                "cvc5": cvc5_identity(&cvc5)},
+            "caps": {"wall_seconds": 600, "kill_grace_seconds": 5,
+                "qsl_address_space_bytes": address_space_bytes,
+                "apalache_address_space_bytes": address_space_bytes}, "row": value})
         );
     }
     Ok(all_valid)

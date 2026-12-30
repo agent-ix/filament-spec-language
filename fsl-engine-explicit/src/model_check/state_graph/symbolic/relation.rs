@@ -46,8 +46,26 @@ impl Frontier {
 
     pub(super) fn contains(&self, row: &[u8]) -> bool {
         self.distances.iter().enumerate().all(|(index, root)| {
-            let lower: usize = root
-                .iter()
+            self.lower_bound(root, row).is_some_and(|lower| {
+                if self.initial == index {
+                    lower == self.depth
+                } else {
+                    lower >= self.depth
+                }
+            })
+        })
+    }
+
+    pub(super) fn distance_from_initial(&self, row: &[u8]) -> Option<usize> {
+        self.lower_bound(self.distances.get(self.initial)?, row)
+    }
+
+    fn lower_bound(&self, root: &[Vec<Option<usize>>], row: &[u8]) -> Option<usize> {
+        if root.len() != row.len() {
+            return None;
+        }
+        Some(
+            root.iter()
                 .zip(row)
                 .map(|(field, &value)| {
                     field
@@ -56,13 +74,8 @@ impl Frontier {
                         .flatten()
                         .unwrap_or(self.depth + 1)
                 })
-                .sum();
-            if self.initial == index {
-                lower == self.depth
-            } else {
-                lower >= self.depth
-            }
-        })
+                .sum(),
+        )
     }
 }
 

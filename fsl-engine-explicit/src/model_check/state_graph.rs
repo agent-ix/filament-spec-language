@@ -26,8 +26,10 @@
 mod decide;
 mod explore;
 mod sample;
+#[cfg(unix)]
 mod symbolic;
 
+#[cfg(unix)]
 pub use symbolic::check_symbolic_possible;
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;

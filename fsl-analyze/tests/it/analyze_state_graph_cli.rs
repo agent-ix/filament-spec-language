@@ -225,7 +225,10 @@ fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     assert_eq!(stopped["record"]["cause"]["kind"], "limit-reached");
     assert_eq!(stopped["record"]["cause"]["limit"], "max_states");
     assert_eq!(stopped["record"]["cause"]["value"], 2);
-    assert_eq!(stopped["record"]["cause"]["setting"], "model_check.max_states");
+    assert_eq!(
+        stopped["record"]["cause"]["setting"],
+        "model_check.max_states"
+    );
     assert_eq!(stopped["accounting"]["request_index"], 1);
     assert_eq!(stopped["accounting"]["settled_by"], "result");
     assert_eq!(stopped["accounting"]["limits"]["max_states"], 2);
@@ -348,7 +351,12 @@ fn a_state_graph_predicate_names_a_population() {
         items,
     ));
     for index in 0..3 {
-        assert_eq!(label(&source.item(index)), "proved", "{}", source.document());
+        assert_eq!(
+            label(&source.item(index)),
+            "proved",
+            "{}",
+            source.document()
+        );
     }
 }
 
@@ -390,8 +398,6 @@ fn symbolic_possible_reports_a_completed_open_horizon() {
         &[model.snapshot()],
         json!({"items": [{
             "claim": "CommitReachable",
-            "backend": "en-1",
-            "options": {"method": "symbolic-possible"},
             "temporal": {"max_depth": 8, "witness_samples": 0}
         }]}),
     );
@@ -399,8 +405,7 @@ fn symbolic_possible_reports_a_completed_open_horizon() {
     let item = run.item(0);
     assert_eq!(label(&item), "inconclusive", "{item}");
     assert_eq!(
-        item["accounting"]["tool"]["options"]["method"],
-        "symbolic-possible",
+        item["accounting"]["tool"]["options"]["method"], "symbolic-possible",
         "{item}"
     );
     assert_eq!(item["record"]["cause"]["kind"], "bound-reached", "{item}");
@@ -438,22 +443,24 @@ fn symbolic_possible_replays_the_same_first_witness_as_packed_search() {
     let symbolic = run.item(1);
     assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
     assert_eq!(
-        symbolic["accounting"]["tool"]["options"]["method"],
-        "symbolic-possible",
+        symbolic["accounting"]["tool"]["options"]["method"], "symbolic-possible",
         "{symbolic}"
     );
     for item in [&packed, &symbolic] {
         assert_eq!(label(item), "inconclusive", "{item}");
         assert_eq!(
-            item["record"]["cause"]["kind"],
-            "well-definedness-unchecked",
+            item["record"]["cause"]["kind"], "well-definedness-unchecked",
             "{item}"
         );
         assert_eq!(item["record"]["evidence"]["arm"], "witness", "{item}");
         assert!(item["record"]["certification"].is_null(), "{item}");
     }
-    let explicit = packed["record"]["evidence"]["paths"].as_array().expect("explicit paths");
-    let symbolic = symbolic["record"]["evidence"]["paths"].as_array().expect("symbolic paths");
+    let explicit = packed["record"]["evidence"]["paths"]
+        .as_array()
+        .expect("explicit paths");
+    let symbolic = symbolic["record"]["evidence"]["paths"]
+        .as_array()
+        .expect("symbolic paths");
     assert_eq!(explicit.len(), 2);
     assert_eq!(symbolic.len(), explicit.len());
     for (index, (symbolic, explicit)) in symbolic.iter().zip(explicit).enumerate() {
@@ -475,6 +482,47 @@ fn symbolic_possible_refuses_a_required_non_possible_claim() {
         }, "temporal": {"max_depth": 8}}]),
     );
     assert_eq!(run.exit, 21, "{}", run.document());
-    let item = run.item(0);
-    assert_ne!(item["accounting"]["method"], "exploration", "{item}");
+    assert_symbolic_unavailable(&run.item(0));
+}
+
+fn assert_symbolic_unavailable(item: &Value) {
+    assert_eq!(label(item), "unsupported", "{item}");
+    let diagnostic = &item["record"]["diagnostic"];
+    assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
+    assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
+    assert_eq!(
+        diagnostic["detail"]["method"], "symbolic-possible",
+        "{item}"
+    );
+}
+
+/// A closed graph still has its ordinary replayed Possible refutation.
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+#[ignore = "requires the installed primary cvc5 in FSL_CVC5"]
+fn symbolic_possible_falls_back_on_the_same_closed_claim() {
+    let ws = Workspace::new("symbolic-possible-closed");
+    let mut model = fsl_bench::field_fixture::commit_possible(3);
+    model.body = model.body.replace(
+        "{ system.coordinator = 2 }",
+        "{ system.coordinator = 0 and system.coordinator = 2 }",
+    );
+    let request = crate::analyze_cli_support::request_over(
+        &ws,
+        &model.unit(),
+        &model.document(),
+        &[model.snapshot()],
+        json!({"items": [
+            {"claim": "CommitReachable", "temporal": {"max_depth": 9, "witness_samples": 0}},
+            {"claim": "CommitReachable", "backend": "en-1", "options": {"method": "symbolic-possible"},
+                "temporal": {"max_depth": 9, "witness_samples": 0}}
+        ]}),
+    );
+    let run = analyze(&request);
+    let packed = run.item(0);
+    assert_eq!(label(&packed), "refuted", "{packed}");
+    assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
+    assert_eq!(packed["counterexample"]["arm"], "trap", "{packed}");
+    assert_eq!(packed["replay"]["reproduced"], true, "{packed}");
+    assert_symbolic_unavailable(&run.item(1));
 }

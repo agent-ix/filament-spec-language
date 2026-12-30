@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::fmt::Write as _;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fsl_eval::context::EvalContext;
+use nix::sys::signal::{killpg, Signal};
+use nix::unistd::Pid;
 
 const MEMORY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RUNTIME: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
 
-// Only the operator-selected local primary solver participates. prlimit sets
-// an inherited hard limit before exec; failure to set it prevents any query.
 pub(super) struct Solver {
-    child: Child,
-    request: Option<Sender<String>>,
-    answer: Receiver<bool>,
-    worker: Option<JoinHandle<()>>,
+    child: Option<Child>,
+    stream: BufReader<UnixStream>,
     deadline: Instant,
     pending: String,
 }
@@ -30,56 +30,35 @@ impl Solver {
         if !executable.is_absolute() {
             return None;
         }
-        let mut child = Command::new("/usr/bin/prlimit")
+        // A failed hard limit prevents prlimit from executing the selected solver.
+        let mut command = Command::new("/usr/bin/prlimit");
+        command
             .arg(format!("--as={MEMORY_BYTES}:{MEMORY_BYTES}"))
             .arg("--")
             .arg(executable)
-            .args(["--lang=smt2", "--incremental"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .args(["--lang=smt2", "--incremental"]);
+        Self::launch(command)
+    }
+
+    fn launch(mut command: Command) -> Option<Self> {
+        let (parent, child) = UnixStream::pair().ok()?;
+        parent.set_read_timeout(Some(POLL)).ok()?;
+        parent.set_write_timeout(Some(POLL)).ok()?;
+        let child_input: OwnedFd = child.try_clone().ok()?.into();
+        let child_output: OwnedFd = child.into();
+        let child = command
+            .stdin(Stdio::from(child_input))
+            .stdout(Stdio::from(child_output))
             .stderr(Stdio::null())
+            .process_group(0)
             .spawn()
             .ok()?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let (send, receive) = mpsc::channel::<String>();
-        let (report, answer) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("fsl-possible-cvc5".to_owned())
-            .spawn(move || {
-                let (Some(mut input), Some(output)) = (stdin, stdout) else {
-                    return;
-                };
-                let mut output = BufReader::new(output);
-                let mut line = String::new();
-                while let Ok(query) = receive.recv() {
-                    if input.write_all(query.as_bytes()).is_err() || input.flush().is_err() {
-                        return;
-                    }
-                    line.clear();
-                    if (&mut output).take(64).read_line(&mut line).is_err() {
-                        return;
-                    }
-                    let sat = match line.as_str() {
-                        "sat\n" => true,
-                        "unsat\n" => false,
-                        _ => return,
-                    };
-                    if report.send(sat).is_err() {
-                        return;
-                    }
-                }
-            });
-        let mut solver = Self {
-            child,
-            request: Some(send),
-            answer,
-            worker: None,
+        Some(Self {
+            child: Some(child),
+            stream: BufReader::new(parent),
             deadline: Instant::now() + MAX_RUNTIME,
             pending: "(set-logic QF_BV)\n".to_owned(),
-        };
-        solver.worker = Some(worker.ok()?);
-        Some(solver)
+        })
     }
 
     pub(super) fn write(&mut self, args: std::fmt::Arguments<'_>) {
@@ -87,33 +66,78 @@ impl Solver {
     }
 
     pub(super) fn query(&mut self, predicate: &str, ctx: &EvalContext<'_>) -> Option<bool> {
-        ctx.poll().ok()?;
         self.write(format_args!(
             "(push 1)\n(assert {predicate})\n(check-sat)\n(pop 1)\n"
         ));
-        self.request
-            .as_ref()?
-            .send(std::mem::take(&mut self.pending))
-            .ok()?;
+        let query = std::mem::take(&mut self.pending);
+        let mut remaining = query.as_bytes();
+        while !remaining.is_empty() {
+            self.poll(ctx)?;
+            match self.stream.get_mut().write(remaining) {
+                Ok(0) => return None,
+                Ok(written) => remaining = &remaining[written..],
+                Err(error) if retry_io(&error) => {}
+                Err(_) => return None,
+            }
+        }
+        let mut line = Vec::new();
         loop {
-            ctx.poll().ok()?;
-            let remaining = self.deadline.checked_duration_since(Instant::now())?;
-            match self.answer.recv_timeout(remaining.min(POLL)) {
-                Ok(answer) => return Some(answer),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return None,
+            self.poll(ctx)?;
+            match self.stream.fill_buf() {
+                Ok([]) => return None,
+                Ok(bytes) => {
+                    let newline = bytes.iter().position(|byte| *byte == b'\n');
+                    let count = newline.map_or(bytes.len(), |index| index + 1);
+                    if line.len() + count > b"unsat\n".len() {
+                        return None;
+                    }
+                    line.extend_from_slice(&bytes[..count]);
+                    self.stream.consume(count);
+                    if newline.is_some() {
+                        return match line.as_slice() {
+                            b"sat\n" => Some(true),
+                            b"unsat\n" => Some(false),
+                            _ => None,
+                        };
+                    }
+                }
+                Err(error) if retry_io(&error) => {}
+                Err(_) => return None,
             }
         }
     }
+
+    fn poll(&self, ctx: &EvalContext<'_>) -> Option<()> {
+        ctx.poll().ok()?;
+        (Instant::now() < self.deadline).then_some(())
+    }
+}
+
+fn retry_io(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::Interrupted | io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
 }
 
 impl Drop for Solver {
     fn drop(&mut self) {
-        self.request.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        let _ = self.stream.get_ref().shutdown(Shutdown::Both);
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        if let Ok(group) = i32::try_from(child.id()) {
+            let _ = killpg(Pid::from_raw(group), Signal::SIGKILL);
+        }
+        let _ = child.kill();
+        if !matches!(child.try_wait(), Ok(Some(_))) {
+            // Reap without blocking cancellation on process exit or inherited descriptors.
+            let _ = std::thread::Builder::new()
+                .name("fsl-possible-reap".into())
+                .spawn(move || child.wait());
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;

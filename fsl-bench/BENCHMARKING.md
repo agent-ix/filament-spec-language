@@ -680,7 +680,10 @@ sets `temporal.max_depth` and `witness_samples: 0`, and omits a named backend.
 The process interval includes Driver startup, request intake, route selection,
 search, required product replay, and the production result writer. It has a
 600-second wall limit, five-second kill grace, and an enforced address-space
-limit. Independent checking and evidence export remain unselected. The
+limit. The comparator applies the supplied address-space cap to both the
+linked Driver and Apalache JVM processes. The primary cvc5 process also has
+the product's 512 MiB address-space cap and ten-second deadline. Apalache
+retains its 4 GiB JVM heap cap. Independent checking and evidence export remain unselected. The
 benchmark accepts only the completed bounded-open result at `n+1` and the
 replayed per-initial witness with a bounded `well-definedness-unchecked`
 verdict at first-hit depth `n+2`.
@@ -692,7 +695,8 @@ QSL-5084 baselines by themselves.
 
 Build release binaries before timing. Supply the linked Driver executable,
 the absolute pinned cvc5 executable, and an address-space cap in bytes to the
-comparator. It passes cvc5 through `FSL_CVC5` rather than relying on `PATH`:
+comparator. It verifies and records the cvc5 1.4.2 binary digest and version
+and passes the verified path through `FSL_CVC5`.
 
 ```text
 fsl-bench-possible-compare matrix <Driver-fsl> <cvc5> <address-space-bytes>

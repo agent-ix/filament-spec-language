@@ -152,33 +152,38 @@ fn solve_initial(
     horizon: usize,
     ctx: &mut EvalContext<'_>,
 ) -> Option<Option<GraphWitness>> {
+    let frontier = relation.frontier(roots, initial, horizon);
+    let concrete_open =
+        probe_frontier(relation, system, state.clone(), &frontier, horizon, ctx).is_some();
+    ctx.poll().ok()?;
     let mut solver = Solver::start(cvc5)?;
     relation.declare_state(&mut solver, 0);
     solver.write(format_args!(
         "(assert {})\n",
         row_matches(0, roots.get(initial)?)
     ));
-    let frontier = relation.frontier(roots, initial, horizon);
     for depth in 0..=horizon {
         let target = goal.smt(depth, depth);
         if solver.query(&target, ctx)? {
-            // Find the breadth-first horizon independently of the target
-            // and leave the shorter target prefix available for selection.
-            solver.write(format_args!("(push 1)\n"));
-            for position in depth..=horizon {
-                relation.step(&mut solver, position);
+            if !concrete_open {
+                // Find the frontier independently of the target, and keep
+                // the shorter target prefix available for witness selection.
+                solver.write(format_args!("(push 1)\n"));
+                for position in depth..=horizon {
+                    relation.step(&mut solver, position);
+                }
+                validate_frontier(
+                    relation,
+                    system,
+                    limits,
+                    state.clone(),
+                    horizon,
+                    &frontier,
+                    &mut solver,
+                    ctx,
+                )?;
+                solver.write(format_args!("(pop 1)\n"));
             }
-            validate_frontier(
-                relation,
-                system,
-                limits,
-                state.clone(),
-                horizon,
-                &frontier,
-                &mut solver,
-                ctx,
-            )?;
-            solver.write(format_args!("(pop 1)\n"));
             solver.write(format_args!("(assert {target})\n"));
             let (steps, _) =
                 concrete_prefix(relation, system, limits, state, depth, &mut solver, ctx)?;
@@ -192,19 +197,49 @@ fn solve_initial(
                 },
             }));
         }
-        relation.step(&mut solver, depth);
+        if depth < horizon || !concrete_open {
+            relation.step(&mut solver, depth);
+        }
     }
-    validate_frontier(
-        relation,
-        system,
-        limits,
-        state,
-        horizon,
-        &frontier,
-        &mut solver,
-        ctx,
-    )?;
+    if !concrete_open {
+        validate_frontier(
+            relation,
+            system,
+            limits,
+            state,
+            horizon,
+            &frontier,
+            &mut solver,
+            ctx,
+        )?;
+    }
     Some(None)
+}
+
+/// Follow one enabled successor at each depth whose relaxed distance equals
+/// that depth. Only a concrete endpoint that passes the global frontier test
+/// can establish openness. If the probe stalls, the solver can choose another
+/// path to the frontier.
+fn probe_frontier(
+    relation: &Relation<'_>,
+    system: &ModelSystem<'_>,
+    mut state: ModelSimState,
+    frontier: &Frontier,
+    depth: usize,
+    ctx: &mut EvalContext<'_>,
+) -> Option<()> {
+    for position in 1..=depth {
+        ctx.poll().ok()?;
+        let expansion = system.successors(&state, ctx).ok()?;
+        if guard_stop(&expansion.findings).is_some() {
+            return None;
+        }
+        state = expansion.successors.into_iter().find_map(|(_, next)| {
+            let row = relation.row(&next, system, ctx)?;
+            (frontier.distance_from_initial(&row) == Some(position)).then_some(next)
+        })?;
+    }
+    check_frontier_endpoint(relation, system, &state, frontier, ctx)
 }
 
 #[allow(
@@ -229,10 +264,20 @@ fn validate_frontier(
     }
     solver.write(format_args!("(assert {query})\n"));
     let (_, endpoint) = concrete_prefix(relation, system, limits, state, depth, solver, ctx)?;
-    if !frontier.contains(&relation.row(&endpoint, system, ctx)?) {
+    check_frontier_endpoint(relation, system, &endpoint, frontier, ctx)
+}
+
+fn check_frontier_endpoint(
+    relation: &Relation<'_>,
+    system: &ModelSystem<'_>,
+    endpoint: &ModelSimState,
+    frontier: &Frontier,
+    ctx: &mut EvalContext<'_>,
+) -> Option<()> {
+    if !frontier.contains(&relation.row(endpoint, system, ctx)?) {
         return None;
     }
-    let expansion = system.successors(&endpoint, ctx).ok()?;
+    let expansion = system.successors(endpoint, ctx).ok()?;
     (!expansion.successors.is_empty() && guard_stop(&expansion.findings).is_none()).then_some(())
 }
 

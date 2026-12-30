@@ -205,8 +205,10 @@ enum SymbolicSelection {
 }
 
 /// Packed explicit search stays on the ordinary route for small horizons.
+#[cfg(unix)]
 const SYMBOLIC_MIN_DEPTH: usize = 8;
 
+#[cfg(unix)]
 #[implements("FR-628-AC-6")]
 fn try_symbolic(
     read: &Run<'_, '_>,
@@ -256,6 +258,16 @@ fn try_symbolic(
         run.seed = request.seed.unwrap_or(run.seed);
         run
     })
+}
+
+#[cfg(not(unix))]
+fn try_symbolic(
+    _: &Run<'_, '_>,
+    _: &ModelSystem<'_>,
+    _: &StateGraphRequest<'_>,
+    _: &mut EvalContext<'_>,
+) -> Option<StateGraphRun> {
+    None
 }
 
 fn symbolic_unavailable() -> EngineReport {
@@ -362,7 +374,7 @@ fn run(
 
 #[implements("FR-621-AC-37")]
 #[implements("FSpec-FR-331-AC-87")]
-#[implements("FR-255-AC-49")]
+#[implements("FR-255-AC-49", "FR-628-AC-6")]
 fn run_with_accounting(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,
@@ -408,9 +420,9 @@ fn run_with_accounting(
         }
     };
     let checked = fsl_replay::checked_subject(&read.simulation(), checked_proof_bounds);
-    let Some(subject) = checked else {
+    if checked.is_none() {
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
-    };
+    }
     let request = StateGraphRequest {
         fingerprint: search.fingerprint,
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -434,146 +446,170 @@ fn run_with_accounting(
         }
         Ok(())
     });
-    let checked_proof_bounds = match request
-        .subject
-        .proof_bounds
-        .iter()
-        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(bounds) => bounds,
-        Err(stop) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                stop,
-            )))
-        }
-    };
-    let symbolic = try_symbolic(read, &system, &request, exec);
+    let mut symbolic = try_symbolic(read, &system, &request, exec);
     if symbolic.is_none() && read.symbolic == SymbolicSelection::Required {
         return Ok(match exec.poll() {
             Ok(()) => symbolic_unavailable(),
-            Err(stop) => EngineReport::Refused(Refusal::Incomplete(
-                fsl_replay::IncompleteCause::Stopped { stop },
-            )),
+            Err(stop) => {
+                EngineReport::Refused(Refusal::Incomplete(fsl_replay::IncompleteCause::Stopped {
+                    stop,
+                }))
+            }
         });
     }
-    let used_symbolic = symbolic.is_some();
-    #[expect(
-        clippy::result_large_err,
-        reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
-    )]
-    let settled = match (|| {
-        let max_depth = request
-            .max_depth
-            .map(u64::try_from)
-            .transpose()
-            .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
-        let subject =
-            fsl_replay::checked_subject(&request.subject.simulation, checked_proof_bounds)
-                .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
+    let mut explicit = Some(request);
+    let (settled, used_symbolic) = loop {
+        let used_symbolic = symbolic.is_some();
+        let Some(request) = explicit.as_ref() else {
+            return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
+        };
+        let checked_proof_bounds = match copy_proof_bounds(&request.subject.proof_bounds, exec) {
+            Ok(bounds) => bounds,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                    stop,
+                )));
+            }
+        };
+        let max_depth = request.max_depth;
         let clocks = request.temporal_clock_selections.clone();
         let limits = request.limits;
         let state_constraint = request.reductions.constraint.is_some();
-        let run = if let Some(run) = symbolic {
-            run
-        } else {
-            crate::model_check::check_state_graph_with_accounting(
-                request,
-                Some(accounting),
-                &mut *exec,
-            )
-            .map_err(StateGraphPipelineRefusal::Engine)?
-        };
-        *explored = Some(graph_counts(&run));
-        let mut replay = Vec::new();
-        for instances in &run.items {
-            let mut acquired = Vec::new();
-            for instance in instances {
-                let data = (|| {
-                    #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
-                    let mut evidence = evidence_of(&system, claim, instance, exec)
-                        .map_err(|stop| replay_stop(stop, exec))?
-                        .ok_or_else(|| {
-                            ReplayRefusal::Fault(InternalFault::new("analyze", "graph-evidence"))
-                        })?;
-                    #[cfg(feature = "test-support")]
-                    if let Some(alter) = read.alter {
-                        alter(&mut evidence);
-                    }
-                    graph_replay_data(read, &evidence, None, &mut *exec).map_err(|error| *error)
-                })();
-                acquired.push(data);
-            }
-            replay.push(acquired);
-        }
-        let method = fsl_replay::StateGraphMethod {
-            limits,
-            max_depth,
-            seed: run.seed,
-            state_constraint,
-        };
-        crate::model_check::settle_state_graph_run(
-            run,
-            crate::model_check::GraphRunSettlementRequest {
-                method,
-                subject,
-                claims: vec![claim],
-                clocks,
-                replay,
-            },
-            owner,
-            exec,
-            (!used_symbolic).then_some(accounting),
-        )
-    })() {
-        Ok(settled) => settled,
-        Err(StateGraphPipelineRefusal::Engine(
-            crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention {
-                original,
-                failure,
-            },
-        )) => {
-            return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
-        }
-        Err(StateGraphPipelineRefusal::Engine(refusal)) => {
-            return Ok(EngineReport::Refused(model_refusal(refusal, exec)));
-        }
-        Err(StateGraphPipelineRefusal::Settlement {
-            original,
-            refusal,
-            allocation,
-        }) => {
-            return match refusal {
-                fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
-                    Ok(EngineReport::Refused(match allocation {
-                        Some(record) => Refusal::NativeGraphAllocation {
-                            _original: original,
-                            record,
-                        },
-                        None => Refusal::NativeGraphConstruction { original, stop },
-                    }))
-                }
-                refusal => Err(super::AnalyzeRefusal::StateGraphAdmission {
-                    original: Box::new(original),
-                    refusal,
-                }),
+        #[expect(
+            clippy::result_large_err,
+            reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+        )]
+        let settled = match (|| {
+            let max_depth = max_depth
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
+            let subject = fsl_replay::checked_subject(&read.simulation(), checked_proof_bounds)
+                .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
+            let run = if let Some(run) = symbolic.take() {
+                run
+            } else {
+                crate::model_check::check_state_graph_with_accounting(
+                    explicit
+                        .take()
+                        .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?,
+                    Some(accounting),
+                    &mut *exec,
+                )
+                .map_err(StateGraphPipelineRefusal::Engine)?
             };
+            *explored = Some(graph_counts(&run));
+            let mut replay = Vec::new();
+            for instances in &run.items {
+                let mut acquired = Vec::new();
+                for instance in instances {
+                    let data = (|| {
+                        #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
+                        let mut evidence = evidence_of(&system, claim, instance, exec)
+                            .map_err(|stop| replay_stop(stop, exec))?
+                            .ok_or_else(|| {
+                                ReplayRefusal::Fault(InternalFault::new(
+                                    "analyze",
+                                    "graph-evidence",
+                                ))
+                            })?;
+                        #[cfg(feature = "test-support")]
+                        if let Some(alter) = read.alter {
+                            alter(&mut evidence);
+                        }
+                        graph_replay_data(read, &evidence, None, &mut *exec).map_err(|error| *error)
+                    })();
+                    acquired.push(data);
+                }
+                replay.push(acquired);
+            }
+            let method = fsl_replay::StateGraphMethod {
+                limits,
+                max_depth,
+                seed: run.seed,
+                state_constraint,
+            };
+            crate::model_check::settle_state_graph_run(
+                run,
+                crate::model_check::GraphRunSettlementRequest {
+                    method,
+                    subject,
+                    claims: vec![claim],
+                    clocks,
+                    replay,
+                },
+                owner,
+                exec,
+                (!used_symbolic).then_some(accounting),
+            )
+        })() {
+            Ok(settled) => settled,
+            Err(StateGraphPipelineRefusal::Engine(
+                crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention {
+                    original,
+                    failure,
+                },
+            )) => {
+                return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
+            }
+            Err(StateGraphPipelineRefusal::Engine(refusal)) => {
+                return Ok(EngineReport::Refused(model_refusal(refusal, exec)));
+            }
+            Err(StateGraphPipelineRefusal::Settlement {
+                original,
+                refusal,
+                allocation,
+            }) => {
+                return match refusal {
+                    fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
+                        Ok(EngineReport::Refused(match allocation {
+                            Some(record) => Refusal::NativeGraphAllocation {
+                                _original: original,
+                                record,
+                            },
+                            None => Refusal::NativeGraphConstruction { original, stop },
+                        }))
+                    }
+                    refusal => Err(super::AnalyzeRefusal::StateGraphAdmission {
+                        original: Box::new(original),
+                        refusal,
+                    }),
+                };
+            }
+            Err(StateGraphPipelineRefusal::ReplayAllocation { original, record }) => {
+                return Ok(EngineReport::Refused(Refusal::NativeGraphAllocation {
+                    _original: original,
+                    record,
+                }));
+            }
+            Err(
+                StateGraphPipelineRefusal::HorizonOutOfRange
+                | StateGraphPipelineRefusal::AcquisitionShape,
+            ) => {
+                return Ok(EngineReport::Refused(Refusal::Declined(
+                    fsl_replay::ProofRefusalCause::InvalidInput,
+                    fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                    INVALID_VALUE,
+                )));
+            }
+        };
+        if !used_symbolic
+            || !settled
+                .records
+                .iter()
+                .flatten()
+                .any(symbolic_replay_rejected)
+        {
+            break (settled, used_symbolic);
         }
-        Err(StateGraphPipelineRefusal::ReplayAllocation { original, record }) => {
-            return Ok(EngineReport::Refused(Refusal::NativeGraphAllocation {
-                _original: original,
-                record,
-            }));
-        }
-        Err(
-            StateGraphPipelineRefusal::HorizonOutOfRange
-            | StateGraphPipelineRefusal::AcquisitionShape,
-        ) => {
-            return Ok(EngineReport::Refused(Refusal::Declined(
-                fsl_replay::ProofRefusalCause::InvalidInput,
-                fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                INVALID_VALUE,
+        *explored = None;
+        if let Err(stop) = exec.poll() {
+            return Ok(EngineReport::Refused(Refusal::Incomplete(
+                fsl_replay::IncompleteCause::Stopped { stop },
             )));
+        }
+        if read.symbolic == SymbolicSelection::Required {
+            return Ok(symbolic_unavailable());
         }
     };
     let (Some(records), Some(instances)) = (settled.records.first(), settled.run.items.first())
@@ -627,14 +663,18 @@ fn run_with_accounting(
         );
     // This result cause is issued only after concrete replay reproduced every
     // path. Keep those paths for a completed, horizon-open Possible search.
-    let bounded_witness = model_limits.witness_samples == 0 && matches!(
-        record.value().native_value(),
-        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. })
-    ) && matches!(
-        &instance.outcome,
-        StateGraphOutcome::WitnessedUnchecked { end: fsl_replay::RunEnd::Completed, open, .. }
-            if open.len() == 1 && open.contains(&fsl_replay::OpenCause::MaxDepth)
-    );
+    let bounded_witness = model_limits.witness_samples == 0
+        && matches!(
+            record.value().native_value(),
+            TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. }
+            )
+        )
+        && matches!(
+            &instance.outcome,
+            StateGraphOutcome::WitnessedUnchecked { end: fsl_replay::RunEnd::Completed, open, .. }
+                if open.len() == 1 && open.contains(&fsl_replay::OpenCause::MaxDepth)
+        );
     let witnessed = proved_witness || bounded_witness;
     let wire = spelled.and_then(Result::ok);
     if (refuted || witnessed) && wire.is_none() {
@@ -673,6 +713,18 @@ fn run_with_accounting(
         checker: None,
     }));
     Ok(super::reference_output::graph(&system, report, exec))
+}
+
+fn symbolic_replay_rejected(record: &fsl_replay::StateGraphRecord) -> bool {
+    record.stop().is_none()
+        && matches!(
+            record.value().native_value(),
+            TerminalValue::Failed
+                | TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::ReplayParity(_)
+                        | fsl_replay::InconclusiveCause::ReplayRefused(_)
+                )
+        )
 }
 
 /// The replay refusal of a kernel `stop` met while preparing the replay: its
@@ -1606,7 +1658,9 @@ fn timed_path_state_key(
             ))
         }
         fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
-            ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+            ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(
+                failure.0,
+            ))
         }
         _ => ZoneCheckRefusal::Fault("state-graph-undefined-key"),
     })

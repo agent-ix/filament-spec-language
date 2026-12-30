@@ -1582,6 +1582,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
+ "nix",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1589,6 +1590,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smallvec",
+ "tempfile",
  "thiserror",
 ]
 
