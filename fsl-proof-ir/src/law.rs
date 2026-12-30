@@ -267,7 +267,7 @@ impl<'a> CatalogLaw<'a> {
             && (!source.kind().is_ordered() || inner.kind().is_ordered())
             && inner
                 .element()
-                .try_eq_bounded(result.element(), bounds, storage)?)
+                .try_eq_bounded(result.element(), bounds)?)
     }
 
     pub(crate) fn admits_sum(
@@ -327,8 +327,8 @@ impl<'a> CatalogLaw<'a> {
                     _ => return Ok(false),
                 };
                 self.rounding_mode() == Some(rounding)
-                    && source.domain.try_eq_bounded(summand, bounds, storage)?
-                    && summand.try_eq_bounded(total, bounds, storage)?
+                    && source.domain.try_eq_bounded(summand, bounds)?
+                    && summand.try_eq_bounded(total, bounds)?
             }
             _ => false,
         })
@@ -514,7 +514,7 @@ impl ExactApplication<'_> {
             Self::IntegerEquality(_) if result == &ValueType::Boolean && operands.len() == 2 => {
                 match (operands.next(), operands.next()) {
                     (Some(left), Some(right)) if is_integer(left) && is_integer(right) => {
-                        left.try_eq_bounded(right, bounds, storage)?
+                        left.try_eq_bounded(right, bounds)?
                     }
                     _ => false,
                 }
@@ -526,13 +526,13 @@ impl ExactApplication<'_> {
             }
             Self::OptionValue if operands.len() == 1 => match operands.next() {
                 Some(ValueType::Option(option)) => {
-                    option.payload().try_eq_bounded(result, bounds, storage)?
+                    option.payload().try_eq_bounded(result, bounds)?
                 }
                 _ => false,
             },
             Self::Rational(application) => application.admits(operands, result),
             Self::Decimal(application) => {
-                return application.admits(operands, result, bounds, storage);
+                return application.admits(operands, result, bounds);
             }
             Self::RationalNarrow => {
                 matches!(result, ValueType::Rational(_))
@@ -564,7 +564,7 @@ impl ExactApplication<'_> {
                     return Ok(false);
                 }
                 for element in operands {
-                    if !element.try_eq_bounded(target.element(), bounds, storage)? {
+                    if !element.try_eq_bounded(target.element(), bounds)? {
                         return Ok(false);
                     }
                 }
@@ -586,10 +586,10 @@ impl ExactApplication<'_> {
             Self::CollectionContains if result == &ValueType::Boolean && operands.len() == 2 => {
                 match (operands.next(), operands.next()) {
                     (Some(ValueType::Collection(collection)), Some(item)) => {
-                        collection.element().try_eq_bounded(item, bounds, storage)?
+                        collection.element().try_eq_bounded(item, bounds)?
                     }
                     (Some(ValueType::Map(map)), Some(item)) => {
-                        map.key().try_eq_bounded(item, bounds, storage)?
+                        map.key().try_eq_bounded(item, bounds)?
                     }
                     _ => false,
                 }
@@ -597,7 +597,7 @@ impl ExactApplication<'_> {
             Self::CollectionConvert if operands.len() == 1 => match (operands.next(), result) {
                 (Some(ValueType::Collection(source)), ValueType::Collection(target)) => source
                     .element()
-                    .try_eq_bounded(target.element(), bounds, storage)?,
+                    .try_eq_bounded(target.element(), bounds)?,
                 _ => false,
             },
             Self::CollectionFlatten if operands.len() == 1 => match (operands.next(), result) {
@@ -606,7 +606,7 @@ impl ExactApplication<'_> {
                         ValueType::Collection(inner) => {
                             inner
                                 .element()
-                                .try_eq_bounded(target.element(), bounds, storage)?
+                                .try_eq_bounded(target.element(), bounds)?
                         }
                         _ => false,
                     }
@@ -620,7 +620,7 @@ impl ExactApplication<'_> {
                             && target.kind() == kind
                             && source
                                 .element()
-                                .try_eq_bounded(target.element(), bounds, storage)?
+                                .try_eq_bounded(target.element(), bounds)?
                     }
                     _ => false,
                 }
@@ -635,8 +635,8 @@ impl ExactApplication<'_> {
                         source.kind() == target.kind()
                             && source
                                 .element()
-                                .try_eq_bounded(target.element(), bounds, storage)?
-                            && source.element().try_eq_bounded(probe, bounds, storage)?
+                                .try_eq_bounded(target.element(), bounds)?
+                            && source.element().try_eq_bounded(probe, bounds)?
                     }
                     _ => false,
                 }
@@ -792,7 +792,7 @@ impl ExactApplication<'_> {
                 Self::TimestampEquality(operator),
                 [left @ Value::Timestamp(_), right @ Value::Timestamp(_)],
             ) => {
-                return match planned_equality(left, right, bounds, storage) {
+                return match planned_equality(left, right, bounds) {
                     Outcome::Completed(equal) => {
                         Ok(Some(Value::Boolean(operator.apply_to_equality(equal))))
                     }
@@ -808,13 +808,13 @@ impl ExactApplication<'_> {
                     .ok_or(Stop::Semantic(SemanticStop::Undefined(
                         filament_exact::Undefined::NoneValue,
                     )))?;
-                return payload.checked_copy(bounds, storage).map(Some);
+                return payload.checked_copy(bounds).map(Some);
             }
             (Self::Rational(application), operands) => {
                 return application.evaluate(operands, target, bounds, storage);
             }
             (Self::ReferenceUpcast, [value @ Value::Reference(_)]) => {
-                return value.checked_copy(bounds, storage).map(Some);
+                return value.checked_copy(bounds).map(Some);
             }
             (Self::CollectionLiteral(kind), elements) => {
                 let ValueType::Collection(target) = target else {
@@ -832,7 +832,7 @@ impl ExactApplication<'_> {
                     storage,
                 )?;
                 for element in elements {
-                    occurrences.push(element.checked_copy(bounds, storage)?);
+                    occurrences.push(element.checked_copy(bounds)?);
                 }
                 return fsl_eval_kernel::collections::literal(
                     target,
@@ -881,8 +881,8 @@ impl ExactApplication<'_> {
                 let ValueType::Rational(domain) = target else {
                     return Ok(None);
                 };
-                if target.admits(value, bounds, storage)? {
-                    return Ok(Some(value.checked_copy(bounds, storage)?));
+                if target.admits(value, bounds)? {
+                    return Ok(Some(value.checked_copy(bounds)?));
                 }
                 let target =
                     StorageBox::admitted(domain.checked_copy(bounds, storage)?, bounds, storage)?;

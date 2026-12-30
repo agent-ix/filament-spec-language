@@ -102,7 +102,7 @@ impl<'program, 'source> State<'program, 'source> {
                         self.native
                             .accumulator()
                             .ok_or(ValueCollectionHalt::Fault("fold-accumulator-missing"))?
-                            .checked_copy(scope.0, scope.1)?,
+                            .checked_copy(scope.0)?,
                     )
                 } else {
                     None
@@ -123,7 +123,7 @@ impl<'program, 'source> State<'program, 'source> {
                     let mapped_type = ValueType::collection(
                         CollectionType::new(
                             outer.kind(),
-                            body.checked_copy(scope.0, scope.1)?,
+                            body.checked_copy(scope.0)?,
                             mapped_bound,
                         ),
                         scope.0,

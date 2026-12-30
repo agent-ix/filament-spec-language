@@ -332,7 +332,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                                 };
                                 value
                             } else {
-                                value.checked_copy(bounds, storage)?
+                                value.checked_copy(bounds)?
                             };
                             advancing = Some((iteration, Some(result)));
                         } else {
@@ -376,7 +376,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                 Op::Const(constant) => program
                     .constant(*constant)
                     .ok_or_else(invalid)?
-                    .checked_copy(bounds, storage)?,
+                    .checked_copy(bounds)?,
                 Op::Apply(law_id) => {
                     let Some(Law::Catalog(law)) = program.law(*law_id) else {
                         return Err(invalid().into());
@@ -628,7 +628,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         (OperationId::CollectionFold, [seed]) => Some(
                             value_at(&slots, *seed, bounds, invalid())?
                                 .1
-                                .checked_copy(bounds, storage)?,
+                                .checked_copy(bounds)?,
                         ),
                         (OperationId::CollectionFold, _) | (_, [_, ..]) => {
                             return Err(invalid().into())
@@ -658,7 +658,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                     let payload = union
                         .payload()
                         .iter()
-                        .map(|value| value.checked_copy(bounds, storage));
+                        .map(|value| value.checked_copy(bounds));
                     let next = enter_region(
                         program,
                         selected,

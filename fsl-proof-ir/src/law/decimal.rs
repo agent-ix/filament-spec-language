@@ -49,7 +49,6 @@ impl DecimalApplication {
         mut operands: impl ExactSizeIterator<Item = &'a ValueType>,
         target: &ValueType,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<bool, Stop> {
         if matches!(self, Self::Order(_)) {
             return Ok(matches!(target, ValueType::Boolean)
@@ -66,8 +65,8 @@ impl DecimalApplication {
             Self::Binary(_, mode) if operands.len() == 2 && decimal.rounding() == mode => {
                 let left = operands.next().expect("binary has two operands");
                 let right = operands.next().expect("binary has two operands");
-                left.try_eq_bounded(target, bounds, storage)?
-                    && right.try_eq_bounded(target, bounds, storage)?
+                left.try_eq_bounded(target, bounds)?
+                    && right.try_eq_bounded(target, bounds)?
             }
             Self::Round(mode) if operands.len() == 1 && decimal.rounding() == mode => {
                 match operands.next() {

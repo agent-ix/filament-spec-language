@@ -226,7 +226,6 @@ impl<'program, 'source> Reifier<'program, 'source> {
                             supplied.exact(),
                             retained,
                             self.bounds,
-                            self.storage,
                         ))? {
                             return Err(TransportError::TraversalOrder(id));
                         }
@@ -308,6 +307,6 @@ impl<'program, 'source> Reifier<'program, 'source> {
         if expected != value.shape {
             return Err(TransportError::Domain(value.shape));
         }
-        Ok(value.exact.checked_copy(self.bounds, self.storage)?)
+        Ok(value.exact.checked_copy(self.bounds)?)
     }
 }

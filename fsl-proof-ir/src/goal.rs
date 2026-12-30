@@ -30,7 +30,7 @@ fn check_reached_value<'source>(
             TransportError::MissingObservation(_) => refuse(DiagnosticCode::MissingMember).into(),
             _ => refuse(DiagnosticCode::InvalidProgram).into(),
         })?;
-    } else if !site.read().domain().admits(value, bounds, storage)? {
+    } else if !site.read().domain().admits(value, bounds)? {
         return Err(refuse(DiagnosticCode::InvalidProgram).into());
     }
     Ok(())
