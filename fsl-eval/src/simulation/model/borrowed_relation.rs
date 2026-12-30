@@ -585,7 +585,7 @@ impl BorrowedRelation<'_, '_> {
                     }
                     _ => {
                         self.layout
-                            .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
+                            .apply_updates(parent, effects, out, eval.bounds())
                             .map_err(|error| match error.code {
                                 RowLayoutErrorCode::Allocation => {
                                     ExpansionFailure::allocation(parent.bytes().len())
