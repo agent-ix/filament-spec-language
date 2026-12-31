@@ -5802,7 +5802,6 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 self.validate_fixed_value(row, &packed_field.value, offset)?;
                 self.read_fixed_value(row, &packed_field.value, offset)
             }
-            _ => Err(fail(RowLayoutErrorCode::UnsupportedDomain)),
         }
     }
 
@@ -7980,7 +7979,6 @@ mod tests {
         let object = filament_exact::ObjectId::construct("member".to_owned(), &bounds, &storage)
             .expect("test object id is checked");
         ObjectReference::construct(universe, object_type, object)
-            .expect("test object reference is admitted")
     }
 
     fn object_reference_to(type_name: &str) -> ObjectReference {
