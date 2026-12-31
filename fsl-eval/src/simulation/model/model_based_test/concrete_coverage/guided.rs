@@ -325,25 +325,31 @@ fn run_guided(
         selected: Vec::new(),
         selected_models: Vec::new(),
     };
-    let roots = if suite.stopped.is_none() && request.candidate_cases > 0 {
+    let root_domains = if suite.stopped.is_none() && request.candidate_cases > 0 {
         match check_model_bounds(system, request.coverage.position_limit, ctx)
             .and_then(|()| system.rooted_domains(ctx).map_err(NotSimulated::from))
         {
-            Ok(root_domains) => root_domains
-                .iter()
-                .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
-                .collect::<Vec<_>>(),
+            Ok(root_domains) => Some(root_domains),
             Err(cause) => {
                 suite.stopped = Some(GuidedSuiteStop::Replay {
                     ordinal: 0,
                     cause: Box::new(ModelSampleError::from(cause)),
                 });
-                Vec::new()
+                None
             }
         }
     } else {
-        Vec::new()
+        None
     };
+    let roots = root_domains
+        .as_ref()
+        .map(|root_domains| {
+            root_domains
+                .iter()
+                .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let mut timings = GuidedSuiteTimings::default();
     let memo = WalkMemo::new();
     let catalog = PreparedTransitionCatalog::from_parts(
