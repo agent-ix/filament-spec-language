@@ -658,8 +658,9 @@ pub enum NativeFiniteCode {
         /// Valid identities in canonical order.
         identities: Vec<NativeReferenceIdentity>,
     },
-    /// `None = 0`; `Some(value) = 1 + inner_code(value)`.
-    OptionalNoneThenPayloadPlusOne {
+    /// Two-bit tag: `Null = 0`, `None = 1`, `Some = 2`, `3` invalid; Some is
+    /// followed by the recursively encoded payload.
+    OptionalNullNoneSome {
         /// Injective payload code.
         /// This is a triomphe Arc so the fallible projector can report
         /// allocation failure rather than abort while building nested code.
@@ -818,7 +819,7 @@ fn native_finite_code(
                 identities,
             }
         }
-        PackedValueCode::Option { payload } => NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
+        PackedValueCode::Option { payload } => NativeFiniteCode::OptionalNullNoneSome {
             inner: try_shared(native_finite_code(payload, references)?)?,
         },
     })
@@ -1218,11 +1219,9 @@ fn try_finite_code(
             target: target.clone(),
             identities: try_copy_vec(identities)?,
         },
-        NativeValueDomain::Optional { inner, .. } => {
-            NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
-                inner: try_shared(try_finite_code(inner)?)?,
-            }
-        }
+        NativeValueDomain::Optional { inner, .. } => NativeFiniteCode::OptionalNullNoneSome {
+            inner: try_shared(try_finite_code(inner)?)?,
+        },
     })
 }
 
@@ -4076,7 +4075,7 @@ mod packed_view_tests {
         assert!(view_field.optional);
         assert_eq!(
             view_field.finite_code,
-            NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
+            NativeFiniteCode::OptionalNullNoneSome {
                 inner: triomphe::Arc::new(NativeFiniteCode::BooleanZeroOne),
             }
         );

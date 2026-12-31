@@ -1042,10 +1042,12 @@ fn lower_expression(
         NativeExpression::Literal(literal) => literal_value(builder, literal, domain, ir)?,
         NativeExpression::Present(value) => {
             let value = prior_value(*value)?;
-            let present =
-                builder
-                    .ins()
-                    .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, value, 0);
+            let some = wide_constant(builder, u128::from(OPTION_SOME_TAG));
+            let present = builder.ins().icmp(
+                cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThanOrEqual,
+                value,
+                some,
+            );
             builder.ins().uextend(types::I128, present)
         }
         NativeExpression::Unwrap(_) => return Err(CompileError::MalformedIr),
@@ -1110,7 +1112,8 @@ fn lower_expression(
         }
         NativeExpression::Some(value) => {
             let value = prior_value(*value)?;
-            builder.ins().iadd_imm(value, 1)
+            let some = wide_constant(builder, u128::from(OPTION_SOME_TAG));
+            builder.ins().iadd(value, some)
         }
         NativeExpression::Local(slot) => load_local(builder, *locals, *slot)?,
         NativeExpression::Coerce {
@@ -1889,5 +1892,73 @@ mod option_tag_tests {
             4,
             "compiled read returns Some(true)"
         );
+    }
+
+    #[test]
+    fn native_some_and_present_use_null_none_some_rank_order() {
+        let (ir, _) = option_frame(false);
+        let locus = ir.operations[0].locus.clone();
+        let bool_domain = NativeValueDomain::Boolean;
+        let option_domain = NativeValueDomain::Optional {
+            inner: Box::new(bool_domain.clone()),
+            depth: 1,
+        };
+        let clause = |source_domain, expression, result_domain| NativeClause {
+            name: "option rank operation".to_owned(),
+            identity: node_key("option-rank-operation"),
+            locus: locus.clone(),
+            parameters: vec![fsl_eval::simulation::NativeParameter {
+                name: Some("value".to_owned()),
+                declaration: None,
+                slot: 0,
+                domain: source_domain.clone(),
+            }],
+            nodes: vec![
+                NativeExpressionNode {
+                    expression: NativeExpression::Local(0),
+                    domain: source_domain,
+                    locus: locus.clone(),
+                },
+                NativeExpressionNode {
+                    expression,
+                    domain: result_domain,
+                    locus: locus.clone(),
+                },
+            ],
+            root: 1,
+        };
+        let some_clause = clause(
+            bool_domain,
+            NativeExpression::Some(0),
+            option_domain.clone(),
+        );
+        let present_clause = clause(
+            option_domain,
+            NativeExpression::Present(0),
+            NativeValueDomain::Boolean,
+        );
+        let mut meter = Meter;
+        let compiled = super::CompiledClauses::predicates(
+            &ir,
+            &mut meter,
+            vec![&some_clause, &present_clause],
+        )
+        .expect("option rank expressions compile");
+        let mut output = [0_u128];
+        compiled
+            .ranks(0, &[], &[0], 0, &mut output)
+            .expect("Some(false) evaluates");
+        assert_eq!(output[0], OPTION_SOME_TAG as u128);
+        compiled
+            .ranks(0, &[], &[1], 0, &mut output)
+            .expect("Some(true) evaluates");
+        assert_eq!(output[0], OPTION_SOME_TAG as u128 + 1);
+
+        for (rank, expected) in [(0, 0), (1, 0), (2, 1), (3, 1)] {
+            compiled
+                .ranks(1, &[], &[rank], 0, &mut output)
+                .expect("Present evaluates");
+            assert_eq!(output[0], expected, "Present rank {rank}");
+        }
     }
 }

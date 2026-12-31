@@ -5039,83 +5039,6 @@ impl PackedLayout {
         Ok(())
     }
 
-    fn validate_active_object(
-        &self,
-        row: RowRef<'_>,
-        object_bit_offset: usize,
-        object: &PackedObject,
-        variant_index: usize,
-    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
-        let variant = object.variants.get(variant_index).ok_or_else(invalid)?;
-        let mut field_offset = object_bit_offset
-            .checked_add(1)
-            .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        let payload_start = field_offset;
-        for (field_index, field) in variant.fields.iter().enumerate() {
-            let value_offset = field_offset
-                .checked_add(usize::from(field.optional))
-                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-            let present = if field.optional {
-                read_row_bit(row.bytes(), field_offset)
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
-            } else {
-                true
-            };
-            let width = field
-                .value
-                .bit_len()
-                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-            if !present {
-                if !row_bits_are_zero(row.bytes(), value_offset, width)
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
-                {
-                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
-                }
-            } else {
-                match &field.value {
-                    PackedValueType::Dynamic(value_type) => {
-                        let ordinal = usize::try_from(
-                            read_row_bits(row.bytes(), value_offset, 64).ok_or_else(|| {
-                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
-                            })?,
-                        )
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                        let payload = row.payload_at(ordinal).map_err(Self::row_error)?;
-                        let field_binding: [u8; 4] = payload
-                            .get(..4)
-                            .ok_or_else(invalid)?
-                            .try_into()
-                            .map_err(|_| invalid())?;
-                        if u32::from_le_bytes(field_binding)
-                            != u32::try_from(field_index).map_err(|_| invalid())?
-                        {
-                            return Err(invalid());
-                        }
-                        self.payload_value(payload, value_type)?;
-                        self.validate_payload_tree(payload, value_type)?;
-                    }
-                    value_type => self.validate_fixed_value(row, value_type, value_offset)?,
-                }
-            }
-            field_offset = field_offset
-                .checked_add(field.bit_len().ok_or_else(invalid)?)
-                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        }
-        let used = field_offset
-            .checked_sub(payload_start)
-            .ok_or_else(invalid)?;
-        let unused = object.payload_bits.checked_sub(used).ok_or_else(invalid)?;
-        if !row_bits_are_zero(row.bytes(), field_offset, unused)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
-        {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
-        }
-        Ok(())
-    }
-
     fn visit_fixed_children<'a>(
         &'a self,
         row: RowRef<'a>,
@@ -5658,30 +5581,24 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if selected_variant != descriptor.variant {
             return Err(fail(RowLayoutErrorCode::UnknownTarget));
         }
-        self.validate_active_object(row, descriptor.object_bit_offset, object, selected_variant)?;
         let payload_start = variant_offset
             .checked_add(usize::from(object.type_bits))
             .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
-        let used = selected.fields.iter().try_fold(0usize, |used, field| {
-            used.checked_add(
-                field
-                    .bit_len()
-                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?,
-            )
-            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))
-        })?;
         let unused = object
             .payload_bits
-            .checked_sub(used)
+            .checked_sub(selected.bit_len)
             .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
         let unused_start = payload_start
-            .checked_add(used)
+            .checked_add(selected.bit_len)
             .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
         if !row_bits_are_zero(row.bytes(), unused_start, unused)
             .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
         {
             return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
         }
+        // A prepared scalar read validates the selected object and target
+        // field only. Whole-row and sibling-field validation happens before
+        // publication, not on every field lookup.
         let mut offset = descriptor.bit_offset;
         if packed_field.optional {
             let present = read_row_bit(row.bytes(), offset)
@@ -11164,6 +11081,49 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
+    fn prepared_scalar_read_validates_target_without_scanning_dynamic_siblings() {
+        use fsl_eval_kernel::row_view::{RowBuffer, ValueRef};
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_two_field_layout(bounds);
+            let first_payload = layout
+                .payload_for_value(&Value::Boolean(true), 0, bounds)
+                .expect("first field payload encodes");
+            let mut bytes = vec![0; layout.row_schema().byte_len()];
+            set_row_bit(&mut bytes, 0, true).expect("object presence bit fits");
+            set_row_bits(&mut bytes, 1, 64, 0).expect("first payload index fits");
+            set_row_bits(&mut bytes, 65, 64, 99).expect("bad sibling payload index fits");
+            let mut buffer = RowBuffer::new();
+            buffer
+                .try_extend_from_slice(&bytes)
+                .expect("fixed row bytes reserve");
+            buffer
+                .try_push_payload(&first_payload)
+                .expect("first field payload reserves");
+            let row = buffer
+                .try_row(layout.row_schema())
+                .expect("row shape is admitted; payload references are checked on use");
+            let first = layout
+                .field(layout.row_schema().field_id(0))
+                .expect("first field handle");
+            let second = layout
+                .field(layout.row_schema().field_id(1))
+                .expect("second field handle");
+            assert_eq!(
+                layout.read(row, &first),
+                Ok(ValueRef::Bool(true)),
+                "a scalar lookup validates only its selected payload"
+            );
+            assert_eq!(
+                layout.read(row, &second).unwrap_err().code,
+                RowLayoutErrorCode::InvalidLength,
+                "the malformed selected payload is still refused"
+            );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
     fn semantic_row_arena_retains_payloads_and_compares_contents_across_owners() {
         use fsl_eval_kernel::row_view::RowBuffer;
 
@@ -12047,7 +12007,7 @@ mod tests {
         assert!(!nested_field.optional);
         assert!(matches!(
             &nested_field.finite_code,
-            NativeFiniteCode::OptionalNoneThenPayloadPlusOne { .. }
+            NativeFiniteCode::OptionalNullNoneSome { .. }
         ));
         assert_optional_row(&nested_packed);
         nested_packed

@@ -133,14 +133,22 @@ fn project_code<S: ValueSink<Error = ModelKeyError>>(
     use NativeValueDomain as Domain;
     let scalar = match domain {
         Domain::Optional { inner, .. } => {
-            return tagged(sink, "option", |sink| {
-                sink.name("value")?;
-                match bits {
-                    0 => sink.scalar(Scalar::Null),
-                    n if n & 1 == 1 => project_code(sink, inner, n >> 1, typing, ctx),
-                    _ => Err(INVALID),
-                }
-            })
+            let (tag, payload) = option_parts(bits)?;
+            return match tag {
+                OptionTag::Null => sink.scalar(Scalar::Null),
+                OptionTag::None => tagged(sink, "option", |sink| {
+                    sink.name("value")?;
+                    sink.scalar(Scalar::Null)?;
+                    sink.name("type")?;
+                    sink.scalar(Scalar::Null)
+                }),
+                OptionTag::Some => tagged(sink, "option", |sink| {
+                    sink.name("value")?;
+                    project_code(sink, inner, payload, typing, ctx)?;
+                    sink.name("type")?;
+                    project_code(sink, inner, payload, typing, ctx)
+                }),
+            };
         }
         Domain::Reference { identities, .. } => {
             let index = usize::try_from(bits).map_err(|_| INVALID)?;
@@ -173,4 +181,38 @@ fn project_code<S: ValueSink<Error = ModelKeyError>>(
         _ => return Err(INVALID),
     };
     project_value(sink, &scalar, typing, None, false)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OptionTag {
+    Null,
+    None,
+    Some,
+}
+
+fn option_parts(bits: u128) -> Result<(OptionTag, u128), ModelKeyError> {
+    let payload = bits >> 2;
+    let tag = match bits & 0b11 {
+        0 if payload == 0 => OptionTag::Null,
+        1 if payload == 0 => OptionTag::None,
+        2 => OptionTag::Some,
+        _ => return Err(INVALID),
+    };
+    Ok((tag, payload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{option_parts, OptionTag};
+
+    #[test]
+    fn packed_option_projection_distinguishes_null_none_and_some_tags() {
+        assert_eq!(option_parts(0), Ok((OptionTag::Null, 0)));
+        assert_eq!(option_parts(1), Ok((OptionTag::None, 0)));
+        assert_eq!(option_parts(2), Ok((OptionTag::Some, 0)));
+        assert_eq!(option_parts(3), Err(super::INVALID));
+        assert_eq!(option_parts(6), Ok((OptionTag::Some, 1)));
+        assert_eq!(option_parts(4), Err(super::INVALID), "Null has no payload");
+        assert_eq!(option_parts(5), Err(super::INVALID), "None has no payload");
+    }
 }

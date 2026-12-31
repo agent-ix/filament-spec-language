@@ -1334,12 +1334,12 @@ fn live_parameter_ranks(
         NativeValueDomain::Optional { inner, .. } => {
             match live_parameter_ranks(inner, layout, state)? {
                 ParameterRanks::Dense(len) => {
-                    ParameterRanks::Dense(len.checked_add(1).ok_or_else(broken)?)
+                    ParameterRanks::Dense(len.checked_add(2).ok_or_else(broken)?)
                 }
                 ParameterRanks::LiveReferences(inner) => {
-                    let mut ranks = vec![0];
+                    let mut ranks = vec![0, 1];
                     for rank in inner {
-                        ranks.push(rank.checked_add(1).ok_or_else(broken)?);
+                        ranks.push(rank.checked_add(2).ok_or_else(broken)?);
                     }
                     ParameterRanks::LiveReferences(ranks)
                 }
@@ -2039,17 +2039,35 @@ pub(super) fn broken() -> RunError {
 mod tests {
     use super::super::verifier::NativeModelProviderError;
     use super::{
-        invariant_order, meter_table, receiver_order, CompiledClauses, CompiledFrames,
-        PreparedNativeModel, ReceiverParameterOrder,
+        invariant_order, live_parameter_ranks, meter_table, receiver_order, CompiledClauses,
+        CompiledFrames, ParameterRanks, PreparedNativeModel, ReceiverParameterOrder,
     };
     use fsl_eval::simulation::{
         NativeInitialStates, NativeIrNodeIdentity, NativeKernelPreparationCapability,
         NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr,
         NativeObjectIdentity, NativeObjectLayout, NativeOperation, NativeSourceLocus,
-        NativeStateLayout, NativeVariantLayout,
+        NativeStateLayout, NativeValueDomain, NativeVariantLayout,
     };
     use ix_trace_rs::trace;
     use std::sync::Arc;
+
+    #[test]
+    fn optional_parameter_ranks_reserve_distinct_null_and_none_values() {
+        let domain = NativeValueDomain::Optional {
+            inner: Box::new(NativeValueDomain::Boolean),
+            depth: 1,
+        };
+        let layout = NativeStateLayout {
+            objects: Vec::new(),
+            references: Vec::new(),
+            bit_len: 0,
+        };
+        assert_eq!(
+            live_parameter_ranks(&domain, &layout, &[]).expect("finite option ranks"),
+            ParameterRanks::Dense(4),
+            "Null, None, Some(false), and Some(true) have separate ranks"
+        );
+    }
 
     #[derive(Default)]
     struct PreparationUsage {
