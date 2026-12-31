@@ -37,6 +37,17 @@ fn check_ordered<R>(
     max_depth: Option<usize>,
     inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
 ) -> R {
+    check_ordered_with_options(roots, maximum, max_depth, None, Default::default(), inspect)
+}
+
+fn check_ordered_with_options<R>(
+    roots: &[(&str, i64)],
+    maximum: i64,
+    max_depth: Option<usize>,
+    spill: Option<u64>,
+    reductions: fsl_route::reductions::Reductions,
+    inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
+) -> R {
     let document = counter::document(false);
     let body = format!(
         "{CONTRACT}invariant Bounded using v on M::Counter at current {{ self.value <= {maximum} }}\n"
@@ -74,8 +85,8 @@ fn check_ordered<R>(
             max_depth,
             limits: ModelCheckLimits::default(),
             fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            reductions: Default::default(),
+            spill_memory_ceiling_bytes: spill,
+            reductions,
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
@@ -180,6 +191,50 @@ fn explorer_handoff_preserves_the_requested_depth_horizon() {
             assert_eq!(stats.product_edges, 1);
         });
     });
+}
+
+#[trace("FR-126-AC-34", "FR-127-AC-22")]
+#[test]
+fn explorer_handoff_preserves_the_spilled_counterexample() {
+    check_ordered_with_options(
+        &[("root", 0)],
+        2,
+        None,
+        Some(64 * 1024),
+        Default::default(),
+        assert_materialized_witness,
+    );
+}
+
+#[trace("FR-126-AC-26", "FR-127-AC-22")]
+#[test]
+fn explorer_handoff_preserves_the_partial_order_counterexample() {
+    check_ordered_with_options(
+        &[("root", 0)],
+        2,
+        None,
+        None,
+        fsl_route::reductions::Reductions {
+            partial_order: true,
+            ..Default::default()
+        },
+        assert_materialized_witness,
+    );
+}
+
+fn assert_materialized_witness(
+    bound: fsl_engine_explicit::model_check::ModelBoundOutcome<'_>,
+    _: &str,
+) {
+    let (_, _, _, outcome) = bound.into_parts();
+    let witness = match outcome {
+        RuntimeOutcome::Exploration(
+            ModelCheckOutcome::ViolatedUnchecked { counterexample, .. }
+            | ModelCheckOutcome::Violated { counterexample, .. },
+        ) => counterexample,
+        other => panic!("expected a finite exact counterexample: {other:?}"),
+    };
+    assert_witness(&witness, 0, &["1", "2", "3"]);
 }
 
 #[trace("FR-951-AC-2", "FR-127-AC-22")]

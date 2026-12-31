@@ -1164,7 +1164,11 @@ fn check_model_with_probe<'a>(
         ctx,
     );
     settle_run(result, ctx).map(|mut run| {
-        if run.binding.is_none() {
+        if run
+            .binding
+            .as_ref()
+            .is_none_or(|binding| binding.history.is_none())
+        {
             run.outcome = run.outcome.with_evidence_mode(evidence);
         }
         run.execution_class = combine_execution_classes(run.execution_class, *execution_class);
@@ -1229,7 +1233,7 @@ fn decide_model<'a>(
         }
     }
     if !request.reductions.is_empty() {
-        return first_refuted_instance(request.limits, |cap, limits, listed| {
+        let run = first_refuted_instance(request.limits, |cap, limits, listed| {
             check_reduced(
                 &request,
                 evidence,
@@ -1241,10 +1245,11 @@ fn decide_model<'a>(
                 execution_class,
                 ctx,
             )
-        });
+        })?;
+        return Ok(bind_exact_run(request, evidence, run));
     }
     let mut native_meter = PreparationMeter::new(native_limits, ctx.bounds());
-    let mut run = first_refuted_instance(request.limits, |cap, limits, listed| {
+    let run = first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
             evidence,
@@ -1261,10 +1266,31 @@ fn decide_model<'a>(
             ctx,
         )
     })?;
-    if let Some(binding) = &mut run.binding {
-        binding.subject = Some(request.subject);
+    Ok(bind_exact_run(request, evidence, run))
+}
+
+#[implements("FR-127-AC-22")]
+fn bind_exact_run<'a>(
+    request: ModelCheckRequest<'a>,
+    evidence: EvidenceMode,
+    mut run: ModelCheckRun<'a>,
+) -> ModelCheckRun<'a> {
+    if run.system.is_some() && request.fingerprint.is_none() && !evidence.is_checked() {
+        let claim = ModelCheckRequest::check_item(&request.item, None);
+        run.binding = match (run.binding, claim) {
+            (Some(mut binding), _) => {
+                binding.subject = Some(request.subject);
+                Some(binding)
+            }
+            (None, Some(claim)) => Some(RunSettlementBinding {
+                subject: Some(request.subject),
+                claim,
+                history: None,
+            }),
+            (None, None) => None,
+        };
     }
-    Ok(run)
+    run
 }
 
 /// FR-125: the reported instance of a refuted item is the first refuted
