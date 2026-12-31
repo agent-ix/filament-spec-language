@@ -212,7 +212,7 @@ impl CanonicalSegments for ProductRows {
                 self.segment_arenas
                     .lock()
                     .map_err(|_| ModelRowError::UnknownRow)?
-                    .insert(owner_id, arena);
+                    .insert(owner_id, Arc::clone(&arena));
                 return Ok(location);
             }
         }
@@ -650,12 +650,11 @@ mod tests {
     use super::*;
     use crate::counter::{self, CounterStarts as _};
     use filament_semantic_value::checking::CheckMode;
-    use fsl_eval::simulation::model::{ExpansionScratch, ModelSystem};
+    use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::runtime_contract::{
-        ActionKernel, ExpansionEvent, ExpansionFailure, SuccessorSink,
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
     };
-    use fsl_eval::simulation::test_route::with_ctx;
-    use fsl_eval::simulation::TransitionSystem;
+    use fsl_eval::simulation::{test_route::with_ctx, ExpansionFailure, TransitionSystem};
     use ix_trace_rs::trace;
 
     struct PublishDuplicates<'publisher, 'p, 'r, 's, 'm> {
@@ -690,7 +689,7 @@ mod tests {
             let CheckedStepDiscovery::New(id, ()) = first else {
                 panic!("first producer step is a miss")
             };
-            assert_eq!(duplicate, CheckedStepDiscovery::Existing(id));
+            assert!(matches!(duplicate, CheckedStepDiscovery::Existing(found) if found == id));
             self.published.push(id);
             Ok(())
         }
@@ -769,7 +768,7 @@ mod tests {
                     )?;
                     step_misses = sink.misses;
                     step_ids.extend(sink.published);
-                    Ok::<_, RowKeyExpansionError>(())
+                    Ok::<_, ExpansionFailure>(())
                 })
                 .expect("retained parent reopens after root loan ends");
             assert_eq!(step_misses, 2);
@@ -787,7 +786,10 @@ mod tests {
                     Ok::<_, RowKeyExpansionError>(discovery)
                 })
                 .expect("duplicate root loan completes");
-            assert_eq!(duplicate, CheckedStepDiscovery::Existing(root_id));
+            assert!(matches!(
+                duplicate,
+                CheckedStepDiscovery::Existing(found) if found == root_id
+            ));
             assert_eq!(root_misses, 1, "duplicate root skips its miss hook");
             let root_row_id = store.row_id(root_id).expect("root row mapping");
             let step_row_id = store.row_id(step_id).expect("step row mapping");
