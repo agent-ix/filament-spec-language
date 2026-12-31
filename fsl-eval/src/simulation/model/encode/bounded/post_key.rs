@@ -102,10 +102,10 @@ mod tests {
             ));
             (key, expected)
         };
-        assert!(key.bytes().eq(expected));
+        assert!(key.bytes().eq(expected.iter().copied()));
         assert_eq!(key.exact_len().unwrap() as usize, expected.len());
         assert_eq!(
-            key.exact_key_fingerprint(),
+            ExactKeyFingerprint::exact_key_fingerprint(&key),
             fsl_eval_kernel::exact_key_index::exact_key_view_fingerprint(&expected).unwrap()
         );
         assert!(fsl_eval_kernel::exact_key_index::exact_key_views_equal(&key, &expected).unwrap());
