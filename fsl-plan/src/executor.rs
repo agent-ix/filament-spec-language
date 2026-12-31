@@ -250,7 +250,7 @@ impl Operand {
     fn into_owned(self, exec: &EvalContext<'_>) -> Result<Value, Halt> {
         match self {
             Self::Built(value) => Ok(value),
-            Self::Held(held) => Ok(held.checked_copy(exec.bounds(), exec.builder())?),
+            Self::Held(held) => Ok(held.checked_copy(exec.bounds())?),
         }
     }
 }
@@ -323,7 +323,7 @@ fn store(
         .map_err(|_| Halt::Fault(ExecutorInvariant::ValueHandleOverflow.invariant()))?;
     let (bounds, storage) = (exec.bounds(), exec.builder());
     values.push(StorageBox::admitted(
-        value.checked_copy(bounds, storage)?,
+        value.checked_copy(bounds)?,
         bounds,
         storage,
     )?);
@@ -916,7 +916,7 @@ pub fn frame_occurrences(
 ) -> Result<Option<u64>, Stop> {
     let mut total = Some(1_u64);
     for argument in arguments {
-        let occurrences = argument.occ(exec.bounds(), exec.builder())?.to_u64();
+        let occurrences = argument.occ(exec.bounds())?.to_u64();
         total = total.and_then(|total| occurrences.and_then(|o| total.checked_add(o)));
     }
     Ok(total)
@@ -1853,7 +1853,7 @@ impl Executor<'_, '_> {
             observer,
             ..
         } = self;
-        let record = held(values, handle)?.checked_copy(exec.bounds(), exec.builder())?;
+        let record = held(values, handle)?.checked_copy(exec.bounds())?;
         let read = fsl_eval::value::composite::read_field(
             *types,
             record,
@@ -2815,7 +2815,7 @@ impl Executor<'_, '_> {
         let occurrences = if data.count_occurrence {
             argument
                 .get()
-                .occ(self.exec.bounds(), self.exec.builder())
+                .occ(self.exec.bounds())
                 .map_err(Halt::Stop)?
                 .to_u64()
         } else {
@@ -3038,10 +3038,7 @@ mod backend_conformance {
                     universe.clone(),
                     object_type.clone(),
                     object,
-                    &bounds,
-                    &storage,
                 )
-                .unwrap()
             })
             .collect();
         let expected: Vec<_> = rows.iter().step_by(3).collect();
