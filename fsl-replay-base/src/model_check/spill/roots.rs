@@ -93,7 +93,8 @@ impl SeenSet {
         if roots.is_empty() || (roots.len() == 1 && journal.is_none()) {
             return Ok(());
         }
-        let (Some(keys), Some(index)) = (&self.key_segment_writer, &mut self.index_segment) else {
+        let (Some(keys), Some(index)) = (&mut self.key_segment_writer, &mut self.index_segment)
+        else {
             return Err(invalid_segment("seen-set", "verify"));
         };
         let segment = self.next_index_segment - 1;
