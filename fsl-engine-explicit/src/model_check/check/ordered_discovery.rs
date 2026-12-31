@@ -682,6 +682,8 @@ fn search<'relation, 's, 'm>(
         None
     };
     drop(roots);
+    #[cfg(feature = "engine-probe")]
+    let scalar_specialized = scalar.is_some();
     let scalar_probe = native_probe.filter(|_| scalar.is_some());
     if let Some(probe) = scalar_probe {
         probe.scalar_probes(root_lookups);
@@ -810,6 +812,7 @@ fn search<'relation, 's, 'm>(
     if let Some(positions) = positions.filter(|_| matches!(exit, DiscoveryExit::Exhausted)) {
         super::super::probe::ordered_discovery_completed(
             super::super::probe::OrderedDiscoveryCounts {
+                scalar_specialized,
                 states: stats.product_states,
                 positions,
                 transitions: stats.product_edges,

@@ -13,6 +13,8 @@ const SUCCESSOR_WIDTH_OVERFLOW: usize = 16;
 /// Counts from the ordered borrowed discovery path that actually ran.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct OrderedDiscoveryCounts {
+    /// The chosen action producer used the prepared scalar specialization.
+    pub scalar_specialized: bool,
     /// Distinct positions in the shared C2 store.
     pub states: u64,
     /// Candidate positions consumed by completed producer visits.
