@@ -29,6 +29,11 @@ pub enum DiscoveryError<E> {
     Callback(E),
 }
 
+#[derive(Debug)]
+enum StepProjectionError {
+    Store(StoreError),
+}
+
 /// One layout-bound owner for product rows. Row equality remains the C1
 /// layout's semantic comparison, including resolution through each arena's
 /// own canonical payload segments.
