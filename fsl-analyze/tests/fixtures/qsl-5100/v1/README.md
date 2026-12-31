@@ -5,8 +5,7 @@ model package (version 1.0.0), and a complete initial snapshot for one
 `Node` named `n` at `Node.at = 0`. Each exact request contains one item, so the
 two MDP extrema can be timed in separate processes. The listed fractions are
 the expected exact initial values. The ordinary requests leave independent
-checking off; the sparse row also has an explicit checked request for
-qualification evidence.
+checking off.
 
 | Native analyze request | Storm and PRISM input | Property | Exact initial value | Reachable states / transitions |
 | --- | --- | --- | ---: | ---: |
@@ -25,9 +24,7 @@ qualification evidence.
   and the exact initial probability of eventually reaching the target is 1.
   The FSL claim checks the exact lower bound `999/1000`; this is strictly below
   the exact value and avoids the language's equivalent `always` spelling for
-  a threshold of 1. The ordinary request leaves independent checking disabled.
-  [The checked request](sparse-chain/checked.analyze.json) opts in separately
-  for qualification acceptance and evidence.
+  a threshold of 1.
 - **Cyclic DTMC.** `Node.at` maps directly to `s`. The `Coins` workload
   selects the sole enabled operation at each nonterminal position. At 0,
   `first` sends equal mass to 1 and 2. At 1, `second` sends equal mass to 0
@@ -60,15 +57,12 @@ From this directory, run each request through the public writer:
 
 ```sh
 fsl analyze --format json sparse-chain/analyze.json
-fsl analyze --format json sparse-chain/checked.analyze.json
 fsl analyze --format json cyclic-dtmc/analyze.json
 fsl analyze --format json scheduler-mdp/minimum.analyze.json
 fsl analyze --format json scheduler-mdp/maximum.analyze.json
 fsl analyze --format json cyclic-dtmc/negative-reward.analyze.json
 ```
 
-The requests use the linked product's published defaults. A qualification
-run must record the effective limits and release identity and retain the phase
-receipt, exact certificate, process wall time and resource observations. The
-fixtures define inputs and expected semantics; qualification requires the
-recorded public runs.
+Record the exact result, process wall time and peak resident memory from the
+ordinary product run. Compare the exact result with the expected value above
+or the named refusal for the negative reward request.
