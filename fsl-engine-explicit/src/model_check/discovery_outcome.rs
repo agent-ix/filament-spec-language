@@ -114,14 +114,13 @@ impl DiscoveryHistory for ModelDiscoveryHistory<'_> {
 }
 
 /// An explicit result issued for the original subject, checked claim and
-/// admitted runtime. Concrete findings can retain the issuing history along
-/// with the owned witness reconstructed from it.
+/// admitted runtime. Concrete findings carry the owned witness reconstructed
+/// from the issuing discovery history.
 pub struct ModelBoundOutcome<'a> {
     subject: ModelSubject<'a>,
     claim: Option<CheckItem<'a>>,
     system: ModelSystem<'a>,
     outcome: RuntimeOutcome,
-    history: Option<ModelDiscoveryHistory<'a>>,
 }
 
 impl<'a> ModelBoundOutcome<'a> {
@@ -130,14 +129,12 @@ impl<'a> ModelBoundOutcome<'a> {
         claim: Option<CheckItem<'a>>,
         system: ModelSystem<'a>,
         outcome: RuntimeOutcome,
-        history: Option<ModelDiscoveryHistory<'a>>,
     ) -> Self {
         Self {
             subject,
             claim,
             system,
             outcome,
-            history,
         }
     }
 
@@ -146,13 +143,7 @@ impl<'a> ModelBoundOutcome<'a> {
         &self.system
     }
 
-    /// Borrow the explorer's selected history, when the result carries one.
-    pub fn history(&self) -> Option<&ModelDiscoveryHistory<'a>> {
-        self.history.as_ref()
-    }
-
     /// Consume the result with its original subject, claim and runtime.
-    /// Use [`Self::with_parts`] when settlement needs the issuing history.
     pub fn into_parts(
         self,
     ) -> (
@@ -162,28 +153,6 @@ impl<'a> ModelBoundOutcome<'a> {
         RuntimeOutcome,
     ) {
         (self.subject, self.claim, self.system, self.outcome)
-    }
-
-    /// Settle while the issuing history remains alive. The loan cannot
-    /// escape the callback or be attached to a different result.
-    #[implements("FR-127-AC-22")]
-    pub fn with_parts<R>(
-        self,
-        settle: impl FnOnce(
-            ModelSubject<'a>,
-            Option<CheckItem<'a>>,
-            ModelSystem<'a>,
-            RuntimeOutcome,
-            Option<&ModelDiscoveryHistory<'a>>,
-        ) -> R,
-    ) -> R {
-        settle(
-            self.subject,
-            self.claim,
-            self.system,
-            self.outcome,
-            self.history.as_ref(),
-        )
     }
 }
 
