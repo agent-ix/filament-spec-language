@@ -457,7 +457,7 @@ impl StagedStep {
             result: result.as_ref().map(ValueLoan::view),
             exact_result: step.result.as_ref(),
             effects: &effects,
-            prepared: Some(staged),
+            prepared: (!relation.has_lowered_actions()).then_some(staged),
             parent_origins: context.parent_origins,
             origins: step.origins.as_ref(),
             history: context.history,
