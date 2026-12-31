@@ -298,6 +298,11 @@ impl TransitionLabel for Label<'_, '_, '_> {
 }
 
 impl BorrowedRelation<'_, '_> {
+    /// The immutable packed layout used by this prepared relation.
+    pub fn packed_layout(&self) -> &triomphe::Arc<PackedLayout> {
+        &self.layout
+    }
+
     /// The original prepared relation's opaque discovery authority.
     pub fn discovery_key(&self) -> crate::simulation::runtime_contract::BorrowedRelationKey {
         crate::simulation::runtime_contract::BorrowedRelationKey(self.binding)
