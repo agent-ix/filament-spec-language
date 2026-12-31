@@ -97,6 +97,7 @@ pub struct PreparedFrontierPush {
 pub struct SeenSet {
     memory: MemorySeenSet,
     key_segment: Option<Arc<File>>,
+    key_segment_writer: Option<File>,
     handle_segment: Option<File>,
     index_segment: Option<File>,
     slots: u64,
@@ -731,6 +732,7 @@ impl SeenSet {
         Self {
             memory: MemorySeenSet::default(),
             key_segment: None,
+            key_segment_writer: None,
             handle_segment: None,
             index_segment: None,
             slots: 0,
@@ -759,6 +761,7 @@ impl SeenSet {
                 ..MemorySeenSet::default()
             },
             key_segment: None,
+            key_segment_writer: None,
             handle_segment: None,
             index_segment: None,
             slots: 0,
@@ -1122,7 +1125,12 @@ impl SeenSet {
         verify_seen_files(&mut keys, &mut index, slots, index_segment)?;
         self.slots = slots;
         self.next_index_segment = 3;
-        self.key_segment = Some(Arc::new(keys));
+        let shared = Arc::new(
+            keys.try_clone()
+                .map_err(|error| failure("seen-set", "open", error, Some(0)))?,
+        );
+        self.key_segment = Some(shared);
+        self.key_segment_writer = Some(keys);
         self.handle_segment = Some(handles);
         self.index_segment = Some(index);
         Ok(())
@@ -1177,7 +1185,10 @@ impl SeenSet {
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
         let hash = self.fingerprint_override().unwrap_or(identity.hash()?);
-        let keys = self.key_segment.as_mut().expect("key segment exists");
+        let keys = self
+            .key_segment_writer
+            .as_mut()
+            .expect("key segment writer exists");
         let handles = self.handle_segment.as_mut().expect("handle segment exists");
         let index = self.index_segment.as_mut().expect("index segment exists");
         let segment = self.next_index_segment - 1;
@@ -1249,13 +1260,14 @@ impl SeenSet {
             &mut self.index_segment,
         );
         let handles = Scratch::close_segment_at("seen-set", 1, &mut self.handle_segment);
-        let keys = match self.key_segment.take() {
+        let keys = match self.key_segment_writer.take() {
             Some(file) => inject("seen-set", "close", Some(0)).and_then(|()| {
                 file.sync_all()
                     .map_err(|error| failure("seen-set", "close", error, Some(0)))
             }),
             None => Ok(()),
         };
+        self.key_segment = None;
         index.and(handles).and(keys)
     }
 }
