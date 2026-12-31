@@ -1,0 +1,13 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "example/measurement/warehouse-catalog";
+
+pre Closed using v on M::Dispatch::startDispatch { not self.active }
+post Opened using v on M::Dispatch::startDispatch { self.active }
+pre Open using v on M::Dispatch::stopDispatch { self.active }
+post ClosedAgain using v on M::Dispatch::stopDispatch { not self.active }
+
+invariant RoutedBins using v on M::Bin at current {
+  self.adjacent.aisle = self.aisle and self.backup.aisle != self.aisle
+    and self.adjacent.binCapacity > 0 and self.backup.binCapacity > 0
+}

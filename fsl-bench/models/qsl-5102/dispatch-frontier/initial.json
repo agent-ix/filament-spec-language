@@ -1,0 +1,15 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {"authority": "example", "identity": "ix://example/measurement/dispatch-frontier/initial"},
+  "model": {"identity": "example/measurement/dispatch-frontier"},
+  "observation": "current",
+  "anchor": {"kind": "initialization", "name": "dispatch-open"},
+  "populations": [{
+    "population": "ix://example/measurement/dispatch-frontier/dispatches",
+    "complete": true,
+    "objects": [{
+      "key": "queue", "type": "ix://example/measurement/dispatch-frontier/Dispatch",
+      "fields": {"bay": {"integer": "0"}, "rerouteTier": {"integer": "0"}}
+    }]
+  }]
+}

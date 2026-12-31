@@ -1,0 +1,23 @@
+{
+  "format": "native-monitor/1",
+  "request": {
+    "program": {"source": {
+      "file": "program.fsl", "authority": "example",
+      "identity": "measurement:cold-chain:rules", "document": "ColdChainRules",
+      "formal_revision": 1
+    }},
+    "models": [],
+    "clocks": {"log-ms": {"kind": "timestamped_event", "timestamp_unit": "ms"}},
+    "clauses": [{"name": "KeepsCool"}, {"name": "SensorRange"}],
+    "trace": {
+      "kind": "timestamped",
+      "lower_boundary": "authoritative-origin",
+      "binding": {
+        "profile": "filament.temporal.timestamped-event.finite-window/v1",
+        "clock": "log-ms",
+        "parameters": {"kind": "timestamped_event", "timestamp_unit": "ms"}
+      }
+    },
+    "records": "records.jsonl"
+  }
+}
