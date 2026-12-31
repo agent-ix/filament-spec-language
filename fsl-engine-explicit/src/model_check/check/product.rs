@@ -2,8 +2,11 @@
 //! Borrowed product-key projection for the shared C2 discovery store.
 
 use super::{BoundedState, FingerprintOptions, ProductKey};
+use fsl_engine_kernel::model_check::runtime_contract::{
+    StoreError, StoreErrorCode, StoreProductStateId,
+};
 use fsl_engine_kernel::model_check::store::{
-    ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView,
+    ExactKeyAccessError, ExactKeyBackend, ExactKeyFingerprint, ExactKeyView, ExactStateStore,
 };
 use fsl_eval::automaton::StateId;
 use fsl_eval_kernel::exact_key_index::ExactKeyFingerprintBuilder;
@@ -184,6 +187,77 @@ pub(super) fn retain_key(view: &ProductKeyView<'_>) -> Result<Vec<u8>, ExactKeyA
     Ok(bytes)
 }
 
+/// Reconstruct the model-key component from a retained composite C2 key.
+/// Only that component is materialized, and only when a witness or certificate
+/// needs it; the node itself retains the store-issued ID.
+pub(super) fn retained_model_key<B>(
+    store: &ExactStateStore<Vec<u8>, B>,
+    id: StoreProductStateId,
+) -> Result<Vec<u8>, StoreError>
+where
+    B: ExactKeyBackend<Vec<u8>>,
+{
+    let mut collector = ModelKeyCollector::default();
+    store.with_key(id, |chunk| collector.push(chunk))?;
+    collector
+        .finish()
+        .map_err(|_| StoreError::new(StoreErrorCode::KeyMismatch))
+}
+
+#[derive(Default)]
+struct ModelKeyCollector {
+    header: Vec<u8>,
+    model_len: Option<usize>,
+    model: Vec<u8>,
+}
+
+impl ModelKeyCollector {
+    fn push(&mut self, mut chunk: &[u8]) -> Result<(), ExactKeyAccessError> {
+        let header_len = b"FSL-product-key-v1".len() + std::mem::size_of::<u64>();
+        if self.model_len.is_none() {
+            let count = (header_len - self.header.len()).min(chunk.len());
+            self.header
+                .try_reserve(count)
+                .map_err(|_| ExactKeyAccessError::Allocation {
+                    requested_bytes: header_len,
+                })?;
+            self.header.extend_from_slice(&chunk[..count]);
+            chunk = &chunk[count..];
+            if self.header.len() < header_len {
+                return Ok(());
+            }
+            let (magic, encoded_len) = self.header.split_at(b"FSL-product-key-v1".len());
+            if magic != b"FSL-product-key-v1" {
+                return Err(ExactKeyAccessError::KeyMismatch);
+            }
+            let encoded_len: [u8; 8] = encoded_len
+                .try_into()
+                .map_err(|_| ExactKeyAccessError::KeyMismatch)?;
+            let model_len = usize::try_from(u64::from_le_bytes(encoded_len))
+                .map_err(|_| ExactKeyAccessError::Read)?;
+            self.model.try_reserve_exact(model_len).map_err(|_| {
+                ExactKeyAccessError::Allocation {
+                    requested_bytes: model_len,
+                }
+            })?;
+            self.model_len = Some(model_len);
+        }
+        if let Some(model_len) = self.model_len {
+            let count = model_len.saturating_sub(self.model.len()).min(chunk.len());
+            self.model.extend_from_slice(&chunk[..count]);
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Vec<u8>, ExactKeyAccessError> {
+        if self.model_len == Some(self.model.len()) {
+            Ok(self.model)
+        } else {
+            Err(ExactKeyAccessError::KeyMismatch)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +305,21 @@ mod tests {
         };
         assert_ne!(idle_id, open_id);
         assert_eq!(store.backend_len(), 2);
+
+        let mut spilled = ExactStateStore::with_backend(
+            2,
+            fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
+        );
+        let Insertion::New(spilled_id) = spilled
+            .discover_root_bytes(&idle_key, || Ok(retain_key(&idle_key).expect("valid key")))
+            .unwrap()
+        else {
+            panic!("spilled composite is a new root");
+        };
+        assert_eq!(
+            retained_model_key(&spilled, spilled_id).unwrap(),
+            b"same-model"
+        );
+        spilled.close().unwrap();
     }
 }

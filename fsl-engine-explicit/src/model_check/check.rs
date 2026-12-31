@@ -108,8 +108,8 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CheckedStepDiscovery, ExecutedRouteClass, Insertion, StateStore, StoreError, StoreErrorCode,
-    StoreProductStateId,
+    CandidateDiscovery, CheckedStepDiscovery, ExecutedRouteClass, Insertion, StateStore,
+    StoreError, StoreErrorCode, StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::{ExactKeyAccessError, ExactStateStore};
 use fsl_eval::automaton::{
@@ -200,7 +200,7 @@ use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
-use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSetBackend, StateKeyStore};
+use fsl_replay_base::model_check::spill::{Resident, SeenSetBackend};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -559,8 +559,8 @@ struct Node<State, Transition> {
     /// Present while the node is waiting for expansion; expanded nodes are
     /// reconstructed from their first-parent path when a witness needs them.
     state: Option<Box<State>>,
-    /// Exact state key in resident mode, a fixed-width HMAC identity in
-    /// fingerprint mode, or a scratch-file range in exact spill mode.
+    /// Temporary model identity during candidate evaluation, then the owner-
+    /// scoped C2 product-state ID after the composite key is published.
     identity: NodeIdentity,
     depth: usize,
     /// The counted steps from the initial state (ADR-027 PB-3): the depth
@@ -600,17 +600,10 @@ impl<Transition> From<Option<Transition>> for ParentStep<Transition> {
 }
 
 enum NodeIdentity {
+    /// A borrowed-key identity for a node still being prepared.
     Memory(Vec<u8>),
-    Spilled { offset: u64, len: u64 },
-}
-
-impl NodeIdentity {
-    fn memory(&self) -> Option<&[u8]> {
-        match self {
-            Self::Memory(bytes) => Some(bytes),
-            Self::Spilled { .. } => None,
-        }
-    }
+    /// The exact composite identity retained by C2.
+    Store(StoreProductStateId),
 }
 
 /// A product state's key: the model state's key bytes, the monitor state of
@@ -2191,18 +2184,32 @@ impl NativeScalarStoreSink<'_, '_, '_> {
         }
         let mut store_admission_failure = None;
         let (store, scratch) = (&mut self.store, &mut self.scratch);
-        let insertion = store
-            .discover_step(self.parent, self.parent_row, step, || {
-                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
-                    store_admission_failure = Some(refusal);
-                    return Err(StoreError::allocation(0));
-                }
-                scalar_copy_key(post_state.bytes())
-            })
+        let discovery =
+            <ExactStateStore<Vec<u8>> as CandidateDiscovery<Vec<u8>, [u8]>>::discover_checked_step(
+                store,
+                self.parent,
+                self.parent_row.bytes(),
+                post_state.bytes(),
+                self.parent_row,
+                step,
+                |key, row| Ok(key == row.bytes()),
+                |key, row| Ok(key == row.bytes()),
+                |_, _| {
+                    if let Err(refusal) = scratch.admit_store_capacity(next_states) {
+                        store_admission_failure = Some(refusal);
+                        return Err(StoreError::allocation(0));
+                    }
+                    scalar_copy_key(post_state.bytes()).map(|key| (key, ()))
+                },
+            )
             .map_err(|error| match store_admission_failure.take() {
                 Some(refusal) => self.record_storage_failure(refusal),
                 None => self.expansion_for_store_error(error),
             })?;
+        let insertion = match discovery {
+            CheckedStepDiscovery::Existing(id) => Insertion::Existing(id),
+            CheckedStepDiscovery::New(id, ()) => Insertion::New(id),
+        };
         if let Insertion::New(id) = insertion {
             let index = self
                 .store
@@ -4325,7 +4332,7 @@ fn check_reduced<'a>(
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                 scratch: None,
                 state_keys: None,
-                    product_store: new_product_store(
+                product_store: new_product_store(
                     limits.limits.max_states,
                     request.spill_memory_ceiling_bytes,
                 ),
@@ -5451,8 +5458,6 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
-    scratch: Option<Scratch>,
-    state_keys: Option<StateKeyStore>,
     product_store: ProductStore,
     fingerprint_key_inputs: u64,
     max_candidates: u64,
@@ -5952,15 +5957,7 @@ where
             // Exact spill reads a canonical model key from disk. Share that
             // Arc across all of this node's instance product states instead
             // of allocating the same key once per instance.
-            let model_state = match &node.identity {
-                NodeIdentity::Memory(bytes) => StateKey::from_canonical_bytes(bytes.clone()),
-                NodeIdentity::Spilled { offset, len } => self
-                    .state_keys
-                    .as_ref()
-                    .ok_or_else(|| fault("a-spilled-certificate-has-a-key-store"))?
-                    .reference(*offset, *len)
-                    .map_err(ModelCheckRefusal::SpillStorage)?,
-            };
+            let model_state = self.identity_key(&node.identity)?;
             for (instance_index, instance) in instances.iter().enumerate() {
                 let automaton_state = match &instance.translation {
                     Translation::Safety(translation) => {
@@ -6023,9 +6020,8 @@ where
         Ok(ClosureCertificate { states })
     }
 
-    /// Exact spill keeps canonical keys in its scratch key store. Once a clean
-    /// run is complete, read them into the closure certificate in bounded
-    /// batches while releasing node storage.
+    /// Exact spill lends composite keys from C2 and extracts the model-key
+    /// component only while constructing the closure certificate.
     #[implements("FR-126-AC-34")]
     fn certificate_spilled_single(
         &mut self,
@@ -6044,25 +6040,11 @@ where
                 let key = translation.key(SafetyState::Carried)?;
                 self.reconstructions.clear();
                 self.reconstructions.shrink_to_fit();
-                let ranges = std::mem::take(&mut self.nodes)
-                    .into_iter()
-                    .map(|node| match node.identity {
-                        NodeIdentity::Spilled { offset, len } => Ok((offset, len)),
-                        NodeIdentity::Memory(_) => {
-                            Err(fault("an-exact-spill-node-has-a-stored-key-range"))
-                        }
-                    })
-                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
-                for batch in ranges.chunks(BATCH) {
-                    for &(offset, len) in batch {
-                        let model_state = self
-                            .state_keys
-                            .as_ref()
-                            .ok_or_else(|| fault("a-spilled-certificate-has-a-key-store"))?
-                            .reference(offset, len)
-                            .map_err(ModelCheckRefusal::SpillStorage)?;
+                let nodes = std::mem::take(&mut self.nodes);
+                for batch in nodes.chunks(BATCH) {
+                    for node in batch {
                         states.push(ProductStateRef {
-                            model_state,
+                            model_state: self.identity_key(&node.identity)?,
                             automaton_state: key.clone(),
                         });
                     }
@@ -6241,12 +6223,6 @@ where
     #[implements("FR-126-AC-35")]
     fn cleanup_spill_storage(&mut self) -> Result<(), ModelCheckRefusal> {
         let mut first = self.product_store.close().map_err(product_store_error);
-        if let Some(keys) = &self.state_keys {
-            first = first.and(StateKeyStore::close(keys).map_err(ModelCheckRefusal::SpillStorage));
-        }
-        if let Some(scratch) = &mut self.scratch {
-            first = first.and(scratch.remove().map_err(ModelCheckRefusal::SpillStorage));
-        }
         first
     }
 
@@ -7268,13 +7244,13 @@ where
                 || key == bytes.as_slice(),
                 |fp| fingerprint(fp, key).as_slice() == bytes.as_slice(),
             )),
-            NodeIdentity::Spilled { offset, len } => {
-                let keys = self
-                    .state_keys
-                    .as_ref()
-                    .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?;
-                StateKeyStore::matches(keys, *offset, *len, key)
-                    .map_err(ModelCheckRefusal::SpillStorage)
+            NodeIdentity::Store(id) => {
+                let retained = product::retained_model_key(&self.product_store, *id)
+                    .map_err(product_store_error)?;
+                Ok(self.fingerprint.map_or_else(
+                    || key == retained.as_slice(),
+                    |fp| fingerprint(fp, key).as_slice() == retained.as_slice(),
+                ))
             }
         }
     }
@@ -7282,12 +7258,9 @@ where
     fn identity_key(&self, identity: &NodeIdentity) -> Result<StateKey, ModelCheckRefusal> {
         match identity {
             NodeIdentity::Memory(bytes) => Ok(StateKey::from_canonical_bytes(bytes.clone())),
-            NodeIdentity::Spilled { offset, len } => self
-                .state_keys
-                .as_ref()
-                .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?
-                .reference(*offset, *len)
-                .map_err(ModelCheckRefusal::SpillStorage),
+            NodeIdentity::Store(id) => product::retained_model_key(&self.product_store, *id)
+                .map(StateKey::from_canonical_bytes)
+                .map_err(product_store_error),
         }
     }
 
@@ -7393,11 +7366,7 @@ where
         ctx: &mut EvalContext<'_>,
     ) -> Step<()> {
         let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
-        node.identity = NodeIdentity::Memory(if spill_exact_key {
-            Vec::new()
-        } else {
-            self.state_identity(&key)
-        });
+        node.identity = NodeIdentity::Memory(Vec::new());
         // Roots were counted before canonical coalescing; an existing
         // reading is a candidate already charged by the ample-set probe.
         if node.step.is_some() && read.is_none() {
@@ -7505,27 +7474,6 @@ where
                 }
             }
         }
-        if spill_exact_key {
-            let scratch = match &mut self.scratch {
-                Some(scratch) => scratch,
-                empty => empty
-                    .insert(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?),
-            };
-            if self.state_keys.is_none() {
-                self.state_keys = Some(
-                    scratch
-                        .create_state_key_store()
-                        .map_err(ModelCheckRefusal::SpillStorage)?,
-                );
-            }
-            let (offset, len) = self
-                .state_keys
-                .as_mut()
-                .expect("state-key store is created above")
-                .append(&key)
-                .map_err(ModelCheckRefusal::SpillStorage)?;
-            node.identity = NodeIdentity::Spilled { offset, len };
-        }
         // Exact spill reconstructs frontier states from their parent path.
         // Retaining a reconstruction for every queued node duplicates a
         // substantial portion of the frontier in RAM and defeats the spill
@@ -7592,11 +7540,7 @@ where
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
-            if let Some(identity) = node.identity.memory() {
-                probe.model_key(identity);
-            } else {
-                probe.model_key(&key);
-            }
+            probe.model_key(&key);
         }
         let query = product::ProductKeyView::new(
             self.product(&key, &node.monitor, node.distance, &canonical),
@@ -7634,6 +7578,7 @@ where
         if store_id.index() != at {
             return Err(fault("product-store-and-node-order-agree").into());
         }
+        node.identity = NodeIdentity::Store(store_id);
         // C2 now owns the published parent. Keep only the consumer-owned typed
         // action sidecar on the retained node.
         node.parent = None;
