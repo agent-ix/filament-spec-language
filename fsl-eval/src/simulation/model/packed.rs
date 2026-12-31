@@ -11396,7 +11396,8 @@ mod tests {
                 .expect("reverse-ordered updates apply");
             let updated_row = updated.try_row(schema).expect("updated row");
             assert_eq!(updated_row.payload_count(), 2);
-            let fresh_row = encode(false, true).try_row(schema).expect("fresh row");
+            let fresh_buffer = encode(false, true);
+            let fresh_row = fresh_buffer.try_row(schema).expect("fresh row");
             assert_eq!(updated_row.payload_count(), fresh_row.payload_count());
             for index in 0..updated_row.payload_count() {
                 assert_eq!(
