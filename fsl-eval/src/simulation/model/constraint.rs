@@ -14,6 +14,7 @@ use super::{ClauseInfo, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::reduction::ConstraintValue;
+use filament_exact::ObjectReference;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
@@ -220,38 +221,7 @@ impl ModelSystem<'_> {
                 ClauseEvaluationVerdict::True => {}
                 ClauseEvaluationVerdict::False => boundary = true,
                 ClauseEvaluationVerdict::Undecided(outcome) => {
-                    if let Some(stop) = outcome.allocation_stop() {
-                        return Err(stop);
-                    }
-                    if let Some(cause) = outcome.undefined_cause() {
-                        return Ok(ConstraintValue::Undefined {
-                            object: reference.clone(),
-                            cause,
-                        });
-                    }
-                    return Err(match outcome {
-                        ClauseOutcome::KernelStopped(record) => ExpansionFailure::Stopped(record),
-                        ClauseOutcome::FamilyIncomplete(cause) => {
-                            return Ok(ConstraintValue::FamilyIncomplete(Box::new(*cause)));
-                        }
-                        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
-                            stop(code)
-                        }
-                        ClauseOutcome::Allocation { requested, .. } => {
-                            ExpansionFailure::allocation(requested)
-                        }
-                        ClauseOutcome::KernelRefused(refusal) => {
-                            match (refusal.code(), refusal.cause()) {
-                                (Some(code), Some(cause)) => stop(
-                                    filament_semantic_value::catalog::CatalogCode::new(code, cause),
-                                ),
-                                _ => stop(BROKEN),
-                            }
-                        }
-                        ClauseOutcome::NotBoolean
-                        | ClauseOutcome::KernelUndefined(_)
-                        | ClauseOutcome::FamilyUndefined(_) => stop(BROKEN),
-                    });
+                    return undecided_constraint(reference, outcome);
                 }
             }
         }
@@ -271,14 +241,38 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         clause: &ClauseInfo,
-        ctx: &mut EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
+        if self.within_package_context_bound(clause, ctx, |key| {
+            state
+                .state()
+                .populations
+                .get(key)
+                .map_or(0, |objects| objects.len())
+        })? {
+            Ok(())
+        } else {
+            Err(stop(filament_semantic_value::catalog::CatalogCode::new(
+                "cardinality_out_of_bound",
+                "above-maximum",
+            )))
+        }
+    }
+
+    // The ordinary route supplies the current population. A prepared relation
+    // can instead prove every reachable membership fits the checked census.
+    pub(super) fn within_package_context_bound(
+        &self,
+        clause: &ClauseInfo,
+        ctx: &EvalContext<'_>,
+        count: impl Fn(&filament_checked::key::DeclarationKey) -> usize,
+    ) -> Result<bool, ExpansionFailure> {
         let Some(owner) = self.original_package_owner else {
-            return Ok(());
+            return Ok(true);
         };
         let package = owner.package();
         let Some(checked) = package.package().checked_term_data() else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(entry) = self
             .input
@@ -304,7 +298,7 @@ impl ModelSystem<'_> {
             }
         }
         let Some(census) = census else {
-            return Ok(());
+            return Ok(true);
         };
 
         for population in &self.populations {
@@ -337,20 +331,43 @@ impl ModelSystem<'_> {
             let Some(maximum) = maximum.parse::<u64>().ok() else {
                 return Err(stop(BROKEN));
             };
-            let count = state
-                .state()
-                .populations
-                .get(&population.key)
-                .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > maximum {
-                return Err(stop(filament_semantic_value::catalog::CatalogCode::new(
-                    "cardinality_out_of_bound",
-                    "above-maximum",
-                )));
+            if u64::try_from(count(&population.key)).unwrap_or(u64::MAX) > maximum {
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
+}
+
+/// Interpret the first undecided receiver of a named constraint on either row route.
+#[implements("FR-158-AC-1", "FR-1097-AC-10")]
+pub(super) fn undecided_constraint(
+    reference: &ObjectReference,
+    outcome: ClauseOutcome,
+) -> Result<ConstraintValue, ExpansionFailure> {
+    if let Some(cause) = outcome.undefined_cause() {
+        return Ok(ConstraintValue::Undefined {
+            object: reference.clone(),
+            cause,
+        });
+    }
+    Err(match outcome {
+        ClauseOutcome::KernelStopped(record) => ExpansionFailure::Stopped(record),
+        ClauseOutcome::FamilyIncomplete(cause) => {
+            return Ok(ConstraintValue::FamilyIncomplete(cause))
+        }
+        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => stop(code),
+        ClauseOutcome::Allocation { requested, .. } => ExpansionFailure::allocation(requested),
+        ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
+            (Some(code), Some(cause)) => stop(filament_semantic_value::catalog::CatalogCode::new(
+                code, cause,
+            )),
+            _ => stop(BROKEN),
+        },
+        ClauseOutcome::NotBoolean
+        | ClauseOutcome::KernelUndefined(_)
+        | ClauseOutcome::FamilyUndefined(_) => stop(BROKEN),
+    })
 }
 
 #[cfg(test)]
@@ -379,6 +396,22 @@ mod identity_tests {
                             .initial_states(&crate::simulation::test_route::root(&route_bounds))
                             .unwrap();
                         let result = super::super::key_purpose_tests::with_context(|ctx| {
+                            if system.original_package_owner.is_some() {
+                                let clause = system
+                                    .clauses
+                                    .invariants
+                                    .iter()
+                                    .find(|entry| entry.name == "Restrict")
+                                    .unwrap();
+                                // A single-member root may fit even though the
+                                // operation's two-slot creation universe does not.
+                                assert!(system
+                                    .within_package_context_bound(clause, ctx, |_| maximum)
+                                    .unwrap());
+                                assert!(!system
+                                    .within_package_context_bound(clause, ctx, |_| 2)
+                                    .unwrap());
+                            }
                             system.constraint_value(&states[0], "Restrict", ctx)
                         });
                         if maximum == 0 {

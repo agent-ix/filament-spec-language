@@ -2,94 +2,83 @@
 //! Total checked expressions over the predecessor and candidate field values.
 //! Only unconditional post-field equalities define deterministic writes.
 
-use super::super::native_expansion::read_packed_bits;
+mod current;
+pub(super) use current::CurrentPredicates;
+
 use super::super::native_ir::{
     NativeClause, NativeExpression as Expr, NativeLiteral, NativeObservation, NativeParameter,
     NativeValueDomain,
 };
 use super::super::{walk::stop, ExpansionFailure, BROKEN};
+use super::bind::Load;
 use super::bind::{Fields, Plan};
 use filament_exact::{FieldValue, Integer, Value};
-use fsl_eval_kernel::row_view::{FieldId, RowRef};
+use fsl_eval_kernel::row_view::RowRef;
 
 #[derive(Clone, Copy)]
 pub(super) enum Phase<'a> {
     Guard(usize, &'a [Fields<'a>]),
     Relation,
-    Residual(&'a [FieldId], Option<&'a NativeValueDomain>),
+    Residual(&'a [Load], Option<&'a NativeValueDomain>),
     Invariant(usize, &'a [Fields<'a>]),
 }
 
+/// Proven range of an optimized register. Type and representation remain
+/// with the checked domain and C1. Only ordered enumeration uses these bounds.
 #[derive(Clone, Copy)]
-pub(super) enum Domain {
-    Boolean,
-    Enumeration(usize),
-    Integer { lower: i128, upper: i128 },
+pub(super) struct RegisterRange {
+    pub(super) lower: i128,
+    upper: i128,
 }
 
-impl Domain {
+impl RegisterRange {
     pub(super) fn bind(domain: &NativeValueDomain) -> Option<Self> {
-        match domain {
-            NativeValueDomain::Boolean => Some(Self::Boolean),
-            NativeValueDomain::Enumeration { variants, .. } if !variants.is_empty() => {
-                Some(Self::Enumeration(variants.len()))
+        let (lower, upper) = match domain {
+            NativeValueDomain::Boolean => (0, 1),
+            NativeValueDomain::Enumeration { variants, .. } => {
+                (0, i128::try_from(variants.len().checked_sub(1)?).ok()?)
             }
-            NativeValueDomain::Integer { lower, upper, .. } => {
-                // Native integer arithmetic proves its complete image fits i64.
-                // Keep the full u64 literal rank even across a signed origin.
-                let lower = lower.parse::<i128>().ok()?;
-                let upper = upper.parse::<i128>().ok()?;
-                u64::try_from(upper.checked_sub(lower)?).ok()?;
-                (lower <= upper).then_some(Self::Integer { lower, upper })
-            }
-            _ => None,
-        }
+            NativeValueDomain::Integer {
+                lower_value,
+                upper_value,
+                ..
+            } => (lower_value.to_i128()?, upper_value.to_i128()?),
+            _ => return None,
+        };
+        u64::try_from(upper.checked_sub(lower)?).ok()?;
+        Some(Self { lower, upper })
     }
 
     pub(super) fn count(self) -> Option<usize> {
-        match self {
-            Self::Boolean => Some(2),
-            Self::Enumeration(count) => Some(count),
-            Self::Integer { lower, upper } => usize::try_from(upper - lower + 1).ok(),
-        }
+        usize::try_from(self.upper - self.lower + 1).ok()
     }
 
-    pub(super) fn decode(self, rank: u128) -> Option<i128> {
-        match self {
-            Self::Boolean => (rank <= 1).then_some(rank as i128),
-            Self::Enumeration(count) => (rank < count as u128).then_some(rank as i128),
-            Self::Integer { lower, upper } => {
-                let value = lower.checked_add(i128::try_from(rank).ok()?)?;
-                (value <= upper).then_some(value)
-            }
-        }
+    pub(super) fn at(self, rank: u128) -> Option<i128> {
+        let value = self.lower.checked_add(i128::try_from(rank).ok()?)?;
+        self.contains(value).then_some(value)
     }
 
     pub(super) fn contains(self, value: i128) -> bool {
-        match self {
-            Self::Boolean => matches!(value, 0 | 1),
-            Self::Enumeration(count) => (0..count as i128).contains(&value),
-            Self::Integer { lower, upper } => (lower..=upper).contains(&value),
-        }
+        (self.lower..=self.upper).contains(&value)
     }
 
     pub(super) fn field_value(
         self,
         value: i128,
         domain: &NativeValueDomain,
-        _ctx: &crate::context::EvalContext<'_>,
     ) -> Result<FieldValue, ExpansionFailure> {
-        Ok(FieldValue::Present(match self {
-            Self::Enumeration(_) => {
-                let NativeValueDomain::Enumeration { variants, .. } = domain else {
-                    return Err(stop(BROKEN));
-                };
+        if !self.contains(value) {
+            return Err(stop(BROKEN));
+        }
+        Ok(FieldValue::Present(match domain {
+            NativeValueDomain::Enumeration { variants, .. } => {
                 let rank = u32::try_from(value).map_err(|_| stop(BROKEN))?;
                 let variant = variants.get(rank as usize).ok_or_else(|| stop(BROKEN))?;
                 Value::Enum(filament_exact::EnumMember::construct(variant.clone(), rank))
             }
-            Self::Boolean => Value::Boolean(value != 0),
-            Self::Integer { .. } => Value::Integer(Integer::from(value)),
+            NativeValueDomain::Boolean => Value::Boolean(value != 0),
+            NativeValueDomain::Integer { .. } => Value::Integer(Integer::from(value)),
+            _ => return Err(stop(BROKEN)),
         }))
     }
 }
@@ -98,21 +87,18 @@ impl Domain {
 /// from its ordinal without allocating a parameter product.
 #[derive(Clone, Copy)]
 pub(super) struct Argument {
-    pub(super) domain: Domain,
+    pub(super) domain: RegisterRange,
     count: usize,
     stride: usize,
 }
 
 impl Argument {
     pub(super) fn bind(parameters: &[NativeParameter], index: usize) -> Option<Self> {
-        let domain = Domain::bind(&parameters.get(index)?.domain)?;
-        if matches!(domain, Domain::Integer { lower, .. } if lower < 0) {
-            return None;
-        }
+        let domain = RegisterRange::bind(&parameters.get(index)?.domain)?;
         let stride = parameters[index + 1..]
             .iter()
             .try_fold(1usize, |stride, p| {
-                stride.checked_mul(Domain::bind(&p.domain)?.count()?)
+                stride.checked_mul(RegisterRange::bind(&p.domain)?.count()?)
             })?;
         Some(Self {
             domain,
@@ -127,7 +113,7 @@ impl Argument {
 
     pub(super) fn value(self, binding: usize) -> Result<i128, ExpansionFailure> {
         self.domain
-            .decode(self.rank(binding))
+            .at(self.rank(binding))
             .ok_or_else(|| stop(BROKEN))
     }
 }
@@ -135,7 +121,7 @@ impl Argument {
 #[derive(Clone, Copy)]
 enum Op {
     Literal(i128),
-    Field(FieldId),
+    Field(Load),
     Candidate(usize),
     Argument(Argument),
     Not,
@@ -169,10 +155,12 @@ fn receiver(clause: &NativeClause, object: Option<usize>) -> Option<()> {
 }
 
 fn widening(clause: &NativeClause, child: usize, index: usize) -> Option<()> {
-    let Domain::Integer { lower, upper } = Domain::bind(&clause.nodes.get(child)?.domain)? else {
+    let source = &clause.nodes.get(child)?.domain;
+    if !matches!(source, NativeValueDomain::Integer { .. }) {
         return None;
-    };
-    let target = Domain::bind(&clause.nodes.get(index)?.domain)?;
+    }
+    let RegisterRange { lower, upper } = RegisterRange::bind(source)?;
+    let target = RegisterRange::bind(&clause.nodes.get(index)?.domain)?;
     (target.contains(lower) && target.contains(upper)).then_some(())
 }
 
@@ -213,7 +201,7 @@ impl Expression {
         root: usize,
         phase: Phase<'_>,
         parameters: &[NativeParameter],
-        field: &impl Fn(u32) -> Option<FieldId>,
+        field: &impl Fn(u32) -> Option<Load>,
     ) -> Option<Self> {
         let mut pending = vec![Pending::Node(root, false)];
         let mut code = Vec::new();
@@ -241,7 +229,7 @@ impl Expression {
                     _ => {}
                 }
             }
-            let domain = Domain::bind(&node.domain)?;
+            let domain = RegisterRange::bind(&node.domain)?;
             let pair = match node.expression {
                 Expr::Local(slot) => {
                     let local = clause.parameters.iter().find(|p| p.slot == slot)?;
@@ -264,11 +252,11 @@ impl Expression {
                     continue;
                 }
                 Expr::Literal(NativeLiteral::EnumMember(rank)) => {
-                    code.push(Op::Literal(domain.decode(u128::from(rank))?));
+                    code.push(Op::Literal(domain.at(u128::from(rank))?));
                     continue;
                 }
                 Expr::Literal(NativeLiteral::Integer(rank)) => {
-                    code.push(Op::Literal(domain.decode(u128::from(rank))?));
+                    code.push(Op::Literal(domain.at(u128::from(rank))?));
                     continue;
                 }
                 Expr::Literal(NativeLiteral::Boolean(value)) => {
@@ -392,15 +380,7 @@ impl Expression {
                 Op::Literal(value) => value,
                 Op::Argument(argument) => argument.value(binding)?,
                 Op::Candidate(pos) => *candidate.get(pos).ok_or_else(invalid)?,
-                Op::Field(id) => {
-                    let &(start, width, domain) = layout
-                        .fields
-                        .get(id.ordinal() as usize)
-                        .ok_or_else(invalid)?;
-                    read_packed_bits(parent.bytes(), start, usize::from(width))
-                        .and_then(|rank| domain.decode(rank))
-                        .ok_or_else(invalid)?
-                }
+                Op::Field(id) => layout.scalar(parent, id)?,
                 Op::Not => i128::from(pop()? == 0),
                 Op::Quotient(d) => pop()?.checked_div(d).ok_or_else(invalid)?,
                 Op::Modulo(m) => pop()?.rem_euclid(m),
@@ -458,7 +438,7 @@ impl Conditions {
         clause: &NativeClause,
         phase: Phase<'_>,
         parameters: &[NativeParameter],
-        field: impl Fn(u32) -> Option<FieldId>,
+        field: impl Fn(u32) -> Option<Load>,
         mut assign: impl FnMut(u32, Expression) -> Option<()>,
     ) -> Option<()> {
         let mut pending = vec![clause.root];

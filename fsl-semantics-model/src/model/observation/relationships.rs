@@ -620,7 +620,7 @@ impl ModelFacts {
             .map(|population| population.key.node.as_str())
     }
 
-    pub(super) fn population_provenance(
+    pub(in crate::model) fn population_provenance(
         &self,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -1117,7 +1117,9 @@ pub(super) fn check_unlisted_ends<K: Borrow<str> + Ord>(
     for extent in extents {
         for (index, instance) in extent.instances.iter().enumerate() {
             for (side, end) in ends_of(instance) {
-                if end.reference.is_none() && completeness.get(end.population.as_str()) != Some(&true) {
+                if end.reference.is_none()
+                    && completeness.get(end.population.as_str()) != Some(&true)
+                {
                     return Err(incomplete(end_record(
                         admission_record(Code::IncompletePopulation, "incomplete-scope"),
                         extent,
@@ -1268,7 +1270,12 @@ pub(super) fn admit_native_candidate_extents(
         .map(|population| population.key.clone())
         .collect();
     let extents = admit_supplied_extents(
-        types, facts, supplied_extents(&checked)?, complete, bounds, storage,
+        types,
+        facts,
+        supplied_extents(&checked)?,
+        complete,
+        bounds,
+        storage,
     )?;
     extents.with_document_rows(checked, bounds, storage)
 }

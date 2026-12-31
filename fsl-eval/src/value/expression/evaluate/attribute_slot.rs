@@ -110,7 +110,7 @@ pub(super) fn admitted_slot<'o>(
         Ok(resolved) => resolved,
         Err(SlotLookupMiss::Field) => return Err(ill_typed(field)),
         Err(SlotLookupMiss::Declaration) => return Err(invariant("attribute-slot-unresolved")),
-        Err(SlotLookupMiss::Object) => return missing_object(objects, reference),
+        Err(SlotLookupMiss::Object) => return Err(missing_object(objects, reference)),
     };
     admit_resolved_slot(types, objects, reference, field, resolved, ctx)
 }
@@ -121,35 +121,30 @@ fn ill_typed(field: &FieldRef) -> Halt {
     })))
 }
 
-fn missing_object<'o>(
-    objects: &'o ObjectEnvironment,
-    reference: &ObjectReference,
-) -> Result<(&'o FieldValue, bool), Halt> {
+pub(super) fn missing_object(objects: &ObjectEnvironment, reference: &ObjectReference) -> Halt {
     // An admitted reference whose object is absent has no value to read;
     // the population correspondence distinguishes absence from a bad layout.
-    let binding = objects
-        .population_completeness()
-        .keys()
-        .find(|identity| {
-            objects
-                .population_node(identity)
-                .and_then(|node| objects.population_provenance(node))
-                .is_some_and(|population| {
-                    population.member_types().iter().any(|(member, universe)| {
-                        member == reference.object_type() && universe == reference.universe()
-                    })
+    let Some(binding) = objects.population_completeness().keys().find(|identity| {
+        objects
+            .population_node(identity)
+            .and_then(|node| objects.population_provenance(node))
+            .is_some_and(|population| {
+                population.member_types().iter().any(|(member, universe)| {
+                    member == reference.object_type() && universe == reference.universe()
                 })
-                || objects
-                    .population_binding(identity)
-                    .is_some_and(|binding| binding.universe() == reference.universe())
-        })
-        .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
-    Err(Halt::Family(FamilyResult::Undefined(Box::new(
+            })
+            || objects
+                .population_binding(identity)
+                .is_some_and(|binding| binding.universe() == reference.universe())
+    }) else {
+        return invariant("attribute-slot-unresolved");
+    };
+    Halt::Family(FamilyResult::Undefined(Box::new(
         StateModelUndefined::AbsentKey {
             binding: binding.as_str().to_owned(),
             key: render_identity(reference.object().as_str().as_bytes()),
         },
-    ))))
+    )))
 }
 
 pub(super) fn admit_resolved_slot<'o>(

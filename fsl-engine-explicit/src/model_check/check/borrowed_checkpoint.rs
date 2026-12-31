@@ -10,7 +10,7 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 use fsl_engine_kernel::model_check::store::ExactKeyFingerprint;
 use fsl_eval::simulation::model::BorrowedRelation;
 use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    ActionKernel, ExpansionEvent, ExpansionScratch, RetainedObservation, SuccessorSink,
 };
 use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, InitialStream, NativeParentOrdinal, SubjectSystem,
@@ -77,7 +77,10 @@ struct Successors<'a, 's, 'm, K> {
     relation: &'a BorrowedRelation<'s, 'm>,
     frontier: &'a mut OrderedFrontier<K>,
     parent: PendingState,
+    parent_ordinal: NativeParentOrdinal,
     parent_row: RowRef<'a>,
+    parent_key: &'a [u8],
+    custody: &'a mut Vec<RetainedObservation>,
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
     positions: &'a mut u64,
@@ -103,12 +106,12 @@ fn frontier_failure(error: FrontierError) -> ExpansionFailure {
 }
 
 impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
-    type Error = ExpansionFailure;
+    type Error = fsl_eval::simulation::model::RowKeyExpansionError;
 
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), Self::Error> {
         *self.positions += 1;
         let step = match event {
@@ -127,21 +130,34 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         }
         self.stats.product_edges += 1;
         let row = step.post_state();
+        let candidate_key = self.relation.canonical_key_bytes(row, eval)?;
         let mut holds = true;
         let mut retention_error = None;
+        let mut retained_row = None;
         let relation = self.relation;
-        let insertion = self
-            .frontier
-            .admit_step(self.parent.id, self.parent_row, step, || {
-                let retained = relation.holds(row).and_then(|value| {
-                    holds = value;
-                    K::retain(row.bytes())
-                });
+        let insertion = self.frontier.admit_step(
+            self.parent.id,
+            self.parent_key,
+            &candidate_key,
+            self.parent_row,
+            step,
+            || {
+                let retained = relation
+                    .step_holds(self.parent_ordinal, step, eval)
+                    .and_then(|value| {
+                        holds = value;
+                        retained_row = Some(
+                            step.retain_observation()
+                                .map_err(|_| ExpansionFailure::allocation(row.bytes().len()))?,
+                        );
+                        K::retain(&candidate_key)
+                    });
                 retained.map_err(|error| {
                     retention_error = Some(error);
                     StoreError::allocation(row.bytes().len())
                 })
-            });
+            },
+        );
         if let Some(error) = retention_error {
             return Err(error);
         }
@@ -149,6 +165,12 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         let Insertion::New(id) = insertion else {
             return Ok(());
         };
+        self.custody.try_reserve(1).map_err(|_| {
+            ExpansionFailure::allocation(std::mem::size_of::<RetainedObservation>())
+        })?;
+        self.custody.push(
+            retained_row.ok_or_else(|| checkpoint_fault("borrowed-checkpoint-missing-custody"))?,
+        );
         self.stats.product_states = widen(self.frontier.discovered());
         self.stats.depth = self.stats.depth.max(widen(self.parent.depth + 1));
         if !holds {
@@ -158,7 +180,7 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
             });
             // End the producer visit. The coordinator handles the retained
             // finding before interpreting the sink's terminating result.
-            return Err(checkpoint_fault("borrowed-checkpoint-selected-finding"));
+            return Err(checkpoint_fault("borrowed-checkpoint-selected-finding").into());
         }
         if matches!(
             self.stats.product_states,
@@ -248,34 +270,42 @@ pub(super) fn measure(
     } else {
         "borrowed-interpreted"
     };
-    let (schema, root) = relation
-        .root()
-        .with_row_view(|row| {
-            if !relation.holds(row).map_err(|error| error.to_string())? {
-                return Err("initial invariant finding requires the shared witness path".to_owned());
-            }
-            Ok((row.schema(), Box::<[u8]>::from(row.bytes())))
+    let (root, initial_finding) = relation
+        .with_admitted_root(&initial, ctx, |root, ctx| {
+            let retained = root.retain_observation()?;
+            let finding = root.first_finding(invariant, ctx)?;
+            Ok((retained, finding))
         })
-        .map_err(|error| format!("root row loan: {error:?}"))??;
-    match root.len() {
-        8 => measure_retention::<InlineKey<8>>(&relation, schema, &root, limits, route, ctx),
-        16 => measure_retention::<InlineKey<16>>(&relation, schema, &root, limits, route, ctx),
-        _ => measure_retention::<Box<[u8]>>(&relation, schema, &root, limits, route, ctx),
+        .map_err(|error| format!("root row loan: {error:?}"))?;
+    if initial_finding.is_some() {
+        return Err("initial invariant finding requires the shared witness path".into());
+    }
+    let root_view = root
+        .row()
+        .map_err(|error| format!("retained root row: {error:?}"))?;
+    let root_key = relation
+        .canonical_key_bytes(root_view, ctx)
+        .map_err(|error| format!("canonical root key: {error:?}"))?;
+    match root_key.len() {
+        8 => measure_retention::<InlineKey<8>>(&relation, root, root_key, limits, route, ctx),
+        16 => measure_retention::<InlineKey<16>>(&relation, root, root_key, limits, route, ctx),
+        _ => measure_retention::<Box<[u8]>>(&relation, root, root_key, limits, route, ctx),
     }
 }
 
 fn measure_retention<K: RetainedKey>(
     relation: &BorrowedRelation<'_, '_>,
-    schema: fsl_eval_kernel::row_view::RowSchema,
-    root: &[u8],
+    root: RetainedObservation,
+    root_key: Vec<u8>,
     limits: ExplorationLimits,
     route: &str,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, CheckpointError> {
+    let root_key = root_key.as_slice();
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
-    if let Err(error) = frontier.admit_root(root, || {
-        K::retain(root).map_err(|_| StoreError::allocation(root.len()))
+    if let Err(error) = frontier.admit_root(root_key, || {
+        K::retain(root_key).map_err(|_| StoreError::allocation(root_key.len()))
     }) {
         return match frontier_failure(error) {
             ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
@@ -291,42 +321,51 @@ fn measure_retention<K: RetainedKey>(
     };
     let mut positions = 0;
     let mut completed_parents = 0;
-    let mut parent_bytes = Vec::new();
+    let mut custody = Vec::new();
+    custody.try_reserve(1).map_err(|_| {
+        CheckpointError::from_expansion(ExpansionFailure::allocation(std::mem::size_of::<
+            RetainedObservation,
+        >()))
+    })?;
+    custody.push(root);
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut stop: Option<StopRecord> = None;
     while let Some(parent) = frontier.pop() {
-        parent_bytes.clear();
-        frontier
-            .store()
-            .with_key(parent.id, |retained| {
-                let retained = retained.borrow();
-                parent_bytes
-                    .try_reserve_exact(retained.len())
-                    .map_err(|_| {
-                        CheckpointError::from_expansion(ExpansionFailure::allocation(
-                            retained.len(),
-                        ))
-                    })?;
-                parent_bytes.extend_from_slice(retained);
-                Ok::<(), CheckpointError>(())
-            })
-            .map_err(|error| error.to_string())??;
-        // The bytes are a private copy from this relation's exact store.
-        // Reopen them under the immutable schema lent by the original root.
-        let row = RowRef::try_from_bytes(&parent_bytes, schema)
-            .map_err(|error| format!("retained row: {error:?}"))?;
         let ordinal = frontier
             .store()
             .discovery_ordinal(parent.id)
             .map_err(|error| error.to_string())?;
+        let parent_custody = custody
+            .get(ordinal)
+            .ok_or_else(|| format!("retained row custody missing at discovery ordinal {ordinal}"))?
+            .try_clone()
+            .map_err(|_| CheckpointError::from_expansion(ExpansionFailure::allocation(0)))?;
+        let row = parent_custody
+            .row()
+            .map_err(|error| format!("retained row: {error:?}"))?;
+        let parent_key = frontier
+            .store()
+            .with_key(parent.id, |key| {
+                let key = key.borrow();
+                let mut copy = Vec::new();
+                copy.try_reserve_exact(key.len()).map_err(|_| {
+                    CheckpointError::from_expansion(ExpansionFailure::allocation(key.len()))
+                })?;
+                copy.extend_from_slice(key);
+                Ok::<_, CheckpointError>(copy)
+            })
+            .map_err(|error| error.to_string())??;
         let context = relation
-            .context(NativeParentOrdinal(ordinal as u128), row)
+            .retained_context(NativeParentOrdinal(ordinal as u128), &parent_custody)
             .map_err(|error| format!("borrowed parent context: {error:?}"))?;
         let mut successors = Successors {
             relation,
             frontier: &mut frontier,
             parent,
+            parent_ordinal: NativeParentOrdinal(ordinal as u128),
             parent_row: row,
+            parent_key: &parent_key,
+            custody: &mut custody,
             limits,
             stats: &mut stats,
             positions: &mut positions,
@@ -360,11 +399,15 @@ fn measure_retention<K: RetainedKey>(
         }
         match expansion {
             Ok(_) => completed_parents += 1,
-            Err(ExpansionFailure::Stopped(record)) => {
+            Err(fsl_eval::simulation::model::RowKeyExpansionError::Expansion(
+                fsl_eval::simulation::model::RowExpansionFailure::Expansion(
+                    ExpansionFailure::Stopped(record),
+                ),
+            )) => {
                 stop = Some(record);
                 break;
             }
-            Err(error) => return Err(CheckpointError::from_expansion(error)),
+            Err(error) => return Err(format!("borrowed row-key expansion: {error:?}").into()),
         }
     }
     eprintln!(

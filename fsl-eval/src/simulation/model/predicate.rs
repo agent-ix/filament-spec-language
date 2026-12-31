@@ -109,7 +109,7 @@ impl<L: RowLayout> RowPredicate for DirectRowPredicate<'_, L> {
         eval.poll()
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
         if !std::sync::Arc::ptr_eq(&self.owner, observation.owner)
-            || !std::sync::Arc::ptr_eq(&self.owner, context.owner)
+            || !context.observes(observation)
             || observation.occurrence != self.occurrence
             || observation.receiver != Some(self.receiver)
             || observation.phase != self.phase

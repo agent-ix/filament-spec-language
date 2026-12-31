@@ -1,17 +1,183 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Compare the canonical key of an owner-bound retained row with borrowed key chunks.
+//! Prepare checked key projection handles and compare borrowed canonical key chunks.
+
+use std::ops::Range;
+use std::sync::Arc;
 
 use filament_canonical::{Error, Sink};
+use filament_checked::key::DeclarationKey;
+use filament_exact::NodeKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
-use fsl_eval_kernel::row_view::RowRef;
+use fsl_eval_kernel::row_view::{RowField, RowObject, RowRef};
+use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
-use super::super::super::runtime_contract::RowLayout;
-use super::super::{NativeKeyProjection, RowKeyExpansionError};
+use super::super::super::runtime_contract::{RowLayout, RowLayoutError, RowLayoutErrorCode};
+use super::super::{ExpansionFailure, ModelSystem, NativeKeyProjection, RowKeyExpansionError};
 use super::PackedLayout;
 use crate::context::EvalContext;
 
+/// Canonical projection order and schema-bound handles prepared for one layout.
+pub(in crate::simulation::model) struct PreparedRowKey {
+    objects: Vec<PreparedSlot>,
+    variants: Vec<PreparedVariant>,
+    fields: Vec<RowField>,
+}
+
+struct PreparedSlot {
+    handle: RowObject,
+    variants: Range<usize>,
+}
+
+struct PreparedVariant {
+    declaration: Arc<Vec<StateField>>,
+    field_start: usize,
+}
+
+impl PreparedRowKey {
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
+    pub(in crate::simulation::model) fn new(
+        system: &ModelSystem<'_>,
+        layout: &PackedLayout,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let broken = || super::super::walk::stop(super::super::BROKEN);
+        let schema = &layout.schema;
+        let variant_count = schema
+            .populations
+            .iter()
+            .flat_map(|population| &population.objects)
+            .try_fold(0usize, |sum, object| sum.checked_add(object.variants.len()))
+            .ok_or_else(|| ExpansionFailure::allocation(usize::MAX))?;
+        let total = schema
+            .object_descriptors
+            .len()
+            .saturating_mul(size_of::<PreparedSlot>())
+            .saturating_add(variant_count.saturating_mul(size_of::<PreparedVariant>()))
+            .saturating_add(
+                schema
+                    .field_descriptors
+                    .len()
+                    .saturating_mul(size_of::<RowField>()),
+            );
+        let mut objects = Vec::new();
+        let mut variants = Vec::new();
+        let mut fields = Vec::new();
+        objects
+            .try_reserve_exact(schema.object_descriptors.len())
+            .map_err(|_| ExpansionFailure::allocation(total))?;
+        variants
+            .try_reserve_exact(variant_count)
+            .map_err(|_| ExpansionFailure::allocation(total))?;
+        fields
+            .try_reserve_exact(schema.field_descriptors.len())
+            .map_err(|_| ExpansionFailure::allocation(total))?;
+        for population in &schema.populations {
+            for object in &population.objects {
+                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                let ordinal = u32::try_from(objects.len()).map_err(|_| broken())?;
+                let handle = layout
+                    .object(schema.row.object_id(ordinal))
+                    .map_err(|_| broken())?;
+                let first_variant = variants.len();
+                for variant in &object.variants {
+                    ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                    let declaration = system.fields.get(&variant.identity).ok_or_else(broken)?;
+                    if declaration.len() != variant.fields.len() {
+                        return Err(broken());
+                    }
+                    variants.push(PreparedVariant {
+                        declaration: Arc::clone(declaration),
+                        field_start: fields.len(),
+                    });
+                    for (field, packed) in declaration.iter().zip(&variant.fields) {
+                        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                        if field.key != packed.key || field.optional != packed.optional {
+                            return Err(broken());
+                        }
+                        let ordinal = u32::try_from(fields.len()).map_err(|_| broken())?;
+                        fields.push(
+                            layout
+                                .field(schema.row.field_id(ordinal))
+                                .map_err(|_| broken())?,
+                        );
+                    }
+                }
+                objects.push(PreparedSlot {
+                    handle,
+                    variants: first_variant..variants.len(),
+                });
+            }
+        }
+        Ok(Self {
+            objects,
+            variants,
+            fields,
+        })
+    }
+
+    pub(in crate::simulation::model) fn populations<'a>(
+        &'a self,
+        layout: &'a PackedLayout,
+    ) -> impl Iterator<Item = (&'a DeclarationKey, impl Iterator<Item = PreparedObject<'a>>)> + 'a
+    {
+        let mut object_index = 0;
+        layout.schema.populations.iter().map(move |population| {
+            let start = object_index;
+            object_index += population.objects.len();
+            let objects = population
+                .objects
+                .iter()
+                .zip(&self.objects[start..object_index])
+                .map(move |(object, slot)| PreparedObject {
+                    key: &object.key,
+                    handle: &slot.handle,
+                    variants: &self.variants[slot.variants.clone()],
+                    fields: &self.fields,
+                });
+            (&population.key, objects)
+        })
+    }
+}
+
+pub(in crate::simulation::model) struct PreparedObject<'a> {
+    pub key: &'a str,
+    pub handle: &'a RowObject,
+    variants: &'a [PreparedVariant],
+    fields: &'a [RowField],
+}
+
+impl<'a> PreparedObject<'a> {
+    pub(in crate::simulation::model) fn fields(
+        &self,
+        variant: u32,
+    ) -> Option<impl Iterator<Item = (&'a StateField, &'a RowField)> + 'a> {
+        let variant = self.variants.get(usize::try_from(variant).ok()?)?;
+        let fields = self
+            .fields
+            .get(variant.field_start..variant.field_start + variant.declaration.len())?;
+        Some(variant.declaration.iter().zip(fields))
+    }
+}
+
 impl PackedLayout {
+    pub(in crate::simulation::model) fn canonical_row_view<'a>(
+        &self,
+        row: RowRef<'a>,
+    ) -> Result<RowRef<'a>, RowLayoutError> {
+        if row.schema() != self.schema() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
+        self.checked_loan(row)
+    }
+
+    pub(in crate::simulation::model) fn canonical_enum_family(
+        &self,
+        key: &NodeKey,
+    ) -> Option<&[u8]> {
+        self.enum_family_bytes(key)
+    }
+
     /// Compare the canonical key of a retained row with the producer's key.
     ///
     /// The prepared model owner binds the query and supplies its reusable
@@ -20,7 +186,7 @@ impl PackedLayout {
     /// custody failures. The inner result preserves layout and key writer
     /// failures even if the keys have already differed.
     #[implements("FR-1097-AC-7")]
-    pub(super) fn retained_key_matches(
+    pub(in crate::simulation::model) fn retained_key_matches(
         &self,
         rows: &impl SchemaRows,
         id: &ModelRowId,

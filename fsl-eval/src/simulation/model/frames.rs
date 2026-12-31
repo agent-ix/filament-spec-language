@@ -58,7 +58,7 @@ use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::Footprint;
 use crate::simulation::key;
-use crate::value::{PostField, PostTarget};
+use crate::value::{PostField, PostTarget, PostTargets};
 use crate::value::{Provenance, WrittenCollection};
 use filament_checked::model::timed::CheckedClockCollectionWrite;
 use filament_semantic_value::catalog::CatalogCode;
@@ -2675,12 +2675,114 @@ struct Plan<'p> {
 
 /// FR-120 "Directly solved assignments" and FR-851 "Narrowing": what the
 /// postconditions of one application say about each object and field slot.
-type Narrowing = BTreeMap<ObjectReference, BTreeMap<DeclarationKey, FieldTargets>>;
+#[derive(Default)]
+pub(super) struct Narrowing(BTreeMap<ObjectReference, BTreeMap<DeclarationKey, FieldTargets>>);
+
+impl Narrowing {
+    /// Accumulate a checked clause's targets by effective field. A non-solving
+    /// clause sends the application back to ordinary enumeration.
+    pub(super) fn add_clause<'a>(
+        &mut self,
+        found: Result<PostTargets, filament_eval::CallFailure>,
+        slot: impl Fn(&PostField) -> Option<(&'a ObjectReference, &'a StateField)>,
+        mut equation: impl FnMut(&StateField, Option<&Value>) -> Result<(), ExpansionFailure>,
+        poll: impl FnOnce() -> Result<(), ExpansionFailure>,
+    ) -> Result<bool, ExpansionFailure> {
+        let found = match found {
+            Ok(found) => found,
+            Err(failure) => {
+                if let Some(stopped) = call_failure_stop(failure) {
+                    return Err(stopped);
+                }
+                poll()?;
+                return Ok(false);
+            }
+        };
+        if found.names_result {
+            return Ok(false);
+        }
+        for target in found.targets {
+            let field = match &target {
+                PostTarget::Equation { field, .. }
+                | PostTarget::OutsideDomain { field }
+                | PostTarget::Bound { field, .. } => field,
+            };
+            let Some((object, field)) = slot(field) else {
+                return Ok(false);
+            };
+            let accumulated = self
+                .0
+                .entry(object.clone())
+                .or_default()
+                .entry(field.key.clone())
+                .or_default();
+            match target {
+                PostTarget::Equation { value, .. } => {
+                    equation(field, value.as_ref())?;
+                    accumulated.equations.push(value);
+                }
+                PostTarget::OutsideDomain { .. } => accumulated.outside_domain = true,
+                PostTarget::Bound {
+                    operator, value, ..
+                } => accumulated.bounds.push((operator, value)),
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn targets(
+        &self,
+        object: &ObjectReference,
+        field: &StateField,
+    ) -> Option<&FieldTargets> {
+        self.0.get(object)?.get(&field.key)
+    }
+}
+
+pub(super) fn resolve_target_field<'a>(
+    system: &'a ModelSystem<'_>,
+    reference: &ObjectReference,
+    target: &PostField,
+) -> Option<&'a StateField> {
+    let attribute = system
+        .types
+        .attributes(reference.object_type().clone())?
+        .into_iter()
+        .find(|attribute| attribute.stands_for(&target.declaration))?;
+    let field = system
+        .fields
+        .get(system.type_key_of(reference)?)?
+        .iter()
+        .find(|field| field.name == attribute.field().name())?;
+    if target.argument.is_some() {
+        if field.optional {
+            return None;
+        }
+        let mut value_type = &*field.value_type;
+        while let ValueType::Option(option) = value_type {
+            value_type = option.payload();
+        }
+        match value_type {
+            ValueType::Boolean | ValueType::Enum(_) | ValueType::Int(_) => {}
+            ValueType::Reference(owner)
+                if !fsl_semantics::model::clock_reference::is_clock_type(owner) => {}
+            _ => return None,
+        }
+    }
+    Some(field)
+}
+
+pub(super) fn can_narrow(effect: &OperationEffect) -> bool {
+    effect.creates.is_empty()
+        && effect.deletes.is_empty()
+        && !effect.deletes_receiver
+        && effect.deletes_arguments.is_empty()
+}
 
 /// The equation and bound conjuncts on one field, each with its `e`'s
 /// value (`None` when it was not `Completed`).
 #[derive(Default)]
-struct FieldTargets {
+pub(super) struct FieldTargets {
     /// Each equation's value.
     equations: Vec<Option<Value>>,
     /// Each bound, the field as its left operand.
@@ -2692,7 +2794,7 @@ struct FieldTargets {
 
 /// Which positions of a field's domain a candidate takes, in ascending
 /// order.
-enum Allowed {
+pub(super) enum Allowed {
     /// Every position: the field is enumerated.
     All,
     /// The `len` positions from `start`: an integer field inside its bounds.
@@ -2702,6 +2804,30 @@ enum Allowed {
 }
 
 impl Allowed {
+    pub(super) fn radix(
+        &self,
+        domain: &Domain,
+        optional: bool,
+        scope: &NarrowScope<'_, '_, '_, '_>,
+    ) -> Result<u128, ExpansionFailure> {
+        match self {
+            Self::All => Ok(scope
+                .domain_len(domain)?
+                .saturating_add(u128::from(optional))),
+            Self::Range { len, .. } => Ok(*len),
+            Self::Listed(positions) => Ok(positions.len() as u128),
+        }
+    }
+
+    pub(super) fn domain_index(&self, index: u128, optional: bool) -> Option<Option<u128>> {
+        match self {
+            Self::All if optional => Some(index.checked_sub(1)),
+            Self::All => Some(Some(index)),
+            Self::Range { start, .. } => Some(Some(start.checked_add(index)?)),
+            Self::Listed(positions) => Some(Some(*positions.get(usize::try_from(index).ok()?)?)),
+        }
+    }
+
     /// The positions of `domain`, the domain of a required field the frame
     /// writes on an existing object, that `targets` admits; `None` when the
     /// application is enumerated instead: two equations assign the field,
@@ -2713,7 +2839,6 @@ impl Allowed {
         targets: &FieldTargets,
         scope: &NarrowScope<'_, '_, '_, '_>,
     ) -> Result<Option<Self>, ExpansionFailure> {
-        let walk = scope.walk();
         // FR-851: a bound narrows only an integer field with a finite range;
         // on any other field it is a conjunct like any other.
         let integers = match domain {
@@ -2771,17 +2896,9 @@ impl Allowed {
                     (None, _) => {
                         // An ordinary walk has no diagnostic constructor: its
                         // domain is counted under its own context.
-                        let length = if walk.diagnostic_value_constructor.is_some() {
-                            walk.diagnostic_domain_len(domain)?
-                        } else {
-                            domain.len(&walk.ctx()).map_err(construction_stop)?
-                        };
+                        let length = scope.domain_len(domain)?;
                         for index in 0..length {
-                            let candidate = if walk.diagnostic_value_constructor.is_some() {
-                                walk.chosen_origins(domain, index)?.map(|(value, _)| value)
-                            } else {
-                                domain.nth(index, &walk.ctx()).map_err(construction_stop)?
-                            };
+                            let candidate = scope.value_at(domain, index)?;
                             let Some(candidate) = candidate else { continue };
                             let accepted = match (equal, &candidate) {
                                 (Value::Float(target), Value::Float(value)) => {
@@ -3013,17 +3130,108 @@ fn narrowing_room<T>(
 /// Where narrowing takes its limits from: the walk's own context, borrowed
 /// only for the duration of one step so that the walk's domain operations may
 /// borrow it between steps.
-struct NarrowScope<'a, 's, 'w, 'c>(&'a Walk<'s, 'w, 'c>);
+pub(super) enum NarrowScope<'a, 's, 'w, 'c> {
+    Walk(&'a Walk<'s, 'w, 'c>),
+    Rows(&'a EvalContext<'c>),
+}
 
-impl<'a, 's, 'w, 'c> NarrowScope<'a, 's, 'w, 'c> {
-    /// The walk narrowing runs inside.
-    fn walk(&self) -> &'a Walk<'s, 'w, 'c> {
-        self.0
+impl NarrowScope<'_, '_, '_, '_> {
+    fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
+        match self {
+            Self::Walk(walk) => step(&walk.ctx()),
+            Self::Rows(ctx) => step(ctx),
+        }
     }
 
-    /// Run `step` under the context.
-    fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
-        step(&self.0.ctx())
+    fn domain_len(&self, domain: &Domain) -> Result<u128, ExpansionFailure> {
+        match self {
+            Self::Walk(walk) if walk.diagnostic_value_constructor.is_some() => {
+                walk.diagnostic_domain_len(domain)
+            }
+            _ => self.with(|ctx| domain.len(ctx)).map_err(construction_stop),
+        }
+    }
+
+    fn value_at(&self, domain: &Domain, index: u128) -> Result<Option<Value>, ExpansionFailure> {
+        match self {
+            Self::Walk(walk) if walk.diagnostic_value_constructor.is_some() => {
+                Ok(walk.chosen_origins(domain, index)?.map(|(value, _)| value))
+            }
+            _ => self
+                .with(|ctx| domain.nth(index, ctx))
+                .map_err(construction_stop),
+        }
+    }
+}
+
+/// Use the same solved values and ordered selection for either observation route.
+#[implements("FR-120-AC-44")]
+pub(super) fn narrow_write(
+    domain: Option<Domain>,
+    field: &StateField,
+    targets: Option<&FieldTargets>,
+    created: bool,
+    scope: &NarrowScope<'_, '_, '_, '_>,
+) -> Result<(Domain, Option<Allowed>), ExpansionFailure> {
+    let domain = match domain {
+        Some(domain) => domain,
+        None => scope
+            .with(|ctx| solved_domain(ctx, field, targets))?
+            .ok_or_else(|| stop(BROKEN))?,
+    };
+    let allowed = match targets {
+        Some(targets) if !created && !field.optional => {
+            Allowed::of_selected(&domain, targets, scope)?
+        }
+        _ => Some(Allowed::All),
+    };
+    Ok((domain, allowed))
+}
+
+/// A decimal or float field can be solved even when it has no enumerator.
+pub(super) fn can_solve_without_domain(field: &StateField) -> bool {
+    matches!(
+        &*field.value_type,
+        ValueType::Decimal(_) | ValueType::Float(_)
+    )
+}
+
+fn solved_domain(
+    ctx: &EvalContext<'_>,
+    field: &StateField,
+    targets: Option<&FieldTargets>,
+) -> Result<Option<Domain>, ExpansionFailure> {
+    let Some(targets) = targets else {
+        return Ok(None);
+    };
+    if targets.outside_domain && matches!(&*field.value_type, ValueType::Decimal(_)) {
+        return Ok(Some(Domain::Listed(Vec::new())));
+    }
+    match (&*field.value_type, targets.equations.as_slice()) {
+        (ValueType::Decimal(_), [Some(Value::Decimal(target))]) => {
+            let (bounds, storage) = (ctx.bounds(), ctx.builder());
+            let solved = Value::Decimal(
+                target
+                    .checked_copy(bounds, storage)
+                    .map_err(ExpansionFailure::from_stop)?,
+            );
+            let mut values = Vec::new();
+            if field
+                .value_type
+                .admits(&solved, bounds)
+                .map_err(ExpansionFailure::from_stop)?
+            {
+                values
+                    .try_reserve_exact(1)
+                    .map_err(|_| room_stop::<Value>(1))?;
+                values.push(solved);
+            }
+            Ok(Some(Domain::Listed(values)))
+        }
+        (ValueType::Float(float_type), [Some(Value::Float(target))]) => Ok((target.width()
+            == float_type.width())
+        .then(|| Domain::Listed(solved_float_values(*target)))),
+        _ => Ok(None),
     }
 }
 
@@ -3078,21 +3286,7 @@ impl Dimension<'_> {
     /// The value at `index`: `Some(None)` for an absent `?` field.
     #[implements("FR-120-AC-3", "FR-120-AC-11", "FR-226-AC-9")]
     fn domain_index(&self, index: u128) -> Option<Option<u128>> {
-        match &self.allowed {
-            Allowed::All => {}
-            Allowed::Range { start, .. } => {
-                return Some(Some(start.checked_add(index)?));
-            }
-            Allowed::Listed(positions) => {
-                let position = positions.get(usize::try_from(index).ok()?)?;
-                return Some(Some(*position));
-            }
-        }
-        if self.field.optional {
-            Some(index.checked_sub(1))
-        } else {
-            Some(Some(index))
-        }
+        self.allowed.domain_index(index, self.field.optional)
     }
 
     /// The value at `index` under the walk's bounds: `Some(None)` for an
@@ -3180,50 +3374,6 @@ impl Run<'_, '_, '_, '_> {
                 ctx.builder(),
             )
             .map_err(preparation_stop)
-    }
-
-    /// FR-120 "Directly solved assignments": the domain of a field with no
-    /// enumerable one, from its targets: a decimal field's one solved value
-    /// when its type admits it and none otherwise, and a float field's
-    /// solved values; `None` when its targets give it none.
-    fn solved_domain(
-        &self,
-        field: &StateField,
-        targets: Option<&FieldTargets>,
-    ) -> Result<Option<Domain>, ExpansionFailure> {
-        let Some(targets) = targets else {
-            return Ok(None);
-        };
-        if targets.outside_domain && matches!(&*field.value_type, ValueType::Decimal(_)) {
-            return Ok(Some(Domain::Listed(Vec::new())));
-        }
-        match (&*field.value_type, targets.equations.as_slice()) {
-            (ValueType::Decimal(_), [Some(Value::Decimal(target))]) => {
-                let ctx = self.walk.ctx();
-                let (bounds, storage) = (ctx.bounds(), ctx.builder());
-                let solved = Value::Decimal(
-                    target
-                        .checked_copy(bounds, storage)
-                        .map_err(ExpansionFailure::from_stop)?,
-                );
-                let mut values = Vec::new();
-                if field
-                    .value_type
-                    .admits(&solved, bounds)
-                    .map_err(ExpansionFailure::from_stop)?
-                {
-                    values
-                        .try_reserve_exact(1)
-                        .map_err(|_| room_stop::<Value>(1))?;
-                    values.push(solved);
-                }
-                Ok(Some(Domain::Listed(values)))
-            }
-            (ValueType::Float(float_type), [Some(Value::Float(target))]) => Ok((target.width()
-                == float_type.width())
-            .then(|| Domain::Listed(solved_float_values(*target)))),
-            _ => Ok(None),
-        }
     }
 
     fn effect(&self) -> &OperationEffect {
@@ -3336,13 +3486,7 @@ impl Run<'_, '_, '_, '_> {
     /// enumeration's.
     #[implements("FR-226-AC-13", "FR-120-AC-44")]
     fn narrowing(&self) -> Result<Option<Narrowing>, ExpansionFailure> {
-        let effect = self.effect();
-        if self.postconditions.is_empty()
-            || !effect.creates.is_empty()
-            || !effect.deletes.is_empty()
-            || effect.deletes_receiver
-            || !effect.deletes_arguments.is_empty()
-        {
+        if self.postconditions.is_empty() || !can_narrow(self.effect()) {
             return Ok(None);
         }
         // `e` reads no `result` and no post-state: the clause is bound over
@@ -3364,7 +3508,7 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         };
-        let mut narrowing = Narrowing::new();
+        let mut narrowing = Narrowing::default();
         for info in self.postconditions {
             let observations = AdmittedObservations {
                 usage: AdmissionUsage::default(),
@@ -3396,87 +3540,22 @@ impl Run<'_, '_, '_, '_> {
                 &info.qualified,
                 &observations,
                 &|field| self.target_slot(field).is_some(),
+                None,
                 &mut self.walk.ctx(),
             );
-            let found = match found {
-                Ok(found) => found,
-                // A stop of the route is the route's, never a reason to
-                // enumerate instead.
-                Err(failure) => {
-                    if let Some(stopped) = call_failure_stop(failure) {
-                        return Err(stopped);
-                    }
+            if !narrowing.add_clause(
+                found,
+                |field| self.target_slot(field),
+                |field, value| self.record_narrowed_equation(field, value),
+                || {
                     self.walk
                         .ctx()
                         .bounds()
                         .poll()
-                        .map_err(ExpansionFailure::from_stop)?;
-                    return Ok(None);
-                }
-            };
-            if found.names_result {
+                        .map_err(ExpansionFailure::from_stop)
+                },
+            )? {
                 return Ok(None);
-            }
-            for target in found.targets {
-                let field = match &target {
-                    PostTarget::Equation { field, .. }
-                    | PostTarget::OutsideDomain { field }
-                    | PostTarget::Bound { field, .. } => field,
-                };
-                let Some((object, field)) = self.target_slot(field) else {
-                    return Ok(None);
-                };
-                let accumulated = narrowing
-                    .entry(object.clone())
-                    .or_default()
-                    .entry(field.key.clone())
-                    .or_default();
-                match target {
-                    PostTarget::Equation { value, .. } => {
-                        let size_bits = self
-                            .walk
-                            .system
-                            .max_value_bits
-                            .load(std::sync::atomic::Ordering::Relaxed);
-                        if size_bits > 0 && matches!(&*field.value_type, ValueType::Integer) {
-                            let domain = self
-                                .walk
-                                .value_domain(&field.value_type, &self.walk.references())?;
-                            let cut = match (domain, value.as_ref()) {
-                                (Some(domain), Some(value @ Value::Integer(_))) => domain
-                                    .index_of(value, &self.walk.ctx())
-                                    .map_err(construction_stop)?
-                                    .is_none(),
-                                _ => false,
-                            };
-                            if cut {
-                                let (state_key, _) = self
-                                    .walk
-                                    .system
-                                    .state_key(
-                                        self.walk.state,
-                                        self.walk.system.identity_limits(),
-                                        &self.walk.ctx(),
-                                    )
-                                    .map_err(super::state_key_stop)?;
-                                self.walk.system.record_value_bound_cut(
-                                    &self.application.text,
-                                    &String::from_utf8_lossy(&state_key),
-                                    self.transition,
-                                );
-                            }
-                        }
-                        accumulated.equations.push(value);
-                    }
-                    PostTarget::OutsideDomain { .. } => {
-                        accumulated.outside_domain = true;
-                    }
-                    PostTarget::Bound {
-                        operator, value, ..
-                    } => {
-                        accumulated.bounds.push((operator, value));
-                    }
-                }
             }
         }
         Ok(Some(narrowing))
@@ -3491,32 +3570,47 @@ impl Run<'_, '_, '_, '_> {
             Some(object) => self.walk.rows.iter().find(|row| row.reference == *object)?,
             None => self.row,
         };
-        let attribute = system
-            .types
-            .attributes(row.type_id().clone())?
-            .into_iter()
-            .find(|attribute| attribute.stands_for(&target.declaration))?;
-        let field = system
-            .fields
-            .get(&row.type_key)?
-            .iter()
-            .find(|field| field.name == attribute.field().name())?;
-        if target.argument.is_some() {
-            if field.optional {
-                return None;
-            }
-            let mut value_type = &*field.value_type;
-            while let ValueType::Option(option) = value_type {
-                value_type = option.payload();
-            }
-            match value_type {
-                ValueType::Boolean | ValueType::Enum(_) | ValueType::Int(_) => {}
-                ValueType::Reference(owner)
-                    if !fsl_semantics::model::clock_reference::is_clock_type(owner) => {}
-                _ => return None,
+        Some((
+            &row.reference,
+            resolve_target_field(system, &row.reference, target)?,
+        ))
+    }
+
+    fn record_narrowed_equation(
+        &self,
+        field: &StateField,
+        value: Option<&Value>,
+    ) -> Result<(), ExpansionFailure> {
+        let system = self.walk.system;
+        if system
+            .max_value_bits
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 0
+            || !matches!(&*field.value_type, ValueType::Integer)
+        {
+            return Ok(());
+        }
+        let domain = self
+            .walk
+            .value_domain(&field.value_type, &self.walk.references())?;
+        if let (Some(domain), Some(value @ Value::Integer(_))) = (domain, value) {
+            let ctx = self.walk.ctx();
+            if domain
+                .index_of(value, &ctx)
+                .map_err(construction_stop)?
+                .is_none()
+            {
+                let (state_key, _) = system
+                    .state_key(self.walk.state, system.identity_limits(), &ctx)
+                    .map_err(super::state_key_stop)?;
+                system.record_value_bound_cut(
+                    &self.application.text,
+                    &String::from_utf8_lossy(&state_key),
+                    self.transition,
+                );
             }
         }
-        Some((&row.reference, field))
+        Ok(())
     }
 
     /// Generate every candidate post-state of this application, one at a
@@ -3692,8 +3786,7 @@ impl Run<'_, '_, '_, '_> {
                 }
                 let targets = plan
                     .narrowing
-                    .and_then(|narrowing| narrowing.get(member.reference.as_ref()))
-                    .and_then(|fields| fields.get(&field.key));
+                    .and_then(|narrowing| narrowing.targets(member.reference.as_ref(), field));
                 let domain = match &post_populations {
                     Some(populations) => self.walk.attributed_field_domain(
                         member.type_key,
@@ -3705,20 +3798,13 @@ impl Run<'_, '_, '_, '_> {
                         .walk
                         .field_domain(member.type_key, field, &post_references)?,
                 };
-                let domain = match domain {
-                    Some(domain) => domain,
-                    None => self
-                        .solved_domain(field, targets)?
-                        .ok_or_else(|| stop(BROKEN))?,
-                };
-                // `None` marks a field whose targets send the whole
-                // application back to enumeration.
-                let allowed = match targets {
-                    Some(targets) if !member.created && !field.optional => {
-                        Allowed::of_selected(&domain, targets, &NarrowScope(self.walk))?
-                    }
-                    _ => Some(Allowed::All),
-                };
+                let (domain, allowed) = narrow_write(
+                    domain,
+                    field,
+                    targets,
+                    member.created,
+                    &NarrowScope::Walk(self.walk),
+                )?;
                 enumerated |= allowed.is_none();
                 dimensions.push(Dimension {
                     population: member.population,
@@ -5119,7 +5205,7 @@ fn float_probe_values(
             .try_reserve_exact(2)
             .map_err(|_| room_stop::<Value>(2))?;
         for coefficient in [decimal_type.lower(), decimal_type.upper()] {
-            let coefficient = narrowing_integer_copy(&NarrowScope(walk), coefficient)?;
+            let coefficient = narrowing_integer_copy(&NarrowScope::Walk(walk), coefficient)?;
             let ctx = walk.ctx();
             let value = Value::Decimal(
                 filament_exact::Decimal::from_coefficient(
@@ -5160,7 +5246,7 @@ fn float_probe_values(
 /// the occurrences retained so far accumulate over the invocation. Duplicate raw
 /// outcomes count until deduplication, so sorting cannot hide retained memory.
 fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), ExpansionFailure> {
-    let scope = NarrowScope(walk);
+    let scope = NarrowScope::Walk(walk);
     let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
     let occurrences_of = |value: &Value| -> Result<Integer, ExpansionFailure> {
         let ctx = walk.ctx();

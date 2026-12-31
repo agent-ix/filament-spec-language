@@ -12,6 +12,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{DecimalText, Integer, NodeKey, Value, VariantId};
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
@@ -445,7 +446,7 @@ struct Frame {
     order: ArrayOrder,
     name: Option<&'static str>,
 }
-struct Bounded<'s, 'a> {
+pub(super) struct Bounded<'s, 'a> {
     scope: &'s Scope<'a>,
     fragments: Option<&'s RefCell<Fragments>>,
     stack: Vec<Frame>,
@@ -1398,6 +1399,67 @@ pub(in crate::simulation::model) fn packed_model_bytes(
     projection::project_packed_state(&mut sink, system, layout, bytes, ctx)?;
     scope.poll()?;
     sink.finish_post_key(candidate)
+}
+
+/// Project one complete checked C1 row with the original model key writer.
+#[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
+pub(in crate::simulation::model) fn write_row_key<S: Sink + ?Sized>(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    output: &mut S,
+) -> Result<(), super::super::RowKeyExpansionError> {
+    with_row_key(system, layout, prepared, row, ctx, |sink| {
+        finish_row_key(sink, output)
+    })
+}
+
+#[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
+pub(in crate::simulation::model) fn row_key_bytes(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<Vec<u8>, super::super::RowKeyExpansionError> {
+    with_row_key(system, layout, prepared, row, ctx, |sink| {
+        let mut output = Output {
+            scope: sink.scope,
+            bytes: Vec::new(),
+        };
+        finish_row_key(sink, &mut output)?;
+        Ok(output.bytes)
+    })
+}
+
+fn finish_row_key<S: Sink + ?Sized>(
+    sink: &Bounded<'_, '_>,
+    output: &mut S,
+) -> Result<(), ModelKeyError> {
+    let root = sink
+        .root
+        .ok_or(ModelKeyError::Unsupported("identity root"))?;
+    sink.scope.canonical_to(output, true, |writer| {
+        write_arena_using(sink.scope, &sink.nodes, root, writer, true)
+    })
+}
+
+fn with_row_key<T>(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
+) -> Result<T, super::super::RowKeyExpansionError> {
+    let scope = Scope::admitted(system.identity_limits(), ctx);
+    let mut sink = Bounded::new(&scope);
+    scope.poll()?;
+    projection::project_row_state(&mut sink, system, layout, prepared, row, ctx)?;
+    scope.poll()?;
+    Ok(finish(&sink)?)
 }
 
 #[implements("FR-120-AC-4")]

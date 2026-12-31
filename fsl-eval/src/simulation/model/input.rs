@@ -3556,6 +3556,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         admitted: &dyn Fn(&PostField) -> bool,
+        row_read: Option<(&TypeEnvironment, &crate::value::RowFieldRead<'_>)>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure>;
 
@@ -4702,9 +4703,10 @@ impl ModelEvaluator for CheckedPackage {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         admitted: &dyn Fn(&PostField) -> bool,
+        row_read: Option<(&TypeEnvironment, &crate::value::RowFieldRead<'_>)>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure> {
-        crate::value::source_post_targets(self, clause, observations, admitted, ctx)
+        crate::value::source_post_targets(self, clause, observations, admitted, row_read, ctx)
     }
 
     fn evaluate_hyper_holds(
@@ -5835,9 +5837,10 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         admitted: &dyn Fn(&PostField) -> bool,
+        row_read: Option<(&TypeEnvironment, &crate::value::RowFieldRead<'_>)>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure> {
-        crate::value::bare_post_targets(self, clause, observations, admitted, ctx)
+        crate::value::bare_post_targets(self, clause, observations, admitted, row_read, ctx)
     }
 
     fn evaluate_hyper_holds(

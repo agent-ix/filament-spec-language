@@ -4,6 +4,7 @@
 //! a88fa27c050a69e27dda12e359ed1c0dd6556755, under the included MIT license.
 //! The three examples are claims, engines and robot-routes respectively.
 
+mod constraint;
 mod partial;
 
 use std::collections::{BTreeSet, VecDeque};
@@ -66,7 +67,7 @@ impl Probe {
 
 struct Edge {
     occurrence: ActionOccurrence,
-    row: Vec<u8>,
+    post_key: Vec<u8>,
     findings: Vec<ModelFinding>,
 }
 
@@ -74,6 +75,7 @@ struct Capture<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
     parent: NativeParentOrdinal,
     edges: Vec<Edge>,
+    parent_findings: Vec<ModelFinding>,
 }
 
 impl SuccessorSink for Capture<'_, '_, '_> {
@@ -82,24 +84,33 @@ impl SuccessorSink for Capture<'_, '_, '_> {
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), Self::Error> {
         match event {
-            ExpansionEvent::Disabled { .. } => {}
+            ExpansionEvent::Disabled { .. }
+            | ExpansionEvent::Undefined { .. }
+            | ExpansionEvent::Refused { .. } => {}
+            ExpansionEvent::Finding { finding, .. } => self.parent_findings.push(finding.clone()),
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                assert!(
+                    step.result().is_none(),
+                    "this fixture has no operation result"
+                );
                 let mut findings = Vec::new();
                 self.relation
-                    .visit_step_findings(self.parent, step, |finding| {
+                    .visit_step_findings(self.parent, step, eval, |finding| {
                         findings.push(finding);
                         Ok(())
                     })?;
                 self.edges.push(Edge {
                     occurrence: step.occurrence(),
-                    row: step.post_state().bytes().to_vec(),
+                    post_key: self
+                        .relation
+                        .canonical_key_bytes(step.post_state(), eval)
+                        .unwrap(),
                     findings,
                 });
             }
-            other => panic!("unexpected expansion event {other:?}"),
         }
         Ok(())
     }
@@ -136,7 +147,11 @@ fn compare(
     let mut violations = 0;
     while let Some(state) = queue.pop_front() {
         let packed = system.pack_state(&state, &ctx).unwrap().unwrap();
-        if !seen.insert(packed.with_row_bytes(<[u8]>::to_vec).unwrap()) {
+        if !seen.insert(
+            system
+                .state_key_bytes_with_budget(&state, system.identity_limits(), &ctx)
+                .unwrap(),
+        ) {
             continue;
         }
         assert!(seen.len() <= expected.0);
@@ -145,6 +160,7 @@ fn compare(
             relation: &relation,
             parent,
             edges: Vec::new(),
+            parent_findings: Vec::new(),
         };
         let before = probe.counts();
         let holds = packed
@@ -152,7 +168,7 @@ fn compare(
                 let context = relation.context(parent, row).unwrap();
                 let mut choices = Vec::new();
                 relation
-                    .visit_choices(&context, &ctx, |_, choice| {
+                    .visit_choices(&context, &mut ctx, |_, choice| {
                         choices.push(choice.occurrence());
                         Ok(())
                     })
@@ -165,13 +181,30 @@ fn compare(
                     .iter()
                     .copied()
                     .eq(capture.edges.iter().map(|edge| edge.occurrence)));
-                relation.holds(row).unwrap()
+                relation.holds(row, &mut ctx).unwrap()
             })
             .unwrap();
         // The reference search and deliberate projection of retained labels
         // below are outside the ordinary expansion window.
         assert_eq!(probe.counts(), before);
-        let mut oracle = system.successors(&state, &mut ctx).unwrap();
+        let oracle = system.successors(&state, &mut ctx).unwrap();
+        let contract_findings: Vec<_> = oracle
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+            .cloned()
+            .collect();
+        assert!(
+            system
+                .findings_equal(
+                    &capture.parent_findings,
+                    &contract_findings,
+                    ctx.bounds(),
+                    ctx.builder()
+                )
+                .unwrap(),
+            "parent contract findings must match in order"
+        );
         violations += oracle
             .findings
             .iter()
@@ -184,20 +217,25 @@ fn compare(
         );
         assert_eq!(capture.edges.len(), oracle.successors.len());
         total += capture.edges.len();
-        for edge in capture.edges {
+        for (edge, (transition, child)) in capture.edges.into_iter().zip(oracle.successors) {
             let label = relation
                 .retained_label(edge.occurrence, parent, &ctx)
                 .unwrap();
-            let matching = oracle
-                .successors
-                .iter()
-                .position(|(transition, _)| {
-                    system.shared_transition_key(transition).unwrap() == label.key
-                })
-                .expect("retained action must be enabled in the source model");
-            let (_, child) = oracle.successors.swap_remove(matching);
-            let post = system.pack_state(&child, &ctx).unwrap().unwrap();
-            assert!(post.with_row_bytes(|bytes| bytes == edge.row).unwrap());
+            assert_eq!(
+                system.shared_transition_key(&transition).unwrap(),
+                label.key,
+                "borrowed transition order must match the ordinary relation"
+            );
+            assert!(child
+                .reached_by()
+                .is_some_and(|effect| effect.result.is_none()));
+            assert_eq!(
+                edge.post_key,
+                system
+                    .state_key_bytes_with_budget(&child, system.identity_limits(), &ctx)
+                    .unwrap(),
+                "borrowed successor keys must match in order",
+            );
             let reference = system.successors(&child, &mut ctx).unwrap();
             assert!(system
                 .findings_equal(

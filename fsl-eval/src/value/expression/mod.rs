@@ -59,6 +59,7 @@ pub use diagnostic::PreparedDiagnosticPoints;
 pub(crate) use diagnostic::PreparedDiagnosticSelection;
 mod evaluate;
 pub use evaluate::attribute_slot::{admitted_attribute_slot, AdmittedAttributeSlotError};
+pub(crate) use evaluate::RowFieldRead;
 pub use evaluate::{convert_exact_scalar, ScalarConversionStop};
 mod family;
 mod imported;
@@ -66,8 +67,8 @@ pub(crate) use imported::OperationClause;
 #[cfg(test)]
 mod native_frame_tests;
 pub(super) mod post_targets;
-pub(crate) mod record_targets;
 mod protocol_slot;
+pub(crate) mod record_targets;
 mod s6a;
 mod slot_admission;
 mod slot_supply;
@@ -977,6 +978,18 @@ pub fn evaluate_operation_contract<
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_operation_contract_with_rows(package, clause, observations, None, ctx)
+}
+
+fn evaluate_operation_contract_with_rows<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    package: &CheckedPackage,
+    clause: &filament_checked::model::operation_clause::CheckedOperationClause,
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+    row_field: Option<&RowFieldRead<'_>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Evaluation, InternalFault> {
     use filament_semantic_value::location::OperationClauseKind;
 
     let (bindings, reference_origins) = imported::bind(
@@ -1009,6 +1022,7 @@ pub fn evaluate_operation_contract<
         ctx,
         package.checked().dispatch_tables(),
     )
+    .with_row_field(row_field)
     .with_reference_origins(reference_origins)
     .with_entry(bindings);
     machine.run(clause.body().root(), clause.slots(), bindings)
@@ -4123,22 +4137,54 @@ pub(crate) fn evaluate_source_clause_with_observation(
     limits: Option<ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     evaluate_source_clause(
-        package, clause, observations, types, session, ctx,
+        package,
+        clause,
+        observations,
+        types,
+        session,
+        ctx,
         ClauseObservationOptions {
             consequents: limits,
             named_sum_observation: None,
+            row_field: None,
         },
     )
 }
 
-pub use evaluate::{NamedSumObserver, NamedSumSite};
 #[cfg(feature = "test-support")]
 pub use evaluate::PreparedNamedPopulation;
+pub use evaluate::{NamedSumObserver, NamedSumSite};
 
 struct ClauseObservationOptions<'a> {
     consequents: Option<ConsequentObservationLimits>,
     named_sum_observation: Option<evaluate::NamedSumObservation<'a>>,
+    row_field: Option<&'a RowFieldRead<'a>>,
 }
+
+pub(crate) fn evaluate_source_clause_on_rows(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &TypeEnvironment,
+    row_field: &RowFieldRead<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_source_clause(
+        package,
+        clause,
+        observations,
+        Some(types),
+        ctx.session_limits(),
+        ctx,
+        ClauseObservationOptions {
+            consequents: None,
+            named_sum_observation: None,
+            row_field: Some(row_field),
+        },
+    )
+}
+
+pub(crate) use bare::evaluate_package_clause_on_rows;
 
 /// Evaluate the original checked clause with a read-only diagnostic observer.
 /// Only its selected, bounded current-state sum can call the observer.
@@ -4169,6 +4215,7 @@ pub fn evaluate_clause_observing_named_sum(
         ClauseObservationOptions {
             consequents: None,
             named_sum_observation,
+            row_field: None,
         },
     )
 }
@@ -4232,6 +4279,7 @@ pub fn evaluate_clause_with_prepared_named_population(
         ClauseObservationOptions {
             consequents: None,
             named_sum_observation: prepared,
+            row_field: None,
         },
     );
     (result, hits.get())
@@ -4278,6 +4326,7 @@ fn evaluate_source_clause(
         session,
     )
     .with_type_environment(types)
+    .with_row_field(options.row_field)
     .with_checked_population_bounds(bounds)
     .with_named_sum_observation(named_sum_observation)
     .with_reference_origins(setup.reference_origins);
@@ -4500,13 +4549,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     ) -> Result<Evaluation, CallFailure> {
         let session = ctx.session_limits();
         call_checked_package_with_session_limits(
-            self,
-            function,
-            arguments,
-            objects,
-            ctx,
-            run,
-            session,
+            self, function, arguments, objects, ctx, run, session,
         )
     }
 
@@ -4517,13 +4560,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        self.evaluate_with_session_limits(
-            expression,
-            arguments,
-            objects,
-            ctx.session_limits(),
-            ctx,
-        )
+        self.evaluate_with_session_limits(expression, arguments, objects, ctx.session_limits(), ctx)
     }
 
     #[implements("FR-279-AC-6", "FR-403-AC-13")]
@@ -5258,6 +5295,7 @@ pub(crate) fn source_post_targets(
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     admitted: &dyn Fn(&post_targets::PostField) -> bool,
+    row_read: Option<(&TypeEnvironment, &RowFieldRead<'_>)>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations, ctx)?;
@@ -5277,18 +5315,20 @@ pub(crate) fn source_post_targets(
         admitted,
         |node| {
             let frame = bare::copy_frame(&*ctx, &frame)?;
-            Machine::with_pre(
-                graph.scope(),
-                graph,
-                Some(package.clock_declaration_table()),
-                setup.current,
-                PreObservation {
-                    pre_objects: setup.pre,
-                    reads: Some(&reads),
+            Machine::with_world(
+                evaluate::World::Checked {
+                    scope: graph.scope(),
+                    graph,
+                    types: row_read.map(|(types, _)| types),
                 },
+                setup.current,
+                setup.pre,
+                Some(&reads),
                 &mut *ctx,
                 graph.dispatch_tables(),
             )
+            .with_clock_declarations(package.clock_declaration_table().clone())
+            .with_row_field(row_read.map(|(_, read)| read))
             .with_reference_origins(setup.reference_origins.clone())
             .run_frame(node, frame)
             .map(|evaluation| evaluation.outcome)

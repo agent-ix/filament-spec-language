@@ -2142,13 +2142,20 @@ impl NativeScalarStoreSink<'_, '_, '_> {
         let mut store_admission_failure = None;
         let (store, scratch) = (&mut self.store, &mut self.scratch);
         let insertion = store
-            .discover_step(self.parent, self.parent_row, step, || {
+            .discover_step(
+                self.parent,
+                self.parent_row.bytes(),
+                post_state.bytes(),
+                self.parent_row,
+                step,
+                || {
                 if let Err(refusal) = scratch.admit_store_capacity(next_states) {
                     store_admission_failure = Some(refusal);
                     return Err(StoreError::allocation(0));
                 }
                 scalar_copy_key(post_state.bytes())
-            })
+                },
+            )
             .map_err(|error| match store_admission_failure.take() {
                 Some(refusal) => self.record_storage_failure(refusal),
                 None => self.expansion_for_store_error(error),

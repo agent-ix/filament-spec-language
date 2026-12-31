@@ -3,25 +3,26 @@
 
 use super::super::native_ir::{
     NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation,
-    NativeValueDomain,
 };
 use super::super::PackedLayout;
 use super::super::{
     frames::RESULT_ORDER_LIMIT, native_export::ResultDomains, walk::stop, ExpansionFailure, BROKEN,
     EXHAUSTED,
 };
-use super::conditions::{Argument, Conditions, Domain, Expression, Phase};
+use super::conditions::{Argument, Conditions, Expression, Phase, RegisterRange};
 use super::membership::Membership;
-use super::results::{ResultDomain, SelectedResult};
+use super::results::Signature;
 use crate::context::EvalContext;
+use crate::simulation::runtime_contract::RowLayout;
 use filament_exact::ObjectReference;
-use fsl_eval_kernel::row_view::{FieldId, RowRef};
+use fsl_eval_kernel::row_view::{RowField, RowObject, RowRef, ValueRef};
 use ix_trace_rs::implements;
 
 pub(super) struct Assignment {
     pub(super) field: usize,
+    pub(super) target: Load,
     value: Source,
-    pub(super) domain: Domain,
+    pub(super) domain: RegisterRange,
 }
 
 enum Source {
@@ -29,36 +30,18 @@ enum Source {
     Dimension { stride: usize, count: usize },
 }
 
-struct Family<'a>(&'a filament_exact::NodeKey);
-
-impl filament_canonical::Encode for Family<'_> {
-    fn encode_into<S: filament_canonical::Sink + ?Sized>(
-        &self,
-        writer: &mut filament_canonical::Writer<'_, S>,
-    ) -> Result<(), filament_canonical::Error> {
-        fsl_foundation::node_wire::encode_node_key(self.0, writer)
-    }
-}
-
-// Both arguments and selected results identify the enum by its owner alone.
-// The checked member ordinal travels separately.
-pub(super) fn family(domain: &NativeValueDomain) -> Option<Option<Vec<u8>>> {
-    let NativeValueDomain::Enumeration { declaration, .. } = domain else {
-        return Some(None);
-    };
-    filament_canonical::to_vec(&Family(declaration), super::super::frames::text_limits())
-        .ok()
-        .map(Some)
-}
+/// Logical index into this plan's prepared C1 handles. Independent of the
+/// owner's field numbering and physical order.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct Load(usize);
 
 pub(super) struct Action {
     pub(super) membership: Option<Membership>,
-    pub(super) families: Vec<Option<Vec<u8>>>,
+    pub(super) signature: triomphe::Arc<Signature>,
     pub(super) positions: std::ops::Range<usize>,
     pub(super) arguments: Vec<Argument>,
     pub(super) width: usize,
     residual: Conditions,
-    pub(super) result: Option<ResultDomain>,
     pub(super) operation: usize,
     pub(super) object: usize,
     pub(super) reference: usize,
@@ -67,7 +50,6 @@ pub(super) struct Action {
 }
 
 pub(super) struct Invariant {
-    pub(super) presence: usize,
     pub(super) object: usize,
     pub(super) property: usize,
     pub(super) reference: usize,
@@ -75,17 +57,19 @@ pub(super) struct Invariant {
 }
 
 pub(super) struct Plan {
-    pub(super) dynamic_membership: bool,
-    pub(super) selected: usize,
-    pub(super) fields: Vec<(usize, u8, Domain)>,
+    layout: triomphe::Arc<PackedLayout>,
+    fields: Vec<RowField>,
+    objects: Vec<RowObject>,
     pub(super) invariants: Vec<Invariant>,
     pub(super) actions: Vec<Action>,
 }
 
 pub(super) enum Evaluation<'a> {
     Disabled,
-    Enabled(Option<SelectedResult<'a>>),
+    Enabled(Option<ValueRef<'a>>),
     Packed([u8; 8]),
+    /// C1 already wrote the checked candidate for a compiled residual predicate.
+    Filtered,
 }
 
 impl Action {
@@ -107,7 +91,7 @@ impl Action {
         let slots = self
             .writes
             .len()
-            .saturating_add(usize::from(self.result.is_some()));
+            .saturating_add(usize::from(self.signature.result.is_some()));
         results.try_reserve(slots).map_err(|_| {
             ExpansionFailure::allocation(slots.saturating_mul(std::mem::size_of::<i128>()))
         })?;
@@ -118,10 +102,7 @@ impl Action {
                 }
                 Source::Dimension { stride, count } => {
                     let rank = (index - self.positions.start) / stride % count;
-                    write
-                        .domain
-                        .decode(rank as u128)
-                        .ok_or_else(|| stop(BROKEN))?
+                    write.domain.at(rank as u128).ok_or_else(|| stop(BROKEN))?
                 }
             };
             if !write.domain.contains(value) {
@@ -147,7 +128,7 @@ impl Action {
             return Ok(Evaluation::Disabled);
         }
         let binding = self.binding(index);
-        let Some(result) = &self.result else {
+        let Some(result) = &self.signature.result else {
             return Ok(
                 if self.residual.holds(plan, row, stack, results, binding)? {
                     Evaluation::Enabled(None)
@@ -167,7 +148,7 @@ impl Action {
         }
         for rank in 0..count {
             candidates.advance(eval)?;
-            let value = domain.decode(rank as u128).ok_or_else(|| stop(BROKEN))?;
+            let value = domain.at(rank as u128).ok_or_else(|| stop(BROKEN))?;
             results.push(value);
             let holds = self.residual.holds(plan, row, stack, results, binding)?;
             results.pop();
@@ -180,9 +161,8 @@ impl Action {
 }
 
 pub(super) struct Fields<'a> {
-    presence: usize,
     fields: &'a [NativeFieldLayout],
-    ids: Vec<FieldId>,
+    ids: Vec<Load>,
     pub(super) reference: usize,
 }
 
@@ -191,7 +171,7 @@ impl Fields<'_> {
         self.fields.iter().position(|f| f.index == slot)
     }
 
-    pub(super) fn field(&self, slot: u32) -> Option<FieldId> {
+    pub(super) fn field(&self, slot: u32) -> Option<Load> {
         self.ids.get(self.index(slot)?).copied()
     }
 
@@ -201,18 +181,17 @@ impl Fields<'_> {
         object: usize,
         operation: &NativeOperation,
         domains: &ResultDomains,
+        signature: &triomphe::Arc<Signature>,
         receivers: &[Fields<'_>],
         ir: &NativeModelIr,
         start: usize,
     ) -> Option<Action> {
         let single = receivers.len() == 1;
         let mut arguments = Vec::new();
-        let mut families = Vec::new();
         let mut bindings = 1usize;
         for slot in 0..operation.parameters.len() {
             let argument = Argument::bind(&operation.parameters, slot)?;
             bindings = bindings.checked_mul(argument.domain.count()?)?;
-            families.push(family(&operation.parameters[slot].domain)?);
             arguments.push(argument);
         }
         let membership = if operation.frame.iter().any(|action| {
@@ -262,13 +241,9 @@ impl Fields<'_> {
             guards.push(guard);
         }
         let declared = domains.get(&operation.declaration);
-        let result = match declared {
-            Some(domain) => Some(ResultDomain::bind(domain)?),
-            None => None,
-        };
         let mut residual = Conditions::default();
         let mut width = membership.as_ref().map_or(1, Membership::width);
-        let computed = if result.is_some() {
+        let computed = if signature.result.is_some() {
             None
         } else {
             self.computed(operation, &frame)
@@ -294,9 +269,10 @@ impl Fields<'_> {
             }
             let mut writes = Vec::new();
             for &field in frame.iter().rev() {
-                let domain = Domain::bind(&self.fields[field].domain)?;
+                let domain = RegisterRange::bind(&self.fields[field].domain)?;
                 let count = domain.count()?;
                 writes.push(Assignment {
+                    target: self.ids[field],
                     field,
                     domain,
                     value: Source::Dimension {
@@ -313,11 +289,10 @@ impl Fields<'_> {
             membership,
             guards,
             residual,
-            result,
             writes,
             positions: start..start.checked_add(bindings.checked_mul(width)?)?,
             arguments,
-            families,
+            signature: signature.clone(),
             width,
             operation: index,
             object,
@@ -346,9 +321,10 @@ impl Fields<'_> {
                         return None;
                     }
                     writes.push(Assignment {
+                        target: self.ids[field],
                         field,
                         value: Source::Computed(value),
-                        domain: Domain::bind(&self.fields[field].domain)?,
+                        domain: RegisterRange::bind(&self.fields[field].domain)?,
                     });
                     Some(())
                 },
@@ -365,6 +341,69 @@ impl Fields<'_> {
 }
 
 impl Plan {
+    pub(super) fn active(&self, row: RowRef<'_>, object: usize) -> Result<bool, ExpansionFailure> {
+        let handle = self.objects.get(object).ok_or_else(|| stop(BROKEN))?;
+        self.layout.contains(row, handle).map_err(|_| stop(BROKEN))
+    }
+
+    pub(super) fn live_mask(&self, row: RowRef<'_>) -> Result<u64, ExpansionFailure> {
+        let mut live = 0;
+        for index in 0..self.objects.len() {
+            if self.active(row, index)? {
+                live |= 1u64 << index;
+            }
+        }
+        Ok(live)
+    }
+
+    pub(super) fn field_mask(&self, id: Load) -> Option<u64> {
+        let field = self.fields.get(id.0)?;
+        self.layout.field_word_mask(field)
+    }
+
+    // The optimized expression stack consumes values only after C1 checks
+    // ownership, membership, variant and domain. It has no row offsets.
+    pub(super) fn scalar(&self, row: RowRef<'_>, id: Load) -> Result<i128, ExpansionFailure> {
+        let field = self.fields.get(id.0).ok_or_else(|| stop(BROKEN))?;
+        match self.layout.read(row, field).map_err(|_| stop(BROKEN))? {
+            ValueRef::Bool(value) => Ok(i128::from(value)),
+            ValueRef::Enumeration { ordinal, .. } => {
+                i128::try_from(ordinal).map_err(|_| stop(BROKEN))
+            }
+            ValueRef::BoundedInteger { lower, offset } => lower
+                .to_i128()
+                .and_then(|v| v.checked_add(i128::from(offset)))
+                .ok_or_else(|| stop(BROKEN)),
+            _ => Err(stop(BROKEN)),
+        }
+    }
+
+    pub(super) fn admits_row(
+        &self,
+        model: &NativeModelIr,
+        row: RowRef<'_>,
+        fixed: Option<u64>,
+    ) -> bool {
+        let Ok(live) = self.live_mask(row) else {
+            return false;
+        };
+        if fixed.is_some_and(|required| required != live) {
+            return false;
+        }
+        let mut fields = self.fields.iter();
+        for (index, object) in model.layout.objects.iter().enumerate() {
+            for _ in &object.variants[0].fields {
+                let Some(field) = fields.next() else {
+                    return false;
+                };
+                if live & (1 << index) != 0 && self.layout.read(row, field).is_err() {
+                    return false;
+                }
+            }
+        }
+        fields.next().is_none()
+    }
+
     pub(super) fn action(&self, index: usize) -> Option<&Action> {
         self.actions
             .get(self.actions.partition_point(|a| a.positions.end <= index))
@@ -400,18 +439,42 @@ impl Plan {
 
     pub(super) fn bind(
         ir: &NativeModelIr,
-        layout: &PackedLayout,
-        invariant: &str,
+        layout: &triomphe::Arc<PackedLayout>,
         domains: &ResultDomains,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<Option<Self>, ExpansionFailure> {
+        let mut signatures = Vec::new();
+        signatures
+            .try_reserve_exact(ir.operations.len())
+            .map_err(|_| {
+                ExpansionFailure::allocation(
+                    ir.operations
+                        .len()
+                        .saturating_mul(std::mem::size_of::<triomphe::Arc<Signature>>()),
+                )
+            })?;
+        for operation in &ir.operations {
+            let Some(signature) =
+                Signature::prepare(operation, domains.get(&operation.declaration), bounds)?
+            else {
+                return Ok(None);
+            };
+            signatures.push(signature);
+        }
+        Ok(Self::bind_plan(ir, layout, domains, &signatures))
+    }
+
+    fn bind_plan(
+        ir: &NativeModelIr,
+        layout: &triomphe::Arc<PackedLayout>,
+        domains: &ResultDomains,
+        signatures: &[triomphe::Arc<Signature>],
     ) -> Option<Self> {
         if ir.layout.objects.len() > 64 || !ir.homogeneous_scalar_receivers() {
             return None;
         }
-        let selected = ir
-            .invariants
-            .iter()
-            .position(|property| property.name == invariant)?;
         let mut reads = Vec::new();
+        let mut objects = Vec::new();
         let mut invariants = Vec::new();
         let mut receivers = Vec::new();
         for object in &ir.layout.objects {
@@ -422,25 +485,23 @@ impl Plan {
                 .iter()
                 .position(|r| object.contains_reference(r))?;
             let reference: &ObjectReference = &ir.layout.references[receiver].reference;
+            let object_id = layout
+                .object_id(&object.identity.population, reference)
+                .ok()?;
+            objects.push(layout.object(object_id).ok()?);
             let mut ids = Vec::new();
             for field in &variant.fields {
-                let domain = Domain::bind(&field.domain)?;
+                RegisterRange::bind(&field.domain)?;
                 if field.optional {
                     return None;
                 }
                 let id = layout
                     .field_id(&object.identity.population, reference, &field.declaration)
                     .ok()?;
-                // Require C1's exact field order,
-                // never interpret an ordinal in a different layout.
-                if usize::try_from(id.ordinal()).ok()? != reads.len() {
-                    return None;
-                }
-                ids.push(id);
-                reads.push((field.bit_offset, field.bit_width, domain));
+                ids.push(Load(reads.len()));
+                reads.push(layout.field(id).ok()?);
             }
             let fields = Fields {
-                presence: object.presence_bit,
                 fields: &variant.fields,
                 ids,
                 reference: receiver,
@@ -453,15 +514,19 @@ impl Plan {
         for (index, property) in ir.invariants.iter().enumerate() {
             for &(object, fields) in &references {
                 let mut condition = Conditions::default();
-                condition.bind(
-                    property,
-                    Phase::Invariant(fields.reference, &receivers),
-                    &[],
-                    |slot| fields.field(slot),
-                    |_, _| None,
-                )?;
+                if condition
+                    .bind(
+                        property,
+                        Phase::Invariant(fields.reference, &receivers),
+                        &[],
+                        |slot| fields.field(slot),
+                        |_, _| None,
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
                 invariants.push(Invariant {
-                    presence: fields.presence,
                     object,
                     property: index,
                     reference: fields.reference,
@@ -469,7 +534,7 @@ impl Plan {
                 });
             }
         }
-        // Keep physical offsets and FieldIds in the packed layout's order.
+        // Prepare once in schema order.
         // FR-120 enumerates receivers by population and raw object key.
         let mut order: Vec<_> = (0..receivers.len()).collect();
         order.sort_by_key(|&object| &ir.layout.objects[object].identity);
@@ -482,16 +547,24 @@ impl Plan {
             }
             for &object in &order {
                 let fields = &receivers[object];
-                let action =
-                    fields.action(index, object, operation, domains, &receivers, ir, start)?;
+                let action = fields.action(
+                    index,
+                    object,
+                    operation,
+                    domains,
+                    &signatures[index],
+                    &receivers,
+                    ir,
+                    start,
+                )?;
                 start = action.positions.end;
                 actions.push(action);
             }
         }
         Some(Self {
-            dynamic_membership: actions.iter().any(|action| action.membership.is_some()),
+            layout: layout.clone(),
+            objects,
             fields: reads,
-            selected,
             invariants,
             actions,
         })

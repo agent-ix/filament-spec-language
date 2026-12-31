@@ -112,18 +112,27 @@ fn direct_checked_field_reads_only_the_bound_observation() {
         integers: vec![],
         fields: vec![("ready", BOOLEAN.to_owned())],
         operations: vec![],
-        body: "invariant Check using v on M::Cell at current { not self.ready }".to_owned(),
+        body: "invariant Check using v on M::Cell at current { not self.ready }
+               invariant Other using v on M::Cell at current { self.ready }"
+            .to_owned(),
         initial: json!({"ready": {"boolean": false}}),
-    });
+    })
+    .with_universe_keys(&["a", "b"]);
     let system = world.system();
     let state = initial(&system);
     let entry = &system.input().state_clauses[0];
     let occurrence = OccurrenceKey::new(entry.identity.clone(), entry.claim.clone());
+    let other = &system.input().state_clauses[1];
+    let other_occurrence = OccurrenceKey::new(other.identity.clone(), other.claim.clone());
     with_ctx(|ctx| {
         let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
         let receiver = &rows[0].reference;
+        let other_receiver = system
+            .object_reference(&rows[0].type_key, "b", ctx)
+            .unwrap();
         let bounds = crate::simulation::test_route::bounds();
         let layout = Flags::default();
+        let foreign_layout = Flags::default();
         let field_id = layout.schema().field_id(0);
         let prepared = DirectRowPredicate::prepare(
             &system,
@@ -140,6 +149,9 @@ fn direct_checked_field_reads_only_the_bound_observation() {
             layout.encode(&[ready, false], &mut bytes, &bounds).unwrap();
             let observation = Observation {
                 owner: &system.observation_owner,
+                relation: None,
+                step: None,
+                parent_origins: None,
                 row: layout.validate(bytes.as_slice()).unwrap(),
                 occurrence: &occurrence,
                 receiver: Some(receiver),
@@ -151,6 +163,9 @@ fn direct_checked_field_reads_only_the_bound_observation() {
             let context = ObservationContext {
                 owner: &system.observation_owner,
                 relation: None,
+                step: None,
+                predicate: None,
+                parent_origins: None,
                 observations: &[observation],
                 history: &[],
                 clocks: &[],
@@ -174,6 +189,77 @@ fn direct_checked_field_reads_only_the_bound_observation() {
                 ..observation
             };
             assert!(prepared.evaluate(wrong, ctx, &context).is_err());
+            let different_binding = Observation {
+                arguments: &[ValueRef::Bool(true)],
+                result: Some(ValueRef::Bool(false)),
+                ..observation
+            };
+            assert!(prepared.evaluate(different_binding, ctx, &context).is_err());
+            for substituted in [
+                Observation {
+                    occurrence: &other_occurrence,
+                    ..observation
+                },
+                Observation {
+                    receiver: Some(&other_receiver),
+                    ..observation
+                },
+                Observation {
+                    row: foreign_layout.validate(bytes.as_slice()).unwrap(),
+                    ..observation
+                },
+            ] {
+                let substituted_context = ObservationContext {
+                    observations: std::slice::from_ref(&substituted),
+                    ..context
+                };
+                assert!(prepared
+                    .evaluate(substituted, ctx, &substituted_context)
+                    .is_err());
+            }
+
+            let historical = Observation {
+                phase: ObservationPhase::Historical,
+                ..observation
+            };
+            let history = [
+                historical,
+                Observation {
+                    owner: &foreign.observation_owner,
+                    ..historical
+                },
+            ];
+            let historical_context = ObservationContext {
+                history: &history,
+                ..context
+            };
+            let selected = historical_context.historical(&occurrence, 0).unwrap();
+            assert!(historical_context.historical(&occurrence, 1).is_none());
+            assert!(historical_context
+                .historical(&other_occurrence, 0)
+                .is_none());
+            let prepared_historical = DirectRowPredicate::prepare(
+                &system,
+                &layout,
+                &occurrence,
+                receiver,
+                ObservationPhase::Historical,
+                |_, _| Ok(field_id),
+            )
+            .unwrap()
+            .expect("direct historical field");
+            assert!(matches!(
+                (
+                    ready,
+                    prepared_historical
+                        .evaluate(selected, ctx, &historical_context)
+                        .unwrap()
+                ),
+                (true, PredicateReading::False) | (false, PredicateReading::True)
+            ));
+            assert!(prepared_historical
+                .evaluate(selected, ctx, &context)
+                .is_err());
         }
     });
 }
@@ -267,6 +353,9 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                 layout.encode(&[ready, done], &mut bytes, &bounds).unwrap();
                 let observation = Observation {
                     owner: &system.observation_owner,
+                    relation: None,
+                    step: None,
+                    parent_origins: None,
                     row: layout.validate(bytes.as_slice()).unwrap(),
                     occurrence: &occurrence,
                     receiver: Some(receiver),
@@ -278,6 +367,9 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                 let context = ObservationContext {
                     owner: &system.observation_owner,
                     relation: None,
+                    step: None,
+                    predicate: None,
+                    parent_origins: None,
                     observations: &[observation],
                     history: &[],
                     clocks: &[],

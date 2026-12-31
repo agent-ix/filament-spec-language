@@ -10,14 +10,16 @@ use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Bounds;
-use filament_exact::{FieldValue, ObjectReference};
+use filament_exact::{FieldValue, ObjectReference, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
-    FieldId, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema, RowVariant,
+    FieldId, RetainedRow, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema,
+    RowVariant,
 };
 pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
+use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
@@ -231,6 +233,9 @@ pub enum ObservationPhase {
 #[derive(Clone, Copy, Debug)]
 pub struct Observation<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
+    pub(super) relation: Option<BorrowedRelationKey>,
+    pub(super) step: Option<StepRef<'a>>,
+    pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     /// The row being observed.
     pub(super) row: RowRef<'a>,
     /// Stable occurrence within the checked source.
@@ -252,6 +257,9 @@ pub struct Observation<'a> {
 pub struct ObservationContext<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
     pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
+    pub(super) step: Option<StepRef<'a>>,
+    pub(super) predicate: Option<Observation<'a>>,
+    pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -300,9 +308,64 @@ impl<'a> Observation<'a> {
     pub fn phase(self) -> ObservationPhase {
         self.phase
     }
+
+    /// Lend this checked observation as one historical item in a later context.
+    pub fn as_historical(self) -> Self {
+        Self {
+            phase: ObservationPhase::Historical,
+            ..self
+        }
+    }
 }
 
 impl<'a> ObservationContext<'a> {
+    pub(super) fn for_successor(
+        owner: &'a std::sync::Arc<()>,
+        relation: BorrowedRelationKey,
+        parent: super::NativeParentOrdinal,
+        step: StepRef<'a>,
+        candidate_limit: u64,
+    ) -> Option<Self> {
+        let OccurrenceSource::General {
+            relation: issued_relation,
+            parent: issued_parent,
+            visit,
+            enabled: true,
+            ..
+        } = step.occurrence.0
+        else {
+            return None;
+        };
+        if issued_relation != relation.0 || issued_parent != parent {
+            return None;
+        }
+        Some(Self {
+            owner,
+            relation: Some((issued_relation, parent, visit, step.parent)),
+            step: Some(step),
+            predicate: None,
+            parent_origins: step.parent_origins,
+            observations: &[],
+            history: step.history,
+            clocks: step.clocks,
+            candidate_limit,
+        })
+    }
+
+    /// Add checked earlier readings to a parent context. Every reading must
+    /// belong to this relation and be explicitly marked historical.
+    #[implements("FR-1097-AC-10")]
+    pub fn with_history(mut self, history: &'a [Observation<'a>]) -> Option<Self> {
+        if history
+            .iter()
+            .any(|observation| !self.owns_history(observation))
+        {
+            return None;
+        }
+        self.history = history;
+        Some(self)
+    }
+
     /// Participating observations in their original order.
     pub fn observations(&self) -> &[Observation<'a>] {
         self.observations
@@ -311,16 +374,60 @@ impl<'a> ObservationContext<'a> {
     pub fn candidate_limit(&self) -> u64 {
         self.candidate_limit
     }
+
+    /// The checked predecessor, if this context belongs to a relation visit.
+    pub fn pre_state(&self) -> Option<RowRef<'a>> {
+        self.relation.map(|(_, _, _, row)| row)
+    }
+
+    /// The exact bound operation, receiver, arguments, result and choice of
+    /// the issued successor, when this is a successor observation.
+    pub fn binding(&self) -> Option<StepRef<'a>> {
+        self.step
+    }
+
+    /// Whether this reading belongs to the complete issued observation.
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn observes(&self, observation: Observation<'_>) -> bool {
+        if !std::sync::Arc::ptr_eq(self.owner, observation.owner) {
+            return false;
+        }
+        let observations = match observation.phase {
+            ObservationPhase::Historical => self.history,
+            ObservationPhase::Parent | ObservationPhase::Successor => self.observations,
+        };
+        observations
+            .iter()
+            .chain(self.predicate.iter())
+            .any(|issued| {
+                std::sync::Arc::ptr_eq(self.owner, issued.owner)
+                    && issued.relation == observation.relation
+                    && issued.occurrence == observation.occurrence
+                    && issued.phase == observation.phase
+                    && issued.row == observation.row
+                    && std::ptr::eq(issued.row.bytes(), observation.row.bytes())
+                    && issued.receiver == observation.receiver
+                    && issued.arguments == observation.arguments
+                    && issued.result == observation.result
+                    && issued.choice == observation.choice
+            })
+    }
+    fn owns_history(&self, observation: &Observation<'_>) -> bool {
+        observation.phase == ObservationPhase::Historical
+            && std::sync::Arc::ptr_eq(observation.owner, self.owner)
+            && observation.relation
+                == self
+                    .relation
+                    .map(|(relation, ..)| BorrowedRelationKey(relation))
+    }
+
     /// Select one clause's earlier occurrence, counting from the latest.
+    #[implements("FR-1097-AC-10")]
     pub fn historical(&self, key: &OccurrenceKey, offset: usize) -> Option<Observation<'a>> {
         self.history
             .iter()
             .rev()
-            .filter(|o| {
-                o.phase == ObservationPhase::Historical
-                    && std::sync::Arc::ptr_eq(o.owner, self.owner)
-                    && o.occurrence == key
-            })
+            .filter(|observation| self.owns_history(observation) && observation.occurrence == key)
             .nth(offset)
             .copied()
     }
@@ -490,24 +597,146 @@ pub(super) trait TransitionLabel {
 }
 
 /// A selected deterministic choice, issued only for a legal successor.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct BoundChoice<'a> {
     pub(super) parent: RowRef<'a>,
     pub(super) occurrence: ActionOccurrence,
+    pub(super) prepared: Option<triomphe::Arc<super::model::StagedStep>>,
+}
+
+impl std::fmt::Debug for BoundChoice<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoundChoice")
+            .field("occurrence", &self.occurrence)
+            .finish_non_exhaustive()
+    }
 }
 
 impl BoundChoice<'_> {
     /// Position of this legal alternative in the original parent expansion.
-    pub fn occurrence(self) -> ActionOccurrence {
+    pub fn occurrence(&self) -> ActionOccurrence {
         self.occurrence
     }
 }
 
-/// A retained reference-free row with its original typed occurrence.
+/// A checked invocation and its ordered legal alternatives. A completed
+/// invocation with no legal alternative still produces a group.
+pub struct BoundChoiceGroup<'group, 'parent> {
+    pub(super) operation: &'group DeclarationKey,
+    pub(super) receiver: &'group ObjectReference,
+    pub(super) arguments: &'group [(String, Value)],
+    pub(super) choices: &'group [BoundChoice<'parent>],
+}
+
+impl<'group, 'parent> BoundChoiceGroup<'group, 'parent> {
+    /// Checked operation declaration of the completed group.
+    pub fn operation(&self) -> &DeclarationKey {
+        self.operation
+    }
+    /// Checked receiver of the completed group.
+    pub fn receiver(&self) -> &ObjectReference {
+        self.receiver
+    }
+    /// Exact argument values of the completed group in declaration order.
+    pub fn arguments(&self) -> &[(String, Value)] {
+        self.arguments
+    }
+    /// Legal alternatives in original occurrence order, before any draw.
+    pub fn alternatives(&self) -> &'group [BoundChoice<'parent>] {
+        self.choices
+    }
+
+    /// Use the existing sampler with one exact workload weight per alternative.
+    /// Empty and singleton groups consume no draw.
+    #[implements("FR-1097-AC-9")]
+    pub fn choose(
+        &self,
+        weights: &[filament_exact::Rational],
+        source: &mut super::ChoiceSource<'_>,
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<BoundChoice<'parent>>, ChoiceGroupError> {
+        if weights.len() != self.choices.len() {
+            return Err(ChoiceGroupError::WeightCount);
+        }
+        if weights.is_empty() {
+            return Ok(None);
+        }
+        let selected = source
+            .choose(weights, eval)
+            .map_err(ChoiceGroupError::Draw)?;
+        self.choices
+            .get(selected)
+            .cloned()
+            .map(Some)
+            .ok_or(ChoiceGroupError::InvalidChoice)
+    }
+}
+
+/// The original draw error, or an inconsistent selection request.
+#[derive(Debug, Error)]
+pub enum ChoiceGroupError {
+    /// The weights do not describe the complete ordered group.
+    #[error("choice weights do not match the legal alternatives")]
+    WeightCount,
+    /// The draw source refused or departed from its original record.
+    #[error("choice draw failed: {0:?}")]
+    Draw(super::DrawError),
+    /// The source returned a position outside the group it was given.
+    #[error("choice draw returned an invalid position")]
+    InvalidChoice,
+}
+
+/// Events at the ordered choice preparation boundary.
+pub enum ChoiceGroupEvent<'group, 'parent> {
+    /// A parent finding, delivered before any completed invocation group.
+    Finding {
+        /// Original candidate occurrence for this finding.
+        occurrence: ActionOccurrence,
+        /// Individual contract finding and its clause identity.
+        finding: &'group ModelFinding,
+    },
+    /// The parent finding preflight has completed.
+    PreflightComplete,
+    /// One complete checked invocation, including an empty alternative set.
+    Complete(BoundChoiceGroup<'group, 'parent>),
+}
+
+/// A retained row and its original typed occurrence and origin custody.
 #[derive(Clone, Debug)]
 pub struct RetainedStep {
     row: ModelRowId,
     occurrence: ActionOccurrence,
+    origins: Option<ReferenceOriginIndices>,
+}
+
+impl RetainedStep {
+    /// Original candidate origin indices with the actual explicit writes applied.
+    pub fn reference_origins(&self) -> Option<&ReferenceOriginIndices> {
+        self.origins.as_ref()
+    }
+}
+
+/// The complete original row and its origin custody, retained together.
+pub struct RetainedObservation {
+    pub(super) relation: BorrowedRelationKey,
+    pub(super) row: RetainedRow,
+    pub(super) origins: Option<ReferenceOriginIndices>,
+}
+
+impl RetainedObservation {
+    /// Copy the retained row while sharing the original origin indices.
+    pub fn try_clone(&self) -> Result<Self, RowLayoutError> {
+        Ok(Self {
+            relation: self.relation,
+            row: self.row.try_clone().map_err(RowLayoutError::from)?,
+            origins: self.origins.clone(),
+        })
+    }
+
+    /// Borrow the producer's exact retained C1 row.
+    pub fn row(&self) -> Result<RowRef<'_>, RowLayoutError> {
+        self.row.row().map_err(RowLayoutError::from)
+    }
 }
 
 impl RetainedStep {
@@ -530,11 +759,18 @@ pub struct StepRef<'a> {
     pub(super) operation: &'a DeclarationKey,
     pub(super) receiver: Option<&'a ObjectReference>,
     pub(super) arguments: &'a [ValueRef<'a>],
+    pub(super) exact_arguments: &'a [(String, Value)],
     pub(super) argument_ranks: &'a [NativeRank],
     pub(super) occurrence: ActionOccurrence,
     pub(super) choice: NativeRank,
     pub(super) result: Option<ValueRef<'a>>,
+    pub(super) exact_result: Option<&'a Value>,
     pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) prepared: Option<&'a triomphe::Arc<super::model::StagedStep>>,
+    pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
+    pub(super) origins: Option<&'a ReferenceOriginIndices>,
+    pub(super) history: &'a [Observation<'a>],
+    pub(super) clocks: &'a [ClockObservation<'a>],
     pub(super) label: &'a dyn TransitionLabel,
 }
 
@@ -570,11 +806,12 @@ impl<'a> StepRef<'a> {
         BoundChoice {
             parent: self.parent,
             occurrence: self.occurrence,
+            prepared: self.prepared.cloned(),
         }
     }
 
-    /// The current interpreted fragment is reference-free. Native pages with
-    /// origin custody continue to use their checked adopt_successor operation.
+    /// Intern the candidate row while keeping its original occurrence and
+    /// origin custody distinct even when the arena shares an equal row ID.
     #[implements("FR-1097-AC-9")]
     pub fn retain(self, owner: &mut impl SchemaRows) -> Result<RetainedStep, ModelRowError> {
         if owner.schema() != self.post_state.schema() {
@@ -583,6 +820,25 @@ impl<'a> StepRef<'a> {
         Ok(RetainedStep {
             row: owner.intern_row(self.post_state)?,
             occurrence: self.occurrence,
+            origins: self.origins.cloned(),
+        })
+    }
+
+    /// Retain this exact candidate for a later parent visit.
+    #[implements("FR-1097-AC-9")]
+    pub fn retain_observation(self) -> Result<RetainedObservation, RowLayoutError> {
+        let OccurrenceSource::General {
+            relation,
+            enabled: true,
+            ..
+        } = self.occurrence.0
+        else {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        };
+        Ok(RetainedObservation {
+            relation: BorrowedRelationKey(relation),
+            row: self.post_state.retain().map_err(RowLayoutError::from)?,
+            origins: self.origins.cloned(),
         })
     }
 
@@ -685,6 +941,11 @@ pub struct ExpansionSummary {
 pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
+
+    /// The producer finished the parent findings and can now lend candidates.
+    fn preflight_complete(&mut self, _eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+        Ok(())
+    }
 
     /// Observe one event in canonical candidate order.
     #[implements("FR-1097-AC-9")]
