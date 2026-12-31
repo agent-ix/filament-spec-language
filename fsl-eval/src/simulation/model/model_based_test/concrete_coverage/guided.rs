@@ -20,8 +20,8 @@ pub use super::super::super::prepared_walk::guided::{
 };
 use super::super::super::{
     check_model_bounds, draw_model_sample_with_roots_and_memo, finish_drawn_model_sample_timed,
-    ModelFinding, ModelRunView, ModelSampleError, ModelTrace, ModelTransition, NotSimulated,
-    SampledRuns, WalkMemo,
+    ModelFinding, ModelRunView, ModelSampleError, ModelTrace, ModelTransition, NodeKey,
+    NotSimulated, SampledRuns, ValueType, WalkMemo,
 };
 use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
@@ -325,6 +325,25 @@ fn run_guided(
         selected: Vec::new(),
         selected_models: Vec::new(),
     };
+    let roots = if suite.stopped.is_none() && request.candidate_cases > 0 {
+        match check_model_bounds(system, request.coverage.position_limit, ctx)
+            .and_then(|()| system.rooted_domains(ctx).map_err(NotSimulated::from))
+        {
+            Ok(root_domains) => root_domains
+                .iter()
+                .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
+                .collect::<Vec<_>>(),
+            Err(cause) => {
+                suite.stopped = Some(GuidedSuiteStop::Replay {
+                    ordinal: 0,
+                    cause: Box::new(ModelSampleError::from(cause)),
+                });
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
     let mut timings = GuidedSuiteTimings::default();
     let memo = WalkMemo::new();
     let catalog = PreparedTransitionCatalog::from_parts(
@@ -347,6 +366,7 @@ fn run_guided(
         let selected = select_window(
             system,
             &request,
+            &roots,
             range,
             count,
             &suite.coverage,
@@ -397,6 +417,7 @@ fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
 fn select_window<'s, 'a>(
     system: &'s ModelSystem<'a>,
     request: &GuidedSuiteRequest<'_>,
+    roots: &[(NodeKey, Vec<u32>, &ValueType)],
     range: Range<u64>,
     count: u64,
     snapshot: &BoundedCoverageReport,
@@ -408,22 +429,6 @@ fn select_window<'s, 'a>(
     measure_timings: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
-    check_model_bounds(system, request.coverage.position_limit, ctx).map_err(|cause| {
-        GuidedSuiteStop::Replay {
-            ordinal: range.start,
-            cause: Box::new(ModelSampleError::from(cause)),
-        }
-    })?;
-    let root_domains = system
-        .rooted_domains(ctx)
-        .map_err(|cause| GuidedSuiteStop::Replay {
-            ordinal: range.start,
-            cause: Box::new(ModelSampleError::from(NotSimulated::from(cause))),
-        })?;
-    let roots: Vec<_> = root_domains
-        .iter()
-        .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
-        .collect();
     let mut best_drawn = None::<DrawnCandidate<'s, 'a>>;
     let verify_candidates = verification.requires_candidate_replay();
     // The ordinary route ranks the native draw's concrete transition facts
@@ -440,7 +445,7 @@ fn select_window<'s, 'a>(
             request.walk_horizon,
             None,
             Some(memo),
-            &roots,
+            roots,
             ctx,
         )
         .map_err(|cause| GuidedSuiteStop::Replay {

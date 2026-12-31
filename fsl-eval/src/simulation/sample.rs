@@ -608,6 +608,7 @@ pub(crate) fn sample_request_using_observed<
         system,
         request,
         InitialSelection::Cyclic,
+        true,
         end,
         expansion,
         observer,
@@ -628,6 +629,7 @@ pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
         system,
         request,
         InitialSelection::Uniform,
+        true,
         |_, _| false,
         |state, _, ctx| expand(system, state, identity, ctx),
         |_, _| ObserverDecision::Continue,
@@ -653,6 +655,57 @@ pub(crate) fn sample_request_from_initial_domain_using<
         system,
         request,
         InitialSelection::Uniform,
+        true,
+        |_, _| false,
+        expansion,
+        |_, _| ObserverDecision::Continue,
+        ctx,
+    )
+}
+
+/// The caller has already admitted this request's immutable root domains.
+/// This is restricted to request-local guided sampling after `check_model_bounds`.
+#[implements("FR-1074-AC-4")]
+pub(crate) fn sample_request_prevalidated_using<
+    S: TransitionSystem,
+    R: Root,
+    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
+>(
+    system: &S,
+    request: SampleRequest<'_, R>,
+    end: impl FnMut(&S::State, &StateKey) -> bool,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
+    sample_request_using_initial(
+        system,
+        request,
+        InitialSelection::Cyclic,
+        false,
+        end,
+        expansion,
+        |_, _| ObserverDecision::Continue,
+        ctx,
+    )
+}
+
+/// Initial-domain form of [`sample_request_prevalidated_using`].
+#[implements("FR-1074-AC-4")]
+pub(crate) fn sample_request_from_initial_domain_prevalidated_using<
+    S: TransitionSystem,
+    R: Root,
+    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
+>(
+    system: &S,
+    request: SampleRequest<'_, R>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
+    sample_request_using_initial(
+        system,
+        request,
+        InitialSelection::Uniform,
+        false,
         |_, _| false,
         expansion,
         |_, _| ObserverDecision::Continue,
@@ -669,6 +722,7 @@ fn sample_request_using_initial<
     system: &S,
     request: SampleRequest<'_, R>,
     initial: InitialSelection,
+    validate_bounds: bool,
     end: impl FnMut(&S::State, &StateKey) -> bool,
     expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
@@ -682,13 +736,15 @@ fn sample_request_using_initial<
             supplied: request.sampler.clone(),
         });
     }
-    check_requires_bound(
-        request.domains,
-        request.types,
-        request.position_limit,
-        ctx.bounds(),
-        ctx.builder(),
-    )?;
+    if validate_bounds {
+        check_requires_bound(
+            request.domains,
+            request.types,
+            request.position_limit,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
+    }
     let sampled = sample(
         system,
         SamplePlan {

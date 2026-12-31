@@ -285,9 +285,10 @@ use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use crate::simulation::sample::{
-    sample_request, sample_request_from_initial_domain_using, sample_request_observed_using,
-    sample_request_until, sample_request_using, ObservedSample, ObserverDecision,
-    SampleObservation, SampleRequest,
+    sample_request, sample_request_from_initial_domain_prevalidated_using,
+    sample_request_from_initial_domain_using, sample_request_observed_using,
+    sample_request_prevalidated_using, sample_request_until, sample_request_using,
+    ObservedSample, ObserverDecision, SampleObservation, SampleRequest,
 };
 use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
@@ -8542,7 +8543,7 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
         identity: identity_limits(),
     };
     let trace = match (system.initial_domain, memo) {
-        (true, Some(memo)) => sample_request_from_initial_domain_using(
+        (true, Some(memo)) => sample_request_from_initial_domain_prevalidated_using(
             &view,
             request,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
@@ -8551,7 +8552,7 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
         (true, None) => {
             crate::simulation::sample::sample_request_from_initial_domain(&view, request, &mut *ctx)
         }
-        (false, Some(memo)) => sample_request_using(
+        (false, Some(memo)) => sample_request_prevalidated_using(
             &view,
             request,
             |_, _| false,
