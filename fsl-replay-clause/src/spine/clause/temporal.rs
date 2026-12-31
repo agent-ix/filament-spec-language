@@ -5597,6 +5597,281 @@ mod package_admission_tests {
     };
     use fsl_replay_base::test_support::prelude::*;
 
+    struct IdentityLetters {
+        values: Vec<bool>,
+    }
+
+    impl fsl_eval::temporal::TemporalLetters for IdentityLetters {
+        fn atom(
+            &mut self,
+            _atom: filament_checked::model::temporal::FormulaNodeId,
+            position: fsl_eval::temporal::TemporalPosition,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::temporal::LetterStop> {
+            Ok(if self
+                .values
+                .get(usize::try_from(position.index()).unwrap_or(usize::MAX))
+                .copied()
+                .unwrap_or(false)
+            {
+                fsl_eval::temporal::AtomReading::True
+            } else {
+                fsl_eval::temporal::AtomReading::False
+            })
+        }
+
+        fn activation(
+            &mut self,
+            _position: fsl_eval::temporal::TemporalPosition,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::temporal::LetterStop> {
+            Ok(fsl_eval::temporal::AtomReading::True)
+        }
+    }
+
+    #[ix_trace_rs::trace("FR-643-AC-29", "FR-966-AC-4")]
+    #[test]
+    fn owned_and_borrowed_cutoff_runs_keep_identity_and_retained_witness() {
+        use fsl_eval::temporal::{ResultIdentity, WindowVerdict};
+        use fsl_replay_spine::spine::trace_input::{
+            LateInputs, TimestampedObservation, TimestampedObservationSourceRef,
+        };
+        use fsl_replay_spine::spine::{LateCutoff, TimestampedWindow};
+
+        let fixture = FixtureContext::new();
+        let identity = crate::temporal_fixture::source();
+        let path = "qsl-5079-cutoff-parity.native";
+        let packages = crate::temporal_fixture::fixed_packages().expect("counter package");
+        let base = crate::temporal_fixture::fixed_unit();
+        let unit = base
+            .replacen(
+                "profile v = \"filament.value.complete/v1\";",
+                "profile v = \"filament.value.complete/v1\";\n\
+                 profile w = \"filament.temporal.timestamped-event.finite-window/v1\";",
+                1,
+            )
+            + "\ntemporal Cutoff using w over (c: Counters::Counter) clock \"clock-ms\" on origin { eventually[0,5] holds(c.value > 0) }\n";
+        let selections = crate::temporal_fixture::temporal_clock_selections(
+            &identity,
+            path,
+            unit.as_bytes(),
+        );
+        let package_name = fsl_semantics::library::LibraryName::new("fixture")
+            .expect("the fixture package name is valid");
+        let dependencies = fsl_replay_spine::spine::DependencyInput::default();
+        let execution_points = fsl_replay_spine::spine::StateClauseExecutionPoints::new();
+        let exec = fixture.exec();
+        let compiled = fsl_replay_certificate_check::execute::recompile::
+            run_spine_with_temporal_selections_and_execution_points::<
+                fsl_package::UseEmissionBudget,
+            >(
+                fsl_replay_certificate_check::execute::recompile::SpineUnit {
+                    identity: &identity,
+                    package: &package_name,
+                    path,
+                    bytes: unit.as_bytes(),
+                },
+                &packages,
+                &dependencies,
+                &execution_points,
+                &selections,
+                None,
+                None,
+                fsl_replay_spine::spine::SpineLimits::default(),
+                &exec,
+            )
+            .expect("the timestamped fixture compiles");
+        let package = compiled.checked.package();
+        let clause_node = package
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause().name() == "Cutoff")
+            .expect("the cutoff clause is checked");
+        let clause = clause_node.clause();
+        let key = clause_node.identity();
+        let facts = fsl_eval::temporal::ClauseFacts::of_checked(
+            clause,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the clause facts are admitted");
+        let progress = ProgressAssertion {
+            watermark: 5,
+            completeness: ProgressCompleteness::Complete { through: 5 },
+            scope: ProgressClosure::Closed,
+            execution: ProgressClosure::Closed,
+        };
+        let excluded = fsl_replay_spine::spine::trace_input::TimestampedObservation {
+            document: fsl_semantics::model::observation::DocumentRef {
+                authority: "fixture".to_owned(),
+                identity: "excluded".to_owned(),
+            },
+            stamp: 1,
+            order_key: None,
+        };
+        let retained = fsl_replay_spine::spine::trace_input::TimestampedObservation {
+            document: fsl_semantics::model::observation::DocumentRef {
+                authority: "fixture".to_owned(),
+                identity: "retained".to_owned(),
+            },
+            stamp: 5,
+            order_key: None,
+        };
+        let observations = [excluded, retained.clone()];
+        let window = TimestampedWindow {
+            binding: None,
+            authoritative_origin: true,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: LateInputs {
+                arrivals: vec![Some(4)],
+                cutoff: Some(LateCutoff::FixedInstant { cutoff: 2 }),
+                ..LateInputs::default()
+            },
+        };
+        let source_view = TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(&observations),
+            progress,
+            validated_prefix: 0,
+            window: &window,
+            source_indices: None,
+            effective_arrivals: None,
+        };
+        let owned_screened = super::super::late_data::screen(&observations, progress, &window)
+            .expect("owned screening succeeds")
+            .expect("the owned route screens the cutoff");
+        let borrowed_screened = super::super::late_data::screen_view(&source_view)
+            .expect("borrowed screening succeeds")
+            .expect("the borrowed route screens the cutoff");
+        assert_eq!(borrowed_screened.kept, [1]);
+        assert_eq!(borrowed_screened.arrivals, [Some(4)]);
+
+        let TraceInput::Timestamped {
+            observations: owned_observations,
+            progress: owned_progress,
+            window: owned_window,
+        } = owned_screened.trace.as_ref().expect("owned trace is retained")
+        else {
+            panic!("screening retains timestamped observations");
+        };
+        let owned_view = TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(owned_observations),
+            progress: *owned_progress,
+            validated_prefix: 0,
+            window: owned_window,
+            source_indices: None,
+            effective_arrivals: None,
+        };
+        let borrowed_view = TimestampedReadView {
+            source: source_view.source,
+            progress,
+            validated_prefix: 0,
+            window: &window,
+            source_indices: Some(&borrowed_screened.kept),
+            effective_arrivals: Some(&borrowed_screened.arrivals),
+        };
+
+        fn evaluate_core(
+            clause: &filament_checked::model::temporal::CheckedTemporalClause,
+            key: &filament_exact::NodeKey,
+            facts: &fsl_eval::temporal::ClauseFacts,
+            view: &TimestampedReadView<'_>,
+            screened: &super::super::late_data::Screened,
+            fixture: &FixtureContext,
+        ) -> (
+            ResultIdentity,
+            fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
+        ) {
+            let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+            let mut letters = IdentityLetters { values: Vec::new() };
+            let mut identity = None;
+            let mut counterexample = None;
+            let mut trace_positions = 0;
+            let result: Result<WindowRun, std::convert::Infallible> = run_finite_window_core(
+                (clause, key),
+                (view, Some(screened)),
+                &[0],
+                None,
+                (0, 0),
+                &mut trace_positions,
+                &mut ctx,
+                |trace, _absent, ctx| {
+                    letters.values = trace
+                        .positions()
+                        .iter()
+                        .map(|position| position.observation.ends_with("excluded"))
+                        .collect();
+                    let evaluation = fsl_eval::temporal::evaluate_finite_window(
+                        facts,
+                        trace,
+                        &mut letters,
+                        ctx,
+                    )
+                    .expect("the retained false observation evaluates");
+                    identity = Some(evaluation.identity.clone());
+                    let WindowVerdict::Violated { at } = evaluation.verdict else {
+                        panic!("the retained observation violates the eventuality");
+                    };
+                    let verdict = fsl_replay_spine::spine::TemporalVerdict::Violated {
+                        at: at.index(),
+                    };
+                    counterexample =
+                        fsl_replay_engine::observed_counterexample::with_timestamped_monitor_counterexample(
+                            clause,
+                            view,
+                            Some(&verdict),
+                            None,
+                            Default::default(),
+                        )
+                        .expect("the violation builds a borrowed observed witness");
+                    Ok(WindowRun::stopped(ClauseDisposition::Temporal(verdict)))
+                },
+            )
+            .expect("the finite-window core completes");
+            assert!(matches!(
+                result.disposition,
+                ClauseDisposition::Temporal(
+                    fsl_replay_spine::spine::TemporalVerdict::Violated { at: 0 }
+                )
+            ));
+            (
+                identity.expect("the evaluator computes a result identity"),
+                counterexample.expect("the evaluator builds a retained witness"),
+            )
+        }
+
+        let (owned_identity, owned_witness) = evaluate_core(
+            clause,
+            key,
+            &facts,
+            &owned_view,
+            &owned_screened,
+            &fixture,
+        );
+        let (borrowed_identity, borrowed_witness) = evaluate_core(
+            clause,
+            key,
+            &facts,
+            &borrowed_view,
+            &borrowed_screened,
+            &fixture,
+        );
+        assert_eq!(owned_identity, borrowed_identity);
+        assert_eq!(owned_witness, borrowed_witness);
+        assert_eq!(
+            owned_witness.prefix,
+            [fsl_replay_base::model_check::counterexample::ObservedTemporalStep {
+                document: retained.document,
+            }]
+        );
+        assert_eq!(owned_witness.trace_position.index(), 0);
+        assert_eq!(
+            owned_witness.kind,
+            fsl_replay_base::model_check::counterexample::ObservedTemporalKind::Formula
+        );
+    }
+
     /// The report retains checked-package attribution without claiming a
     /// source location in the native result before one is available.
     #[ix_trace_rs::trace("TC-3019", "FR-1039")]
