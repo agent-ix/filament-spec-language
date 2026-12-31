@@ -1173,8 +1173,9 @@ pub(super) fn finish(
                     location: None,
                 },
                 TemporalSmtFailure::NativeReplay(
-                    fsl_eval::simulation::ExpansionFailure::Fault(code),
-                ) => Refusal::Failed(code),
+                    failure @ (fsl_eval::simulation::ExpansionFailure::Fault(_)
+                    | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)),
+                ) => Refusal::Failed(failure.catalog_code()),
                 TemporalSmtFailure::Evidence(TemporalSmtEvidenceError::Identity(stop)) => {
                     crate::analyze::items::kernel_stop_refusal(stop)
                 }

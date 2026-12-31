@@ -42,7 +42,10 @@ impl From<Stop> for DigitalGraphLimit {
         match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
             fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
             stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => Self::NativeConstruction(stop),
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::NativeConstruction(stop)
+            }
         }
     }
 }
@@ -229,7 +232,8 @@ fn terminal_undefined(
             Err(DigitalGraphLimit::Stopped(record))
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
             Err(DigitalGraphLimit::NativeConstruction(stop))
         }
     };
@@ -394,7 +398,8 @@ fn model_constants<'a>(
 
 fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {
     match stop {
-        TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
+        TimedStop::Expansion(stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_))) => {
             DigitalGraphLimit::NativeConstruction(stop)
         }
         TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {

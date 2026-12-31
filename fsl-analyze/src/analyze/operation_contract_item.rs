@@ -568,8 +568,9 @@ fn contract_refused(
                     None,
                 )
             }
-            fsl_eval::simulation::ExpansionFailure::Fault(code) => {
-                fsl_replay::TerminalRecord::failed_with(index, backend, code.clone())
+            fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+                fsl_replay::TerminalRecord::failed_with(index, backend, stop.catalog_code())
             }
         },
         ContractRefusal::Admission => fsl_replay::TerminalRecord::failed_with(

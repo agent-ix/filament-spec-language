@@ -3293,7 +3293,10 @@ impl ConformanceReplayRefusal {
                     fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
                         fsl_foundation::diagnostic::ALLOCATION_FAILED
                     }
-                    fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
+                    fsl_eval::simulation::ExpansionFailure::Fault(_)
+                    | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+                        stop.catalog_code()
+                    }
                 },
                 ReplayRefusal::ModelTrace(trace) => {
                     CatalogCode::new(trace.code().as_str(), trace.cause())

@@ -157,7 +157,10 @@ impl From<Stop> for DigitalGraphExecutionRefusal {
         match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
             fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
             stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => Self::Construction(stop),
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Construction(stop)
+            }
         }
     }
 }
@@ -649,7 +652,8 @@ fn expansion_refusal(stop: fsl_eval::simulation::ExpansionFailure) -> DigitalGra
             DigitalGraphExecutionRefusal::Stopped(record)
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
             DigitalGraphExecutionRefusal::Construction(stop)
         }
     }

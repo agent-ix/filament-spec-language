@@ -469,8 +469,9 @@ impl SimulationStopValue for &filament_exact::Stop {
                             location: None,
                         }
                     }
-                    fsl_eval::simulation::ExpansionFailure::Fault(code) => {
-                        ClauseOutcome::Stopped(code)
+                    failure @ (fsl_eval::simulation::ExpansionFailure::Fault(_)
+                    | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                        ClauseOutcome::Stopped(failure.catalog_code())
                     }
                 };
                 Err(SimulationFault::NativeConstruction(outcome))

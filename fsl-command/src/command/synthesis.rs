@@ -180,6 +180,12 @@ fn key_halt(ctx: &EvalContext<'_>, error: ModelKeyExpansionError) -> Halt {
                 "/request/synthesis",
                 format!("record candidate construction: {fault:?}"),
             )),
+            fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(fault) => {
+                Halt::from(refused(
+                    "/request/synthesis",
+                    format!("record candidate predicate provider failure: {fault:?}"),
+                ))
+            }
         },
         other => Halt::from(refused(
             "/request/synthesis",
