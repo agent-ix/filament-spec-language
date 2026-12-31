@@ -19,13 +19,16 @@ pub use expression::{convert_exact_scalar, ScalarConversionStop};
 pub use expression::{evaluate_clause_observing_named_sum, NamedSumObserver, NamedSumSite};
 #[cfg(feature = "test-support")]
 pub use expression::{
-    evaluate_clause_with_prepared_named_population, prepare_named_population, PreparedNamedPopulation,
+    evaluate_clause_with_prepared_named_population, prepare_named_population,
+    PreparedNamedPopulation,
 };
 pub use population_column::{IntegerColumn, IntegerSubtotal};
 pub mod stop;
 pub use expression::{admitted_attribute_slot, AdmittedAttributeSlotError};
 
-use filament_exact::{Bounds, Integer, IntegerInterval, MapValue, PhysicalStop, Stop, StorageBudget, Value};
+use filament_exact::{
+    Bounds, Integer, IntegerInterval, MapValue, PhysicalStop, Stop, StorageBudget, Value,
+};
 
 pub(crate) use expression::call_prepared_package_function;
 pub use expression::call_prepared_package_function_with_run;
@@ -66,6 +69,7 @@ pub(crate) use expression::{
     evaluate_protocol_slot_with_points_diagnostic,
     evaluate_state_clause_frame_with_points_diagnostic,
 };
+pub(crate) use expression::{evaluate_package_clause_on_rows, evaluate_source_clause_on_rows};
 pub use expression::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
     NavigationRefusal, NonintegralNarrowing, ObjectFieldIllTyped, OnlyNotOneCause,
@@ -179,13 +183,12 @@ pub use expression::{
     AdmittedEvaluationViewEvaluation, ApplicationObservation, ApplicationObservationOptions,
     BareSourceOperationEvaluationFailure, BareValueInvariantFailure, CheckedPackageEvaluation,
     ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome,
-    ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, NativeClauseReport,
-    InvocationBinding, InvocationIdentity, ObservationIdentity, PackageClosure, PackageTask,
+    ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, InvocationBinding,
+    InvocationIdentity, NativeClauseReport, ObservationIdentity, PackageClosure, PackageTask,
     ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
     ProtocolSupply, RuntimeValuePath, Separation, SeparationStep, StopReport, SuppliedValue,
-    TemporalUseFailure, ValuePathStep, ValuePathSubject,
-    ValueInvariantEvaluation, ValueInvariantEvaluationFailure, ValueInvariantOutcome,
-    ValueInvariantResult, WitnessClaim,
+    TemporalUseFailure, ValueInvariantEvaluation, ValueInvariantEvaluationFailure,
+    ValueInvariantOutcome, ValueInvariantResult, ValuePathStep, ValuePathSubject, WitnessClaim,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{

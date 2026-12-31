@@ -57,7 +57,6 @@ pub(super) struct Invariant {
 }
 
 pub(super) struct Plan {
-    pub(super) selected: usize,
     layout: triomphe::Arc<PackedLayout>,
     fields: Vec<RowField>,
     objects: Vec<RowObject>,
@@ -441,7 +440,6 @@ impl Plan {
     pub(super) fn bind(
         ir: &NativeModelIr,
         layout: &triomphe::Arc<PackedLayout>,
-        invariant: &str,
         domains: &ResultDomains,
         bounds: &filament_exact::Bounds,
     ) -> Result<Option<Self>, ExpansionFailure> {
@@ -463,23 +461,18 @@ impl Plan {
             };
             signatures.push(signature);
         }
-        Ok(Self::bind_plan(ir, layout, invariant, domains, &signatures))
+        Ok(Self::bind_plan(ir, layout, domains, &signatures))
     }
 
     fn bind_plan(
         ir: &NativeModelIr,
         layout: &triomphe::Arc<PackedLayout>,
-        invariant: &str,
         domains: &ResultDomains,
         signatures: &[triomphe::Arc<Signature>],
     ) -> Option<Self> {
         if ir.layout.objects.len() > 64 || !ir.homogeneous_scalar_receivers() {
             return None;
         }
-        let selected = ir
-            .invariants
-            .iter()
-            .position(|property| property.name == invariant)?;
         let mut reads = Vec::new();
         let mut objects = Vec::new();
         let mut invariants = Vec::new();
@@ -521,13 +514,18 @@ impl Plan {
         for (index, property) in ir.invariants.iter().enumerate() {
             for &(object, fields) in &references {
                 let mut condition = Conditions::default();
-                condition.bind(
-                    property,
-                    Phase::Invariant(fields.reference, &receivers),
-                    &[],
-                    |slot| fields.field(slot),
-                    |_, _| None,
-                )?;
+                if condition
+                    .bind(
+                        property,
+                        Phase::Invariant(fields.reference, &receivers),
+                        &[],
+                        |slot| fields.field(slot),
+                        |_, _| None,
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
                 invariants.push(Invariant {
                     object,
                     property: index,
@@ -567,7 +565,6 @@ impl Plan {
             layout: layout.clone(),
             objects,
             fields: reads,
-            selected,
             invariants,
             actions,
         })

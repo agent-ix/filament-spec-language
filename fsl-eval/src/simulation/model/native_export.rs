@@ -707,14 +707,18 @@ impl<'a> super::ModelSystem<'a> {
         let mut invariants = Vec::new();
         for entry in invariant_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            invariants.push(self.native_state_clause(
+            match self.native_state_clause(
                 entry,
                 results.is_some() && self.fixed_specialization(),
                 &[],
                 &layout,
                 ctx,
                 meter,
-            )?);
+            ) {
+                Ok(invariant) => invariants.push(invariant),
+                Err(NativeIrExportError::Unsupported { .. }) if results.is_some() => {}
+                Err(error) => return Err(error),
+            }
         }
 
         let mut operations = Vec::new();

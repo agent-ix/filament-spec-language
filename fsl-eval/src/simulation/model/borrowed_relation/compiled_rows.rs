@@ -6,7 +6,10 @@ use super::super::{
     native_ir::NativeFrameAction, NativeKernelCompileError as Error, NativeKernelPreparationMeter,
     NativeKernelProviderFailure,
 };
-use super::{bind, stop, Arc, BorrowedRelation, ExpansionFailure, NativeModelIr, RowRef, BROKEN};
+use super::{
+    bind, stop, Arc, BorrowedRelation, ExpansionFailure, NativeModelIr, OptimizedRelation, RowRef,
+    BROKEN,
+};
 use ix_trace_rs::implements;
 
 /// Exact clause within an admitted model. Operation and clause indices are
@@ -108,7 +111,14 @@ impl BorrowedRelation<'_, '_> {
         if self.layout.row_schema() != row.schema() {
             return false;
         }
-        self.plan.admits_row(&self.model, row, self.fixed_receivers)
+        match &self.optimized {
+            Some(optimized) => {
+                optimized
+                    .plan
+                    .admits_row(&optimized.model, row, optimized.fixed_receivers)
+            }
+            None => self.layout.canonical_row_view(row).is_ok(),
+        }
     }
 
     /// Ask the injected compiler for independent action and predicate plans.
@@ -116,6 +126,18 @@ impl BorrowedRelation<'_, '_> {
     /// fail before any operation can run.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
     pub fn compile(
+        &mut self,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Option<RowCoverage>, Error> {
+        match &mut self.optimized {
+            Some(optimized) => optimized.compile(meter),
+            None => Ok(None),
+        }
+    }
+}
+
+impl OptimizedRelation<'_, '_> {
+    fn compile(
         &mut self,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Option<RowCoverage>, Error> {

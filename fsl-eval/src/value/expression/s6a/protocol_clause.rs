@@ -83,6 +83,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     reference_origins: Vec<super::super::evaluate::ReferenceOrigins>,
     checked_population_bounds: Option<CheckedBounds<'a>>,
     named_sum_observation: Option<super::super::evaluate::NamedSumObservation<'a>>,
+    row_field: Option<&'a super::super::RowFieldRead<'a>>,
     session_limits: SessionLimits,
 }
 
@@ -136,8 +137,17 @@ impl<'a> ProtocolClauseEnv<'a> {
             reference_origins: Vec::new(),
             checked_population_bounds: None,
             named_sum_observation: None,
+            row_field: None,
             session_limits: SessionLimits::default(),
         }
+    }
+
+    pub(crate) fn with_row_field(
+        mut self,
+        row_field: Option<&'a super::super::RowFieldRead<'a>>,
+    ) -> Self {
+        self.row_field = row_field;
+        self
     }
 
     /// Carry the clause invocation's completed preflight to its evaluator.
@@ -277,6 +287,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             ctx,
             env.graph.dispatch_tables(),
         )
+        .with_row_field(env.row_field)
         .with_clock_declarations(env.clocks.clone())
         .with_session_limits(env.session_limits)
         .with_checked_population_bounds(env.checked_population_bounds.take())

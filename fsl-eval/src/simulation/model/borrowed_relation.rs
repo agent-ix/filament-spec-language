@@ -6,7 +6,9 @@ mod bind;
 mod canonical;
 pub mod compiled_rows;
 mod conditions;
+mod general;
 mod membership;
+mod observation;
 mod results;
 mod root_loan;
 pub use root_loan::AdmittedRoot;
@@ -69,16 +71,24 @@ pub struct BorrowedRelation<'s, 'm> {
     system: &'s ModelSystem<'m>,
     layout: triomphe::Arc<PackedLayout>,
     canonical_key: super::packed::PreparedRowKey,
+    optimized: Option<OptimizedRelation<'s, 'm>>,
+    general: Option<general::PreparedActions<'s>>,
+    predicates: conditions::CurrentPredicates,
+    root: PackedModelState,
+    root_anchor: super::SelectedAnchor,
+    root_source: super::sim_state::StateVersion,
+    root_limits: filament_exact::ValueLimits,
+    binding: u64,
+}
+
+struct OptimizedRelation<'s, 'm> {
+    system: &'s ModelSystem<'m>,
+    layout: triomphe::Arc<PackedLayout>,
     model: Arc<NativeModelIr>,
     compiled: Option<compiled_rows::NativeCompiledRows>,
     plan: bind::Plan,
     /// Only a proven common membership may be reused across the stream.
     fixed_receivers: Option<u64>,
-    constraints: std::collections::BTreeMap<String, usize>,
-    root: PackedModelState,
-    root_anchor: super::SelectedAnchor,
-    root_source: super::sim_state::StateVersion,
-    root_limits: filament_exact::ValueLimits,
     binding: u64,
 }
 
@@ -95,7 +105,6 @@ impl<'m> ModelSystem<'m> {
         if self.has_constraint(invariant)
             || !root.admitted_by(&self.observation_owner)
             || !self.input().permits_untimed_native_invariant()
-            || self.universes.len() != 1
             || !self.member_bounds.is_empty()
             || self
                 .clauses
@@ -124,6 +133,79 @@ impl<'m> ModelSystem<'m> {
         else {
             return Ok(None);
         };
+        let root_source = root.version();
+        let root = match layout.pack_borrowed_root(root, ctx.bounds()) {
+            Ok(root) => root,
+            Err(error) if error.code == RowLayoutErrorCode::UnsupportedDomain => return Ok(None),
+            Err(error) => return Err(NativeIrExportError::Model(observation::read_failure(error))),
+        };
+        // A package census bounds every later observation, including objects
+        // created after initialization.
+        if !self.single_initial_membership()
+            || self.applications.values().flatten().any(|app| {
+                let effect = app.declaration.effect();
+                !effect.creates.is_empty()
+            })
+        {
+            for clause in &self.clauses.invariants {
+                if !self
+                    .within_package_context_bound(clause, ctx, |population| {
+                        self.universes.get(population).map_or(0, |keys| keys.len())
+                    })
+                    .map_err(NativeIrExportError::Model)?
+                {
+                    return Ok(None);
+                }
+            }
+        }
+
+        let binding = next_binding().ok_or(NativeIrExportError::UnrepresentableLayout)?;
+        let optimized = self.optimized_borrowed_relation(&layout, &root, binding, ctx)?;
+        let general = if optimized.is_some() {
+            None
+        } else {
+            let Some(actions) = general::PreparedActions::prepare(self, &layout, ctx)
+                .map_err(NativeIrExportError::Model)?
+            else {
+                return Ok(None);
+            };
+            Some(actions)
+        };
+        let predicates = conditions::CurrentPredicates::prepare(
+            self,
+            &layout,
+            optimized.as_ref().map(|relation| relation.model.as_ref()),
+            optimized.as_ref().map(|relation| &relation.plan),
+            invariant,
+            ctx,
+        )
+        .map_err(NativeIrExportError::Model)?;
+        Ok(Some(BorrowedRelation {
+            system: self,
+            canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
+                .map_err(NativeIrExportError::Model)?,
+            layout,
+            optimized,
+            general,
+            predicates,
+            root_anchor,
+            root_source,
+            root_limits: *ctx.bounds().limits(),
+            root,
+            binding,
+        }))
+    }
+
+    fn optimized_borrowed_relation<'s>(
+        &'s self,
+        layout: &triomphe::Arc<PackedLayout>,
+        root: &PackedModelState,
+        binding: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<OptimizedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
+        if self.universes.len() != 1 {
+            return Ok(None);
+        }
         let mut domains = super::native_export::ResultDomains::new();
         let model = match self.export_relation(
             ctx,
@@ -134,7 +216,7 @@ impl<'m> ModelSystem<'m> {
             Ok(None) | Err(NativeIrExportError::Unsupported { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(mut plan) = bind::Plan::bind(&model, &layout, invariant, &domains, ctx.bounds())
+        let Some(mut plan) = bind::Plan::bind(&model, layout, &domains, ctx.bounds())
             .map_err(NativeIrExportError::Model)?
         else {
             return Ok(None);
@@ -145,39 +227,9 @@ impl<'m> ModelSystem<'m> {
         {
             return Ok(None);
         };
-        // All receivers have the same effective type and clause table.
-        let Some(receiver) = model.layout.objects[0].variants[0].effective.as_ref() else {
-            return Ok(None);
-        };
         if !self.native_actions_match(&model, Some(&domains)) {
             return Ok(None);
         }
-        let mut constraints = std::collections::BTreeMap::new();
-        let mut bound = self.bound_invariants(receiver);
-        for (index, property) in model.invariants.iter().enumerate() {
-            let Some(entry) = bound.next() else {
-                return Ok(None);
-            };
-            if entry.identity != property.identity || entry.name != property.name {
-                return Ok(None);
-            }
-            if !entry.invariant && entry.operation.is_none() {
-                if constraints.insert(entry.name.clone(), index).is_some() {
-                    return Ok(None);
-                }
-            }
-        }
-        if bound.next().is_some() {
-            return Ok(None);
-        }
-        drop(bound);
-        let root_source = root.version();
-        let Some(root) = layout
-            .pack_strict(root.state(), ctx.bounds(), ctx.builder())
-            .map_err(|e| NativeIrExportError::Model(ExpansionFailure::from_stop(e)))?
-        else {
-            return Ok(None);
-        };
         // Never specialize subsequent roots to the first root's occupied
         // slots. C1 checks each original state as the explorer supplies it.
         let fixed_receivers = if !self.single_initial_membership()
@@ -201,18 +253,6 @@ impl<'m> ModelSystem<'m> {
             }
             Some(mask)
         };
-        if fixed_receivers.is_none() {
-            for clause in &self.clauses.invariants {
-                if !self
-                    .within_package_context_bound(clause, ctx, |population| {
-                        self.universes.get(population).map_or(0, |keys| keys.len())
-                    })
-                    .map_err(NativeIrExportError::Model)?
-                {
-                    return Ok(None);
-                }
-            }
-        }
         // A universe slot gives a reference its rank, not its existence.
         // Reading a vacant literal is undefined in the ordinary evaluator.
         // Only substitute identities guaranteed live for this whole relation.
@@ -222,28 +262,20 @@ impl<'m> ModelSystem<'m> {
         {
             return Ok(None);
         }
-        let binding = next_binding().ok_or(NativeIrExportError::UnrepresentableLayout)?;
-        Ok(Some(BorrowedRelation {
-            constraints,
+        Ok(Some(OptimizedRelation {
             system: self,
-            canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
-                .map_err(NativeIrExportError::Model)?,
-            layout,
+            layout: layout.clone(),
             model: Arc::new(model),
             compiled: None,
             plan,
             fixed_receivers,
-            root_anchor,
-            root_source,
-            root_limits: *ctx.bounds().limits(),
-            root,
             binding,
         }))
     }
 }
 
 struct Label<'a, 's, 'm> {
-    relation: &'a BorrowedRelation<'s, 'm>,
+    relation: &'a OptimizedRelation<'s, 'm>,
     index: usize,
 }
 
@@ -298,10 +330,81 @@ impl ActionKernel for BorrowedRelation<'_, '_> {
 }
 
 impl BorrowedRelation<'_, '_> {
-    /// Offer legal alternatives in FR-120 order without constructing successor rows.
+    /// Offer legal alternatives in FR-120 order.
     /// The caller can use ChoiceSource over the applicable workload weights.
     #[implements("FR-1097-AC-9")]
     pub fn visit_choices<'a>(
+        &self,
+        context: &ObservationContext<'a>,
+        eval: &mut EvalContext<'_>,
+        offer: impl FnMut(
+            &filament_checked::key::DeclarationKey,
+            BoundChoice<'a>,
+        ) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        if let Some(optimized) = &self.optimized {
+            return optimized.visit_choices(context, eval, offer);
+        }
+        self.visit_general_choices(context, eval, offer)
+    }
+
+    /// Execute one selected legal choice against its original parent visit.
+    #[implements("FR-1097-AC-9")]
+    pub fn execute_choice<S: SuccessorSink>(
+        &self,
+        choice: BoundChoice<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+    ) -> Result<ExpansionSummary, S::Error> {
+        self.visit(
+            choice.parent,
+            context,
+            eval,
+            scratch,
+            sink,
+            Some(choice.occurrence),
+        )
+    }
+
+    /// Resolve one retained transition without enumerating the source parent again.
+    pub fn retained_label(
+        &self,
+        occurrence: ActionOccurrence,
+        parent: NativeParentOrdinal,
+        ctx: &EvalContext<'_>,
+    ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
+        let index = occurrence
+            .index_in(self.binding, parent)
+            .ok_or_else(|| stop(BROKEN))?;
+        if let Some(optimized) = &self.optimized {
+            return optimized.label(index, ctx);
+        }
+        self.general
+            .as_ref()
+            .ok_or_else(|| stop(BROKEN))?
+            .label(self.system, index, ctx)
+    }
+
+    fn visit<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+        selection: Option<ActionOccurrence>,
+    ) -> Result<ExpansionSummary, S::Error> {
+        if let Some(optimized) = &self.optimized {
+            return optimized.visit(parent, context, eval, scratch, sink, selection);
+        }
+        self.visit_general(parent, context, eval, scratch, sink, selection)
+    }
+}
+
+impl OptimizedRelation<'_, '_> {
+    fn visit_choices<'a>(
         &self,
         context: &ObservationContext<'a>,
         eval: &EvalContext<'_>,
@@ -367,39 +470,6 @@ impl BorrowedRelation<'_, '_> {
             }
         }
         Ok(())
-    }
-
-    /// Execute the selected legal choice without walking preceding operations.
-    #[implements("FR-1097-AC-9")]
-    pub fn execute_choice<S: SuccessorSink>(
-        &self,
-        choice: BoundChoice<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        scratch: &mut ExpansionScratch<'_>,
-        sink: &mut S,
-    ) -> Result<ExpansionSummary, S::Error> {
-        self.visit(
-            choice.parent,
-            context,
-            eval,
-            scratch,
-            sink,
-            Some(choice.occurrence),
-        )
-    }
-
-    /// Resolve one retained transition without enumerating the source parent again.
-    pub fn retained_label(
-        &self,
-        occurrence: ActionOccurrence,
-        parent: NativeParentOrdinal,
-        ctx: &EvalContext<'_>,
-    ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
-        let index = occurrence
-            .index_in(self.binding, parent)
-            .ok_or_else(|| stop(BROKEN))?;
-        self.label(index, ctx)
     }
 
     fn label(

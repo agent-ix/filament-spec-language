@@ -105,6 +105,14 @@ use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
+
+pub(crate) type RowFieldRead<'a> = dyn Fn(
+        bool,
+        &ObjectReference,
+        &FieldRef,
+        &EvalContext<'_>,
+    ) -> Result<FieldValue, crate::simulation::runtime_contract::RowLayoutError>
+    + 'a;
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::value::divide as integer_divide;
 use ix_trace_rs::implements;
@@ -360,12 +368,7 @@ fn ordered_numbers(
         }
         _ => return Err(invariant("ordered-operand-kind-invalid")),
     };
-    into_stop(order_numbers(
-        operator,
-        operands,
-        ctx.bounds(),
-    ))
-    .map_err(Into::into)
+    into_stop(order_numbers(operator, operands, ctx.bounds())).map_err(Into::into)
 }
 
 fn comparison(operator: OrderingOperator) -> ComparisonOperator {
@@ -636,10 +639,9 @@ fn size_of(
     _storage: &filament_exact::StorageBudget,
 ) -> Result<Integer, Halt> {
     match operand {
-        Value::Text(text) => Ok(Integer::from(text.text_type().profile().length(
-            text.retained(),
-            bounds,
-        )?)),
+        Value::Text(text) => Ok(Integer::from(
+            text.text_type().profile().length(text.retained(), bounds)?,
+        )),
         Value::Map(map) => Ok(fsl_eval_kernel::collections::map_size(&map)),
         Value::Bytes(_) => Err(unsupported_construct("bytes")),
         Value::JsonObject(_) => Err(unsupported_construct("json_object")),
@@ -1115,6 +1117,7 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     world: World<'a>,
     objects: &'a ObjectEnvironment,
     checked_population_bounds: Option<CheckedBounds<'a>>,
+    row_field: Option<&'a RowFieldRead<'a>>,
     named_sum_observation: Option<NamedSumObservation<'a>>,
     observed_named_sum: bool,
     #[cfg(feature = "test-support")]
@@ -1563,6 +1566,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             world,
             objects,
             checked_population_bounds: None,
+            row_field: None,
             named_sum_observation: None,
             observed_named_sum: false,
             #[cfg(feature = "test-support")]
@@ -1620,6 +1624,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             reference_bindings: None,
             component_reference_bindings: None,
         }
+    }
+
+    pub(crate) fn with_row_field(mut self, read: Option<&'a RowFieldRead<'a>>) -> Self {
+        self.row_field = read;
+        self
     }
 
     /// Project an observed integer through the bounded copy. Observation
@@ -1865,9 +1874,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 
     /// An owned copy of `value` under the evaluation's bounds and builder.
     fn copy_value(&self, value: &Value) -> Result<Value, Halt> {
-        value
-            .checked_copy(self.ctx.bounds())
-            .map_err(Halt::Stop)
+        value.checked_copy(self.ctx.bounds()).map_err(Halt::Stop)
     }
 
     /// An owned copy of each of `values`, in order.
@@ -1877,9 +1884,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 
     #[implements("FR-262-AC-14")]
     fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
-        integer
-            .checked_copy(self.ctx.bounds())
-            .map_err(Halt::Stop)
+        integer.checked_copy(self.ctx.bounds()).map_err(Halt::Stop)
     }
 
     #[implements("FR-230-AC-71")]
@@ -3366,11 +3371,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         operation: DecimalOperation<'_>,
         target: &DecimalType,
     ) -> Result<Value, Halt> {
-        let result = into_stop(evaluate_decimal(
-            operation,
-            target,
-            self.ctx.bounds(),
-        ))?;
+        let result = into_stop(evaluate_decimal(operation, target, self.ctx.bounds()))?;
         let (value, loss) = result.into_parts();
         if let Some(loss) = loss {
             self.record(node, || ValueLoss::Decimal(loss))?;
@@ -3730,9 +3731,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         .last()
                         .ok_or_else(|| invariant("evaluation-call-result-missing"))?;
                     if let Some(location) = node.location() {
-                        let copy = value
-                            .checked_copy(self.ctx.bounds())
-                            .map_err(Halt::Stop)?;
+                        let copy = value.checked_copy(self.ctx.bounds()).map_err(Halt::Stop)?;
                         observed.push((location.clone(), copy));
                     }
                 }
@@ -4143,14 +4142,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let high_location = node.child_location(*high);
                 self.push_task(Task::Apply(node))?;
                 self.push_task(Task::Eval(high_node))?;
-                self.push_task(Task::CheckSequenceLiteralBound(
-                    high_node,
-                    high_location,
-                ))?;
-                self.push_task(Task::CheckSequenceBound(
-                    low_node,
-                    low_location.clone(),
-                ))?;
+                self.push_task(Task::CheckSequenceLiteralBound(high_node, high_location))?;
+                self.push_task(Task::CheckSequenceBound(low_node, low_location.clone()))?;
                 self.push_task(Task::CheckSequenceLiteralBound(low_node, low_location))?;
                 self.push_task(Task::Eval(low_node))?;
                 return Ok(());
@@ -4924,13 +4917,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
                 Value::Boolean(into_stop(
-                    compare_ieee(
-                        comparison,
-                        left,
-                        right,
-                        self.ctx.bounds(),
-                    )
-                    .map_err(|_| invariant("ieee-operation-rejected"))?,
+                    compare_ieee(comparison, left, right, self.ctx.bounds())
+                        .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?)
             }
             NodeKind::Quantity(operator, _, _) => {
@@ -4965,15 +4953,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             NodeKind::QuantityScale { .. } | NodeKind::QuantityScaleDiv { .. } => {
                 let division = matches!(node.kind(), NodeKind::QuantityScaleDiv { .. });
                 let factor = match self.pop()? {
-                    Value::Integer(value) => Rational::from_parts(
-                        &value,
-                        &Integer::one(),
-                        self.ctx.bounds(),
-                    )?,
+                    Value::Integer(value) => {
+                        Rational::from_parts(&value, &Integer::one(), self.ctx.bounds())?
+                    }
                     Value::Rational(value) => value,
-                    Value::Decimal(value) => value
-                        .representation()
-                        .to_rational(self.ctx.bounds())?,
+                    Value::Decimal(value) => {
+                        value.representation().to_rational(self.ctx.bounds())?
+                    }
                     Value::Boolean(_)
                     | Value::Float(_)
                     | Value::Quantity(_)
@@ -5174,10 +5160,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 // this: any other operand outside its type still faults.
                 let outside_declared_range = |id, value: &Value| -> Result<bool, Stop> {
                     Ok(matches!(value, Value::Integer(_))
-                        && !node
-                            .at(id)
-                            .value_type()
-                            .admits(value, self.ctx.bounds())?
+                        && !node.at(id).value_type().admits(value, self.ctx.bounds())?
                         && self.reads_witnessed(node.at(id)))
                 };
                 let result = match (&left, &right) {
@@ -5217,13 +5200,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
                 let result = into_stop(
-                    compare_ieee(
-                        IeeeComparison::NumericEqual,
-                        left,
-                        right,
-                        self.ctx.bounds(),
-                    )
-                    .map_err(|_| invariant("ieee-operation-rejected"))?,
+                    compare_ieee(IeeeComparison::NumericEqual, left, right, self.ctx.bounds())
+                        .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 self.note_comparison(node, &Value::Float(left), &Value::Float(right), result)?;
                 Value::Boolean(result)
@@ -5312,7 +5290,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         field,
                         slot,
                         self.ctx,
-                    )?,
+                    )
+                    .map(|(value, witnessed)| (std::borrow::Cow::Borrowed(value), witnessed))?,
                     None => self.admitted_slot(objects, &reference, field)?,
                 };
                 #[cfg(not(feature = "test-support"))]
@@ -5329,7 +5308,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.witnessed_reads.remove(location);
                 }
                 let value = self.project_with_native_integer_copy(
-                    slot,
+                    &slot,
                     *optional,
                     node.value_type(),
                     witnessed,
@@ -5587,11 +5566,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
-                let exact = into_stop(ieee_to_exact(
-                    value,
-                    domain,
-                    self.ctx.bounds(),
-                ))?;
+                let exact = into_stop(ieee_to_exact(value, domain, self.ctx.bounds()))?;
                 if let Some(loss) = exact.loss() {
                     self.record(node, || ValueLoss::IeeeExact(loss))?;
                 }
@@ -5935,12 +5910,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         match (target_type, converted) {
             (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
                 let interval = bounded_result_interval(self.ctx, bounded)?;
-                let admitted = admit_quantity_result(
-                    quantity,
-                    &interval,
-                    self.ctx.bounds(),
-                )
-                .map_err(|_| invariant("bounded-quantity-result-unit-mismatch"))?;
+                let admitted = admit_quantity_result(quantity, &interval, self.ctx.bounds())
+                    .map_err(|_| invariant("bounded-quantity-result-unit-mismatch"))?;
                 Ok(Value::Quantity(into_stop(admitted)?))
             }
             (ValueType::BoundedQuantity(_), _) => {
@@ -6587,7 +6558,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let (Value::Integer(high), Value::Integer(low)) = (self.pop()?, self.pop()?) else {
             return Err(invariant("seq-integer-bounds-expected"));
         };
-        let NodeKind::Seq { high: high_node, .. } = node.kind() else {
+        let NodeKind::Seq {
+            high: high_node, ..
+        } = node.kind()
+        else {
             return Err(invariant("seq-node-expected"));
         };
         if let Err(stop) = self
@@ -6915,11 +6889,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             .ok_or_else(|| invariant("edge-attribute-unresolved"))?;
         let field = attribute.field();
         let objects = self.objects_for(node)?;
-        if !objects.objects().contains(current) {
+        if self.row_field.is_none() && !objects.objects().contains(current) {
             return Err(invariant("edge-slot-unresolved"));
         }
         let (slot, _) = self.admitted_slot(objects, current, edge)?;
-        Self::slot_edge_targets(field, slot)
+        Self::slot_edge_targets(field, &slot)
     }
 
     /// The references an admitted `slot` of the edge field `field` holds.
@@ -6973,8 +6947,30 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         objects: &'o ObjectEnvironment,
         reference: &ObjectReference,
         field: &FieldRef,
-    ) -> Result<(&'o FieldValue, bool), Halt> {
+    ) -> Result<(std::borrow::Cow<'o, FieldValue>, bool), Halt> {
+        if let Some(read) = self.row_field {
+            let reference = admitted_reference(objects, reference)
+                .ok_or_else(|| attribute_slot::missing_object(objects, reference))?;
+            let pre = self
+                .pre_objects
+                .is_some_and(|pre| std::ptr::eq(pre, objects));
+            let value = read(pre, reference, field, self.ctx).map_err(|error| {
+                error.stop.map(Halt::Stop).unwrap_or_else(|| {
+                    if error.code
+                        == crate::simulation::runtime_contract::RowLayoutErrorCode::Allocation
+                    {
+                        Halt::Stop(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: std::mem::size_of::<FieldValue>(),
+                        }))
+                    } else {
+                        invariant("borrowed-attribute-slot-unresolved")
+                    }
+                })
+            })?;
+            return Ok((std::borrow::Cow::Owned(value), false));
+        }
         attribute_slot::admitted_slot(self.world.types(), objects, reference, field, self.ctx)
+            .map(|(value, witnessed)| (std::borrow::Cow::Borrowed(value), witnessed))
     }
 
     /// [`composite::project`] as the evaluator's halt.
@@ -7101,9 +7097,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return None;
         }
         let shape = named_sum::shape(node)?;
-        (self.objects.population_completeness().get(shape.population.node.as_str()) == Some(&true)
-            && self.reads?.get(shape.read.location()?) != Some(&filament_checked::model::observation::Observation::Pre))
-            .then_some(shape.field)
+        (self
+            .objects
+            .population_completeness()
+            .get(shape.population.node.as_str())
+            == Some(&true)
+            && self.reads?.get(shape.read.location()?)
+                != Some(&filament_checked::model::observation::Observation::Pre))
+        .then_some(shape.field)
     }
 
     fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
@@ -7981,16 +7982,16 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 }
 
 mod named_sum;
-pub use named_sum::{NamedSumObserver, NamedSumSite};
+pub(super) use named_sum::NamedSumObservation;
 #[cfg(feature = "test-support")]
 pub use named_sum::PreparedNamedPopulation;
-pub(super) use named_sum::NamedSumObservation;
-#[cfg(test)]
-mod reference_lookup_tests;
+pub use named_sum::{NamedSumObserver, NamedSumSite};
 #[cfg(test)]
 mod invariants;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
+#[cfg(test)]
+mod reference_lookup_tests;
 
 /// Convert an admitted text value using the same bounded adapter as checked
 /// expression evaluation.
@@ -8013,9 +8014,9 @@ pub fn convert_text_value(
     )
 }
 
+pub(super) mod attribute_slot;
 mod clock_size;
 mod dispatch;
-pub(super) mod attribute_slot;
 pub(super) mod node_source;
 mod plan_classification;
 pub mod plan_nodes;

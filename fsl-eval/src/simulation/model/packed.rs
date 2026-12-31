@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-101 typed packed model-state representation.
 
+mod materialize;
 mod row_projection;
 pub(super) use row_projection::PreparedRowKey;
 
@@ -1736,7 +1737,7 @@ impl PackedLayout {
         Ok(bytes)
     }
 
-    fn reference_identity_bytes(
+    pub(super) fn reference_identity_bytes(
         reference: &ObjectReference,
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
@@ -3372,6 +3373,61 @@ impl PackedLayout {
             .object_slot(population, object)
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
         Ok(self.schema.row.object_id(slot.ordinal))
+    }
+
+    pub(super) fn population_references(&self) -> &BTreeMap<DeclarationKey, Vec<ObjectReference>> {
+        &self.schema.population_references
+    }
+
+    pub(super) fn reference_view<'a>(
+        &self,
+        reference: &'a ObjectReference,
+        identity: &'a [u8],
+    ) -> RowReference<'a> {
+        self.schema.payload_issuer.reference(
+            reference.object().as_str(),
+            reference.object_type(),
+            RowReferenceUniverse::Node(reference.universe().root_type()),
+            identity,
+        )
+    }
+
+    /// Materialize one observed field for an evaluator that consumes Exact values.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub(super) fn materialize_field(
+        &self,
+        row: RowRef<'_>,
+        field: &fsl_eval_kernel::row_view::RowField,
+        ctx: &crate::context::EvalContext<'_>,
+    ) -> Result<FieldValue, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayout, RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let view = self.read(row, field)?;
+        let slot = match view {
+            ValueRef::Absent => return Ok(FieldValue::Absent),
+            ValueRef::Null => return Ok(FieldValue::Null),
+            _ => self
+                .field_slot(field.id())
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?,
+        };
+        let (descriptor, packed) = slot;
+        let value = match &packed.value {
+            PackedValueType::Dynamic(ty) => self.materialize_payload(row, field, ty, view, ctx)?,
+            fixed => {
+                let bad_length = || RowLayoutError::new(RowLayoutErrorCode::InvalidLength);
+                let mut reader =
+                    BitReader::new(row.bytes(), self.schema.bit_len).ok_or_else(bad_length)?;
+                reader
+                    .skip(descriptor.bit_offset + usize::from(packed.optional))
+                    .ok_or_else(bad_length)?;
+                fixed
+                    .unpack(&mut reader, ctx.bounds(), ctx.builder())
+                    .map_err(RowLayoutError::stopped)?
+                    .ok_or_else(bad_length)?
+            }
+        };
+        Ok(FieldValue::Present(value))
     }
 
     /// Resolve one checked population/object/field identity to its concrete

@@ -164,7 +164,7 @@ pub(super) fn literal_targets_are_live(model: &NativeModelIr, fixed: Option<u64>
     true
 }
 
-impl super::BorrowedRelation<'_, '_> {
+impl super::OptimizedRelation<'_, '_> {
     pub(super) fn live_positions(
         &self,
         action: &super::bind::Action,

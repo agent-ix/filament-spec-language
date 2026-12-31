@@ -157,7 +157,7 @@ fn call_stop(failure: filament_eval::CallFailure) -> Option<ExpansionFailure> {
 
 /// A failed clause evaluation as the expansion's stop: the stop it carries,
 /// else a broken invariant.
-fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionFailure {
+pub(super) fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionFailure {
     call_stop(failure).unwrap_or_else(|| stop(BROKEN))
 }
 
