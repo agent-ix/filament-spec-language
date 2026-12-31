@@ -2758,12 +2758,15 @@ impl Allowed {
                         }
                     }
                     (None, _) => {
-                        if let NarrowScope::LoweredRows(ctx) = scope {
+                        if let NarrowScope::LoweredRows(ctx, candidate_limit) = scope {
                             if let Some(positions) = domain
                                 .lowered_equality_ranks(equal, ctx)
                                 .map_err(construction_stop)?
                             {
                                 return Ok(Some(Self::Listed(positions)));
+                            }
+                            if scope.domain_len(domain)? > u128::from(*candidate_limit) {
+                                return Ok(None);
                             }
                         }
                         // An ordinary walk has no diagnostic constructor: its
@@ -3005,14 +3008,14 @@ fn narrowing_room<T>(
 pub(super) enum NarrowScope<'a, 's, 'w, 'c> {
     Walk(&'a Walk<'s, 'w, 'c>),
     Rows(&'a EvalContext<'c>),
-    LoweredRows(&'a EvalContext<'c>),
+    LoweredRows(&'a EvalContext<'c>, u64),
 }
 
 impl NarrowScope<'_, '_, '_, '_> {
     fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
         match self {
             Self::Walk(walk) => step(&walk.ctx()),
-            Self::Rows(ctx) | Self::LoweredRows(ctx) => step(ctx),
+            Self::Rows(ctx) | Self::LoweredRows(ctx, _) => step(ctx),
         }
     }
 

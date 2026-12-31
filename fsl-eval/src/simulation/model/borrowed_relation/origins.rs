@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Origin custody is attached to the loan that issued a row, not its key.
 
-use filament_exact::{FieldValue, ObjectReference, Value};
+use filament_exact::{FieldValue, ObjectReference, Presence, Value};
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_semantics::model::object_environment::{
@@ -142,13 +142,16 @@ pub(super) fn visit_references<'a>(
     pending.push((value, paths.then(Vec::new)));
     while let Some((value, path)) = pending.pop() {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        let mut push = |child, step| -> Result<(), ExpansionFailure> {
+        let mut push = |child, step, optional| -> Result<(), ExpansionFailure> {
             pending
                 .try_reserve(1)
                 .map_err(|_| ExpansionFailure::allocation(std::mem::size_of::<Pending<'_>>()))?;
             let child_path = path.as_ref().zip(step).map(|(parent, step)| {
                 let mut child_path = parent.clone();
                 child_path.push(step);
+                if optional {
+                    child_path.push(PathStep::OptionValue);
+                }
                 child_path
             });
             pending.push((child, child_path));
@@ -162,7 +165,7 @@ pub(super) fn visit_references<'a>(
             }
             Value::Option(option) => {
                 if let Some(payload) = option.payload() {
-                    push(payload, Some(PathStep::OptionValue))?;
+                    push(payload, Some(PathStep::OptionValue), false)?;
                 }
             }
             Value::Composite(value) => {
@@ -173,48 +176,41 @@ pub(super) fn visit_references<'a>(
                     .shape();
                 for (index, slot) in value.slots().iter().enumerate().rev() {
                     if let FieldValue::Present(payload) = slot {
-                        let step = if path.is_some() {
-                            Some(match shape {
-                                CompositeShape::Record(fields) => PathStep::Field(
-                                    fields
-                                        .get(index)
-                                        .ok_or_else(|| stop(BROKEN))?
-                                        .name()
-                                        .to_owned(),
-                                ),
-                                CompositeShape::Tuple(_) => PathStep::Index(index),
+                        let (step, optional) = if path.is_some() {
+                            match shape {
+                                CompositeShape::Record(fields) => {
+                                    let field = fields.get(index).ok_or_else(|| stop(BROKEN))?;
+                                    (
+                                        Some(PathStep::Field(field.name().to_owned())),
+                                        field.presence() == Presence::Optional,
+                                    )
+                                }
+                                CompositeShape::Tuple(_) => (Some(PathStep::Index(index)), false),
                                 CompositeShape::Union(_) => return Err(stop(BROKEN)),
-                            })
+                            }
                         } else {
-                            None
+                            (None, false)
                         };
-                        push(payload, step)?;
+                        push(payload, step, optional)?;
                     }
                 }
             }
             Value::Union(value) => {
                 for (index, payload) in value.payload().iter().enumerate().rev() {
-                    push(payload, Some(PathStep::Index(index)))?;
+                    push(payload, Some(PathStep::Index(index)), false)?;
                 }
             }
             Value::Collection(value) => {
                 for (index, element) in value.elements().iter().enumerate().rev() {
-                    push(
-                        element,
-                        value
-                            .collection_type()
-                            .kind()
-                            .is_ordered()
-                            .then_some(PathStep::Index(index)),
-                    )?;
+                    push(element, Some(PathStep::Index(index)), false)?;
                 }
             }
             Value::Map(value) => {
                 // The Exact path alphabet has no map key/value coordinate.
                 // Both children still participate in reference liveness.
                 for (key, mapped) in value.entries().iter().rev() {
-                    push(mapped, None)?;
-                    push(key, None)?;
+                    push(mapped, None, false)?;
+                    push(key, None, false)?;
                 }
             }
             _ => {}

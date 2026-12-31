@@ -1398,6 +1398,19 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     .map_err(construction_stop)?
                     .flatten(),
             };
+            if constants.is_some() {
+                if let Some(result) = &selected_result {
+                    if !super::origins::visit_references(
+                        result,
+                        system.types,
+                        false,
+                        eval,
+                        |reference, _| Ok(references.contains(reference)),
+                    )? {
+                        continue;
+                    }
+                }
+            }
             let verdict = evaluate(
                 system,
                 invocation,
@@ -1903,7 +1916,7 @@ impl<'a> Frame<'a> {
         let mut dimensions = Scratch::default();
         let mut enumerate = false;
         let scope = if action.lowered.is_some() {
-            frames::NarrowScope::LoweredRows(ctx)
+            frames::NarrowScope::LoweredRows(ctx, system.native_candidate_meter().limit())
         } else {
             frames::NarrowScope::Rows(ctx)
         };
