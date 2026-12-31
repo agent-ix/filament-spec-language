@@ -2705,6 +2705,19 @@ fn elapsed_quantile_at_most_refutes() {
     assert!(is_refuted(&settle(&world, "AtMostOne")));
 }
 
+#[trace("FR-877-AC-2", "FR-877-AC-4", "FR-877-AC-9", "FR-203-AC-42")]
+#[test]
+fn ordinary_elapsed_quantile_finite_witnesses_refute_both_bound_directions() {
+    let world = quantiles();
+    for claim in ["AtMostOne", "Tight"] {
+        let mut analysis = request(&world, claim);
+        analysis.limits.document.bytes = 1;
+        let record = settle_in_mode(analysis, EvidenceMode::Off);
+        assert!(is_refuted(&record), "{claim}: {record:#?}");
+        assert!(record.terminal().unwrap().exact_certificate_document().is_none());
+    }
+}
+
 /// FR-877-AC-3: `>= 1 ms` is proved by a region `upper` document of `-1/2`.
 #[trace("TC-2494", "FR-877-AC-3")]
 #[trace("FSpec-TC-1820", "FSpec-FR-753-AC-5")]

@@ -242,6 +242,98 @@ impl Solution {
         }
         Ok(Some(ProducedWitness { entries, paths }))
     }
+
+    /// Validate the exact transformed payoff of the full finite path tree.
+    /// A path set whose distinct draws share a product-key walk is left to
+    /// the witness checker, which can price the canonicalized walk itself.
+    #[implements("FR-877-AC-9", "FR-877-AC-13", "FR-203-AC-42")]
+    pub fn finite_refutes(
+        &self,
+        product: &ProbProduct,
+        produced: &super::super::super::ProducedWitness,
+        q: &Rational,
+        maximum: bool,
+        limits: &ExactProbLimits,
+        item: &ItemExec<'_>,
+    ) -> Result<bool, ProductRefusal> {
+        let mut budget = Budget {
+            item,
+            bits: limits.max_rational_bits,
+            bytes: limits.document.storage_bytes,
+        };
+        let mut mass = item.zero()?;
+        let mut activation = item.zero()?;
+        let mut signed = item.zero()?;
+        let mut steps = 0_usize;
+        for path in &produced.paths {
+            budget.poll()?;
+            steps = steps.saturating_add(path.steps.len());
+            if steps > limits.model.limits.max_transitions
+                || path.probability.is_zero()
+                || path.probability.numerator().is_negative()
+            {
+                return Ok(false);
+            }
+            let last = path.steps.last().map_or(self.initial, |step| step.to);
+            let verdict = product
+                .decided
+                .binary_search_by_key(&last.index(), |(state, _)| state.index())
+                .ok()
+                .map(|at| product.decided[at].1);
+            let Some(value) = terminal(product, last.index(), q, verdict, item)? else {
+                return Ok(false);
+            };
+            mass = item.add(&mass, &path.probability)?;
+            budget.value(&mass)?;
+            if activated(product, last.index()) {
+                activation = item.add(&activation, &path.probability)?;
+                budget.value(&activation)?;
+            }
+            let weighted = item.mul(&path.probability, &value)?;
+            budget.value(&weighted)?;
+            signed = item.add(&signed, &weighted)?;
+            budget.value(&signed)?;
+        }
+        let negative = signed.numerator().is_negative();
+        let misses = if maximum { !negative } else { negative };
+        if mass != item.one()?
+            || activation.is_zero()
+            || self.values.get(self.initial.index()) != Some(&signed)
+            || !misses
+        {
+            return Ok(false);
+        }
+
+        let mut storage = PathStorage {
+            used: 0,
+            limit: budget.bytes,
+        };
+        storage.items::<&super::super::super::ProducedPath>(produced.paths.len())?;
+        let _lease = item.kernel(item.storage().reserve(storage.used))?;
+        let mut ordered = Vec::new();
+        ordered
+            .try_reserve_exact(produced.paths.len())
+            .map_err(|_| allocation_refusal())?;
+        ordered.extend(&produced.paths);
+        ordered.sort_unstable_by(|left, right| {
+            left.steps
+                .iter()
+                .map(|step| step.to.index())
+                .cmp(right.steps.iter().map(|step| step.to.index()))
+        });
+        for pair in ordered.windows(2) {
+            budget.poll()?;
+            if pair[0]
+                .steps
+                .iter()
+                .map(|step| step.to)
+                .eq(pair[1].steps.iter().map(|step| step.to))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// Conservative reservations cover both retained output and transient copies.

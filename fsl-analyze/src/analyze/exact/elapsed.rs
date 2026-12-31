@@ -14,11 +14,12 @@ use ix_trace_rs::implements;
 /// What `refute` reads: the claim over the built product and its transform values.
 struct Refutation<'a> {
     system: &'a ModelSystem<'a>,
-    checker: &'a ProbabilityCheckSubject<'a>,
     claim: fsl_replay::ClaimRef<'a>,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     at_least: bool,
+    q: &'a Rational,
+    native: bool,
     binding: Option<&'a filament_exact::ObjectReference>,
     limits: &'a crate::exact_probabilistic::ExactProbLimits,
     cancel: &'a Cancel,
@@ -58,10 +59,12 @@ fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocum
 #[implements("FR-877-AC-19")]
 #[implements("FR-877-AC-10", "FR-202-AC-4")]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+#[implements("FR-203-AC-42")]
 #[implements("FR-621-AC-37")]
-fn refute_symbolic(
-    request: Refutation<'_>,
+fn refute_symbolic<'a>(
+    request: Refutation<'a>,
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
+    checker: impl FnOnce() -> Step<ProbabilityCheckSubject<'a>>,
     region: bool,
     scale: u64,
     exec: &ItemExec<'_>,
@@ -77,9 +80,32 @@ fn refute_symbolic(
     };
     match finite {
         Ok(Some(produced)) => {
+            let native = if request.native {
+                match solution.finite_refutes(
+                    request.product,
+                    &produced,
+                    request.q,
+                    request.at_least,
+                    request.limits,
+                    exec,
+                ) {
+                    Ok(native) => native,
+                    Err(refusal) => return build_refusal(refusal, request.subject, exec),
+                }
+            } else {
+                false
+            };
+            let checker = if native {
+                None
+            } else {
+                match checker() {
+                    Ok(checker) => Some(checker),
+                    Err(report) => return *report,
+                }
+            };
             return replay_timed_paths(
                 request.system,
-                Some(request.checker),
+                checker.as_ref(),
                 request.claim,
                 request.product,
                 produced,
@@ -104,6 +130,10 @@ fn refute_symbolic(
         })) => {}
         Err(refusal) => return build_refusal(refusal, request.subject, exec),
     }
+    let checker = match checker() {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     let identity = match crate::engine_kernel::claim_identity::claim_identity(request.claim) {
         Ok(identity) => identity,
         Err(error) => {
@@ -246,7 +276,7 @@ fn refute_symbolic(
         tamper(&mut witness);
     }
     finish_replay(
-        request.checker.replay_witness(
+        checker.replay_witness(
             &identity,
             &witness,
             accounting::replay(accounting, request.limits),
@@ -677,10 +707,6 @@ pub(super) fn run<'i>(
     // Root selection is complete. Replay rebuilds source continuation data
     // independently, so evidence materialization need not retain it.
     drop(region_analysis);
-    let checker = match checker() {
-        Ok(checker) => checker,
-        Err(report) => return *report,
-    };
     // A set `tamper` (test support) builds the certificate of the claim's own
     // graph even where the bound fails, so a test can forge it and show the
     // checker rejecting it (FR-1051-AC-17); unset, a missed bound is refuted.
@@ -697,11 +723,14 @@ pub(super) fn run<'i>(
         };
         let refutation = Refutation {
             system: &system,
-            checker: &checker,
             claim,
             product: &product,
             start,
             at_least,
+            q,
+            native: native
+                && tamper_witness.is_none()
+                && crate::exact_probabilistic::every_delay_free(&system, claim),
             binding: binding.as_ref().map(|binding| &binding.reference),
             limits: &limits,
             cancel,
@@ -712,12 +741,17 @@ pub(super) fn run<'i>(
         return refute_symbolic(
             refutation,
             &solved,
+            checker,
             region_route,
             certificate_scale,
             exec,
             accounting,
         );
     }
+    let checker = match checker() {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     let values = values
         .into_iter()
         .map(ExtRational::Finite)
