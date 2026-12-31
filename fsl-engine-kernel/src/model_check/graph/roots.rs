@@ -160,21 +160,15 @@ impl Seeds {
             self.keys.assert_disk_offsets(roots.len());
         }
         self.known.reset_root_index()?;
-        let mut fingerprints = SeenSet::new();
-        let mut fingerprint_scratch = None;
         if width != 0 {
             let mut distinct = 0;
             for candidate in 0..roots.len() {
                 let mut buffer = [0; 16];
                 let handle = self.keys.handle(candidate)?;
                 let digest = self.keys.digest(handle, &mut buffer[..width])?;
-                if fingerprints.get(digest)?.is_none() {
-                    fingerprints.insert(
-                        digest,
-                        distinct,
-                        self.ceiling,
-                        &mut fingerprint_scratch,
-                    )?;
+                if self.known.get(digest)?.is_none() {
+                    self.known
+                        .insert(digest, distinct, self.ceiling, &mut self.scratch)?;
                     roots.swap(distinct, candidate);
                     match &mut self.keys {
                         Keys::Memory(keys) => keys.swap(distinct, candidate),
@@ -199,10 +193,6 @@ impl Seeds {
         // Root traversal publishes the selected identity for each admitted
         // state. Neither staged keys nor temporary fingerprints are retained.
         self.known.reset_root_index()?;
-        fingerprints.close()?;
-        if let Some(scratch) = fingerprint_scratch.as_mut() {
-            scratch.remove()?;
-        }
         Ok(())
     }
 

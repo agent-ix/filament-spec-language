@@ -96,7 +96,7 @@ pub struct PreparedFrontierPush {
 #[derive(Debug)]
 pub struct SeenSet {
     memory: MemorySeenSet,
-    key_segment: Option<File>,
+    key_segment: Option<Arc<File>>,
     handle_segment: Option<File>,
     index_segment: Option<File>,
     slots: u64,
@@ -948,14 +948,7 @@ impl SeenSet {
         if end > file_len {
             return Err(invalid_segment("seen-set", "read"));
         }
-        Ok(Some((
-            Arc::new(
-                keys.try_clone()
-                    .map_err(|error| failure("seen-set", "read", error, Some(0)))?,
-            ),
-            offset,
-            len,
-        )))
+        Ok(Some((Arc::clone(keys), offset, len)))
     }
 
     /// Look up a variable-length identity without materializing the range.
@@ -1129,7 +1122,7 @@ impl SeenSet {
         verify_seen_files(&mut keys, &mut index, slots, index_segment)?;
         self.slots = slots;
         self.next_index_segment = 3;
-        self.key_segment = Some(keys);
+        self.key_segment = Some(Arc::new(keys));
         self.handle_segment = Some(handles);
         self.index_segment = Some(index);
         Ok(())
@@ -1256,7 +1249,13 @@ impl SeenSet {
             &mut self.index_segment,
         );
         let handles = Scratch::close_segment_at("seen-set", 1, &mut self.handle_segment);
-        let keys = Scratch::close_segment_at("seen-set", 0, &mut self.key_segment);
+        let keys = match self.key_segment.take() {
+            Some(file) => inject("seen-set", "close", Some(0)).and_then(|()| {
+                file.sync_all()
+                    .map_err(|error| failure("seen-set", "close", error, Some(0)))
+            }),
+            None => Ok(()),
+        };
         index.and(handles).and(keys)
     }
 }

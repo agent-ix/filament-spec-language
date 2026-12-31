@@ -100,6 +100,19 @@ fn spill_memory_backend_uses_shared_exact_index_for_full_collision_checks() {
 }
 
 #[test]
+#[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
+fn spilled_key_ranges_share_one_open_segment_handle() {
+    let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
+    backend.insert(b"first key".to_vec(), 0).unwrap();
+    backend.insert(b"second key".to_vec(), 1).unwrap();
+    let first = backend.retained_file_range(0).unwrap().unwrap();
+    let second = backend.retained_file_range(1).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&first.0, &second.0));
+    assert_eq!((first.2, second.2), (9, 10));
+    backend.close().unwrap();
+}
+
+#[test]
 #[trace("FR-1097-AC-8", "FR-126-AC-34")]
 fn c2_seen_backend_preserves_chunked_exact_reads_in_memory_and_spill_modes() {
     struct Split<'a>(&'a [&'a [u8]]);
