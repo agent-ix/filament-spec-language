@@ -1111,6 +1111,21 @@ enum ReadStep<'s> {
     Attribute(&'s str),
 }
 
+/// A field supplied by an admitted environment or read on demand from C1.
+enum AttributeValue<'a> {
+    Borrowed(&'a FieldValue),
+    Owned(FieldValue),
+}
+
+impl AsRef<FieldValue> for AttributeValue<'_> {
+    fn as_ref(&self) -> &FieldValue {
+        match self {
+            Self::Borrowed(value) => value,
+            Self::Owned(value) => value,
+        }
+    }
+}
+
 pub(crate) struct Machine<'a, 'm, 'b, N> {
     /// The package the body evaluates against: a checked package's scope
     /// and function table, or a bytes-only package's own world (FR-533).
@@ -5291,7 +5306,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         slot,
                         self.ctx,
                     )
-                    .map(|(value, witnessed)| (std::borrow::Cow::Borrowed(value), witnessed))?,
+                    .map(|(value, witnessed)| (AttributeValue::Borrowed(value), witnessed))?,
                     None => self.admitted_slot(objects, &reference, field)?,
                 };
                 #[cfg(not(feature = "test-support"))]
@@ -5308,7 +5323,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.witnessed_reads.remove(location);
                 }
                 let value = self.project_with_native_integer_copy(
-                    &slot,
+                    slot.as_ref(),
                     *optional,
                     node.value_type(),
                     witnessed,
@@ -6893,7 +6908,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Err(invariant("edge-slot-unresolved"));
         }
         let (slot, _) = self.admitted_slot(objects, current, edge)?;
-        Self::slot_edge_targets(field, &slot)
+        Self::slot_edge_targets(field, slot.as_ref())
     }
 
     /// The references an admitted `slot` of the edge field `field` holds.
@@ -6942,12 +6957,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// that refuses `invalid_runtime_input`/`wrong-value-kind`, never a fault
     /// or a misread.
     #[implements("FR-106-AC-12")]
+    #[implements("FR-1097-AC-10")]
     fn admitted_slot<'o>(
         &self,
         objects: &'o ObjectEnvironment,
         reference: &ObjectReference,
         field: &FieldRef,
-    ) -> Result<(std::borrow::Cow<'o, FieldValue>, bool), Halt> {
+    ) -> Result<(AttributeValue<'o>, bool), Halt> {
         if let Some(read) = self.row_field {
             let reference = admitted_reference(objects, reference)
                 .ok_or_else(|| attribute_slot::missing_object(objects, reference))?;
@@ -6967,10 +6983,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     }
                 })
             })?;
-            return Ok((std::borrow::Cow::Owned(value), false));
+            return Ok((AttributeValue::Owned(value), false));
         }
         attribute_slot::admitted_slot(self.world.types(), objects, reference, field, self.ctx)
-            .map(|(value, witnessed)| (std::borrow::Cow::Borrowed(value), witnessed))
+            .map(|(value, witnessed)| (AttributeValue::Borrowed(value), witnessed))
     }
 
     /// [`composite::project`] as the evaluator's halt.

@@ -4736,7 +4736,7 @@ fn borrowed_failed_guard_does_not_enter_the_frame() {
             let context = relation.context(NativeParentOrdinal(0), row).unwrap();
             let mut choices = Vec::new();
             relation
-                .visit_choices(&context, &ctx, |_, choice| {
+                .visit_choices(&context, &mut ctx, |_, choice| {
                     choices.push(choice.occurrence().ordinal().0);
                     Ok(())
                 })
@@ -4877,7 +4877,7 @@ fn compare_borrowed_positions(
                 let context = relation.context(ordinal, row).unwrap();
                 let mut choices = Vec::new();
                 relation
-                    .visit_choices(&context, &ctx, |_, choice| {
+                    .visit_choices(&context, &mut ctx, |_, choice| {
                         choices.push(choice);
                         Ok(())
                     })

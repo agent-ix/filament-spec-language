@@ -187,7 +187,7 @@ fn compare(world: &World, expected: (usize, usize)) {
                 let context = relation.context(parent, row).unwrap();
                 let mut choices = Vec::new();
                 relation
-                    .visit_choices(&context, &ctx, |_, choice| {
+                    .visit_choices(&context, &mut ctx, |_, choice| {
                         choices.push(choice);
                         Ok(())
                     })

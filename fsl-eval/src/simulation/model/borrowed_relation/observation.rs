@@ -260,9 +260,9 @@ impl<'a> RowObservations<'a> {
             self_kind: SelfKind::Object,
             receiver_pre: None,
             receiver_post: None,
-            parameters: args.to_vec(),
+            parameters: copy_arguments(args, ctx)?,
             value_origins: Default::default(),
-            result: result.cloned(),
+            result: copy_result(result, ctx)?,
             created: Vec::new(),
             deleted: Vec::new(),
         };
@@ -314,8 +314,8 @@ impl<'a> RowObservations<'a> {
             post: self.post_metadata(),
             self_reference: receiver.clone(),
             self_population: self.self_population(receiver, true),
-            parameters: args.to_vec(),
-            result: result.cloned(),
+            parameters: copy_arguments(args, ctx)?,
+            result: copy_result(result, ctx)?,
             value_origins: Default::default(),
         };
         let requires =
@@ -333,4 +333,13 @@ impl<'a> RowObservations<'a> {
             .evaluate_with_rows(&observations, Some(&row_field), ctx)
             .map_err(|_| stop(BROKEN))
     }
+}
+
+fn copy_arguments(args: &[(String, Value)], ctx: &EvalContext<'_>) -> Result<Vec<(String, Value)>, ExpansionFailure> {
+    args.iter().map(|(name, value)| value.checked_copy(ctx.bounds()).map(|value| (name.clone(), value))
+        .map_err(ExpansionFailure::from_stop)).collect()
+}
+
+fn copy_result(result: Option<&Value>, ctx: &EvalContext<'_>) -> Result<Option<Value>, ExpansionFailure> {
+    result.map(|value| value.checked_copy(ctx.bounds())).transpose().map_err(ExpansionFailure::from_stop)
 }

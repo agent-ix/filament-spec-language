@@ -38,7 +38,12 @@ struct PreparedAction<'s> {
     arguments: Vec<Domain>,
     radices: Vec<u128>,
     bindings: Range<usize>,
-    creatable: Vec<DeclarationKey>,
+    creation_slots: Vec<CreationSlot>,
+}
+
+struct CreationSlot {
+    population: DeclarationKey,
+    variants: Vec<ObjectReference>,
 }
 
 impl<'s> PreparedActions<'s> {
@@ -113,6 +118,11 @@ impl<'s> PreparedActions<'s> {
                 {
                     return Ok(None);
                 }
+                if let Some(ty) = application.declaration.result() {
+                    if system.value_domain(ty, &references, ctx)?.is_none() {
+                        return Ok(None);
+                    }
+                }
                 if count == 0 {
                     continue;
                 }
@@ -126,6 +136,9 @@ impl<'s> PreparedActions<'s> {
                 let creatable = system
                     .creatable_types(effect, ctx.bounds(), ctx.builder())
                     .map_err(ExpansionFailure::from_stop)?;
+                let Some(creation_slots) = creation_slots(system, layout, &creatable, ctx)? else {
+                    return Ok(None);
+                };
                 for (candidate_population, candidates) in layout.population_references() {
                     for candidate in candidates {
                         let ty = system.type_key_of(candidate).ok_or_else(|| stop(BROKEN))?;
@@ -153,7 +166,7 @@ impl<'s> PreparedActions<'s> {
                     arguments,
                     radices,
                     bindings: next..end,
-                    creatable,
+                    creation_slots,
                 });
                 next = end;
             }
@@ -187,6 +200,44 @@ impl<'s> PreparedActions<'s> {
         }
         .resolve(ctx)
     }
+}
+
+fn creation_slots(
+    system: &ModelSystem<'_>, layout: &PackedLayout, creatable: &[DeclarationKey],
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Vec<CreationSlot>>, ExpansionFailure> {
+    let mut slots = Vec::new();
+    if creatable.is_empty() {
+        return Ok(Some(slots));
+    }
+    for (population, keys) in &system.universes {
+        let Some(declaration) = system.populations().iter().find(|entry| entry.key == *population) else {
+            return Ok(None);
+        };
+        let mut admitted = Vec::new();
+        for candidate in creatable {
+            let ty = system.model.type_identity(candidate).ok_or_else(|| stop(BROKEN))?;
+            for member in &declaration.member_types {
+                let target = system.model.type_identity(member).ok_or_else(|| stop(BROKEN))?;
+                if system.types.conforms(&ty, &target, ctx.bounds(), ctx.builder()).map_err(ExpansionFailure::from_stop)? {
+                    admitted.push(ty.clone());
+                    break;
+                }
+            }
+        }
+        if admitted.is_empty() { continue; }
+        let Some(references) = layout.population_references().get(population) else { return Ok(None); };
+        for key in keys {
+            let mut variants = Vec::new();
+            for ty in &admitted {
+                let Some(reference) = references.iter().find(|reference| reference.object().as_str() == key
+                    && reference.object_type() == *ty) else { return Ok(None); };
+                variants.push(reference.clone());
+            }
+            slots.push(CreationSlot { population: population.clone(), variants });
+        }
+    }
+    Ok(Some(slots))
 }
 
 fn loan_type(ty: &ValueType) -> bool {
@@ -981,7 +1032,6 @@ impl<'a> Frame<'a> {
 
 enum ValueLoan<'a> {
     Borrowed(ValueRef<'a>),
-    Integer(String),
     Enumeration(Vec<u8>, u32),
     Reference(&'a PackedLayout, &'a ObjectReference, Vec<u8>),
 }
@@ -994,7 +1044,7 @@ impl<'a> ValueLoan<'a> {
     ) -> Result<Self, ExpansionFailure> {
         let view = match value {
             Value::Boolean(value) => ValueRef::Bool(*value),
-            Value::Integer(value) => return Ok(Self::Integer(value.to_string())),
+            Value::Integer(value) => ValueRef::BoundedInteger { lower: value, offset: 0 },
             Value::Enum(value) => {
                 return Ok(Self::Enumeration(
                     PackedLayout::node_identity_bytes(value.variant().owner(), eval.bounds())
@@ -1025,7 +1075,6 @@ impl<'a> ValueLoan<'a> {
     fn view(&self) -> ValueRef<'_> {
         match self {
             Self::Borrowed(view) => *view,
-            Self::Integer(value) => ValueRef::Integer(value.as_bytes()),
             Self::Enumeration(family, ordinal) => ValueRef::Enumeration {
                 family,
                 ordinal: u128::from(*ordinal),

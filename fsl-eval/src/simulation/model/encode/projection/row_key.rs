@@ -176,7 +176,10 @@ impl RowProjection<'_, '_> {
                 IntegerArithmetic::Add(lower, &Integer::from(offset)),
                 self.ctx,
             )?),
-            ValueRef::Unsigned(value) => Value::Integer(Integer::from(value)),
+            ValueRef::Unsigned(value) => Value::Integer(Integer::parse_canonical(
+                &value.to_string(),
+                self.ctx.bounds(),
+            )?),
             ValueRef::Integer(bytes) => Value::Integer(self.integer(bytes)?),
             ValueRef::Binary32Bits(bits) => Value::Float(filament_exact::IeeeValue::binary32(bits)),
             ValueRef::Binary64Bits(bits) => Value::Float(filament_exact::IeeeValue::binary64(bits)),

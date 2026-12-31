@@ -46,7 +46,10 @@ impl FieldRead<'_, '_> {
         view: ValueRef<'_>,
         path: &mut Vec<ValueSelector>,
     ) -> Result<Value, RowLayoutError> {
-        use filament_exact::{ClockPlaceReference, EnumMember, IeeeValue, OptionValue, Timestamp};
+        use filament_exact::{
+            ClockPlaceReference, Decimal, EnumMember, IeeeValue, OptionValue, TextPayload,
+            Timestamp,
+        };
         let bounds = self.ctx.bounds();
         let storage = self.ctx.builder();
         bounds.poll().map_err(RowLayoutError::stopped)?;
@@ -63,7 +66,8 @@ impl FieldRead<'_, '_> {
                 _,
             ) => Value::Rational(self.rational(numerator, denominator)?),
             (ValueRef::Decimal { coefficient, scale }, _) => Value::Decimal(
-                filament_exact::Decimal::new(self.integer(coefficient)?, scale),
+                Decimal::from_coefficient(self.integer(coefficient)?, scale, bounds)
+                    .map_err(RowLayoutError::stopped)?,
             ),
             (
                 ValueRef::Quantity {
@@ -83,10 +87,14 @@ impl FieldRead<'_, '_> {
             (ValueRef::String(value), _) => {
                 Value::string(value, bounds, storage).map_err(RowLayoutError::stopped)?
             }
-            (ValueRef::Text(value), ValueType::Text(text)) => Value::Text(
-                into_stop(filament_exact::admit_text(value, text, bounds, storage))
-                    .map_err(RowLayoutError::stopped)?,
-            ),
+            (ValueRef::Text(value), ValueType::Text(text)) => {
+                let payload = TextPayload::construct(value, None, bounds, storage)
+                    .map_err(RowLayoutError::stopped)?;
+                Value::Text(
+                    into_stop(filament_exact::admit_text(&payload, text, bounds, storage))
+                        .map_err(RowLayoutError::stopped)?,
+                )
+            }
             (ValueRef::Bytes(value), _) => {
                 Value::bytes(value, bounds, storage).map_err(RowLayoutError::stopped)?
             }
@@ -136,12 +144,9 @@ impl FieldRead<'_, '_> {
                         Ok(())
                     })?;
                 }
-                into_stop(OptionValue::construct_admitted(
-                    (**payload).clone(),
-                    value,
-                    bounds,
-                    storage,
-                ))
+                let payload = payload.payload().checked_copy(bounds, storage)
+                    .map_err(RowLayoutError::stopped)?;
+                into_stop(OptionValue::construct_admitted(payload, value, bounds, storage))
                 .map_err(RowLayoutError::stopped)?
             }
             (ValueRef::Collection { .. }, ValueType::Collection(collection)) => {
@@ -159,7 +164,10 @@ impl FieldRead<'_, '_> {
                     values
                         .try_reserve(count)
                         .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                    values.extend(std::iter::repeat_n(value, count));
+                    for _ in 1..count {
+                        values.push(value.checked_copy(bounds, storage).map_err(RowLayoutError::stopped)?);
+                    }
+                    values.push(value);
                     Ok(())
                 })?;
                 into_stop(filament_exact::form_collection(
@@ -188,7 +196,8 @@ impl FieldRead<'_, '_> {
                     }
                     Ok(())
                 })?;
-                filament_exact::from_admitted_map((**map).clone(), entries, bounds, storage)
+                let map = map.checked_copy(bounds, storage).map_err(RowLayoutError::stopped)?;
+                filament_exact::from_admitted_map(map, entries, bounds, storage)
                     .map_err(RowLayoutError::stopped)?
             }
             (

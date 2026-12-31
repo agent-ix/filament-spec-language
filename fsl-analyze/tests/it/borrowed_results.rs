@@ -197,7 +197,7 @@ fn check(world: &World, hint: u128, answers: [Answer; 2]) {
                 .unwrap();
             let mut choices = Vec::new();
             relation
-                .visit_choices(&context, &keys, |_, choice| {
+                .visit_choices(&context, &mut ctx, |_, choice| {
                     choices.push(choice);
                     Ok(())
                 })
@@ -281,7 +281,7 @@ fn late_result_cannot_escape_the_candidate_bound() {
             assert_eq!(error.limit(), expected);
             assert!(output.edges.is_empty());
             let error = relation
-                .visit_choices(&context, &keys, |_, _| panic!("late choice"))
+                .visit_choices(&context, &mut ctx, |_, _| panic!("late choice"))
                 .unwrap_err();
             assert_eq!(error.limit(), expected);
         })
@@ -321,7 +321,7 @@ fn failed_guards_count_once_per_binding_without_entering_the_frame() {
                 };
                 let expansion = relation.expand(row, &context, &mut ctx, &mut scratch, &mut output);
                 let choices =
-                    relation.visit_choices(&context, &keys, |_, _| panic!("disabled choice"));
+                    relation.visit_choices(&context, &mut ctx, |_, _| panic!("disabled choice"));
                 assert!(output.edges.is_empty());
                 if limit == 1 {
                     assert_eq!(

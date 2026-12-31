@@ -190,7 +190,7 @@ fn compare_with(
                     .unwrap();
                 let mut choices = Vec::new();
                 relation
-                    .visit_choices(&context, &ctx, |_, choice| {
+                    .visit_choices(&context, &mut ctx, |_, choice| {
                         choices.push(choice);
                         Ok(())
                     })
@@ -676,7 +676,7 @@ fn rejected_residual_never_publishes_an_oversized_value() {
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let mut choices = 0;
                 relation
-                    .visit_choices(&context, &eval, |_, _| {
+                    .visit_choices(&context, &mut eval, |_, _| {
                         choices += 1;
                         Ok(())
                     })
