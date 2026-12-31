@@ -203,7 +203,9 @@ fn compare_with(
                     oracle.findings.is_empty()
                 );
                 assert_eq!(choices.len(), output.edges.len());
-                for (choice, edge) in choices.into_iter().zip(&output.edges) {
+                for ((choice, edge), writes) in
+                    choices.into_iter().zip(&output.edges).zip(&output.writes)
+                {
                     let mut selected = Output {
                         ctx: &keys,
                         edges: vec![],
@@ -214,6 +216,7 @@ fn compare_with(
                         .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut selected)
                         .unwrap();
                     assert_eq!(selected.edges.as_slice(), std::slice::from_ref(edge));
+                    assert_eq!(selected.writes.as_slice(), std::slice::from_ref(writes));
                 }
                 if mixed && seen.len() == 1 {
                     assert!(observed.general.load(Ordering::Relaxed) > 0);
