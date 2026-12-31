@@ -1235,10 +1235,7 @@ mod tests {
                     crate::fixture_universe(1),
                     crate::fixture_effective(2),
                     object,
-                    fixture.bounds(),
-                    fixture.storage(),
                 )
-                .expect("the scheduled receiver is admitted")
             },
             arguments: Vec::new(),
         };

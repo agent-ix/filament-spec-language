@@ -26,10 +26,7 @@ fn occurrence(name: &str) -> OccurrenceKey {
     )
     .expect("a fixture node key is well formed");
     let role = Role::construct("claim".to_owned(), bounds, storage).expect("a fixture role");
-    OccurrenceKey::new(
-        node,
-        Origin::construct(role, 0, bounds, storage).expect("a fixture origin"),
-    )
+    OccurrenceKey::new(node, Origin::construct(role, 0))
 }
 
 fn obligation(kind: ObligationKind) -> ItemObligation<&'static str> {

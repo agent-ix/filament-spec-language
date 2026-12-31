@@ -4718,8 +4718,7 @@ fn occurrence_origin(
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)
         .map_err(|stop| stop_refusal(ctx, stop))?;
-    filament_exact::Origin::construct(role, ordinal, bounds, storage)
-        .map_err(|stop| stop_refusal(ctx, stop))
+    Ok(filament_exact::Origin::construct(role, ordinal))
 }
 
 /// Construct the selected model's root key under the route's bounds.

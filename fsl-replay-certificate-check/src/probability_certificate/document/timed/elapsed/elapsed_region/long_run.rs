@@ -105,7 +105,7 @@ fn copy_values(
         meter,
     ))?;
     for value in values {
-        copied.push(meter.kernel(value.checked_copy(meter.bounds(), meter.storage()))?);
+        copied.push(meter.kernel(value.checked_copy(meter.bounds()))?);
     }
     Ok(copied)
 }

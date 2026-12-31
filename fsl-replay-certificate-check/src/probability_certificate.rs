@@ -1360,7 +1360,7 @@ pub(crate) fn copy_rewards(
         meter,
     ))?;
     for (name, value) in rewards {
-        let value = meter.kernel(value.checked_copy(meter.bounds(), meter.storage()))?;
+        let value = meter.kernel(value.checked_copy(meter.bounds()))?;
         copied.push((name.clone(), value));
     }
     Ok(copied)

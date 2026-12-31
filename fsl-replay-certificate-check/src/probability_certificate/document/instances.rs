@@ -6636,10 +6636,7 @@ mod window_root_tests {
             universe,
             effective,
             object,
-            fixture.bounds(),
-            fixture.storage(),
         )
-        .expect("the fixture reference is admitted")
     }
 
     fn root(instance: ObjectReference, result: Rational) -> OnEachWindowRoot {

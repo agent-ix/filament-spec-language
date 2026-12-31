@@ -29,8 +29,7 @@ fn occurrence(node: filament_exact::NodeKey, role: &str, ordinal: u64) -> Occurr
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
-    let origin = filament_exact::Origin::construct(role, ordinal, bounds, storage)
-        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let origin = filament_exact::Origin::construct(role, ordinal);
     OccurrenceKeyForTest::new(node, origin)
 }
 

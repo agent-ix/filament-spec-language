@@ -2237,7 +2237,7 @@ fn copied_values(
     for value in values {
         copied.push(
             value
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(ContractCheckError::stopped)?,
         );
     }

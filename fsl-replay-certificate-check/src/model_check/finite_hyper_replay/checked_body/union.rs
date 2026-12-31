@@ -63,7 +63,7 @@ pub(super) fn select<'a, C: Cursor<'a>>(
         return Err(fault("case-arm-binder-arity"));
     }
     for (slot, value) in arm.binders.iter().zip(scrutinee.payload()) {
-        let value = value.checked_copy(exec.bounds(), exec.builder())?;
+        let value = value.checked_copy(exec.bounds())?;
         frame.bind(*slot, value).map_err(Halt::from)?;
     }
     Ok(node.at(arm.body))

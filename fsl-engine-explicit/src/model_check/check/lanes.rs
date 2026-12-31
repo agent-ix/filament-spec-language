@@ -98,7 +98,7 @@ impl Lane {
 fn copy_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
     values
         .iter()
-        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+        .map(|value| value.checked_copy(ctx.bounds()))
         .collect()
 }
 

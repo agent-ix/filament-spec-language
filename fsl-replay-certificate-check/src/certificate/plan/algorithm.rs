@@ -829,11 +829,7 @@ impl NativeCandidate {
         let mut copied = Vec::new();
         exact_ops::growth(&mut copied, arguments.len(), route).map_err(kernel_cause)?;
         for value in arguments {
-            copied.push(
-                value
-                    .checked_copy(route.bounds(), route.storage())
-                    .map_err(kernel_cause)?,
-            );
+            copied.push(value.checked_copy(route.bounds()).map_err(kernel_cause)?);
         }
         Ok(Self {
             transition: system

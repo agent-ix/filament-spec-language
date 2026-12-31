@@ -146,7 +146,7 @@ impl<'a> Values<'a, '_> {
                 };
                 // FR-143: a tuple position read retains exactly like a record
                 // field projection.
-                value.checked_copy(self.exec.bounds(), self.exec.builder())?
+                value.checked_copy(self.exec.bounds())?
             }
             // FSpec FR-144 "Indexing": a map entry is located by its key's
             // canonical key; selection is one step of the evaluation and
@@ -163,7 +163,7 @@ impl<'a> Values<'a, '_> {
                     .ok_or(Stop::Semantic(SemanticStop::Undefined(
                         Undefined::NoElement,
                     )))?
-                    .checked_copy(self.exec.bounds(), self.exec.builder())?;
+                    .checked_copy(self.exec.bounds())?;
                 poll(self.exec)?;
                 collections::retain_accumulator(value, self.exec)?
             }
@@ -205,7 +205,7 @@ impl<'a> Values<'a, '_> {
                 };
 
                 poll(self.exec)?;
-                value.checked_copy(self.exec.bounds(), self.exec.builder())?
+                value.checked_copy(self.exec.bounds())?
             }
             NodeKind::ConvertText(target, _) => {
                 if matches!(target, ValueType::Float(_)) && !self.scope.has_ieee_profile() {
@@ -362,7 +362,7 @@ impl<'a> Values<'a, '_> {
                     .ok_or(Stop::Semantic(SemanticStop::Undefined(
                         Undefined::NoneValue,
                     )))?
-                    .checked_copy(self.exec.bounds(), self.exec.builder())?
+                    .checked_copy(self.exec.bounds())?
             }
             NodeKind::Tuple {
                 declaration,
@@ -468,7 +468,7 @@ impl<'a> Values<'a, '_> {
                     Value::Quantity(Quantity::new(magnitude, unit_id))
                 } else {
                     if matches!(target_type, ValueType::Integer)
-                        && source_type.admits(&value, bounds, storage)?
+                        && source_type.admits(&value, bounds)?
                         && matches!(&value, Value::Rational(value) if !value.is_integer())
                     {
                         // Integer has no finite domain to put in an
