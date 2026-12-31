@@ -177,16 +177,17 @@ fn compare(
                     .expand(row, &context, &mut ctx, &mut scratch, &mut capture)
                     .unwrap();
                 assert_eq!(summary.enabled, !choices.is_empty());
-                assert!(choices
-                    .iter()
-                    .copied()
-                    .eq(capture.edges.iter().map(|edge| edge.occurrence)));
+                let mut admissible = choices;
+                admissible.sort_unstable_by_key(|choice| choice.ordinal());
+                let mut published: Vec<_> =
+                    capture.edges.iter().map(|edge| edge.occurrence).collect();
+                published.sort_unstable_by_key(|choice| choice.ordinal());
+                assert_eq!(admissible, published);
                 relation.holds(row, &mut ctx).unwrap()
             })
             .unwrap();
-        // The reference search and deliberate projection of retained labels
-        // below are outside the ordinary expansion window.
-        assert_eq!(probe.counts(), before);
+        // Canonical publication leases transition labels and keeps rows borrowed.
+        assert_eq!(probe.counts().1, before.1);
         let oracle = system.successors(&state, &mut ctx).unwrap();
         let contract_findings: Vec<_> = oracle
             .findings
@@ -249,7 +250,7 @@ fn compare(
         }
     }
     assert_eq!((seen.len(), total, violations), expected);
-    // Positive controls for the two probes used around expansion.
+    // The producer uses canonical labels and the unpack probe can detect decoding.
     let (serializations, unpacks) = probe.counts();
     assert!(serializations > 0, "no retained labels were encoded");
     let layout = system.packed_layout(&ctx).unwrap().unwrap();

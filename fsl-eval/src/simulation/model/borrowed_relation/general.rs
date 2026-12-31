@@ -31,6 +31,7 @@ use crate::simulation::runtime_contract::{ChoiceGroupEvent, RowLayout};
 mod lowering;
 mod order;
 mod preflight;
+pub(super) use preflight::Effect;
 pub(in crate::simulation) use preflight::StagedStep;
 
 pub(super) struct PreparedActions<'s> {
@@ -523,7 +524,9 @@ fn allocation<T>() -> ExpansionFailure {
     ExpansionFailure::allocation(std::mem::size_of::<T>())
 }
 
-fn try_collect<T>(items: impl IntoIterator<Item = T>) -> Result<Vec<T>, ExpansionFailure> {
+pub(super) fn try_collect<T>(
+    items: impl IntoIterator<Item = T>,
+) -> Result<Vec<T>, ExpansionFailure> {
     let mut values = Vec::new();
     for item in items {
         values.try_reserve(1).map_err(|_| allocation::<T>())?;
