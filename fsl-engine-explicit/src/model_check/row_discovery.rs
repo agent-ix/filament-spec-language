@@ -713,7 +713,7 @@ mod tests {
 
         with_ctx(|ctx| {
             let root_state = system
-                .initial(ctx)
+                .try_initial(ctx)
                 .expect("initial states enumerate")
                 .into_iter()
                 .next()
