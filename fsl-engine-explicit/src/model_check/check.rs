@@ -124,8 +124,7 @@ use fsl_eval::model_subject::{
 };
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, ExpansionReader, GuardSite,
-    GuardStop, ModelFinding, ModelSimState, ModelSystem, PackedProductDirectory,
-    ProtocolDefinition, TerminalClass,
+    GuardStop, ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -4867,9 +4866,6 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
         self.model().constraint_value(state.model(), name, ctx)
     }
 }
-
-type RetainDirectory<S, T> = fn(&S, &mut T, &T, usize) -> Option<PackedProductDirectory>;
-type CloneRestored<S, T> = fn(&S, &mut T, &mut T, &mut PackedProductDirectory) -> T;
 
 type NativeExpansion<S> =
     Expansion<<S as TransitionSystem>::TransitionId, <S as TransitionSystem>::State, ModelFinding>;
