@@ -549,8 +549,10 @@ mod tests {
             },
         };
 
-        let error = screen(&observations, progress(0), &window)
-            .expect_err("owned screening refuses an interval that excludes its nominal stamp");
+        let error = match screen(&observations, progress(0), &window) {
+            Err(error) => error,
+            Ok(_) => panic!("owned screening refuses an invalid interval"),
+        };
         let ClauseDisposition::Admit(
             super::super::AdmissionFailure::Refused(ref refusal),
         ) = *error
