@@ -7949,6 +7949,40 @@ mod tests {
         object_reference_to("object-type")
     }
 
+    fn row_test_reference() -> ObjectReference {
+        let (bounds, storage) = crate::test_support::context();
+        let universe = filament_exact::UniverseId::construct(
+            filament_exact::NodeKey::construct(
+                "row-test-package".to_owned(),
+                vec![
+                    filament_exact::PathSegment::Text("model".to_owned()),
+                    filament_exact::PathSegment::Text("object_type".to_owned()),
+                    filament_exact::PathSegment::Text("row-test-root".to_owned()),
+                ],
+                0,
+                &bounds,
+                &storage,
+            )
+            .expect("test universe node is checked"),
+            &bounds,
+            &storage,
+        )
+        .expect("test universe identity is checked");
+        let original = filament_exact::OriginalDeclarationKey::construct(
+            "packed-test".to_owned(),
+            "object-type".to_owned(),
+            &bounds,
+            &storage,
+        )
+        .expect("test object type declaration is checked");
+        let object_type = EffectiveId::construct(None, original, &bounds, &storage)
+            .expect("test object type is effective");
+        let object = filament_exact::ObjectId::construct("member".to_owned(), &bounds, &storage)
+            .expect("test object id is checked");
+        ObjectReference::construct(universe, object_type, object)
+            .expect("test object reference is admitted")
+    }
+
     fn object_reference_to(type_name: &str) -> ObjectReference {
         object_reference_named(type_name, "member")
     }
@@ -8561,7 +8595,7 @@ mod tests {
         let option_type = roomy(|bounds, storage| {
             ValueType::option(ValueType::Boolean, bounds, storage).expect("option type admits")
         });
-        let reference = object_reference();
+        let reference = row_test_reference();
         let references =
             BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
         let option_layout = two_field_layout_with_references(option_type, true, &references);
@@ -9474,7 +9508,7 @@ mod tests {
                     .expect("test Boolean type is retained"),
             ),
         };
-        let reference = object_reference();
+        let reference = row_test_reference();
         let identity = PackedObjectIdentity::of(&declaration("population"), &reference)
             .expect("dynamic test fixture uses the actual checked reference identity");
         let (row, payload_issuer) =
@@ -9626,7 +9660,7 @@ mod tests {
             })
             .collect();
         let mut object_slots = HashMap::new();
-        let reference = object_reference();
+        let reference = row_test_reference();
         let identity = PackedObjectIdentity::of(&declaration("population"), &reference)
             .expect("fixture identity matches the actual admitted reference");
         object_slots.insert(
