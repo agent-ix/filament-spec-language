@@ -8,6 +8,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
 use std::os::unix::fs::FileExt;
+#[cfg(feature = "test-support")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -36,6 +38,9 @@ const SEGMENT_BYTES: usize = 1 + "frontier-".len() + 16 + ".bin".len();
 thread_local! {
     static NEXT_FAILURE: std::cell::RefCell<Option<(&'static str, &'static str)>> = const {
         std::cell::RefCell::new(None)
+    };
+    static SCRATCH_REMOVAL_OBSERVER: std::cell::Cell<Option<fn(&Path)>> = const {
+        std::cell::Cell::new(None)
     };
 }
 
@@ -1655,6 +1660,12 @@ impl Scratch {
         fs::remove_dir_all(&self.path)
             .map_err(|error| failure(self.store, "remove", error, None))?;
         self.removed = true;
+        #[cfg(feature = "test-support")]
+        SCRATCH_REMOVAL_OBSERVER.with(|observer| {
+            if let Some(observer) = observer.get() {
+                observer(&self.path);
+            }
+        });
         Ok(())
     }
 
@@ -2162,6 +2173,12 @@ fn invalid_segment(store: &'static str, operation: &'static str) -> SpillStorage
 /// Inject one matching storage failure into the next EN-1 model-check run.
 pub fn inject_failure_once(store: &'static str, operation: &'static str) {
     NEXT_FAILURE.with(|next| *next.borrow_mut() = Some((store, operation)));
+}
+
+/// Observe scratch-directory removal on the current test thread.
+#[cfg(feature = "test-support")]
+pub fn observe_scratch_removals_for_test(observer: Option<fn(&Path)>) {
+    SCRATCH_REMOVAL_OBSERVER.with(|slot| slot.set(observer));
 }
 
 fn inject(

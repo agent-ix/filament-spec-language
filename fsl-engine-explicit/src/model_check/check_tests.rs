@@ -15,6 +15,35 @@ mod worker_determinism_tests {
     use ix_trace_rs::trace;
     use std::sync::{Mutex, OnceLock};
 
+    thread_local! {
+        static REMOVED_SCRATCH_DIRECTORIES: std::cell::Cell<usize> = const {
+            std::cell::Cell::new(0)
+        };
+    }
+
+    fn observe_scratch_removal(path: &std::path::Path) {
+        assert!(!path.exists(), "Scratch::remove has removed its private directory");
+        REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.set(removed.get() + 1));
+    }
+
+    struct ScratchRemovalObserver;
+
+    impl ScratchRemovalObserver {
+        fn start() -> Self {
+            REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.set(0));
+            fsl_replay_base::model_check::spill::observe_scratch_removals_for_test(Some(
+                observe_scratch_removal,
+            ));
+            Self
+        }
+    }
+
+    impl Drop for ScratchRemovalObserver {
+        fn drop(&mut self) {
+            fsl_replay_base::model_check::spill::observe_scratch_removals_for_test(None);
+        }
+    }
+
     static EN1_RESIDENT_CHECKPOINTS: OnceLock<
         Mutex<Vec<(usize, usize, usize, usize, usize, Option<u64>, Option<u64>)>>,
     > = OnceLock::new();
@@ -268,6 +297,7 @@ mod worker_determinism_tests {
             Default::default(),
         )
         .expect("the ordinary invariant request has a certificate form");
+        let cleanup_observer = ScratchRemovalObserver::start();
 
         // The separate SeenSet control exercises 4,096 retained 1 KiB keys;
         // this control drives the same file-backed range store through EN-1's
@@ -316,7 +346,12 @@ mod worker_determinism_tests {
             .expect("the independent checker reads back the spilled proof");
             (stats, checked)
         });
+        drop(cleanup_observer);
         assert_eq!(stats.product_states, 4_096);
+        assert!(
+            REMOVED_SCRATCH_DIRECTORIES.with(std::cell::Cell::get) > 0,
+            "check_model returns after deleting its scratch directory"
+        );
         assert!(matches!(
             checked,
             fsl_replay_base::certificate::closure::vocabulary::TemporalCertificateCheck::Accepted
