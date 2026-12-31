@@ -220,7 +220,7 @@ fn creation_slots(
             for member in &declaration.member_types {
                 let target = system.model.type_identity(member).ok_or_else(|| stop(BROKEN))?;
                 if system.types.conforms(&ty, &target, ctx.bounds(), ctx.builder()).map_err(ExpansionFailure::from_stop)? {
-                    admitted.push((*ty).clone());
+                    admitted.push(ty.clone());
                     break;
                 }
             }
@@ -834,7 +834,7 @@ impl<'a> Membership<'a> {
     fn of(
         system: &ModelSystem<'_>,
         layout: &'a PackedLayout,
-        action: &PreparedAction<'_>,
+        action: &'a PreparedAction<'_>,
         arguments: &[(String, Value)],
         live: &[Member<'a>],
         ctx: &EvalContext<'_>,

@@ -94,7 +94,7 @@ impl ModelSystem<'_> {
         })?;
         for action in bound.actions.drain(..) {
             ctx.bounds().poll()?;
-            let label = self.native_scalar_action(model, action.operation, action.object, ctx)?;
+            let label = self.native_scalar_action(&model, action.operation, action.object, ctx)?;
             ordered.push((label.key, action));
         }
         ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -116,7 +116,7 @@ impl ModelSystem<'_> {
         }
         let word = plan.root().to_le_bytes();
         let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
-        if !bound.admits_all_live(model, row) {
+        if !bound.admits_all_live(&model, row) {
             return Err(stop(BROKEN).into());
         }
         Ok(Some(NativeScalarRelation {
