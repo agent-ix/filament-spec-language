@@ -531,14 +531,8 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         if self.backend.len() >= self.max_states {
             return Err(StoreError::new(StoreErrorCode::Bound).into());
         }
-        let (retained, prepared) = retain(self, parent).map_err(ExactStoreError::Store)?;
         let candidate_fingerprint =
             exact_key_view_fingerprint(candidate).map_err(exact_key_error_to_store)?;
-        if ExactKeyFingerprint::exact_key_fingerprint(&retained) != candidate_fingerprint
-            || !exact_key_views_equal(&retained, candidate).map_err(exact_key_error_to_store)?
-        {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
-        }
         let predecessor = Predecessor {
             owner: self.owner,
             record: PredecessorRecord::Step {
@@ -575,6 +569,12 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             .map(|queue| queue.prepare(index))
             .transpose()
             .map_err(ExactStoreError::Store)?;
+        let (retained, prepared) = retain(self, parent).map_err(ExactStoreError::Store)?;
+        if ExactKeyFingerprint::exact_key_fingerprint(&retained) != candidate_fingerprint
+            || !exact_key_views_equal(&retained, candidate).map_err(exact_key_error_to_store)?
+        {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
+        }
         self.backend
             .insert(retained, index)
             .map_err(exact_key_error_to_store)
@@ -687,12 +687,6 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             return Err(StoreError::new(StoreErrorCode::Bound));
         }
         let key_fingerprint = exact_key_view_fingerprint(key).map_err(exact_key_error_to_store)?;
-        let retained = retain()?;
-        if ExactKeyFingerprint::exact_key_fingerprint(&retained) != key_fingerprint
-            || !exact_key_views_equal(&retained, key).map_err(exact_key_error_to_store)?
-        {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
-        }
         self.backend
             .reserve_insert(1)
             .map_err(exact_key_error_to_store)?;
@@ -705,6 +699,12 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             .as_mut()
             .map(|queue| queue.prepare(id.index()))
             .transpose()?;
+        let retained = retain()?;
+        if ExactKeyFingerprint::exact_key_fingerprint(&retained) != key_fingerprint
+            || !exact_key_views_equal(&retained, key).map_err(exact_key_error_to_store)?
+        {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
         self.backend
             .insert(retained, id.index())
             .map_err(exact_key_error_to_store)?;
@@ -950,6 +950,18 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
             | ExactKeyAccessError::KeyMismatch => StoreError::new(StoreErrorCode::KeyMismatch),
             ExactKeyAccessError::Storage(failure) => StoreError::storage(failure),
         })?;
+        Ok(store)
+    }
+
+    /// Bind a deliberately bounded exact membership domain to one producer
+    /// relation. Useful when the selected backend must exercise collisions.
+    pub fn for_relation_with_dense_domain(
+        max_states: usize,
+        domain_size: usize,
+        relation: fsl_eval::simulation::runtime_contract::BorrowedRelationKey,
+    ) -> Result<Self, StoreError> {
+        let mut store = Self::with_dense_domain(max_states, domain_size)?;
+        store.relation = Some(relation);
         Ok(store)
     }
 
@@ -1777,6 +1789,31 @@ mod tests {
             })
             .unwrap();
         assert_eq!(retained_bytes, b"child");
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn foreign_product_id_is_rejected_by_discovery_ordinal() {
+        let mut owner = ExactStateStore::<Vec<u8>>::new(2);
+        let Insertion::New(owned) = owner
+            .discover_root_bytes(&b"owner-root"[..], || Ok(b"owner-root".to_vec()))
+            .unwrap()
+        else {
+            panic!("first owner root is new")
+        };
+        let mut foreign_store = ExactStateStore::<Vec<u8>>::new(2);
+        let Insertion::New(foreign) = foreign_store
+            .discover_root_bytes(&b"foreign-root"[..], || Ok(b"foreign-root".to_vec()))
+            .unwrap()
+        else {
+            panic!("foreign store root is new")
+        };
+
+        assert_eq!(owner.discovery_ordinal(owned).unwrap(), 0);
+        assert_eq!(
+            owner.discovery_ordinal(foreign).unwrap_err().code,
+            StoreErrorCode::UnknownId
+        );
     }
 
     #[test]

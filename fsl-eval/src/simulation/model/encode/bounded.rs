@@ -1385,6 +1385,67 @@ pub(in crate::simulation::model) fn row_key_bytes(
     })
 }
 
+/// Write the canonical row key into bounded borrowed-comparison chunks.
+pub(in crate::simulation::model) fn row_key_fragments(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<Vec<Vec<u8>>, super::super::RowKeyExpansionError> {
+    with_row_key(system, layout, prepared, row, ctx, |sink| {
+        let mut fragments = KeyChunks {
+            scope: sink.scope,
+            parts: Vec::new(),
+            len: 0,
+        };
+        finish_row_key(sink, &mut fragments)?;
+        Ok(fragments.parts)
+    })
+}
+
+struct KeyChunks<'scope, 'route> {
+    scope: &'scope Scope<'route>,
+    parts: Vec<Vec<u8>>,
+    len: usize,
+}
+
+impl KeyChunks<'_, '_> {
+    fn append(&mut self, mut bytes: &[u8]) -> Result<(), ModelKeyError> {
+        self.len = self
+            .len
+            .checked_add(bytes.len())
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        self.scope.bytes(self.len)?;
+        while !bytes.is_empty() {
+            self.scope.poll()?;
+            if self.parts.last().is_none_or(|part| part.len() == 4096) {
+                self.parts.try_reserve(1).map_err(|_| {
+                    EncodingRefusal::Allocation {
+                        requested: (self.parts.len() + 1)
+                            .saturating_mul(std::mem::size_of::<Vec<u8>>()),
+                    }
+                })?;
+                self.parts.push(Vec::new());
+            }
+            let part = self.parts.last_mut().ok_or(ModelKeyError::SizeOverflow)?;
+            let count = bytes.len().min(4096 - part.len());
+            part.try_reserve(count).map_err(|_| EncodingRefusal::Allocation {
+                requested: part.len().saturating_add(count),
+            })?;
+            part.extend_from_slice(&bytes[..count]);
+            bytes = &bytes[count..];
+        }
+        Ok(())
+    }
+}
+
+impl Sink for KeyChunks<'_, '_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.append(bytes).map_err(|error| self.scope.refuse(error))
+    }
+}
+
 fn finish_row_key<S: Sink + ?Sized>(
     sink: &Bounded<'_, '_>,
     output: &mut S,
