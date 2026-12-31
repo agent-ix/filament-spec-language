@@ -714,6 +714,12 @@ impl CompileRefusal {
                 | Setting::ModelCheckMaxTransitions
                 | Setting::ModelCheckNativePrepareWorkUnits
                 | Setting::ModelCheckNativePrepareCodeBytes
+                | Setting::ModelCheckNativeExecutionCandidateTileRows
+                | Setting::ModelCheckNativeExecutionCandidateTileBytes
+                | Setting::ModelCheckNativeExecutionStagedOutputSlots
+                | Setting::ModelCheckNativeExecutionStagedOutputBytes
+                | Setting::ModelCheckNativeExecutionMergeWorkspaceBytes
+                | Setting::ModelCheckNativeExecutionParentTaskDescriptors
                 | Setting::ModelCheckMaxAutomatonStates
                 | Setting::ModelCheckWitnessSamples
                 | Setting::ModelCheckMaxWalkSteps

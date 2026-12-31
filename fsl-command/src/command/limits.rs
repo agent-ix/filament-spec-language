@@ -18,6 +18,7 @@ use fsl_analyze::monitor::{
     DEFAULT_RETAINED_POSITIONS,
 };
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
+use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
 use fsl_foundation::{value_limit_field, Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::CallerLimits;
@@ -403,6 +404,12 @@ impl CommandLimits {
         if REMOVED_COUNTERS.contains(&setting) {
             return false;
         }
+        if NativeExecutionLimit::SETTINGS.contains(&setting) {
+            return matches!(
+                operation,
+                LimitedOperation::Analyze | LimitedOperation::Monitor
+            );
+        }
         if matches!(
             setting,
             Setting::SmtMaxSolverSteps | Setting::SmtMaxSolverTime
@@ -709,6 +716,18 @@ impl SettingLimits for CommandLimits {
                 bounds.push((Setting::ExpansionMaxCandidates, bound));
             }
         }
+        let mut native = NativeExecutionLimitsV1::default();
+        for setting in NativeExecutionLimit::SETTINGS {
+            if let Some(&bound) = self.stage.get(&setting) {
+                native.set_bound(setting, bound);
+            }
+        }
+        bounds.extend(
+            native
+                .bounds()
+                .into_iter()
+                .filter(|(setting, _)| self.exposes(*setting)),
+        );
         if self.operation == LimitedOperation::Monitor {
             let monitor = self.monitor_limits();
             bounds.extend([
@@ -891,6 +910,66 @@ mod tests {
     fn monitor_accepts_the_shared_progress_position_bound() {
         let mut limits = monitor();
         assert!(limits.set_bound(Setting::ProgressCoveredPositions, 2));
+    }
+
+    #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_settings_resolve_only_the_named_field() {
+        use fsl_analyze::analyze::DeadlineSupply;
+
+        let default = NativeExecutionLimitsV1 {
+            candidate_tile_rows: 4096,
+            candidate_tile_bytes: 268435456,
+            staged_output_slots: 1024,
+            staged_output_bytes: 268435456,
+            merge_workspace_bytes: 67108864,
+            parent_task_descriptors: 512,
+        };
+        let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        for caller in [CommandLimits::analyze(), monitor()] {
+            let mut omitted = published;
+            caller.apply_to_analyze(&mut omitted);
+            assert_eq!(omitted.engines.native_execution_limits(), default);
+            for setting in NativeExecutionLimit::SETTINGS {
+                let mut caller = caller.clone();
+                caller
+                    .set(setting, 0)
+                    .expect("settings operation accepts zero");
+                let mut selected = published;
+                caller.apply_to_analyze(&mut selected);
+                let effective = selected.engines.native_execution_limits().bounds();
+                for ((actual_setting, actual), (field, expected)) in
+                    effective.into_iter().zip(default.bounds())
+                {
+                    assert_eq!(actual_setting, field);
+                    assert_eq!(actual, if field == setting { 0 } else { expected });
+                }
+                if caller.operation == LimitedOperation::Monitor {
+                    assert_eq!(
+                        caller.require_no_routed_only().unwrap_err().setting,
+                        setting
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_settings_are_unavailable_in_replay() {
+        use fsl_replay_base::limits::spine_limits::StageLimitsExt;
+
+        for setting in NativeExecutionLimit::SETTINGS {
+            let unavailable = CommandLimits::replay().set(setting, 0).unwrap_err();
+            assert_eq!(unavailable.operation, LimitedOperation::Replay);
+            assert_eq!(unavailable.setting, setting);
+            let rejected = <fsl_replay::StageLimits as StageLimitsExt>::decode(
+                BTreeMap::from([(setting.name().to_owned(), 0)]),
+                false,
+            )
+            .unwrap_err();
+            assert_eq!(rejected.name, setting.name());
+        }
     }
 
     #[test]

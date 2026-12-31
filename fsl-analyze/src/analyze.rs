@@ -1101,12 +1101,15 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 54] = {
-    let mut settings = [Setting::IdentityInputBytes; 54];
+pub const ENGINE_SETTINGS: [Setting; 60] = {
+    use fsl_foundation::native_execution_limits::NativeExecutionLimit;
+    let mut settings = [Setting::IdentityInputBytes; 60];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
     counts.copy_from_slice(&MODEL_CHECK_COUNTS);
+    let (other, native) = other.split_at_mut(other.len() - NativeExecutionLimit::SETTINGS.len());
+    native.copy_from_slice(&NativeExecutionLimit::SETTINGS);
     other.copy_from_slice(&[
         Setting::HybridMaxSolverSteps,
         Setting::HybridMaxSolverTime,
@@ -1186,6 +1189,24 @@ impl EngineBounds {
     #[implements("FR-255-AC-82")]
     pub fn packing_workspace_bytes(&self) -> Option<u64> {
         self.get(Setting::AnalysisPackingWorkspaceBytes)
+    }
+
+    /// Resolve configured native execution bounds over the published defaults.
+    #[must_use]
+    #[implements("FR-255-AC-83")]
+    pub fn native_execution_limits(
+        &self,
+    ) -> fsl_foundation::native_execution_limits::NativeExecutionLimitsV1 {
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionLimit, NativeExecutionLimitsV1,
+        };
+        let mut limits = NativeExecutionLimitsV1::default();
+        for setting in NativeExecutionLimit::SETTINGS {
+            if let Some(bound) = self.get(setting) {
+                limits.set_bound(setting, bound);
+            }
+        }
+        limits
     }
 
     /// The caller's admitted solver bounds over the existing FR-315 defaults.
