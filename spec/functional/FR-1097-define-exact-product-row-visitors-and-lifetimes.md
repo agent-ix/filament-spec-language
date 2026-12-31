@@ -510,6 +510,11 @@ Historical and clock selectors SHALL reject foreign occurrences and owners.
 Predicate visitation SHALL select every applicable clause and receiver over
 actual model membership in semantic order. Reuse of a reading SHALL require
 the same complete owner-bound context; equal row bytes alone are insufficient.
+When an untimed borrowed relation reads a selected historical occurrence, it
+SHALL use that occurrence's row, predecessor and original binding. The
+untimed borrowed relation SHALL decline models that require a timed
+valuation. Clock-dependent predicates SHALL use the timed predicate route
+with its checked clock valuation.
 
 ### C5. Products
 
