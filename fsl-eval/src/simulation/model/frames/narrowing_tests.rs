@@ -250,13 +250,12 @@ fn borrowed_writes(
     let start = initial(system);
     crate::simulation::test_route::with_ctx(|ctx| {
         let relation = if lowered {
-            system.borrowed_relation_with_lowered_actions(&start, "Live", ctx)
-        } else {
             system.borrowed_relation(&start, "Live", ctx)
+        } else {
+            system.interpreted_borrowed_relation(&start, "Live", ctx)
         }
         .expect("relation preparation")
         .expect("general row admission");
-        assert!(relation.uses_general_for_test());
         let mut sink = Writes::default();
         let summary = relation.with_admitted_root(&start, ctx, |root, ctx| {
             let row = root.row();

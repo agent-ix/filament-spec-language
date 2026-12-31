@@ -159,13 +159,12 @@ fn lowered_action_records_direct_and_full_frames_with_original_occurrences() {
     let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
-            let mut interpreted = system
-                .borrowed_relation(&root, "Live", eval)
+            let interpreted = system
+                .interpreted_borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
-            interpreted.prepare_general_for_test("Live", eval).unwrap();
             let lowered = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let run = |relation: &BorrowedRelation<'_, '_>, foreign, eval: &mut EvalContext<'_>| {
@@ -358,7 +357,7 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
                 .unwrap()
                 .unwrap();
             let lowered = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let run = |relation: &BorrowedRelation<'_, '_>, eval: &mut EvalContext<'_>| {
@@ -536,7 +535,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
             .unwrap()
             .unwrap();
         let relation = system
-            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .borrowed_relation(&root, "Live", eval)
             .unwrap()
             .unwrap();
         let row = relation.root().row_view().unwrap();
@@ -620,7 +619,7 @@ fn lowered_action_lends_the_first_edge_under_a_small_builder() {
     let root = initial(&system);
     let relation = crate::simulation::test_route::with_ctx(|eval| {
         system
-            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .borrowed_relation(&root, "Live", eval)
             .unwrap()
             .unwrap()
     });
@@ -700,13 +699,12 @@ fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
     let system = fixture.admit_input(input, 20).unwrap();
     let root = initial(&system);
     crate::simulation::test_route::with_ctx(|eval| {
-        let mut interpreted = system
-            .borrowed_relation(&root, "Live", eval)
+        let interpreted = system
+            .interpreted_borrowed_relation(&root, "Live", eval)
             .unwrap()
             .unwrap();
-        interpreted.prepare_general_for_test("Live", eval).unwrap();
         let lowered = system
-            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .borrowed_relation(&root, "Live", eval)
             .unwrap()
             .unwrap();
         let run = |relation: &BorrowedRelation<'_, '_>, foreign, eval: &mut EvalContext<'_>| {
@@ -759,9 +757,8 @@ fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
 }
 
 #[test]
-#[trace("FR-1070-AC-2")]
-fn lowered_action_preserves_the_checked_expression_refusal_locus() {
-    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
+#[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+fn lowered_frame_evaluates_an_unsupported_post_expression_exactly() {
     let fixture = integer_frame_fixture(
         2,
         "post Branch using v on M::Cell::advance { if self.x = 0 then true else false }",
@@ -769,11 +766,40 @@ fn lowered_action_preserves_the_checked_expression_refusal_locus() {
     let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
-            let error = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
-            assert!(
-                matches!(error, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
-                if matches!(locus.node, NativeIrNodeIdentity::Expression { .. }))
-            );
+            let relation = system
+                .borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let reference = system
+                .interpreted_borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+            let mut sink = RecordingSink {
+                relation: &relation,
+                foreign: reference.discovery_key(),
+                parent: row,
+                context: std::ptr::from_ref(eval).cast(),
+                preflight: false,
+                events: Vec::new(),
+            };
+            let summary = relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(summary.enabled);
+            assert!(!summary.finding);
+            let enabled = sink.events.iter().filter_map(Recorded::edge_key).count();
+            assert_eq!(enabled, 1);
+            assert!(sink.events.iter().any(|event| {
+                matches!(event, Recorded::Enabled { effects, .. } if effects.len() == 1 && effects[0].1 == 0)
+            }));
         });
     };
     check(fixture.system());
@@ -855,7 +881,7 @@ fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() 
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let mut sink = Results(Vec::new());
@@ -919,17 +945,25 @@ fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() 
 }
 
 #[test]
-#[trace("FR-1070-AC-2", "FR-1097-AC-9")]
-fn lowered_action_declines_an_absent_literal_in_a_mixed_layout() {
-    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn a_mixed_layout_preserves_the_undefined_invariant_on_an_absent_literal() {
+    use crate::simulation::model::ModelFinding;
+
     let fixture = mixed_frame_fixture("self = M::Cell#\"b\"");
     let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
-            let refused = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            let relation = system
+                .borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let finding = relation
+                .with_admitted_root(&root, eval, |loan, eval| {
+                    Ok(loan.first_finding("Live", eval)?)
+                })
+                .unwrap();
             assert!(
-                matches!(refused, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
-                if matches!(locus.node, NativeIrNodeIdentity::Clause(_)))
+                matches!(finding, Some(ModelFinding::InvariantUndetermined { clause, .. }) if clause == "Live")
             );
         });
     };
@@ -1061,7 +1095,7 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
                 .any(|identity| identity.reference.object().as_str() == "b"));
 
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();
