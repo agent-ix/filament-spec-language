@@ -100,7 +100,8 @@ pub fn prepare_borrowed_relation_for_test(
     relation: &mut fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
     limits: NativePreparationLimits,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<Option<fsl_eval::simulation::model::compiled_rows::RowCoverage>, NativePreparationError> {
+) -> Result<Option<fsl_eval::simulation::model::compiled_rows::RowCoverage>, NativePreparationError>
+{
     native_prepare::prepare_borrowed_relation(relation, limits, ctx)
 }
 
@@ -109,21 +110,21 @@ pub use graph::{
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 #[doc(hidden)]
-pub use hyper::{
-    check_hyper_capturing_reductions, check_hyper_capturing_reductions_with_evidence,
-};
-#[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     SingleExistentialRequest, SingleExistentialRun,
 };
+#[doc(hidden)]
+pub use hyper::{check_hyper_capturing_reductions, check_hyper_capturing_reductions_with_evidence};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
 pub use initial::keyed_initial_states;
 #[cfg(feature = "engine-probe")]
-pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
+pub use probe::{
+    probe_ordered_discovery, ModelCheckProbe, ModelCheckProbeSnapshot, OrderedDiscoveryCounts,
+};
 pub use product::{
     Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductTransition,
     PropertyComponent,
@@ -132,11 +133,11 @@ pub use reduce::{
     admit, closure, generators, instance_groups, not_preserving, preserves, unoffered,
     ClosureRefusal, InstanceGroup, TableForm,
 };
-#[doc(hidden)]
-pub use refine::{check_refinement_projecting, check_refinement_with_accounting};
 #[cfg(feature = "engine-probe")]
 pub use refine::check_refinement_with_probe_counters;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
+#[doc(hidden)]
+pub use refine::{check_refinement_projecting, check_refinement_with_accounting};
 #[doc(hidden)]
 pub use relation::check_model_relation_input_with_accounting;
 pub use relation::{

@@ -725,6 +725,8 @@ fn search<K: RetainedKey>(
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut exit = DiscoveryExit::Exhausted;
     let mut horizon_cut = false;
+    #[cfg(feature = "engine-probe")]
+    let mut positions = super::super::probe::ordered_discovery_requested().then_some(0_u64);
     while let Some(parent) = frontier.pop().map_err(product_store_error)? {
         if selected
             .as_ref()
@@ -762,7 +764,11 @@ fn search<K: RetainedKey>(
             horizon_cut: &mut horizon_cut,
         };
         match relation.expand(row, &context, ctx, &mut scratch, &mut successors) {
-            Ok(_) => {
+            Ok(_summary) => {
+                #[cfg(feature = "engine-probe")]
+                if let Some(count) = positions.as_mut() {
+                    *count = count.saturating_add(_summary.candidates);
+                }
                 if selected
                     .as_ref()
                     .is_some_and(|pending| pending.end == parent)
@@ -794,6 +800,16 @@ fn search<K: RetainedKey>(
         } else if horizon_cut {
             exit = DiscoveryExit::Horizon(max_depth.unwrap_or(0));
         }
+    }
+    #[cfg(feature = "engine-probe")]
+    if let Some(positions) = positions.filter(|_| matches!(exit, DiscoveryExit::Exhausted)) {
+        super::super::probe::ordered_discovery_completed(
+            super::super::probe::OrderedDiscoveryCounts {
+                states: stats.product_states,
+                positions,
+                transitions: stats.product_edges,
+            },
+        );
     }
     Ok(DiscoveryRun { exit, stats })
 }
