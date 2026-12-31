@@ -1075,6 +1075,9 @@ fn evaluate(
             contracts::verdict(value.evaluation.outcome, value.evaluation.location.as_ref()),
             || entries[index].name.clone(),
         )?;
+        if pre && !matches!(verdict, Verdict::True) {
+            return Ok(verdict);
+        }
     }
     for &clause in declarations {
         let value = observations.evaluate_operation(
@@ -1090,6 +1093,9 @@ fn evaluate(
             contracts::verdict(value.outcome, value.location.as_ref()),
             || contracts::operation_clause_name(clause),
         )?;
+        if pre && !matches!(verdict, Verdict::True) {
+            break;
+        }
     }
     Ok(verdict)
 }
