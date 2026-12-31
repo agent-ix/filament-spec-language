@@ -1051,7 +1051,7 @@ fn timestamped_native_monitor_reports_work_and_request_time() {
     for (stamp, level) in [(0_u64, 0), (1, 0), (2, 1), (3, 0), (4, 0), (5, 0)] {
         let sample = text(level);
         let step = session
-            .step(&stamped(&sample, stamp), &cancel)
+            .step(stamped(&sample, stamp), &cancel)
             .expect("the timestamped native-monitor step succeeds");
         work = work.saturating_add(
             step.statuses
@@ -1068,6 +1068,90 @@ fn timestamped_native_monitor_reports_work_and_request_time() {
     eprintln!(
         "timestamped native monitor: work={work} result={} request_wall_us={}",
         result.records[0].category.as_str(),
+        request_wall.as_micros()
+    );
+}
+
+#[test]
+#[trace("FR-643-AC-29")]
+fn timestamped_native_monitor_command_reports_result_and_request_time() {
+    use std::io::BufRead;
+
+    use fsl_analyze::provider::ProviderOptions;
+    use fsl_command::command::{self, MonitorProviders, RunLimits};
+    use serde_json::{json, Value};
+
+    let directory = tempfile::tempdir().expect("a private request directory");
+    let source = format!(
+        "{UNIT}\n temporal T using w over (r: Reading) clock \"plant-ms\" on origin {{ eventually[0,5] holds(r.level > 0) }}"
+    );
+    std::fs::write(directory.path().join("unit.fsl"), &source).expect("the source is written");
+    let request = json!({
+        "format": "native-monitor/1",
+        "request": {
+            "models": [],
+            "program": {"source": {
+                "file": "unit.fsl",
+                "authority": "test",
+                "identity": "qsl-5079-timing",
+                "document": "Qsl5079Timing",
+                "formal_revision": 1
+            }},
+            "clocks": {"plant-ms": {
+                "kind": "timestamped_event",
+                "timestamp_unit": "ms"
+            }},
+            "clauses": [{"name": "T"}],
+            "trace": {
+                "kind": "timestamped",
+                "lower_boundary": "authoritative-origin",
+                "binding": {
+                    "profile": STAMPED,
+                    "clock": "plant-ms",
+                    "parameters": {
+                        "kind": "timestamped_event",
+                        "timestamp_unit": "ms"
+                    }
+                }
+            }
+        }
+    });
+    let path = directory.path().join("monitor.json");
+    std::fs::write(&path, request.to_string()).expect("the request is written");
+    let mut lines = Vec::new();
+    for (stamp, level) in [(0_u64, 0), (1, 0), (2, 1), (3, 0), (4, 0), (5, 0)] {
+        let sample: Value = serde_json::from_str(&text(level)).expect("sample JSON");
+        lines.push(json!({"observation": {"sample": sample}, "stamp": stamp}).to_string());
+    }
+    lines.push(json!({"end": true}).to_string());
+    let input = lines.join("\n") + "\n";
+    let caller = command::CommandLimits::monitor(command::MonitorPreparationLimits {
+        work: 16_777_216,
+        storage: 268_435_456,
+    });
+    let mut events = Vec::new();
+    let started = std::time::Instant::now();
+    let result = command::monitor(
+        &path,
+        std::io::Cursor::new(input).split(b'\n'),
+        &mut |event| events.push(event.as_value().clone()),
+        MonitorProviders {
+            negotiate: &mut crate::negotiation::Fr290,
+            providers: Vec::new(),
+            options: &ProviderOptions::default(),
+        },
+        RunLimits::default(),
+        &caller,
+        &Cancel::new(),
+    )
+    .expect("the native monitor request succeeds");
+    let request_wall = started.elapsed();
+    assert_eq!(result.exit_code, 0, "{}", result.as_value());
+    assert_eq!(result.as_value()["records"], 1);
+    eprintln!(
+        "command::monitor timestamped native request: observations=6 events={} result={} request_wall_us={}",
+        events.len(),
+        result.exit_code,
         request_wall.as_micros()
     );
 }
