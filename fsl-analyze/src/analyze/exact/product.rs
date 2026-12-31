@@ -20,9 +20,8 @@ use super::{
     Settling, Shape, Solution, Step,
 };
 
-/// EN-5's product route for the claims the dispatch in [`run`] leaves to it:
-/// build the product, solve it, and settle the verdict by a checked document,
-/// a witness or an interval.
+/// Build and solve the products admitted by [`super::run`], then settle the
+/// numerical result or construct the required refutation.
 #[implements(
     "FR-203-AC-18",
     "FR-203-AC-19",
