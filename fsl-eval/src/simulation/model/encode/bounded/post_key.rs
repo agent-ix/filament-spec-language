@@ -136,6 +136,64 @@ mod tests {
         )
         .unwrap());
     }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn one_slot_index_checks_exact_bytes_after_forced_projection_collision() {
+        use fsl_eval_kernel::exact_key_index::{exact_key_views_equal, ExactKeyIndex};
+
+        let mut index = ExactKeyIndex::dense(1).unwrap();
+        let mut retained: Vec<&[u8]> = vec![b"first canonical projection"];
+        assert!(index
+            .try_insert_by(
+                retained[0],
+                0,
+                |handle| retained.get(handle).copied(),
+                |stored, query| exact_key_views_equal(stored, query),
+            )
+            .unwrap());
+
+        retained.push(b"different canonical projection");
+        assert!(index
+            .try_insert_by(
+                retained[1],
+                1,
+                |handle| retained.get(handle).copied(),
+                |stored, query| exact_key_views_equal(stored, query),
+            )
+            .unwrap());
+        assert_eq!(
+            index
+                .get_by(
+                    b"first canonical projection".as_slice(),
+                    |handle| retained.get(handle).copied(),
+                    |stored, query| exact_key_views_equal(stored, query),
+                )
+                .unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            index
+                .get_by(
+                    b"different canonical projection".as_slice(),
+                    |handle| retained.get(handle).copied(),
+                    |stored, query| exact_key_views_equal(stored, query),
+                )
+                .unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            index
+                .try_insert_by(
+                    b"first canonical projection".as_slice(),
+                    2,
+                    |handle| retained.get(handle).copied(),
+                    |stored, query| exact_key_views_equal(stored, query),
+                )
+                .unwrap(),
+            false
+        );
+    }
 }
 
 /// Key preparation never turns a failed occurrence into a missing edge.
