@@ -1097,10 +1097,16 @@ fn timestamped_native_monitor_command_reports_result_and_request_time() {
                 "document": "Qsl5079Timing",
                 "formal_revision": 1
             }},
-            "clocks": {"plant-ms": {
-                "kind": "timestamped_event",
-                "timestamp_unit": "ms"
-            }},
+            "clocks": {
+                "events": {
+                    "kind": "event_position",
+                    "sequence_authority": "events"
+                },
+                "plant-ms": {
+                    "kind": "timestamped_event",
+                    "timestamp_unit": "ms"
+                }
+            },
             "clauses": [{"name": "T"}],
             "trace": {
                 "kind": "timestamped",
