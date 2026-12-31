@@ -168,6 +168,10 @@ name = "it_model_check"
 path = "tests/it/model_check_binary.rs"
 
 [[test]]
+name = "it_prepared_rows"
+path = "tests/it/prepared_rows_binary.rs"
+
+[[test]]
 name = "it_refinement"
 path = "tests/it/refinement.rs"
 
