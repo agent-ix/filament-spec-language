@@ -7997,13 +7997,14 @@ where
             self.canonical.push(canonical);
         }
         #[cfg(test)]
-        let observe = STORE_MEASUREMENT.get().and_then(|slot| {
-            *slot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        });
-        if let Some((max_states, observe)) =
-            observe.filter(|(max_states, _)| *max_states == self.limits.limits.max_states)
+        if let Some((max_states, observe)) = STORE_MEASUREMENT
+            .get()
+            .and_then(|slot| {
+                *slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            })
+            .filter(|(max_states, _)| *max_states == self.limits.limits.max_states)
         {
             observe(
                 self.nodes.len(),

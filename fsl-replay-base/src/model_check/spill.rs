@@ -1127,7 +1127,7 @@ impl SeenSet {
         self.next_index_segment = 3;
         let shared = Arc::new(
             keys.try_clone()
-                .map_err(|error| failure("seen-set", "open", error, Some(0)))?,
+                .map_err(|error| failure("seen-set", "create", error, Some(0)))?,
         );
         self.key_segment = Some(shared);
         self.key_segment_writer = Some(keys);
