@@ -5603,6 +5603,13 @@ mod package_admission_tests {
     }
 
     impl fsl_eval::temporal::TemporalLetters for IdentityLetters {
+        fn reads_captures(
+            &self,
+            _atom: filament_checked::model::temporal::FormulaNodeId,
+        ) -> bool {
+            false
+        }
+
         fn atom(
             &mut self,
             _atom: filament_checked::model::temporal::FormulaNodeId,
@@ -5635,7 +5642,7 @@ mod package_admission_tests {
     fn owned_and_borrowed_cutoff_runs_keep_identity_and_retained_witness() {
         use fsl_eval::temporal::{ResultIdentity, WindowVerdict};
         use fsl_replay_spine::spine::trace_input::{
-            LateInputs, TimestampedObservation, TimestampedObservationSourceRef,
+            LateInputs, TimestampedObservationSourceRef,
         };
         use fsl_replay_spine::spine::{LateCutoff, TimestampedWindow};
 
@@ -5651,7 +5658,7 @@ mod package_admission_tests {
                  profile w = \"filament.temporal.timestamped-event.finite-window/v1\";",
                 1,
             )
-            + "\ntemporal Cutoff using w over (c: Counters::Counter) clock \"clock-ms\" on origin { eventually[0,5] holds(c.value > 0) }\n";
+            + "\ntemporal Cutoff using w over (c: Counters::Counter) clock \"model-steps\" on origin { eventually[0,5] holds(c.value > 0) }\n";
         let selections = crate::temporal_fixture::temporal_clock_selections(
             &identity,
             path,
@@ -5691,15 +5698,15 @@ mod package_admission_tests {
             .expect("the cutoff clause is checked");
         let clause = clause_node.clause();
         let key = clause_node.identity();
-        let facts = fsl_eval::temporal::ClauseFacts::of_checked(
+        let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
             clause,
             fixture.bounds(),
             fixture.storage(),
         )
         .expect("the clause facts are admitted");
         let progress = ProgressAssertion {
-            watermark: 5,
-            completeness: ProgressCompleteness::Complete { through: 5 },
+            watermark: 10,
+            completeness: ProgressCompleteness::Complete { through: 10 },
             scope: ProgressClosure::Closed,
             execution: ProgressClosure::Closed,
         };
@@ -5776,7 +5783,7 @@ mod package_admission_tests {
         fn evaluate_core(
             clause: &filament_checked::model::temporal::CheckedTemporalClause,
             key: &filament_exact::NodeKey,
-            facts: &fsl_eval::temporal::ClauseFacts,
+            facts: &fsl_eval::temporal::evidence::ClauseFacts,
             view: &TimestampedReadView<'_>,
             screened: &super::super::late_data::Screened,
             fixture: &FixtureContext,
@@ -5789,7 +5796,7 @@ mod package_admission_tests {
             let mut identity = None;
             let mut counterexample = None;
             let mut trace_positions = 0;
-            let result: Result<WindowRun, std::convert::Infallible> = run_finite_window_core(
+            let result = run_finite_window_core(
                 (clause, key),
                 (view, Some(screened)),
                 &[0],
@@ -5812,7 +5819,10 @@ mod package_admission_tests {
                     .expect("the retained false observation evaluates");
                     identity = Some(evaluation.identity.clone());
                     let WindowVerdict::Violated { at } = evaluation.verdict else {
-                        panic!("the retained observation violates the eventuality");
+                        panic!(
+                            "the retained observation violates the eventuality: {:?}",
+                            evaluation.verdict
+                        );
                     };
                     let verdict = fsl_replay_spine::spine::TemporalVerdict::Violated {
                         at: at.index(),
@@ -5826,7 +5836,9 @@ mod package_admission_tests {
                             Default::default(),
                         )
                         .expect("the violation builds a borrowed observed witness");
-                    Ok(WindowRun::stopped(ClauseDisposition::Temporal(verdict)))
+                    Ok::<_, std::convert::Infallible>(WindowRun::stopped(
+                        ClauseDisposition::Temporal(verdict),
+                    ))
                 },
             )
             .expect("the finite-window core completes");
