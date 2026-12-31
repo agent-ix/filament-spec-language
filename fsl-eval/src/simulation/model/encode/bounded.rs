@@ -128,11 +128,12 @@ impl<'a> Scope<'a> {
                 Ok(())
             }
         }
+        let mut reservation = Unmetered;
         let mut writer = if ordered {
             Writer::in_order_with_reservation(
                 output,
                 Limits::new(self.identity.input_bytes),
-                &mut Unmetered,
+                &mut reservation,
             )
         } else {
             Writer::new(output, Limits::new(self.identity.input_bytes))
