@@ -157,6 +157,7 @@ fn map_equality_ranks(
     let mut ranks = selected_map_ranks(
         &mut selected,
         key_count,
+        values,
         base,
         bound.minimum(),
         depth,
@@ -174,6 +175,7 @@ fn map_equality_ranks(
             for rank in selected_map_ranks(
                 &mut selected,
                 key_count,
+                values,
                 base,
                 bound.minimum(),
                 depth,
@@ -191,6 +193,7 @@ fn map_equality_ranks(
 fn selected_map_ranks(
     selected: &mut [(u128, &Value)],
     key_count: u128,
+    value_domain: &Domain,
     base: u128,
     minimum: u64,
     depth: u8,
@@ -215,7 +218,7 @@ fn selected_map_ranks(
             combination = combination.checked_add(total.checked_sub(tail)?)?;
         }
         least = key.checked_add(1)?;
-        let digits = equality_ranks(values, value, depth + 1, origins)?;
+        let digits = equality_ranks(value_domain, value, depth + 1, origins)?;
         ranks = append_digits(ranks, &digits, base, origins)?;
         if ranks.is_empty() {
             return Some(ranks);
