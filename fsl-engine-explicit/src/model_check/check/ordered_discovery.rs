@@ -72,6 +72,7 @@ struct Successors<'a, 's, 'm, K> {
     selected: &'a mut Option<PendingFinding>,
     horizon: Option<usize>,
     horizon_cut: &'a mut bool,
+    preflight_done: bool,
 }
 
 struct PendingFinding {
@@ -265,29 +266,31 @@ where
     {
         let end = self.selection.end;
         let store = self.history;
-        let (_, root, steps) = ordered_witness::fold(
+        let (_, root, edges) = ordered_witness::fold(
             &store,
             end.id,
             end.depth,
             || poll_witness(ctx.bounds()),
-            |_, _, child, step| {
-                let transition = relation
-                    .retained_label(
-                        step.occurrence,
-                        NativeParentOrdinal(step.parent.index() as u128),
-                        ctx,
-                    )?
-                    .transition;
-                let mut key = Vec::new();
-                read_key(&store, child, &mut key)?;
-                Ok(ModelStep {
-                    transition,
-                    post_state: StateKey::from_canonical_bytes(key),
-                    delay: None,
-                })
-            },
+            |_, _, child, step| Ok((step.parent, step.occurrence, child)),
         )
         .map_err(witness_error)?;
+        let mut steps = Vec::new();
+        steps
+            .try_reserve_exact(edges.len())
+            .map_err(ModelWitnessError::Allocation)?;
+        for (parent, occurrence, child) in edges {
+            poll_witness(ctx.bounds())?;
+            let transition = relation
+                .retained_label(occurrence, NativeParentOrdinal(parent.index() as u128), ctx)?
+                .transition;
+            let mut key = Vec::new();
+            read_key(&store, child, &mut key)?;
+            steps.push(ModelStep {
+                transition,
+                post_state: StateKey::from_canonical_bytes(key),
+                delay: None,
+            });
+        }
         let undefined = undefined
             .map(|finding| {
                 let mut key = Vec::new();
@@ -473,19 +476,21 @@ impl<K: RetainedKey> RootPublisher<'_, '_, '_, K> {
         }
         let key = self.relation.canonical_key_bytes(row, ctx)?;
         let mut observation = None;
-        let insertion = self
-            .frontier
-            .admit_root(&key, || {
-                self.custody
-                    .try_reserve(1)
-                    .map_err(|_| StoreError::allocation(size_of::<RetainedObservation>()))?;
-                observation = Some(
-                    root.retain_observation()
-                        .map_err(|_| StoreError::allocation(row.bytes().len()))?,
-                );
-                K::retain(&key).map_err(|_| StoreError::allocation(key.len()))
-            })
-            .map_err(root_frontier_failure)?;
+        let mut row_error = None;
+        let result = self.frontier.admit_root(&key, || {
+            self.custody
+                .try_reserve(1)
+                .map_err(|_| StoreError::allocation(size_of::<RetainedObservation>()))?;
+            observation = Some(root.retain_observation().map_err(|error| {
+                row_error = Some(error);
+                StoreError::new(StoreErrorCode::KeyMismatch)
+            })?);
+            K::retain(&key).map_err(|_| StoreError::allocation(key.len()))
+        });
+        if let Some(error) = row_error {
+            return Err(RootStreamError::Projection(error.into()));
+        }
+        let insertion = result.map_err(root_frontier_failure)?;
         if let Insertion::New(id) = insertion {
             self.custody.push(observation);
             if self.selected.is_none() {
@@ -547,11 +552,21 @@ fn expansion_error(error: RowKeyExpansionError) -> Result<ExpansionFailure, Mode
 impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
     type Error = RowKeyExpansionError;
 
+    fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+        if std::mem::replace(&mut self.preflight_done, true) {
+            return Err(checkpoint_fault("discovery-repeated-parent-preflight").into());
+        }
+        Ok(())
+    }
+
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), Self::Error> {
+        if matches!(event, ExpansionEvent::Finding { .. }) == self.preflight_done {
+            return Err(checkpoint_fault("discovery-event-outside-its-parent-phase").into());
+        }
         let step = match event {
             ExpansionEvent::Disabled { .. } => return Ok(()),
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
@@ -581,13 +596,9 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
                 );
             }
         };
-        // Complete the producer visit without publishing later states when
-        // the current parent itself has already established a finding.
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|finding| finding.end == self.parent)
-        {
+        // Complete the producer visit while keeping the first pending
+        // position in the FIFO. Earlier parents can still report findings.
+        if self.selected.is_some() {
             if !step.is_successor_of(
                 self.relation.discovery_key(),
                 self.parent_row,
@@ -762,6 +773,7 @@ fn search<K: RetainedKey>(
             selected: &mut selected,
             horizon: max_depth,
             horizon_cut: &mut horizon_cut,
+            preflight_done: false,
         };
         match relation.expand(row, &context, ctx, &mut scratch, &mut successors) {
             Ok(_summary) => {
@@ -778,7 +790,9 @@ fn search<K: RetainedKey>(
             }
             Err(error) => match expansion_error(error)? {
                 ExpansionFailure::Stopped(stop) => {
-                    exit = DiscoveryExit::Stopped(stop);
+                    if selected.is_none() || fsl_foundation::stop_record::is_interruption(&stop) {
+                        exit = DiscoveryExit::Stopped(stop);
+                    }
                     break;
                 }
                 error => return Err(ModelCheckRefusal::StateUnobservable(error)),
