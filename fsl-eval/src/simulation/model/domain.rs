@@ -6,8 +6,8 @@
 use super::{ModelKeyError, ModelKeyExpansionError};
 use crate::context::EvalContext;
 use filament_exact::{
-    ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType, NodeKey,
-    ObjectReference, Presence, TextType, UnionMember, Value, ValueType,
+    ClockPlaceReference, CollectionKind, CollectionType, FieldValue, IeeeValue, IeeeWidth, Integer,
+    MapType, NodeKey, ObjectReference, Presence, TextType, UnionMember, Value, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{
@@ -46,6 +46,7 @@ use combinations_impl::combinations;
 use combinations_impl::small_binomial;
 
 mod exact_rank;
+mod lowered;
 mod synthesis;
 mod synthesis_text;
 pub use synthesis::{finite_record_domain, FiniteRecordDomain};
@@ -879,7 +880,12 @@ fn take_domain_children(domain: &mut Domain, out: &mut Vec<Domain>) {
             out.push(std::mem::replace(&mut **inner, Domain::Boolean));
         }
         Domain::Space(space) => take_space_children(space, out),
+        Domain::Map { keys, values, .. } => {
+            out.push(std::mem::replace(&mut **keys, Domain::Boolean));
+            out.push(std::mem::replace(&mut **values, Domain::Boolean));
+        }
         Domain::Boolean
+        | Domain::Binary64
         | Domain::SizeInteger { .. }
         | Domain::Int { .. }
         | Domain::CarriedQuantity(_)
@@ -909,6 +915,8 @@ enum Building<'t> {
     Option(&'t ValueType),
     /// A bounded collection's domain; its child is the element's domain.
     Collection(&'t CollectionType),
+    /// A bounded map, with key and value domains in that order.
+    Map(&'t MapType),
     /// `Domain::Space`; its child is the enum's or composite's space.
     Space,
     /// `Space::Plain`; its child is the type's domain.
@@ -936,6 +944,7 @@ struct Builder<'a, 'r, 'v> {
     types: &'a TypeEnvironment,
     orders: &'a RecordOrders,
     visiting: OpenDeclarations<'a>,
+    lowered_action: bool,
 }
 
 impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
@@ -949,6 +958,7 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
             types,
             orders,
             visiting: OpenDeclarations::default(),
+            lowered_action: false,
         }
     }
 
@@ -984,6 +994,11 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
         let leaf = |domain| Ok(Entered::Done(Built::Domain(domain)));
         match value_type {
             ValueType::Boolean => leaf(Domain::Boolean),
+            ValueType::Float(float)
+                if self.lowered_action && float.width() == IeeeWidth::Binary64 =>
+            {
+                leaf(Domain::Binary64)
+            }
             ValueType::BoundedQuantity(bounds) => leaf(self.references.singleton_quantity(bounds)?),
             ValueType::CarriedQuantity(carried) => leaf(self.carried_quantity(carried)?),
             ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
@@ -1141,6 +1156,21 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                 kids.try_push(Want::Domain(collection.element()))
                     .map_err(|_| NoDomain)?;
                 Ok(Entered::Open(Building::Collection(collection)))
+            }
+            ValueType::Map(map) if self.lowered_action => {
+                // Map keys and values have no distinct canonical PathStep.
+                // Do not build a domain which could lend a false path.
+                if self.references.populations.is_some()
+                    || self.references.clock_populations.is_some()
+                {
+                    return Err(NoDomain);
+                }
+                map.bound().ok_or(NoDomain)?;
+                kids.try_push(Want::Domain(map.key()))
+                    .map_err(|_| NoDomain)?;
+                kids.try_push(Want::Domain(map.values()))
+                    .map_err(|_| NoDomain)?;
+                Ok(Entered::Open(Building::Map(map)))
             }
             _ => Err(NoDomain),
         }
@@ -1361,6 +1391,28 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                     },
                 })
             }
+            Building::Map(map) => {
+                let [keys, values] = kids else {
+                    return Err(NoDomain);
+                };
+                let keys = self
+                    .boxed(built_domain(&mut take_built(keys))?)
+                    .ok_or(NoDomain)?;
+                let values = self
+                    .boxed(built_domain(&mut take_built(values))?)
+                    .ok_or(NoDomain)?;
+                let map = self
+                    .references
+                    .values
+                    .borrow_mut()
+                    .copied_map(map)
+                    .ok_or(NoDomain)?;
+                Built::Domain(Domain::Map {
+                    map: self.boxed(map).ok_or(NoDomain)?,
+                    keys,
+                    values,
+                })
+            }
             Building::Space => Built::Domain(Domain::Space(
                 self.boxed(built_space(&mut first(kids)?)?)
                     .ok_or(NoDomain)?,
@@ -1461,11 +1513,22 @@ enum Counting {
     /// An option: the payload's count plus the absent value.
     Option,
     /// A sequence of `min..=max` elements.
-    Sequence { min: u64, max: u64 },
+    Sequence {
+        min: u64,
+        max: u64,
+    },
     /// A set or bag of `min..=max` elements.
-    Combinations { min: u64, max: u64, repeat: bool },
+    Combinations {
+        min: u64,
+        max: u64,
+        repeat: bool,
+    },
     /// An ordered set of `min..=max` distinct elements.
-    Arrangements { min: u64, max: u64 },
+    Arrangements {
+        min: u64,
+        max: u64,
+    },
+    Map(u64, u64),
     /// A union: the number of positions of each member, in order.
     Union(Vec<usize>),
     /// A record or tuple: whether each field, in order, is optional.
@@ -1579,9 +1642,17 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                         max: *max,
                     }
                 }
+                Domain::Map { map, keys, values } => {
+                    kids.try_push(Counted::Domain(keys)).map_err(|_| NoDomain)?;
+                    kids.try_push(Counted::Domain(values))
+                        .map_err(|_| NoDomain)?;
+                    let bound = map.bound().ok_or(NoDomain)?;
+                    Counting::Map(bound.minimum(), bound.maximum())
+                }
                 leaf => {
                     let count = match leaf {
                         Domain::Boolean => 2,
+                        Domain::Binary64 => 1u128 << 64,
                         Domain::SizeInteger { bits } => (1_u128 << (u32::from(*bits) + 1)) - 1,
                         Domain::Int { len, .. } => *len,
                         Domain::CarriedQuantity(domain) => domain.len(self.origins)?,
@@ -1606,7 +1677,8 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                         | Domain::Option { .. }
                         | Domain::Sequence { .. }
                         | Domain::Combinations { .. }
-                        | Domain::Arrangements { .. } => unreachable!("non-leaves handled above"),
+                        | Domain::Arrangements { .. }
+                        | Domain::Map { .. } => unreachable!("non-leaves handled above"),
                     };
                     return self.remember(key, count).map(Entered::Done);
                 }
@@ -1689,6 +1761,10 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                 }
                 total
             }
+            Counting::Map(min, max) => {
+                let values = kids.get(1).copied().ok_or(NoDomain)?;
+                lowered::map_entries_size(first, values, min, max, self.origins).ok_or(NoDomain)?
+            }
             Counting::Union(members) => {
                 let mut total = 0u128;
                 let mut kids = kids.iter();
@@ -1768,6 +1844,8 @@ enum Ranking<'d> {
     Option(&'d ValueType),
     /// A collection of this type, one child per element in order.
     Collection(&'d CollectionType),
+    /// A map with interleaved key/value children in entry order.
+    Map(&'d MapType),
     /// A union value of this member, one child per position in order.
     Union(&'d UnionMember),
     /// A record or tuple of this declaration; for each slot in slot order,
@@ -1891,6 +1969,12 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 1 => Some(Value::Boolean(true)),
                 _ => None,
             }),
+            Domain::Binary64 => leaf(
+                u64::try_from(index)
+                    .ok()
+                    .map(IeeeValue::binary64)
+                    .map(Value::Float),
+            ),
             Domain::SizeInteger { bits } => {
                 let value =
                     size_integer_nth_selected(*bits, index, &mut self.origins.values.borrow_mut());
@@ -1944,6 +2028,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                     .map_err(|_| PastEnd)?;
                 Ok(Entered::Open(Ranking::Same))
             }
+            Domain::Map { map, keys, values } => self.map(map, keys, values, index, kids),
             Domain::Sequence {
                 collection,
                 element,
@@ -2306,6 +2391,19 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                         .collection_value(collection, elements)
                         .ok_or(PastEnd)?
                 }
+                Ranking::Map(map) => {
+                    let mut entries =
+                        value_capacity(self.origins, child_count / 2).ok_or(PastEnd)?;
+                    while let Some(key) = values.next() {
+                        let value = values.next().ok_or(PastEnd)?;
+                        value_push(self.origins, &mut entries, (key, value)).ok_or(PastEnd)?;
+                    }
+                    self.origins
+                        .values
+                        .borrow_mut()
+                        .map_value(map, entries)
+                        .ok_or(PastEnd)?
+                }
                 Ranking::Union(member) => {
                     let mut payload = value_capacity(self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
@@ -2594,6 +2692,8 @@ pub(super) enum Domain {
         populations: Vec<NodeKey>,
     },
     Boolean,
+    /// Every binary64 bit pattern in the native provider's unsigned bit order.
+    Binary64,
     /// An unbounded integer type restricted to FR-190's size-ordered `S_b`.
     SizeInteger {
         bits: u8,
@@ -2637,6 +2737,13 @@ pub(super) enum Domain {
         element: Box<Domain>,
         min: u64,
         max: u64,
+    },
+    /// A bounded map by entry count, ascending key rank combination and
+    /// lexicographic value ranks.
+    Map {
+        map: Box<MapType>,
+        keys: Box<Domain>,
+        values: Box<Domain>,
     },
     /// A bounded FR-141 text domain in FR-804 retained-value order.
     Text(TextType),
@@ -2690,12 +2797,43 @@ impl Domain {
         types: &TypeEnvironment,
         orders: &RecordOrders,
     ) -> Result<Option<Self>, ModelKeyExpansionError> {
-        let mut builder = Builder::new(references, types, orders);
+        Self::from_builder(value_type, Builder::new(references, types, orders))
+    }
+
+    fn from_builder<'a>(
+        value_type: &'a ValueType,
+        mut builder: Builder<'a, '_, '_>,
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
+        let references = builder.references;
         let domain = match references.fold(&mut builder, Want::Domain(value_type)) {
             Some(Built::Domain(domain)) => Some(domain),
             Some(Built::Space(_)) | None => None,
         };
         references.finish(domain)
+    }
+
+    /// Build the finite domain of a qualified packed CPU action. The ordinary
+    /// evaluator retains its existing domain admission rules.
+    #[implements("FR-1070-AC-1", "FR-1070-AC-13", "FR-120-AC-28")]
+    pub(super) fn of_bounded_for_lowered_action(
+        value_type: &ValueType,
+        references: &ReferenceDomains<'_>,
+        types: &TypeEnvironment,
+        orders: &RecordOrders,
+        max_value_bits: Option<u8>,
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
+        if matches!(value_type, ValueType::Integer) {
+            return Self::of_bounded_with_references(
+                value_type,
+                references,
+                types,
+                orders,
+                max_value_bits,
+            );
+        }
+        let mut builder = Builder::new(references, types, orders);
+        builder.lowered_action = true;
+        Self::from_builder(value_type, builder)
     }
 
     /// The domain of `value_type` under FR-190's size bound for an otherwise

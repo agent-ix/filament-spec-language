@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Count and seek bounded map domains without building the candidate product.
+
+use filament_exact::{MapType, Value};
+use fsl_foundation::walk::{Entered, Kids};
+use ix_trace_rs::implements;
+
+use super::{
+    combinations_selected, value_capacity, value_poll, value_push, ChoiceOrigins, Counted, Domain,
+    PastEnd, RankPath, Ranked, Ranking, Unranker,
+};
+
+fn count_limit(keys: u128, max: u64) -> u64 {
+    max.min(u64::try_from(keys).unwrap_or(u64::MAX))
+}
+
+fn value_combinations(values: u128, entries: u64) -> u128 {
+    // The result for a base above one already saturates at exponent 128.
+    values.saturating_pow(u32::try_from(entries).unwrap_or(u32::MAX))
+}
+
+#[implements("FR-120-AC-28", "FR-1070-AC-1")]
+pub(super) fn map_entries_size(
+    keys: u128,
+    values: u128,
+    min: u64,
+    max: u64,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<u128> {
+    if values == 0 {
+        return Some(u128::from(min == 0));
+    }
+    let mut size = 0u128;
+    for count in min..=count_limit(keys, max) {
+        value_poll(origins)?;
+        let combinations = combinations_selected(keys, u128::from(count), false, origins)?;
+        size = size.saturating_add(combinations.saturating_mul(value_combinations(values, count)));
+        if size == u128::MAX {
+            break;
+        }
+    }
+    Some(size)
+}
+
+impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
+    #[implements("FR-120-AC-28", "FR-1070-AC-1")]
+    pub(super) fn map(
+        &mut self,
+        map: &'d MapType,
+        keys: &'d Domain,
+        values: &'d Domain,
+        mut index: u128,
+        kids: &mut Kids<'_, '_, (Ranked<'d>, RankPath<'d>)>,
+    ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
+        let key_count = self.counted(Counted::Domain(keys))?;
+        let value_count = self.counted(Counted::Domain(values))?;
+        let bound = map.bound().ok_or(PastEnd)?;
+        if value_count == 0 {
+            return if bound.minimum() == 0 && index == 0 {
+                Ok(Entered::Open(Ranking::Map(map)))
+            } else {
+                Err(PastEnd)
+            };
+        }
+        let maximum = count_limit(key_count, bound.maximum());
+        let mut count = bound.minimum();
+        let value_space = loop {
+            if count > maximum {
+                return Err(PastEnd);
+            }
+            value_poll(self.origins).ok_or(PastEnd)?;
+            let value_space = value_combinations(value_count, count);
+            let combinations =
+                combinations_selected(key_count, u128::from(count), false, self.origins)
+                    .ok_or(PastEnd)?;
+            let block = combinations.saturating_mul(value_space);
+            if index < block {
+                break value_space;
+            }
+            index -= block;
+            count = count.checked_add(1).ok_or(PastEnd)?;
+        };
+        let mut key_rank = index / value_space;
+        let mut value_rank = index % value_space;
+        let mut digits = value_capacity(self.origins, usize::try_from(count).map_err(|_| PastEnd)?)
+            .ok_or(PastEnd)?;
+        for _ in 0..count {
+            value_poll(self.origins).ok_or(PastEnd)?;
+            value_push(self.origins, &mut digits, value_rank % value_count).ok_or(PastEnd)?;
+            value_rank /= value_count;
+        }
+
+        let mut least = 0;
+        for (position, digit) in digits.into_iter().rev().enumerate() {
+            let left = u128::from(count) - position as u128 - 1;
+            let key = combination_key(key_count, left, least, &mut key_rank, self.origins)?;
+            least = key + 1;
+            // Admission paths have no map key/value step. The lowered domain
+            // uses plain reference domains and does not invent path custody.
+            kids.try_push((Ranked::Domain(keys, key), RankPath::none()))
+                .map_err(|_| PastEnd)?;
+            kids.try_push((Ranked::Domain(values, digit), RankPath::none()))
+                .map_err(|_| PastEnd)?;
+        }
+        Ok(Entered::Open(Ranking::Map(map)))
+    }
+}
+
+fn combination_key(
+    key_count: u128,
+    left: u128,
+    mut least: u128,
+    rank: &mut u128,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Result<u128, PastEnd> {
+    value_poll(origins).ok_or(PastEnd)?;
+    if left == 0 {
+        let key = least
+            .checked_add(*rank)
+            .filter(|key| *key < key_count)
+            .ok_or(PastEnd)?;
+        *rank = 0;
+        return Ok(key);
+    }
+    let width = left + 1;
+    let total = combinations_selected(key_count - least, width, false, origins).ok_or(PastEnd)?;
+    if total < u128::MAX {
+        // Among the combinations at or beyond least, those with a first
+        // member below candidate form the prefix total - C(keys - candidate).
+        let mut upper = key_count - left;
+        let mut lower = least;
+        while upper - lower > 1 {
+            let candidate = lower + (upper - lower) / 2;
+            let tail = combinations_selected(key_count - candidate, width, false, origins)
+                .ok_or(PastEnd)?;
+            if total - tail <= *rank {
+                lower = candidate;
+            } else {
+                upper = candidate;
+            }
+        }
+        let tail =
+            combinations_selected(key_count - lower, width, false, origins).ok_or(PastEnd)?;
+        *rank -= total - tail;
+        return Ok(lower);
+    }
+    // Subtracting saturated counts cannot recover a prefix. In the
+    // saturated region, walk the exact blocks until the selected key.
+    while least < key_count - left {
+        let block =
+            combinations_selected(key_count - least - 1, left, false, origins).ok_or(PastEnd)?;
+        if *rank < block {
+            return Ok(least);
+        }
+        *rank -= block;
+        least += 1;
+    }
+    Err(PastEnd)
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_exact::{CardinalityBound, FloatType, IeeeWidth, Integer, ValueType};
+    use ix_trace_rs::trace;
+
+    use super::super::{roomy, RecordOrders, ReferenceDomains};
+    use super::*;
+    use crate::context::EvalContext;
+
+    fn qualified(ty: &ValueType, eval: &EvalContext<'_>) -> Option<Domain> {
+        let types = roomy::environment([], []).expect("admitted environment");
+        Domain::of_bounded_for_lowered_action(
+            ty,
+            &ReferenceDomains::plain(&[], &[], eval),
+            &types,
+            &RecordOrders::new(),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn map_type(keys: ValueType, values: ValueType, min: u64, max: u64) -> ValueType {
+        roomy::map_type(
+            MapType::new(keys, values, Some(CardinalityBound::new(min, max).unwrap()))
+                .expect("leaf key"),
+        )
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1070-AC-13")]
+    fn lowered_action_domain_preserves_binary64_patterns_inside_an_option() {
+        let binary64 = ValueType::Float(FloatType::exact(IeeeWidth::Binary64));
+        let optional = roomy::option_type(binary64);
+        roomy::run(|eval| {
+            let domain = qualified(&optional, eval).unwrap();
+            assert_eq!(domain.len(eval).unwrap(), (1_u128 << 64) + 1);
+            let Some(Value::Option(none)) = domain.nth(0, eval).unwrap() else {
+                panic!("expected the absent option");
+            };
+            assert!(none.payload().is_none());
+            for bits in [0, 1 << 63, 0x7ff8_0000_0000_0001, u64::MAX] {
+                let Some(Value::Option(some)) = domain.nth(u128::from(bits) + 1, eval).unwrap()
+                else {
+                    panic!("expected a present option");
+                };
+                let Some(Value::Float(value)) = some.payload() else {
+                    panic!("expected a Binary64 payload");
+                };
+                assert_eq!(value.bits(), bits);
+                assert_eq!(value.width(), IeeeWidth::Binary64);
+            }
+            assert!(domain
+                .nth(domain.len(eval).unwrap(), eval)
+                .unwrap()
+                .is_none());
+        });
+    }
+
+    #[test]
+    #[trace("FR-120-AC-28", "FR-1070-AC-1")]
+    fn lowered_action_domain_orders_bounded_maps_by_size_keys_and_values() {
+        let map = map_type(ValueType::Boolean, ValueType::Boolean, 0, 5);
+        let expected = [
+            vec![],
+            vec![(false, false)],
+            vec![(false, true)],
+            vec![(true, false)],
+            vec![(true, true)],
+            vec![(false, false), (true, false)],
+            vec![(false, false), (true, true)],
+            vec![(false, true), (true, false)],
+            vec![(false, true), (true, true)],
+        ];
+        roomy::run(|eval| {
+            let domain = qualified(&map, eval).unwrap();
+            assert_eq!(domain.len(eval).unwrap(), expected.len() as u128);
+            for (rank, expected) in expected.iter().enumerate() {
+                let Some(Value::Map(value)) = domain.nth(rank as u128, eval).unwrap() else {
+                    panic!("expected map value at rank {rank}");
+                };
+                let entries: Vec<_> = value
+                    .entries()
+                    .iter()
+                    .map(|(key, value)| {
+                        let (Value::Boolean(key), Value::Boolean(value)) = (key, value) else {
+                            panic!("expected a Boolean pair");
+                        };
+                        (*key, *value)
+                    })
+                    .collect();
+                assert_eq!(&entries, expected);
+            }
+            assert!(domain.nth(expected.len() as u128, eval).unwrap().is_none());
+            let types = roomy::environment([], []).unwrap();
+            assert!(Domain::of(&map, &[], &types, &RecordOrders::new(), eval)
+                .unwrap()
+                .is_none());
+        });
+    }
+
+    #[test]
+    #[trace("FR-120-AC-28", "FR-1070-AC-1", "FR-1070-AC-13")]
+    fn lowered_action_domain_seeks_nested_maps_at_large_key_ranks() {
+        let keys = ValueType::Int(roomy::interval(
+            Integer::from(0_i64),
+            Integer::from(999_999_i64),
+        ));
+        let inner = map_type(ValueType::Boolean, ValueType::Boolean, 0, 1);
+        let outer = map_type(keys, inner, 2, 2);
+        roomy::run(|eval| {
+            let domain = qualified(&outer, eval).unwrap();
+            let count = 499_999_500_000 * 25;
+            assert_eq!(domain.len(eval).unwrap(), count);
+            let Some(Value::Map(last)) = domain.nth(count - 1, eval).unwrap() else {
+                panic!("expected the last outer map");
+            };
+            assert_eq!(last.entries().len(), 2);
+            for ((key, mapped), expected) in last.entries().iter().zip([999_998_i64, 999_999]) {
+                let (Value::Integer(key), Value::Map(mapped)) = (key, mapped) else {
+                    panic!("expected an Integer key and nested map");
+                };
+                assert_eq!(key.to_i128(), Some(i128::from(expected)));
+                assert!(matches!(
+                    mapped.entries(),
+                    [(Value::Boolean(true), Value::Boolean(true))]
+                ));
+            }
+        });
+    }
+}
