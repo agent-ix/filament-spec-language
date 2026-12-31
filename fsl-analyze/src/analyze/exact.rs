@@ -3185,6 +3185,7 @@ fn run_timed_mean<'a>(
         ProbBuild::Partial {
             product,
             lower_product,
+            ..
         } => (product, Some(lower_product)),
         ProbBuild::ActivationFrontier { .. } => return not_yet(NOT_YET),
         ProbBuild::Undefined(path) => {
@@ -4555,6 +4556,7 @@ fn admit_subjects<'a>(
 struct Built {
     product: ProbProduct,
     lower_product: Option<ProbProduct>,
+    unique_draw_successors: bool,
     monitor: Option<PropertyMonitor>,
 }
 
@@ -4583,13 +4585,14 @@ fn resolve_build(
             return stop(document_failure_at_claim(error, subject, claim, exec));
         }
     }
-    let (product, lower_product, monitor) = match built {
-        (ProbBuild::Built(product), monitor) => (product, None, monitor),
+    let (product, lower_product, unique_draw_successors, monitor) = match built {
+        (ProbBuild::Built(product), monitor) => (product, None, false, monitor),
         (ProbBuild::ActivationFrontier { .. }, _) => return stop(not_yet(NOT_YET)),
         (
             ProbBuild::Partial {
                 product,
                 lower_product,
+                unique_draw_successors,
             },
             monitor,
         ) => {
@@ -4623,7 +4626,7 @@ fn resolve_build(
                 }
                 return stop(max_states_limit(&limits, subject, exec));
             }
-            (product, Some(lower_product), monitor)
+            (product, Some(lower_product), unique_draw_successors, monitor)
         }
         (ProbBuild::Undefined(path), monitor) => {
             return stop(undefined::run(
@@ -4643,6 +4646,7 @@ fn resolve_build(
     Ok(Built {
         product,
         lower_product,
+        unique_draw_successors,
         monitor,
     })
 }
@@ -4652,6 +4656,7 @@ fn resolve_build(
 struct Prepared {
     product: ProbProduct,
     lower_product: Option<ProbProduct>,
+    unique_draw_successors: bool,
     first_start: crate::exact_probabilistic::ProbStateId,
     starts: Vec<crate::exact_probabilistic::ProbStateId>,
     target: Vec<bool>,
@@ -4679,6 +4684,7 @@ fn prepare(
     let Built {
         product,
         lower_product,
+        unique_draw_successors,
         monitor,
     } = built;
     let solve_product = lower_product.as_ref().unwrap_or(&product);
@@ -4724,6 +4730,7 @@ fn prepare(
         Prepared {
             product,
             lower_product,
+            unique_draw_successors,
             first_start,
             starts,
             target,

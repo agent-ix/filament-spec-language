@@ -32,7 +32,7 @@ use ix_trace_rs::implements;
 
 use super::arithmetic;
 use super::model_graph::{self, charge, poll, Built, Graph, Question, Reading, Scope};
-use crate::exact_probabilistic::{ItemExec, Q};
+use crate::exact_probabilistic::{ItemExec, ProbProduct, Q};
 
 /// The largest rank a document may carry (2^53 - 1).
 const MAX_RANK: u64 = 9_007_199_254_740_991;
@@ -169,6 +169,62 @@ fn may_retry(error: &ProbabilityDocumentError) -> bool {
             | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle)
     ) || matches!(error, ProbabilityDocumentError::Build(issue)
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
+}
+
+/// Validate the original first-hit costs retained by the lower completion,
+/// including the cost of a draw whose post-state was omitted.
+#[implements("FR-201-AC-45", "FR-1042-AC-11", "FR-1042-AC-25")]
+pub(super) fn validate_partial_costs(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    completion: &ProbProduct,
+    target: &[bool],
+    limits: ProbabilityDocumentLimits,
+    item: &ItemExec<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    let ProbForm::ExpectedReward { reward, .. } = &claim.form() else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let unit = match system.reward_value_type(claim.subject(), reward.as_str()) {
+        Some(ValueType::Integer | ValueType::Int(_)) => None,
+        Some(ValueType::Quantity(unit)) => Some(unit),
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    if completion.states.len() != target.len() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    for edge in &completion.edges {
+        item.poll().map_err(ProbabilityDocumentError::Stopped)?;
+        let from_target = target
+            .get(edge.from.index())
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        if *from_target || edge.probability.is_zero() {
+            continue;
+        }
+        let Some((_, value)) = edge.rewards.iter().find(|(name, _)| name == reward) else {
+            continue;
+        };
+        let (numerator, denominator_bits) = match (value, &unit) {
+            (Value::Integer(value), None) => (value, 1),
+            (Value::Quantity(value), Some(unit)) if value.unit() == *unit => (
+                value.magnitude().numerator(),
+                value.magnitude().denominator().magnitude_bits(),
+            ),
+            _ => return Err(ProbabilityDocumentError::Unsupported),
+        };
+        let actual = numerator.magnitude_bits().max(denominator_bits);
+        if actual > limits.scalar_bits {
+            return Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::RationalBits,
+                bound: limits.scalar_bits,
+                actual,
+            });
+        }
+        if numerator.is_negative() {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn claim_subject_error(

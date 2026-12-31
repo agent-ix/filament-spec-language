@@ -1241,6 +1241,11 @@ pub enum ProbBuild {
         /// A solver-only product that sends omitted successor mass to the
         /// objective's least continuation value.
         lower_product: ProbProduct,
+        /// The untimed builder established that every positive draw in the
+        /// prefix had one source successor.
+        /// The completion hides the destinations of omitted draws, so this
+        /// fact must be retained before those draws are redirected.
+        unique_draw_successors: bool,
     },
     /// The first product state, in breadth-first order, at which the claim
     /// reads an undefined value.

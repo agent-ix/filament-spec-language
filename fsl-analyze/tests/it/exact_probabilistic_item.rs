@@ -541,6 +541,40 @@ fn ordinary_partial_step_quantile_retains_shifted_bounds() {
     assert!(terminal.exact_certificate_document().is_none());
 }
 
+#[trace("FR-1042-AC-11", "FR-1042-AC-25")]
+#[test]
+fn ordinary_partial_expected_reward_keeps_omitted_draw_cost() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Workload using inf on M over (m: M::Msg) under Even on origin \
+         { expected accumulate cost until holds(m.delivered) >= 1 }\n\
+         probabilistic Schedulers using inf on M over (m: M::Msg) under every scheduler on origin \
+         { expected accumulate cost until holds(m.delivered) >= 1 }",
+    ));
+    for claim in ["Workload", "Schedulers"] {
+        let limits = ModelCheckLimits {
+            limits: ExplorationLimits::default().with_max_states(1),
+            ..ModelCheckLimits::default()
+        };
+        let ordinary = settle_with_evidence(&world, claim, limits, EvidenceMode::Off);
+        let terminal = ordinary.terminal().expect("the partial reward settles");
+        let TerminalValue::Proved {
+            basis:
+                ProofBasis::ValueBounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Infinity,
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary partial expected reward {claim}: {terminal:?}");
+        };
+        assert_eq!(lower.value(), &ratio(1, 1));
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+}
+
 #[trace("TC-763", "FR-281-AC-6")]
 #[test]
 fn a_state_budget_of_one_settles_incomplete() {

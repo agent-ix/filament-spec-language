@@ -151,6 +151,7 @@ pub(super) fn run<'item>(
             ProbBuild::Partial {
                 product,
                 lower_product,
+                ..
             },
             _,
         )) => {

@@ -4416,6 +4416,7 @@ fn partial(result: Result<ProbBuild, ProductRefusal>) -> (ProbProduct, ProbProdu
         Ok(ProbBuild::Partial {
             product,
             lower_product,
+            ..
         }) => (product, lower_product),
         other => panic!("expected a partial product: {other:?}"),
     }
@@ -7209,6 +7210,7 @@ fn value_lines(build: &ProbBuild) -> String {
         ProbBuild::Partial {
             product,
             lower_product,
+            ..
         } => {
             product_lines(&mut out, product);
             product_lines(&mut out, lower_product);

@@ -38,6 +38,13 @@ fn settle_with_budget_mode(
     let mut request = world.request(claim, ModelCheckLimits::default());
     request.limits.max_precision_bits = 16;
     request.limits.max_rational_bits = max_rational_bits;
+    settle_fair_request(request, mode)
+}
+
+fn settle_fair_request(
+    mut request: fsl_analyze::exact_probabilistic::ProductRequest<'_>,
+    mode: EvidenceMode,
+) -> AnalyzeRecord {
     if !mode.is_checked() {
         request.limits.document.bytes = 1;
     }
@@ -339,6 +346,54 @@ fn a_partial_fair_product_settles_no_precision_budget() {
             "{claim}: {record:#?}"
         );
     }
+}
+
+#[trace("FR-1041-AC-9", "FR-1042-AC-11")]
+#[test]
+fn ordinary_partial_fair_reachability_keeps_only_a_sound_lower_bound() {
+    let world = World::new(&prob_world::fair_retry_weighted(
+        1,
+        1,
+        1,
+        "probabilistic Partial using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(1,4) [ eventually holds(w.g) ] }\n\
+         probabilistic NeedsStates using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(1,3) [ eventually holds(w.g) ] }",
+    ));
+    let mut proof = world.request("Partial", ModelCheckLimits::default());
+    proof.limits.model.limits.max_states = 3;
+    let ordinary = settle_fair_request(proof, EvidenceMode::Off);
+    let terminal = ordinary.terminal().expect("the fair lower proof settles");
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: fsl_replay::ExactBound::Finite(upper),
+                exploration: fsl_replay::BoundsExploration::Partial,
+                ..
+            },
+        certification: fsl_replay::Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary fair lower proof: {terminal:?}");
+    };
+    assert_eq!(lower.value(), &ratio(1, 3));
+    assert_eq!(upper.value(), &ratio(1, 1));
+    assert!(terminal.exact_certificate_document().is_none());
+
+    let mut stopped = world.request("NeedsStates", ModelCheckLimits::default());
+    stopped.limits.model.limits.max_states = 3;
+    stopped.limits.max_rational_bits = 1;
+    stopped.limits.max_precision_bits = 16;
+    let stopped = settle_fair_request(stopped, EvidenceMode::Off);
+    assert!(matches!(
+        stopped.terminal().expect("the partial item settles").value().incomplete_cause(),
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(3)
+    ));
 }
 
 /// FR-1041-AC-9: past a two-bit budget, `R`'s fair witness (path mass 3/4)

@@ -13,8 +13,8 @@ use crate::analyze::{AnalyzePhase, AnalyzePhaseObservation, AnalyzePhaseObserver
 use super::{
     accounting, admit_subjects, bounded_solve_failure, broken, build_product, build_refusal,
     candidate, claim_interval_ends, claim_subject, document_failure_at_claim, fairness_records,
-    graph_failure_at_claim, optional_monitor, ordinary, prepare, refute, resolve_build,
-    reward_admission, settle_certificate, settle_fair_proved, settle_interval_claim,
+    graph_failure_at_claim, max_states_limit, optional_monitor, ordinary, prepare, refute,
+    resolve_build, reward_admission, settle_certificate, settle_fair_proved, settle_interval_claim,
     settle_partial_lower, solve, stop, verdict, Budget, ClaimSystem, ExactReport, ExtRational,
     Interval, ItemExec, ModelSystem, Prepared, ProductCx, ProductRefusal, ProductRequest,
     PropertyMonitor, Settling, Shape, Solution, Step,
@@ -151,34 +151,34 @@ pub(super) fn run_product<'a>(
         Err(report) => return *report,
     };
     let complete = prep.lower_product.is_none();
-    let partial_probability = !complete
-        && !shape.fair_eventual
-        && matches!(shape.bound, Bound::AtLeast(_))
-        && matches!(
-            cx.claim.form(),
-            ProbForm::Reach {
-                target: ReachTarget::Eventually(_),
-                ..
-            }
-        );
-    if !exec.evidence_mode().is_checked() && holds && (complete || partial_probability) {
+    let ordinary = !exec.evidence_mode().is_checked();
+    if ordinary && !complete && (!holds || !matches!(shape.bound, Bound::AtLeast(_))) {
+        return max_states_limit(&cx.limits, cx.subject(), exec);
+    }
+    if ordinary && holds {
         let _validation = AnalyzePhase::ExactValidation.begin(phases);
-        let values = match solution.interval.as_ref() {
-            Some(interval) => OrdinaryValues::Interval(interval),
-            None => OrdinaryValues::Product(&solution.values),
+        let native = match ordinary_partial_admitted(&cx, &shape, &prep, admitted.system.as_ref()) {
+            Ok(native) => native,
+            Err(report) => return *report,
         };
-        return match ordinary_product_proof(
-            &cx,
-            &shape,
-            &prep,
-            admitted.system.as_ref(),
-            monitor,
-            values,
-            start,
-        ) {
-            Ok(report) => report,
-            Err(report) => *report,
-        };
+        if native {
+            let values = match solution.interval.as_ref() {
+                Some(interval) => OrdinaryValues::Interval(interval),
+                None => OrdinaryValues::Product(&solution.values),
+            };
+            return match ordinary_product_proof(
+                &cx,
+                &shape,
+                &prep,
+                admitted.system.as_ref(),
+                monitor,
+                values,
+                start,
+            ) {
+                Ok(report) => report,
+                Err(report) => *report,
+            };
+        }
     }
     let check = exec.evidence_mode().is_checked() || (holds && prep.lower_product.is_some());
     let sys = match ClaimSystem::admit(&cx, admitted.system, check, exec) {
@@ -231,6 +231,71 @@ pub(super) fn run_product<'a>(
         return settle_interval_claim(&at, interval, monitor, exec, accounting);
     }
     settle_certificate(&at, monitor, &mut candidate_budget, exec, accounting)
+}
+
+/// Keep the checked partial route when the represented source falls outside
+/// its lower-proof profile. The completion retains the mass and cost of each
+/// omitted draw at the objective's least continuation.
+#[implements("FR-1041-AC-9", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+fn ordinary_partial_admitted(
+    cx: &ProductCx<'_>,
+    shape: &Shape<'_>,
+    prep: &Prepared,
+    system: Option<&ModelSystem<'_>>,
+) -> Step<bool> {
+    let Some(completion) = prep.lower_product.as_ref() else {
+        return Ok(true);
+    };
+    let Bound::AtLeast(threshold) = shape.bound else {
+        return Ok(false);
+    };
+    let eventual = matches!(
+        cx.claim.form(),
+        ProbForm::Reach {
+            target: ReachTarget::Eventually(_),
+            ..
+        }
+    );
+    if eventual && !shape.fair_eventual {
+        return Ok(true);
+    }
+    if !prep.unique_draw_successors {
+        return Ok(false);
+    }
+    if eventual && shape.fair_eventual {
+        let one = cx.exec.one().map_err(|failure| {
+            Box::new(match failure {
+                super::Fail::Stopped(record) => super::stopped(&record),
+                super::Fail::Kernel(_) => broken(),
+            })
+        })?;
+        return Ok(!threshold.is_zero()
+            && !threshold.numerator().is_negative()
+            && ordinary::compare(cx.exec, threshold, &one)?.is_lt());
+    }
+    if shape.expected_reward {
+        let Some(system) = system else {
+            return stop(broken());
+        };
+        reward_admission::validate_partial_costs(
+            system,
+            cx.claim,
+            completion,
+            &prep.target,
+            shape.document_limits,
+            cx.exec,
+        )
+        .map_err(|error| {
+            Box::new(document_failure_at_claim(
+                error,
+                cx.subject(),
+                cx.claim,
+                cx.exec,
+            ))
+        })?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 type StationaryRoots = (
@@ -473,7 +538,7 @@ fn ordinary_product_proof<'a>(
             entries,
             reductions: Vec::new(),
         };
-        return settle_ordinary_product(cx, prep, basis, interval.method, system);
+        return settle_ordinary_product(cx, shape, prep, basis, interval.method, system);
     }
     let Some(value) = selected else {
         return stop(broken());
@@ -487,17 +552,20 @@ fn ordinary_product_proof<'a>(
         precision_bits: cx.limits.max_precision_bits,
         sweeps: cx.limits.max_iterations,
     };
-    settle_ordinary_product(cx, prep, basis, method, system)
+    settle_ordinary_product(cx, shape, prep, basis, method, system)
 }
 
 fn settle_ordinary_product(
     cx: &ProductCx<'_>,
+    shape: &Shape<'_>,
     prep: &Prepared,
     basis: fsl_replay::ProofBasis,
     method: fsl_replay::BoundsMethod,
     system: &ModelSystem<'_>,
 ) -> Step<EngineReport> {
-    let basis = if prep.lower_product.is_some() {
+    let basis = if prep.lower_product.is_some() && shape.expected_reward {
+        ordinary::partial_lower_basis(basis, method, None, cx.exec)?
+    } else if prep.lower_product.is_some() {
         let one = cx.exec.one().map_err(|failure| {
             Box::new(match failure {
                 super::Fail::Stopped(record) => super::stopped(&record),
