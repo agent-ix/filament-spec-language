@@ -10,6 +10,25 @@ use ix_trace_rs::implements;
 use super::canonical::CanonicalKeyProjection;
 use super::{stop, EvalContext, ExpansionFailure, NativeRowOrdinal, BROKEN};
 
+const PREFERRED_MEMORY_BYTES: usize = 32 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    static MEMORY_BOUND: std::cell::Cell<usize> = const { std::cell::Cell::new(PREFERRED_MEMORY_BYTES) };
+}
+
+#[cfg(test)]
+pub(super) fn with_memory_bound_for_test<T>(bytes: usize, run: impl FnOnce() -> T) -> T {
+    struct Reset(usize);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            MEMORY_BOUND.set(self.0);
+        }
+    }
+    let _reset = Reset(MEMORY_BOUND.replace(bytes));
+    run()
+}
+
 pub(super) struct OrderedSuccessors<T> {
     entries: Vec<Successor<T>>,
     resident_bytes: usize,
@@ -32,11 +51,14 @@ impl<T> OrderedSuccessors<T> {
     }
 
     pub(super) fn needs_run(&self, next_payload: usize, eval: &EvalContext<'_>) -> bool {
-        const PREFERRED_MEMORY_BYTES: usize = 32 * 1024;
+        #[cfg(test)]
+        let preferred = MEMORY_BOUND.get();
+        #[cfg(not(test))]
+        let preferred = PREFERRED_MEMORY_BYTES;
         let entry = std::mem::size_of::<Successor<T>>().saturating_add(next_payload);
         let needed = entry.saturating_add(super::ordered_runs::OrderedRuns::WORKSPACE_BYTES) as u64;
         !self.entries.is_empty()
-            && (self.resident_bytes.saturating_add(entry) > PREFERRED_MEMORY_BYTES
+            && (self.resident_bytes.saturating_add(entry) > preferred
                 || eval.builder().bound().saturating_sub(eval.builder().live()) < needed)
     }
 
