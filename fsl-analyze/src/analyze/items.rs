@@ -657,7 +657,8 @@ fn settle_model_item_inner(
                     phases,
                 };
                 let (record, system) = match run.into_bound_outcome() {
-                    Ok(bound) => bound.with_parts(|subject, claim, system, outcome, _history| {
+                    Ok(bound) => {
+                        let (subject, claim, system, outcome) = bound.into_parts();
                         let record = settlement.settle_outcome(
                             Some(subject),
                             claim,
@@ -666,7 +667,7 @@ fn settle_model_item_inner(
                             false,
                         );
                         (record, Some(system))
-                    }),
+                    }
                     Err(run) => {
                         let (outcome, system) = run.into_legacy_parts();
                         let (outcome, confirm_finding) = match outcome {

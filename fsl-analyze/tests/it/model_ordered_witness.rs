@@ -120,23 +120,17 @@ fn check_ordered_with_options<R>(
 
 fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample {
     check_ordered(roots, 2, None, |bound, receiver_text| {
-        bound.with_parts(|_subject, _claim, _system, outcome, history| {
-            assert!(matches!(
-                outcome,
-                RuntimeOutcome::Exploration(ModelCheckOutcome::Violated { .. })
-            ));
-            let history = history.expect("the selected finding retains its issuing history");
-            let witness = history
-                .selected_end()
-                .expect("the selected endpoint belongs to this history")
-                .reconstruct()
-                .expect("the issuing history reconstructs its selected witness");
-            assert!(witness.prefix.iter().all(|step| {
-                step.transition.receiver() == Some(receiver_text)
-                    && step.transition.arguments().is_empty()
-            }));
-            witness
-        })
+        let (_, claim, _, outcome) = bound.into_parts();
+        assert!(claim.is_some());
+        let RuntimeOutcome::Exploration(ModelCheckOutcome::Violated { counterexample, .. }) = outcome
+        else {
+            panic!("expected the selected concrete finding: {outcome:?}");
+        };
+        assert!(counterexample.prefix.iter().all(|step| {
+            step.transition.receiver() == Some(receiver_text)
+                && step.transition.arguments().is_empty()
+        }));
+        *counterexample
     })
 }
 
@@ -190,17 +184,14 @@ fn explorer_handoff_settles_all_roots_before_their_children() {
 #[test]
 fn explorer_handoff_preserves_the_requested_depth_horizon() {
     check_ordered(&[("root", 0)], 2, Some(1), |bound, _| {
-        bound.with_parts(|_, _, _, outcome, history| {
-            assert!(history.is_none());
-            let RuntimeOutcome::Exploration(ModelCheckOutcome::BoundReached { depth, stats }) =
-                outcome
-            else {
-                panic!("expected the requested horizon: {outcome:?}");
-            };
-            assert_eq!(depth, 1);
-            assert_eq!(stats.product_states, 2);
-            assert_eq!(stats.product_edges, 1);
-        });
+        let (_, _, _, outcome) = bound.into_parts();
+        let RuntimeOutcome::Exploration(ModelCheckOutcome::BoundReached { depth, stats }) = outcome
+        else {
+            panic!("expected the requested horizon: {outcome:?}");
+        };
+        assert_eq!(depth, 1);
+        assert_eq!(stats.product_states, 2);
+        assert_eq!(stats.product_edges, 1);
     });
 }
 
@@ -232,20 +223,18 @@ fn explorer_handoff_keeps_the_typed_search_limits() {
             None,
             Default::default(),
             |result, _| {
-                result.with_parts(|_, _, _, outcome, history| {
-                    assert!(history.is_none());
-                    let RuntimeOutcome::Exploration(ModelCheckOutcome::Stopped { stop, stats }) =
-                        outcome
-                    else {
-                        panic!("expected the {setting} stop: {outcome:?}");
-                    };
-                    assert_eq!(stop.cause, StopCause::SearchLimit);
-                    assert_eq!(stop.setting, Some(setting));
-                    assert_eq!(stop.bound, Some(bound));
-                    assert_eq!(stats.product_states, 2);
-                    assert_eq!(stats.product_edges, edges);
-                    assert_eq!(stats.depth, 1);
-                });
+                let (_, _, _, outcome) = result.into_parts();
+                let RuntimeOutcome::Exploration(ModelCheckOutcome::Stopped { stop, stats }) =
+                    outcome
+                else {
+                    panic!("expected the {setting} stop: {outcome:?}");
+                };
+                assert_eq!(stop.cause, StopCause::SearchLimit);
+                assert_eq!(stop.setting, Some(setting));
+                assert_eq!(stop.bound, Some(bound));
+                assert_eq!(stats.product_states, 2);
+                assert_eq!(stats.product_edges, edges);
+                assert_eq!(stats.depth, 1);
             },
         );
     }
@@ -301,15 +290,13 @@ fn assert_materialized_witness(
 #[test]
 fn explorer_handoff_reports_ordinary_closure() {
     check_ordered(&[("root", 0)], 3, None, |bound, _| {
-        bound.with_parts(|_subject, claim, _system, outcome, history| {
-            assert!(claim.is_some());
-            assert!(history.is_none());
-            let stats = match outcome {
-                RuntimeOutcome::Exhaustive { stats }
-                | RuntimeOutcome::Exploration(ModelCheckOutcome::HoldsUnchecked { stats }) => stats,
-                other => panic!("expected ordinary exact closure: {other:?}"),
-            };
-            assert_eq!(stats.product_states, 4);
-        });
+        let (_, claim, _, outcome) = bound.into_parts();
+        assert!(claim.is_some());
+        let stats = match outcome {
+            RuntimeOutcome::Exhaustive { stats }
+            | RuntimeOutcome::Exploration(ModelCheckOutcome::HoldsUnchecked { stats }) => stats,
+            other => panic!("expected ordinary exact closure: {other:?}"),
+        };
+        assert_eq!(stats.product_states, 4);
     });
 }

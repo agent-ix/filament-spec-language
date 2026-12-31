@@ -961,7 +961,7 @@ pub struct ModelCheckRun<'a> {
 pub(super) struct RunSettlementBinding<'a> {
     subject: Option<ModelSubject<'a>>,
     claim: CheckItem<'a>,
-    history: Option<super::ModelDiscoveryHistory<'a>>,
+    selected_witness: bool,
 }
 
 impl<'a> ModelCheckRun<'a> {
@@ -995,7 +995,7 @@ impl<'a> ModelCheckRun<'a> {
                     Some(RunSettlementBinding {
                         subject: Some(subject),
                         claim,
-                        history,
+                        ..
                     }),
                 ..
             } => Ok(super::ModelBoundOutcome::from_exploration(
@@ -1003,7 +1003,6 @@ impl<'a> ModelCheckRun<'a> {
                 Some(claim),
                 system,
                 fsl_replay_base::model_check::outcome::RuntimeOutcome::Exploration(outcome),
-                history,
             )),
             run => Err(run),
         }
@@ -1167,7 +1166,7 @@ fn check_model_with_probe<'a>(
         if run
             .binding
             .as_ref()
-            .is_none_or(|binding| binding.history.is_none())
+            .is_none_or(|binding| !binding.selected_witness)
         {
             run.outcome = run.outcome.with_evidence_mode(evidence);
         }
@@ -1285,7 +1284,7 @@ fn bind_exact_run<'a>(
             (None, Some(claim)) => Some(RunSettlementBinding {
                 subject: Some(request.subject),
                 claim,
-                history: None,
+                selected_witness: false,
             }),
             (None, None) => None,
         };
@@ -1683,7 +1682,7 @@ fn check_safety<'a>(
                 RunSettlementBinding {
                     subject: None,
                     claim,
-                    history: None,
+                    selected_witness: false,
                 }
             });
             return Ok(ModelCheckOutcome::Undecided {
