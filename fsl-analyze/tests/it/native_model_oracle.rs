@@ -4900,7 +4900,13 @@ fn compare_borrowed_positions(
                         positions: choice.occurrence().ordinal().0,
                     };
                     let selected = relation
-                        .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut single)
+                        .execute_choice(
+                            choice.clone(),
+                            &context,
+                            &mut ctx,
+                            &mut scratch,
+                            &mut single,
+                        )
                         .unwrap();
                     assert_eq!(selected.candidates, 1);
                     assert_eq!(single.edges.as_slice(), std::slice::from_ref(expected));

@@ -7,6 +7,7 @@ mod canonical;
 pub mod compiled_rows;
 mod conditions;
 mod general;
+pub(in crate::simulation) use general::StagedStep;
 mod membership;
 mod observation;
 mod origins;
@@ -26,9 +27,9 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
-    ActionKernel, ActionOccurrence, BoundChoice, ExpansionEvent, ExpansionScratch,
-    ExpansionSummary, ObservationContext, RetainedObservation, RowLayoutErrorCode, RowUpdate,
-    StepRef, SuccessorSink, TransitionLabel,
+    ActionKernel, ActionOccurrence, BoundChoice, BoundChoiceGroup, ChoiceGroupEvent,
+    ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, RetainedObservation,
+    RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
 use bind::Evaluation;
 use fsl_eval_kernel::row_view::{RowRef, ValueRef};
@@ -374,15 +375,38 @@ impl BorrowedRelation<'_, '_> {
         &self,
         context: &ObservationContext<'a>,
         eval: &mut EvalContext<'_>,
-        offer: impl FnMut(
+        mut offer: impl FnMut(
             &filament_checked::key::DeclarationKey,
             BoundChoice<'a>,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
+        self.visit_choice_groups(context, eval, |event, _| {
+            if let ChoiceGroupEvent::Complete(group) = event {
+                for choice in group.alternatives() {
+                    offer(group.operation(), choice.clone())?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Complete parent preflight and visit ordered invocation groups, including
+    /// groups with no legal alternative. The caller can draw from each group
+    /// using the same recorded or seeded choice source as ordinary replay.
+    #[implements("FR-1097-AC-9")]
+    pub fn visit_choice_groups<'a>(
+        &self,
+        context: &ObservationContext<'a>,
+        eval: &mut EvalContext<'_>,
+        offer: impl FnMut(
+            ChoiceGroupEvent<'_, 'a>,
+            &mut EvalContext<'_>,
+        ) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
         if let Some(optimized) = &self.optimized {
-            return optimized.visit_choices(context, eval, offer);
+            return optimized.visit_choice_groups(context, eval, offer);
         }
-        self.visit_general_choices(context, eval, offer)
+        self.visit_general_choice_groups(context, eval, offer)
     }
 
     /// Execute one selected legal choice against its original parent visit.
@@ -395,8 +419,32 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
-        self.visit(
-            choice.parent,
+        let (binding, parent, visit, row) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        if binding != self.binding
+            || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
+            || !choice.occurrence.issued_for(visit)
+            || choice.occurrence.index_in(binding, parent).is_none()
+            || !std::ptr::eq(row.bytes(), choice.parent.bytes())
+        {
+            return Err(stop(BROKEN).into());
+        }
+        if let Some(prepared) = choice.prepared {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            if !prepared.same_selection(choice.occurrence, eval) {
+                return Err(stop(BROKEN).into());
+            }
+            sink.preflight_complete(eval)?;
+            StagedStep::publish(&prepared, self, row, context, eval, sink)?;
+            return Ok(ExpansionSummary {
+                candidates: 1,
+                enabled: true,
+                finding: false,
+            });
+        }
+        let optimized = self.optimized.as_ref().ok_or_else(|| stop(BROKEN))?;
+        optimized.visit(
+            self,
+            row,
             context,
             eval,
             scratch,
@@ -436,18 +484,18 @@ impl BorrowedRelation<'_, '_> {
         if let Some(optimized) = &self.optimized {
             return optimized.visit(self, parent, context, eval, scratch, sink, selection);
         }
-        self.visit_general(parent, context, eval, scratch, sink, selection)
+        self.visit_general(parent, context, eval, scratch, sink)
     }
 }
 
 impl OptimizedRelation<'_, '_> {
-    fn visit_choices<'a>(
+    fn visit_choice_groups<'a>(
         &self,
         context: &ObservationContext<'a>,
-        eval: &EvalContext<'_>,
+        eval: &mut EvalContext<'_>,
         mut offer: impl FnMut(
-            &filament_checked::key::DeclarationKey,
-            BoundChoice<'a>,
+            ChoiceGroupEvent<'_, 'a>,
+            &mut EvalContext<'_>,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let Some((binding, parent_id, visit, parent)) = context.relation else {
@@ -463,6 +511,8 @@ impl OptimizedRelation<'_, '_> {
         let mut out = fsl_eval_kernel::row_view::RowBuffer::new();
         let mut candidates = self.system.native_candidate_meter();
         let live = self.live_receivers(parent)?;
+        offer(ChoiceGroupEvent::PreflightComplete, eval)?;
+        let mut choices = Vec::new();
         for (action, positions) in self.plan.runs(None, live)? {
             let positions = self.live_positions(action, positions, live)?;
             if positions.is_empty() {
@@ -474,6 +524,29 @@ impl OptimizedRelation<'_, '_> {
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
+            let argument_binding = action.binding(positions.start);
+            let operation = &self.model.operations[action.operation];
+            let mut arguments = Vec::new();
+            arguments
+                .try_reserve_exact(operation.parameters.len())
+                .map_err(|_| {
+                    ExpansionFailure::allocation(
+                        operation
+                            .parameters
+                            .len()
+                            .saturating_mul(std::mem::size_of::<(String, filament_exact::Value)>()),
+                    )
+                })?;
+            for (argument, parameter) in action.arguments.iter().zip(&operation.parameters) {
+                let filament_exact::FieldValue::Present(value) = argument
+                    .domain
+                    .field_value(argument.value(argument_binding)?, &parameter.domain)?
+                else {
+                    return Err(stop(BROKEN));
+                };
+                let name = parameter.name.as_ref().ok_or_else(|| stop(BROKEN))?.clone();
+                arguments.push((name, value));
+            }
             for index in positions.take(count) {
                 candidates.advance(eval)?;
 
@@ -499,12 +572,26 @@ impl OptimizedRelation<'_, '_> {
                         visit,
                         NativeRowOrdinal(index as u128),
                     );
-                    offer(
-                        &self.model.operations[action.operation].declaration,
-                        BoundChoice { parent, occurrence },
-                    )?;
+                    choices.try_reserve(1).map_err(|_| {
+                        ExpansionFailure::allocation(std::mem::size_of::<BoundChoice<'_>>())
+                    })?;
+                    choices.push(BoundChoice {
+                        parent,
+                        occurrence,
+                        prepared: None,
+                    });
                 }
             }
+            offer(
+                ChoiceGroupEvent::Complete(BoundChoiceGroup {
+                    operation: &operation.declaration,
+                    receiver: &self.model.layout.references[action.reference].reference,
+                    arguments: &arguments,
+                    choices: &choices,
+                }),
+                eval,
+            )?;
+            choices.clear();
         }
         Ok(())
     }
@@ -725,6 +812,7 @@ impl OptimizedRelation<'_, '_> {
                     result,
                     exact_result: None,
                     effects,
+                    prepared: None,
                     parent_origins: context.parent_origins,
                     origins: origin_indices.as_ref(),
                     history: context.history,

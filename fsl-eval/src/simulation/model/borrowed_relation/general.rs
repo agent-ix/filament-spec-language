@@ -24,9 +24,10 @@ use super::{
     ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate, StepRef, SuccessorSink,
     TransitionLabel, BROKEN,
 };
-use crate::simulation::runtime_contract::RowLayout;
+use crate::simulation::runtime_contract::{ChoiceGroupEvent, RowLayout};
 
 mod preflight;
+pub(in crate::simulation) use preflight::StagedStep;
 
 pub(super) struct PreparedActions<'s> {
     actions: Vec<PreparedAction<'s>>,
@@ -498,31 +499,6 @@ impl TransitionLabel for ActionLabel<'_, '_> {
     }
 }
 
-struct ChoiceVisitor<F>(F);
-
-impl<F> SuccessorSink for ChoiceVisitor<F>
-where
-    F: FnMut(&DeclarationKey, ActionOccurrence) -> Result<(), ExpansionFailure>,
-{
-    type Error = ExpansionFailure;
-
-    fn observe(
-        &mut self,
-        event: ExpansionEvent<'_>,
-        _: &mut EvalContext<'_>,
-    ) -> Result<(), Self::Error> {
-        match event {
-            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
-                (self.0)(step.operation(), step.occurrence())
-            }
-            ExpansionEvent::Disabled { .. }
-            | ExpansionEvent::Finding { .. }
-            | ExpansionEvent::Undefined { .. }
-            | ExpansionEvent::Refused { .. } => Ok(()),
-        }
-    }
-}
-
 impl BorrowedRelation<'_, '_> {
     #[cfg(test)]
     pub(in crate::simulation::model) fn uses_general_for_test(&self) -> bool {
@@ -545,25 +521,24 @@ impl BorrowedRelation<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn visit_general_choices<'a>(
+    pub(super) fn visit_general_choice_groups<'a>(
         &self,
         context: &ObservationContext<'a>,
         eval: &mut EvalContext<'_>,
-        mut offer: impl FnMut(&DeclarationKey, BoundChoice<'a>) -> Result<(), ExpansionFailure>,
+        offer: impl FnMut(
+            ChoiceGroupEvent<'_, 'a>,
+            &mut EvalContext<'_>,
+        ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let (_, _, _, parent) = context.relation.ok_or_else(|| stop(BROKEN))?;
-        let mut sink = ChoiceVisitor(|operation: &DeclarationKey, occurrence| {
-            offer(operation, BoundChoice { parent, occurrence })
-        });
-        self.visit_general(
+        let (preflight, _) =
+            self.prepare_general(parent, context, eval, &mut RowBuffer::new(), true)?;
+        preflight.publish_groups(
+            self.general.as_ref().ok_or_else(|| stop(BROKEN))?,
             parent,
-            context,
             eval,
-            &mut ExpansionScratch::new(&mut []),
-            &mut sink,
-            None,
+            offer,
         )
-        .map(|_| ())
     }
 
     #[implements("FR-1097-AC-9", "FR-120-AC-3")]
@@ -574,8 +549,21 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
-        selection: Option<ActionOccurrence>,
     ) -> Result<ExpansionSummary, S::Error> {
+        let (preflight, mut summary) =
+            self.prepare_general(parent, context, eval, &mut scratch.successor, false)?;
+        summary.finding = preflight.publish(self, parent, context, eval, sink)?;
+        Ok(summary)
+    }
+
+    fn prepare_general(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        out: &mut RowBuffer,
+        groups: bool,
+    ) -> Result<(preflight::Preflight, ExpansionSummary), ExpansionFailure> {
         let (binding, parent_id, visit, expected) = context.relation.ok_or_else(|| stop(BROKEN))?;
         if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
@@ -587,23 +575,12 @@ impl BorrowedRelation<'_, '_> {
             return Err(stop(BROKEN).into());
         }
         let prepared = self.general.as_ref().ok_or_else(|| stop(BROKEN))?;
-        let selected = selection
-            .map(|choice| {
-                if !choice.issued_for(visit) {
-                    return Err(stop(BROKEN));
-                }
-                choice
-                    .index_in(binding, parent_id)
-                    .ok_or_else(|| stop(BROKEN))
-            })
-            .transpose()?;
         let mut traversal = Traversal {
             relation: self,
             parent,
             parent_origins: context.parent_origins,
             parent_id,
             visit,
-            selected,
             candidates: self.system.native_candidate_meter(),
             summary: ExpansionSummary::default(),
             preflight: preflight::Preflight::default(),
@@ -614,11 +591,6 @@ impl BorrowedRelation<'_, '_> {
             RowObservations::new(self.system, &self.layout, context, parent, None, eval)?;
         for action in &prepared.actions {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            if selected
-                .is_some_and(|ordinal| !action.bindings.contains(&(ordinal / traversal.stride)))
-            {
-                continue;
-            }
             let active = self
                 .layout
                 .variant(parent, &action.object)
@@ -628,14 +600,7 @@ impl BorrowedRelation<'_, '_> {
             }) {
                 continue;
             }
-            let bindings = selected.map_or_else(
-                || action.bindings.clone(),
-                |ordinal| {
-                    let binding = ordinal / traversal.stride;
-                    binding..binding + 1
-                },
-            );
-            for rank in bindings {
+            for rank in action.bindings.clone() {
                 let arguments = action.arguments_at(rank, eval)?;
                 if arguments.iter().any(|(_, value)| {
                     matches!(value, Value::Reference(reference)
@@ -650,16 +615,19 @@ impl BorrowedRelation<'_, '_> {
                     arguments: &arguments,
                     observations: &observations,
                 };
-                traversal.invocation(invocation, &members, &mut scratch.successor, eval)?;
+                traversal.invocation(invocation, &members, out, eval)?;
+                if groups {
+                    traversal.preflight.event(
+                        preflight::Event::CompleteGroup {
+                            binding: rank,
+                            arguments,
+                        },
+                        eval,
+                    )?;
+                }
             }
         }
-        if selection.is_some() && !traversal.summary.enabled {
-            return Err(stop(BROKEN).into());
-        }
-        traversal.summary.finding = traversal
-            .preflight
-            .publish(self, parent, context, eval, sink)?;
-        Ok(traversal.summary)
+        Ok((traversal.preflight, traversal.summary))
     }
 }
 
@@ -736,7 +704,6 @@ struct Traversal<'a, 's, 'm> {
     parent_origins: Option<&'a fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     parent_id: NativeParentOrdinal,
     visit: u64,
-    selected: Option<usize>,
     candidates: NativeCandidateMeter,
     summary: ExpansionSummary,
     preflight: preflight::Preflight,
@@ -847,9 +814,6 @@ impl Traversal<'_, '_, '_> {
                     let ordinal = start.checked_add(local).ok_or_else(|| stop(BROKEN))?;
                     let choice = local;
                     local += 1;
-                    if self.selected.is_some_and(|selected| ordinal != selected) {
-                        continue;
-                    }
                     self.candidates.advance(eval)?;
                     self.summary.candidates += 1;
                     let assignment = frame.assignment(&digits, eval)?;
@@ -887,9 +851,6 @@ impl Traversal<'_, '_, '_> {
                         choice,
                         eval,
                     )?;
-                    if self.selected.is_some() {
-                        return Ok(());
-                    }
                 }
             }
         }
@@ -972,6 +933,7 @@ impl Traversal<'_, '_, '_> {
                 observations.origins.as_ref(),
                 eval,
             )?;
+            let step = triomphe::Arc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
             self.preflight
                 .event(preflight::Event::Enabled(step), eval)?;
             self.summary.enabled = true;

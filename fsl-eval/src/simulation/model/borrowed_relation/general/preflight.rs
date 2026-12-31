@@ -1,21 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Retain a checked parent's ordered events until its findings are complete.
 
+use crate::simulation::runtime_contract::{BoundChoiceGroup, ChoiceGroupEvent};
 use filament_exact::StorageLease;
 use fsl_eval_kernel::row_view::RetainedRow;
+use triomphe::Arc as TicketArc;
 
 use super::super::super::walk::ContractFinding;
 use super::*;
 
 #[derive(Default)]
 pub(super) struct Preflight {
-    findings: Vec<(ActionOccurrence, ContractFinding, StorageLease)>,
+    findings: Vec<StagedFinding>,
     events: Vec<(Event, StorageLease)>,
+}
+
+struct StagedFinding {
+    occurrence: ActionOccurrence,
+    finding: ContractFinding,
+    order: usize,
+    _lease: StorageLease,
 }
 
 pub(super) enum Event {
     Rejected(ActionOccurrence, Option<Arc<ClauseOutcome>>),
-    Enabled(StagedStep),
+    Enabled(TicketArc<StagedStep>),
+    CompleteGroup {
+        binding: usize,
+        arguments: Vec<(String, Value)>,
+    },
 }
 
 impl Preflight {
@@ -25,7 +38,7 @@ impl Preflight {
         finding: ContractFinding,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let bytes = std::mem::size_of::<(ActionOccurrence, ContractFinding, StorageLease)>()
+        let bytes = std::mem::size_of::<StagedFinding>()
             .saturating_add(finding.transition.len())
             .saturating_add(finding.candidate.as_ref().map_or(0, Vec::len))
             .saturating_add(finding.clause.len());
@@ -33,7 +46,12 @@ impl Preflight {
         self.findings
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
-        self.findings.push((occurrence, finding, lease));
+        self.findings.push(StagedFinding {
+            occurrence,
+            finding,
+            order: self.findings.len(),
+            _lease: lease,
+        });
         Ok(())
     }
 
@@ -51,6 +69,72 @@ impl Preflight {
         Ok(())
     }
 
+    fn sort_findings(&mut self) {
+        // A result alternative can have the same transition, post key, clause
+        // and frame as another result. Preserve their evaluated order.
+        self.findings.sort_unstable_by(|left, right| {
+            left.finding
+                .transition
+                .cmp(&right.finding.transition)
+                .then_with(|| left.finding.candidate.cmp(&right.finding.candidate))
+                .then_with(|| left.finding.clause.cmp(&right.finding.clause))
+                .then_with(|| left.order.cmp(&right.order))
+        });
+    }
+
+    pub(super) fn publish_groups<'parent>(
+        mut self,
+        prepared: &PreparedActions<'_>,
+        parent: RowRef<'parent>,
+        eval: &mut EvalContext<'_>,
+        mut visit: impl FnMut(
+            ChoiceGroupEvent<'_, 'parent>,
+            &mut EvalContext<'_>,
+        ) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.sort_findings();
+        for item in self.findings {
+            visit(
+                ChoiceGroupEvent::Finding {
+                    occurrence: item.occurrence,
+                    finding: &item.finding.finding,
+                },
+                eval,
+            )?;
+        }
+        visit(ChoiceGroupEvent::PreflightComplete, eval)?;
+        let mut alternatives = Vec::new();
+        for (event, _lease) in self.events {
+            match event {
+                Event::Enabled(step) => {
+                    alternatives
+                        .try_reserve(1)
+                        .map_err(|_| allocation::<BoundChoice<'_>>())?;
+                    alternatives.push(BoundChoice {
+                        parent,
+                        occurrence: step.occurrence,
+                        prepared: Some(step),
+                    });
+                }
+                Event::Rejected(..) => {}
+                Event::CompleteGroup { binding, arguments } => {
+                    let action = prepared.action_at(binding)?;
+                    visit(
+                        ChoiceGroupEvent::Complete(BoundChoiceGroup {
+                            operation: &action.application.key,
+                            receiver: &action.receiver,
+                            arguments: &arguments,
+                            choices: &alternatives,
+                        }),
+                        eval,
+                    )?;
+                    alternatives.clear();
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn publish<S: SuccessorSink>(
         mut self,
         relation: &BorrowedRelation<'_, '_>,
@@ -60,19 +144,12 @@ impl Preflight {
         sink: &mut S,
     ) -> Result<bool, S::Error> {
         let finding = !self.findings.is_empty();
-        self.findings
-            .sort_unstable_by(|(l_occurrence, l, _), (r_occurrence, r, _)| {
-                l.transition
-                    .cmp(&r.transition)
-                    .then_with(|| l.candidate.cmp(&r.candidate))
-                    .then_with(|| l.clause.cmp(&r.clause))
-                    .then_with(|| l_occurrence.ordinal().cmp(&r_occurrence.ordinal()))
-            });
-        for (occurrence, finding, _lease) in self.findings {
+        self.sort_findings();
+        for item in self.findings {
             sink.observe(
                 ExpansionEvent::Finding {
-                    occurrence,
-                    finding: &finding.finding,
+                    occurrence: item.occurrence,
+                    finding: &item.finding.finding,
                 },
                 eval,
             )?;
@@ -83,14 +160,17 @@ impl Preflight {
                 Event::Rejected(occurrence, reason) => {
                     observe_rejection(occurrence, reason.as_deref(), eval, sink)?
                 }
-                Event::Enabled(step) => step.publish(relation, parent, context, eval, sink)?,
+                Event::Enabled(step) => {
+                    StagedStep::publish(&step, relation, parent, context, eval, sink)?
+                }
+                Event::CompleteGroup { .. } => {}
             }
         }
         Ok(finding)
     }
 }
 
-pub(super) struct StagedStep {
+pub(in crate::simulation) struct StagedStep {
     pub(super) occurrence: ActionOccurrence,
     binding: usize,
     choice: usize,
@@ -98,6 +178,7 @@ pub(super) struct StagedStep {
     result: Option<Value>,
     post: Option<RetainedRow>,
     unchanged: bool,
+    limits: filament_exact::ValueLimits,
     effects: Vec<Effect>,
     origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     _lease: StorageLease,
@@ -215,26 +296,28 @@ impl StagedStep {
             result,
             post,
             unchanged,
+            limits: *eval.bounds().limits(),
             effects,
             origins: origins.cloned(),
             _lease,
         })
     }
 
-    pub(super) fn publish<S: SuccessorSink>(
-        &self,
+    pub(in crate::simulation::model) fn publish<S: SuccessorSink>(
+        staged: &TicketArc<Self>,
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
+        let step = &**staged;
         let action = relation
             .general
             .as_ref()
             .ok_or_else(|| stop(BROKEN))?
-            .action_at(self.binding)?;
-        let post_state = self
+            .action_at(step.binding)?;
+        let post_state = step
             .post
             .as_ref()
             .map(|row| row.row().map_err(|_| stop(BROKEN)))
@@ -242,52 +325,63 @@ impl StagedStep {
             .unwrap_or(parent);
         let layout = &*relation.layout;
         let loans = try_collect(
-            self.arguments
+            step.arguments
                 .iter()
                 .map(|(_, value)| ValueLoan::new(layout, value, eval)),
         )?
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
         let arguments = try_collect(loans.iter().map(ValueLoan::view))?;
-        let result = self
+        let result = step
             .result
             .as_ref()
             .map(|result| ValueLoan::new(layout, result, eval))
             .transpose()?;
-        let ranks = action.ranks(self.binding);
-        let effects = try_collect(self.effects.iter().map(Effect::view))?;
+        let ranks = action.ranks(step.binding);
+        let effects = try_collect(step.effects.iter().map(Effect::view))?;
         let label = ActionLabel {
             system: relation.system,
             action,
-            arguments: &self.arguments,
+            arguments: &step.arguments,
         };
-        let step = StepRef {
+        let loan = StepRef {
             parent,
             post_state,
             operation: &action.application.key,
             receiver: Some(&action.receiver),
             arguments: &arguments,
-            exact_arguments: &self.arguments,
+            exact_arguments: &step.arguments,
             argument_ranks: &ranks,
-            occurrence: self.occurrence,
-            choice: NativeRank::Present(self.choice as u128),
+            occurrence: step.occurrence,
+            choice: NativeRank::Present(step.choice as u128),
             result: result.as_ref().map(ValueLoan::view),
-            exact_result: self.result.as_ref(),
+            exact_result: step.result.as_ref(),
             effects: &effects,
+            prepared: Some(staged),
             parent_origins: context.parent_origins,
-            origins: self.origins.as_ref(),
+            origins: step.origins.as_ref(),
             history: context.history,
             clocks: context.clocks,
             label: &label,
         };
         sink.observe(
-            if self.unchanged {
-                ExpansionEvent::EnabledSelfLoop(step)
+            if step.unchanged {
+                ExpansionEvent::EnabledSelfLoop(loan)
             } else {
-                ExpansionEvent::Enabled(step)
+                ExpansionEvent::Enabled(loan)
             },
             eval,
         )
+    }
+}
+
+impl StagedStep {
+    pub(in crate::simulation::model) fn same_selection(
+        &self,
+        occurrence: ActionOccurrence,
+        eval: &EvalContext<'_>,
+    ) -> bool {
+        self.occurrence == occurrence && self.limits == *eval.bounds().limits()
     }
 }
 
@@ -325,6 +419,167 @@ mod tests {
             ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero)
         ));
         (transition.clone(), candidate.clone(), clause.clone())
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-9")]
+    fn general_choice_groups_share_draws_and_execute_a_late_selection() {
+        use crate::simulation::{ChoicePoint, ChoiceSource, StepAt};
+        use crate::temporal::Numbers;
+
+        let package = "test/borrowed-choice-groups";
+        let fixture = World::new(&Model {
+            package,
+            object: "Node",
+            population: "nodes",
+            key: "x",
+            integers: vec![("Digit", 0, 8)],
+            fields: vec![
+                ("x", format!("ix://{package}/Digit")),
+                ("marker", "ix://filament/native/Integer".to_owned()),
+            ],
+            operations: vec![
+                Operation {
+                    name: "blocked",
+                    parameters: Vec::new(),
+                    modifies: Vec::new(),
+                },
+                Operation {
+                    name: "observe",
+                    parameters: Vec::new(),
+                    modifies: Vec::new(),
+                },
+                Operation {
+                    name: "set",
+                    parameters: Vec::new(),
+                    modifies: vec!["x"],
+                },
+            ],
+            body: "invariant Live using v on M::Node at current { self.x = self.x }\n\
+                pre Blocked using v on M::Node::blocked { false }"
+                .to_owned(),
+            initial: json!({"x": {"integer": "0"}, "marker": {"integer": "123"}}),
+        });
+        let check = |system: ModelSystem<'_>| {
+            let root = initial(&system);
+            crate::simulation::test_route::with_ctx(|ctx| {
+                let relation = system
+                    .borrowed_relation(&root, "Live", ctx)
+                    .unwrap()
+                    .unwrap();
+                assert!(relation.uses_general_for_test());
+                let row = relation.root().row_view().unwrap();
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                let at = StepAt {
+                    seed: 5,
+                    trace: 2,
+                    step: 7,
+                };
+                let weights = vec![Numbers::of(ctx).one().unwrap(); 9];
+                let mut source = ChoiceSource::seeded(at);
+                let mut sizes = Vec::new();
+                let mut preflight_complete = false;
+                let mut drawn = None;
+                let mut late = None;
+                relation
+                    .visit_choice_groups(&context, ctx, |event, eval| {
+                        match event {
+                            ChoiceGroupEvent::PreflightComplete => {
+                                assert!(!preflight_complete);
+                                preflight_complete = true;
+                            }
+                            ChoiceGroupEvent::Complete(group) => {
+                                assert!(preflight_complete);
+                                assert!(group.arguments().is_empty());
+                                let size = group.alternatives().len();
+                                sizes.push(size);
+                                let selected =
+                                    group.choose(&weights[..size], &mut source, eval).unwrap();
+                                if size == 9 {
+                                    drawn = selected.map(|choice| choice.occurrence());
+                                    late = group.alternatives().last().cloned();
+                                } else {
+                                    assert_eq!(selected.is_some(), size == 1);
+                                }
+                            }
+                            ChoiceGroupEvent::Finding { .. } => {
+                                panic!("the parent has no findings")
+                            }
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(sizes, [0, 1, 9]);
+                let draws = source.finish().unwrap();
+                assert_eq!(draws.len(), 1);
+                assert_eq!(draws[0].choice, Some(0));
+                let mut replay = ChoiceSource::recorded(
+                    ChoicePoint {
+                        seed: at.seed,
+                        trace: at.trace,
+                        step: at.step,
+                        choice: 0,
+                    },
+                    &draws,
+                );
+                relation
+                    .visit_choice_groups(&context, ctx, |event, eval| {
+                        if let ChoiceGroupEvent::Complete(group) = event {
+                            let size = group.alternatives().len();
+                            let selected =
+                                group.choose(&weights[..size], &mut replay, eval).unwrap();
+                            if size == 9 {
+                                assert_eq!(selected.map(|choice| choice.occurrence()), drawn);
+                            }
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                assert!(replay.finish().unwrap().is_empty());
+
+                struct Selected {
+                    expected: ActionOccurrence,
+                    seen: bool,
+                }
+                impl SuccessorSink for Selected {
+                    type Error = ExpansionFailure;
+
+                    fn observe(
+                        &mut self,
+                        event: ExpansionEvent<'_>,
+                        _: &mut EvalContext<'_>,
+                    ) -> Result<(), Self::Error> {
+                        let ExpansionEvent::Enabled(step) = event else {
+                            panic!("expected the last prepared edge: {event:?}");
+                        };
+                        assert!(!self.seen);
+                        self.seen = true;
+                        assert_eq!(step.occurrence(), self.expected);
+                        assert_eq!(step.choice(), NativeRank::Present(8));
+                        Ok(())
+                    }
+                }
+                let late = late.unwrap();
+                let mut sink = Selected {
+                    expected: late.occurrence(),
+                    seen: false,
+                };
+                let summary = relation
+                    .execute_choice(
+                        late,
+                        &context,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                assert!(sink.seen);
+                assert_eq!(summary.candidates, 1);
+                assert!(summary.enabled);
+            });
+        };
+        check(fixture.system());
+        fixture.with_package_system(check);
     }
 
     #[test]

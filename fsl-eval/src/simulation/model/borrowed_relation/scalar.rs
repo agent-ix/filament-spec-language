@@ -279,6 +279,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 result: None,
                 exact_result: None,
                 effects: updates.as_slice(),
+                prepared: None,
                 parent_origins: None,
                 origins: None,
                 history: &[],

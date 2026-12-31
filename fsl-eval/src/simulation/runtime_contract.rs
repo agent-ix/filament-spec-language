@@ -586,17 +586,108 @@ pub(super) trait TransitionLabel {
 }
 
 /// A selected deterministic choice, issued only for a legal successor.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct BoundChoice<'a> {
     pub(super) parent: RowRef<'a>,
     pub(super) occurrence: ActionOccurrence,
+    pub(super) prepared: Option<triomphe::Arc<super::model::StagedStep>>,
+}
+
+impl std::fmt::Debug for BoundChoice<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoundChoice")
+            .field("occurrence", &self.occurrence)
+            .finish_non_exhaustive()
+    }
 }
 
 impl BoundChoice<'_> {
     /// Position of this legal alternative in the original parent expansion.
-    pub fn occurrence(self) -> ActionOccurrence {
+    pub fn occurrence(&self) -> ActionOccurrence {
         self.occurrence
     }
+}
+
+/// A checked invocation and its ordered legal alternatives. A completed
+/// invocation with no legal alternative still produces a group.
+pub struct BoundChoiceGroup<'group, 'parent> {
+    pub(super) operation: &'group DeclarationKey,
+    pub(super) receiver: &'group ObjectReference,
+    pub(super) arguments: &'group [(String, Value)],
+    pub(super) choices: &'group [BoundChoice<'parent>],
+}
+
+impl<'group, 'parent> BoundChoiceGroup<'group, 'parent> {
+    /// Checked operation declaration of the completed group.
+    pub fn operation(&self) -> &DeclarationKey {
+        self.operation
+    }
+    /// Checked receiver of the completed group.
+    pub fn receiver(&self) -> &ObjectReference {
+        self.receiver
+    }
+    /// Exact argument values of the completed group in declaration order.
+    pub fn arguments(&self) -> &[(String, Value)] {
+        self.arguments
+    }
+    /// Legal alternatives in original occurrence order, before any draw.
+    pub fn alternatives(&self) -> &'group [BoundChoice<'parent>] {
+        self.choices
+    }
+
+    /// Use the existing sampler with one exact workload weight per alternative.
+    /// Empty and singleton groups consume no draw.
+    #[implements("FR-1097-AC-9")]
+    pub fn choose(
+        &self,
+        weights: &[filament_exact::Rational],
+        source: &mut super::ChoiceSource<'_>,
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<BoundChoice<'parent>>, ChoiceGroupError> {
+        if weights.len() != self.choices.len() {
+            return Err(ChoiceGroupError::WeightCount);
+        }
+        if weights.is_empty() {
+            return Ok(None);
+        }
+        let selected = source
+            .choose(weights, eval)
+            .map_err(ChoiceGroupError::Draw)?;
+        self.choices
+            .get(selected)
+            .cloned()
+            .map(Some)
+            .ok_or(ChoiceGroupError::InvalidChoice)
+    }
+}
+
+/// The original draw error, or an inconsistent selection request.
+#[derive(Debug, Error)]
+pub enum ChoiceGroupError {
+    /// The weights do not describe the complete ordered group.
+    #[error("choice weights do not match the legal alternatives")]
+    WeightCount,
+    /// The draw source refused or departed from its original record.
+    #[error("choice draw failed: {0:?}")]
+    Draw(super::DrawError),
+    /// The source returned a position outside the group it was given.
+    #[error("choice draw returned an invalid position")]
+    InvalidChoice,
+}
+
+/// Events at the ordered choice preparation boundary.
+pub enum ChoiceGroupEvent<'group, 'parent> {
+    /// A parent finding, delivered before any completed invocation group.
+    Finding {
+        /// Original candidate occurrence for this finding.
+        occurrence: ActionOccurrence,
+        /// Individual contract finding and its clause identity.
+        finding: &'group ModelFinding,
+    },
+    /// The parent finding preflight has completed.
+    PreflightComplete,
+    /// One complete checked invocation, including an empty alternative set.
+    Complete(BoundChoiceGroup<'group, 'parent>),
 }
 
 /// A retained row and its original typed occurrence and origin custody.
@@ -664,6 +755,7 @@ pub struct StepRef<'a> {
     pub(super) result: Option<ValueRef<'a>>,
     pub(super) exact_result: Option<&'a Value>,
     pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) prepared: Option<&'a triomphe::Arc<super::model::StagedStep>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     pub(super) origins: Option<&'a ReferenceOriginIndices>,
     pub(super) history: &'a [Observation<'a>],
@@ -703,6 +795,7 @@ impl<'a> StepRef<'a> {
         BoundChoice {
             parent: self.parent,
             occurrence: self.occurrence,
+            prepared: self.prepared.cloned(),
         }
     }
 
