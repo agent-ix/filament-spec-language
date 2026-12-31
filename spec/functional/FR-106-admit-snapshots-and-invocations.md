@@ -84,7 +84,7 @@ that compares only reference-valued fields (`PopulationMember::field_values`,
 - A snapshot provision and an invocation provision: maps from the document's
   identity labels to document bytes.
 - A `ClauseSelection`.
-- `ObservationLimits`: document bytes (default 1 MiB), objects per
+- `ObservationLimits`: document bytes (default 2 MiB), objects per
   document (default 10,000) and values per document (default 100,000),
   each named by its setting
   ([FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md)).

@@ -174,7 +174,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `admission.population_members` | population admission | node count | `PopulationAdmissionLimitsV1` population_members | 100000 members |
 | `admission.work_units` | population admission | node visit count | `PopulationAdmissionLimitsV1` discrete population visits | 16777216 visits |
 | `admission.ancestor_steps` | population admission | edge count | `PopulationAdmissionLimitsV1` ancestor_steps | 16777216 edges |
-| `observation.input_bytes` | observation admission | input bytes | `ObservationLimits` document bytes | 1048576 bytes |
+| `observation.input_bytes` | observation admission | input bytes | `ObservationLimits` document bytes | 2097152 bytes |
 | `observation.objects` | observation admission | node count | `ObservationLimits` objects per document | 10000 objects |
 | `observation.values` | observation admission | node count | `ObservationLimits` values per document | 100000 values |
 | `library.definitions` | library resolution | node count | `PackageLimits` definitions | 4096 definitions |
