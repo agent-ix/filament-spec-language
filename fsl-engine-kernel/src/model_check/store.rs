@@ -515,6 +515,8 @@ impl<K> ExactStateStore<K> {
     pub fn discover_step(
         &mut self,
         parent: StoreProductStateId,
+        parent_key: &[u8],
+        candidate_key: &[u8],
         parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
         step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
         build_key: impl FnOnce() -> Result<K, StoreError>,
@@ -526,7 +528,7 @@ impl<K> ExactStateStore<K> {
         let relation = self
             .relation
             .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-        if self.keys[index].borrow() != parent_row.bytes()
+        if self.keys[index].borrow() != parent_key
             || !step.is_successor_of(
                 relation,
                 parent_row,
@@ -535,7 +537,7 @@ impl<K> ExactStateStore<K> {
         {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
-        self.discover(step.post_state().bytes(), |store| {
+        self.discover(candidate_key, |store| {
             let key = build_key()?;
             let predecessor =
                 store.step_predecessor(parent, step.occurrence(), step.choice(), None, None)?;

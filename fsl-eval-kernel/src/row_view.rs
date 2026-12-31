@@ -735,6 +735,11 @@ pub struct RetainedRow {
 }
 
 impl RetainedRow {
+    /// Make a fallible complete copy of this snapshot.
+    pub fn try_clone(&self) -> Result<Self, RowBufferError> {
+        self.row().map_err(|_| RowBufferError::WrongSchema)?.retain()
+    }
+
     /// Reopen the complete snapshot as a checked row view.
     pub fn row(&self) -> Result<RowRef<'_>, RowReadError> {
         match self.owner {
