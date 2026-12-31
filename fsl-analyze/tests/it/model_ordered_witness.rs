@@ -4,7 +4,9 @@
 use fsl_engine_explicit::model_check::{
     check_model_retaining_system_with_accounting, ModelCheckRequest,
 };
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::stop_record::StopCause;
 use fsl_replay::{
     CallerLimits, InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
 };
@@ -37,13 +39,22 @@ fn check_ordered<R>(
     max_depth: Option<usize>,
     inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
 ) -> R {
-    check_ordered_with_options(roots, maximum, max_depth, None, Default::default(), inspect)
+    check_ordered_with_options(
+        roots,
+        maximum,
+        max_depth,
+        Default::default(),
+        None,
+        Default::default(),
+        inspect,
+    )
 }
 
 fn check_ordered_with_options<R>(
     roots: &[(&str, i64)],
     maximum: i64,
     max_depth: Option<usize>,
+    limits: ModelCheckLimits,
     spill: Option<u64>,
     reductions: fsl_route::reductions::Reductions,
     inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
@@ -83,7 +94,7 @@ fn check_ordered_with_options<R>(
                 clause: InvariantClause::of(clause),
             },
             max_depth,
-            limits: ModelCheckLimits::default(),
+            limits,
             fingerprint: None,
             spill_memory_ceiling_bytes: spill,
             reductions,
@@ -193,6 +204,53 @@ fn explorer_handoff_preserves_the_requested_depth_horizon() {
     });
 }
 
+#[trace("FR-126-AC-5", "FR-127-AC-22")]
+#[test]
+fn explorer_handoff_keeps_the_typed_search_limits() {
+    for (limits, setting, bound, edges) in [
+        (
+            ExplorationLimits::default().with_max_states(2),
+            "model_check.max_states",
+            2,
+            2,
+        ),
+        (
+            ExplorationLimits::default().with_max_transitions(1),
+            "model_check.max_transitions",
+            1,
+            1,
+        ),
+    ] {
+        check_ordered_with_options(
+            &[("root", 0)],
+            3,
+            None,
+            ModelCheckLimits {
+                limits,
+                ..ModelCheckLimits::default()
+            },
+            None,
+            Default::default(),
+            |result, _| {
+                result.with_parts(|_, _, _, outcome, history| {
+                    assert!(history.is_none());
+                    let RuntimeOutcome::Exploration(ModelCheckOutcome::Stopped { stop, stats }) =
+                        outcome
+                    else {
+                        panic!("expected the {setting} stop: {outcome:?}");
+                    };
+                    assert_eq!(stop.cause, StopCause::SearchLimit);
+                    assert_eq!(stop.setting, Some(setting));
+                    assert_eq!(stop.bound, Some(bound));
+                    assert_eq!(stats.product_states, 2);
+                    assert_eq!(stats.product_edges, edges);
+                    assert_eq!(stats.depth, 1);
+                });
+            },
+        );
+    }
+}
+
 #[trace("FR-126-AC-34", "FR-127-AC-22")]
 #[test]
 fn explorer_handoff_preserves_the_spilled_counterexample() {
@@ -200,6 +258,7 @@ fn explorer_handoff_preserves_the_spilled_counterexample() {
         &[("root", 0)],
         2,
         None,
+        Default::default(),
         Some(64 * 1024),
         Default::default(),
         assert_materialized_witness,
@@ -213,6 +272,7 @@ fn explorer_handoff_preserves_the_partial_order_counterexample() {
         &[("root", 0)],
         2,
         None,
+        Default::default(),
         None,
         fsl_route::reductions::Reductions {
             partial_order: true,
