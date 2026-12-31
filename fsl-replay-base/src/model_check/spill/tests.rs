@@ -7,6 +7,12 @@ use ix_trace_rs::trace;
 #[trace("TC-3245", "FR-126-AC-34", "FR-126-AC-35")]
 fn shared_minimum_is_charged_before_use_and_reservations_live_until_drop() {
     let bytes = Resident::minimum();
+    let optimized = Resident::optimized_minimum();
+    assert!(bytes <= 1_024);
+    assert_eq!(
+        optimized,
+        bytes + 2 * (SEEN_KEY_LARGE_IO_BYTES - SEEN_KEY_SMALL_IO_BYTES) as u64
+    );
     let short = Resident::new(Some(bytes - 1));
     assert!(!short.fits(0));
     assert!(short.try_reserve(0).is_none());
@@ -20,10 +26,22 @@ fn shared_minimum_is_charged_before_use_and_reservations_live_until_drop() {
         assert!(owner.fits(rest));
         assert_eq!(owner.peak(), ceiling);
     }
-    let too_small = Resident::new(Some(1024));
-    assert!(bytes > 1024);
-    assert!(!too_small.fits(0));
-    assert_eq!(too_small.peak(), 0);
+    let low = Resident::new(Some(1_024));
+    assert!(low.fits(0));
+    assert_eq!(low.peak(), bytes);
+    let mut scratch = None;
+    let mut direct = SeenSet::new();
+    direct
+        .insert(b"low-window", 0, Some(1_024), &mut scratch)
+        .unwrap();
+    assert!(!direct.large_range_windows);
+    direct.close().unwrap();
+    scratch.as_mut().unwrap().remove().unwrap();
+    assert!(!SeenSet::new_for_ceiling(Some(1_024)).large_range_windows);
+    assert!(SeenSet::new_for_ceiling(Some(optimized)).large_range_windows);
+    let below_optimized = Resident::new(Some(optimized - 1));
+    assert_eq!(below_optimized.peak(), bytes);
+    assert_eq!(Resident::minimum_for(Some(optimized)), optimized);
 }
 
 #[test]
@@ -138,7 +156,8 @@ fn diagnostic_spilled_range_store_hashes_and_probes_scale_with_entry_count() {
         let count = count.to_string_lossy().parse::<usize>().unwrap();
         let mut scratch = None;
         let mut journal = Journal::new(&mut scratch).unwrap();
-        let mut seen = SeenSet::new();
+        let mut seen = SeenSet::new_for_ceiling(Some(Resident::optimized_minimum()));
+        assert!(seen.large_range_windows);
         let rss_start_kib = process_status_kib("VmRSS");
         let started = std::time::Instant::now();
 
@@ -172,8 +191,9 @@ fn diagnostic_spilled_range_store_hashes_and_probes_scale_with_entry_count() {
         assert!(diagnostics.lookup_index_probes >= count.saturating_sub(1) as u64);
         assert!(diagnostics.insert_index_probes >= count as u64);
         eprintln!(
-            "seen-store sample: entries={count} key_bytes={KEY_BYTES} resident_minimum_bytes={} elapsed_ns={elapsed_ns} rss_start_kib={rss_start_kib} rss_end_kib={rss_end_kib} hwm_kib={hwm_kib} hash_calls={} hash_bytes={} journal_chunk_reads={} lookup_index_probes={} insert_index_probes={} index_slots={index_slots} retained_capacity_bytes={retained_capacity_bytes}",
+            "seen-store sample: entries={count} key_bytes={KEY_BYTES} resident_minimum_bytes={} optimized_resident_minimum_bytes={} elapsed_ns={elapsed_ns} rss_start_kib={rss_start_kib} rss_end_kib={rss_end_kib} hwm_kib={hwm_kib} hash_calls={} hash_bytes={} journal_chunk_reads={} lookup_index_probes={} insert_index_probes={} index_slots={index_slots} retained_capacity_bytes={retained_capacity_bytes}",
             Resident::minimum(),
+            Resident::optimized_minimum(),
             diagnostics.hash_calls,
             diagnostics.hash_bytes,
             diagnostics.journal_chunk_reads,
@@ -229,8 +249,9 @@ fn diagnostic_spilled_range_store_hashes_and_probes_scale_with_entry_count() {
         hwm_kib.sort_unstable();
         let median = &samples[1];
         eprintln!(
-            "seen-store median: entries={count} key_bytes={KEY_BYTES} resident_minimum_bytes={} elapsed_ms={} rss_delta_kib={} hwm_kib={} hash_calls={} hash_bytes={} journal_chunk_reads={} lookup_index_probes={} insert_index_probes={} index_slots={} retained_capacity_bytes={}",
+            "seen-store median: entries={count} key_bytes={KEY_BYTES} resident_minimum_bytes={} optimized_resident_minimum_bytes={} elapsed_ms={} rss_delta_kib={} hwm_kib={} hash_calls={} hash_bytes={} journal_chunk_reads={} lookup_index_probes={} insert_index_probes={} index_slots={} retained_capacity_bytes={}",
             Resident::minimum(),
+            Resident::optimized_minimum(),
             elapsed_ns[1] / 1_000_000,
             rss_delta_kib[1],
             hwm_kib[1],
@@ -346,7 +367,8 @@ fn spilled_seen_membership_reads_identity_chunks_larger_than_the_io_buffer() {
     let key = (0..9_321)
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>();
-    let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
+    let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(1_048_576));
+    assert!(backend.seen.large_range_windows);
     backend.insert(key.clone(), 0).unwrap();
     assert_eq!(backend.lookup(key.as_slice()).unwrap(), Some(0));
     backend.close().unwrap();
@@ -546,8 +568,8 @@ fn failed_staged_frontier_push_does_not_publish_a_queue_entry() {
 fn journal_and_both_stores_stream_long_keys_across_resizes_and_reverse_walks() {
     let journal_bytes = std::mem::size_of::<Journal>() as u64;
     let minimum = Resident::minimum() + journal_bytes;
-    assert!(Resident::minimum() > 1024);
-    assert!(!Resident::new(Some(1024)).fits(0));
+    assert!(Resident::minimum() <= 1024);
+    assert!(Resident::new(Some(1024)).fits(0));
     assert!(!Resident::new(Some(minimum - 1)).fits(journal_bytes));
     for ceiling in [minimum, minimum + 1] {
         let owner = Resident::new(Some(ceiling));
@@ -608,9 +630,9 @@ fn colliding_index_records_do_not_coalesce_distinct_keys() {
     // lookup must compare the key bytes before it reports the key as known.
     let query = b"second";
     let hash = Identity::<[u8]>::Bytes(query)
-        .hash(&seen.diagnostics)
+        .hash::<SEEN_KEY_SMALL_IO_BYTES>(&seen.diagnostics)
         .unwrap();
-    let offset = append_seen_key(
+    let offset = append_seen_key::<SEEN_KEY_SMALL_IO_BYTES, [u8]>(
         seen.key_segment_writer.as_mut().unwrap(),
         &Identity::<[u8]>::Bytes(b"first!"),
         0,

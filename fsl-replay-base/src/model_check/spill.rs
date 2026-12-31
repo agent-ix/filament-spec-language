@@ -35,7 +35,8 @@ pub use resident::{Reservation, Resident};
 // Separator, prefix, 32 hexadecimal time digits, dash and 16 id digits.
 const DIRECTORY_BYTES: usize = 1 + "fsl-model-check-".len() + 32 + 1 + 16;
 const SEGMENT_BYTES: usize = 1 + "frontier-".len() + 16 + ".bin".len();
-const SEEN_KEY_IO_BYTES: usize = 4 * 1024;
+const SEEN_KEY_SMALL_IO_BYTES: usize = 32;
+const SEEN_KEY_LARGE_IO_BYTES: usize = 4 * 1024;
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -112,6 +113,7 @@ pub struct SeenSet {
     next_index_segment: u64,
     entries: u64,
     poisoned: Option<SpillStorageError>,
+    large_range_windows: bool,
     #[cfg(feature = "test-support")]
     fingerprint_override: Option<u64>,
     #[cfg(test)]
@@ -144,7 +146,7 @@ impl<K> SeenSetBackend<K> {
     #[must_use]
     pub fn new(memory_ceiling_bytes: Option<u64>) -> Self {
         Self {
-            seen: SeenSet::new(),
+            seen: SeenSet::new_for_ceiling(memory_ceiling_bytes),
             scratch: None,
             memory_ceiling_bytes,
             key: std::marker::PhantomData,
@@ -154,10 +156,11 @@ impl<K> SeenSetBackend<K> {
     /// Take ownership of one already-populated root index without copying it.
     /// The C2 store becomes the sole owner of its membership history.
     pub fn from_seen(
-        seen: SeenSet,
+        mut seen: SeenSet,
         scratch: Option<Scratch>,
         memory_ceiling_bytes: Option<u64>,
     ) -> Self {
+        seen.select_range_window(memory_ceiling_bytes);
         Self {
             seen,
             scratch,
@@ -759,6 +762,7 @@ impl SeenSet {
             next_index_segment: 3,
             entries: 0,
             poisoned: None,
+            large_range_windows: false,
             #[cfg(feature = "test-support")]
             fingerprint_override: None,
             #[cfg(test)]
@@ -790,11 +794,23 @@ impl SeenSet {
             next_index_segment: 3,
             entries: 0,
             poisoned: None,
+            large_range_windows: false,
             #[cfg(feature = "test-support")]
             fingerprint_override: None,
             #[cfg(test)]
             diagnostics: Cell::new(SeenDiagnostics::default()),
         })
+    }
+
+    fn new_for_ceiling(ceiling: Option<u64>) -> Self {
+        let mut seen = Self::new();
+        seen.select_range_window(ceiling);
+        seen
+    }
+
+    fn select_range_window(&mut self, ceiling: Option<u64>) {
+        self.large_range_windows =
+            ceiling.is_some_and(|limit| limit >= Resident::optimized_minimum());
     }
 
     #[cfg(feature = "test-support")]
@@ -998,14 +1014,27 @@ impl SeenSet {
         &self,
         identity: Identity<'_, Q>,
     ) -> Result<Option<usize>, SpillStorageError> {
+        if self.large_range_windows {
+            self.lookup_with_window::<SEEN_KEY_LARGE_IO_BYTES, Q>(identity)
+        } else {
+            self.lookup_with_window::<SEEN_KEY_SMALL_IO_BYTES, Q>(identity)
+        }
+    }
+
+    fn lookup_with_window<const WINDOW: usize, Q: ExactKeyView + ?Sized>(
+        &self,
+        identity: Identity<'_, Q>,
+    ) -> Result<Option<usize>, SpillStorageError> {
         if let Some(error) = &self.poisoned {
             return Err(error.clone());
         }
         if let (Some(keys), Some(index)) = (&self.key_segment, &self.index_segment) {
-            let hash = self.fingerprint_override().unwrap_or(identity.hash(
-                #[cfg(test)]
-                &self.diagnostics,
-            )?);
+            let hash = self
+                .fingerprint_override()
+                .unwrap_or(identity.hash::<WINDOW>(
+                    #[cfg(test)]
+                    &self.diagnostics,
+                )?);
             let mut slot = hash % self.slots;
             for _ in 0..self.slots {
                 #[cfg(test)]
@@ -1023,7 +1052,7 @@ impl SeenSet {
                     let stored_index =
                         u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                     let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                    if seen_key_matches(
+                    if seen_key_matches::<WINDOW, Q>(
                         keys,
                         offset,
                         len,
@@ -1063,6 +1092,7 @@ impl SeenSet {
         if let Some(error) = &self.poisoned {
             return Err(error.clone());
         }
+        self.select_range_window(memory_ceiling_bytes);
         if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
             self.store(Identity::<[u8]>::Bytes(identity), index, scratch)?;
         } else if self.memory.find_slot(identity).is_some() {
@@ -1137,7 +1167,11 @@ impl SeenSet {
             self.spill(scratch)?;
         }
         self.ensure_index_capacity(scratch)?;
-        self.insert_disk(identity, index)?;
+        if self.large_range_windows {
+            self.insert_disk::<SEEN_KEY_LARGE_IO_BYTES, Q>(identity, index)?;
+        } else {
+            self.insert_disk::<SEEN_KEY_SMALL_IO_BYTES, Q>(identity, index)?;
+        }
         self.entries = entries;
         Ok(())
     }
@@ -1228,15 +1262,17 @@ impl SeenSet {
         Scratch::close_segment_at("seen-set", old_segment, &mut replaced)
     }
 
-    fn insert_disk<Q: ExactKeyView + ?Sized>(
+    fn insert_disk<const WINDOW: usize, Q: ExactKeyView + ?Sized>(
         &mut self,
         identity: Identity<'_, Q>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
-        let hash = self.fingerprint_override().unwrap_or(identity.hash(
-            #[cfg(test)]
-            &self.diagnostics,
-        )?);
+        let hash = self
+            .fingerprint_override()
+            .unwrap_or(identity.hash::<WINDOW>(
+                #[cfg(test)]
+                &self.diagnostics,
+            )?);
         let keys = self
             .key_segment_writer
             .as_mut()
@@ -1261,7 +1297,7 @@ impl SeenSet {
             .map_err(|error| failure("seen-set", "verify", error, Some(1)))?
             .len();
         let write = (|| {
-            let offset = append_seen_key(
+            let offset = append_seen_key::<WINDOW, Q>(
                 keys,
                 &identity,
                 index_value,
@@ -1922,7 +1958,7 @@ impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
         }
     }
 
-    fn chunks(
+    fn chunks<const WINDOW: usize>(
         &self,
         mut visit: impl FnMut(&[u8]) -> Result<bool, SpillStorageError>,
         #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
@@ -1955,9 +1991,9 @@ impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
             } => {
                 let mut offset = *offset;
                 let mut len = *len;
-                let mut window = [0; SEEN_KEY_IO_BYTES];
+                let mut window = [0; WINDOW];
                 while len != 0 {
-                    let count = len.min(SEEN_KEY_IO_BYTES as u64);
+                    let count = len.min(WINDOW as u64);
                     let chunk = &mut window[..count as usize];
                     journal.read_at(offset, chunk)?;
                     #[cfg(test)]
@@ -1976,7 +2012,7 @@ impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
         Ok(true)
     }
 
-    fn hash(
+    fn hash<const WINDOW: usize>(
         &self,
         #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
     ) -> Result<u64, SpillStorageError> {
@@ -1987,7 +2023,7 @@ impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
             counts
         });
         let mut fingerprint = ExactKeyFingerprintBuilder::default();
-        self.chunks(
+        self.chunks::<WINDOW>(
             |chunk| {
                 fingerprint
                     .update(chunk)
@@ -2019,7 +2055,7 @@ fn prepare_seen_index(index: &mut File, slots: u64, segment: u64) -> Result<(), 
     verify_seen_index(index, slots, segment)
 }
 
-fn append_seen_key<Q: ExactKeyView + ?Sized>(
+fn append_seen_key<const WINDOW: usize, Q: ExactKeyView + ?Sized>(
     keys: &mut File,
     identity: &Identity<'_, Q>,
     value: usize,
@@ -2041,7 +2077,7 @@ fn append_seen_key<Q: ExactKeyView + ?Sized>(
         .and_then(|_| keys.write_all(&len.to_le_bytes()))
         .and_then(|_| keys.write_all(&value.to_le_bytes()))
         .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
-    identity.chunks(
+    identity.chunks::<WINDOW>(
         |chunk| {
             keys.write_all(chunk)
                 .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
@@ -2053,7 +2089,7 @@ fn append_seen_key<Q: ExactKeyView + ?Sized>(
     Ok(offset)
 }
 
-fn seen_key_matches<Q: ExactKeyView + ?Sized>(
+fn seen_key_matches<const WINDOW: usize, Q: ExactKeyView + ?Sized>(
     keys: &File,
     offset: u64,
     expected_len: u64,
@@ -2072,13 +2108,13 @@ fn seen_key_matches<Q: ExactKeyView + ?Sized>(
     if stored_len != identity.len() {
         return Ok(false);
     }
-    let mut buffer = [0; SEEN_KEY_IO_BYTES];
+    let mut buffer = [0; WINDOW];
     #[cfg(feature = "test-support")]
-    roots::observe(std::mem::size_of_val(&buffer) + SEEN_KEY_IO_BYTES);
+    roots::observe(std::mem::size_of_val(&buffer) + WINDOW);
     let mut data_offset = offset
         .checked_add(16)
         .ok_or_else(|| invalid_segment("seen-set", "read"))?;
-    identity.chunks(
+    identity.chunks::<WINDOW>(
         |chunk| {
             for bytes in chunk.chunks(buffer.len()) {
                 inject("seen-set", "read", Some(segment))?;
