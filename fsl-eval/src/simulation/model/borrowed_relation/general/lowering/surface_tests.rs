@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::simulation::{
-    model::RowKeyExpansionError,
+    model::{ModelFinding, RowKeyExpansionError},
     runtime_contract::{ActionKernel, RetainedObservation},
     sampled::world::{initial, Model, Operation, World, BOOLEAN},
 };
@@ -11,6 +11,7 @@ use filament_semantic_value::admission::PathStep;
 use fsl_semantics::model::intake::meaning;
 use ix_trace_rs::trace;
 use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 fn bounded_map(identity: &str, keys: &str, values: &str, upper: u64) -> serde_json::Value {
     json!({
@@ -822,4 +823,515 @@ fn lowered_action_executes_a_compiled_simultaneous_assignment_across_post_clause
         let input = bare.input().clone().with_native_probe(probe.clone());
         check(fixture.admit_input(input, 100).unwrap(), &probe);
     });
+}
+
+#[test]
+#[trace("FR-851-AC-5", "FR-1070-AC-1", "FR-1097-AC-9")]
+fn lowered_action_keeps_leading_undefined_and_overflow_before_frame_guards() {
+    use crate::simulation::{model::ClauseOutcome, TransitionSystem};
+    use crate::temporal::UndefinedCause;
+    use filament_exact::{IeeeFlag, Refusal, Undefined};
+    use filament_semantic_value::checking::CheckMode;
+
+    #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+    enum Fault {
+        DivisionByZero,
+        Binary64Overflow,
+    }
+
+    fn classify(outcome: &ClauseOutcome) -> Fault {
+        match outcome {
+            ClauseOutcome::KernelUndefined(Undefined::DivisionByZero) => Fault::DivisionByZero,
+            ClauseOutcome::KernelRefused(Refusal::IeeeNotExact { would_be, .. })
+                if would_be.iter().any(|flag| flag == IeeeFlag::Overflow) =>
+            {
+                Fault::Binary64Overflow
+            }
+            other => panic!("expected original division or overflow failure: {other:?}"),
+        }
+    }
+
+    struct PrecedenceSink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        findings: Vec<Fault>,
+        refused: Vec<Fault>,
+        edges: Vec<(Arc<[u8]>, Vec<u8>)>,
+        preflight_complete: bool,
+    }
+
+    impl SuccessorSink for PrecedenceSink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            self.preflight_complete = true;
+            Ok(())
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            match event {
+                ExpansionEvent::Finding {
+                    finding: ModelFinding::ContractUndetermined { evaluation, .. },
+                    ..
+                } => {
+                    assert!(!self.preflight_complete);
+                    self.findings.push(classify(evaluation));
+                }
+                ExpansionEvent::Refused { reason, .. } => {
+                    assert!(self.preflight_complete);
+                    self.refused.push(classify(reason));
+                }
+                ExpansionEvent::Undefined {
+                    cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+                    ..
+                } => {
+                    assert!(self.preflight_complete);
+                    self.refused.push(Fault::DivisionByZero);
+                }
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                    assert!(self.preflight_complete);
+                    self.edges.push((
+                        step.encode_transition(eval).unwrap(),
+                        self.relation
+                            .canonical_key_bytes(step.post_state(), eval)
+                            .unwrap(),
+                    ));
+                }
+                ExpansionEvent::Disabled { .. } => {}
+                other => panic!("unexpected precedence event: {other:?}"),
+            }
+            Ok(())
+        }
+    }
+
+    for leading in [true, false] {
+        let guard = "self.digit = 1";
+        let partial_first = |partial: &str| {
+            if leading {
+                format!("({guard} or {partial}) and {guard}")
+            } else {
+                format!("{guard} and ({guard} or {partial})")
+            }
+        };
+        let division = partial_first("quotient(self.digit) = 0");
+        let overflow = partial_first("pre(self.high) * pre(self.factor) = pre(self.high)");
+        let fixture = World::with_check_mode(
+            &Model {
+                package: "test/lowered-precedence",
+                object: "Cell",
+                population: "cells",
+                key: "a",
+                integers: vec![("Digit", 0, 1)],
+                fields: vec![
+                    ("digit", "ix://test/lowered-precedence/Digit".to_owned()),
+                    ("high", "ix://filament/native/Float64".to_owned()),
+                    ("factor", "ix://filament/native/Float64".to_owned()),
+                ],
+                operations: ["divide", "multiply"]
+                    .into_iter()
+                    .map(|name| Operation { name, parameters: Vec::new(), modifies: vec!["digit"] })
+                    .collect(),
+                body: format!(concat!(
+                    "function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n",
+                    "invariant Live using v on M::Cell at current {{ true }}\n",
+                    "post Divided using v on M::Cell::divide {{ {division} }}\n",
+                    "post Multiplied using v on M::Cell::multiply {{ {overflow} }}"
+                ), division = division, overflow = overflow),
+                initial: json!({
+                    "digit": {"integer": "0"},
+                    "high": {"kind": "float64", "bits": "7fefffffffffffff"},
+                    "factor": {"kind": "float64", "bits": "4000000000000000"}
+                }),
+            },
+            &[("d", "filament.value.integer-division.truncating/v1")],
+            CheckMode::Kernel,
+        );
+
+        let check = |system: ModelSystem<'_>| {
+            let initial = initial(&system);
+            crate::simulation::test_route::with_ctx(|eval| {
+                let ordinary = system.successors(&initial, eval).unwrap();
+                let mut expected_findings: Vec<_> = ordinary
+                    .findings
+                    .iter()
+                    .map(|finding| {
+                        let ModelFinding::ContractUndetermined { evaluation, .. } = finding else {
+                            panic!("unexpected finding from the exact evaluator: {finding:?}");
+                        };
+                        classify(evaluation)
+                    })
+                    .collect();
+                expected_findings.sort();
+                let mut expected_edges: Vec<_> = ordinary
+                    .successors
+                    .iter()
+                    .map(|(edge, post)| {
+                        (
+                            system.shared_transition_key(edge).unwrap(),
+                            system
+                                .state_key_bytes_with_budget(post, Default::default(), eval)
+                                .unwrap(),
+                        )
+                    })
+                    .collect();
+                expected_edges.sort();
+
+                let relation = system
+                    .borrowed_relation_with_lowered_actions(&initial, "Live", eval)
+                    .unwrap()
+                    .unwrap();
+                let row = relation.root().row_view().unwrap();
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                let mut sink = PrecedenceSink {
+                    relation: &relation,
+                    findings: Vec::new(),
+                    refused: Vec::new(),
+                    edges: Vec::new(),
+                    preflight_complete: false,
+                };
+                let summary = relation
+                    .expand(
+                        row,
+                        &context,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                let expected = if leading {
+                    &[Fault::DivisionByZero, Fault::Binary64Overflow][..]
+                } else {
+                    &[][..]
+                };
+                assert_eq!(expected_findings, expected);
+                sink.findings.sort();
+                sink.refused.sort();
+                assert_eq!(sink.findings, expected);
+                assert_eq!(sink.refused, expected);
+                assert_eq!(sink.edges.len(), 2);
+                assert_eq!(sink.edges, expected_edges);
+                assert_eq!(summary.finding, leading);
+            });
+        };
+        check(fixture.system());
+        fixture.with_package_system(check);
+    }
+}
+
+struct ActionCase {
+    name: &'static str,
+    guard: &'static str,
+    writes: &'static [(&'static str, i64)],
+}
+
+fn concurrent_action_fixture(
+    package: &'static str,
+    fields: [&'static str; 3],
+    integers: Vec<(&'static str, i64, i64)>,
+    cases: &[ActionCase],
+    full_frame: bool,
+) -> World {
+    let clause = |case: &ActionCase| {
+        let mut terms = vec![format!("({})", case.guard)];
+        terms.extend(
+            case.writes
+                .iter()
+                .map(|(field, value)| format!("self.{field} = {value}")),
+        );
+        if full_frame {
+            terms.extend(
+                fields
+                    .iter()
+                    .filter(|field| !case.writes.iter().any(|(written, _)| written == *field))
+                    .map(|field| format!("self.{field} = pre(self.{field})")),
+            );
+        }
+        format!("({})", terms.join(" and "))
+    };
+    let mut body = "invariant Live using v on M::System at current { true }\n".to_owned();
+    let operations = if full_frame {
+        let relation = cases.iter().map(clause).collect::<Vec<_>>().join(" or ");
+        body.push_str(&format!(
+            "post Step using v on M::System::step {{ {relation} }}\n"
+        ));
+        vec![Operation {
+            name: "step",
+            parameters: Vec::new(),
+            modifies: fields.to_vec(),
+        }]
+    } else {
+        cases
+            .iter()
+            .enumerate()
+            .map(|(index, case)| {
+                let operation = case.name;
+                body.push_str(&format!(
+                    "post Step{index} using v on M::System::{operation} {{ {} }}\n",
+                    clause(case)
+                ));
+                Operation {
+                    name: operation,
+                    parameters: Vec::new(),
+                    modifies: case.writes.iter().map(|(field, _)| *field).collect(),
+                }
+            })
+            .collect()
+    };
+    let first_type = integers.first().unwrap().0;
+    let phase_type = integers.last().unwrap().0;
+    let initial = fields
+        .iter()
+        .map(|&name| (name.to_owned(), json!({"integer": "0"})))
+        .collect::<serde_json::Map<_, _>>();
+    World::new(&Model {
+        package,
+        object: "System",
+        population: "systems",
+        key: "s",
+        integers,
+        fields: [
+            (fields[0], format!("ix://{package}/{first_type}")),
+            (fields[1], format!("ix://{package}/{phase_type}")),
+            (fields[2], format!("ix://{package}/{phase_type}")),
+        ]
+        .into(),
+        operations,
+        body,
+        initial: serde_json::Value::Object(initial),
+    })
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_commit_and_mutex_agree_for_guarded_and_full_frames() {
+    // These size-two checked controls use the corresponding guards and
+    // updates from the benchmark. The benchmark generator depends on
+    // fsl-eval, so this crate cannot use it as a producer-test dependency.
+    let commit = [
+        ActionCase {
+            name: "begin",
+            guard: "pre(self.coordinator) = 0",
+            writes: &[("coordinator", 1)],
+        },
+        ActionCase {
+            name: "decideCommit",
+            guard: "pre(self.coordinator) = 1 and pre(self.p0) = 1 and pre(self.p1) = 1",
+            writes: &[("coordinator", 2)],
+        },
+        ActionCase {
+            name: "decideAbort",
+            guard: "pre(self.coordinator) = 1",
+            writes: &[("coordinator", 3)],
+        },
+        ActionCase {
+            name: "prepareFirst",
+            guard: "pre(self.coordinator) = 1 and pre(self.p0) = 0",
+            writes: &[("p0", 1)],
+        },
+        ActionCase {
+            name: "commitFirst",
+            guard: "pre(self.coordinator) = 2 and pre(self.p0) = 1",
+            writes: &[("p0", 2)],
+        },
+        ActionCase {
+            name: "abortFirst",
+            guard: "pre(self.coordinator) = 3 and (pre(self.p0) = 0 or pre(self.p0) = 1)",
+            writes: &[("p0", 3)],
+        },
+        ActionCase {
+            name: "prepareSecond",
+            guard: "pre(self.coordinator) = 1 and pre(self.p1) = 0",
+            writes: &[("p1", 1)],
+        },
+        ActionCase {
+            name: "commitSecond",
+            guard: "pre(self.coordinator) = 2 and pre(self.p1) = 1",
+            writes: &[("p1", 2)],
+        },
+        ActionCase {
+            name: "abortSecond",
+            guard: "pre(self.coordinator) = 3 and (pre(self.p1) = 0 or pre(self.p1) = 1)",
+            writes: &[("p1", 3)],
+        },
+    ];
+    let mutex = [
+        ActionCase {
+            name: "requestFirst",
+            guard: "pre(self.p0) = 0",
+            writes: &[("p0", 1)],
+        },
+        ActionCase {
+            name: "acquireFirst",
+            guard: "pre(self.owner) = 0 and pre(self.p0) = 1",
+            writes: &[("owner", 1), ("p0", 2)],
+        },
+        ActionCase {
+            name: "releaseFirst",
+            guard: "pre(self.owner) = 1 and pre(self.p0) = 2",
+            writes: &[("owner", 0), ("p0", 0)],
+        },
+        ActionCase {
+            name: "requestSecond",
+            guard: "pre(self.p1) = 0",
+            writes: &[("p1", 1)],
+        },
+        ActionCase {
+            name: "acquireSecond",
+            guard: "pre(self.owner) = 0 and pre(self.p1) = 1",
+            writes: &[("owner", 2), ("p1", 2)],
+        },
+        ActionCase {
+            name: "releaseSecond",
+            guard: "pre(self.owner) = 2 and pre(self.p1) = 2",
+            writes: &[("owner", 0), ("p1", 0)],
+        },
+    ];
+
+    for (package, fields, integers, cases, state_count) in [
+        (
+            "test/lowered-commit",
+            ["coordinator", "p0", "p1"],
+            vec![("Phase", 0, 3)],
+            commit.as_slice(),
+            18,
+        ),
+        (
+            "test/lowered-mutex",
+            ["owner", "p0", "p1"],
+            vec![("Owner", 0, 2), ("Phase", 0, 2)],
+            mutex.as_slice(),
+            8,
+        ),
+    ] {
+        let split = concurrent_action_fixture(package, fields, integers.clone(), cases, false);
+        let full = concurrent_action_fixture(package, fields, integers, cases, true);
+        let split_graph = compare_recorded_graph(split.system());
+        let full_graph = compare_recorded_graph(full.system());
+        assert_eq!(split_graph.len(), state_count);
+        assert_eq!(
+            full_graph, split_graph,
+            "{package} full and guarded frame reachability"
+        );
+        assert_eq!(
+            split.with_package_system(compare_recorded_graph),
+            split_graph
+        );
+        assert_eq!(full.with_package_system(compare_recorded_graph), full_graph);
+    }
+}
+
+type RecordedGraph = BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>;
+
+fn compare_recorded_graph(system: ModelSystem<'_>) -> RecordedGraph {
+    use crate::simulation::TransitionSystem;
+
+    struct GraphSink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        parent: RowRef<'a>,
+        parent_position: NativeParentOrdinal,
+        edges: Vec<(Arc<[u8]>, Vec<u8>, RetainedObservation)>,
+    }
+
+    impl SuccessorSink for GraphSink<'_, '_, '_> {
+        type Error = RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                    assert!(step.is_successor_of(
+                        self.relation.discovery_key(),
+                        self.parent,
+                        self.parent_position
+                    ));
+                    self.edges.push((
+                        step.encode_transition(eval)?,
+                        self.relation.canonical_key_bytes(step.post_state(), eval)?,
+                        step.retain_observation()?,
+                    ));
+                }
+                ExpansionEvent::Disabled { .. } => {}
+                other => panic!("the checked total action has no finding: {other:?}"),
+            }
+            Ok(())
+        }
+    }
+
+    let initial = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let relation = system
+            .borrowed_relation_with_lowered_actions(&initial, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let admitted = relation
+            .with_admitted_root(&initial, eval, |event, _| Ok(event.retain_observation()?))
+            .unwrap();
+        let key = system
+            .state_key_bytes_with_budget(&initial, Default::default(), eval)
+            .unwrap();
+        assert_eq!(
+            relation
+                .canonical_key_bytes(admitted.row().unwrap(), eval)
+                .unwrap(),
+            key
+        );
+        let mut seen = BTreeSet::from([key.clone()]);
+        let mut queue = VecDeque::from([(key, initial, admitted)]);
+        let mut graph = BTreeMap::new();
+        let mut scratch = ExpansionScratch::new(&mut []);
+        while let Some((key, ordinary_parent, packed_parent)) = queue.pop_front() {
+            let ordinary = system.successors(&ordinary_parent, eval).unwrap();
+            assert!(ordinary.findings.is_empty());
+            let mut expected: Vec<_> = ordinary
+                .successors
+                .into_iter()
+                .map(|(transition, post)| {
+                    (
+                        system.shared_transition_key(&transition).unwrap(),
+                        system
+                            .state_key_bytes_with_budget(&post, Default::default(), eval)
+                            .unwrap(),
+                        post,
+                    )
+                })
+                .collect();
+            expected.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+
+            let parent_position = NativeParentOrdinal(graph.len() as u128);
+            let row = packed_parent.row().unwrap();
+            let context = relation
+                .retained_context(parent_position, &packed_parent)
+                .unwrap();
+            let mut sink = GraphSink {
+                relation: &relation,
+                parent: row,
+                parent_position,
+                edges: Vec::new(),
+            };
+            let summary = relation
+                .expand(row, &context, eval, &mut scratch, &mut sink)
+                .unwrap();
+            assert!(!summary.finding);
+            assert_eq!(summary.enabled, !expected.is_empty());
+            assert_eq!(sink.edges.len(), expected.len());
+            let mut successors = BTreeSet::new();
+            for ((actual_label, actual_state, packed), (label, state, ordinary)) in
+                sink.edges.into_iter().zip(expected)
+            {
+                assert_eq!((&actual_label, &actual_state), (&label, &state));
+                successors.insert(state.clone());
+                if seen.insert(state.clone()) {
+                    queue.push_back((state, ordinary, packed));
+                }
+            }
+            graph.insert(key, successors);
+        }
+        graph
+    })
 }
