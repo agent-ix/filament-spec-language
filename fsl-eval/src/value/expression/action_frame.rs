@@ -3,7 +3,7 @@
 //! Predicate compilation and evaluation still belong to the checked evaluator.
 
 use filament_checked::node::{Connective, NodeKind};
-use filament_exact::{Bounds, PhysicalStop, Stop, Value, ValueType};
+use filament_exact::{Bounds, IntegerInterval, PhysicalStop, Stop, Value, ValueType};
 use filament_semantic_value::declaration::{EqualityOperator, FieldRef};
 
 use super::evaluate::node_source::NodeSource;
@@ -156,7 +156,17 @@ fn alternatives<'a, N: NodeSource<'a>>(
     Ok(Some(TotalFrameAlternatives(alternatives)))
 }
 
-fn operand<'a, N: NodeSource<'a>>(node: N) -> Option<FrameOperand> {
+fn operand<'a, N: NodeSource<'a>>(mut node: N) -> Option<FrameOperand> {
+    // The checker retains Integer literals and inserts a range obligation
+    // when a bounded field supplies their comparison type. Strip that node
+    // only when the complete source range (or the literal) fits.
+    while let NodeKind::Coerce(child, target) = node.kind() {
+        let source = node.at(*child);
+        if !coercion_is_total(source, target) {
+            return None;
+        }
+        node = source;
+    }
     if !matches!(
         node.value_type(),
         ValueType::Boolean | ValueType::Int(_) | ValueType::Integer
@@ -171,6 +181,16 @@ fn operand<'a, N: NodeSource<'a>>(node: N) -> Option<FrameOperand> {
         NodeKind::Pre(field) => field_ref(node.at(*field)).map(FrameOperand::Parent),
         _ => field_ref(node).map(FrameOperand::Post),
     }
+}
+
+fn coercion_is_total<'a, N: NodeSource<'a>>(source: N, target: &IntegerInterval) -> bool {
+    if let NodeKind::Literal(literal) = source.kind() {
+        if let Value::Integer(value) = N::literal(literal) {
+            return target.lower() <= value && value <= target.upper();
+        }
+    }
+    matches!(source.value_type(), ValueType::Int(range)
+        if target.lower() <= range.lower() && range.upper() <= target.upper())
 }
 
 fn field_ref<'a, N: NodeSource<'a>>(node: N) -> Option<FieldRef> {

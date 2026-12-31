@@ -575,13 +575,19 @@ fn mixed_frame_fixture(invariant: &str) -> World {
         population: "cells",
         key: "a",
         integers: Vec::new(),
-        fields: vec![("history", BOOLEAN.to_owned()), ("peer", "ix://test/lowered-mixed/Cell".to_owned())],
+        fields: vec![
+            ("history", BOOLEAN.to_owned()),
+            ("peer", "ix://test/lowered-mixed/Cell".to_owned()),
+        ],
         operations: vec![Operation {
             name: "refresh",
             parameters: Vec::new(),
             modifies: vec!["history"],
         }],
-        body: format!("invariant Live using v on M::Cell at current {{ {invariant} }}\n+                       post Accepted using v on M::Cell::refresh {{ result }}"),
+        body: format!(
+            "invariant Live using v on M::Cell at current {{ {invariant} }}\n\
+             post Accepted using v on M::Cell::refresh {{ result }}"
+        ),
         initial: json!({"history": {"absent": {}},
             "peer": {"reference": {"population": "ix://test/lowered-mixed/cells", "key": "a"}}}),
     };
