@@ -145,6 +145,7 @@ fn activation_document<'item: 'exec, 'exec>(
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FSpec-FR-421-AC-19")]
 #[implements("FR-204-AC-45")]
+#[implements("FR-203-AC-42")]
 pub(super) fn prepare<'item: 'exec, 'exec>(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
@@ -245,7 +246,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         parts.push(part);
     }
     if !exec.evidence_mode().is_checked() && claim.fairness().is_empty() {
-        match ordinary_initial_values(&parts, InitialValues::WorkloadRatio, bound, exec) {
+        match ordinary_initial_values(&parts, bound, exec) {
             Ok(Some(basis)) => return Ok(Prepared::Native(basis)),
             Ok(None) => {}
             Err(report) => return Ok(Prepared::Stopped(report)),

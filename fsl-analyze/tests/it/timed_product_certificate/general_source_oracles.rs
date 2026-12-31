@@ -187,11 +187,12 @@ fn general_each_initial_and_later_activation_certify_original_history() {
     }
 }
 
-#[trace("FR-196-AC-16", "FR-201-AC-53", "FR-204-AC-46")]
+#[trace("FR-196-AC-16", "FR-201-AC-53", "FR-203-AC-42", "FR-204-AC-45", "FR-204-AC-46")]
 #[test]
-fn ordinary_general_each_settles_active_and_vacuous_roots_without_certificate_bytes() {
+fn ordinary_general_each_settles_active_waiting_and_vacuous_roots_without_certificate_bytes() {
     for (activation, expected) in [
         ("on each (q: M::Call)", Some(ratio(1, 3))),
+        ("on each (q: M::Call) when (q.phase = 1)", Some(ratio(1, 3))),
         ("on each (q: M::Call) when (false)", None),
     ] {
         let world = each_cycle(activation, ">= rational(1, 3)", false);
@@ -218,6 +219,17 @@ fn ordinary_general_each_settles_active_and_vacuous_roots_without_certificate_by
             _ => panic!("unexpected conditional basis: {basis:?}"),
         }
         assert!(terminal.exact_certificate_document().is_none());
+        let checked = settle(&world, "Each");
+        let checked = checked.terminal().expect("the checked conditional fraction settles");
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked.value().native_value()
+        else {
+            panic!("checked conditional fraction: {checked:?}");
+        };
+        assert_eq!(basis, checked_basis, "{activation}");
+        assert!(checked.exact_certificate_document().is_some());
     }
 }
 

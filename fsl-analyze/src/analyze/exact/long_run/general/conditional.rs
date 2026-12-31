@@ -71,17 +71,12 @@ enum Prepared {
     Stopped(Box<EngineReport>),
 }
 
-enum InitialValues {
-    ActiveContinuation,
-    WorkloadRatio,
-}
-
-/// A root that is already active has the established continuation value.
-/// A root that cannot activate has no numeric entry.
+/// Each activating root has the solved value of its ratio, active continuation,
+/// or proper reset process. A root that cannot activate has no numeric entry.
 #[implements("FR-196-AC-16", "FR-201-AC-53", "FR-204-AC-46")]
+#[implements("FR-203-AC-42", "FR-204-AC-45")]
 fn ordinary_initial_values(
     parts: &[ConditionalPart],
-    reading: InitialValues,
     bound: &Bound,
     route: &ItemExec<'_>,
 ) -> Step<Option<fsl_replay::ProofBasis>> {
@@ -93,7 +88,7 @@ fn ordinary_initial_values(
     let mut worst = None;
     for part in parts {
         let product = &part.source.product;
-        let mut ratios = part.roots.iter();
+        let mut solved = part.roots.iter();
         if product.initial.len() != initials || part.can_activate.len() != product.states.len() {
             return stop(broken());
         }
@@ -110,33 +105,12 @@ fn ordinary_initial_values(
             if !part.can_activate[root.index()] {
                 continue;
             }
-            let value = match reading {
-                InitialValues::ActiveContinuation => {
-                    if !part.source.active(*root) {
-                        return Ok(None);
-                    }
-                    let Some(mapped) = part.mapped.get(root.index()).copied().flatten() else {
-                        return stop(broken());
-                    };
-                    let Some(ExtRational::Finite(value)) = part
-                        .solution
-                        .as_ref()
-                        .and_then(|solution| solution.values.get(mapped))
-                    else {
-                        return stop(broken());
-                    };
-                    value
-                }
-                InitialValues::WorkloadRatio => {
-                    let Some((solved_root, value)) = ratios.next() else {
-                        return stop(broken());
-                    };
-                    if solved_root != root {
-                        return stop(broken());
-                    }
-                    value
-                }
+            let Some((solved_root, value)) = solved.next() else {
+                return stop(broken());
             };
+            if solved_root != root {
+                return stop(broken());
+            }
             if !ordinary::holds(bound, value, route)? {
                 return Ok(None);
             }
@@ -168,7 +142,7 @@ fn ordinary_initial_values(
                 extremum: None,
             });
         }
-        if ratios.next().is_some() {
+        if solved.next().is_some() {
             return stop(broken());
         }
     }
@@ -339,25 +313,26 @@ fn predecessors<'item: 'exec, 'exec>(
     kernel::support_predecessors(product, reached, |_| true, candidate.admission())
 }
 
-#[implements(
-    "FR-196-AC-16",
-    "FR-196-AC-18",
-    "FSpec-FR-725-AC-15",
-    "FSpec-FR-421-AC-19"
-)]
-#[implements("FR-204-AC-45")]
-fn reset<'item: 'exec, 'exec>(
-    system: &ModelSystem<'_>,
+struct ResetSolution {
+    process: ProbProduct,
+    original: Vec<usize>,
+    waiting: Vec<bool>,
+    solved: crate::exact_probabilistic::UnboundedResult,
+}
+
+#[implements("FR-196-AC-16", "FR-196-AC-18", "FR-203-AC-42", "FR-204-AC-45")]
+#[implements("FSpec-FR-725-AC-15", "FSpec-FR-421-AC-19")]
+fn solve_reset<'item: 'exec, 'exec>(
     part: &ConditionalPart,
     root: ProbStateId,
-    (ordinal, root_count): (u32, usize),
     candidate: &mut CandidateBudget<'item, 'exec>,
     route: &'item ItemExec<'exec>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    output: &mut GeneralLongRunDocument,
-) -> Result<Rational, Failure> {
-    let mut exec = route.ctx_mut();
+    objective: UnboundedObjective,
+) -> Result<(Rational, ResetSolution), Failure> {
+    if part.post.kind != crate::exact_probabilistic::ProductKind::Mdp {
+        return Err(ProbabilityDocumentError::OptimizationMismatch.into());
+    }
     let (can_activate, resettable) = (&part.can_activate, &part.resettable);
     let product = &part.source.product;
     let post = part
@@ -366,99 +341,63 @@ fn reset<'item: 'exec, 'exec>(
         .ok_or(ProbabilityDocumentError::Malformed)?;
     let mut reachable = filled_mask(product.states.len(), false, candidate)?;
     reachable[root.index()] = true;
-    loop {
-        let mut changed = false;
-        for edge in &product.edges {
-            drop(exec);
-            candidate.poll()?;
-            exec = route.ctx_mut();
-            if reachable[edge.from.index()] && !part.source.active(edge.from) {
-                drop(exec);
-                let zero = super::super::arithmetic::from_integer(
-                    route,
-                    &filament_exact::Integer::from(0_u64),
-                )?;
-                let positive = super::super::arithmetic::compare(route, &edge.probability, &zero)?
-                    == std::cmp::Ordering::Greater;
-                exec = route.ctx_mut();
-                if positive && !reachable[edge.to.index()] {
-                    reachable[edge.to.index()] = true;
-                    changed = true;
-                }
-            }
+    let mut pending = scalar_buffer(product.states.len(), candidate)?;
+    pending.push(root);
+    while let Some(state) = pending.pop() {
+        candidate.poll()?;
+        if part.source.active(state) {
+            continue;
         }
-        if !changed {
-            break;
+        for edge in product.outgoing(state) {
+            candidate.poll()?;
+            if !reachable[edge.to.index()]
+                && !edge.probability.is_zero()
+                && !edge.probability.numerator().is_negative()
+            {
+                reachable[edge.to.index()] = true;
+                pending.push(edge.to);
+            }
         }
     }
     let (mut process, original, mapped) = project(product, &reachable, candidate)?;
     process.decided.clear();
     let initial = mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
-    drop(exec);
     candidate.reserve(
         process
             .states
             .len()
             .saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
-    exec = route.ctx_mut();
     let mut terminal: Vec<Option<crate::exact_probabilistic::Q>> = vec![None; process.states.len()];
     let mut waiting = filled_mask(process.states.len(), false, candidate)?;
     for (state, source) in original.iter().copied().enumerate() {
-        drop(exec);
         candidate.poll()?;
-        exec = route.ctx_mut();
         if part.source.active(self::state(product, source)?) {
             let at = part.mapped[source].ok_or(ProbabilityDocumentError::Malformed)?;
             let ExtRational::Finite(value) = &post.values[at] else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
-            drop(exec);
             terminal[state] = Some(route.copy(value)?);
-            exec = route.ctx_mut();
         } else {
             waiting[state] = true;
-            let key = product.states[source]
-                .certificate_state
-                .as_ref()
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            let reset_key = fsl_replay::reset_product_key_with_budget(
-                key,
-                ordinal,
-                root_count,
-                candidate.identity,
-                &*exec,
-            )
-            .map_err(|error| candidate::key_refusal(&*exec, error))?;
-            // The reset key is retained in the process graph.
-            drop(exec);
-            candidate.reserve(reset_key.as_bytes().len())?;
-            exec = route.ctx_mut();
-            process.states[state].certificate_state = Some(reset_key);
         }
     }
     // Native product rows are contiguous by their source. Keep that owner
     // invariant while adding the reset choice beside each original row.
-    drop(exec);
     candidate.reserve(
         process
             .edges
             .len()
             .saturating_mul(std::mem::size_of::<ProbEdge>()),
     )?;
-    exec = route.ctx_mut();
     let mut ordinary = std::mem::take(&mut process.edges).into_iter().peekable();
     for (state, source) in original.iter().copied().enumerate() {
-        drop(exec);
         candidate.poll()?;
-        exec = route.ctx_mut();
         while ordinary
             .peek()
             .is_some_and(|edge| edge.from.index() == state)
         {
-            drop(exec);
             candidate.poll()?;
-            exec = route.ctx_mut();
             let edge = ordinary.next().ok_or(ProbabilityDocumentError::Malformed)?;
             if waiting[state] && can_activate[source] {
                 process.edges.push(edge);
@@ -467,7 +406,6 @@ fn reset<'item: 'exec, 'exec>(
         if !waiting[state] || (can_activate[source] && !resettable[source]) {
             continue;
         }
-        drop(exec);
         candidate.reserve(std::mem::size_of::<ProbEdge>())?;
         if process.edges.len() >= limits.model.limits.max_transitions {
             return Err(ProbabilityDocumentError::Limit {
@@ -493,53 +431,72 @@ fn reset<'item: 'exec, 'exec>(
             elapsed,
             rewards: route.boxed(Vec::new())?,
         });
-        exec = route.ctx_mut();
     }
-    let objective = match part.post.kind {
-        crate::exact_probabilistic::ProductKind::Mdp => match output.certificate.optimization {
-            fsl_replay::LongRunOptimization::Minimum
-            | fsl_replay::LongRunOptimization::WorkloadMinimum => UnboundedObjective::Min,
-            fsl_replay::LongRunOptimization::Maximum
-            | fsl_replay::LongRunOptimization::WorkloadMaximum => UnboundedObjective::Max,
-            fsl_replay::LongRunOptimization::Workload => {
-                return Err(ProbabilityDocumentError::OptimizationMismatch.into())
-            }
-        },
-        _ => return Err(ProbabilityDocumentError::OptimizationMismatch.into()),
-    };
-    drop(exec);
-    let solution = crate::exact_probabilistic::decide_proper_terminal(
+    let solved = crate::exact_probabilistic::decide_proper_terminal(
         &process, &terminal, objective, limits, route,
     )?;
-    exec = route.ctx_mut();
-    let mut committed = scalar_buffer(terminal.len(), candidate)?;
-    for value in &terminal {
-        committed.push(value.is_some());
-    }
-    drop(exec);
+    let Some(ExtRational::Finite(value)) = solved.values.get(initial) else {
+        return Err(ProbabilityDocumentError::Malformed.into());
+    };
+    let value = super::super::arithmetic::owned_copy(route, value)?;
+    Ok((
+        value,
+        ResetSolution {
+            process,
+            original,
+            waiting,
+            solved,
+        },
+    ))
+}
+
+#[implements("FR-203-AC-42", "FR-204-AC-45")]
+fn write_reset_rows<'item: 'exec, 'exec>(
+    system: &ModelSystem<'_>,
+    part: &ConditionalPart,
+    (ordinal, root_count): (u32, usize),
+    reset: ResetSolution,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    route: &'item ItemExec<'exec>,
+    output: &mut GeneralLongRunDocument,
+) -> Result<(), Failure> {
+    let ResetSolution {
+        process,
+        original,
+        waiting,
+        solved,
+    } = reset;
+    let product = &part.source.product;
+    let mut committed = scalar_buffer(waiting.len(), candidate)?;
+    committed.extend(waiting.iter().map(|waiting| !waiting));
     candidate.reserve(
         process.states.len().saturating_mul(96) + process.edges.len().saturating_mul(16),
     )?;
-    let ranking = ranks(&process, &solution.policy, &committed, candidate, route)?;
-    exec = route.ctx_mut();
+    let ranking = ranks(&process, &solved.policy, &committed, candidate, route)?;
     for (state, source) in original.iter().copied().enumerate() {
         if !waiting[state] {
             continue;
         }
-        drop(exec);
         candidate.poll()?;
-        exec = route.ctx_mut();
-        let key = process.states[state]
+        let key = product.states[source]
             .certificate_state
             .as_ref()
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let ExtRational::Finite(value) = &solution.values[state] else {
+        let exec = route.ctx_mut();
+        let key = fsl_replay::reset_product_key_with_budget(
+            key,
+            ordinal,
+            root_count,
+            candidate.identity,
+            &*exec,
+        )
+        .map_err(|error| candidate::key_refusal(&*exec, error))?;
+        drop(exec);
+        let ExtRational::Finite(value) = &solved.values[state] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
-        drop(exec);
-        candidate.reserve(3 * key.as_bytes().len() + 256)?;
+        candidate.reserve(key.as_bytes().len().saturating_mul(4).saturating_add(256))?;
         let value_copy = super::super::arithmetic::owned_copy(route, value)?;
-        exec = route.ctx_mut();
         output.certificate.values.push(ExactProbabilityValue {
             state: key.clone(),
             value: value_copy,
@@ -548,11 +505,10 @@ fn reset<'item: 'exec, 'exec>(
             key.clone(),
             ranking[state].ok_or(ProbabilityDocumentError::Malformed)?,
         ));
-        drop(exec);
         let selected = match policy_action(
             &process,
             self::state(&process, state)?,
-            &solution.policy,
+            &solved.policy,
             route,
         ) {
             Ok(Some(action)) => action,
@@ -576,16 +532,11 @@ fn reset<'item: 'exec, 'exec>(
             )?),
         };
         output.policy.push(LongRunPolicyRow {
-            state: key.clone(),
+            state: key,
             choice,
         });
-        exec = route.ctx_mut();
     }
-    let ExtRational::Finite(value) = &solution.values[initial] else {
-        return Err(ProbabilityDocumentError::Malformed.into());
-    };
-    drop(exec);
-    Ok(super::super::arithmetic::owned_copy(route, value)?)
+    Ok(())
 }
 
 #[implements(
@@ -598,6 +549,7 @@ fn reset<'item: 'exec, 'exec>(
     "FSpec-FR-725-AC-15"
 )]
 #[implements("FSpec-FR-421-AC-19")]
+#[implements("FR-203-AC-42")]
 fn prepare<'item: 'exec, 'exec>(
     (system, timed): (&ModelSystem<'_>, &TimedSystem<'_, '_>),
     claim: fsl_replay::ClaimRef<'_>,
@@ -887,11 +839,51 @@ fn prepare<'item: 'exec, 'exec>(
             resettable,
         });
     }
+    let root_count = parts
+        .first()
+        .map_or(0, |part| part.source.product.initial.len());
+    let mut reset_solutions = Vec::new();
+    for (part, data) in parts.iter_mut().enumerate() {
+        if data.solution.is_none() {
+            continue;
+        }
+        let mut roots = scalar_buffer(data.source.product.initial.len(), candidate)?;
+        for (ordinal, _, root) in &data.source.product.initial {
+            roots.push((*ordinal, *root));
+        }
+        for (ordinal, root) in roots {
+            candidate.poll()?;
+            if !data.can_activate[root.index()] {
+                continue;
+            }
+            let value = if data.source.active(root) {
+                let index = data.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
+                match &data
+                    .solution
+                    .as_ref()
+                    .ok_or(ProbabilityDocumentError::Malformed)?
+                    .values[index]
+                {
+                    ExtRational::Finite(value) => {
+                        super::super::arithmetic::owned_copy(route, value)?
+                    }
+                    _ => return Err(ProbabilityDocumentError::Malformed.into()),
+                }
+            } else {
+                let (value, reset) = solve_reset(data, root, candidate, route, limits, objective)?;
+                reserve_scalar_append(&mut reset_solutions, candidate)?;
+                reset_solutions.push((part, ordinal, reset));
+                value
+            };
+            reserve_scalar_append(&mut data.roots, candidate)?;
+            data.roots.push((root, value));
+        }
+    }
     if !route.evidence_mode().is_checked() && claim.fairness().is_empty() {
         let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
             return Err(Failure::Unavailable);
         };
-        match ordinary_initial_values(&parts, InitialValues::ActiveContinuation, bound, route) {
+        match ordinary_initial_values(&parts, bound, route) {
             Ok(Some(basis)) => return Ok(Prepared::Native(basis)),
             Ok(None) => {}
             Err(report) => return Ok(Prepared::Stopped(report)),
@@ -985,68 +977,26 @@ fn prepare<'item: 'exec, 'exec>(
         route,
         |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
-    let root_count = parts
-        .first()
-        .map_or(0, |part| part.source.product.initial.len());
-    for data in &mut parts {
-        if data.solution.is_none() {
-            continue;
-        }
-        candidate.reserve(
-            data.source
-                .product
-                .initial
-                .len()
-                .saturating_mul(std::mem::size_of::<(ProbStateId, Rational)>()),
+    for (part, ordinal, reset) in reset_solutions {
+        write_reset_rows(
+            system,
+            &parts[part],
+            (ordinal, root_count),
+            reset,
+            candidate,
+            route,
+            &mut reset_document,
         )?;
-        let mut roots = scalar_buffer(data.source.product.initial.len(), candidate)?;
-        for (ordinal, _, root) in &data.source.product.initial {
-            roots.push((*ordinal, *root));
-        }
-        for (ordinal, root) in roots {
-            candidate.poll()?;
-            if !data.can_activate[root.index()] {
-                continue;
-            }
-            let value = if data.source.active(root) {
-                let index = data.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
-                match &data
-                    .solution
-                    .as_ref()
-                    .ok_or(ProbabilityDocumentError::Malformed)?
-                    .values[index]
-                {
-                    ExtRational::Finite(value) => {
-                        let copy = super::super::arithmetic::owned_copy(route, value)?;
-                        copy
-                    }
-                    _ => return Err(ProbabilityDocumentError::Malformed.into()),
-                }
-            } else {
-                let value = reset(
-                    system,
-                    data,
-                    root,
-                    (ordinal, root_count),
-                    candidate,
-                    route,
-                    limits,
-                    cancel,
-                    &mut reset_document,
-                )?;
-                value
-            };
-            let key = data.source.product.states[root.index()]
-                .certificate_state
-                .as_ref()
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            candidate.reserve(key.as_bytes().len() + 256)?;
-            let wire_value = super::super::arithmetic::owned_copy(route, &value)?;
-            outer.certificate.values.push(ExactProbabilityValue {
-                state: key.clone(),
-                value: wire_value,
-            });
-            data.roots.push((root, value));
+    }
+    for data in &parts {
+        for (root, value) in &data.roots {
+            outer.certificate.values.push(document::value_row(
+                &data.source.product,
+                *root,
+                value,
+                candidate,
+                route,
+            )?);
         }
     }
     sort(
