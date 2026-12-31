@@ -2219,7 +2219,7 @@ mod certificate_spill_tests {
         assert_eq!(error.store, "seen-set");
         assert_eq!(error.operation, "read");
         assert_eq!(error.category, "other");
-        assert!(error.segment.is_some(), "the backend segment is retained");
+        assert_eq!(error.segment, Some(1), "the fault reaches the product spill segment");
         assert_eq!(error.requested_bytes, None);
         assert!(!INJECT_CERTIFICATE_KEY_READ_FAILURE.with(std::cell::Cell::get));
     }

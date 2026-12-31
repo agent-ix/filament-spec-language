@@ -16,21 +16,21 @@ mod worker_determinism_tests {
     use std::sync::{Mutex, OnceLock};
 
     thread_local! {
-        static REMOVED_SCRATCH_DIRECTORIES: std::cell::Cell<usize> = const {
-            std::cell::Cell::new(0)
+        static REMOVED_SCRATCH_DIRECTORIES: std::cell::RefCell<Vec<&'static str>> = const {
+            std::cell::RefCell::new(Vec::new())
         };
     }
 
-    fn observe_scratch_removal(path: &std::path::Path) {
+    fn observe_scratch_removal(store: &'static str, path: &std::path::Path) {
         assert!(!path.exists(), "Scratch::remove has removed its private directory");
-        REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.set(removed.get() + 1));
+        REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.borrow_mut().push(store));
     }
 
     struct ScratchRemovalObserver;
 
     impl ScratchRemovalObserver {
         fn start() -> Self {
-            REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.set(0));
+            REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.borrow_mut().clear());
             fsl_replay_base::model_check::spill::observe_scratch_removals_for_test(Some(
                 observe_scratch_removal,
             ));
@@ -348,10 +348,13 @@ mod worker_determinism_tests {
         });
         drop(cleanup_observer);
         assert_eq!(stats.product_states, 4_096);
-        assert!(
-            REMOVED_SCRATCH_DIRECTORIES.with(std::cell::Cell::get) > 0,
-            "check_model returns after deleting its scratch directory"
-        );
+        REMOVED_SCRATCH_DIRECTORIES.with(|removed| {
+            let removed = removed.borrow();
+            assert!(
+                removed.iter().filter(|store| **store == "seen-set").count() >= 2,
+                "check_model removes both the root index and product seen-set scratch stores"
+            );
+        });
         assert!(matches!(
             checked,
             fsl_replay_base::certificate::closure::vocabulary::TemporalCertificateCheck::Accepted

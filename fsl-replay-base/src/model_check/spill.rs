@@ -39,7 +39,7 @@ thread_local! {
     static NEXT_FAILURE: std::cell::RefCell<Option<(&'static str, &'static str)>> = const {
         std::cell::RefCell::new(None)
     };
-    static SCRATCH_REMOVAL_OBSERVER: std::cell::Cell<Option<fn(&Path)>> = const {
+    static SCRATCH_REMOVAL_OBSERVER: std::cell::Cell<Option<fn(&'static str, &Path)>> = const {
         std::cell::Cell::new(None)
     };
 }
@@ -1663,7 +1663,7 @@ impl Scratch {
         #[cfg(feature = "test-support")]
         SCRATCH_REMOVAL_OBSERVER.with(|observer| {
             if let Some(observer) = observer.get() {
-                observer(&self.path);
+                observer(self.store, &self.path);
             }
         });
         Ok(())
@@ -2177,7 +2177,7 @@ pub fn inject_failure_once(store: &'static str, operation: &'static str) {
 
 /// Observe scratch-directory removal on the current test thread.
 #[cfg(feature = "test-support")]
-pub fn observe_scratch_removals_for_test(observer: Option<fn(&Path)>) {
+pub fn observe_scratch_removals_for_test(observer: Option<fn(&'static str, &Path)>) {
     SCRATCH_REMOVAL_OBSERVER.with(|slot| slot.set(observer));
 }
 

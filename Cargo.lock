@@ -1552,6 +1552,7 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-replay-base",
+ "fsl-replay-certificate-check",
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
