@@ -3,7 +3,7 @@
 
 use super::{NativeParentOrdinal, PreparationMeter, TestRoot, TransitionSystem};
 use fsl_engine_kernel::model_check::{
-    runtime_contract::{Insertion, StateStore, StoreErrorCode, StoreProductStateId},
+    runtime_contract::{Insertion, StoreErrorCode, StoreProductStateId},
     store::ExactStateStore,
 };
 use fsl_eval::simulation::{
@@ -221,7 +221,13 @@ fn scalar_discovery_retains_only_the_issuing_relations_checked_step() {
             .shared_transition_key(&ordinary.successors[0].0)
             .unwrap()
     );
-    let post = store.with_key(child, Clone::clone).unwrap();
+    let mut post = Vec::new();
+    store
+        .with_key(child, |chunk| {
+            post.extend_from_slice(chunk);
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(
         relation
             .plan()
