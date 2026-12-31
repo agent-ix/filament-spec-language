@@ -741,17 +741,19 @@ mod tests {
                 }
 
                 for lower in [false, true] {
-                    let mut relation = system
-                        .borrowed_relation(&root, "Live", ctx)
-                        .expect("relation")
-                        .expect("admitted row");
-                    relation
-                        .prepare_general_for_test("Live", ctx)
-                        .expect("general producer");
-                    assert!(relation.uses_general_for_test());
-                    if lower {
-                        assert!(relation.lower_action_frames(ctx).expect("action lowering"));
+                    let mut relation = if lower {
+                        system.borrowed_relation_with_lowered_actions(&root, "Live", ctx)
+                    } else {
+                        system.borrowed_relation(&root, "Live", ctx)
                     }
+                    .expect("relation")
+                    .expect("admitted row");
+                    if !lower {
+                        relation
+                            .prepare_general_for_test("Live", ctx)
+                            .expect("general producer");
+                    }
+                    assert!(relation.uses_general_for_test());
                     let row = relation.root().row_view().expect("root view");
                     let context = relation
                         .context(NativeParentOrdinal(0), row)

@@ -675,17 +675,17 @@ fn lowered_action_custody_matches_borrowed_equal_reference_write() {
                 };
             assert!(has_origin(indices));
             for (force_general, lower) in [(false, false), (true, false), (true, true)] {
-                let mut relation = system
-                    .borrowed_relation(root, "Live", &mut ctx)
-                    .expect("preparation")
-                    .expect("admitted rows");
-                if force_general {
+                let mut relation = if lower {
+                    system.borrowed_relation_with_lowered_actions(root, "Live", &mut ctx)
+                } else {
+                    system.borrowed_relation(root, "Live", &mut ctx)
+                }
+                .expect("preparation")
+                .expect("admitted rows");
+                if force_general && !lower {
                     relation
                         .prepare_general_for_test("Live", &ctx)
                         .expect("general reference producer");
-                }
-                if lower {
-                    assert!(relation.lower_action_frames(&ctx).expect("action lowering"));
                 }
                 let initial = relation
                     .with_admitted_root(root, &mut ctx, |loan, _| Ok(loan.retain_observation()?))
