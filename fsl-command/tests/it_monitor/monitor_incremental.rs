@@ -1147,7 +1147,9 @@ fn timestamped_native_monitor_command_reports_result_and_request_time() {
     .expect("the native monitor request succeeds");
     let request_wall = started.elapsed();
     assert_eq!(result.exit_code, 0, "{}", result.as_value());
-    assert_eq!(result.as_value()["records"], 1);
+    assert_eq!(result.as_value()["records"], 7);
+    assert_eq!(result.as_value()["refused"], 0);
+    assert_eq!(result.as_value()["checked"], 1);
     eprintln!(
         "command::monitor timestamped native request: observations=6 events={} result={} request_wall_us={}",
         events.len(),
