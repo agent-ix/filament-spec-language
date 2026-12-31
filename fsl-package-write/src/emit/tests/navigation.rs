@@ -177,50 +177,73 @@ fn a_field_projection_keeps_both_equal_ordered_set_bounds() {
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
 }
 
-#[trace("FSpec-FR-322-AC-34", "FSpec-FR-322-AC-288")]
+#[trace("FSpec-FR-322-AC-34", "FSpec-FR-322-AC-112", "FSpec-FR-322-AC-288")]
 #[test]
-fn native_float_collection_projection_and_equality_use_the_model_member_type() {
-    let mut document: Value = serde_json::from_slice(SPINE_MODEL_DOCUMENT).unwrap();
-    let widget = document["types"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|ty| ty["displayName"] == "Widget")
-        .expect("the fixture has a Widget declaration");
-    widget["fields"].as_array_mut().unwrap().push(json!({
-        "defaultKind": "none",
-        "identity": "ix://acme/orders/Widget/readings",
-        "multiplicity": {"lower": 0, "upper": 2, "ordered": true, "unique": false},
-        "name": "readings",
-        "nullable": false,
-        "origin": {"generated": {
-            "generatorIdentity": "ix://acme/orders/spec",
-            "generatorVersion": "1.0.0",
-            "inputIdentities": ["ix://acme/orders/Widget"]
-        }},
-        "presence": "required",
-        "typeRef": "ix://filament/native/Float64"
-    }));
-    let document = wire_bytes(&document).expect("the domain document encodes");
-    let packages = model_input([document.as_slice()]).expect("the domain document reads");
-    let unit = b"language \"ix:native\" edition \"1-draft\";\n\
-        profile v = \"filament.model.complete/v1\";\n\
-        model M = \"acme/orders\";\n\
-        predicate same using v(a: M::Widget, b: M::Widget): Boolean { deref(a).readings = deref(b).readings }\n\
-        function authored using v(a: Sequence<Float64[exact]>[0,2], b: Sequence<Float64[exact]>[0,2]): Boolean pure { a = b }";
-    let graph = assemble_with_models(unit, &packages)
-        .expect("the source assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("the two equalities check");
-    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert!(emission.omitted().is_empty());
-    let wire = wire(&emission);
+fn native_and_authored_exact_float_collections_admit_mixed_equality_in_both_orders() {
+    for (width, family) in [("Float32", "float32"), ("Float64", "float64")] {
+        let mut document: Value = serde_json::from_slice(SPINE_MODEL_DOCUMENT).unwrap();
+        let widget = document["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["displayName"] == "Widget")
+            .expect("the fixture has a Widget declaration");
+        widget["fields"].as_array_mut().unwrap().push(json!({
+            "defaultKind": "none",
+            "identity": "ix://acme/orders/Widget/readings",
+            "multiplicity": {"lower": 0, "upper": 2, "ordered": true, "unique": false},
+            "name": "readings",
+            "nullable": false,
+            "origin": {"generated": {
+                "generatorIdentity": "ix://acme/orders/spec",
+                "generatorVersion": "1.0.0",
+                "inputIdentities": ["ix://acme/orders/Widget"]
+            }},
+            "presence": "required",
+            "typeRef": format!("ix://filament/native/{width}")
+        }));
+        let document = wire_bytes(&document).expect("the domain document encodes");
+        let packages = model_input([document.as_slice()]).expect("the domain document reads");
+        let unit = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             model M = \"acme/orders\";\n\
+             predicate member_left using v(a: M::Widget, b: Sequence<{width}[exact]>[0,2]): Boolean {{ deref(a).readings = b }}\n\
+             predicate member_right using v(a: Sequence<{width}[exact]>[0,2], b: M::Widget): Boolean {{ a = deref(b).readings }}\n\
+             function rounded using v(a: Sequence<{width}[nearest-even]>[0,2], b: Sequence<{width}[nearest-even]>[0,2]): Boolean pure {{ a = b }}"
+        );
+        let graph = assemble_with_models(unit.as_bytes(), &packages)
+            .expect("the source assembles")
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .expect("the mixed and rounded equalities check");
+        let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+        assert!(emission.omitted().is_empty());
+        let mut evidence = read_evidence(&emission);
+        evidence
+            .insert_domain_package_document(package_identity(&document), document)
+            .expect("the selected domain document is retained");
+        let read = read_with(&emission, &evidence);
+        let Read::Verified { admitted, .. } = read else {
+            panic!("strict read of {width} mixed equality refused: {read:?}");
+        };
+        let emitted = wire(&emission);
+        check_native_float_equality_wire(&emitted, family);
+        let mut read_back = emitted;
+        read_back["semantic_graph"] =
+            serde_json::to_value(admitted.resolved_graph()).expect("admitted semantic graph");
+        read_back["checked_term_data"] =
+            serde_json::to_value(admitted.checked_term_data()).expect("admitted equality evidence");
+        check_native_float_equality_wire(&read_back, family);
+    }
+}
+
+fn check_native_float_equality_wire(wire: &Value, family: &str) {
     let find_node = |id: &Value| {
-        nodes(&wire)
+        nodes(wire)
             .iter()
             .find(|node| &node["node_id"] == id)
             .expect("referenced node")
@@ -234,41 +257,59 @@ fn native_float_collection_projection_and_equality_use_the_model_member_type() {
         assert_eq!(sequence["semantic_form"], "sequence");
         find_node(&sequence["body"]["members"][0]["target"])
     };
-    let projections = applications(&wire, "filament.op.record.project");
-    let [left, right] = projections.as_slice() else {
-        panic!("the equality projects one field from each receiver");
-    };
-    let member_type = &left["body"]["result_type"];
-    assert_eq!(right["body"]["result_type"], *member_type);
-    assert_eq!(element(member_type)["semantic_form"], "float64");
-
     let decisions = wire["checked_term_data"]["equality_decisions"]
         .as_array()
         .expect("Plan equality records");
-    assert_eq!(decisions.len(), 2);
+    assert_eq!(decisions.len(), 3);
+    let mut mixed = [false; 2];
+    let mut rounded = false;
     for decision in decisions {
         assert_eq!(decision["schedule"], "plan");
         let equality = find_node(&decision["application"]);
-        for (ordinal, side) in ["left", "right"].into_iter().enumerate() {
+        assert_eq!(
+            equality["body"]["operation"]["identity"],
+            "filament.op.structural.eq"
+        );
+        let source_type = &decision["left"]["source_type"];
+        assert_eq!(decision["right"]["source_type"], *source_type);
+        let is_projection = |ordinal: usize| {
             let operand = find_node(&equality["body"]["arguments"][ordinal]["target"]);
-            let source_type = &decision[side]["source_type"];
             assert_eq!(operand["semantic_type"], *source_type);
-            if operand["body"]["operation"]["identity"] == "filament.op.record.project" {
-                assert_eq!(source_type, member_type);
-            } else {
-                let authored_float = element(source_type);
-                assert_eq!(authored_float["semantic_form"], "float_rounding");
+            let projection =
+                operand["body"]["operation"]["identity"] == "filament.op.record.project";
+            if projection {
+                assert_eq!(operand["body"]["result_type"], *source_type);
+            }
+            projection
+        };
+        let element = element(source_type);
+        let left_is_member = is_projection(0);
+        match (left_is_member, is_projection(1)) {
+            (true, false) | (false, true) => {
+                let position = usize::from(!left_is_member);
+                assert!(!mixed[position], "each operand order occurs once");
+                mixed[position] = true;
+                assert_eq!(element["node_tag"], "scalar_type");
+                assert_eq!(element["semantic_form"], family);
+            }
+            (false, false) => {
+                assert!(!rounded, "one rounded comparison");
+                rounded = true;
+                assert_eq!(element["semantic_form"], "float_rounding");
                 assert_eq!(
-                    authored_float["body"]["members"][0]["value"]["value"],
-                    "exact"
+                    element["body"]["members"][0]["value"]["value"],
+                    "nearest-even"
                 );
                 assert_eq!(
-                    find_node(&authored_float["semantic_type"])["semantic_form"],
-                    "float64"
+                    find_node(&element["semantic_type"])["semantic_form"],
+                    family
                 );
             }
+            (true, true) => panic!("the fixture compares one selected and one authored operand"),
         }
     }
+    assert_eq!(mixed, [true, true]);
+    assert!(rounded);
 }
 
 /// FR-363-AC-6, TC-1032: `f1`, `f2` and `f3` each lower to one `query`

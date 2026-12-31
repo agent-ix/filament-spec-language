@@ -243,6 +243,11 @@ fn assert_literal_float_type(
         .iter()
         .find(|node| node["node_id"] == *type_id)
         .expect("literal type node is emitted");
+    if rounding == "exact" {
+        assert_eq!(ty["node_tag"], "scalar_type");
+        assert_eq!(ty["semantic_form"], width);
+        return;
+    }
     assert_eq!(ty["semantic_form"], "float_rounding");
     let scalar = nodes
         .iter()
