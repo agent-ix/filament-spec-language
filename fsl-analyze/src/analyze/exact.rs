@@ -9,6 +9,7 @@ mod accounting;
 pub(super) mod arithmetic;
 mod bound_members;
 mod candidate;
+mod product;
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use candidate::build_product;
 mod chain_search;
@@ -4166,7 +4167,7 @@ fn run_with_evidence<'item>(
         }
         return long_run::run(request, cancel, exec, tamper, tamper_witness, accounting);
     }
-    run_product(
+    product::run_product(
         request,
         cancel,
         exec,
@@ -4175,440 +4176,6 @@ fn run_with_evidence<'item>(
         accounting,
         phases,
     )
-}
-
-/// EN-5's product route for the claims the dispatch in [`run`] leaves to it:
-/// build the product, solve it, and settle the verdict by a checked document,
-/// a witness or an interval.
-#[implements(
-    "FR-203-AC-18",
-    "FR-203-AC-19",
-    "FR-203-AC-21",
-    "FR-203-AC-22",
-    "FR-1042-AC-11",
-    "FSpec-FR-411-AC-8",
-    "FR-203-AC-29",
-    "FR-203-AC-30",
-    "FR-203-AC-31",
-    "FR-203-AC-32",
-    "FR-203-AC-33",
-    "FR-203-AC-23",
-    "FR-203-AC-24"
-)]
-#[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
-#[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
-#[implements("FR-621-AC-37")]
-#[implements("FR-203-AC-42")]
-fn run_product<'a>(
-    request: ProductRequest<'a>,
-    cancel: &'a Cancel,
-    exec: &'a ItemExec<'a>,
-    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
-    accounting: &mut accounting::Capture,
-    phases: Option<super::AnalyzePhaseObserver<'a>>,
-) -> EngineReport {
-    let simulation = request.subject.simulation.clone();
-    let Some(source_probabilistic) = simulation.input.source_probabilistic else {
-        return broken();
-    };
-    let policy_budget = Budget::from_settings(&request.limits, cancel);
-    let cx = ProductCx {
-        claim: request.claim,
-        claims: source_probabilistic.claims(),
-        limits: request.limits,
-        simulation,
-        policy_budget,
-        cancel,
-        exec,
-        tamper,
-        tamper_witness,
-        phases,
-    };
-    let shape = match Shape::of(&cx) {
-        Ok(shape) => shape,
-        Err(report) => return *report,
-    };
-    let admitted = match admit_subjects(&cx, &shape, exec) {
-        Ok(admitted) => admitted,
-        Err(report) => return *report,
-    };
-    let mut candidate_budget = shape.candidate_limits.map(|limits| {
-        candidate::CandidateBudget::new(accounting::candidate(accounting, limits), exec)
-    });
-    let construction = super::AnalyzePhase::ExactProductConstruction.begin(phases);
-    let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
-        Ok(built) => built,
-        Err(report) => return *report,
-    };
-    let built = match resolve_build(&cx, &shape, admitted.stopped, built, exec, accounting) {
-        Ok(built) => built,
-        Err(report) => return *report,
-    };
-    let (prep, monitor) = match prepare(&cx, &shape, admitted.undefined, built) {
-        Ok(prepared) => prepared,
-        Err(report) => return *report,
-    };
-    drop(construction);
-    if !exec.evidence_mode().is_checked()
-        && shape.bounded_formula.is_some()
-        && !shape.bounded_fair
-        && prep.lower_product.is_none()
-    {
-        match stationary_proof_roots(&cx, &shape, &prep) {
-            Ok(None) => {}
-            Ok(Some((start, values))) => {
-                let _validation = super::AnalyzePhase::ExactValidation.begin(phases);
-                return match ordinary_exact_basis(
-                    &cx,
-                    &shape,
-                    &prep,
-                    admitted.system.as_ref(),
-                    monitor,
-                    ExactRootValues::Initial(&values),
-                    start,
-                ) {
-                    Ok(basis) => EngineReport::Exact(Box::new(ExactReport::NativeProved(basis))),
-                    Err(report) => *report,
-                };
-            }
-            Err(report) => return *report,
-        }
-    }
-    let mut solving = super::AnalyzePhase::ExactRationalSolve.begin(phases);
-    let sparse_work = std::cell::Cell::new(std::time::Duration::ZERO);
-    let observe_sparse_work = |elapsed: std::time::Duration| {
-        sparse_work.set(sparse_work.get().saturating_add(elapsed));
-    };
-    let solution = solve(
-        &cx,
-        &shape,
-        &prep,
-        exec,
-        accounting,
-        phases.map(|_| &observe_sparse_work as &dyn Fn(std::time::Duration)),
-    );
-    if let Some(solving) = solving.as_mut() {
-        solving.exclude(sparse_work.get());
-    }
-    drop(solving);
-    if let (Some(observer), elapsed) = (phases, sparse_work.get()) {
-        if !elapsed.is_zero() {
-            observer(super::AnalyzePhaseObservation {
-                phase: super::AnalyzePhase::SparseRepeatedMatrix,
-                elapsed,
-            });
-        }
-    }
-    let solution = match solution {
-        Ok(solution) => solution,
-        Err(report) => return *report,
-    };
-    let (start, holds) = match verdict(&cx, &shape, &prep, &solution) {
-        Ok(verdict) => verdict,
-        Err(report) => return *report,
-    };
-    if !exec.evidence_mode().is_checked()
-        && holds
-        && prep.lower_product.is_none()
-        && !shape.fair_eventual
-        && !shape.bounded_fair
-        && solution.interval.is_none()
-    {
-        let _validation = super::AnalyzePhase::ExactValidation.begin(phases);
-        return match ordinary_exact_basis(
-            &cx,
-            &shape,
-            &prep,
-            admitted.system.as_ref(),
-            monitor,
-            ExactRootValues::Product(&solution.values),
-            start,
-        ) {
-            Ok(basis) => EngineReport::Exact(Box::new(ExactReport::NativeProved(basis))),
-            Err(report) => *report,
-        };
-    }
-    let sys = match ClaimSystem::admit(&cx, admitted.system, exec) {
-        Ok(sys) => sys,
-        Err(report) => return *report,
-    };
-    let Solution {
-        values,
-        policy,
-        interval,
-        fair_policy,
-    } = solution;
-    let at = Settling {
-        cx: &cx,
-        shape: &shape,
-        prep: &prep,
-        sys: &sys,
-        values: &values,
-        policy: &policy,
-        fair_policy: fair_policy.as_deref(),
-        start,
-        holds,
-    };
-    if let Some(report) = settle_fair_proved(
-        &at,
-        interval.as_ref(),
-        &mut candidate_budget,
-        exec,
-        accounting,
-    ) {
-        return report;
-    }
-    if let Some(report) = settle_partial_lower(&at, interval.as_ref(), exec, accounting) {
-        return report;
-    }
-    if shape.fair_eventual && interval.is_none() && holds {
-        return broken();
-    }
-    if !holds {
-        return refute(
-            &at,
-            interval.as_ref(),
-            monitor,
-            &mut candidate_budget,
-            exec,
-            accounting,
-        );
-    }
-    if let Some(interval) = interval {
-        return settle_interval_claim(&at, interval, monitor, exec, accounting);
-    }
-    settle_certificate(&at, monitor, &mut candidate_budget, exec, accounting)
-}
-
-type StationaryRoots = (
-    crate::exact_probabilistic::ProbStateId,
-    Vec<crate::exact_probabilistic::Q>,
-);
-
-fn stationary_proof_roots(
-    cx: &ProductCx<'_>,
-    shape: &Shape<'_>,
-    prep: &Prepared,
-) -> Step<Option<StationaryRoots>> {
-    if cx.limits.precision_bits == 0 || cx.limits.max_precision_bits < cx.limits.precision_bits {
-        return Ok(None);
-    }
-    let solving = super::AnalyzePhase::ExactRationalSolve.begin(cx.phases);
-    let values = crate::exact_probabilistic::stationary_bounded_roots(
-        &prep.product,
-        cx.limits.max_rational_bits,
-        cx.exec,
-    )
-    .map_err(|error| {
-        Box::new(bounded_solve_failure(
-            error,
-            &cx.limits,
-            cx.subject(),
-            cx.exec,
-        ))
-    })?;
-    drop(solving);
-    let Some(values) = values else {
-        return Ok(None);
-    };
-    let _validation = super::AnalyzePhase::ExactValidation.begin(cx.phases);
-    let (start, value) = select_exact_root(cx, shape.bound, prep, &values)?;
-    let holds = match shape.bound {
-        Bound::AtLeast(threshold) => !ordinary_compare(cx.exec, value, threshold)?.is_lt(),
-        Bound::AtMost(threshold) => !ordinary_compare(cx.exec, value, threshold)?.is_gt(),
-    };
-    if !holds {
-        // Construct a refutation from the general solver's per-state policy.
-        return Ok(None);
-    }
-    Ok(Some((start, values)))
-}
-
-fn select_exact_root<'a>(
-    cx: &ProductCx<'_>,
-    bound: &Bound,
-    prep: &Prepared,
-    values: &'a [crate::exact_probabilistic::Q],
-) -> Step<(crate::exact_probabilistic::ProbStateId, &'a Rational)> {
-    if values.len() != prep.starts.len() {
-        return stop(broken());
-    }
-    let mut roots = prep.starts.iter().copied().zip(values.iter());
-    let Some((mut start, mut value)) = roots.next() else {
-        return stop(broken());
-    };
-    for (candidate, candidate_value) in roots {
-        let ordering = ordinary_compare(cx.exec, candidate_value, value)?;
-        if match bound {
-            Bound::AtLeast(_) => ordering.is_lt(),
-            Bound::AtMost(_) => ordering.is_gt(),
-        } {
-            start = candidate;
-            value = candidate_value;
-        }
-    }
-    Ok((start, value))
-}
-
-enum ExactRootValues<'a> {
-    Product(&'a [ExtRational]),
-    Initial(&'a [crate::exact_probabilistic::Q]),
-}
-
-/// Settle the exact value from the completed product and numerical solve.
-/// The arithmetic route has established normalized actions and exact values;
-/// settlement checks coverage against the admitted initial/binding domain.
-#[implements(
-    "FR-203-AC-1",
-    "FR-203-AC-8",
-    "FR-203-AC-23",
-    "FR-203-AC-24",
-    "FR-203-AC-27"
-)]
-fn ordinary_exact_basis<'a>(
-    cx: &ProductCx<'a>,
-    shape: &Shape<'_>,
-    prep: &Prepared,
-    system: Option<&ModelSystem<'a>>,
-    monitor: Option<PropertyMonitor>,
-    values: ExactRootValues<'_>,
-    start: crate::exact_probabilistic::ProbStateId,
-) -> Step<fsl_replay::ProofBasis> {
-    let exec = cx.exec;
-    if let Err(error) = crate::engine_kernel::claim_identity::claim_identity(cx.claim) {
-        return stop(graph_failure_at_claim(
-            error,
-            &cx.limits,
-            cx.subject(),
-            Some(cx.claim),
-            exec,
-        ));
-    }
-    let admitted;
-    let system = match system {
-        Some(system) => system,
-        None => {
-            admitted = match ModelSystem::new(cx.simulation.clone(), &mut exec.ctx_mut()) {
-                Ok(system) => system,
-                Err(error) => {
-                    return stop(build_refusal(
-                        ProductRefusal::admission(error),
-                        cx.subject(),
-                        exec,
-                    ))
-                }
-            };
-            &admitted
-        }
-    };
-    let bindings = match claim_subject::claim_bindings(system, cx.claim, exec) {
-        Ok(bindings) => bindings,
-        Err(error) => {
-            return stop(document_failure_at_claim(
-                reward_admission::claim_subject_error(error),
-                cx.subject(),
-                cx.claim,
-                exec,
-            ))
-        }
-    };
-    optional_monitor(
-        cx,
-        shape.bounded_formula,
-        monitor,
-        bindings.first().map(|binding| &binding.reference),
-    )?;
-    let slots = bindings.len().max(1);
-    let initial = &prep.product.initial;
-    // The builder fully enumerated the admitted initial stream, including
-    // generated roots. Validate its rectangular coverage in discovery order.
-    let complete = match values {
-        ExactRootValues::Product(values) => values.len() == prep.product.states.len(),
-        ExactRootValues::Initial(values) => values.len() == initial.len(),
-    };
-    if !initial.len().is_multiple_of(slots) || !complete {
-        return stop(broken());
-    }
-    let mut entries = Vec::new();
-    if entries.try_reserve_exact(initial.len()).is_err() {
-        return stop(EngineReport::Exact(Box::new(
-            ExactReport::ResourceExhausted,
-        )));
-    }
-    let mut selected = None;
-    for (position, (index, instance, state)) in initial.iter().enumerate() {
-        let binding = bindings.get(position % slots);
-        if usize::try_from(*index).ok() != Some(position / slots)
-            || instance.as_ref() != binding.map(|binding| &binding.instance)
-            || prep
-                .product
-                .states
-                .get(state.index())
-                .is_none_or(|key| key.binding != *instance || key.activation_binding.is_some())
-        {
-            return stop(broken());
-        }
-        let value = match values {
-            ExactRootValues::Product(values) => match values.get(state.index()) {
-                Some(ExtRational::Finite(value)) => Some(value),
-                Some(ExtRational::PlusInfinity) | None => None,
-            },
-            ExactRootValues::Initial(values) => values.get(position),
-        };
-        let Some(value) = value else {
-            return stop(document_failure_at_claim(
-                ProbabilityDocumentError::MixedInfiniteCoverage,
-                cx.subject(),
-                cx.claim,
-                exec,
-            ));
-        };
-        if *state == start && selected.is_none() {
-            selected = Some(retain_ordinary_value(value, exec)?);
-        }
-        entries.push(fsl_replay::ExactEntry {
-            initial: *index,
-            binding: binding.map(|binding| binding.reference.clone()),
-            instance: None,
-            value: fsl_replay::ExactOrBounds::Exact {
-                value: retain_ordinary_value(value, exec)?,
-            },
-            extremum: shape.extremum,
-        });
-    }
-    let Some(value) = selected else {
-        return stop(broken());
-    };
-    Ok(fsl_replay::ProofBasis::ExactValue {
-        value,
-        entries,
-        reductions: Vec::new(),
-    })
-}
-
-fn retain_ordinary_value(value: &Rational, exec: &ItemExec<'_>) -> Step<fsl_replay::ExactRational> {
-    let result = arithmetic::owned_copy(exec, value).and_then(|value| {
-        fsl_replay::ExactRational::new(value, exec.bounds(), exec.storage())
-            .map_err(|error| exec.fail(error))
-    });
-    match result {
-        Ok(value) => Ok(value),
-        Err(Fail::Stopped(record)) => stop(stopped(&record)),
-        Err(Fail::Kernel(_)) => stop(broken()),
-    }
-}
-
-fn ordinary_compare(
-    exec: &ItemExec<'_>,
-    left: &Rational,
-    right: &Rational,
-) -> Step<std::cmp::Ordering> {
-    match arithmetic::compare(exec, left, right) {
-        Ok(ordering) => Ok(ordering),
-        Err(Fail::Stopped(record)) => stop(stopped(&record)),
-        Err(Fail::Kernel(_)) => stop(broken()),
-    }
 }
 
 /// An early settlement: the report that ends the item before the route's
@@ -5783,6 +5350,25 @@ fn claim_ends(
     )))
 }
 
+fn claim_interval_ends(
+    cx: &ProductCx<'_>,
+    bound: &Bound,
+    starts: &[crate::exact_probabilistic::ProbStateId],
+    interval: &Interval,
+) -> Step<(Rational, Rational)> {
+    match claim_ends(bound, starts, &interval.lower, &interval.upper, cx.exec) {
+        Ok(Some(ends)) => Ok(ends),
+        Ok(None) | Err(ClaimEndsFailure::Arithmetic(Fail::Kernel(_))) => stop(broken()),
+        Err(ClaimEndsFailure::Arithmetic(Fail::Stopped(record))) => stop(stopped(&record)),
+        Err(ClaimEndsFailure::Interval(error)) => stop(bounded_solve_failure(
+            error,
+            &cx.limits,
+            cx.subject(),
+            cx.exec,
+        )),
+    }
+}
+
 /// The root the verdict is read at and whether the claim's bound holds there.
 /// Past the rational budget (FR-1041) the exact fair values decide the verdict
 /// and the rounded bounds only certify it.
@@ -5835,19 +5421,10 @@ fn verdict(
     start = start_value;
     let holds = match (aggregate, bound) {
         _ if interval.is_some() => {
-            let (lower, upper) = match interval.as_ref().map(|interval| {
-                claim_ends(bound, starts, &interval.lower, &interval.upper, cx.exec)
-            }) {
-                Some(Ok(Some(ends))) => ends,
-                Some(Ok(None)) | None => return stop(broken()),
-                Some(Err(ClaimEndsFailure::Interval(error))) => {
-                    return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
-                }
-                Some(Err(ClaimEndsFailure::Arithmetic(Fail::Stopped(record)))) => {
-                    return stop(stopped(&record))
-                }
-                Some(Err(ClaimEndsFailure::Arithmetic(Fail::Kernel(_)))) => return stop(broken()),
+            let Some(interval) = interval else {
+                return stop(broken());
             };
+            let (lower, upper) = claim_interval_ends(cx, bound, starts, interval)?;
             match bound {
                 Bound::AtLeast(threshold) => {
                     match arithmetic::compare(cx.exec, &lower, threshold) {
