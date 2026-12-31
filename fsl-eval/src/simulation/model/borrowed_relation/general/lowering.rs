@@ -10,7 +10,9 @@ pub(super) use super::super::super::native_ir::NativeIrUnsupported as Unsupporte
 use super::super::super::native_ir::{NativeIrNodeIdentity, NativeSourceLocus};
 use super::super::super::packed::checked_type_has_references;
 use super::*;
-use crate::value::action_frame::{self, FrameOperand, FrameScalar, TotalFrameAlternatives};
+use crate::value::action_frame::{
+    self, FrameComparison, FrameOperand, FrameScalar, TotalFrameAlternatives,
+};
 
 #[cfg(test)]
 mod surface_tests;
@@ -589,13 +591,13 @@ pub(super) fn solve_arms(
         let mut tests = Vec::new();
         tests
             .try_reserve_exact(arm.len())
-            .map_err(|_| allocation::<(BoundOperand, BoundOperand, bool)>())?;
+            .map_err(|_| allocation::<(BoundOperand, BoundOperand, FrameComparison)>())?;
         for test in arm {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let (Some(left), Some(right)) = (bind(&test.left)?, bind(&test.right)?) else {
                 return Ok(None);
             };
-            tests.push((left, right, test.equal));
+            tests.push((left, right, test.comparison));
         }
         let mut assignments = Vec::new();
         assignments
@@ -606,17 +608,22 @@ pub(super) fn solve_arms(
         // without an anchor remain exact residuals at the original ranks.
         loop {
             let mut changed = false;
-            for &(left, right, equal) in &tests {
+            for &(left, right, comparison) in &tests {
                 ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                let assign = matches!(comparison, FrameComparison::Equal(true));
                 match (left.value(&assignments), right.value(&assignments)) {
-                    (Some(lhs), Some(rhs)) if (lhs == rhs) != equal => continue 'arms,
-                    (Some(value), None) if equal => {
+                    (Some(lhs), Some(rhs)) => match comparison.accepts(lhs, rhs) {
+                        Some(false) => continue 'arms,
+                        Some(true) => {}
+                        None => return Ok(None),
+                    },
+                    (Some(value), None) if assign => {
                         if let BoundOperand::Write(slot) = right {
                             assignments[slot] = Some(value);
                             changed = true;
                         }
                     }
-                    (None, Some(value)) if equal => {
+                    (None, Some(value)) if assign => {
                         if let BoundOperand::Write(slot) = left {
                             assignments[slot] = Some(value);
                             changed = true;

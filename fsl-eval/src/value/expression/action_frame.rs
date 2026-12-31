@@ -3,7 +3,9 @@
 //! Predicate compilation and evaluation still belong to the checked evaluator.
 
 use filament_checked::node::{Connective, NodeKind};
-use filament_exact::{Bounds, IntegerInterval, PhysicalStop, Stop, Value, ValueType};
+use filament_exact::{
+    Bounds, IntegerInterval, OrderingOperator, PhysicalStop, Stop, Value, ValueType,
+};
 use filament_semantic_value::declaration::{EqualityOperator, FieldRef};
 
 use super::evaluate::node_source::NodeSource;
@@ -30,7 +32,27 @@ pub(crate) enum FrameOperand {
 pub(crate) struct FrameTest {
     pub(crate) left: FrameOperand,
     pub(crate) right: FrameOperand,
-    pub(crate) equal: bool,
+    pub(crate) comparison: FrameComparison,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FrameComparison {
+    Equal(bool),
+    IntegerOrder(OrderingOperator, bool),
+}
+
+impl FrameComparison {
+    pub(crate) fn accepts(self, left: FrameScalar, right: FrameScalar) -> Option<bool> {
+        match (self, left, right) {
+            (Self::Equal(equal), left, right) => Some((left == right) == equal),
+            (
+                Self::IntegerOrder(operator, expected),
+                FrameScalar::Integer(left),
+                FrameScalar::Integer(right),
+            ) => Some(operator.holds(left.cmp(&right)) == expected),
+            _ => None,
+        }
+    }
 }
 
 type Arms = Vec<Vec<FrameTest>>;
@@ -182,7 +204,28 @@ fn boolean_arms<'a, N: NodeSource<'a>>(
                 EqualityOperator::Equal => !inverted,
                 EqualityOperator::NotEqual => inverted,
             };
-            one_test(FrameTest { left, right, equal })
+            one_test(FrameTest {
+                left,
+                right,
+                comparison: FrameComparison::Equal(equal),
+            })
+        }
+        NodeKind::Order(operator, _, left, right) => {
+            let left = node.at(*left);
+            let right = node.at(*right);
+            if !matches!(left.value_type(), ValueType::Int(_) | ValueType::Integer)
+                || !matches!(right.value_type(), ValueType::Int(_) | ValueType::Integer)
+            {
+                return Ok(None);
+            }
+            let (Some(left), Some(right)) = (operand(left, false), operand(right, false)) else {
+                return Ok(None);
+            };
+            one_test(FrameTest {
+                left,
+                right,
+                comparison: FrameComparison::IntegerOrder(*operator, !inverted),
+            })
         }
         NodeKind::IeeeBitIdentical(left, right) => {
             let (Some(left), Some(right)) = (
@@ -194,7 +237,7 @@ fn boolean_arms<'a, N: NodeSource<'a>>(
             one_test(FrameTest {
                 left,
                 right,
-                equal: !inverted,
+                comparison: FrameComparison::Equal(!inverted),
             })
         }
         _ if matches!(node.value_type(), ValueType::Boolean) => {
@@ -204,7 +247,7 @@ fn boolean_arms<'a, N: NodeSource<'a>>(
             one_test(FrameTest {
                 left,
                 right: FrameOperand::Literal(FrameScalar::Boolean(!inverted)),
-                equal: true,
+                comparison: FrameComparison::Equal(true),
             })
         }
         _ => Ok(None),
