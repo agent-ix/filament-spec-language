@@ -690,7 +690,8 @@ fn state_graph_truth<S>(
                         ReplayRefusal::Stopped(Box::new(record))
                     }
                     fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-                    | fsl_eval::simulation::ExpansionFailure::Fault(_) => mismatch,
+                    | fsl_eval::simulation::ExpansionFailure::Fault(_)
+                    | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => mismatch,
                 },
                 ZoneCertificateRefusal::Admission(failure) => match *failure {
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
@@ -709,7 +710,8 @@ fn state_graph_truth<S>(
                             ReplayRefusal::Stopped(Box::new(record))
                         }
                         fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-                        | fsl_eval::simulation::ExpansionFailure::Fault(_) => mismatch,
+                        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+                        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => mismatch,
                     },
                     TimedSubjectRefusal::Cancelled(cause) => {
                         stop_refusal(ctx, Stop::Cancelled { cause })
@@ -1645,7 +1647,8 @@ fn digital_refusal(_ctx: &EvalContext<'_>, stop: DigitalStop) -> ReplayRefusal {
         DigitalStop::Stopped(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
             ReplayRefusal::NativeExpansion(stop)
         }
-        DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+        DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
             ReplayRefusal::ModelGraphMismatch {
                 member: "timed-expansion",
             }
@@ -2309,7 +2312,8 @@ pub(super) fn expansion_fault(
         stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
             ReplayRefusal::NativeExpansion(stop)
         }
-        fsl_eval::simulation::ExpansionFailure::Fault(_) => fault(cause),
+        fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => fault(cause),
     }
 }
 

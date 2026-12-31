@@ -2048,6 +2048,9 @@ fn settle_protocol_check_product(
                     {
                         row_failed()
                     }
+                    fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+                        row_failed()
+                    }
                     fsl_eval::simulation::ExpansionFailure::Fault(_) => {
                         row_incomplete(IncompleteCause::ResourceExhausted)
                     }

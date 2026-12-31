@@ -482,7 +482,8 @@ fn native_replay_refusal(stop: fsl_eval::simulation::ExpansionFailure) -> ZoneSe
             ZoneCheckRefusal::NativeConstruction(stop).into()
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Stopped(_)
-        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
             ZoneSettleRefusal::ReplayMaterialization(Box::new(ReplayRefusal::NativeExpansion(stop)))
         }
     }
@@ -1143,10 +1144,9 @@ fn certified<O>(
                                 stop: Box::new(record),
                             })
                         }
-                        allocation @ fsl_eval::simulation::ExpansionFailure::Allocation {
-                            ..
-                        } => {
-                            return Err(ZoneCheckRefusal::NativeConstruction(allocation).into());
+                        failure @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                            return Err(ZoneCheckRefusal::NativeConstruction(failure).into());
                         }
                         fsl_eval::simulation::ExpansionFailure::Fault(_) => {
                             ZoneCheckRecord::failed()

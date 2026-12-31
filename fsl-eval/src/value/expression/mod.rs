@@ -708,7 +708,9 @@ impl From<Stop> for RelationBindHalt {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation(requested_bytes)
             }
-            crate::simulation::ExpansionFailure::Fault(code) => {
+            failure @ (crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                let code = failure.catalog_code();
                 Self::Fault(filament_semantic_value::catalog::InternalFault::new(
                     "model-relation",
                     code.cause(),

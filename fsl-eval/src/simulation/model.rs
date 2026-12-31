@@ -818,7 +818,9 @@ impl ClauseOutcome {
                 requested: requested_bytes,
                 location,
             },
-            ExpansionFailure::Fault(code) => Self::Stopped(code),
+            failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Stopped(failure.catalog_code())
+            }
         }
     }
 
@@ -7568,18 +7570,19 @@ fn expansion_failure(error: ModelKeyExpansionError) -> AdmissionFailure {
                 kernel: None,
             }))
         }
-        ExpansionFailure::Fault(code)
-            if fsl_foundation::diagnostic::category_of(&code)
-                == Some(filament_semantic_value::catalog::Category::InternalFailure) =>
+        failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_))
+            if failure.is_internal_failure() =>
         {
             fault("model-domain-expansion")
         }
-        ExpansionFailure::Fault(code) => AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
-            catalog: code,
-            fields: std::collections::BTreeMap::new().into(),
-            path: Vec::new(),
-            kernel: None,
-        })),
+        failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+                catalog: failure.catalog_code(),
+                fields: std::collections::BTreeMap::new().into(),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        }
     }
 }
 

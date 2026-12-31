@@ -663,7 +663,8 @@ fn construction(stop: ExpansionFailure) -> SmtEncodingRefusal {
         ExpansionFailure::Allocation { requested_bytes } => SmtEncodingRefusal::Allocation {
             requested: requested_bytes,
         },
-        ExpansionFailure::Fault(_) => SmtEncodingRefusal::fault("model-construction"),
+        ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_) => SmtEncodingRefusal::fault("model-construction"),
     }
 }
 

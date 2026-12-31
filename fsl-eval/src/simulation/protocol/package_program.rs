@@ -478,7 +478,9 @@ impl From<crate::simulation::expansion::ExpansionFailure> for PackageProgramRefu
             ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            ExpansionFailure::Fault(code) => Self::CatalogFault(code),
+            failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::CatalogFault(failure.catalog_code())
+            }
         }
     }
 }

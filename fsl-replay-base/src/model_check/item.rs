@@ -697,7 +697,10 @@ impl From<filament_exact::Stop> for ItemRefusal {
             fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            fsl_eval::simulation::ExpansionFailure::Fault(code) => Self::KernelFault(code),
+            failure @ (fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::KernelFault(failure.catalog_code())
+            }
         }
     }
 }

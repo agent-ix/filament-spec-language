@@ -404,7 +404,9 @@ impl From<Stop> for TaskProductStateKeyRefusal {
             ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            ExpansionFailure::Fault(code) => Self::Fault(code),
+            failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Fault(failure.catalog_code())
+            }
         }
     }
 }
@@ -844,7 +846,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     ExpansionFailure::Stopped(record) => {
                         TaskProductStateKeyRefusal::Stopped(record)
                     }
-                    ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+                    ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)
+                    | ExpansionFailure::NativePredicateProvider(_) => {
                         TaskProductStateKeyRefusal::Source(
                             fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
                                 "timed source clock place".to_owned(),

@@ -703,7 +703,7 @@ impl From<Stop> for HyperProductHalt {
                     requested: requested_bytes,
                 })
             }
-            ExpansionFailure::Fault(_) => {
+            ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => {
                 Self::Fault(InternalFault::new("hyper-product", "kernel-stop-is-a-stop"))
             }
         }

@@ -509,7 +509,7 @@ impl Restore<'_, '_, '_> {
                             },
                         ))
                     }
-                    super::ExpansionFailure::Fault(_) => bad(),
+                    super::ExpansionFailure::Fault(_) | super::ExpansionFailure::NativePredicateProvider(_) => bad(),
                 },
                 _ => bad(),
             })?;

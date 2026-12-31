@@ -118,8 +118,8 @@ pub fn settle_contract_report<'r, 'p>(
                             None,
                         )
                     }
-                    ExpansionFailure::Fault(code) => {
-                        TerminalRecord::failed_with(index, backend, *code)
+                    ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => {
+                        TerminalRecord::failed_with(index, backend, stop.catalog_code())
                     }
                 },
                 ContractRefusal::Admission => TerminalRecord::failed_with(
@@ -197,7 +197,9 @@ fn contract_stop_cause(stop: &ExpansionFailure, exec: &Exec<'_>) -> Option<Incom
         ExpansionFailure::Stopped(record) => Some(IncompleteCause::Stopped {
             stop: Box::new(record.clone()),
         }),
-        ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => None,
+        ExpansionFailure::Allocation { .. }
+        | ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_) => None,
     }
 }
 
@@ -264,7 +266,9 @@ pub(super) fn settle_contract_outcome(
             ExpansionFailure::Stopped(record) => incomplete(IncompleteCause::Stopped {
                 stop: Box::new(record),
             }),
-            ExpansionFailure::Allocation { .. } => return Err(stop),
+            ExpansionFailure::Allocation { .. } | ExpansionFailure::NativePredicateProvider(_) => {
+                return Err(stop)
+            }
             ExpansionFailure::Fault(code) => {
                 return Ok((TerminalRecord::failed_with(index, backend, code), None))
             }

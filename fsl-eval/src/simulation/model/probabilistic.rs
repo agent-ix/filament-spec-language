@@ -1139,7 +1139,7 @@ impl ModelSystem<'_> {
                             ),
                         ))
                     }
-                    ExpansionFailure::Fault(_) => {
+                    ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => {
                         super::fault("ordinary-native-construction-fault")
                     }
                 },

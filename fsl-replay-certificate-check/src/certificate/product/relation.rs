@@ -72,7 +72,8 @@ fn expansion_refusal(
         stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
             ProductClosureRefusal::NativeConstruction(stop)
         }
-        stop @ fsl_eval::simulation::ExpansionFailure::Fault(_) => otherwise(stop),
+        stop @ (fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => otherwise(stop),
     }
 }
 
@@ -213,7 +214,8 @@ fn reconstruct(
                         stop: Box::new(record),
                     })
                 }
-                fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                fsl_eval::simulation::ExpansionFailure::Fault(_)
+                | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
                     ProductClosureRefusal::Recompute("model-expansion")
                 }
             }

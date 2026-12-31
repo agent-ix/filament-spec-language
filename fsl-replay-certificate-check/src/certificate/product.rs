@@ -1145,7 +1145,8 @@ fn product_stop(
                 fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
                     ProductClosureRefusal::NativeConstruction(stop)
                 }
-                fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                fsl_eval::simulation::ExpansionFailure::Fault(_)
+                | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
                     ProductClosureRefusal::Recompute("expansion")
                 }
             },

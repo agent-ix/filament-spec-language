@@ -204,7 +204,8 @@ fn enumerate_controlled(
                     meter.stop_record_error(record)
                 }
                 stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-                | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+                | fsl_eval::simulation::ExpansionFailure::Fault(_)
+                | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
                     failure(crate::ExactProbBuildIssue::Expansion(stop));
                     ExactProbabilityGraphError::ExpansionRefused.into()
                 }

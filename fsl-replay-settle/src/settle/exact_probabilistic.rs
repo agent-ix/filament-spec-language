@@ -177,7 +177,8 @@ pub fn settle_exact_prob_build_issue(
                 region: None,
                 backend_transition: None,
             },
-            fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
                 return Err(ExactProbBuildIssue::Expansion(stop));
             }
             fsl_eval::simulation::ExpansionFailure::Fault(code) => failed(code),

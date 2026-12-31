@@ -40,7 +40,8 @@ impl From<Stop> for DistributionKeyError {
     fn from(stop: Stop) -> Self {
         match ExpansionFailure::from_stop(stop) {
             ExpansionFailure::Stopped(record) => Self::Stopped(Box::new(record)),
-            failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+            failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)
+            | ExpansionFailure::NativePredicateProvider(_)) => {
                 Self::Failure(failure)
             }
         }
@@ -67,7 +68,8 @@ impl From<Stop> for AdvanceError {
             ExpansionFailure::Stopped(record) => {
                 Self::Invocation(PolicyStateError::Stopped(record))
             }
-            failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+            failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)
+            | ExpansionFailure::NativePredicateProvider(_)) => {
                 Self::Expansion(failure)
             }
         }

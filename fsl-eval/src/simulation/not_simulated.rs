@@ -144,7 +144,10 @@ impl From<filament_exact::Stop> for NotSimulated {
                     requested: requested_bytes,
                 })
             }
-            failure @ crate::simulation::ExpansionFailure::Fault(_) => Self::KernelFailure(failure),
+            failure @ (crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::KernelFailure(failure)
+            }
         }
     }
 }
@@ -193,6 +196,9 @@ impl NotSimulated {
                     "ordinary-native-reservation-never-denies",
                 ),
             )),
+            failure @ crate::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+                Self::KernelFailure(failure)
+            }
         }
     }
 
@@ -301,7 +307,8 @@ impl NotSimulated {
             | Self::Stopped(_)
             | Self::KernelFailure(
                 crate::simulation::ExpansionFailure::Fault(_)
-                | crate::simulation::ExpansionFailure::Stopped(_),
+                | crate::simulation::ExpansionFailure::Stopped(_)
+                | crate::simulation::ExpansionFailure::NativePredicateProvider(_),
             )
             | Self::Extent(ClassifyFailure::Stopped(_)) => None,
         }

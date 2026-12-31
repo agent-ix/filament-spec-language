@@ -802,7 +802,8 @@ fn mapping_stop(
         stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
             Err(ReplayRefusal::NativeExpansion(stop))
         }
-        fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(()),
+        fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => Ok(()),
     }
 }
 
@@ -1757,7 +1758,8 @@ fn replay_abstract_timed_failure(
                         stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
                             native_construction(stop)
                         }
-                        fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                        fsl_eval::simulation::ExpansionFailure::Fault(_)
+                        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
                             fault("timed-abstract-guard")
                         }
                     });
@@ -2896,7 +2898,8 @@ fn timed_loop_segments(
         Err(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
             Err(native_construction(stop))
         }
-        Err(fsl_eval::simulation::ExpansionFailure::Fault(_)) => Err(fault("timed-loop-stop")),
+        Err(fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => Err(fault("timed-loop-stop")),
     }
 }
 

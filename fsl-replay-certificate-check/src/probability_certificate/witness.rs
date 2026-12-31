@@ -677,7 +677,8 @@ fn untimed(
                     Err(meter.stop_record_error(record).into())
                 }
                 fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-                | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(false),
+                | fsl_eval::simulation::ExpansionFailure::Fault(_)
+                | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => Ok(false),
             },
             Err(TimedSubjectRefusal::Cancelled(cause)) => {
                 Err(ProbabilityDocumentError::Cancelled(cause).into())
@@ -1786,7 +1787,8 @@ fn expansion(
             meter.stop_record_error(record).into()
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
             ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         }
     }

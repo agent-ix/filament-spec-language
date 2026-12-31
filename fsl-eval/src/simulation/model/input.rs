@@ -163,7 +163,10 @@ impl From<Stop> for ProtocolNodeReadError {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Footprint(FootprintDerivationError::Allocation { requested_bytes })
             }
-            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
+            failure @ (crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Fault(failure.catalog_code())
+            }
         }
     }
 }
@@ -175,7 +178,10 @@ impl From<crate::simulation::ExpansionFailure> for ProtocolNodeReadError {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Footprint(FootprintDerivationError::Allocation { requested_bytes })
             }
-            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
+            failure @ (crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Fault(failure.catalog_code())
+            }
         }
     }
 }
@@ -1218,7 +1224,10 @@ impl From<Stop> for PendingPackageForm {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
+            failure @ (crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Fault(failure.catalog_code())
+            }
         }
     }
 }
@@ -1262,7 +1271,10 @@ fn pending_package_failure(failure: crate::simulation::ExpansionFailure) -> Pend
         crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
             PendingPackageForm::Allocation { requested_bytes }
         }
-        crate::simulation::ExpansionFailure::Fault(code) => PendingPackageForm::Fault(code),
+        failure @ (crate::simulation::ExpansionFailure::Fault(_)
+        | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+            PendingPackageForm::Fault(failure.catalog_code())
+        }
     }
 }
 
@@ -1272,7 +1284,10 @@ fn pending_clause_failure(failure: crate::simulation::ExpansionFailure) -> Pendi
         crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
             PendingClauseForm::Allocation { requested_bytes }
         }
-        crate::simulation::ExpansionFailure::Fault(code) => PendingClauseForm::Fault(code),
+        failure @ (crate::simulation::ExpansionFailure::Fault(_)
+        | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+            PendingClauseForm::Fault(failure.catalog_code())
+        }
     }
 }
 
@@ -1289,7 +1304,10 @@ impl From<Stop> for PendingClauseForm {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
+            failure @ (crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Fault(failure.catalog_code())
+            }
         }
     }
 }

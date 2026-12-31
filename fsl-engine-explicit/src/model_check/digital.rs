@@ -247,7 +247,9 @@ fn expansion_halt(stop: ExpansionFailure, stats: RunStats, ctx: &EvalContext<'_>
     let _ = ctx;
     match stop {
         ExpansionFailure::Stopped(record) => record_halt(record, stats),
-        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+        stop @ (ExpansionFailure::Allocation { .. }
+        | ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_)) => {
             DigitalRefusal::Instances(NotSimulated::native_construction(stop)).into()
         }
     }

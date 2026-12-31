@@ -132,7 +132,7 @@ impl From<Stop> for AtomStop {
                     requested: requested_bytes,
                 })
             }
-            ExpansionFailure::Fault(_) => Self::Fault(InternalFault::new(
+            ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => Self::Fault(InternalFault::new(
                 "model-letters",
                 "stopped-outcome-is-a-stop",
             )),

@@ -53,7 +53,8 @@ impl From<Stop> for ContractStateError {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            crate::simulation::ExpansionFailure::Fault(_) => Self::Unspelled,
+            crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_) => Self::Unspelled,
         }
     }
 }

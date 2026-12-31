@@ -68,7 +68,8 @@ impl From<Stop> for ModelKeyError {
                     requested: requested_bytes,
                 })
             }
-            crate::simulation::ExpansionFailure::Fault(_) => Self::Unsupported("kernel fault"),
+            crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_) => Self::Unsupported("kernel fault"),
         }
     }
 }
@@ -435,7 +436,8 @@ impl<'a> KeyScope<'a> {
                     requested: requested_bytes,
                 })
             }
-            crate::simulation::ExpansionFailure::Fault(_) => {
+            crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_) => {
                 ModelKeyError::Unsupported("model copy admission")
             }
         })
