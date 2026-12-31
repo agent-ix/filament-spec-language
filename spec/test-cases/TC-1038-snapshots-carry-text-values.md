@@ -95,8 +95,8 @@ FR-106-AC-38.
    is the last object walked) to `{"sequence":[{"kind":"text","text":"x"}]}` and admit
    the document with `observation.values` set to its exact value count, then
    to one less.
-10. Admit a document whose `title` text has 1,048,576 `a`, so that
-    the document exceeds 1 MiB. (The earlier byte-selection documents are
+10. Admit a document whose `title` text has 2,097,152 `a`, so that
+    the document exceeds 2 MiB. (The earlier byte-selection documents are
     retired with FR-106 check 1.3.)
 
 ## Expected Results

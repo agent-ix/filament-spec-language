@@ -75,8 +75,8 @@ Scope: FR-106-AC-28, FR-106-AC-29, FR-106-AC-30, FR-106-AC-31, FR-106-AC-32.
 9. Select each of these documents under the base snapshot's identity: a `label` text holding the escape
    `\ud800`; one holding the escape `\udc00`; one holding the raw byte `0xC0`;
    the first of them with a wrong-kind `token` (a Timestamp object) as well.
-   Then admit a document whose `label` text has 1,048,576 `a`, so that the
-   document exceeds 1 MiB.
+   Then admit a document whose `label` text has 2,097,152 `a`, so that the
+   document exceeds 2 MiB.
 
 ## Expected Results
 
