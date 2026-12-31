@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, VecDeque};
 use crate::graph_world::{Field, Model, Operation, World};
 use crate::route::TestRoot;
 use filament_semantic_value::checking::CheckMode;
-use fsl_eval::simulation::model::{BorrowedRelation, ModelSystem};
+use fsl_eval::simulation::model::{BorrowedRelation, ModelSystem, RowKeyExpansionError};
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, ExpansionEvent, ExpansionScratch, RowUpdate, SuccessorSink,
 };
@@ -101,6 +101,7 @@ struct Edge {
     created: Vec<String>,
     occurrence: ActionOccurrence,
     row: Vec<u8>,
+    canonical_key: Vec<u8>,
     violations: usize,
 }
 
@@ -111,22 +112,26 @@ struct Capture<'a, 's, 'm> {
 }
 
 impl SuccessorSink for Capture<'_, '_, '_> {
-    type Error = ExpansionFailure;
+    type Error = RowKeyExpansionError;
 
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), Self::Error> {
         let self_loop = matches!(&event, ExpansionEvent::EnabledSelfLoop(_));
         match event {
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
                 let mut violations = 0;
-                self.relation.visit_step_findings(self.parent, step, |_| {
-                    violations += 1;
-                    Ok(())
-                })?;
-                assert_eq!(self.relation.holds(step.post_state())?, violations == 0);
+                self.relation
+                    .visit_step_findings(self.parent, step, eval, |_| {
+                        violations += 1;
+                        Ok(())
+                    })?;
+                assert_eq!(
+                    self.relation.holds(step.post_state(), eval)?,
+                    violations == 0
+                );
                 let mut created = Vec::new();
                 step.visit_effects(|update| {
                     if let RowUpdate::Create { object, .. } = update {
@@ -134,11 +139,15 @@ impl SuccessorSink for Capture<'_, '_, '_> {
                     }
                     Ok(())
                 })?;
+                let mut canonical_key = Vec::new();
+                self.relation
+                    .write_canonical_key(step.post_state(), eval, &mut canonical_key)?;
                 self.edges.push(Edge {
                     self_loop,
                     created,
                     occurrence: step.occurrence(),
                     row: step.post_state().bytes().to_vec(),
+                    canonical_key,
                     violations,
                 });
             }
@@ -226,6 +235,12 @@ fn compare(world: &World, expected: (usize, usize)) {
                 .position(|(key, row, _)| *key == label.key && *row == edge.row)
                 .expect("same receiver and child");
             let (_, _, child) = remaining.swap_remove(i);
+            assert_eq!(
+                edge.canonical_key,
+                system
+                    .state_key_bytes_with_budget(&child, system.identity_limits(), &ctx,)
+                    .unwrap()
+            );
             let findings = system.successors(&child, &mut ctx).unwrap().findings;
             assert_eq!(edge.violations, findings.len());
             queue.push_back(child);
@@ -373,7 +388,7 @@ fn fixed_sparse_population_rejects_presence_changes_and_full_population_compilat
                 }
                 let changed = RowRef::try_from_bytes(&bytes, row.schema()).unwrap();
                 assert!(relation.context(parent, changed).is_err());
-                assert!(relation.holds(changed).is_err());
+                assert!(relation.holds(changed, &mut ctx).is_err());
             }
         })
         .unwrap();
@@ -481,7 +496,7 @@ fn reject_nonzero_payload_in_vacant_slot_before_observation() {
     relation
         .root()
         .with_row_view(|row| {
-            assert!(relation.holds(row).unwrap());
+            assert!(relation.holds(row, &mut ctx).unwrap());
             assert!(relation.context(parent, row).is_ok());
             let mut bytes = row.bytes().to_vec();
             let presence = vacant.presence_bit_offset;
@@ -492,7 +507,7 @@ fn reject_nonzero_payload_in_vacant_slot_before_observation() {
             // Byte length, schema, and trailing padding still agree.
             let malformed = RowRef::try_from_bytes(&bytes, row.schema()).unwrap();
             assert!(relation.context(parent, malformed).is_err());
-            assert!(relation.holds(malformed).is_err());
+            assert!(relation.holds(malformed, &mut ctx).is_err());
         })
         .unwrap();
 }
@@ -582,7 +597,7 @@ fn package_census_bounds_the_creatable_population_before_expansion() {
 }
 
 #[test]
-#[trace("FR-1097-AC-9", "FR-120-AC-5")]
+#[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4", "FR-120-AC-5")]
 fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
     use fsl_eval::simulation::model::ModelFinding;
 
@@ -629,17 +644,24 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
         .unwrap()
         .unwrap();
     let mut rows = Vec::new();
-    let mut publish = |initial: &fsl_eval::simulation::model::ModelSimState| {
+    let mut publish = |initial: &fsl_eval::simulation::model::ModelSimState,
+                       ctx: &mut fsl_eval::context::EvalContext<'_>| {
+        let original = std::ptr::from_ref(&*ctx).cast::<()>();
+        let expected = system
+            .state_key_bytes_with_budget(initial, system.identity_limits(), ctx)
+            .unwrap();
         relation
-            .with_admitted_root(initial, &ctx, |loan| {
+            .with_admitted_root(initial, ctx, |loan, ctx| {
+                assert_eq!(std::ptr::from_ref(&*ctx).cast::<()>(), original);
                 assert_eq!(loan.discovery_key(), relation.discovery_key());
                 let row = loan.row();
+                assert_eq!(relation.canonical_key_bytes(row, ctx).unwrap(), expected);
                 rows.push(row.bytes().to_vec());
                 match rows.len() {
-                    1 => assert!(loan.first_finding("Live")?.is_none()),
+                    1 => assert!(loan.first_finding("Live", ctx)?.is_none()),
                     2 => {
                         let Some(ModelFinding::InvariantViolated { anchor, .. }) =
-                            loan.first_finding("Live")?
+                            loan.first_finding("Live", ctx)?
                         else {
                             panic!("second initialization must violate Live");
                         };
@@ -653,10 +675,10 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
             })
             .unwrap();
     };
-    publish(&first);
+    publish(&first, &mut ctx);
     assert_eq!(system.generated_initial_count(), 1);
     while let Some(next) = stream.pull(&ctx) {
-        publish(&next.unwrap());
+        publish(&next.unwrap(), &mut ctx);
     }
     assert_eq!(system.generated_initial_count(), 3);
     assert_eq!(rows.len(), 3);
@@ -671,7 +693,7 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
         &filament_exact::Cancel::new(),
     );
     assert!(relation
-        .with_admitted_root::<()>(&first, &tight.exec(), |_| panic!(
+        .with_admitted_root::<()>(&first, &mut tight.exec(), |_, _| panic!(
             "oversized root published"
         ))
         .is_err());
@@ -679,6 +701,30 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
     let foreign = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
     let foreign_initial = &foreign.initial_states(&ctx).unwrap()[0];
     assert!(relation
-        .with_admitted_root::<()>(foreign_initial, &ctx, |_| panic!("foreign owner published"))
+        .with_admitted_root::<()>(foreign_initial, &mut ctx, |_, _| panic!(
+            "foreign owner published"
+        ))
+        .is_err());
+
+    let foreign_packed = foreign.pack_state(foreign_initial, &ctx).unwrap().unwrap();
+    foreign_packed
+        .with_row_view(|foreign_row| {
+            use fsl_eval::simulation::model::RowExpansionFailure;
+            use fsl_eval::simulation::runtime_contract::RowLayoutErrorCode;
+            let mut bytes = Vec::new();
+            assert!(matches!(
+                relation.write_canonical_key(foreign_row, &mut ctx, &mut bytes),
+                Err(RowKeyExpansionError::Expansion(RowExpansionFailure::Layout(error)))
+                    if error.code == RowLayoutErrorCode::WrongSchema
+            ));
+            assert!(bytes.is_empty());
+        })
+        .unwrap();
+
+    let mut foreign_context = root.exec();
+    assert!(relation
+        .with_admitted_root(&first, &mut ctx, |loan, _| {
+            loan.first_finding("Live", &mut foreign_context)
+        })
         .is_err());
 }

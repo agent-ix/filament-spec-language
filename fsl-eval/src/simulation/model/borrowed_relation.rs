@@ -3,6 +3,7 @@
 //! the receiver, field bindings, and the meaning of each candidate index.
 
 mod bind;
+mod canonical;
 pub mod compiled_rows;
 mod conditions;
 mod membership;
@@ -65,6 +66,7 @@ fn issue_context<'a>(
 pub struct BorrowedRelation<'s, 'm> {
     system: &'s ModelSystem<'m>,
     layout: triomphe::Arc<PackedLayout>,
+    canonical_key: super::packed::PreparedRowKey,
     model: Arc<NativeModelIr>,
     compiled: Option<compiled_rows::NativeCompiledRows>,
     plan: bind::Plan,
@@ -222,6 +224,8 @@ impl<'m> ModelSystem<'m> {
         Ok(Some(BorrowedRelation {
             constraints,
             system: self,
+            canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
+                .map_err(NativeIrExportError::Model)?,
             layout,
             model: Arc::new(model),
             compiled: None,

@@ -2,6 +2,7 @@
 //! FR-101 typed packed model-state representation.
 
 mod row_projection;
+pub(super) use row_projection::PreparedRowKey;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
