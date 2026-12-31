@@ -451,6 +451,31 @@ fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
                 assert!(sink.copies.is_empty());
             }
             assert_eq!(sink.results, [0x8000_0000_0000_0000]);
+            if !expect_copy {
+                use crate::simulation::test_route;
+                use filament_exact::{Bounds, Cancel, ValueLimits};
+
+                let bounds = Bounds::new(
+                    ValueLimits {
+                        integer_bits: 128,
+                        ..test_route::limits()
+                    },
+                    Cancel::new(),
+                );
+                let mut tighter = test_route::root(&bounds);
+                let mut sink = FloatSink::default();
+                let summary = relation
+                    .expand(
+                        row,
+                        &context,
+                        &mut tighter,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                assert!(summary.enabled && !summary.finding);
+                assert_eq!(sink.results, [0x8000_0000_0000_0000]);
+            }
         });
     };
     check(build_fixture(&model).system(), true);

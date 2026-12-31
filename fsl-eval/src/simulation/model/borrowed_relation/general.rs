@@ -444,6 +444,13 @@ impl<'s> PreparedApplication<'s> {
             PreparedAction::Interpreted { kernel, .. } => InvocationFrame::Interpreted(*kernel),
         }
     }
+
+    fn prepared_frame(&self) -> Option<&lowering::LoweredFrame<'s>> {
+        match &self.implementation {
+            PreparedAction::Compiled(frame) => Some(frame),
+            PreparedAction::Interpreted { .. } => None,
+        }
+    }
 }
 
 fn creation_slots(
@@ -942,11 +949,8 @@ impl Invocation<'_> {
         }
         let result = if let Some(ty) = application.declaration.result() {
             let references = try_collect(live.iter().map(|(_, reference)| (*reference).clone()))?;
-            if let Some(results) = self
-                .frame
-                .compiled()
-                .and_then(|lowered| lowered.results.as_ref())
-            {
+            let prepared = self.action.prepared_frame();
+            if let Some(results) = prepared.and_then(|frame| frame.results.as_ref()) {
                 let Some(first) = results.get(0) else {
                     return Ok(None);
                 };
@@ -956,7 +960,7 @@ impl Invocation<'_> {
                         .map_err(ExpansionFailure::from_stop)?,
                 )
             } else {
-                let domain = if self.frame.compiled().is_some() {
+                let domain = if prepared.is_some() {
                     system.lowered_value_domain(ty, &references, ctx)?
                 } else {
                     system.value_domain(ty, &references, ctx)?
@@ -1290,14 +1294,17 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         let system = self.relation.system;
         let action = invocation.action;
         let result = action.application.declaration.result();
-        let compiled = invocation.frame.compiled();
-        let constants = compiled.and_then(|lowered| lowered.results.as_ref());
-        let results = match (result, constants, compiled) {
+        // Frame execution may switch to interpretation under different value
+        // limits. The checked finite result space still belongs to this
+        // application, and each selected constant is copied under eval's bounds.
+        let prepared = action.prepared_frame();
+        let constants = prepared.and_then(|frame| frame.results.as_ref());
+        let results = match (result, constants, prepared) {
             (Some(ty), None, Some(_)) => system.lowered_value_domain(ty, references, eval)?,
             (Some(ty), None, None) => system.value_domain(ty, references, eval)?,
             _ => None,
         };
-        let dynamic_order = if compiled.is_some() {
+        let dynamic_order = if prepared.is_some() {
             results
                 .as_ref()
                 .map(|domain| frames::ordered_domain_results(domain, system.typing(), eval))
