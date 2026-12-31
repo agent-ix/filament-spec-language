@@ -1697,12 +1697,16 @@ fn check_safety<'a>(
                 stats: admission_stats(),
             });
         }
-        let native = native_prepare::prepare(request, &system, native_meter, ctx)
-            .map_err(native_preparation_refusal)?;
+        let native = matches!(
+            native_prepare::prepare(request, &system, native_meter, ctx)
+                .map_err(native_preparation_refusal)?,
+            NativePreparationRoute::Native
+        );
         if request.workers == 1
             && request.spill_memory_ceiling_bytes.is_none()
             && request.fingerprint.is_none()
-            && !evidence.is_checked()
+            && (!evidence.is_checked()
+                || (native && !system.input().independent_evidence_requested()))
         {
             if let (Item::Invariant { name }, Some(claim)) =
                 (&item, ModelCheckRequest::check_item(&request.item, None))
@@ -1717,7 +1721,15 @@ fn check_safety<'a>(
                     ctx,
                 )? {
                     binding = Some(bound);
-                    return Ok(outcome);
+                    return Ok(match outcome {
+                        ModelCheckOutcome::HoldsUnchecked { stats } if evidence.is_checked() => {
+                            ModelCheckOutcome::HoldsReduced {
+                                reductions: Vec::new(),
+                                stats,
+                            }
+                        }
+                        outcome => outcome,
+                    });
                 }
             }
         }
@@ -1725,8 +1737,7 @@ fn check_safety<'a>(
             accounting,
             evidence,
             system: &system,
-            native_expander: matches!(native, NativePreparationRoute::Native)
-                .then_some(ModelSystem::materialize_native_expansion),
+            native_expander: native.then_some(ModelSystem::materialize_native_expansion),
             independent_evidence: system.input().independent_evidence_requested(),
             #[cfg(feature = "test-support")]
             initial_counts: None,
