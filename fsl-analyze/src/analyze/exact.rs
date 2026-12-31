@@ -2444,30 +2444,25 @@ fn run_timed<'a>(
     )
 }
 
-/// Build the independently checkable inner timed-window certificate for one
-/// activation root of an `on each` instance. The caller supplies the already
-/// admitted model, the root's timed state, and its instance binding; this
-/// helper does not re-admit the source or choose activation mass.
+/// Solve the inner timed window for one original activation state and binding.
 #[implements("FR-204-AC-57")]
 #[implements("FR-204-AC-59")]
+#[implements("FR-203-AC-42")]
 #[allow(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-621-AC-37")]
-pub(super) fn on_each_window_document<'item>(
+fn solve_on_each_window<'item>(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
-    item: &fsl_package_base::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    document_limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
     exec: &'item ItemExec<'item>,
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
     accounting: &mut accounting::Capture,
-) -> Result<(Vec<u8>, ProbabilityProductKey, Rational), ProbabilityDocumentError> {
+) -> Result<SolvedOnEachWindow, ProbabilityDocumentError> {
     let build_failure = |refusal: ProductRefusal| match refusal {
         ProductRefusal::Document(error) => *error,
         _ => ProbabilityDocumentError::Unsupported,
@@ -2499,10 +2494,7 @@ pub(super) fn on_each_window_document<'item>(
     let Some((_, _, initial)) = single_initial(&product.initial) else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    let window_initial = product.states[initial.index()]
-        .certificate_state
-        .clone()
-        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let initial = *initial;
     let bound = match &claim.form() {
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
         _ => return Err(ProbabilityDocumentError::Unsupported),
@@ -2555,6 +2547,7 @@ pub(super) fn on_each_window_document<'item>(
     }
     .inspect_err(|error| accounting::bounded_stop(accounting, limits, error))
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let exact = matches!(&solved, crate::exact_probabilistic::FhResult::Exact { .. });
     let values = match solved {
         crate::exact_probabilistic::FhResult::Exact { values, .. } => values,
         crate::exact_probabilistic::FhResult::Bounds { lower, .. } => lower
@@ -2582,7 +2575,54 @@ pub(super) fn on_each_window_document<'item>(
                 crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
             })
         })?;
-    let mut targets = if mean {
+    Ok(SolvedOnEachWindow {
+        product,
+        initial,
+        values,
+        post_value,
+        unit,
+        scale,
+        exact,
+    })
+}
+
+struct SolvedOnEachWindow {
+    product: ProbProduct,
+    initial: crate::exact_probabilistic::ProbStateId,
+    values: Vec<crate::exact_probabilistic::Q>,
+    post_value: Rational,
+    unit: filament_exact::NodeKey,
+    scale: u64,
+    exact: bool,
+}
+
+#[implements("FR-203-AC-42", "FR-204-AC-57", "FR-204-AC-59", "FR-621-AC-37")]
+fn on_each_window_document(
+    solved: SolvedOnEachWindow,
+    claim: fsl_replay::ClaimRef<'_>,
+    item: &fsl_package_base::ObligationIdentity,
+    document_limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    exec: &ItemExec<'_>,
+    accounting: &mut accounting::Capture,
+) -> Result<(Vec<u8>, ProbabilityProductKey), ProbabilityDocumentError> {
+    let SolvedOnEachWindow {
+        product,
+        initial,
+        values,
+        unit,
+        scale,
+        ..
+    } = solved;
+    let window_initial = product.states[initial.index()]
+        .certificate_state
+        .clone()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let bound = match &claim.form() {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let mut targets = if crate::exact_probabilistic::is_window_mean(claim) {
         Vec::new()
     } else {
         product
@@ -2653,7 +2693,6 @@ pub(super) fn on_each_window_document<'item>(
             cancel,
         )?,
         window_initial,
-        post_value,
     ))
 }
 

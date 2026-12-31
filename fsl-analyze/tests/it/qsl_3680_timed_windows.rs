@@ -173,13 +173,17 @@ fn settle_with_evidence(
     world: &timed_world::World,
     mode: EvidenceMode,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
+    let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    if !mode.is_checked() {
+        limits.document.bytes = 1;
+    }
     let request = fsl_analyze::exact_probabilistic::ProductRequest {
         subject: ModelSubject {
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
         claim: crate::claims::claim_ref(world.package.checker_record(), "Probe"),
-        limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        limits,
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let analysis_request = request;
