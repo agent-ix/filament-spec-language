@@ -171,7 +171,7 @@ impl<'s> PreparedActions<'s> {
     pub(super) fn prepare<'m: 's>(
         system: &'s ModelSystem<'m>,
         layout: &PackedLayout,
-        ctx: &EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
         compile_actions: bool,
     ) -> Result<Option<Self>, NativeIrExportError<ExpansionFailure>> {
         if compile_actions {
@@ -299,7 +299,7 @@ impl<'s> PreparedApplication<'s> {
         application: &'s Application<'s>,
         receiver_type: &DeclarationKey,
         references: &[ObjectReference],
-        ctx: &EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
         compile_actions: bool,
     ) -> Result<Option<Self>, NativeIrExportError<ExpansionFailure>> {
         let mut arguments = Vec::new();
@@ -399,7 +399,7 @@ impl<'s> PreparedApplication<'s> {
         application: &'s Application<'s>,
         receiver_type: &DeclarationKey,
         references: &[ObjectReference],
-        ctx: &EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<
         PreparedAction<InterpretedFrame<'s>, lowering::LoweredFrame<'s>>,
         NativeIrExportError<ExpansionFailure>,
