@@ -8442,8 +8442,12 @@ mod tests {
                 .expect("valid Option<Text>::None payload");
             let mut parent_buffer = RowBuffer::new();
             let mut parent_bytes = vec![0; option_layout.row_schema().byte_len()];
-            let object = &option_layout.schema.populations[0].objects[0];
-            set_row_bit(&mut parent_bytes, object.bit_offset, true).unwrap();
+            set_row_bit(
+                &mut parent_bytes,
+                option_layout.schema.field_descriptors[0].object_bit_offset,
+                true,
+            )
+            .unwrap();
             set_row_bits(
                 &mut parent_bytes,
                 option_layout.schema.field_descriptors[0].bit_offset,
@@ -8510,8 +8514,12 @@ mod tests {
                 .expect("valid empty target collection payload");
             let mut parent_buffer = RowBuffer::new();
             let mut parent_bytes = vec![0; collection_layout.row_schema().byte_len()];
-            let object = &collection_layout.schema.populations[0].objects[0];
-            set_row_bit(&mut parent_bytes, object.bit_offset, true).unwrap();
+            set_row_bit(
+                &mut parent_bytes,
+                collection_layout.schema.field_descriptors[0].object_bit_offset,
+                true,
+            )
+            .unwrap();
             set_row_bits(
                 &mut parent_bytes,
                 collection_layout.schema.field_descriptors[0].bit_offset,
@@ -11567,14 +11575,19 @@ mod tests {
         let row = pack(&layout, &state_with_value(value)).expect("fixed Bag row packs");
         let field =
             RowLayout::field(&layout, layout.row_schema().field_id(0)).expect("Bag field handle");
-        assert_eq!(
-            RowLayout::visit_children(&layout, row, &field, &[ValueSelector::Element(1)], |_| Ok(
-                ()
-            ),)
-            .expect_err("fixed Bag selector must name a run representative")
-            .code,
-            RowLayoutErrorCode::InvalidPath,
-        );
+        let error = row
+            .with_row_view(|view| {
+                RowLayout::visit_children(
+                    &layout,
+                    view,
+                    &field,
+                    &[ValueSelector::Element(1)],
+                    |_| Ok(()),
+                )
+            })
+            .expect("packed Bag row remains retained")
+            .expect_err("fixed Bag selector must name a run representative");
+        assert_eq!(error.code, RowLayoutErrorCode::InvalidPath);
 
         let mut noncanonical = row
             .with_row_bytes(<[u8]>::to_vec)
