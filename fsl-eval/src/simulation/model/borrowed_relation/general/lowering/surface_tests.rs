@@ -1934,10 +1934,10 @@ fn lowered_action_admits_only_live_nested_reference_arguments() {
         crate::simulation::test_route::with_ctx(|eval| {
             assert!(
                 system
-                    .borrowed_relation(&root, "Live", eval)
+                    .interpreted_borrowed_relation(&root, "Live", eval)
                     .unwrap()
                     .is_none(),
-                "ordinary C3 must keep declining the unsupported composite argument shape"
+                "interpreted C3 must decline the unsupported composite argument shape"
             );
             let relation = system
                 .borrowed_relation(&root, "Live", eval)
