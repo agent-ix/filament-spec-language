@@ -1072,41 +1072,6 @@ mod tests {
         assert_eq!(resolved.engines.analysis_packing_workspace_bytes, None);
     }
 
-    #[trace("FR-255-AC-83")]
-    #[test]
-    fn native_execution_limits_settings_are_independent_and_replay_never_applies_them() {
-        let defaults = CallerLimits::from_operands([]).unwrap();
-        for (setting, published) in NativeExecutionLimit::SETTINGS
-            .into_iter()
-            .zip([4096, 268435456, 1024, 268435456, 67108864, 512])
-        {
-            assert_eq!(bound_of(&defaults, setting), published);
-            let operand = format!("{}=0", setting.name());
-            let resolved = CallerLimits::from_operands([operand.as_str()]).unwrap();
-            let differing: Vec<_> = defaults
-                .bounds()
-                .into_iter()
-                .zip(resolved.bounds())
-                .filter(|(before, after)| before != after)
-                .map(|(_, after)| after)
-                .collect();
-            assert_eq!(differing, [(setting, 0)]);
-            assert!(StageLimits::default()
-                .with_named(setting.name(), 0)
-                .is_err());
-            let raw_stages = [(setting, 0)].into_iter().collect();
-            let replay = CallerLimits::for_request(
-                &raw_stages,
-                default_value_limits(),
-                ReplayLimits::default(),
-            );
-            assert_eq!(
-                replay.engines.native_execution,
-                defaults.engines.native_execution
-            );
-        }
-    }
-
     /// FR-255-AC-14: the settings operation returns the SMT run values and
     /// keeps every encoding and solver bound at its published default.
     #[trace("FR-255-AC-14", "TC-1250")]

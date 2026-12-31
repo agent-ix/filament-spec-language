@@ -962,6 +962,44 @@ mod tests {
         }
     }
 
+    #[trace("FR-255-AC-83")]
+    #[test]
+    fn native_execution_limits_settings_are_independent_and_replay_never_applies_them() {
+        use fsl_replay::ReplayLimits;
+        use fsl_replay_base::limits::CallerLimitsExt;
+
+        let defaults = CallerLimits::from_operands([]).unwrap();
+        for (setting, published) in NativeExecutionLimit::SETTINGS
+            .into_iter()
+            .zip([4096, 268435456, 1024, 268435456, 67108864, 512])
+        {
+            assert!(defaults.bounds().contains(&(setting, published)));
+            let operand = format!("{}=0", setting.name());
+            let resolved = CallerLimits::from_operands([operand.as_str()]).unwrap();
+            let differing: Vec<_> = defaults
+                .bounds()
+                .into_iter()
+                .zip(resolved.bounds())
+                .filter(|(before, after)| before != after)
+                .map(|(_, after)| after)
+                .collect();
+            assert_eq!(differing, [(setting, 0)]);
+            assert!(fsl_replay::StageLimits::default()
+                .with_named(setting.name(), 0)
+                .is_err());
+            let raw_stages = [(setting, 0)].into_iter().collect();
+            let replay = CallerLimits::for_request(
+                &raw_stages,
+                fsl_foundation::default_value_limits(),
+                ReplayLimits::default(),
+            );
+            assert_eq!(
+                replay.engines.native_execution,
+                defaults.engines.native_execution
+            );
+        }
+    }
+
     #[test]
     #[trace("FR-255-AC-62")]
     fn monitor_forwards_the_resolved_progress_position_bound() {
