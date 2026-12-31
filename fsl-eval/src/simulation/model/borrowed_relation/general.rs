@@ -750,7 +750,7 @@ impl BorrowedRelation<'_, '_> {
                 break;
             }
             window.advance(last);
-            self.traverse_general(
+            self.traverse_general::<S>(
                 parent,
                 context,
                 eval,
