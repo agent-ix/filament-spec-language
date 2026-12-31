@@ -1274,7 +1274,7 @@ fn refute<'item>(
     replay_produced_witness(
         ReplayProducedWitness {
             system,
-            checker,
+            checker: Some(checker),
             claim,
             product,
             produced,

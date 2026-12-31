@@ -39,7 +39,7 @@ struct Evidence {
 #[implements("FR-621-AC-37")]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
+    checker: Option<&ProbabilityCheckSubject<'_>>,
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -424,6 +424,9 @@ pub(super) fn refute(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
+    let Some(checker) = checker else {
+        return super::unchecked_probability_output(witness, claim, system, &spelled, exec);
+    };
     finish_replay(
         checker.replay_witness(
             &item,

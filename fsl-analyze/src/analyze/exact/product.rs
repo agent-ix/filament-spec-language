@@ -11,13 +11,13 @@ use ix_trace_rs::implements;
 use crate::analyze::{AnalyzePhase, AnalyzePhaseObservation, AnalyzePhaseObserver, EngineReport};
 
 use super::{
-    accounting, admit_subjects, arithmetic, bounded_solve_failure, broken, build_product,
-    build_refusal, candidate, claim_interval_ends, claim_subject, document_failure_at_claim,
-    graph_failure_at_claim, optional_monitor, prepare, refute, resolve_build, reward_admission,
-    settle_certificate, settle_fair_proved, settle_interval_claim, settle_partial_lower, solve,
-    stop, stopped, verdict, Budget, ClaimSystem, ExactReport, ExtRational, Fail, Interval,
-    ItemExec, ModelSystem, Prepared, ProductCx, ProductRefusal, ProductRequest, PropertyMonitor,
-    Settling, Shape, Solution, Step,
+    accounting, admit_subjects, bounded_solve_failure, broken, build_product, build_refusal,
+    candidate, claim_interval_ends, claim_subject, document_failure_at_claim, fairness_records,
+    graph_failure_at_claim, optional_monitor, ordinary, prepare, refute, resolve_build,
+    reward_admission, settle_certificate, settle_fair_proved, settle_interval_claim,
+    settle_partial_lower, solve, stop, verdict, Budget, ClaimSystem, ExactReport, ExtRational,
+    Interval, ItemExec, ModelSystem, Prepared, ProductCx, ProductRefusal, ProductRequest,
+    PropertyMonitor, Settling, Shape, Solution, Step,
 };
 
 /// Build and solve the products admitted by [`super::run`], then settle the
@@ -101,7 +101,7 @@ pub(super) fn run_product<'a>(
             Ok(None) => {}
             Ok(Some((start, values))) => {
                 let _validation = AnalyzePhase::ExactValidation.begin(phases);
-                return match ordinary_proof_basis(
+                return match ordinary_product_proof(
                     &cx,
                     &shape,
                     &prep,
@@ -110,7 +110,7 @@ pub(super) fn run_product<'a>(
                     OrdinaryValues::Initial(&values),
                     start,
                 ) {
-                    Ok(basis) => EngineReport::Exact(Box::new(ExactReport::NativeProved(basis))),
+                    Ok(report) => report,
                     Err(report) => *report,
                 };
             }
@@ -150,18 +150,13 @@ pub(super) fn run_product<'a>(
         Ok(verdict) => verdict,
         Err(report) => return *report,
     };
-    if !exec.evidence_mode().is_checked()
-        && holds
-        && prep.lower_product.is_none()
-        && !shape.fair_eventual
-        && !shape.bounded_fair
-    {
+    if !exec.evidence_mode().is_checked() && holds && prep.lower_product.is_none() {
         let _validation = AnalyzePhase::ExactValidation.begin(phases);
         let values = match solution.interval.as_ref() {
             Some(interval) => OrdinaryValues::Interval(interval),
             None => OrdinaryValues::Product(&solution.values),
         };
-        return match ordinary_proof_basis(
+        return match ordinary_product_proof(
             &cx,
             &shape,
             &prep,
@@ -170,11 +165,12 @@ pub(super) fn run_product<'a>(
             values,
             start,
         ) {
-            Ok(basis) => EngineReport::Exact(Box::new(ExactReport::NativeProved(basis))),
+            Ok(report) => report,
             Err(report) => *report,
         };
     }
-    let sys = match ClaimSystem::admit(&cx, admitted.system, exec) {
+    let check = exec.evidence_mode().is_checked() || (holds && prep.lower_product.is_some());
+    let sys = match ClaimSystem::admit(&cx, admitted.system, check, exec) {
         Ok(sys) => sys,
         Err(report) => return *report,
     };
@@ -260,8 +256,8 @@ fn stationary_proof_roots(
     let _validation = AnalyzePhase::ExactValidation.begin(cx.phases);
     let (start, value) = select_exact_root(cx, shape.bound, prep, &values)?;
     let holds = match shape.bound {
-        Bound::AtLeast(threshold) => !ordinary_compare(cx.exec, value, threshold)?.is_lt(),
-        Bound::AtMost(threshold) => !ordinary_compare(cx.exec, value, threshold)?.is_gt(),
+        Bound::AtLeast(threshold) => !ordinary::compare(cx.exec, value, threshold)?.is_lt(),
+        Bound::AtMost(threshold) => !ordinary::compare(cx.exec, value, threshold)?.is_gt(),
     };
     if !holds {
         // Construct a refutation from the general solver's per-state policy.
@@ -284,7 +280,7 @@ fn select_exact_root<'a>(
         return stop(broken());
     };
     for (candidate, candidate_value) in roots {
-        let ordering = ordinary_compare(cx.exec, candidate_value, value)?;
+        let ordering = ordinary::compare(cx.exec, candidate_value, value)?;
         if match bound {
             Bound::AtLeast(_) => ordering.is_lt(),
             Bound::AtMost(_) => ordering.is_gt(),
@@ -313,7 +309,7 @@ enum OrdinaryValues<'a> {
     "FR-203-AC-24",
     "FR-203-AC-27"
 )]
-fn ordinary_proof_basis<'a>(
+fn ordinary_product_proof<'a>(
     cx: &ProductCx<'a>,
     shape: &Shape<'_>,
     prep: &Prepared,
@@ -321,7 +317,7 @@ fn ordinary_proof_basis<'a>(
     monitor: Option<PropertyMonitor>,
     values: OrdinaryValues<'_>,
     start: crate::exact_probabilistic::ProbStateId,
-) -> Step<fsl_replay::ProofBasis> {
+) -> Step<EngineReport> {
     let exec = cx.exec;
     if let Err(error) = crate::engine_kernel::claim_identity::claim_identity(cx.claim) {
         return stop(graph_failure_at_claim(
@@ -360,6 +356,16 @@ fn ordinary_proof_basis<'a>(
             ))
         }
     };
+    if shape.fair_eventual || shape.bounded_fair {
+        if let Err(error) = fairness_records::admit_fair_profile(cx.claim) {
+            return stop(document_failure_at_claim(
+                error,
+                cx.subject(),
+                cx.claim,
+                exec,
+            ));
+        }
+    }
     optional_monitor(
         cx,
         shape.bounded_formula,
@@ -404,21 +410,21 @@ fn ordinary_proof_basis<'a>(
             OrdinaryValues::Interval(interval) => {
                 let lower = ordinary_interval_end(cx, &interval.lower[state.index()])?;
                 let upper = ordinary_interval_end(cx, &interval.upper[state.index()])?;
-                if ordinary_compare(exec, &lower, &upper)?.is_gt() {
+                if ordinary::compare(exec, &lower, &upper)?.is_gt() {
                     return stop(broken());
                 }
                 fsl_replay::ExactOrBounds::Bounds {
-                    lower: retain_ordinary_value(&lower, exec)?,
-                    upper: fsl_replay::ExactBound::Finite(retain_ordinary_value(&upper, exec)?),
+                    lower: ordinary::rational(&lower, exec)?,
+                    upper: fsl_replay::ExactBound::Finite(ordinary::rational(&upper, exec)?),
                 }
             }
             OrdinaryValues::Initial(values) => {
                 let value = &values[position];
                 if *state == start && selected.is_none() {
-                    selected = Some(retain_ordinary_value(value, exec)?);
+                    selected = Some(ordinary::rational(value, exec)?);
                 }
                 fsl_replay::ExactOrBounds::Exact {
-                    value: retain_ordinary_value(value, exec)?,
+                    value: ordinary::rational(value, exec)?,
                 }
             }
             OrdinaryValues::Product(values) => {
@@ -431,10 +437,10 @@ fn ordinary_proof_basis<'a>(
                     ));
                 };
                 if *state == start && selected.is_none() {
-                    selected = Some(retain_ordinary_value(value, exec)?);
+                    selected = Some(ordinary::rational(value, exec)?);
                 }
                 fsl_replay::ExactOrBounds::Exact {
-                    value: retain_ordinary_value(value, exec)?,
+                    value: ordinary::rational(value, exec)?,
                 }
             }
         };
@@ -448,23 +454,25 @@ fn ordinary_proof_basis<'a>(
     }
     if let OrdinaryValues::Interval(interval) = values {
         let (lower, upper) = claim_interval_ends(cx, shape.bound, &prep.starts, interval)?;
-        return Ok(fsl_replay::ProofBasis::ValueBounds {
-            lower: retain_ordinary_value(&lower, exec)?,
-            upper: fsl_replay::ExactBound::Finite(retain_ordinary_value(&upper, exec)?),
+        let basis = fsl_replay::ProofBasis::ValueBounds {
+            lower: ordinary::rational(&lower, exec)?,
+            upper: fsl_replay::ExactBound::Finite(ordinary::rational(&upper, exec)?),
             method: interval.method.clone(),
             exploration: fsl_replay::BoundsExploration::Complete,
             entries,
             reductions: Vec::new(),
-        });
+        };
+        return Ok(ordinary::proof(basis, system, exec));
     }
     let Some(value) = selected else {
         return stop(broken());
     };
-    Ok(fsl_replay::ProofBasis::ExactValue {
+    let basis = fsl_replay::ProofBasis::ExactValue {
         value,
         entries,
         reductions: Vec::new(),
-    })
+    };
+    Ok(ordinary::proof(basis, system, exec))
 }
 
 fn ordinary_interval_end(
@@ -479,28 +487,4 @@ fn ordinary_interval_end(
             cx.exec,
         ))
     })
-}
-
-fn retain_ordinary_value(value: &Rational, exec: &ItemExec<'_>) -> Step<fsl_replay::ExactRational> {
-    let result = arithmetic::owned_copy(exec, value).and_then(|value| {
-        fsl_replay::ExactRational::new(value, exec.bounds(), exec.storage())
-            .map_err(|error| exec.fail(error))
-    });
-    match result {
-        Ok(value) => Ok(value),
-        Err(Fail::Stopped(record)) => stop(stopped(&record)),
-        Err(Fail::Kernel(_)) => stop(broken()),
-    }
-}
-
-fn ordinary_compare(
-    exec: &ItemExec<'_>,
-    left: &Rational,
-    right: &Rational,
-) -> Step<std::cmp::Ordering> {
-    match arithmetic::compare(exec, left, right) {
-        Ok(ordering) => Ok(ordering),
-        Err(Fail::Stopped(record)) => stop(stopped(&record)),
-        Err(Fail::Kernel(_)) => stop(broken()),
-    }
 }

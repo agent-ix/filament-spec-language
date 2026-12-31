@@ -262,21 +262,19 @@ pub(super) fn run<'item: 'exec, 'exec>(
         }
         predicate.push(labels.first().copied().unwrap_or(false));
     }
-    let checker = check_subject(&simulation, exec);
+    let checker = match optional_check_subject(&simulation, exec) {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
-    let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
-        None => return broken(),
-    };
     if every {
         let reference = binding.as_ref().map(|b| &b.reference);
         return every_scheduler(
             EveryScheduler {
                 system: &system,
-                checker: &checker,
+                checker: checker.as_ref(),
                 claim,
                 claims,
                 item: &item,
@@ -372,6 +370,19 @@ pub(super) fn run<'item: 'exec, 'exec>(
         Bound::AtLeast(_) => ordering != std::cmp::Ordering::Less,
         Bound::AtMost(_) => ordering != std::cmp::Ordering::Greater,
     };
+    if holds && checker.is_none() {
+        return match ordinary::product_value_basis(
+            &product,
+            &solution.values,
+            binding.as_ref(),
+            bound,
+            None,
+            exec,
+        ) {
+            Ok(basis) => ordinary::proof(basis, &system, exec),
+            Err(report) => *report,
+        };
+    }
     let reference = binding.as_ref().map(|b| &b.reference);
     let mut certificate = match super::candidate::values_for_reference(
         &product,
@@ -456,6 +467,9 @@ pub(super) fn run<'item: 'exec, 'exec>(
         if let Some(tamper) = tamper_witness {
             tamper(&mut witness);
         }
+        let Some(checker) = checker else {
+            return unchecked_probability_output(witness, claim, &system, &[], exec);
+        };
         return finish_replay(
             checker.replay_witness(
                 &item,
@@ -535,6 +549,9 @@ pub(super) fn run<'item: 'exec, 'exec>(
             )
         })
     };
+    let Some(checker) = checker else {
+        return broken();
+    };
     let checked = bytes.and_then(|bytes| {
         checker.check_document_as(
             claims,
@@ -574,7 +591,7 @@ fn long_run_weighting(
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
 struct EveryScheduler<'a> {
     system: &'a ModelSystem<'a>,
-    checker: &'a ProbabilityCheckSubject<'a>,
+    checker: Option<&'a ProbabilityCheckSubject<'a>>,
     claim: fsl_replay::ClaimRef<'a>,
     claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     item: &'a fsl_package_base::ObligationIdentity,
@@ -702,6 +719,23 @@ fn every_scheduler(
         Bound::AtMost(_) => comparison != std::cmp::Ordering::Greater,
     };
     if holds {
+        let Some(checker) = checker else {
+            let extremum = match bound {
+                Bound::AtLeast(_) => Extremum::Min,
+                Bound::AtMost(_) => Extremum::Max,
+            };
+            return match ordinary::product_value_basis(
+                product,
+                &values,
+                claim_binding.as_ref(),
+                bound,
+                Some(extremum),
+                exec,
+            ) {
+                Ok(basis) => ordinary::proof(basis, system, exec),
+                Err(report) => *report,
+            };
+        };
         // FR-412-AC-26 and FR-1041: each fair end component carries its own
         // independently checked gain-bias pair and staying policy.
         let Some(solution) = solution else {
@@ -1075,6 +1109,9 @@ fn every_scheduler(
     if let Some(tamper) = tamper_witness {
         tamper(&mut witness);
     }
+    let Some(checker) = checker else {
+        return unchecked_probability_output(witness, claim, system, &spelled, exec);
+    };
     let replayed = checker.replay_witness(
         item,
         &witness,
@@ -1167,7 +1204,7 @@ fn worst_initial_value<'a>(
 #[implements("FR-621-AC-37")]
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
+    checker: Option<&ProbabilityCheckSubject<'_>>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &fsl_package_base::ObligationIdentity,
     product: &ProbProduct,
@@ -1432,6 +1469,9 @@ fn fair_randomized_refutation(
     if let Some(tamper) = tamper_witness {
         tamper(&mut witness);
     }
+    let Some(checker) = checker else {
+        return unchecked_probability_output(witness, claim, system, &spelled, exec);
+    };
     finish_replay(
         checker.replay_witness(
             item,
@@ -1681,7 +1721,8 @@ fn components(
                                                         )),
                                                     ),
                                                     _ => ProbabilityDocumentError::Unsupported,
-                                                })?,
+                                                },
+                                            )?,
                                         )
                                     }
                                     ProductAction::TerminalStutter => {

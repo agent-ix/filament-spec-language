@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Materialize the builder's undefined path for independent checked replay.
+//! Materialize the builder's undefined path and optionally replay it independently.
 
 use super::*;
 use crate::engine_kernel::claim_identity::claim_identity;
@@ -50,15 +50,13 @@ pub(super) fn run<'exec>(
         return not_yet(NOT_YET);
     }
     let refusal_claim = (!claim.activation().is_each()).then_some(claim);
-    let checker = check_subject(&simulation, exec);
+    let checker = match optional_check_subject(&simulation, exec) {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     let system = match admit_in_scope(simulation, exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject, exec),
-    };
-    let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::admission(error), subject, exec),
-        None => return broken(),
     };
     let built = materialize(&system, claim, &path, monitor, limits, cancel, exec);
     let (mut witness, scheduler) = match built {
@@ -71,6 +69,66 @@ pub(super) fn run<'exec>(
     if let Some(tamper) = tamper {
         tamper(&mut witness.path);
     }
+    let witness_wire = || {
+        let bound = match &claim.form() {
+            ProbForm::MeanTime { bound, .. } => {
+                fsl_replay::shared_wire::ProbabilisticBound::expected_elapsed(
+                    bound,
+                    exec.bounds(),
+                    exec.storage(),
+                )
+                .map(Some)
+            }
+            form => fsl_replay::shared_wire::ProbabilisticBound::of_claim(
+                form,
+                exec.bounds(),
+                exec.storage(),
+            ),
+        };
+        let bound = match bound {
+            Ok(Some(bound)) => bound,
+            Ok(None) => return stop(not_yet(NOT_YET)),
+            Err(error) => {
+                return stop(failure(
+                    ProbabilityWitnessError::from(model_graph::kernel_stop(
+                        &exec.ctx(),
+                        cancel,
+                        error,
+                    )),
+                    subject,
+                    limits,
+                    refusal_claim,
+                    exec,
+                ))
+            }
+        };
+        let Some(occurrence) = claim.claim().occurrence() else {
+            return stop(broken());
+        };
+        Ok(fsl_replay::probabilistic_undefined_wire(
+            &witness,
+            occurrence,
+            &bound,
+            &claim_subject::value_schema(system.input()),
+            &|state| {
+                system
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &exec.ctx(),
+                    )
+                    .ok()
+                    .map(|(_, key)| key)
+            },
+            &scheduler,
+        ))
+    };
+    let Some(checker) = checker else {
+        return match witness_wire() {
+            Ok(wire) => native_witness_output(witness.path, wire, &system, exec),
+            Err(report) => *report,
+        };
+    };
     let replay = checker.replay_undefined(
         &witness.path.item,
         &witness,
@@ -78,76 +136,10 @@ pub(super) fn run<'exec>(
         cancel,
     );
     match replay {
-        Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
-            let bound = match &claim.form() {
-                ProbForm::MeanTime { bound, .. } => {
-                    match fsl_replay::shared_wire::ProbabilisticBound::expected_elapsed(
-                        bound,
-                        exec.bounds(),
-                        exec.storage(),
-                    ) {
-                        Ok(bound) => bound,
-                        Err(stop) => {
-                            return failure(
-                                ProbabilityWitnessError::from(model_graph::kernel_stop(
-                                    &exec.ctx(),
-                                    cancel,
-                                    stop,
-                                )),
-                                subject,
-                                limits,
-                                refusal_claim,
-                                exec,
-                            )
-                        }
-                    }
-                }
-                form => {
-                    match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
-                        form,
-                        exec.bounds(),
-                        exec.storage(),
-                    ) {
-                        Ok(Some(bound)) => bound,
-                        Ok(None) => return not_yet(NOT_YET),
-                        Err(stop) => {
-                            return failure(
-                                ProbabilityWitnessError::from(model_graph::kernel_stop(
-                                    &exec.ctx(),
-                                    cancel,
-                                    stop,
-                                )),
-                                subject,
-                                limits,
-                                refusal_claim,
-                                exec,
-                            )
-                        }
-                    }
-                }
-            };
-            let Some(occurrence) = claim.claim().occurrence() else {
-                return broken();
-            };
-            let wire = fsl_replay::probabilistic_undefined_wire(
-                &witness,
-                occurrence,
-                &bound,
-                &claim_subject::value_schema(system.input()),
-                &|state| {
-                    system
-                        .state_key(
-                            state,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &exec.ctx(),
-                        )
-                        .ok()
-                        .map(|(_, key)| key)
-                },
-                &scheduler,
-            );
-            super::refuted_output(token, wire, &system, cancel, exec)
-        }
+        Ok(ProbabilityWitnessReplay::Reproduced(token)) => match witness_wire() {
+            Ok(wire) => super::refuted_output(token, wire, &system, cancel, exec),
+            Err(report) => *report,
+        },
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }

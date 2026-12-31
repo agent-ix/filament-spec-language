@@ -10,6 +10,7 @@ pub(super) mod arithmetic;
 mod bound_members;
 mod candidate;
 mod product;
+mod ordinary;
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use candidate::build_product;
 mod chain_search;
@@ -240,7 +241,10 @@ pub(crate) enum ExactReport {
     /// A native exact product result whose independently checkable evidence
     /// was not requested. Only the three established exact proof bases are
     /// accepted by replay settlement, with Uncertified status.
-    NativeProved(fsl_replay::ProofBasis),
+    NativeProved {
+        basis: fsl_replay::ProofBasis,
+        output: Option<fsl_replay::ReferenceOutput>,
+    },
     /// A native exact product refutation retained with its producer witness,
     /// but without independent replay.
     NativeRefuted {
@@ -298,7 +302,8 @@ impl ExactReport {
                     }),
                 ));
             }
-            Self::NativeProved(basis) => {
+            Self::NativeProved { basis, output } => {
+                backend_basis = output;
                 let record =
                     <TerminalRecord as TerminalRecordSettlement>::proved_by_native_probability(
                         index, backend.clone(), basis,
@@ -941,16 +946,9 @@ fn try_early_bounded_always_refutation(
             ))
         }
     };
-    let checker = match check_subject(simulation, exec) {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => {
-            return Some(build_refusal(
-                ProductRefusal::admission(failure),
-                subject,
-                exec,
-            ))
-        }
-        None => return Some(broken()),
+    let checker = match optional_check_subject(simulation, exec) {
+        Ok(checker) => checker,
+        Err(report) => return Some(*report),
     };
     let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
         Ok(bindings) => bindings,
@@ -1160,7 +1158,7 @@ fn try_early_bounded_always_refutation(
         let report = replay_produced_witness(
             ReplayProducedWitness {
                 system: &system,
-                checker: &checker,
+                checker: checker.as_ref(),
                 claim,
                 product,
                 produced: witness,
@@ -2111,7 +2109,7 @@ fn run_timed<'a>(
                 }
             }
         };
-        return EngineReport::Exact(Box::new(ExactReport::NativeProved(basis)));
+        return ordinary::proof(basis, &system, exec);
     }
     // A set `tamper` (test support) builds the certificate of the claim's own
     // graph even where the bound fails, so a test can alter it and show the
@@ -5591,7 +5589,7 @@ fn optional_monitor(
 struct ClaimSystem<'a> {
     item: fsl_package_base::ObligationIdentity,
     system: ModelSystem<'a>,
-    checker: ProbabilityCheckSubject<'a>,
+    checker: Option<ProbabilityCheckSubject<'a>>,
     bindings: Vec<fsl_replay::ClaimBinding>,
     binding: Option<fsl_replay::ClaimBinding>,
 }
@@ -5602,6 +5600,7 @@ impl<'a> ClaimSystem<'a> {
     fn admit(
         cx: &ProductCx<'a>,
         system: Option<ModelSystem<'a>>,
+        check: bool,
         exec: &ItemExec<'_>,
     ) -> Step<Self> {
         let claim = cx.claim;
@@ -5625,7 +5624,7 @@ impl<'a> ClaimSystem<'a> {
             Some(system) => Ok(system),
             None => ModelSystem::new(simulation.clone(), &mut *exec.ctx_mut()),
         };
-        let checker = check_subject(simulation, exec);
+        let checker = check.then(|| check_subject(simulation, exec)).flatten();
         if let Some(cause) = cancel.tripped() {
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
@@ -5636,8 +5635,10 @@ impl<'a> ClaimSystem<'a> {
         let Ok(system) = admitted else {
             return stop(broken());
         };
-        let Some(Ok(checker)) = checker else {
-            return stop(broken());
+        let checker = match (check, checker) {
+            (true, Some(Ok(checker))) => Some(checker),
+            (false, None) => None,
+            _ => return stop(broken()),
         };
         let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
             Ok(bindings) => bindings,
@@ -5739,7 +5740,7 @@ fn settle_fair_proved<'s, 'exec>(
     let lower_product = &prep.lower_product;
     let item = &sys.item;
     let system = &sys.system;
-    let checker = &sys.checker;
+    let checker = sys.checker.as_ref()?;
     let bindings = &sys.bindings;
     if fair_eventual && holds && lower_product.is_none() {
         if let Some(interval) = interval {
@@ -5934,7 +5935,7 @@ fn settle_partial_lower<'exec>(
     let lower_product = &prep.lower_product;
     let item = &sys.item;
     let system = &sys.system;
-    let checker = &sys.checker;
+    let checker = sys.checker.as_ref()?;
     let reference = sys.reference();
     let tamper = cx.tamper;
     if lower_product.is_some() {
@@ -6095,7 +6096,7 @@ fn refute<'item, 'exec>(
     let product = &prep.product;
     let target = &prep.target;
     let system = &sys.system;
-    let checker = &sys.checker;
+    let checker = sys.checker.as_ref();
     let reference = sys.reference();
     let tamper_witness = cx.tamper_witness;
     let witness_reference = sys.witness_reference(product, start);
@@ -6227,7 +6228,9 @@ fn settle_interval_claim<'exec>(
     let product = &prep.product;
     let item = &sys.item;
     let system = &sys.system;
-    let checker = &sys.checker;
+    let Some(checker) = sys.checker.as_ref() else {
+        return broken();
+    };
     let binding = sys.binding.clone();
     let reference = sys.reference();
     let tamper = cx.tamper;
@@ -6326,7 +6329,9 @@ fn settle_certificate<'exec>(
     let product = &prep.product;
     let item = &sys.item;
     let system = &sys.system;
-    let checker = &sys.checker;
+    let Some(checker) = sys.checker.as_ref() else {
+        return broken();
+    };
     let bindings = &sys.bindings;
     let binding = sys.binding.clone();
     let reference = sys.reference();
@@ -6613,17 +6618,10 @@ fn proof_output(
             crate::exact_probabilistic::Fail::Kernel(_) => return broken(),
         },
     };
-    let wire = match serde_json::to_value(basis) {
-        Ok(wire) => wire,
-        Err(_) => return broken(),
+    let output = match retain_proof_basis(&basis, system, item) {
+        Ok(output) => output,
+        Err(report) => return *report,
     };
-    let output =
-        match super::reference_output::with_system(system, item.bounds(), item.storage(), |scope| {
-            scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::ProofBasis)
-        }) {
-            Ok(output) => output,
-            Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
-        };
     match exact.as_mut() {
         ExactReport::Proved { backend_basis, .. }
         | ExactReport::ProvedBounds { backend_basis, .. }
@@ -6631,6 +6629,24 @@ fn proof_output(
         _ => unreachable!("a native proof basis was selected above"),
     }
     report
+}
+
+fn retain_proof_basis(
+    basis: &fsl_replay::ProofBasis,
+    system: &ModelSystem<'_>,
+    item: &ItemExec<'_>,
+) -> Step<Option<fsl_replay::ReferenceOutput>> {
+    if system.input().reference_budget().is_none() {
+        return Ok(None);
+    }
+    let wire = match serde_json::to_value(basis) {
+        Ok(wire) => wire,
+        Err(_) => return stop(broken()),
+    };
+    super::reference_output::with_system(system, item.bounds(), item.storage(), |scope| {
+        scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::ProofBasis)
+    })
+    .map_err(|cause| Box::new(EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7712,7 +7728,7 @@ fn reserve_witness_storage(
 
 struct ReplayRefutation<'a, 'model> {
     system: &'a ModelSystem<'model>,
-    checker: &'a ProbabilityCheckSubject<'model>,
+    checker: Option<&'a ProbabilityCheckSubject<'model>>,
     claim: fsl_replay::ClaimRef<'a>,
     product: &'a ProbProduct,
     policy: &'a [Option<usize>],
@@ -8032,7 +8048,7 @@ fn bounded_past(exec: &ItemExec<'_>, bound: &Bound) -> Result<Rational, Fail> {
 /// subject, replayed independently, including the fairness check (FS-9).
 struct ReplayFairRefutation<'a, 'model> {
     system: &'a ModelSystem<'model>,
-    checker: &'a ProbabilityCheckSubject<'model>,
+    checker: Option<&'a ProbabilityCheckSubject<'model>>,
     claim: fsl_replay::ClaimRef<'a>,
     product: &'a ProbProduct,
     policy: &'a [Option<crate::exact_probabilistic::SchedulerChoice>],
@@ -8172,7 +8188,7 @@ fn replay_fair_refutation(
 
 struct ReplayProducedWitness<'a, 'model, Produced> {
     system: &'a ModelSystem<'model>,
-    checker: &'a ProbabilityCheckSubject<'model>,
+    checker: Option<&'a ProbabilityCheckSubject<'model>>,
     claim: fsl_replay::ClaimRef<'a>,
     product: &'a ProbProduct,
     produced: Produced,
@@ -8677,6 +8693,9 @@ fn replay_produced_witness<
         tamper(&mut witness);
     }
     drop(evidence);
+    let Some(checker) = checker else {
+        return unchecked_probability_output(witness, claim, system, &spelled_scheduler, exec);
+    };
     let checking = super::AnalyzePhase::IndependentChecking.begin(phases);
     let checked = checker.replay_witness(
         &item,
@@ -8767,6 +8786,27 @@ pub(super) fn check_subject<'p>(
     )
 }
 
+fn optional_check_subject<'a>(
+    simulation: &ModelSimulationRequest<'a>,
+    exec: &ItemExec<'_>,
+) -> Step<Option<ProbabilityCheckSubject<'a>>> {
+    if !exec.evidence_mode().is_checked() {
+        return Ok(None);
+    }
+    match check_subject(simulation, exec) {
+        Some(Ok(checker)) => Ok(Some(checker)),
+        Some(Err(error)) => stop(build_refusal(
+            ProductRefusal::admission(error),
+            SubjectLimits {
+                expansion: simulation.limits.expansion,
+                meter: exec.bounds().limits(),
+            },
+            exec,
+        )),
+        None => stop(broken()),
+    }
+}
+
 /// The report a witness replay settles: refuted on a reproduction, otherwise
 /// the typed reason it did not.
 #[implements("FR-940-AC-61")]
@@ -8849,6 +8889,15 @@ fn unchecked_probability_output(
         &state_key,
         scheduler,
     );
+    native_witness_output(witness, wire, system, exec)
+}
+
+fn native_witness_output(
+    witness: NativeProbabilityWitness,
+    wire: ProbabilityWire,
+    system: &ModelSystem<'_>,
+    exec: &ItemExec<'_>,
+) -> EngineReport {
     let output = match &wire {
         Ok(wire) => match super::reference_output::with_system(
             system,
