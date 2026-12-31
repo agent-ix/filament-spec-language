@@ -134,26 +134,33 @@ mod worker_determinism_tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         observe_store_measurements_for_test(Some((524_289, observe_en1_resident_checkpoint)));
-        let outcome = with_ctx(|ctx| {
-            check_model(
-                ModelCheckRequest {
-                    subject,
-                    workers: 1,
-                    temporal_clock_selections: &[],
-                    item: ModelCheckItem::Invariant {
-                        clause: InvariantClause::of(invariant),
-                    },
-                    max_depth: None,
-                    limits,
-                    fingerprint: None,
-                    spill_memory_ceiling_bytes: None,
-                    reductions: Reductions::default(),
-                    smt_encoding: Default::default(),
-                    smt_run: Default::default(),
+        let bounds = fsl_eval::simulation::test_route::bounds();
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes: 1 << 30,
+            },
+            fsl_eval::simulation::test_route::SETTINGS,
+        );
+        let outcome = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::Invariant {
+                    clause: InvariantClause::of(invariant),
                 },
-                ctx,
-            )
-        });
+                max_depth: None,
+                limits,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &mut ctx,
+        );
         observe_store_measurements_for_test(None);
         let outcome = outcome.expect("the integrated EN-1 request reaches the state bound");
         let ModelCheckOutcome::Stopped { stop, .. } = outcome else {
