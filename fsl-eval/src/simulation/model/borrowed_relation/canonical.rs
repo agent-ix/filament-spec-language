@@ -6,8 +6,8 @@ use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use ix_trace_rs::implements;
 
 use super::super::{
-    encode::bounded, ModelKeyError, NativeKeyProjection, RowExpansionFailure, RowKeyExpansionError,
-    BROKEN,
+    encode::bounded, ModelKeyError, NativeCandidateId, NativeKeyProjection, RowExpansionFailure,
+    RowKeyExpansionError, BROKEN,
 };
 use super::{stop, BorrowedRelation, EvalContext, ExpansionFailure, RowRef};
 
@@ -55,6 +55,20 @@ impl BorrowedRelation<'_, '_> {
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, RowKeyExpansionError> {
         bounded::row_key_bytes(self.system, &self.layout, &self.canonical_key, row, ctx)
+    }
+
+    /// Project one producer-issued occurrence from its complete canonical row
+    /// using the relation's existing key writer.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
+    pub fn project_canonical_key(
+        &self,
+        candidate: NativeCandidateId,
+        row: RowRef<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<NativeKeyProjection, RowKeyExpansionError> {
+        let bytes =
+            bounded::row_key_bytes(self.system, &self.layout, &self.canonical_key, row, ctx)?;
+        Ok(NativeKeyProjection::from_canonical_bytes(candidate, bytes))
     }
 
     /// Compare a retained row through the same bound canonical writer.
