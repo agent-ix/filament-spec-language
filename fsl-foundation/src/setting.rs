@@ -689,7 +689,7 @@ mod tests {
             ("admission.population_members", Some(100000)),
             ("admission.steps", Some(16777216)),
             ("admission.ancestor_steps", Some(16777216)),
-            ("observation.input_bytes", Some(1048576)),
+            ("observation.input_bytes", Some(2097152)),
             ("observation.objects", Some(10000)),
             ("observation.values", Some(100000)),
             ("dependency.libraries", Some(4096)),

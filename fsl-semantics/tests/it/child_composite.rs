@@ -1048,7 +1048,7 @@ fn order_with_items(count: usize) -> serde_json::Map<String, Value> {
 
 /// QSL-3573, FR-106-AC-16: a snapshot sequence of 100,000 elements refuses
 /// typed at the defaults, first at `observation.input_bytes` (the document is
-/// far past 1 MiB), then, with the byte limit raised, at
+/// far past 2 MiB), then, with the byte limit raised, at
 /// `observation.values` with the bound and the count the first value past it
 /// reaches, then, with both raised, at the declared collection maximum. It
 /// never crashes or runs on unbounded.

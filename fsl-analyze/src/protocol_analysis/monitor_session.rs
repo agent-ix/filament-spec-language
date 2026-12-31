@@ -33,7 +33,7 @@ impl Default for ProtocolMonitorLimits {
     fn default() -> Self {
         Self {
             retained_positions: 1 << 20,
-            observation_input_bytes: 1_048_576,
+            observation_input_bytes: fsl_foundation::setting::DEFAULT_OBSERVATION_INPUT_BYTES,
         }
     }
 }
