@@ -2790,22 +2790,29 @@ mod engine_selection_tests {
     #[test]
     #[trace("FR-255-AC-83")]
     fn native_execution_limits_omitted_at_analyze_request_boundary() {
-        use fsl_foundation::native_execution_limits::NativeExecutionLimit;
-        use fsl_foundation::SettingLimits;
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionLimit, NativeExecutionLimitsV1,
+        };
 
         let request = serde_json::from_value(serde_json::json!({
             "items": [{"claim": "Safe"}]
         }))
         .unwrap();
         let limits = request_limits(&request, &CommandLimits::analyze());
-        let expected: Vec<_> = NativeExecutionLimit::SETTINGS
-            .into_iter()
-            .zip([4096, 268435456, 1024, 268435456, 67108864, 512])
-            .collect();
-        assert!(expected
+        assert!(NativeExecutionLimit::SETTINGS
             .iter()
-            .all(|(setting, _)| limits.engines.get(*setting).is_none()));
-        assert_eq!(limits.engines.native_execution_limits().bounds(), expected);
+            .all(|setting| limits.engines.get(*setting).is_none()));
+        assert_eq!(
+            limits.engines.native_execution_limits(),
+            NativeExecutionLimitsV1 {
+                candidate_tile_rows: 4096,
+                candidate_tile_bytes: 268435456,
+                staged_output_slots: 1024,
+                staged_output_bytes: 268435456,
+                merge_workspace_bytes: 67108864,
+                parent_task_descriptors: 512,
+            },
+        );
     }
 
     #[test]

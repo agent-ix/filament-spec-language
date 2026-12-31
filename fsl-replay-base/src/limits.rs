@@ -714,6 +714,7 @@ pub trait CallerLimitsExt: Sized {
 
 impl CallerLimitsExt for CallerLimits {
     #[implements("FR-255-AC-82")]
+    #[implements("FR-255-AC-83")]
     fn for_request(
         stage_limits: &spine_limits::StageLimits,
         value: ValueLimits,
