@@ -4005,8 +4005,8 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         probe
             .scalar_plans
             .load(std::sync::atomic::Ordering::Relaxed),
-        2,
-        "the provider admitted a scalar plan"
+        1,
+        "both admitted roots share one checked scalar provider"
     );
     assert_eq!(
         probe
