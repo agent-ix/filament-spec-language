@@ -76,8 +76,8 @@ impl FractionWeight<'_> {
 /// it forms.
 #[derive(Clone, Copy)]
 pub(super) struct Dense {
-    max_bytes: u64,
-    max_rational_bits: u64,
+    pub(super) max_bytes: u64,
+    pub(super) max_rational_bits: u64,
 }
 
 impl Dense {
@@ -2290,7 +2290,7 @@ fn solve_policy_components(
                 }
             }
         }
-        for (state, value) in group.into_iter().zip(solve_sparse(system, dense, item)?) {
+        for (state, value) in group.into_iter().zip(solve_sparse(system, item)?) {
             local[state] = usize::MAX;
             values[state] = Some(value);
         }
@@ -2419,7 +2419,7 @@ fn solve_linear(
 /// A sparse augmented policy system. Rows keep sorted `(column, value)`
 /// entries so exact elimination has deterministic traversal and can account
 /// for fill-in as it appears.
-struct SparseSystem {
+pub(super) struct SparseSystem {
     rows: Vec<Vec<(usize, Q)>>,
     columns: Vec<Vec<usize>>,
     rhs: Vec<Q>,
@@ -2430,7 +2430,7 @@ struct SparseSystem {
 }
 
 impl SparseSystem {
-    fn new(size: usize, dense: Dense, item: &ItemExec<'_>) -> Result<Self, UnboundedError> {
+    pub(super) fn new(size: usize, dense: Dense, item: &ItemExec<'_>) -> Result<Self, UnboundedError> {
         let base = size
             .checked_mul(2 * std::mem::size_of::<Vec<(usize, Q)>>() + 2 * std::mem::size_of::<Q>())
             .ok_or(UnboundedError::MaxWorkingBytes)?;
@@ -2606,7 +2606,7 @@ impl SparseSystem {
         }
     }
 
-    fn update(
+    pub(super) fn update(
         &mut self,
         row: usize,
         column: usize,
@@ -2650,7 +2650,7 @@ impl SparseSystem {
         Ok(())
     }
 
-    fn add_rhs(
+    pub(super) fn add_rhs(
         &mut self,
         row: usize,
         value: &Q,
@@ -2666,14 +2666,14 @@ impl SparseSystem {
 /// selected policy may contain any supported stochastic row; elimination
 /// materializes fill-in only where the exact equations require it.
 #[implements("FR-203-AC-28")]
-fn solve_sparse(
+pub(super) fn solve_sparse(
     mut system: SparseSystem,
-    dense: Dense,
     item: &ItemExec<'_>,
 ) -> Result<Vec<Q>, UnboundedError> {
     if system.rows.len() != system.rhs.len() {
         return Err(UnboundedError::Singular);
     }
+    let dense = system.dense;
     let size = system.rows.len();
     for (row, rhs) in system.rows.iter().zip(&system.rhs) {
         poll(item)?;

@@ -5,6 +5,7 @@ use crate::exact_probabilistic::Q;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::exact_probabilistic::item::ItemExec;
+use crate::exact_probabilistic::unbounded::{solve_sparse, Dense, SparseSystem, UnboundedError};
 use filament_exact::{Identifier, Rational, Value};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
@@ -412,21 +413,21 @@ impl Budget<'_, '_> {
     }
 
     #[implements("FR-877-AC-10")]
-    fn matrix(&mut self, rows: usize) -> Result<Vec<Vec<Q>>, ProductRefusal> {
-        self.poll()?;
-        let bytes = rows
-            .checked_add(1)
-            .and_then(|columns| rows.checked_mul(columns))
-            .and_then(|cells| cells.checked_mul(std::mem::size_of::<Q>()))
-            .and_then(|bytes| u64::try_from(bytes).ok());
-        if bytes.is_none_or(|bytes| bytes > self.bytes) {
-            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+    fn solve_refusal(&self, error: UnboundedError) -> ProductRefusal {
+        match error {
+            UnboundedError::MaxWorkingBytes => ProductRefusal::Stopped(ProductStop::Limit {
                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                 value: self.bytes,
-            }));
+            }),
+            UnboundedError::MaxRationalBits => ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: self.bits,
+            }),
+            UnboundedError::Stopped(record) => {
+                ProductRefusal::Stopped(ProductStop::Record(record.0))
+            }
+            _ => fault("elapsed-transient-system-nonsingular"),
         }
-        let zero = self.item.zero()?;
-        Ok(vec![vec![zero; rows + 1]; rows])
     }
 }
 
@@ -506,50 +507,7 @@ fn expect(
     Ok(sum)
 }
 
-#[implements("FR-877-AC-8", "FR-877-AC-14")]
-fn matrix_solve(
-    mut rows: Vec<Vec<Q>>,
-    budget: &mut Budget<'_, '_>,
-) -> Result<Vec<Q>, ProductRefusal> {
-    let item = budget.item;
-    let count = rows.len();
-    for column in 0..count {
-        budget.step()?;
-        let pivot = (column..count)
-            .find(|row| !rows[*row][column].is_zero())
-            .ok_or_else(|| fault("elapsed-transient-system-nonsingular"))?;
-        rows.swap(column, pivot);
-        let divisor = rows[column][column].clone();
-        for entry in &mut rows[column][column..=count] {
-            let quotient = item
-                .div(entry, &divisor)?
-                .ok_or_else(|| fault("elapsed-pivot-nonzero"))?;
-            *entry = quotient;
-            budget.value(entry)?;
-        }
-        let (before, pivot_and_after) = rows.split_at_mut(column);
-        let (pivot_row, after) = pivot_and_after.split_at_mut(1);
-        let pivot_row = &pivot_row[0];
-        for row in before.iter_mut().chain(after.iter_mut()) {
-            if row[column].is_zero() {
-                continue;
-            }
-            let factor = row[column].clone();
-            for (entry, pivot_entry) in row[column..=count]
-                .iter_mut()
-                .zip(&pivot_row[column..=count])
-            {
-                let scaled = item.mul(&factor, pivot_entry)?;
-                let next = item.sub(entry, &scaled)?;
-                *entry = next;
-                budget.value(entry)?;
-            }
-        }
-    }
-    Ok(rows.into_iter().map(|row| row[count].clone()).collect())
-}
-
-#[implements("FR-877-AC-14")]
+#[implements("FR-877-AC-8", "FR-877-AC-14", "FR-198-AC-3", "FR-203-AC-28")]
 fn evaluate(
     nodes: &[Node],
     policy: &[usize],
@@ -596,20 +554,29 @@ fn evaluate(
             .enumerate()
             .map(|(index, state)| (*state, index))
             .collect();
-        let size = component.len();
-        let mut rows = budget.matrix(size)?;
+        let dense = Dense {
+            max_bytes: budget.bytes,
+            max_rational_bits: budget.bits,
+        };
+        let mut rows = SparseSystem::new(component.len(), dense, item)
+            .map_err(|error| budget.solve_refusal(error))?;
         for (row, state) in component.iter().enumerate() {
-            rows[row][row] = one.clone();
+            budget.step()?;
+            rows.update(row, row, &one, false, None, item)
+                .map_err(|error| budget.solve_refusal(error))?;
             for (next, probability) in &nodes[*state].options[policy[*state]].edges {
+                budget.poll()?;
                 if let Some(column) = positions.get(next) {
-                    rows[row][*column] = item.sub(&rows[row][*column], probability)?;
+                    rows.update(row, *column, probability, true, None, item)
+                        .map_err(|error| budget.solve_refusal(error))?;
                 } else {
                     let weighted = item.mul(probability, &values[*next])?;
-                    rows[row][size] = item.add(&rows[row][size], &weighted)?;
+                    rows.add_rhs(row, &weighted, item)
+                        .map_err(|error| budget.solve_refusal(error))?;
                 }
             }
         }
-        let solution = matrix_solve(rows, budget)?;
+        let solution = solve_sparse(rows, item).map_err(|error| budget.solve_refusal(error))?;
         for (state, value) in component.into_iter().zip(solution) {
             values[state] = value;
         }
