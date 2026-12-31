@@ -33,7 +33,7 @@ pub fn evaluate_funded_state_clause(
     )?;
     let world = package.world(ctx.bounds(), ctx.builder())?;
     let result = run_state_clause(package, &clause, observations, ctx, None, |frame, ctx| {
-        interpret_state_clause(frame, world.types(), SessionLimits::default(), None, ctx)
+        interpret_state_clause(frame, world.types(), SessionLimits::default(), None, None, ctx)
     })
     .expect("funded clause reaches evaluation");
     Ok((clause, result.evaluation))
