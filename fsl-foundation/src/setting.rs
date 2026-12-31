@@ -325,7 +325,7 @@ impl Setting {
     }
 
     /// Whether the settings operation requires a positive count for this
-    /// setting. Zero is an explicit choice for optional packing capacity.
+    /// setting. Zero is valid for packing capacity and native resident bounds.
     #[must_use]
     #[implements("FR-255-AC-12")]
     #[implements("FR-255-AC-82")]
@@ -334,7 +334,13 @@ impl Setting {
             Self::ModelCheckWitnessSamples
             | Self::ExactProbMaxWitnessPaths
             | Self::ExactProbMaxStateEdgeVisits
-            | Self::AnalysisPackingWorkspaceBytes => false,
+            | Self::AnalysisPackingWorkspaceBytes
+            | Self::ModelCheckNativeExecutionCandidateTileRows
+            | Self::ModelCheckNativeExecutionCandidateTileBytes
+            | Self::ModelCheckNativeExecutionStagedOutputSlots
+            | Self::ModelCheckNativeExecutionStagedOutputBytes
+            | Self::ModelCheckNativeExecutionMergeWorkspaceBytes
+            | Self::ModelCheckNativeExecutionParentTaskDescriptors => false,
             Self::ModelCheckMaxStates
             | Self::ModelCheckMaxTransitions
             | Self::ModelCheckMaxAutomatonStates
