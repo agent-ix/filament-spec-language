@@ -71,11 +71,17 @@ enum Prepared {
     Stopped(Box<EngineReport>),
 }
 
+enum InitialValues {
+    ActiveContinuation,
+    WorkloadRatio,
+}
+
 /// A root that is already active has the established continuation value.
 /// A root that cannot activate has no numeric entry.
 #[implements("FR-196-AC-16", "FR-201-AC-53", "FR-204-AC-46")]
 fn ordinary_initial_values(
     parts: &[ConditionalPart],
+    reading: InitialValues,
     bound: &Bound,
     route: &ItemExec<'_>,
 ) -> Step<Option<fsl_replay::ProofBasis>> {
@@ -87,6 +93,7 @@ fn ordinary_initial_values(
     let mut worst = None;
     for part in parts {
         let product = &part.source.product;
+        let mut ratios = part.roots.iter();
         if product.initial.len() != initials || part.can_activate.len() != product.states.len() {
             return stop(broken());
         }
@@ -103,18 +110,32 @@ fn ordinary_initial_values(
             if !part.can_activate[root.index()] {
                 continue;
             }
-            if !part.source.active(*root) {
-                return Ok(None);
-            }
-            let Some(mapped) = part.mapped.get(root.index()).copied().flatten() else {
-                return stop(broken());
-            };
-            let Some(ExtRational::Finite(value)) = part
-                .solution
-                .as_ref()
-                .and_then(|solution| solution.values.get(mapped))
-            else {
-                return stop(broken());
+            let value = match reading {
+                InitialValues::ActiveContinuation => {
+                    if !part.source.active(*root) {
+                        return Ok(None);
+                    }
+                    let Some(mapped) = part.mapped.get(root.index()).copied().flatten() else {
+                        return stop(broken());
+                    };
+                    let Some(ExtRational::Finite(value)) = part
+                        .solution
+                        .as_ref()
+                        .and_then(|solution| solution.values.get(mapped))
+                    else {
+                        return stop(broken());
+                    };
+                    value
+                }
+                InitialValues::WorkloadRatio => {
+                    let Some((solved_root, value)) = ratios.next() else {
+                        return stop(broken());
+                    };
+                    if solved_root != root {
+                        return stop(broken());
+                    }
+                    value
+                }
             };
             if !ordinary::holds(bound, value, route)? {
                 return Ok(None);
@@ -146,6 +167,9 @@ fn ordinary_initial_values(
                 },
                 extremum: None,
             });
+        }
+        if ratios.next().is_some() {
+            return stop(broken());
         }
     }
     let basis = match worst {
@@ -712,8 +736,7 @@ fn prepare<'item: 'exec, 'exec>(
             candidate,
             route,
             accounting,
-        )
-        .map(|(parts, document)| Prepared::Candidate(parts, Box::new(document)));
+        );
     }
     let mut parts = Vec::new();
     for (mut source, reference, activation) in originals {
@@ -868,7 +891,7 @@ fn prepare<'item: 'exec, 'exec>(
         let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
             return Err(Failure::Unavailable);
         };
-        match ordinary_initial_values(&parts, bound, route) {
+        match ordinary_initial_values(&parts, InitialValues::ActiveContinuation, bound, route) {
             Ok(Some(basis)) => return Ok(Prepared::Native(basis)),
             Ok(None) => {}
             Err(report) => return Ok(Prepared::Stopped(report)),

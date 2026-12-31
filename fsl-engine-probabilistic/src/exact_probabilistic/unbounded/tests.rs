@@ -223,6 +223,29 @@ fn proper_terminal_optimum_excludes_a_forever_stay_policy() {
     assert_eq!(maximum.values[0], ExtRational::Finite(one()));
 }
 
+#[trace("FR-196-AC-16", "FR-198-AC-2", "FR-203-AC-29")]
+#[test]
+fn proper_terminal_chain_fits_linear_working_storage() {
+    let states = 128;
+    let product = long_deterministic_chain(states);
+    let mut terminal = vec![None; states];
+    terminal[states - 1] = Some(ratio(1, 3));
+    let mut limits = ExactProbLimits::default();
+    limits.document.storage_bytes = 64 * 1024;
+    let solved = decide_proper_terminal(
+        &product,
+        &terminal,
+        UnboundedObjective::Min,
+        &limits,
+        &item(),
+    )
+    .expect("the acyclic prefix fits the working storage limit");
+    assert_eq!(
+        solved.values,
+        vec![ExtRational::Finite(ratio(1, 3)); states]
+    );
+}
+
 #[trace("FR-924-AC-10")]
 #[test]
 fn general_elapsed_nonobserving_parent_is_exit_only() {

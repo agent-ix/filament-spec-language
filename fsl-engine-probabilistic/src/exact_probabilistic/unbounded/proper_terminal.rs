@@ -27,6 +27,7 @@ fn bounded(value: Q, limits: &ExactProbLimits) -> Result<Q, UnboundedError> {
 /// properness: a new closed class would contain a strict decrease/increase
 /// in the old harmonic values, contradicting its stationary expectation.
 #[implements("FR-196-AC-16", "FR-201-AC-52", "FR-203-AC-29")]
+#[implements("FR-198-AC-2", "FR-198-AC-3", "FR-203-AC-28")]
 pub fn solve(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -91,54 +92,13 @@ pub fn solve(
         .enumerate()
         .filter_map(|(state, value)| value.is_none().then_some(state))
         .collect::<Vec<_>>();
-    let mut local = vec![None; count];
-    for (column, state) in transient.iter().enumerate() {
-        local[*state] = Some(column);
-    }
     let dense = Dense::new(limits);
-    let one = item.one()?;
     let zero = item.zero()?;
     let mut iterations = 0;
     loop {
         poll(item)?;
-        let rows = transient.len();
-        let cells = rows
-            .checked_mul(rows.saturating_add(1))
-            .ok_or(UnboundedError::MaxWorkingBytes)?;
-        let cell_bytes = usize::try_from(limits.max_rational_bits.div_ceil(8))
-            .map_err(|_| UnboundedError::MaxWorkingBytes)?;
-        let _matrix_bytes = lease(
-            item,
-            cells
-                .checked_mul(DENSE_CELL_BYTES.saturating_add(4 * cell_bytes))
-                .ok_or(UnboundedError::MaxWorkingBytes)?,
-        )?;
-        let mut matrix = dense_system(rows, dense, item)?;
-        for (row, state) in transient.iter().copied().enumerate() {
-            matrix[row][row] = one.clone();
-            let action = policy[state].ok_or(UnboundedError::MissingAction)?;
-            for edge in &graph.choices[state][action].edges {
-                poll(item)?;
-                if let Some(value) = &terminal[edge.to.index()] {
-                    let contribution = bounded(item.mul(&edge.probability, value)?, limits)?;
-                    matrix[row][rows] =
-                        bounded(item.add(&matrix[row][rows], &contribution)?, limits)?;
-                } else {
-                    let column = local[edge.to.index()].ok_or(UnboundedError::InvalidState)?;
-                    matrix[row][column] =
-                        bounded(item.sub(&matrix[row][column], &edge.probability)?, limits)?;
-                }
-            }
-        }
-        let solved = solve_linear(matrix, dense, item)?;
         let _values = lease(item, count.saturating_mul(std::mem::size_of::<Q>()))?;
-        let mut values = terminal
-            .iter()
-            .map(|value| value.clone().unwrap_or_else(|| zero.clone()))
-            .collect::<Vec<_>>();
-        for (state, value) in transient.iter().zip(solved) {
-            values[*state] = value;
-        }
+        let values = evaluate_policy(&graph, terminal, &policy, dense, item)?;
         let mut changed = false;
         for state in &transient {
             poll(item)?;
