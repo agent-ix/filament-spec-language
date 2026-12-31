@@ -7,7 +7,7 @@ use fsl_eval_kernel::row_view::RetainedRow;
 use triomphe::Arc as TicketArc;
 
 use super::super::super::{retained, walk::ContractFinding, ModelFinding, SharedClauseOutcome};
-use super::super::{canonical, ordered::OrderedSuccessors};
+use super::super::{canonical, ordered::OrderedSuccessors, ordered_runs::OrderedRuns};
 use super::*;
 
 #[derive(Default)]
@@ -162,36 +162,105 @@ impl Preflight {
         sink: &mut S,
     ) -> Result<bool, S::Error> {
         let finding = self.publish_findings(eval, sink)?;
-        let mut successful = OrderedSuccessors::new();
-        for (event, lease) in self.events {
+        let mut successful = OrderedSuccessors::<usize>::new();
+        let mut runs: Option<OrderedRuns> = None;
+        for (index, (event, _)) in self.events.iter().enumerate() {
             match event {
                 Event::Rejected(occurrence, reason) => {
-                    observe_rejection(occurrence, reason.as_deref(), eval, sink)?
+                    observe_rejection(*occurrence, reason.as_deref(), eval, sink)?
                 }
                 Event::Enabled(step) => {
                     let transition = step
                         .label(relation)?
                         .encode(eval)
                         .map_err(|error| canonical::expansion_failure(error.into()))?;
-                    successful.push(transition, step.occurrence.ordinal(), 0, eval, || {
-                        Ok((step, lease))
-                    })?;
+                    if runs.is_none() && successful.needs_run(0, eval) {
+                        let mut spilled = OrderedRuns::new(eval)?;
+                        let tile = std::mem::replace(&mut successful, OrderedSuccessors::new());
+                        for (label, ordinal, index) in tile.into_unsorted() {
+                            let step = self.step(index)?;
+                            Self::spool_step(
+                                &mut spilled,
+                                relation,
+                                parent,
+                                step,
+                                ordinal,
+                                index,
+                                &label,
+                                eval,
+                            )?;
+                        }
+                        runs = Some(spilled);
+                    }
+                    if let Some(runs) = runs.as_mut() {
+                        Self::spool_step(
+                            runs,
+                            relation,
+                            parent,
+                            step,
+                            step.occurrence.ordinal(),
+                            index,
+                            &transition,
+                            eval,
+                        )?;
+                    } else {
+                        successful
+                            .push(transition, step.occurrence.ordinal(), 0, eval, || Ok(index))?;
+                    }
                 }
                 Event::CompleteGroup { .. } => {}
             }
         }
-        successful.publish(
-            eval,
-            |(step, _), eval| {
-                relation
-                    .project_canonical_key(step.post_row(parent)?, eval)
-                    .map_err(canonical::expansion_failure)
-            },
-            |(step, _lease), _, eval| {
-                StagedStep::publish(&step, relation, parent, context, eval, sink)
-            },
-        )?;
+        if let Some(runs) = runs {
+            runs.publish(eval, |occurrence, payload, eval| {
+                let index = u64::from_le_bytes(payload.try_into().map_err(|_| stop(BROKEN))?);
+                let index = usize::try_from(index).map_err(|_| stop(BROKEN))?;
+                let step = self.step(index)?;
+                if step.occurrence.ordinal() != occurrence {
+                    return Err(stop(BROKEN).into());
+                }
+                StagedStep::publish(step, relation, parent, context, eval, sink)
+            })?;
+        } else {
+            successful.publish(
+                eval,
+                |index, eval| {
+                    relation
+                        .project_canonical_key(self.step(*index)?.post_row(parent)?, eval)
+                        .map_err(canonical::expansion_failure)
+                },
+                |index, _, eval| {
+                    StagedStep::publish(self.step(index)?, relation, parent, context, eval, sink)
+                },
+            )?;
+        }
         Ok(finding)
+    }
+
+    fn step(&self, index: usize) -> Result<&TicketArc<StagedStep>, ExpansionFailure> {
+        match self.events.get(index) {
+            Some((Event::Enabled(step), _)) => Ok(step),
+            _ => Err(stop(BROKEN)),
+        }
+    }
+
+    fn spool_step(
+        runs: &mut OrderedRuns,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'_>,
+        step: &StagedStep,
+        ordinal: NativeRowOrdinal,
+        index: usize,
+        label: &[u8],
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let index = u64::try_from(index)
+            .map_err(|_| stop(BROKEN))?
+            .to_le_bytes();
+        let key = relation
+            .project_canonical_key(step.post_row(parent)?, eval)
+            .map_err(canonical::expansion_failure)?;
+        runs.push(ordinal, label, &key, &[&index], eval)
     }
 
     pub(super) fn publish_findings<S: SuccessorSink>(
@@ -229,17 +298,14 @@ pub(in crate::simulation) struct StagedStep {
     _lease: StorageLease,
 }
 
-pub(in crate::simulation::model::borrowed_relation) enum Effect {
+enum Effect {
     Field(DeclarationKey, ObjectReference, DeclarationKey, FieldValue),
     Create(DeclarationKey, ObjectReference),
     Remove(DeclarationKey, ObjectReference),
 }
 
 impl Effect {
-    pub(in crate::simulation::model::borrowed_relation) fn copy(
-        update: RowUpdate<'_>,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionFailure> {
+    fn copy(update: RowUpdate<'_>, ctx: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
         Ok(match update {
             RowUpdate::Field {
                 population,
@@ -269,7 +335,7 @@ impl Effect {
         })
     }
 
-    pub(in crate::simulation::model::borrowed_relation) fn view(&self) -> RowUpdate<'_> {
+    fn view(&self) -> RowUpdate<'_> {
         match self {
             Self::Field(population, object, field, value) => RowUpdate::Field {
                 population,
@@ -506,32 +572,34 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1097-AC-9", "FR-126-AC-26")]
+    #[trace("FR-1070-AC-14", "FR-1097-AC-9", "FR-126-AC-26")]
     fn enabled_steps_follow_transition_then_post_key_without_renumbering() {
         let package = "test/ordered-successors";
         let digit = format!("ix://{package}/Digit");
-        let fixture = World::new(&Model {
-            package,
-            object: "Node",
-            population: "nodes",
-            key: "x",
-            integers: vec![("Digit", 0, 10)],
-            fields: vec![("x", digit.clone())],
-            operations: vec![
-                Operation {
-                    name: "bind",
-                    parameters: vec![("n", digit)],
-                    modifies: Vec::new(),
-                },
-                Operation {
-                    name: "write",
-                    parameters: Vec::new(),
-                    modifies: vec!["x"],
-                },
-            ],
-            body: "invariant Live using v on M::Node at current { self.x = self.x }".to_owned(),
-            initial: json!({"x": {"integer": "0"}}),
-        });
+        let fixture = |maximum| {
+            World::new(&Model {
+                package,
+                object: "Node",
+                population: "nodes",
+                key: "x",
+                integers: vec![("Digit", 0, maximum)],
+                fields: vec![("x", digit.clone())],
+                operations: vec![
+                    Operation {
+                        name: "bind",
+                        parameters: vec![("n", digit.clone())],
+                        modifies: Vec::new(),
+                    },
+                    Operation {
+                        name: "write",
+                        parameters: Vec::new(),
+                        modifies: vec!["x"],
+                    },
+                ],
+                body: "invariant Live using v on M::Node at current { self.x = self.x }".to_owned(),
+                initial: json!({"x": {"integer": "0"}}),
+            })
+        };
 
         #[derive(Default)]
         struct Capture {
@@ -566,10 +634,13 @@ mod tests {
             }
         }
 
-        let system = fixture.system();
-        let root = initial(&system);
         crate::simulation::test_route::with_ctx(|ctx| {
-            for force_general in [false, true] {
+            use super::super::super::ordered_runs::{take_opened_for_test, TILE_ROWS};
+
+            for (maximum, force_general) in [(10, false), (10, true), (194, false), (194, true)] {
+                let fixture = fixture(maximum);
+                let system = fixture.system();
+                let root = initial(&system);
                 let mut relation = system
                     .borrowed_relation(&root, "Live", ctx)
                     .unwrap()
@@ -581,6 +652,7 @@ mod tests {
                 let row = relation.root().row_view().unwrap();
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let mut captured = Capture::default();
+                take_opened_for_test();
                 let summary = relation
                     .expand(
                         row,
@@ -591,12 +663,17 @@ mod tests {
                     )
                     .unwrap();
                 assert!(summary.enabled);
+                let mut expected: Vec<_> = (0..=maximum as u128).collect();
+                expected.sort_by_key(|rank| rank.to_string());
+                assert_eq!(take_opened_for_test() != 0, maximum as usize >= TILE_ROWS);
                 for sequence in [captured.arguments, captured.choices] {
                     assert_eq!(
                         sequence.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
-                        [0, 1, 10, 2, 3, 4, 5, 6, 7, 8, 9]
+                        expected
                     );
-                    assert!(sequence[2].1 > sequence[3].1);
+                    let position =
+                        |rank| sequence.iter().find(|(value, _)| *value == rank).unwrap().1;
+                    assert!(position(10) > position(2));
                 }
             }
         });

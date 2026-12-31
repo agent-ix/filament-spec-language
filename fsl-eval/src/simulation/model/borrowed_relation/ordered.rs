@@ -30,6 +30,22 @@ impl<T> OrderedSuccessors<T> {
         }
     }
 
+    pub(super) fn needs_run(&self, next_payload: usize, eval: &EvalContext<'_>) -> bool {
+        let needed = std::mem::size_of::<Successor<T>>()
+            .saturating_add(next_payload)
+            .saturating_add(super::ordered_runs::OrderedRuns::WORKSPACE_BYTES)
+            as u64;
+        !self.entries.is_empty()
+            && (self.entries.len() == super::ordered_runs::TILE_ROWS
+                || eval.builder().bound().saturating_sub(eval.builder().live()) < needed)
+    }
+
+    pub(super) fn into_unsorted(self) -> impl Iterator<Item = (Arc<[u8]>, NativeRowOrdinal, T)> {
+        self.entries
+            .into_iter()
+            .map(|item| (item.transition, item.occurrence, item.data))
+    }
+
     pub(super) fn push(
         &mut self,
         transition: Arc<[u8]>,

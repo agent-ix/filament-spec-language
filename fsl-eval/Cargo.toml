@@ -63,6 +63,8 @@ serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.20"
 # The size of the integer image a measured value can grow later (FR-277).
 num-bigint = "0.4.8"
+# Anonymous temporary files hold bounded parent-order merge runs.
+tempfile = "3.27.0"
 
 [features]
 # `ProtocolTransition::carrying` and `SendRecord::with_outcome`, with which
@@ -76,7 +78,6 @@ fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-eval-kernel = { path = "../fsl-eval-kernel", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "f096974bb477282aa27e6d9f4fc3d60eba67edda" }
-tempfile = "3.27.0"
 # Parsed forms are constructed only by tests; shipped evaluation reads the
 # declaration discriminants through layer 3 (FR-062-AC-6, ADR-011 section 6.1).
 fsl-forms = { path = "../fsl-forms" }
