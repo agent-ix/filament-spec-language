@@ -253,6 +253,7 @@ pub struct ObservationContext<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
     pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
     pub(super) step: Option<StepRef<'a>>,
+    pub(super) predicate: Option<Observation<'a>>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -328,6 +329,7 @@ impl<'a> ObservationContext<'a> {
             owner,
             relation: Some((issued_relation, parent, visit, step.parent)),
             step: Some(step),
+            predicate: None,
             observations: &[],
             history: &[],
             clocks: &[],
@@ -365,17 +367,20 @@ impl<'a> ObservationContext<'a> {
             ObservationPhase::Historical => self.history,
             ObservationPhase::Parent | ObservationPhase::Successor => self.observations,
         };
-        observations.iter().any(|issued| {
-            std::sync::Arc::ptr_eq(self.owner, issued.owner)
-                && issued.occurrence == observation.occurrence
-                && issued.phase == observation.phase
-                && issued.row == observation.row
-                && std::ptr::eq(issued.row.bytes(), observation.row.bytes())
-                && issued.receiver == observation.receiver
-                && issued.arguments == observation.arguments
-                && issued.result == observation.result
-                && issued.choice == observation.choice
-        })
+        observations
+            .iter()
+            .chain(self.predicate.iter())
+            .any(|issued| {
+                std::sync::Arc::ptr_eq(self.owner, issued.owner)
+                    && issued.occurrence == observation.occurrence
+                    && issued.phase == observation.phase
+                    && issued.row == observation.row
+                    && std::ptr::eq(issued.row.bytes(), observation.row.bytes())
+                    && issued.receiver == observation.receiver
+                    && issued.arguments == observation.arguments
+                    && issued.result == observation.result
+                    && issued.choice == observation.choice
+            })
     }
     /// Select one clause's earlier occurrence, counting from the latest.
     pub fn historical(&self, key: &OccurrenceKey, offset: usize) -> Option<Observation<'a>> {

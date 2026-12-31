@@ -27,6 +27,7 @@ use crate::simulation::runtime_contract::{Observation, ObservationPhase, RowLayo
 pub(in super::super) struct CurrentPredicates {
     receivers: Vec<Receiver>,
     clauses: Vec<Clause>,
+    constraints: Vec<usize>,
     selected: usize,
 }
 
@@ -79,6 +80,7 @@ impl CurrentPredicates {
         });
 
         let mut clauses = Vec::new();
+        let mut constraints = Vec::new();
         reserve(&mut clauses, system.clauses.invariants.len())?;
         let mut selected = None;
         for (index, clause) in system.clauses.invariants.iter().enumerate() {
@@ -111,6 +113,10 @@ impl CurrentPredicates {
             if entry.invariant && clause.name == invariant {
                 selected = Some(index);
             }
+            if !entry.invariant && entry.operation.is_none() {
+                reserve(&mut constraints, 1)?;
+                constraints.push(index);
+            }
             clauses.push(Clause {
                 occurrence: OccurrenceKey::new(entry.identity.clone(), entry.claim.clone()),
                 receivers: bound,
@@ -119,6 +125,7 @@ impl CurrentPredicates {
         Ok(Self {
             receivers,
             clauses,
+            constraints,
             selected: selected.ok_or_else(|| stop(BROKEN))?,
         })
     }
@@ -158,15 +165,13 @@ impl BorrowedRelation<'_, '_> {
         name: &str,
         eval: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionFailure> {
-        let property = self
-            .system
-            .clauses
-            .invariants
-            .iter()
-            .position(|clause| {
-                let entry = &self.system.input().state_clauses[clause.source_index];
-                entry.name == name && !entry.invariant && entry.operation.is_none()
-            })
+        let clauses = &self.system.clauses.invariants;
+        let constraints = &self.predicates.constraints;
+        let index = constraints.partition_point(|&index| clauses[index].name.as_str() < name);
+        let property = constraints
+            .get(index)
+            .copied()
+            .filter(|&index| clauses[index].name == name)
             .ok_or_else(|| stop(BROKEN))?;
         let context = self.context(NativeParentOrdinal(0), row)?;
         let mut result = ConstraintValue::Holds;
@@ -220,7 +225,7 @@ impl BorrowedRelation<'_, '_> {
     }
 
     /// Visit every applicable current-state predicate in clause and receiver
-    /// order, with its checked source occurrence and typed reading.
+    /// order, lending its complete observation and typed reading.
     #[implements("FR-1097-AC-10")]
     pub fn visit_predicates(
         &self,
@@ -228,8 +233,8 @@ impl BorrowedRelation<'_, '_> {
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
         visit: impl FnMut(
-            &OccurrenceKey,
-            &ObjectReference,
+            &ObservationContext<'_>,
+            Observation<'_>,
             PredicateReading,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -245,8 +250,8 @@ impl BorrowedRelation<'_, '_> {
         step: StepRef<'_>,
         eval: &mut EvalContext<'_>,
         visit: impl FnMut(
-            &OccurrenceKey,
-            &ObjectReference,
+            &ObservationContext<'_>,
+            Observation<'_>,
             PredicateReading,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -260,8 +265,8 @@ impl BorrowedRelation<'_, '_> {
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
         mut visit: impl FnMut(
-            &OccurrenceKey,
-            &ObjectReference,
+            &ObservationContext<'_>,
+            Observation<'_>,
             PredicateReading,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -270,10 +275,14 @@ impl BorrowedRelation<'_, '_> {
             context,
             None,
             eval,
-            |_, occurrence, receiver, verdict, location| {
+            |_, observation, _, verdict, location| {
+                let bound_context = ObservationContext {
+                    predicate: Some(observation),
+                    ..*context
+                };
                 visit(
-                    occurrence,
-                    receiver,
+                    &bound_context,
+                    observation,
                     reading_from_verdict(verdict, location)?,
                 )?;
                 Ok(ControlFlow::Continue(()))
@@ -392,7 +401,7 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         mut visit: impl FnMut(
             &ClauseInfo,
-            &OccurrenceKey,
+            Observation<'_>,
             &ObjectReference,
             ClauseEvaluationVerdict,
             Option<ExpressionLocation>,
@@ -416,10 +425,9 @@ impl BorrowedRelation<'_, '_> {
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
         let mut stack = Vec::new();
         let mut exact = None;
-        for (index, bound) in self.predicates.clauses.iter().enumerate() {
-            if selected.is_some_and(|selected| selected != index) {
-                continue;
-            }
+        let indices = selected.map_or(0..self.predicates.clauses.len(), |index| index..index + 1);
+        for index in indices {
+            let bound = &self.predicates.clauses[index];
             let clause = &self.system.clauses.invariants[index];
             let mut previous = None;
             for &(receiver, optimized) in &bound.receivers {
@@ -483,15 +491,7 @@ impl BorrowedRelation<'_, '_> {
                     }
                     (reading, location)
                 };
-                if visit(
-                    clause,
-                    observation.occurrence(),
-                    &receiver.reference,
-                    reading,
-                    location,
-                )?
-                .is_break()
-                {
+                if visit(clause, observation, &receiver.reference, reading, location)?.is_break() {
                     return Ok(());
                 }
             }
