@@ -160,15 +160,21 @@ impl Seeds {
             self.keys.assert_disk_offsets(roots.len());
         }
         self.known.reset_root_index()?;
+        let mut fingerprints = SeenSet::new();
+        let mut fingerprint_scratch = None;
         if width != 0 {
             let mut distinct = 0;
             for candidate in 0..roots.len() {
                 let mut buffer = [0; 16];
                 let handle = self.keys.handle(candidate)?;
                 let digest = self.keys.digest(handle, &mut buffer[..width])?;
-                if self.known.get(digest)?.is_none() {
-                    self.known
-                        .insert(digest, distinct, self.ceiling, &mut self.scratch)?;
+                if fingerprints.get(digest)?.is_none() {
+                    fingerprints.insert(
+                        digest,
+                        distinct,
+                        self.ceiling,
+                        &mut fingerprint_scratch,
+                    )?;
                     roots.swap(distinct, candidate);
                     match &mut self.keys {
                         Keys::Memory(keys) => keys.swap(distinct, candidate),
@@ -190,10 +196,18 @@ impl Seeds {
             #[cfg(all(test, feature = "test-support"))]
             self.keys.assert_disk_offsets(roots.len());
         }
-        // Keep the canonical digest index after fingerprint coalescing so
-        // graph discovery can reject later roots with the same fingerprint.
-        if width == 0 {
-            self.known.reset_root_index()?;
+        // The discovery store contains canonical root identities. Fingerprints
+        // are only a temporary ordering index and never become store keys.
+        self.known.reset_root_index()?;
+        for (index, _) in roots.iter().enumerate() {
+            let handle = self.keys.handle(index)?;
+            let key = self.keys.read_key(handle, width)?;
+            self.known
+                .insert(&key, index, self.ceiling, &mut self.scratch)?;
+        }
+        fingerprints.close()?;
+        if let Some(scratch) = fingerprint_scratch.as_mut() {
+            scratch.remove()?;
         }
         Ok(())
     }

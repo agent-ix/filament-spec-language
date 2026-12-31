@@ -241,8 +241,9 @@ fn colliding_fingerprints_keep_the_first_canonical_root() {
             let handle = seeds.keys.handle(position).unwrap();
             assert_eq!(seeds.keys.read_key(handle, 8).unwrap(), [key]);
         }
-        assert_eq!(seeds.known.get(&[1; 8]).unwrap(), Some(0));
-        assert_eq!(seeds.known.get(&[0; 8]).unwrap(), Some(1));
+        assert_eq!(seeds.known.get(&[1]).unwrap(), Some(0));
+        assert_eq!(seeds.known.get(&[2]).unwrap(), Some(1));
+        assert_eq!(seeds.known.get(&[4]).unwrap(), Some(2));
         seeds
             .finish(Ok(Some(Outcome::Exhaustive(stats(3)))))
             .unwrap();
