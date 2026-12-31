@@ -102,7 +102,7 @@ fn borrowed_wide_frame_solves_both_objects() {
     let fixture = two_object_world(false, PostForm::Direct);
     let check = |mut system: ModelSystem<'_>| {
         system.limits.max_candidates = 8;
-        let (candidates, writes) = borrowed_writes(&system);
+        let (candidates, writes) = borrowed_writes(&system, false).unwrap();
         assert_eq!(
             candidates, 4,
             "three disabled bindings and one solved frame"
@@ -150,7 +150,7 @@ fn borrowed_frame_solves_a_decimal_without_an_enumerator() {
     });
     let check = |mut system: ModelSystem<'_>| {
         system.limits.max_candidates = 2;
-        let (candidates, writes) = borrowed_writes(&system);
+        let (candidates, writes) = borrowed_writes(&system, false).unwrap();
         assert_eq!(candidates, 1);
         let [(_, FieldValue::Present(Value::Decimal(rate)))] = writes.as_slice() else {
             panic!("one solved decimal assignment");
@@ -162,7 +162,43 @@ fn borrowed_frame_solves_a_decimal_without_an_enumerator() {
     fixture.with_package_system(check);
 }
 
-fn borrowed_writes(system: &ModelSystem<'_>) -> (u64, Vec<(String, FieldValue)>) {
+#[trace("FR-120-AC-44", "FR-1070-AC-1", "FR-1097-AC-9")]
+#[test]
+fn lowered_action_preserves_receiver_only_wide_and_aliased_frames() {
+    for receiver_only in [false, true] {
+        let fixture = two_object_world(receiver_only, PostForm::Direct);
+        let check = |mut system: ModelSystem<'_>| {
+            system.limits.max_candidates = 8;
+            let (compiled_count, compiled) = borrowed_writes(&system, true).unwrap();
+            let (reference_count, reference) = borrowed_writes(&system, false).unwrap();
+            assert_eq!(compiled_count, 4);
+            assert_eq!(compiled_count, reference_count);
+            assert_eq!(format!("{compiled:?}"), format!("{reference:?}"));
+            assert_eq!(compiled.len(), if receiver_only { 10 } else { 20 });
+        };
+        check(fixture.system());
+        fixture.with_package_system(check);
+    }
+    let fixture = two_object_world(false, PostForm::Aliased);
+    let check = |mut system: ModelSystem<'_>| {
+        system.limits.max_candidates = 64;
+        for lowered in [false, true] {
+            let failure = borrowed_writes(&system, lowered).unwrap_err();
+            assert!(
+                matches!(failure, super::super::RowKeyExpansionError::Expansion(
+                super::super::RowExpansionFailure::Expansion(stop))
+                if stop.limit() == Some(ExpansionLimit::MaxCandidates))
+            );
+        }
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+fn borrowed_writes(
+    system: &ModelSystem<'_>,
+    lowered: bool,
+) -> Result<(u64, Vec<(String, FieldValue)>), super::super::RowKeyExpansionError> {
     use super::super::RowKeyExpansionError;
     use crate::context::EvalContext;
     use crate::simulation::runtime_contract::ActionKernel;
@@ -213,29 +249,30 @@ fn borrowed_writes(system: &ModelSystem<'_>) -> (u64, Vec<(String, FieldValue)>)
 
     let start = initial(system);
     crate::simulation::test_route::with_ctx(|ctx| {
-        let relation = system
-            .borrowed_relation(&start, "Live", ctx)
-            .expect("relation preparation")
-            .expect("general row admission");
+        let relation = if lowered {
+            system.borrowed_relation_with_lowered_actions(&start, "Live", ctx)
+        } else {
+            system.borrowed_relation(&start, "Live", ctx)
+        }
+        .expect("relation preparation")
+        .expect("general row admission");
         assert!(relation.uses_general_for_test());
         let mut sink = Writes::default();
-        let summary = relation
-            .with_admitted_root(&start, ctx, |root, ctx| {
-                let row = root.row();
-                let context = relation.context(NativeParentOrdinal(0), row)?;
-                relation.expand(
-                    row,
-                    &context,
-                    ctx,
-                    &mut ExpansionScratch::new(&mut []),
-                    &mut sink,
-                )
-            })
-            .expect("borrowed frame fits the candidate limit");
+        let summary = relation.with_admitted_root(&start, ctx, |root, ctx| {
+            let row = root.row();
+            let context = relation.context(NativeParentOrdinal(0), row)?;
+            relation.expand(
+                row,
+                &context,
+                ctx,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+        })?;
         assert_eq!(sink.enabled, 1);
         assert!(summary.enabled);
         assert!(!summary.finding);
-        (summary.candidates, sink.fields)
+        Ok((summary.candidates, sink.fields))
     })
 }
 

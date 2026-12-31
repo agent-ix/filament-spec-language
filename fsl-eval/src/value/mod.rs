@@ -14,6 +14,7 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+pub(crate) use expression::action_frame;
 mod population_column;
 pub use expression::{convert_exact_scalar, ScalarConversionStop};
 pub use expression::{evaluate_clause_observing_named_sum, NamedSumObserver, NamedSumSite};

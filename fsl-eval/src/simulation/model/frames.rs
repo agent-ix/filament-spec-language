@@ -2994,13 +2994,23 @@ pub(super) fn narrow_write(
             .with(|ctx| solved_domain(ctx, field, targets))?
             .ok_or_else(|| stop(BROKEN))?,
     };
-    let allowed = match targets {
-        Some(targets) if !created && !field.optional => {
-            Allowed::of_selected(&domain, targets, scope)?
-        }
-        _ => Some(Allowed::All),
-    };
+    let allowed = allowed_write(&domain, field, targets, created, scope)?;
     Ok((domain, allowed))
+}
+
+pub(super) fn allowed_write(
+    domain: &Domain,
+    field: &StateField,
+    targets: Option<&FieldTargets>,
+    created: bool,
+    scope: &NarrowScope<'_, '_, '_, '_>,
+) -> Result<Option<Allowed>, ExpansionFailure> {
+    match targets {
+        Some(targets) if !created && !field.optional => {
+            Allowed::of_selected(domain, targets, scope)
+        }
+        _ => Ok(Some(Allowed::All)),
+    }
 }
 
 /// A decimal or float field can be solved even when it has no enumerator.

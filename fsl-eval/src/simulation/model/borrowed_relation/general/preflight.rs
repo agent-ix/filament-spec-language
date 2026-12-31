@@ -162,18 +162,7 @@ impl Preflight {
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<bool, S::Error> {
-        let finding = !self.findings.is_empty();
-        self.sort_findings();
-        for item in &self.findings {
-            sink.observe(
-                ExpansionEvent::Finding {
-                    occurrence: item.occurrence,
-                    finding: &item.finding.finding,
-                },
-                eval,
-            )?;
-        }
-        sink.preflight_complete(eval)?;
+        let finding = self.publish_findings(eval, sink)?;
         for (event, _lease) in self.events {
             match event {
                 Event::Rejected(occurrence, reason) => {
@@ -185,6 +174,26 @@ impl Preflight {
                 Event::CompleteGroup { .. } => {}
             }
         }
+        Ok(finding)
+    }
+
+    pub(super) fn publish_findings<S: SuccessorSink>(
+        &mut self,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<bool, S::Error> {
+        self.sort_findings();
+        let finding = !self.findings.is_empty();
+        for item in self.findings.drain(..) {
+            sink.observe(
+                ExpansionEvent::Finding {
+                    occurrence: item.occurrence,
+                    finding: &item.finding.finding,
+                },
+                eval,
+            )?;
+        }
+        sink.preflight_complete(eval)?;
         Ok(finding)
     }
 }
@@ -630,7 +639,7 @@ mod tests {
 
     #[test]
     #[trace("FR-1097-AC-6", "FR-1097-AC-9")]
-    fn general_finishes_later_candidate_findings_before_the_first_edge() {
+    fn lowered_action_finishes_later_candidate_findings_before_the_first_edge() {
         let model = Model {
             package: "test/ordered-parent-findings",
             object: "Node",
@@ -740,38 +749,45 @@ mod tests {
                     }
                 }
 
-                let mut relation = system
-                    .borrowed_relation(&root, "Live", ctx)
+                for lower in [false, true] {
+                    let mut relation = if lower {
+                        system.borrowed_relation_with_lowered_actions(&root, "Live", ctx)
+                    } else {
+                        system.borrowed_relation(&root, "Live", ctx)
+                    }
                     .expect("relation")
                     .expect("admitted row");
-                relation
-                    .prepare_general_for_test("Live", ctx)
-                    .expect("general producer");
-                assert!(relation.uses_general_for_test());
-                let row = relation.root().row_view().expect("root view");
-                let context = relation
-                    .context(NativeParentOrdinal(0), row)
-                    .expect("original parent");
-                let mut sink = FirstEdge {
-                    expected: &expected,
-                    found: Vec::new(),
-                    complete: false,
-                };
-                let failure = relation
-                    .expand(
-                        row,
-                        &context,
-                        ctx,
-                        &mut ExpansionScratch::new(&mut []),
-                        &mut sink,
-                    )
-                    .expect_err("the first edge terminates traversal");
-                assert!(matches!(
-                    failure,
-                    ExpansionFailure::Allocation {
-                        requested_bytes: 123
+                    if !lower {
+                        relation
+                            .prepare_general_for_test("Live", ctx)
+                            .expect("general producer");
                     }
-                ));
+                    assert!(relation.uses_general_for_test());
+                    let row = relation.root().row_view().expect("root view");
+                    let context = relation
+                        .context(NativeParentOrdinal(0), row)
+                        .expect("original parent");
+                    let mut sink = FirstEdge {
+                        expected: &expected,
+                        found: Vec::new(),
+                        complete: false,
+                    };
+                    let failure = relation
+                        .expand(
+                            row,
+                            &context,
+                            ctx,
+                            &mut ExpansionScratch::new(&mut []),
+                            &mut sink,
+                        )
+                        .expect_err("the first edge terminates traversal");
+                    assert!(matches!(
+                        failure,
+                        ExpansionFailure::Allocation {
+                            requested_bytes: 123
+                        }
+                    ));
+                }
             });
         };
         check(fixture.system());

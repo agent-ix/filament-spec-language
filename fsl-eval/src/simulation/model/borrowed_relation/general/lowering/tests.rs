@@ -1,0 +1,1092 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+use crate::simulation::{
+    runtime_contract::{ActionKernel, BorrowedRelationKey},
+    sampled::world::{initial, Model, Operation, World, BOOLEAN},
+};
+use ix_trace_rs::trace;
+use serde_json::json;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Recorded {
+    Disabled(NativeRowOrdinal),
+    Enabled {
+        ordinal: NativeRowOrdinal,
+        operation: String,
+        ranks: Vec<NativeRank>,
+        choice: NativeRank,
+        effects: Vec<(String, i128)>,
+        post: Vec<u8>,
+        label: Vec<u8>,
+        self_loop: bool,
+    },
+}
+
+impl Recorded {
+    fn edge_key(&self) -> Option<(&[u8], &[u8], NativeRowOrdinal)> {
+        match self {
+            Self::Disabled(_) => None,
+            Self::Enabled {
+                ordinal,
+                label,
+                post,
+                ..
+            } => Some((label, post, *ordinal)),
+        }
+    }
+}
+
+fn ordered_reference(mut events: Vec<Recorded>) -> Vec<Recorded> {
+    events.sort_by(|left, right| left.edge_key().cmp(&right.edge_key()));
+    events
+}
+
+struct RecordingSink<'a, 's, 'm> {
+    relation: &'a BorrowedRelation<'s, 'm>,
+    foreign: BorrowedRelationKey,
+    parent: RowRef<'a>,
+    context: *const (),
+    preflight: bool,
+    events: Vec<Recorded>,
+}
+
+impl SuccessorSink for RecordingSink<'_, '_, '_> {
+    type Error = ExpansionFailure;
+
+    fn preflight_complete(&mut self, eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+        assert_eq!(self.context, std::ptr::from_ref(eval).cast());
+        assert!(!self.preflight);
+        self.preflight = true;
+        Ok(())
+    }
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        assert_eq!(self.context, std::ptr::from_ref(eval).cast());
+        assert!(self.preflight);
+        let self_loop = matches!(event, ExpansionEvent::EnabledSelfLoop(_));
+        let event = match event {
+            ExpansionEvent::Disabled { occurrence } => Recorded::Disabled(occurrence.ordinal()),
+            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                let parent = NativeParentOrdinal(19);
+                assert!(step.is_successor_of(self.relation.discovery_key(), self.parent, parent));
+                assert!(!step.is_successor_of(self.foreign, self.parent, parent));
+                assert!(!step.is_successor_of(
+                    self.relation.discovery_key(),
+                    self.parent,
+                    NativeParentOrdinal(20),
+                ));
+                let mut effects = Vec::new();
+                step.visit_effects(|effect| {
+                    let RowUpdate::Field {
+                        field,
+                        value: FieldValue::Present(Value::Integer(value)),
+                        ..
+                    } = effect
+                    else {
+                        panic!("expected integer field writes");
+                    };
+                    effects.push((field.node.clone(), value.to_i128().unwrap()));
+                    Ok(())
+                })?;
+                Recorded::Enabled {
+                    ordinal: step.occurrence().ordinal(),
+                    operation: step.operation().node.clone(),
+                    ranks: step.argument_ranks().to_vec(),
+                    choice: step.choice(),
+                    effects,
+                    post: self
+                        .relation
+                        .canonical_key_bytes(step.post_state(), eval)
+                        .unwrap(),
+                    label: step.encode_transition(eval).unwrap().to_vec(),
+                    self_loop,
+                }
+            }
+            other => panic!("unexpected event: {other:?}"),
+        };
+        self.events.push(event);
+        Ok(())
+    }
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9", "FR-120-AC-29")]
+fn lowered_action_records_direct_and_full_frames_with_original_occurrences() {
+    let package = "test/lowered-frame";
+    let digit = format!("ix://{package}/Digit");
+    let fixture = World::new(&Model {
+        package,
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 2)],
+        fields: vec![("x", digit.clone()), ("y", digit)],
+        operations: vec![
+            Operation {
+                name: "exchange",
+                parameters: vec![("active", BOOLEAN.to_owned())],
+                modifies: vec!["x", "y"],
+            },
+            Operation {
+                name: "unconstrained",
+                parameters: Vec::new(),
+                modifies: vec!["x"],
+            },
+            Operation {
+                name: "stay",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "stayAgain",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+        ],
+        body: "invariant Live using v on M::Cell at current { self.x = self.x }
+            pre Active using v on M::Cell::exchange { active }
+            post Swapped using v on M::Cell::exchange {
+              (pre(self.x) != 1 or self.x = pre(self.y)) and self.y = pre(self.x)
+            }"
+        .to_owned(),
+        initial: json!({"x": {"integer": "1"}, "y": {"integer": "2"}}),
+    });
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let mut interpreted = system
+                .borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            interpreted.prepare_general_for_test("Live", eval).unwrap();
+            let lowered = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let run = |relation: &BorrowedRelation<'_, '_>, foreign, eval: &mut EvalContext<'_>| {
+                let row = relation.root().row_view().unwrap();
+                let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+                let mut sink = RecordingSink {
+                    relation,
+                    foreign,
+                    parent: row,
+                    context: std::ptr::from_ref(eval).cast(),
+                    preflight: false,
+                    events: Vec::new(),
+                };
+                let summary = relation
+                    .expand(
+                        row,
+                        &context,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                assert!(summary.enabled);
+                assert!(!summary.finding);
+                assert!(sink.preflight);
+                sink.events
+            };
+            let reference = run(&interpreted, lowered.discovery_key(), eval);
+            let compiled = run(&lowered, interpreted.discovery_key(), eval);
+            assert_eq!(compiled, ordered_reference(reference));
+            assert_eq!(compiled.len(), 7);
+            let mut ordinals = Vec::new();
+            let mut self_loops = Vec::new();
+            let mut full_frame = Vec::new();
+            let mut exchanged = false;
+            for event in &compiled {
+                match event {
+                    Recorded::Disabled(ordinal) => ordinals.push(ordinal.0),
+                    Recorded::Enabled {
+                        ordinal,
+                        operation,
+                        ranks,
+                        choice,
+                        effects,
+                        post,
+                        self_loop,
+                        ..
+                    } => {
+                        ordinals.push(ordinal.0);
+                        if *self_loop {
+                            self_loops.push(post);
+                        }
+                        if operation.ends_with("/exchange") {
+                            assert!(!exchanged);
+                            exchanged = true;
+                            assert_eq!(ranks, &[NativeRank::Present(1)]);
+                            assert_eq!(*choice, NativeRank::Present(0));
+                            assert_eq!(effects.len(), 2);
+                            assert!(effects[0].0.ends_with("/x"));
+                            assert_eq!(effects[0].1, 2);
+                            assert!(effects[1].0.ends_with("/y"));
+                            assert_eq!(effects[1].1, 1);
+                        }
+                        if operation.ends_with("/unconstrained") {
+                            assert_eq!(effects.len(), 1);
+                            assert!(effects[0].0.ends_with("/x"));
+                            full_frame.push(effects[0].1);
+                        }
+                    }
+                }
+            }
+            assert!(exchanged);
+            ordinals.sort_unstable();
+            assert!(ordinals.windows(2).all(|pair| pair[0] < pair[1]));
+            assert_eq!(full_frame, [0, 1, 2]);
+            assert_eq!(self_loops.len(), 3);
+            assert!(self_loops.windows(2).all(|pair| pair[0] == pair[1]));
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
+    let model = Model {
+        package: "test/lowered-membership",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("history", BOOLEAN.to_owned())],
+        operations: vec![
+            Operation {
+                name: "grow",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "prune",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+        ],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"history": {"absent": {}}}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let cell = &mut document["types"][0];
+        cell["fields"][0]["presence"] = json!("optional");
+        cell["fields"][0]["multiplicity"] =
+            json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+        cell["operations"][0]["frame"]["creates"] = json!([model.ident("Cell")]);
+        cell["operations"][1]["frame"]["deletes"] = json!([model.ident("Cell")]);
+    })
+    .with_universe_keys(&["a", "b"]);
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum Effect {
+        Create(String),
+        Remove(String),
+        History(Option<Vec<bool>>),
+    }
+
+    struct MembershipSink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        events: Vec<(Arc<[u8]>, Vec<u8>, NativeRowOrdinal, Vec<Effect>)>,
+    }
+
+    impl SuccessorSink for MembershipSink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("all membership choices should be enabled: {other:?}"),
+            };
+            let mut effects = Vec::new();
+            step.visit_effects(|update| {
+                effects.push(match update {
+                    RowUpdate::Create { object, .. } => {
+                        Effect::Create(object.object().as_str().to_owned())
+                    }
+                    RowUpdate::Remove { object, .. } => {
+                        Effect::Remove(object.object().as_str().to_owned())
+                    }
+                    RowUpdate::Field { value, object, .. } => {
+                        assert_eq!(object.object().as_str(), "b");
+                        let history = match value {
+                            FieldValue::Absent => None,
+                            FieldValue::Present(Value::Collection(collection)) => Some(
+                                collection
+                                    .elements()
+                                    .iter()
+                                    .map(|member| match member {
+                                        Value::Boolean(value) => *value,
+                                        _ => panic!("history has only Boolean members"),
+                                    })
+                                    .collect(),
+                            ),
+                            _ => panic!("expected an optional history"),
+                        };
+                        Effect::History(history)
+                    }
+                });
+                Ok(())
+            })?;
+            self.events.push((
+                step.encode_transition(eval).map_err(construction_stop)?,
+                self.relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                step.occurrence().ordinal(),
+                effects,
+            ));
+            Ok(())
+        }
+    }
+
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let interpreted = system
+                .borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let lowered = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let run = |relation: &BorrowedRelation<'_, '_>, eval: &mut EvalContext<'_>| {
+                let row = relation.root().row_view().unwrap();
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                let mut sink = MembershipSink {
+                    relation,
+                    events: Vec::new(),
+                };
+                relation
+                    .expand(
+                        row,
+                        &context,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                sink.events
+            };
+            let compiled = run(&lowered, eval);
+            let mut reference = run(&interpreted, eval);
+            reference.sort_by(|left, right| {
+                (&left.0, &left.1, left.2).cmp(&(&right.0, &right.1, right.2))
+            });
+            assert_eq!(compiled, reference);
+            assert_eq!(compiled.len(), 11);
+            let effects: Vec<_> = compiled
+                .iter()
+                .map(|(_, _, _, effects)| effects.as_slice())
+                .collect();
+            assert!(effects.contains(&[Effect::Remove("a".to_owned())].as_slice()));
+            assert!(effects
+                .contains(&[Effect::Create("b".to_owned()), Effect::History(None)].as_slice()));
+            assert!(effects.contains(
+                &[
+                    Effect::Create("b".to_owned()),
+                    Effect::History(Some(vec![false, true])),
+                ]
+                .as_slice()
+            ));
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+fn integer_frame_fixture(bound: i64, post: &str) -> World {
+    let package = "test/lowered-integer";
+    World::new(&Model {
+        package,
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![("x", format!("ix://{package}/Digit"))],
+        operations: vec![Operation {
+            name: "advance",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: format!("invariant Live using v on M::Cell at current {{ true }}\n{post}"),
+        initial: json!({"x": {"integer": bound.to_string()}}),
+    })
+}
+
+#[test]
+#[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
+    let package = "test/lowered-edge-order";
+    let digit = format!("ix://{package}/Digit");
+    let fixture = World::new(&Model {
+        package,
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 300)],
+        fields: vec![("x", digit.clone())],
+        operations: vec![
+            Operation {
+                name: "offer",
+                parameters: vec![("amount", digit)],
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["x"],
+            },
+        ],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    });
+
+    struct ReplayCheck<'a, 's, 'm> {
+        capture: RecordingSink<'a, 's, 'm>,
+        context: &'a ObservationContext<'a>,
+        replayed: bool,
+    }
+
+    impl SuccessorSink for ReplayCheck<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn preflight_complete(&mut self, eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            self.capture.preflight_complete(eval)
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            self.capture.observe(event.clone(), eval)?;
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            if step.choice() != NativeRank::Present(10)
+                || !step.operation().node.ends_with("/write")
+            {
+                return Ok(());
+            }
+            assert!(!self.replayed);
+            assert!(step.prepared.is_none());
+            let relation = self.capture.relation;
+            let mut selected = RecordingSink {
+                relation,
+                foreign: self.capture.foreign,
+                parent: self.capture.parent,
+                context: std::ptr::from_ref(eval).cast(),
+                preflight: false,
+                events: Vec::new(),
+            };
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let stale = relation.context(NativeParentOrdinal(19), self.capture.parent)?;
+            assert!(relation
+                .execute_choice(
+                    step.bound_choice(),
+                    &stale,
+                    eval,
+                    &mut scratch,
+                    &mut selected
+                )
+                .is_err());
+            assert!(!selected.preflight);
+            let summary = relation.execute_choice(
+                step.bound_choice(),
+                self.context,
+                eval,
+                &mut scratch,
+                &mut selected,
+            )?;
+            assert!(summary.enabled);
+            assert_eq!(summary.candidates, 1);
+            let original = step.occurrence().ordinal();
+            assert!(original.0 > 0);
+            assert!(matches!(
+                selected.events.as_slice(),
+                [Recorded::Enabled { ordinal, choice: NativeRank::Present(10), .. }]
+                    if *ordinal == original
+            ));
+            assert_eq!(
+                selected.events.as_slice(),
+                &self.capture.events[self.capture.events.len() - 1..]
+            );
+            self.replayed = true;
+            Ok(())
+        }
+    }
+
+    let system = fixture.system();
+    let root = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let original = system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let relation = system
+            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let row = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+        let mut sink = ReplayCheck {
+            capture: RecordingSink {
+                relation: &relation,
+                foreign: original.discovery_key(),
+                parent: row,
+                context: std::ptr::from_ref(eval).cast(),
+                preflight: false,
+                events: Vec::new(),
+            },
+            context: &context,
+            replayed: false,
+        };
+        let summary = relation
+            .expand(
+                row,
+                &context,
+                eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap();
+        assert!(sink.replayed);
+        let events = sink.capture.events;
+        assert_eq!(summary.candidates, 602);
+        assert_eq!(events.len(), 602);
+        assert!(events
+            .windows(2)
+            .all(|pair| pair[0].edge_key() < pair[1].edge_key()));
+        let mut offer_ranks = Vec::new();
+        let mut writes = Vec::new();
+        let mut duplicate_post = None;
+        for event in events {
+            let Recorded::Enabled {
+                operation,
+                ranks,
+                effects,
+                self_loop,
+                post,
+                ..
+            } = event
+            else {
+                panic!("each declared rank is enabled");
+            };
+            if operation.ends_with("/offer") {
+                let [NativeRank::Present(rank)] = ranks.as_slice() else {
+                    panic!("one bound integer")
+                };
+                assert!(self_loop);
+                assert!(effects.is_empty());
+                assert_eq!(
+                    duplicate_post
+                        .get_or_insert_with(|| post.clone())
+                        .as_slice(),
+                    post.as_slice(),
+                );
+                offer_ranks.push(*rank);
+            } else {
+                assert_eq!(effects.len(), 1);
+                writes.push(effects[0].1 as u128);
+            }
+        }
+        let numeric: Vec<_> = (0_u128..=300).collect();
+        assert_ne!(offer_ranks, numeric);
+        assert_ne!(writes, numeric);
+        offer_ranks.sort_unstable();
+        writes.sort_unstable();
+        assert_eq!(offer_ranks, numeric);
+        assert_eq!(writes, numeric);
+    });
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn lowered_action_lends_the_first_edge_under_a_small_builder() {
+    let fixture = integer_frame_fixture(2_048, "");
+    let system = fixture.system();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(11), row).unwrap();
+
+    struct DenyFirst(bool);
+    impl SuccessorSink for DenyFirst {
+        type Error = crate::simulation::model::RowKeyExpansionError;
+
+        fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            assert!(!self.0);
+            self.0 = true;
+            Ok(())
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            assert!(self.0);
+            let ExpansionEvent::Enabled(step) = event else {
+                panic!("{event:?}")
+            };
+            assert_eq!(step.occurrence().ordinal(), NativeRowOrdinal(0));
+            Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema,
+            )
+            .into())
+        }
+    }
+    let failure = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut DenyFirst(false),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        failure,
+        crate::simulation::model::RowKeyExpansionError::Expansion(
+            crate::simulation::model::RowExpansionFailure::Layout(error)
+        ) if error.code == crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, compiled: bool) {
+            if compiled {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let fixture = integer_frame_fixture(
+        10,
+        "post Ends using v on M::Cell::advance { self.x = 0 or self.x = 10 or self.x = 0 }",
+    );
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, 20).unwrap();
+    let root = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let mut interpreted = system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        interpreted.prepare_general_for_test("Live", eval).unwrap();
+        let lowered = system
+            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let run = |relation: &BorrowedRelation<'_, '_>, foreign, eval: &mut EvalContext<'_>| {
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+            let mut sink = RecordingSink {
+                relation,
+                foreign,
+                parent: row,
+                context: std::ptr::from_ref(eval).cast(),
+                preflight: false,
+                events: Vec::new(),
+            };
+            relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            sink.events
+        };
+        let reference = run(&interpreted, lowered.discovery_key(), eval);
+        assert_eq!(probe.0.load(Ordering::Relaxed), 0);
+        let compiled = run(&lowered, interpreted.discovery_key(), eval);
+        assert!(probe.0.load(Ordering::Relaxed) > 0);
+        assert_eq!(compiled, ordered_reference(reference));
+        assert_eq!(compiled.len(), 11);
+        assert!(matches!(
+            compiled[9],
+            Recorded::Enabled {
+                ordinal: NativeRowOrdinal(0),
+                ..
+            }
+        ));
+        assert!(compiled[..9].iter().enumerate().all(|(index, event)| {
+            matches!(event, Recorded::Disabled(ordinal) if ordinal.0 == (index + 1) as u128)
+        }));
+        assert!(matches!(
+            compiled[10],
+            Recorded::Enabled {
+                ordinal: NativeRowOrdinal(10),
+                self_loop: true,
+                ..
+            }
+        ));
+    });
+}
+
+#[test]
+#[trace("FR-1070-AC-2")]
+fn lowered_action_preserves_the_checked_expression_refusal_locus() {
+    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
+    let fixture = integer_frame_fixture(
+        2,
+        "post Branch using v on M::Cell::advance { if self.x = 0 then true else false }",
+    );
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let error = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            assert!(
+                matches!(error, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
+                if matches!(locus.node, NativeIrNodeIdentity::Expression { .. }))
+            );
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+fn mixed_frame_fixture(invariant: &str) -> World {
+    let model = Model {
+        package: "test/lowered-mixed",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![
+            ("history", BOOLEAN.to_owned()),
+            ("peer", "ix://test/lowered-mixed/Cell".to_owned()),
+        ],
+        operations: vec![Operation {
+            name: "refresh",
+            parameters: Vec::new(),
+            modifies: vec!["history"],
+        }],
+        body: format!(
+            "invariant Live using v on M::Cell at current {{ {invariant} }}\n\
+             post Accepted using v on M::Cell::refresh {{ result }}"
+        ),
+        initial: json!({"history": {"absent": {}},
+            "peer": {"reference": {"population": "ix://test/lowered-mixed/cells", "key": "a"}}}),
+    };
+    World::with_population(&model, &[], |document| {
+        let cell = &mut document["types"][0];
+        cell["fields"][0]["presence"] = json!("optional");
+        cell["fields"][0]["multiplicity"] =
+            json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+        cell["operations"][0]["returns"] = json!({
+            "typeRef": BOOLEAN, "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+        });
+    })
+    .with_universe_keys(&["a", "b"])
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() {
+    use crate::simulation::runtime_contract::RetainedObservation;
+
+    struct Results(Vec<RetainedObservation>);
+    impl SuccessorSink for Results {
+        type Error = crate::simulation::model::RowKeyExpansionError;
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                _ => panic!("every history has a satisfying Boolean result: {event:?}"),
+            };
+            assert_eq!(step.result(), Some(ValueRef::Bool(true)));
+            assert!(step.arguments().is_empty());
+            let mut writes = 0;
+            step.visit_effects(|update| {
+                let RowUpdate::Field { field, .. } = update else {
+                    panic!("one fixed-object write")
+                };
+                assert!(field.node.ends_with("/history"));
+                writes += 1;
+                Ok(())
+            })?;
+            assert_eq!(writes, 1);
+            self.0.push(step.retain_observation()?);
+            Ok(())
+        }
+    }
+
+    let fixture = mixed_frame_fixture("true");
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let mut sink = Results(Vec::new());
+            let admitted = relation
+                .with_admitted_root(&root, eval, |root, _| Ok(root.retain_observation()?))
+                .unwrap();
+            let context = relation
+                .retained_context(NativeParentOrdinal(0), &admitted)
+                .unwrap();
+            relation
+                .expand(
+                    admitted.row().unwrap(),
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert_eq!(sink.0.len(), 8);
+            let (population, objects) = root.state().populations.iter().next().unwrap();
+            let object = &objects["a"];
+            let fields = system
+                .reference_model()
+                .fields_shared(&object.type_identity, eval.bounds(), eval.builder())
+                .unwrap()
+                .unwrap();
+            let field = fields.iter().find(|field| field.name == "peer").unwrap();
+            let identity = system.reference_model().field_identity(field).unwrap();
+            let before = context.parent_origins.unwrap();
+            let node = before
+                .population_node_with_work(population, &mut |_| {
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .unwrap()
+                .unwrap();
+            assert!(before
+                .field_reference_origins(node, "a", &identity)
+                .unwrap()
+                .population()
+                .is_some());
+            for (index, child) in sink.0.iter().enumerate() {
+                let next = relation
+                    .retained_context(NativeParentOrdinal(index as u128 + 1), child)
+                    .unwrap();
+                assert_eq!(
+                    next.parent_origins
+                        .unwrap()
+                        .field_reference_origins(node, "a", &identity)
+                        .unwrap()
+                        .population(),
+                    before
+                        .field_reference_origins(node, "a", &identity)
+                        .unwrap()
+                        .population(),
+                );
+            }
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1097-AC-9")]
+fn lowered_action_declines_an_absent_literal_in_a_mixed_layout() {
+    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
+    let fixture = mixed_frame_fixture("self = M::Cell#\"b\"");
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let refused = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            assert!(
+                matches!(refused, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
+                if matches!(locus.node, NativeIrNodeIdentity::Clause(_)))
+            );
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
+    use crate::simulation::NativeValueDomain;
+    use filament_semantic_value::admission::PathStep;
+    use fsl_semantics::model::observation::Observation;
+
+    let model = Model {
+        package: "test/lowered-option",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("marker", BOOLEAN.to_owned())],
+        operations: vec![
+            Operation {
+                name: "advance",
+                parameters: vec![("peer", "ix://test/lowered-option/Cell".to_owned())],
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "grow",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+        ],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"marker": {"boolean": true}}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let cell = &mut document["types"][0];
+        cell["operations"][0]["params"][0]["presence"] = json!("optional");
+        cell["operations"][0]["params"][0]["nullable"] = json!(true);
+        cell["operations"][1]["frame"]["creates"] = json!([model.ident("Cell")]);
+    })
+    .with_universe_keys(&["a", "b"]);
+
+    struct OptionalSink<'a> {
+        parent: &'a Observation,
+        arguments: Vec<Option<String>>,
+        labels: Vec<Arc<[u8]>>,
+    }
+
+    impl SuccessorSink for OptionalSink<'_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("these actions have no refusing contracts: {other:?}"),
+            };
+            if !step.operation().node.ends_with("/advance") {
+                return Ok(());
+            }
+            let [(name, exact)] = step.exact_arguments else {
+                panic!("one exact optional argument");
+            };
+            let Value::Option(option) = exact else {
+                panic!("the producer must retain the option wrapper");
+            };
+            assert_eq!(name, "peer");
+            assert_eq!(
+                step.arguments(),
+                &[ValueRef::Optional {
+                    has_value: option.payload().is_some(),
+                }]
+            );
+            let origins = super::super::super::origins::value_origins(
+                self.parent,
+                self.parent,
+                step.exact_arguments,
+                None,
+            );
+            let reference = match option.payload() {
+                None => {
+                    assert!(origins.parameters.is_empty());
+                    None
+                }
+                Some(Value::Reference(reference)) => {
+                    let population = self.parent.populations.keys().next().unwrap();
+                    let selected = self.parent.environment.population_node(population);
+                    assert!(selected.is_some());
+                    assert_eq!(
+                        origins.parameters["peer"].population_at_path(&[PathStep::OptionValue]),
+                        selected,
+                    );
+                    Some(reference.object().as_str().to_owned())
+                }
+                Some(_) => panic!("the option payload must retain its reference type"),
+            };
+            self.arguments.push(reference);
+            self.labels
+                .push(step.encode_transition(eval).map_err(construction_stop)?);
+            Ok(())
+        }
+    }
+
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let ir = system
+                .native_model_ir(eval, &mut || Ok::<(), ExpansionFailure>(()))
+                .unwrap()
+                .unwrap();
+            let action = ir
+                .operations
+                .iter()
+                .find(|operation| operation.declaration.node.ends_with("/advance"))
+                .unwrap();
+            let NativeValueDomain::Optional { inner, .. } = &action.parameters[0].domain else {
+                panic!("the existing native profile must admit the optional argument");
+            };
+            let NativeValueDomain::Reference { identities, .. } = &**inner else {
+                panic!("the existing native profile must retain the reference domain");
+            };
+            assert!(identities
+                .iter()
+                .any(|identity| identity.reference.object().as_str() == "b"));
+
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let observation =
+                crate::simulation::model::origin_custody_tests::observe(&system, &root);
+            let mut sink = OptionalSink {
+                parent: &observation,
+                arguments: Vec::new(),
+                labels: Vec::new(),
+            };
+            relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            sink.arguments.sort_unstable();
+            assert_eq!(sink.arguments, [None, Some("a".to_owned())]);
+            assert!(sink.labels[0] < sink.labels[1]);
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}

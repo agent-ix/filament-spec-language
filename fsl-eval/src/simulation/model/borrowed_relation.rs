@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Interpreted actions on checked borrowed rows. The prepared relation owns
+//! Actions on checked borrowed rows. The prepared relation owns
 //! the receiver, field bindings, and the meaning of each candidate index.
 
 mod bind;
@@ -70,7 +70,6 @@ fn issue_context<'a>(
 }
 
 /// A checked relation with a fixed universe and simultaneous row updates.
-/// No compiler or scalar exploration plan is installed by preparation.
 pub struct BorrowedRelation<'s, 'm> {
     system: &'s ModelSystem<'m>,
     layout: triomphe::Arc<PackedLayout>,
@@ -106,6 +105,28 @@ impl<'m> ModelSystem<'m> {
         root: &ModelSimState,
         invariant: &str,
         ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
+        self.prepare_borrowed_relation(root, invariant, ctx, false)
+    }
+
+    /// Prepare the same C3 relation with compiled frame programs and the
+    /// checked predicate evaluator. This entry does not select a search route.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn borrowed_relation_with_lowered_actions<'s>(
+        &'s self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
+        self.prepare_borrowed_relation(root, invariant, ctx, true)
+    }
+
+    fn prepare_borrowed_relation<'s>(
+        &'s self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+        lower_actions: bool,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
         if self.has_constraint(invariant)
             || !root.admitted_by(&self.observation_owner)
@@ -170,16 +191,32 @@ impl<'m> ModelSystem<'m> {
         }
 
         let binding = next_binding().ok_or(NativeIrExportError::UnrepresentableLayout)?;
-        let optimized = self.optimized_borrowed_relation(&layout, &root, binding, ctx)?;
+        let optimized = if lower_actions {
+            None
+        } else {
+            self.optimized_borrowed_relation(&layout, &root, binding, ctx)?
+        };
         let general = if optimized.is_some() {
             None
         } else {
-            let Some(actions) =
-                general::PreparedActions::prepare(self, &layout, &root, invariant, ctx)
-                    .map_err(NativeIrExportError::Model)?
+            let Some(mut actions) = general::PreparedActions::prepare(
+                self,
+                &layout,
+                &root,
+                invariant,
+                ctx,
+                lower_actions,
+            )?
             else {
                 return Ok(None);
             };
+            if lower_actions
+                && !actions
+                    .lower_frames(self, &layout, ctx)
+                    .map_err(NativeIrExportError::Model)?
+            {
+                return Ok(None);
+            }
             Some(actions)
         };
         let predicates = conditions::CurrentPredicates::prepare(
@@ -421,10 +458,13 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
         let (binding, parent, visit, row) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        let index = choice
+            .occurrence
+            .index_in(binding, parent)
+            .ok_or_else(|| stop(BROKEN))?;
         if binding != self.binding
             || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || !choice.occurrence.issued_for(visit)
-            || choice.occurrence.index_in(binding, parent).is_none()
             || !std::ptr::eq(row.bytes(), choice.parent.bytes())
         {
             return Err(stop(BROKEN).into());
@@ -441,6 +481,16 @@ impl BorrowedRelation<'_, '_> {
                 enabled: true,
                 finding: false,
             });
+        }
+        if self.has_lowered_actions() {
+            return self.execute_lowered_choice(
+                row,
+                context,
+                eval,
+                &mut scratch.successor,
+                sink,
+                index,
+            );
         }
         let optimized = self.optimized.as_ref().ok_or_else(|| stop(BROKEN))?;
         optimized.visit(
