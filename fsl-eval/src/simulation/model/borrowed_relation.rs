@@ -125,10 +125,14 @@ impl<'m> ModelSystem<'m> {
     /// predecessor and candidate rows. Candidate positions and origin
     /// custody are retained through canonical C3 emission.
     ///
-    /// An unrepresentable invocation, unsupported write or result domain,
-    /// probabilistic effect, or relationship extent can refuse at the
-    /// corresponding checked declaration. The same C1 layout eligibility
-    /// and original evaluation stops apply on this entry.
+    /// `RequiresExplicitBound` identifies an unrepresentable invocation or a
+    /// write without a finite domain. Binary32 and Decimal writes without a
+    /// finite domain refuse with `Binary32` and `ValueShape`, respectively.
+    /// Write refusals identify the checked field in its operation. A result
+    /// without a supported finite domain or checked constants refuses with
+    /// `OperationResult` at the operation. `ProbabilisticEffect` identifies
+    /// the operation and `RelationshipExtent` identifies the relationship.
+    /// The same C1 layout eligibility and original evaluation stops apply.
     #[implements("FR-1070-AC-1", "FR-1070-AC-5", "FR-1097-AC-9")]
     pub fn borrowed_relation_with_lowered_actions<'s>(
         &'s self,

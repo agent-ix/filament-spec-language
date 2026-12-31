@@ -115,7 +115,6 @@ pub(super) struct FrameField<'s> {
 enum FieldDomain {
     Fixed(Domain),
     Live,
-    Solved,
 }
 
 pub(super) enum FrameDomain<'a> {
@@ -202,15 +201,17 @@ impl<'s> LoweredFrame<'s> {
                     continue;
                 }
                 let domain = match system.lowered_field_domain(key, field, references, ctx)? {
-                    None if narrow && frames::can_solve_without_domain(field) => {
-                        FieldDomain::Solved
-                    }
                     None => {
-                        return Err(refusal(
-                            application,
-                            &field.key,
-                            Unsupported::RequiresExplicitBound,
-                        ))
+                        let kind = match loan_payload_type(&field.value_type) {
+                            ValueType::Float(ty)
+                                if ty.width() == filament_exact::IeeeWidth::Binary32 =>
+                            {
+                                Unsupported::Binary32
+                            }
+                            ValueType::Decimal(_) => Unsupported::ValueShape,
+                            _ => Unsupported::RequiresExplicitBound,
+                        };
+                        return Err(refusal(application, &field.key, kind));
                     }
                     Some(_)
                         if checked_type_has_references(
@@ -289,7 +290,7 @@ fn result_constants(
         return Ok(None);
     };
     let unsupported = || refusal(application, &application.key, Unsupported::OperationResult);
-    if !loan_type(ty) {
+    if !loan_type(ty, true) {
         return Err(unsupported());
     }
     if let Some(domain) = system.value_domain(ty, references, ctx)? {
@@ -729,7 +730,6 @@ impl FrameField<'_> {
                 return Ok((FrameDomain::Fixed(domain), allowed));
             }
             FieldDomain::Live => system.lowered_field_domain(key, self.field, references, ctx)?,
-            FieldDomain::Solved => None,
         };
         let (domain, allowed) = frames::narrow_write(domain, self.field, targets, created, scope)?;
         Ok((FrameDomain::Selected(domain), allowed))

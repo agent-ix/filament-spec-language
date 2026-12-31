@@ -208,7 +208,7 @@ impl<'s> PreparedActions<'s> {
                 let mut radices = Vec::new();
                 let mut count = 1_u128;
                 for (name, ty) in application.declaration.parameters() {
-                    let domain = if loan_type(ty) {
+                    let domain = if loan_type(ty, lower_actions) {
                         value_domain(system, ty, &references, ctx)?
                     } else {
                         None
@@ -238,7 +238,7 @@ impl<'s> PreparedActions<'s> {
                     && application
                         .declaration
                         .result()
-                        .is_some_and(|ty| !loan_type(ty))
+                        .is_some_and(|ty| !loan_type(ty, false))
                 {
                     return Ok(None);
                 }
@@ -496,22 +496,20 @@ fn creation_slots(
     Ok(Some(slots))
 }
 
-fn loan_type(ty: &ValueType) -> bool {
-    matches!(
-        loan_payload_type(ty),
+fn loan_type(ty: &ValueType, lowered: bool) -> bool {
+    match loan_payload_type(ty) {
         ValueType::Boolean
-            | ValueType::Integer
-            | ValueType::Int(_)
-            | ValueType::Enum(_)
-            | ValueType::Float(_)
-            | ValueType::Reference(_)
-            | ValueType::String
-            | ValueType::Text(_)
-            | ValueType::Bytes
-            | ValueType::Composite(_)
-            | ValueType::Collection(_)
-            | ValueType::Map(_)
-    )
+        | ValueType::Integer
+        | ValueType::Int(_)
+        | ValueType::Enum(_)
+        | ValueType::Float(_)
+        | ValueType::Reference(_)
+        | ValueType::String
+        | ValueType::Text(_)
+        | ValueType::Bytes => true,
+        ValueType::Composite(_) | ValueType::Collection(_) | ValueType::Map(_) => lowered,
+        _ => false,
+    }
 }
 
 fn loan_payload_type(mut ty: &ValueType) -> &ValueType {
