@@ -639,6 +639,28 @@ impl Values<'_> {
         self.bounded(copied)
     }
 
+    pub(super) fn copied_map(
+        &mut self,
+        map: &filament_exact::MapType,
+    ) -> Option<filament_exact::MapType> {
+        self.poll()?;
+        self.bounded(map.checked_copy(self.bounds, self.storage))
+    }
+
+    pub(super) fn map_value(
+        &mut self,
+        map: &filament_exact::MapType,
+        entries: Vec<(filament_exact::Value, filament_exact::Value)>,
+    ) -> Option<filament_exact::Value> {
+        let map = self.copied_map(map)?;
+        self.bounded(filament_exact::from_admitted_map(
+            map,
+            entries,
+            self.bounds,
+            self.storage,
+        ))
+    }
+
     pub(super) fn copied_type(
         &mut self,
         value: &filament_exact::ValueType,

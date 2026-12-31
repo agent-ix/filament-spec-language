@@ -25,7 +25,7 @@ struct StagedFinding {
 pub(super) enum Event {
     Enabled(TicketArc<StagedStep>),
     CompleteGroup {
-        binding: usize,
+        binding: u128,
         arguments: Vec<(String, Value)>,
     },
 }
@@ -175,8 +175,8 @@ impl Preflight {
 
 pub(in crate::simulation) struct StagedStep {
     pub(super) occurrence: ActionOccurrence,
-    binding: usize,
-    choice: usize,
+    binding: u128,
+    choice: u128,
     arguments: Vec<(String, Value)>,
     result: Option<Value>,
     post: Option<RetainedRow>,
@@ -242,7 +242,7 @@ impl StagedStep {
     pub(super) fn capture(
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
-        choice: usize,
+        choice: u128,
         parent: RowRef<'_>,
         post: RowRef<'_>,
         unchanged: bool,
@@ -321,7 +321,7 @@ impl StagedStep {
         let loans = try_collect(
             step.arguments
                 .iter()
-                .map(|(_, value)| ValueLoan::new(layout, value, eval)),
+                .map(|(_, value)| ValueLoan::new(layout, relation.system.types, value, eval)),
         )?
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
@@ -329,7 +329,7 @@ impl StagedStep {
         let result = step
             .result
             .as_ref()
-            .map(|result| ValueLoan::new(layout, result, eval))
+            .map(|result| ValueLoan::new(layout, relation.system.types, result, eval))
             .transpose()?;
         let ranks = action.ranks(step.binding);
         let effects = try_collect(step.effects.iter().map(Effect::view))?;
@@ -347,7 +347,7 @@ impl StagedStep {
             exact_arguments: &step.arguments,
             argument_ranks: &ranks,
             occurrence: step.occurrence,
-            choice: NativeRank::Present(step.choice as u128),
+            choice: NativeRank::Present(step.choice),
             result: result.as_ref().map(ValueLoan::view),
             exact_result: step.result.as_ref(),
             effects: &effects,

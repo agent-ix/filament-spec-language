@@ -14,7 +14,7 @@ pub(super) const WINDOW_EDGES: usize = 256;
 pub(super) struct EdgeKey {
     pub(super) transition: Arc<[u8]>,
     pub(super) post: Vec<u8>,
-    pub(super) ordinal: usize,
+    pub(super) ordinal: u128,
 }
 
 impl TransitionLabel for EdgeKey {
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     #[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
     fn lowered_action_window_preserves_edges_with_equal_transition_and_post_keys() {
-        let count = WINDOW_EDGES + 3;
+        let count = WINDOW_EDGES as u128 + 3;
         let transition: Arc<[u8]> = Arc::from([0xc3, 0xa9]);
         let mut window = EdgeWindow::default();
         let mut seen = Vec::new();

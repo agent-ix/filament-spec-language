@@ -353,6 +353,7 @@ impl<'a> RowObservations<'a> {
 
     fn clause_observations(
         &self,
+        system: &ModelSystem<'_>,
         entry: &ClauseInfo,
         receiver: &ObjectReference,
         args: &[(String, Value)],
@@ -378,7 +379,9 @@ impl<'a> RowObservations<'a> {
                 self.post_metadata(),
                 args,
                 result,
-            ),
+                system.types,
+                ctx,
+            )?,
             result: copy_result(result, ctx)?,
             created: Vec::new(),
             deleted: Vec::new(),
@@ -398,7 +401,7 @@ impl<'a> RowObservations<'a> {
     ) -> Result<Result<crate::value::PostTargets, filament_eval::CallFailure>, ExpansionFailure>
     {
         let observations =
-            self.clause_observations(entry, receiver, args, result, Instant::Post, ctx)?;
+            self.clause_observations(system, entry, receiver, args, result, Instant::Post, ctx)?;
         let row_field =
             |_, reference: &ObjectReference, field: &FieldRef, ctx: &EvalContext<'_>| {
                 self.field(system, self.parent, reference, field, ctx)
@@ -423,7 +426,8 @@ impl<'a> RowObservations<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::ClauseEvaluation, ExpansionFailure> {
         let instant = system.input.state_clauses[entry.source_index].observation;
-        let observations = self.clause_observations(entry, receiver, args, result, instant, ctx)?;
+        let observations =
+            self.clause_observations(system, entry, receiver, args, result, instant, ctx)?;
         let reference_bindings = system.exact_row_reference_bindings(entry, ctx)?;
         let row_field =
             |pre, reference: &ObjectReference, field: &FieldRef, ctx: &EvalContext<'_>| {
@@ -482,7 +486,9 @@ impl<'a> RowObservations<'a> {
                 self.post_metadata(),
                 args,
                 result,
-            ),
+                system.types,
+                ctx,
+            )?,
         };
         let requires =
             clause.kind() == filament_semantic_value::location::OperationClauseKind::Requires;

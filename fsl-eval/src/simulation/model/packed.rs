@@ -223,6 +223,58 @@ impl CompositeDescriptors {
     }
 }
 
+#[derive(Default)]
+struct CompositeMetadata {
+    descriptors: CompositeDescriptors,
+    node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
+    record_bases: HashMap<filament_exact::NodeKey, u32>,
+}
+
+impl CompositeMetadata {
+    fn prepare(
+        system: &ModelSystem<'_>,
+        row_fields: usize,
+        bounds: &Bounds,
+    ) -> Result<Self, crate::simulation::runtime_contract::RowLayoutError> {
+        use crate::simulation::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let count = system.types.composites().count();
+        if count == 0 {
+            return Ok(Self::default());
+        }
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        let allocation = || RowLayoutError::new(RowLayoutErrorCode::Allocation);
+        let descriptors = CompositeDescriptors::for_system(system).ok_or_else(invalid)?;
+        let mut metadata = Self {
+            descriptors,
+            ..Self::default()
+        };
+        metadata
+            .record_bases
+            .try_reserve(count)
+            .map_err(|_| allocation())?;
+        metadata
+            .node_bytes
+            .try_reserve_exact(count)
+            .map_err(|_| allocation())?;
+        let mut next_field = u32::try_from(row_fields).map_err(|_| invalid())?;
+        for (declaration, shape) in metadata.descriptors.iter() {
+            bounds.poll().map_err(RowLayoutError::stopped)?;
+            if let PackedCompositeShape::Record(fields) = shape {
+                metadata
+                    .record_bases
+                    .insert(declaration.clone(), next_field);
+                next_field = next_field
+                    .checked_add(u32::try_from(fields.len()).map_err(|_| invalid())?)
+                    .ok_or_else(invalid)?;
+            }
+            let bytes = PackedLayout::node_identity_bytes(&declaration, bounds)?;
+            metadata.node_bytes.push((declaration, bytes));
+        }
+        Ok(metadata)
+    }
+}
+
 // Preserve the original layout comparison. Record names and the provenance
 // of a union member binding do not change the shape of its encoded slots.
 impl PartialEq for CompositeDescriptors {
@@ -1541,33 +1593,7 @@ impl PackedLayout {
             .ok_or_else(invalid)?;
         let (row, payload_issuer) = PayloadIssuer::try_packed(row_bytes, bit_len)
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-        let count = system.types.composites().count();
-        let composites = if count == 0 {
-            CompositeDescriptors::default()
-        } else {
-            CompositeDescriptors::for_system(system).ok_or_else(invalid)?
-        };
-        let mut composite_record_bases = HashMap::new();
-        composite_record_bases
-            .try_reserve(count)
-            .map_err(|_| allocation())?;
-        let mut composite_node_bytes = Vec::new();
-        composite_node_bytes
-            .try_reserve_exact(count)
-            .map_err(|_| allocation())?;
-        let mut next_composite_field =
-            u32::try_from(field_descriptors.len()).map_err(|_| invalid())?;
-        for (declaration, shape) in composites.iter() {
-            bounds.poll().map_err(|_| stopped())?;
-            if let PackedCompositeShape::Record(fields) = shape {
-                composite_record_bases.insert(declaration.clone(), next_composite_field);
-                next_composite_field = next_composite_field
-                    .checked_add(u32::try_from(fields.len()).map_err(|_| invalid())?)
-                    .ok_or_else(invalid)?;
-            }
-            let bytes = Self::node_identity_bytes(&declaration, bounds)?;
-            composite_node_bytes.push((declaration, bytes));
-        }
+        let composites = CompositeMetadata::prepare(system, field_descriptors.len(), bounds)?;
         let mut enum_declarations = Vec::new();
         let mut reference_universes = Vec::new();
         for declared_fields in system.fields.values() {
@@ -1598,11 +1624,11 @@ impl PackedLayout {
             object_descriptors,
             field_descriptors,
             field_lookup,
-            composites,
-            composite_node_bytes,
+            composites: composites.descriptors,
+            composite_node_bytes: composites.node_bytes,
             enum_family_bytes,
             reference_universes,
-            composite_record_bases,
+            composite_record_bases: composites.record_bases,
             row,
             payload_issuer,
             bit_len,
@@ -4369,15 +4395,15 @@ impl PackedLayout {
             }
         }
         let mut reference_universes = Vec::<PreparedReferenceUniverse>::new();
+        let mut enum_declarations = Vec::new();
         if let Some(system) = system {
-            let mut declarations = Vec::new();
             for field in fields.values().flat_map(|values| values.iter()) {
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 if let Err(error) = checked_type_owner_facts(
                     &field.value_type,
                     system,
                     bounds,
-                    &mut declarations,
+                    &mut enum_declarations,
                     &mut reference_universes,
                 ) {
                     if let Some(stop) = error.stop {
@@ -4731,16 +4757,17 @@ impl PackedLayout {
             .flat_map(|object| &object.variants)
             .flat_map(|variant| &variant.fields)
             .any(|field| field.value.has_reference_fields());
-        let mut enum_declarations = Vec::new();
-        for field in packed_populations
-            .iter()
-            .flat_map(|population| &population.objects)
-            .flat_map(|object| &object.variants)
-            .flat_map(|variant| &variant.fields)
-        {
-            field
-                .value
-                .collect_enum_declarations(&mut enum_declarations);
+        if system.is_none() {
+            for field in packed_populations
+                .iter()
+                .flat_map(|population| &population.objects)
+                .flat_map(|object| &object.variants)
+                .flat_map(|variant| &variant.fields)
+            {
+                field
+                    .value
+                    .collect_enum_declarations(&mut enum_declarations);
+            }
         }
         enum_declarations.sort();
         enum_declarations.dedup();
@@ -4774,6 +4801,29 @@ impl PackedLayout {
                     requested_bytes: std::mem::size_of::<RowSchema>(),
                 })
             })?;
+        let composites = match system {
+            Some(system) => match CompositeMetadata::prepare(
+                system,
+                field_descriptors.len(),
+                bounds,
+            ) {
+                Ok(composites) => composites,
+                Err(error) if error.stop.is_some() => {
+                    return Err(error.stop.expect("checked above").into())
+                }
+                Err(error)
+                    if error.code
+                        == crate::simulation::runtime_contract::RowLayoutErrorCode::Allocation =>
+                {
+                    return Err(Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: std::mem::size_of::<CompositeMetadata>(),
+                    })
+                    .into());
+                }
+                Err(_) => return Ok(None),
+            },
+            None => CompositeMetadata::default(),
+        };
         let schema = SharedArc::try_new(PackedSchema {
             populations: packed_populations,
             population_references,
@@ -4781,11 +4831,11 @@ impl PackedLayout {
             object_descriptors,
             field_descriptors,
             field_lookup,
-            composites: CompositeDescriptors::default(),
-            composite_node_bytes: Vec::new(),
+            composites: composites.descriptors,
+            composite_node_bytes: composites.node_bytes,
             enum_family_bytes,
             reference_universes,
-            composite_record_bases: HashMap::new(),
+            composite_record_bases: composites.record_bases,
             row,
             payload_issuer,
             bit_len,

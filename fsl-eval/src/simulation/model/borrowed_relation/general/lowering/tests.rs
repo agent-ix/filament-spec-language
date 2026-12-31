@@ -1069,6 +1069,7 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
 
     struct OptionalSink<'a> {
         parent: &'a Observation,
+        types: &'a TypeEnvironment,
         arguments: Vec<Option<String>>,
         labels: Vec<Arc<[u8]>>,
     }
@@ -1106,7 +1107,9 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
                 self.parent,
                 step.exact_arguments,
                 None,
-            );
+                self.types,
+                eval,
+            )?;
             let reference = match option.payload() {
                 None => {
                     assert!(origins.parameters.is_empty());
@@ -1162,6 +1165,7 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
             let observation =
                 crate::simulation::model::origin_custody_tests::observe(&system, &root);
             let mut sink = OptionalSink {
+                types: system.types,
                 parent: &observation,
                 arguments: Vec::new(),
                 labels: Vec::new(),

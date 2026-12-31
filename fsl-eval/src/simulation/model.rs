@@ -2863,6 +2863,28 @@ impl<'a> ModelSystem<'a> {
         selectors: Option<&domain::ClockSelectorMaxima>,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_field_domain(type_key, field, references, selectors, false, ctx)
+    }
+
+    fn lowered_field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_field_domain(type_key, field, references, None, true, ctx)
+    }
+
+    fn action_field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        lowered: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
         // A map's keys come from typed state input. A frame cannot enumerate
         // replacements for a clock-bearing map as if it were a bare count.
         if clock_size::selected_map(&self.clock_size_places, &field.key) {
@@ -2882,15 +2904,16 @@ impl<'a> ModelSystem<'a> {
                 let range = range
                     .checked_copy(ctx.bounds(), ctx.builder())
                     .map_err(ExpansionFailure::from_stop)?;
-                return self.value_domain_with_clock_selectors(
+                return self.action_value_domain(
                     &ValueType::Int(range),
                     references,
                     selectors,
+                    lowered,
                     ctx,
                 );
             }
         }
-        self.value_domain_with_clock_selectors(&field.value_type, references, selectors, ctx)
+        self.action_value_domain(&field.value_type, references, selectors, lowered, ctx)
     }
 
     /// The FSpec FR-331 member domain key of `field` of an object of
@@ -6209,6 +6232,26 @@ impl<'a> ModelSystem<'a> {
         selectors: Option<&domain::ClockSelectorMaxima>,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_value_domain(value_type, objects, selectors, false, ctx)
+    }
+
+    fn lowered_value_domain(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_value_domain(value_type, objects, None, true, ctx)
+    }
+
+    fn action_value_domain(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        lowered: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
         let Some(clock_references) = self.clock_references_for(value_type, selectors, ctx)? else {
             return Ok(None);
         };
@@ -6221,7 +6264,12 @@ impl<'a> ModelSystem<'a> {
         };
         let references = domain::ReferenceDomains::plain(objects, &clock_references, ctx)
             .with_tester_quantities(self.tester_quantities());
-        domain::Domain::of_bounded_with_references(
+        let construct = if lowered {
+            domain::Domain::of_bounded_for_lowered_action
+        } else {
+            domain::Domain::of_bounded_with_references
+        };
+        construct(
             value_type,
             &references,
             self.types,

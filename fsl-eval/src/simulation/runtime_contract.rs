@@ -569,6 +569,14 @@ impl ActionOccurrence {
         binding: u64,
         parent_id: super::NativeParentOrdinal,
     ) -> Option<usize> {
+        usize::try_from(self.position_in(binding, parent_id)?).ok()
+    }
+
+    pub(super) fn position_in(
+        self,
+        binding: u64,
+        parent_id: super::NativeParentOrdinal,
+    ) -> Option<u128> {
         match self.0 {
             OccurrenceSource::General {
                 relation,
@@ -576,7 +584,7 @@ impl ActionOccurrence {
                 ordinal,
                 enabled: true,
                 ..
-            } if relation == binding && parent == parent_id => usize::try_from(ordinal.0).ok(),
+            } if relation == binding && parent == parent_id => Some(ordinal.0),
             _ => None,
         }
     }

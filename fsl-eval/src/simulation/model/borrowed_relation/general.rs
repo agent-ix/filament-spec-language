@@ -9,6 +9,7 @@ use std::{
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowBuffer, RowObject, ValueRef};
 use fsl_semantics::model::state::StateField;
@@ -44,7 +45,7 @@ pub(in crate::simulation) use preflight::StagedStep;
 
 pub(super) struct PreparedActions<'s> {
     actions: Vec<ActionBinding<'s>>,
-    frame_stride: usize,
+    frame_stride: u128,
 }
 
 struct ActionBinding<'s> {
@@ -52,14 +53,14 @@ struct ActionBinding<'s> {
     receiver: ObjectReference,
     object: RowObject,
     operation: triomphe::Arc<PreparedApplication<'s>>,
-    bindings: Range<usize>,
+    bindings: Range<u128>,
 }
 
 struct PreparedApplication<'s> {
     application: &'s Application<'s>,
     arguments: Vec<Domain>,
     radices: Vec<u128>,
-    binding_count: usize,
+    binding_count: u128,
     creation_slots: Vec<CreationSlot>,
     declaration_predicates: EvaluatedOperationPredicates<'s>,
     implementation: PreparedAction<InterpretedFrame<'s>, lowering::LoweredFrame<'s>>,
@@ -94,6 +95,27 @@ impl<'s> InterpretedFrame<'s> {
 enum InvocationFrame<'a> {
     Interpreted(InterpretedFrame<'a>),
     Compiled(&'a lowering::LoweredFrame<'a>),
+}
+
+impl<'a> InvocationFrame<'a> {
+    fn compiled(self) -> Option<&'a lowering::LoweredFrame<'a>> {
+        match self {
+            Self::Interpreted(_) => None,
+            Self::Compiled(frame) => Some(frame),
+        }
+    }
+}
+
+fn decline_action<T>(
+    decline: &Option<(NativeIrUnsupported, NativeSourceLocus)>,
+) -> Result<Option<T>, NativeIrExportError<ExpansionFailure>> {
+    match decline {
+        Some((kind, locus)) => Err(NativeIrExportError::Unsupported {
+            kind: *kind,
+            locus: locus.clone(),
+        }),
+        None => Ok(None),
+    }
 }
 
 struct CreationSlot {
@@ -151,7 +173,10 @@ impl<'s> PreparedActions<'s> {
         layout: &PackedLayout,
         ctx: &EvalContext<'_>,
         compile_actions: bool,
-    ) -> Result<Option<Self>, ExpansionFailure> {
+    ) -> Result<Option<Self>, NativeIrExportError<ExpansionFailure>> {
+        if compile_actions {
+            lowering::check_effects(system, ctx)?;
+        }
         let mut slots = try_collect(layout.population_references().iter().flat_map(
             |(population, refs)| refs.iter().map(move |reference| (population, reference)),
         ))?;
@@ -161,15 +186,10 @@ impl<'s> PreparedActions<'s> {
                 .then_with(|| r.object_type().cmp(s.object_type()))
         });
         let references = try_collect(slots.iter().map(|(_, reference)| (*reference).clone()))?;
-        let Some(frame_stride) = usize::try_from(system.native_candidate_meter().limit())
-            .ok()
-            .and_then(|limit| limit.checked_add(1))
-        else {
-            return Ok(None);
-        };
+        let frame_stride = u128::from(system.native_candidate_meter().limit()) + 1;
         let mut prepared = BTreeMap::new();
         let mut actions = Vec::new();
-        let mut next = 0usize;
+        let mut next = 0_u128;
         for (population, reference) in slots {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let Some(applications) = system.applications.get(reference.object_type()) else {
@@ -215,7 +235,7 @@ impl<'s> PreparedActions<'s> {
                     .checked_add(operation.binding_count)
                     .filter(|end| end.checked_mul(frame_stride).is_some())
                 else {
-                    return Ok(None);
+                    return lowering::decline_binding(system, application, None, compile_actions);
                 };
                 actions
                     .try_reserve(1)
@@ -239,7 +259,7 @@ impl<'s> PreparedActions<'s> {
     pub(super) fn label(
         &self,
         system: &ModelSystem<'_>,
-        index: usize,
+        index: u128,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, ModelKeyExpansionError> {
         let binding = index / self.frame_stride;
@@ -253,7 +273,7 @@ impl<'s> PreparedActions<'s> {
         .resolve(ctx)
     }
 
-    fn action_at(&self, binding: usize) -> Result<&ActionBinding<'_>, ExpansionFailure> {
+    fn action_at(&self, binding: u128) -> Result<&ActionBinding<'_>, ExpansionFailure> {
         self.actions
             .get(
                 self.actions
@@ -281,23 +301,26 @@ impl<'s> PreparedApplication<'s> {
         references: &[ObjectReference],
         ctx: &EvalContext<'_>,
         compile_actions: bool,
-    ) -> Result<Option<Self>, ExpansionFailure> {
+    ) -> Result<Option<Self>, NativeIrExportError<ExpansionFailure>> {
         let mut arguments = Vec::new();
         let mut radices = Vec::new();
-        let mut binding_count = 1usize;
-        for (_, ty) in application.declaration.parameters() {
-            if !loan_type(ty) {
-                return Ok(None);
-            }
-            let Some(domain) = system.value_domain(ty, references, ctx)? else {
-                return Ok(None);
+        let mut binding_count = 1_u128;
+        for (name, ty) in application.declaration.parameters() {
+            let domain = if loan_type(ty, compile_actions) {
+                if compile_actions {
+                    system.lowered_value_domain(ty, references, ctx)?
+                } else {
+                    system.value_domain(ty, references, ctx)?
+                }
+            } else {
+                None
+            };
+            let Some(domain) = domain else {
+                return lowering::decline_binding(system, application, Some(name), compile_actions);
             };
             let radix = domain.len(ctx).map_err(construction_stop)?;
-            let Some(product) = usize::try_from(radix)
-                .ok()
-                .and_then(|radix| binding_count.checked_mul(radix))
-            else {
-                return Ok(None);
+            let Some(product) = binding_count.checked_mul(radix) else {
+                return lowering::decline_binding(system, application, Some(name), compile_actions);
             };
             binding_count = product;
             radices.try_reserve(1).map_err(|_| allocation::<u128>())?;
@@ -307,16 +330,18 @@ impl<'s> PreparedApplication<'s> {
             radices.push(radix);
             arguments.push(domain);
         }
-        if let Some(ty) = application.declaration.result() {
-            if !loan_type(ty) || system.value_domain(ty, references, ctx)?.is_none() {
-                return Ok(None);
-            }
-        }
         let effect = application.declaration.effect();
         let creatable = system
             .creatable_types(effect, ctx.bounds(), ctx.builder())
             .map_err(ExpansionFailure::from_stop)?;
         let Some(creation_slots) = creation_slots(system, layout, &creatable, ctx)? else {
+            if compile_actions {
+                return Err(lowering::refusal(
+                    application,
+                    &application.key,
+                    NativeIrUnsupported::Frame,
+                ));
+            }
             return Ok(None);
         };
         let implementation = if compile_actions && binding_count != 0 {
@@ -327,7 +352,12 @@ impl<'s> PreparedApplication<'s> {
                 decline: None,
             }
         };
-        if let PreparedAction::Interpreted { kernel, .. } = &implementation {
+        if let PreparedAction::Interpreted { kernel, decline } = &implementation {
+            if let Some(ty) = application.declaration.result() {
+                if !loan_type(ty, false) || system.value_domain(ty, references, ctx)?.is_none() {
+                    return decline_action(decline);
+                }
+            }
             // The interpreter still needs an exact row domain for every write
             // or a checked defining assignment that supplies its value.
             for candidate in references {
@@ -342,7 +372,7 @@ impl<'s> PreparedApplication<'s> {
                         && !(kernel.narrow && frames::can_solve_without_domain(field))
                         && system.field_domain(ty, field, references, ctx)?.is_none()
                     {
-                        return Ok(None);
+                        return decline_action(decline);
                     }
                 }
             }
@@ -368,33 +398,38 @@ impl<'s> PreparedApplication<'s> {
         receiver_type: &DeclarationKey,
         references: &[ObjectReference],
         ctx: &EvalContext<'_>,
-    ) -> Result<PreparedAction<InterpretedFrame<'s>, lowering::LoweredFrame<'s>>, ExpansionFailure>
-    {
-        let kind = if application.declaration.effect().is_empty() {
-            NativeIrUnsupported::NoActionFrame
-        } else {
-            if let Some(frame) = lowering::LoweredFrame::compile(
-                system,
-                application,
-                receiver_type,
-                references,
-                ctx,
-            )? {
-                return Ok(PreparedAction::Compiled(frame));
-            }
-            NativeIrUnsupported::Frame
-        };
-        Ok(PreparedAction::Interpreted {
-            kernel: InterpretedFrame::bind(application),
-            decline: Some((
-                kind,
+    ) -> Result<
+        PreparedAction<InterpretedFrame<'s>, lowering::LoweredFrame<'s>>,
+        NativeIrExportError<ExpansionFailure>,
+    > {
+        let decline = if application.declaration.effect().is_empty()
+            && application.declaration.result().is_none()
+        {
+            (
+                NativeIrUnsupported::NoActionFrame,
                 NativeSourceLocus {
                     declaration: application.key.clone(),
                     node: NativeIrNodeIdentity::Declaration(application.key.clone()),
                     artifact_id: None,
                     coordinates: None,
                 },
-            )),
+            )
+        } else {
+            match lowering::LoweredFrame::compile(
+                system,
+                application,
+                receiver_type,
+                references,
+                ctx,
+            ) {
+                Ok(frame) => return Ok(PreparedAction::Compiled(frame)),
+                Err(NativeIrExportError::Unsupported { kind, locus }) => (kind, locus),
+                Err(error) => return Err(error),
+            }
+        };
+        Ok(PreparedAction::Interpreted {
+            kernel: InterpretedFrame::bind(application),
+            decline: Some(decline),
         })
     }
 
@@ -483,19 +518,20 @@ fn creation_slots(
     Ok(Some(slots))
 }
 
-fn loan_type(ty: &ValueType) -> bool {
-    matches!(
-        loan_payload_type(ty),
+fn loan_type(ty: &ValueType, lowered: bool) -> bool {
+    match loan_payload_type(ty) {
         ValueType::Boolean
-            | ValueType::Integer
-            | ValueType::Int(_)
-            | ValueType::Enum(_)
-            | ValueType::Float(_)
-            | ValueType::Reference(_)
-            | ValueType::String
-            | ValueType::Text(_)
-            | ValueType::Bytes
-    )
+        | ValueType::Integer
+        | ValueType::Int(_)
+        | ValueType::Enum(_)
+        | ValueType::Float(_)
+        | ValueType::Reference(_)
+        | ValueType::String
+        | ValueType::Text(_)
+        | ValueType::Bytes => true,
+        ValueType::Composite(_) | ValueType::Collection(_) | ValueType::Map(_) => lowered,
+        _ => false,
+    }
 }
 
 fn loan_payload_type(mut ty: &ValueType) -> &ValueType {
@@ -529,10 +565,10 @@ impl ActionBinding<'_> {
 
     fn arguments_at(
         &self,
-        binding: usize,
+        binding: u128,
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<(String, Value)>, ExpansionFailure> {
-        let mut rank = (binding - self.bindings.start) as u128;
+        let mut rank = binding - self.bindings.start;
         let mut arguments = Vec::new();
         for (((name, _), domain), radix) in self
             .application
@@ -554,8 +590,8 @@ impl ActionBinding<'_> {
         Ok(arguments)
     }
 
-    fn ranks(&self, binding: usize) -> Vec<NativeRank> {
-        let mut rank = (binding - self.bindings.start) as u128;
+    fn ranks(&self, binding: u128) -> Vec<NativeRank> {
+        let mut rank = binding - self.bindings.start;
         let mut ranks: Vec<_> = self
             .radices
             .iter()
@@ -728,7 +764,7 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         out: &mut RowBuffer,
         sink: &mut S,
-        ordinal: usize,
+        ordinal: u128,
     ) -> Result<ExpansionSummary, S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         sink.preflight_complete(eval)?;
@@ -742,7 +778,7 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         out: &mut RowBuffer,
         sink: &mut S,
-        ordinal: usize,
+        ordinal: u128,
         expected: Option<&order::EdgeKey>,
     ) -> Result<ExpansionSummary, S::Error> {
         let summary = self.traverse_general(
@@ -834,11 +870,24 @@ impl BorrowedRelation<'_, '_> {
             let bindings = selected.map_or_else(|| action.bindings.clone(), |rank| rank..rank + 1);
             for rank in bindings {
                 let arguments = action.arguments_at(rank, eval)?;
-                if arguments.iter().any(|(_, value)| {
-                    super::origins::optional_reference(value).is_some_and(|(reference, _)| {
-                        !members.iter().any(|(_, member)| *member == reference)
-                    })
-                }) {
+                let mut live_arguments = true;
+                for (_, value) in &arguments {
+                    let live = |reference: &ObjectReference| {
+                        members.iter().any(|(_, member)| *member == reference)
+                    };
+                    let admitted = super::origins::visit_references(
+                        value,
+                        self.system.types,
+                        false,
+                        eval,
+                        |reference, _| Ok(live(reference)),
+                    )?;
+                    if !admitted {
+                        live_arguments = false;
+                        break;
+                    }
+                }
+                if !live_arguments {
                     continue;
                 }
                 traversal.candidates.advance(eval)?;
@@ -868,7 +917,7 @@ impl BorrowedRelation<'_, '_> {
 struct Invocation<'a> {
     action: &'a ActionBinding<'a>,
     frame: InvocationFrame<'a>,
-    rank: usize,
+    rank: u128,
     arguments: &'a [(String, Value)],
     observations: &'a RowObservations<'a>,
 }
@@ -891,13 +940,33 @@ impl Invocation<'_> {
         }
         let result = if let Some(ty) = application.declaration.result() {
             let references = try_collect(live.iter().map(|(_, reference)| (*reference).clone()))?;
-            let Some(domain) = system.value_domain(ty, &references, ctx)? else {
-                return Ok(None);
-            };
-            let Some(first) = domain.nth(0, ctx).map_err(construction_stop)? else {
-                return Ok(None);
-            };
-            Some(first)
+            if let Some(results) = self
+                .frame
+                .compiled()
+                .and_then(|lowered| lowered.results.as_ref())
+            {
+                let Some(first) = results.get(0) else {
+                    return Ok(None);
+                };
+                Some(
+                    first
+                        .checked_copy(ctx.bounds())
+                        .map_err(ExpansionFailure::from_stop)?,
+                )
+            } else {
+                let domain = if self.frame.compiled().is_some() {
+                    system.lowered_value_domain(ty, &references, ctx)?
+                } else {
+                    system.value_domain(ty, &references, ctx)?
+                };
+                let Some(domain) = domain else {
+                    return Ok(None);
+                };
+                let Some(first) = domain.nth(0, ctx).map_err(construction_stop)? else {
+                    return Ok(None);
+                };
+                Some(first)
+            }
         } else {
             None
         };
@@ -947,7 +1016,7 @@ enum Distribution<'a, S> {
     Replay {
         sink: &'a mut S,
         context: &'a ObservationContext<'a>,
-        ordinal: usize,
+        ordinal: u128,
         expected: Option<&'a order::EdgeKey>,
     },
 }
@@ -957,7 +1026,7 @@ impl<S> Distribution<'_, S> {
         matches!(self, Self::Findings(_))
     }
 
-    fn ordinal(&self) -> Option<usize> {
+    fn ordinal(&self) -> Option<u128> {
         match self {
             Self::Replay { ordinal, .. } => Some(*ordinal),
             _ => None,
@@ -988,16 +1057,16 @@ struct Traversal<'a, 's, 'm, 'output, S> {
     candidates: NativeCandidateMeter,
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
-    stride: usize,
+    stride: u128,
 }
 
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
-    fn occurrence(&self, ordinal: usize) -> ActionOccurrence {
+    fn occurrence(&self, ordinal: u128) -> ActionOccurrence {
         ActionOccurrence::general(
             self.relation.binding,
             self.parent_id,
             self.visit,
-            NativeRowOrdinal(ordinal as u128),
+            NativeRowOrdinal(ordinal),
         )
     }
 
@@ -1041,7 +1110,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             probe.borrowed_operation(compiled);
         }
         let narrowing = invocation.narrowing(system, live, eval)?;
-        let mut local = 0usize;
+        let mut local = 0_u128;
         let membership = Membership::of(system, &invocation, live, eval)?;
         let mut deletion_radices = Scratch::default();
         let mut deletion_digits = Scratch::default();
@@ -1102,8 +1171,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 let selected_frame = if let Some(choice) = selected {
                     let rank = choice - local;
                     let width = frame.width();
-                    if width <= rank as u128 {
-                        local += width as usize;
+                    if width <= rank {
+                        local += width;
                         continue;
                     }
                     Some(rank)
@@ -1159,7 +1228,13 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         )?;
                         out.try_row(layout.row_schema()).map_err(|_| stop(BROKEN))?
                     };
-                    if !surviving_references_are_live(system, layout, post, eval)? {
+                    if !surviving_references_are_live(
+                        system,
+                        layout,
+                        post,
+                        &frame.references,
+                        eval,
+                    )? {
                         if selected.is_some() {
                             return Ok(());
                         }
@@ -1205,36 +1280,71 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         post: RowRef<'_>,
         effects: FrameEffects<'_>,
         references: &[ObjectReference],
-        ordinal: usize,
-        choice: usize,
+        ordinal: u128,
+        choice: u128,
         transition: &mut Option<Arc<[u8]>>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let system = self.relation.system;
         let action = invocation.action;
         let result = action.application.declaration.result();
-        let results = result
-            .map(|result| system.value_domain(result, references, eval))
-            .transpose()?
-            .flatten();
-        let count = results
-            .as_ref()
-            .map(|domain| domain.len(eval))
-            .transpose()
-            .map_err(construction_stop)?
-            .unwrap_or(u128::from(result.is_none()));
+        let compiled = invocation.frame.compiled();
+        let constants = compiled.and_then(|lowered| lowered.results.as_ref());
+        let results = match (result, constants, compiled) {
+            (Some(ty), None, Some(_)) => system.lowered_value_domain(ty, references, eval)?,
+            (Some(ty), None, None) => system.value_domain(ty, references, eval)?,
+            _ => None,
+        };
+        let dynamic_order = if compiled.is_some() {
+            results
+                .as_ref()
+                .map(|domain| frames::ordered_domain_results(domain, system.typing(), eval))
+                .transpose()?
+        } else {
+            None
+        };
+        let ordered = constants.or(dynamic_order.as_ref());
+        let count = match ordered {
+            Some(values) => values.len() as u128,
+            None => results
+                .as_ref()
+                .map(|domain| domain.len(eval))
+                .transpose()
+                .map_err(construction_stop)?
+                .unwrap_or(u128::from(result.is_none())),
+        };
         let occurrence = self.occurrence(ordinal);
         let mut rejected = None;
         for rank in 0..count {
             if result.is_some() {
                 self.candidates.advance(eval)?;
             }
-            let selected_result = results
-                .as_ref()
-                .map(|domain| domain.nth(rank, eval))
-                .transpose()
-                .map_err(construction_stop)?
-                .flatten();
+            let selected_result = match ordered {
+                Some(values) => values
+                    .get(rank as usize)
+                    .map(|value| value.checked_copy(eval.bounds()))
+                    .transpose()
+                    .map_err(ExpansionFailure::from_stop)?,
+                None => results
+                    .as_ref()
+                    .map(|domain| domain.nth(rank, eval))
+                    .transpose()
+                    .map_err(construction_stop)?
+                    .flatten(),
+            };
+            if constants.is_some() {
+                if let Some(result) = &selected_result {
+                    if !super::origins::visit_references(
+                        result,
+                        system.types,
+                        false,
+                        eval,
+                        |reference, _| Ok(references.contains(reference)),
+                    )? {
+                        continue;
+                    }
+                }
+            }
             let verdict = evaluate(
                 self.relation,
                 invocation,
@@ -1335,6 +1445,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         self.parent,
                         context,
                         layout,
+                        system.types,
                         label,
                         unchanged,
                         eval,
@@ -1413,8 +1524,12 @@ fn surviving_references_are_live(
     system: &ModelSystem<'_>,
     layout: &PackedLayout,
     row: RowRef<'_>,
+    live: &[ObjectReference],
     ctx: &EvalContext<'_>,
 ) -> Result<bool, ExpansionFailure> {
+    if !layout.has_reference_fields() {
+        return Ok(true);
+    }
     for (population, references) in layout.population_references() {
         for reference in references {
             if !super::observation::active(layout, row, population, reference)? {
@@ -1423,10 +1538,13 @@ fn surviving_references_are_live(
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
             for field in fields.iter() {
-                if !matches!(
-                    loan_payload_type(&field.value_type),
-                    ValueType::Reference(_)
-                ) {
+                let contains_references = super::super::packed::checked_type_has_references(
+                    &field.value_type,
+                    system.types,
+                    ctx.bounds(),
+                )
+                .map_err(read_failure)?;
+                if !contains_references {
                     continue;
                 }
                 let id = layout
@@ -1436,28 +1554,13 @@ fn surviving_references_are_live(
                     .materialize_field(row, &layout.field(id).map_err(read_failure)?, ctx)
                     .map_err(read_failure)?;
                 if let FieldValue::Present(value) = value {
-                    let Some((target, _)) = super::origins::optional_reference(&value) else {
-                        continue;
-                    };
-                    let mut target_is_live = false;
-                    for (target_population, candidates) in layout.population_references() {
-                        for candidate in candidates {
-                            if candidate == target
-                                && super::observation::active(
-                                    layout,
-                                    row,
-                                    target_population,
-                                    candidate,
-                                )?
-                            {
-                                target_is_live = true;
-                                break;
-                            }
-                        }
-                        if target_is_live {
-                            break;
-                        }
-                    }
+                    let target_is_live = super::origins::visit_references(
+                        &value,
+                        system.types,
+                        false,
+                        ctx,
+                        |target, _| Ok(live.contains(target)),
+                    )?;
                     if !target_is_live {
                         return Ok(false);
                     }
@@ -1749,7 +1852,11 @@ impl<'a> Frame<'a> {
         let action = invocation.action;
         let mut dimensions = Scratch::default();
         let mut enumerate = false;
-        let scope = frames::NarrowScope::Rows(ctx);
+        let scope = if invocation.frame.compiled().is_some() {
+            frames::NarrowScope::LoweredRows(ctx, system.native_candidate_meter().limit())
+        } else {
+            frames::NarrowScope::Rows(ctx)
+        };
         for &(population, reference) in members.iter() {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let member = (population, reference);
@@ -1848,7 +1955,7 @@ impl<'a> Frame<'a> {
     fn choices<'b>(
         &'b self,
         lowered: bool,
-        selected: Option<usize>,
+        selected: Option<u128>,
         digits: &'b mut Scratch<u128>,
         ctx: &EvalContext<'_>,
     ) -> Result<FrameChoices<'b>, ExpansionFailure> {
@@ -1862,7 +1969,7 @@ impl<'a> Frame<'a> {
         }
         digits.resize(self.radices.len(), 0, ctx)?;
         if let Some(rank) = selected {
-            let mut rank = rank as u128;
+            let mut rank = rank;
             for (digit, radix) in digits
                 .as_mut_slice()
                 .iter_mut()
@@ -1974,7 +2081,7 @@ struct StepLoan<'a> {
     post: RowRef<'a>,
     effects: FrameEffects<'a>,
     occurrence: ActionOccurrence,
-    choice: usize,
+    choice: u128,
     result: Option<&'a Value>,
     origins: Option<&'a fsl_semantics::model::object_environment::ReferenceOriginIndices>,
 }
@@ -1986,6 +2093,7 @@ impl StepLoan<'_> {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         layout: &PackedLayout,
+        types: &TypeEnvironment,
         label: &dyn TransitionLabel,
         unchanged: bool,
         eval: &mut EvalContext<'_>,
@@ -1996,14 +2104,14 @@ impl StepLoan<'_> {
         let loans = try_collect(
             exact_arguments
                 .iter()
-                .map(|(_, value)| ValueLoan::new(layout, value, eval)),
+                .map(|(_, value)| ValueLoan::new(layout, types, value, eval)),
         )?
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
         let arguments = try_collect(loans.iter().map(ValueLoan::view))?;
         let result = self
             .result
-            .map(|value| ValueLoan::new(layout, value, eval))
+            .map(|value| ValueLoan::new(layout, types, value, eval))
             .transpose()?;
         let ranks = action.ranks(self.invocation.rank);
         let effects = try_collect(self.effects.updates())?;
@@ -2016,7 +2124,7 @@ impl StepLoan<'_> {
             exact_arguments,
             argument_ranks: &ranks,
             occurrence: self.occurrence,
-            choice: NativeRank::Present(self.choice as u128),
+            choice: NativeRank::Present(self.choice),
             result: result.as_ref().map(ValueLoan::view),
             exact_result: self.result,
             effects: &effects,
@@ -2042,12 +2150,16 @@ enum ValueLoan<'a> {
     Borrowed(ValueRef<'a>),
     Enumeration(Vec<u8>, u32),
     Reference(&'a PackedLayout, &'a ObjectReference, Vec<u8>),
+    Record(Vec<u8>),
+    Tuple(Vec<u8>),
+    Union(Vec<u8>, u128),
 }
 
 impl<'a> ValueLoan<'a> {
     #[implements("FR-1070-AC-13", "FR-1097-AC-9")]
     fn new(
         layout: &'a PackedLayout,
+        types: &TypeEnvironment,
         value: &'a Value,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
@@ -2082,6 +2194,45 @@ impl<'a> ValueLoan<'a> {
             Value::String(value) => ValueRef::String(value.as_str()),
             Value::Text(value) => ValueRef::Text(value.retained()),
             Value::Bytes(value) => ValueRef::Bytes(value.as_slice()),
+            Value::Composite(value) => {
+                let declaration = types
+                    .composites()
+                    .find(|declaration| declaration.key() == *value.declaration())
+                    .ok_or_else(|| stop(BROKEN))?;
+                let identity =
+                    PackedLayout::node_identity_bytes(value.declaration(), eval.bounds())
+                        .map_err(read_failure)?;
+                return match declaration.shape() {
+                    CompositeShape::Record(_) => Ok(Self::Record(identity)),
+                    CompositeShape::Tuple(_) => Ok(Self::Tuple(identity)),
+                    CompositeShape::Union(_) => Err(stop(BROKEN)),
+                };
+            }
+            Value::Union(value) => {
+                let declaration = types
+                    .composites()
+                    .find(|declaration| declaration.key() == *value.declaration())
+                    .ok_or_else(|| stop(BROKEN))?;
+                let CompositeShape::Union(members) = declaration.shape() else {
+                    return Err(stop(BROKEN));
+                };
+                let ordinal = members
+                    .iter()
+                    .position(|member| member.identifier() == value.member().identifier())
+                    .ok_or_else(|| stop(BROKEN))?;
+                return Ok(Self::Union(
+                    PackedLayout::node_identity_bytes(value.declaration(), eval.bounds())
+                        .map_err(read_failure)?,
+                    ordinal as u128,
+                ));
+            }
+            Value::Collection(value) => ValueRef::Collection {
+                kind: value.collection_type().kind(),
+                length: u64::try_from(value.elements().len()).map_err(|_| stop(BROKEN))?,
+            },
+            Value::Map(value) => ValueRef::Map {
+                length: u64::try_from(value.entries().len()).map_err(|_| stop(BROKEN))?,
+            },
             _ => return Err(stop(BROKEN)),
         };
         Ok(Self::Borrowed(view))
@@ -2097,6 +2248,12 @@ impl<'a> ValueLoan<'a> {
             Self::Reference(layout, reference, identity) => {
                 ValueRef::Reference(layout.reference_view(reference, identity))
             }
+            Self::Record(declaration) => ValueRef::Record { declaration },
+            Self::Tuple(declaration) => ValueRef::Tuple { declaration },
+            Self::Union(declaration, member) => ValueRef::Union {
+                declaration,
+                member: *member,
+            },
         }
     }
 }

@@ -370,6 +370,9 @@ fn domain_len_recursive(domain: &Domain, cache: &mut TextCache, ctx: &EvalContex
         Domain::Reference(objects) => objects.len() as u128,
         Domain::ClockReference(references) => references.len() as u128,
         Domain::Listed(values) => values.len() as u128,
+        Domain::Binary64 | Domain::Map { .. } => {
+            unreachable!("the recursive oracle has no lowered action mode")
+        }
         Domain::CarriedQuantity(_) => unreachable!("the recursive oracle has no tester mode"),
         Domain::Space(space) => space_len_recursive(space, ctx),
         Domain::Sequence {
@@ -453,6 +456,9 @@ fn domain_nth_recursive(
         }
         Domain::Listed(values) => {
             Values::new(ctx).copied_value(values.get(usize::try_from(index).ok()?)?)
+        }
+        Domain::Binary64 | Domain::Map { .. } => {
+            unreachable!("the recursive oracle has no lowered action mode")
         }
         Domain::CarriedQuantity(_) => unreachable!("the recursive oracle has no tester mode"),
         Domain::Space(space) => space_nth_recursive(space, index, ctx),
