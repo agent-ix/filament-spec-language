@@ -5596,6 +5596,7 @@ mod package_admission_tests {
         CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure,
     };
     use fsl_replay_base::test_support::prelude::*;
+    use ix_trace_rs::trace;
 
     struct IdentityLetters {
         values: Vec<bool>,
@@ -5629,7 +5630,7 @@ mod package_admission_tests {
         }
     }
 
-    #[ix_trace_rs::trace("FR-643-AC-29", "FR-966-AC-4")]
+    #[trace("FR-643-AC-29", "FR-966-AC-4", "FR-966-AC-5")]
     #[test]
     fn owned_and_borrowed_cutoff_runs_keep_identity_and_retained_witness() {
         use fsl_eval::temporal::{ResultIdentity, WindowVerdict};
