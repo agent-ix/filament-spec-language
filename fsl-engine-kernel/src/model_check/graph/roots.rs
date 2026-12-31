@@ -190,9 +190,11 @@ impl Seeds {
             #[cfg(all(test, feature = "test-support"))]
             self.keys.assert_disk_offsets(roots.len());
         }
-        // The discovery store begins with the admitted prefix, not the
-        // temporary all-root index used to coalesce fingerprint collisions.
-        self.known.reset_root_index()?;
+        // Keep the canonical digest index after fingerprint coalescing so
+        // graph discovery can reject later roots with the same fingerprint.
+        if width == 0 {
+            self.known.reset_root_index()?;
+        }
         Ok(())
     }
 

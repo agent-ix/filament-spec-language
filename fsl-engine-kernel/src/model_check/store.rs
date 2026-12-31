@@ -417,15 +417,13 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
     /// Read an ordered prefix of queued state IDs without consuming it.
     pub fn queued_front(&self, max_items: usize) -> Result<Vec<StoreProductStateId>, StoreError> {
         let mut ids = Vec::new();
-        ids.try_reserve(max_items).map_err(|_| {
-            StoreError::allocation(
-                max_items.saturating_mul(std::mem::size_of::<StoreProductStateId>()),
-            )
-        })?;
         for ordinal in 0..max_items {
             let Some(id) = self.queued_at(ordinal)? else {
                 break;
             };
+            ids.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<StoreProductStateId>())
+            })?;
             ids.push(id);
         }
         Ok(ids)
@@ -2166,6 +2164,7 @@ mod tests {
         assert_eq!(storage.store, "seen-set");
         assert_eq!(storage.operation, "read");
         assert_eq!(store.backend_len(), 1);
+        fsl_replay_base::model_check::spill::inject_failure_once("seen-set", "read");
         assert!(store.with_key(root, |_| Ok(())).is_err());
     }
 
