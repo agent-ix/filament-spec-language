@@ -433,7 +433,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
                     .context_with_origins(
                         fsl_eval::simulation::NativeParentOrdinal(ordinal as u128),
                         parent_row,
-                        origins.as_ref(),
+                        &origins,
                     )
                     .map_err(DiscoveryError::Projection)?;
                 let mut publisher = ParentPublisher {
@@ -446,7 +446,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
                     parent,
                     parent_row,
                 };
-                visit(parent_row, context, &mut publisher)
+                visit(parent_row, context, &mut publisher).map_err(DiscoveryError::Callback)
             })
             .map_err(DiscoveryError::Row)?;
         result
@@ -714,6 +714,7 @@ mod tests {
         with_ctx(|ctx| {
             let root_state = system
                 .initial(ctx)
+                .expect("initial states enumerate")
                 .into_iter()
                 .next()
                 .expect("one initial state");
