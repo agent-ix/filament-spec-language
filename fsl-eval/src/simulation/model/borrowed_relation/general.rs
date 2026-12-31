@@ -220,7 +220,7 @@ fn creation_slots(
             for member in &declaration.member_types {
                 let target = system.model.type_identity(member).ok_or_else(|| stop(BROKEN))?;
                 if system.types.conforms(&ty, &target, ctx.bounds(), ctx.builder()).map_err(ExpansionFailure::from_stop)? {
-                    admitted.push(ty.clone());
+                    admitted.push((*ty).clone());
                     break;
                 }
             }
@@ -868,35 +868,16 @@ impl<'a> Membership<'a> {
                 deletions.push((population, reference));
             }
         }
-        if !action.creatable.is_empty() {
-            for (population, keys) in &system.universes {
-                let Some((population, references)) =
-                    layout.population_references().get_key_value(population)
-                else {
-                    continue;
-                };
-                for key in keys {
-                    if live
-                        .iter()
-                        .any(|&(p, object)| p == population && object.object().as_str() == key)
-                    {
-                        continue;
-                    }
-                    let mut choices: Vec<_> = references
-                        .iter()
-                        .filter(|reference| {
-                            reference.object().as_str() == key
-                                && system
-                                    .type_key_of(reference)
-                                    .is_some_and(|ty| action.creatable.contains(ty))
-                        })
-                        .map(|reference| (population, reference))
-                        .collect();
-                    choices.sort_by_key(|(_, reference)| system.type_key_of(reference));
-                    if !choices.is_empty() {
-                        creations.push(choices);
-                    }
-                }
+        for slot in &action.creation_slots {
+            if live.iter().any(|&(population, object)| {
+                population == &slot.population && object.object().as_str() == slot.variants.first().map_or("", |v| v.object().as_str())
+            }) {
+                continue;
+            }
+            let mut choices: Vec<_> = slot.variants.iter().map(|reference| (&slot.population, reference)).collect();
+            choices.sort_by_key(|(_, reference)| system.type_key_of(reference));
+            if !choices.is_empty() {
+                creations.push(choices);
             }
         }
         Ok(Self {

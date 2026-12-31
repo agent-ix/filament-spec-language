@@ -53,15 +53,20 @@ impl ModelSystem<'_> {
         let Some(plan) = self.native_scalar_plan(root, invariant, ctx)? else {
             return Ok(None);
         };
-        let model = &self
-            .native_successors
-            .get()
-            .ok_or_else(|| stop(BROKEN))?
-            .model;
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
-        let Some(mut bound) =
-            bind::Plan::bind(model, &layout, invariant, &Default::default(), ctx.bounds())?
-        else {
+        let mut domains = super::native_export::ResultDomains::new();
+        let model = match self.export_relation(
+            ctx,
+            &mut || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
+            Some(&mut domains),
+        ) {
+            Ok(Some(model)) => model,
+            Ok(None) => return Ok(None),
+            Err(super::NativeIrExportError::Model(error)) => return Err(error.into()),
+            Err(super::NativeIrExportError::Meter(error)) => return Err(error.into()),
+            Err(_) => return Ok(None),
+        };
+        let Some(mut bound) = bind::Plan::bind(&model, &layout, &domains, ctx.bounds())? else {
             return Ok(None);
         };
         if bound
@@ -117,7 +122,7 @@ impl ModelSystem<'_> {
         Ok(Some(NativeScalarRelation {
             binding: next_binding().ok_or_else(|| stop(BROKEN))?,
             owner: &self.observation_owner,
-            model,
+            model: self.native_successors.get().ok_or_else(|| stop(BROKEN))?.model.as_ref(),
             plan,
             layout,
             bound,

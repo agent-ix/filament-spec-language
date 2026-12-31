@@ -165,7 +165,7 @@ impl FieldRead<'_, '_> {
                         .try_reserve(count)
                         .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                     for _ in 1..count {
-                        values.push(value.checked_copy(bounds, storage).map_err(RowLayoutError::stopped)?);
+                        values.push(value.checked_copy(bounds).map_err(RowLayoutError::stopped)?);
                     }
                     values.push(value);
                     Ok(())
