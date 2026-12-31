@@ -30,6 +30,7 @@ pub struct ProtocolMonitorLimits {
 }
 
 impl Default for ProtocolMonitorLimits {
+    #[implements("FR-895-AC-69")]
     fn default() -> Self {
         Self {
             retained_positions: 1 << 20,
