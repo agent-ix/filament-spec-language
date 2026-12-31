@@ -426,8 +426,11 @@ fn compiled_predicate_checks_the_observation_value_limits() {
 #[trace("FR-1070-AC-2", "FR-1097-AC-10")]
 fn declaration_contracts_and_predicates_with_arguments_bind_exactly() {
     use crate::graph_world::{Field, Model, Object, Operation, World};
+    use crate::model_settle_support::handoff_package;
     use filament_semantic_value::checking::CheckMode;
-    use fsl_eval::simulation::runtime_contract::{ActionKernel, ExpansionScratch};
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use serde_json::{json, Value as Json};
 
     let model = Model {
@@ -472,7 +475,7 @@ fn declaration_contracts_and_predicates_with_arguments_bind_exactly() {
         },
         {
             "identity": "ix://test/counter/Counter/Written", "clauseId": "Written",
-            "language": "filament", "text": "self.value = 1",
+            "language": "filament", "text": "self.value > pre(self.value)",
             "origin": {"source": source}, "sourceSpan": source
         }
     ]);
@@ -487,12 +490,31 @@ fn declaration_contracts_and_predicates_with_arguments_bind_exactly() {
         &[&counters],
         CheckMode::Linked,
     );
+    let handoff = handoff_package(&world.package, world.packages());
+    let bare = handoff.bare();
+    let package_input = PackageModelInput::of_bounded(
+        &bare,
+        world.packages(),
+        ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    for input in [
+        world.subject(&["c"]).simulation.input,
+        package_input.input(),
+    ] {
+        let mut request = world.subject(&["c"]).simulation;
+        request.input = input.with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+        check_declaration_predicates(request);
+    }
+}
+
+fn check_declaration_predicates(request: fsl_eval::simulation::model::ModelSimulationRequest<'_>) {
+    use fsl_eval::simulation::runtime_contract::{ActionKernel, ExpansionScratch};
+
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let mut request = world.subject(&["c"]).simulation;
-    request.input = request
-        .input
-        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
     let system = ModelSystem::new(request, &mut ctx).unwrap();
     let initial = &system.initial_states(&ctx).unwrap()[0];
     let mut relation = system
@@ -529,41 +551,91 @@ fn declaration_contracts_and_predicates_with_arguments_bind_exactly() {
     let [(_, expected)] = ordinary.successors.as_slice() else {
         panic!("the declaration guard enables only the true argument")
     };
-    let parent = NativeParentOrdinal(0);
-    let mut capture = super::Capture {
-        relation: &relation,
-        parent,
-        edges: Vec::new(),
-        parent_findings: Vec::new(),
-    };
-    relation
-        .root()
-        .with_row_view(|row| {
-            let context = relation.context(parent, row).unwrap();
-            relation
-                .expand(
-                    row,
-                    &context,
-                    &mut ctx,
-                    &mut ExpansionScratch::new(&mut []),
-                    &mut capture,
-                )
-                .unwrap();
-        })
+    let interpreted = system
+        .interpreted_borrowed_relation(initial, "Safe", &mut ctx)
+        .unwrap()
         .unwrap();
-    let [edge] = capture.edges.as_slice() else {
-        panic!("the prepared guards must preserve the declared contract")
-    };
-    assert!(matches!(
-        edge.findings.as_slice(),
-        [fsl_eval::simulation::model::ModelFinding::InvariantViolated { clause, .. }] if clause == "Safe"
-    ));
+    struct Contracts<'a, 's, 'm> {
+        capture: super::Capture<'a, 's, 'm>,
+        events: Vec<String>,
+        enabled: Vec<bool>,
+    }
+    impl SuccessorSink for Contracts<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            self.events.push(format!("{event:?}"));
+            if let ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) = event {
+                let [fsl_eval::simulation::runtime_contract::ValueRef::Bool(argument)] =
+                    step.arguments()
+                else {
+                    panic!("expected one Boolean argument, got {:?}", step.arguments())
+                };
+                self.enabled.push(*argument);
+            }
+            self.capture.observe(event, eval)
+        }
+    }
+    let parent = NativeParentOrdinal(0);
     let expected = system.pack_state(expected, &ctx).unwrap().unwrap();
     let key = expected
         .with_row_view(|row| relation.canonical_key_bytes(row, &mut ctx))
         .unwrap()
         .unwrap();
-    assert_eq!(edge.post_key, key);
+    let captures =
+        [("lowered", &relation), ("interpreted", &interpreted)].map(|(route, relation)| {
+            let mut output = Contracts {
+                capture: super::Capture {
+                    relation,
+                    parent,
+                    edges: Vec::new(),
+                    parent_findings: Vec::new(),
+                },
+                events: Vec::new(),
+                enabled: Vec::new(),
+            };
+            relation
+                .root()
+                .with_row_view(|row| {
+                    let context = relation.context(parent, row).unwrap();
+                    relation
+                        .expand(
+                            row,
+                            &context,
+                            &mut ctx,
+                            &mut ExpansionScratch::new(&mut []),
+                            &mut output,
+                        )
+                        .unwrap();
+                })
+                .unwrap();
+            (route, output)
+        });
+    for (route, output) in &captures {
+        assert_eq!(
+            output.enabled,
+            [true],
+            "{route}: {:?}",
+            captures
+                .each_ref()
+                .map(|(route, capture)| (*route, &capture.events))
+        );
+        let [edge] = output.capture.edges.as_slice() else {
+            panic!(
+                "the {route} guards must preserve the declared contract: {:?}",
+                output.events
+            )
+        };
+        assert!(matches!(
+            edge.findings.as_slice(),
+            [fsl_eval::simulation::model::ModelFinding::InvariantViolated { clause, .. }] if clause == "Safe"
+        ));
+        assert_eq!(edge.post_key, key);
+    }
 }
 
 #[derive(Debug)]
