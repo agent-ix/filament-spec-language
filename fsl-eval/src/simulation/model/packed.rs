@@ -8400,7 +8400,7 @@ mod tests {
             "packed-test".to_owned(),
             ["model", "object_type", "object-type"]
                 .map(|part| filament_exact::PathSegment::Text(part.to_owned()))
-                .to_vec(),
+                .into(),
             0,
             bounds,
             storage,
