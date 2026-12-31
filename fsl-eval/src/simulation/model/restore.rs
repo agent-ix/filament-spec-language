@@ -1217,8 +1217,20 @@ impl ModelSystem<'_> {
             filament_canonical::Limits::new(identity.input_bytes),
         )
         .map_err(|_| bad())?;
+        self.restore_typed_value_bytes(&bytes, expected, ctx)
+    }
+
+    pub(super) fn restore_typed_value_bytes(
+        &self,
+        bytes: &[u8],
+        expected: &ValueType,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Value, ModelRestoreError> {
+        let admission = KeyAdmission::new(ctx);
+        admission.poll()?;
+        let identity = super::identity_limits();
         let document = super::encode::bounded::with_read(identity, ctx, || {
-            filament_canonical::read(&bytes, identity.input_bytes)
+            filament_canonical::read(bytes, identity.input_bytes)
         })?
         .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {

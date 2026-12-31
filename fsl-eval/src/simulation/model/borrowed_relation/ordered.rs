@@ -12,13 +12,13 @@ use super::{stop, EvalContext, ExpansionFailure, NativeRowOrdinal, BROKEN};
 
 pub(super) struct OrderedSuccessors<T> {
     entries: Vec<Successor<T>>,
+    resident_bytes: usize,
 }
 
 struct Successor<T> {
     transition: Arc<[u8]>,
     occurrence: NativeRowOrdinal,
     original: usize,
-    post: Option<CanonicalKeyProjection>,
     data: T,
     _lease: StorageLease,
 }
@@ -27,17 +27,21 @@ impl<T> OrderedSuccessors<T> {
     pub(super) fn new() -> Self {
         Self {
             entries: Vec::new(),
+            resident_bytes: 0,
         }
     }
 
     pub(super) fn needs_run(&self, next_payload: usize, eval: &EvalContext<'_>) -> bool {
-        let needed = std::mem::size_of::<Successor<T>>()
-            .saturating_add(next_payload)
-            .saturating_add(super::ordered_runs::OrderedRuns::WORKSPACE_BYTES)
-            as u64;
+        const PREFERRED_MEMORY_BYTES: usize = 32 * 1024;
+        let entry = std::mem::size_of::<Successor<T>>().saturating_add(next_payload);
+        let needed = entry.saturating_add(super::ordered_runs::OrderedRuns::WORKSPACE_BYTES) as u64;
         !self.entries.is_empty()
-            && (self.entries.len() == super::ordered_runs::TILE_ROWS
+            && (self.resident_bytes.saturating_add(entry) > PREFERRED_MEMORY_BYTES
                 || eval.builder().bound().saturating_sub(eval.builder().live()) < needed)
+    }
+
+    pub(super) fn account_payload(&mut self, bytes: usize) {
+        self.resident_bytes = self.resident_bytes.saturating_add(bytes);
     }
 
     pub(super) fn into_unsorted(self) -> impl Iterator<Item = (Arc<[u8]>, NativeRowOrdinal, T)> {
@@ -69,10 +73,10 @@ impl<T> OrderedSuccessors<T> {
             transition,
             occurrence,
             original: self.entries.len(),
-            post: None,
             data: prepare()?,
             _lease: lease,
         });
+        self.account_payload(bytes);
         Ok(())
     }
 
@@ -94,15 +98,7 @@ impl<T> OrderedSuccessors<T> {
             .chunk_by_mut(|left, right| left.transition == right.transition)
         {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            if group.len() > 1 {
-                for item in group.iter_mut() {
-                    item.post = Some(project(&item.data, eval)?);
-                }
-                order_post_keys(group, eval)?;
-                for item in group {
-                    item.post = None;
-                }
-            }
+            order_post_keys(group, eval, &mut project)?;
         }
         for item in self.entries {
             emit(item.data, &item.transition, eval)?;
@@ -115,17 +111,21 @@ impl<T> OrderedSuccessors<T> {
 /// failure before lending a step to the sink.
 fn order_post_keys<T>(
     items: &mut [Successor<T>],
-    eval: &EvalContext<'_>,
+    eval: &mut EvalContext<'_>,
+    project: &mut impl FnMut(
+        &T,
+        &mut EvalContext<'_>,
+    ) -> Result<CanonicalKeyProjection, ExpansionFailure>,
 ) -> Result<(), ExpansionFailure> {
     for next in 1..items.len() {
         let item = &items[next];
-        let post = item.post.as_ref().ok_or_else(|| stop(BROKEN))?;
+        let post = project(&item.data, eval)?;
         let (mut left, mut right) = (0, next);
         while left < right {
             let middle = left + (right - left) / 2;
             let other = &items[middle];
-            let other_post = other.post.as_ref().ok_or_else(|| stop(BROKEN))?;
-            let order = compare_post_keys(post, other_post, eval)?
+            let other_post = project(&other.data, eval)?;
+            let order = compare_post_keys(&post, &other_post, eval)?
                 .then_with(|| item.occurrence.cmp(&other.occurrence))
                 .then_with(|| item.original.cmp(&other.original));
             if order.is_lt() {

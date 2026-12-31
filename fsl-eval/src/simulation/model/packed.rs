@@ -22,7 +22,8 @@ use filament_semantic_value::relationship_extent::TypeEnvironmentOwner;
 use fsl_eval_kernel::model_rows::ModelRowArena;
 use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
 use fsl_eval_kernel::row_view::{
-    FieldId, PayloadIssuer, RowBuffer, RowRef, RowReference, RowReferenceUniverse, RowSchema,
+    FieldId, PayloadIssuer, RowBuffer, RowBufferError, RowRef, RowReference, RowReferenceUniverse,
+    RowSchema,
 };
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
@@ -3166,6 +3167,14 @@ impl PackedLayout {
     #[must_use]
     pub fn row_schema(&self) -> RowSchema {
         self.schema.row
+    }
+
+    pub(super) fn reopen_scratch_row<'a>(
+        &self,
+        fixed: &[u8],
+        payloads: impl IntoIterator<Item = (&'a [u8], &'a [(usize, filament_exact::UniverseId)])>,
+    ) -> Result<RowBuffer, RowBufferError> {
+        self.schema.payload_issuer.reopen_scratch_row(fixed, payloads)
     }
 
     /// Whether this immutable checked layout contains reference-bearing

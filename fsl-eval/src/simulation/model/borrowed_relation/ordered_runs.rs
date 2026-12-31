@@ -22,11 +22,24 @@ const LEVELS: usize = usize::BITS as usize;
 #[cfg(test)]
 thread_local! {
     static RUNS_OPENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SCRATCH_DENIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 pub(super) fn take_opened_for_test() -> usize {
     RUNS_OPENED.replace(0)
+}
+
+#[cfg(test)]
+pub(super) fn with_scratch_denied_for_test<T>(denied: bool, run: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SCRATCH_DENIED.set(self.0);
+        }
+    }
+    let _reset = Reset(SCRATCH_DENIED.replace(denied));
+    run()
 }
 
 pub(super) struct OrderedRuns {
@@ -65,7 +78,14 @@ impl OrderedRuns {
     pub(super) const WORKSPACE_BYTES: usize =
         std::mem::size_of::<Self>() + TILE_ROWS * std::mem::size_of::<u64>() + 2 * WINDOW;
 
-    pub(super) fn new(eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
+    pub(super) fn new(eval: &EvalContext<'_>) -> Result<Option<Self>, ExpansionFailure> {
+        #[cfg(test)]
+        if SCRATCH_DENIED.get() {
+            return Ok(None);
+        }
+        let Ok(records) = tempfile::tempfile() else {
+            return Ok(None);
+        };
         let workspace = eval
             .builder()
             .reserve(Self::WORKSPACE_BYTES as u64)
@@ -74,16 +94,15 @@ impl OrderedRuns {
         pending
             .try_reserve_exact(TILE_ROWS)
             .map_err(|_| ExpansionFailure::allocation(TILE_ROWS * std::mem::size_of::<u64>()))?;
-        let records = tempfile::tempfile().map_err(spill_failure)?;
         #[cfg(test)]
         RUNS_OPENED.set(RUNS_OPENED.get() + 1);
-        Ok(Self {
+        Ok(Some(Self {
             records,
             end: 0,
             pending,
             levels: std::array::from_fn(|_| None),
             _workspace: workspace,
-        })
+        }))
     }
 
     /// Append the already-written projection and the producer's compact output.
