@@ -700,7 +700,7 @@ impl SuccessorSink for Successors<'_, '_, '_> {
 fn search<'s>(
     system: &'s ModelSystem<'_>,
     relation: &BorrowedRelation<'s, '_>,
-    mut roots: SearchRoots<'s>,
+    mut roots: SearchRoots<'_>,
     invariant: &str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
