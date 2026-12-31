@@ -72,6 +72,29 @@ pub(super) fn decline_binding<T>(
     ))
 }
 
+pub(super) fn check_effects(
+    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<(), NativeIrExportError<ExpansionFailure>> {
+    for application in system.applications.values().flatten() {
+        for position in 0..application.declaration.parameters().len() {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            if system
+                .probabilistic
+                .support(application.declaring.clone(), &application.name, position)
+                .is_some()
+            {
+                return Err(refusal(
+                    application,
+                    &application.key,
+                    Unsupported::ProbabilisticEffect,
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct FrameType<'s> {
     key: &'s DeclarationKey,
     pub(super) delete: bool,
@@ -309,8 +332,31 @@ fn compile_alternatives(
     post: &[usize],
     ctx: &EvalContext<'_>,
 ) -> Result<Option<TotalFrameAlternatives>, ExpansionFailure> {
-    let [index] = post else { return Ok(None) };
-    let entry = &system.clauses.postconditions[*index];
+    let mut operation = None;
+    for index in post {
+        let entry = &system.clauses.postconditions[*index];
+        let Some(clause) = compile_clause_alternatives(system, entry, ctx)? else {
+            return Ok(None);
+        };
+        operation = if let Some(previous) = operation {
+            let Some(joined) = TotalFrameAlternatives::and(previous, clause, ctx.bounds())
+                .map_err(ExpansionFailure::from_stop)?
+            else {
+                return Ok(None);
+            };
+            Some(joined)
+        } else {
+            Some(clause)
+        };
+    }
+    Ok(operation)
+}
+
+fn compile_clause_alternatives(
+    system: &ModelSystem<'_>,
+    entry: &super::super::super::ClauseInfo,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<TotalFrameAlternatives>, ExpansionFailure> {
     if let Some(owner) = system.original_package_owner {
         let clause = match owner.package().project_state_clause_with_types(
             &entry.identity,
@@ -441,6 +487,21 @@ impl ArmRanks {
     }
 }
 
+#[derive(Clone, Copy)]
+enum BoundOperand {
+    Frozen(FrameScalar),
+    Write(usize),
+}
+
+impl BoundOperand {
+    fn value(self, assignments: &[Option<FrameScalar>]) -> Option<FrameScalar> {
+        match self {
+            Self::Frozen(value) => Some(value),
+            Self::Write(slot) => assignments[slot],
+        }
+    }
+}
+
 // Resolve a whole arm against the immutable predecessor and the actual
 // frame domains. An unsupported operand leaves the original frame intact.
 // A false arm contributes no ranks, and equal arms cannot duplicate a rank.
@@ -465,81 +526,115 @@ pub(super) fn solve_arms(
             },
         )
     };
-    let frozen = |operand: &FrameOperand| -> Result<Option<FrameScalar>, ExpansionFailure> {
-        match operand {
-            FrameOperand::Literal(value) => Ok(Some(*value)),
-            FrameOperand::Argument(slot) => Ok(invocation
+    let read_parent = |field: &StateField| -> Result<Option<FrameScalar>, ExpansionFailure> {
+        let id = layout
+            .field_id(&action.population, &action.receiver, &field.key)
+            .map_err(read_failure)?;
+        let field = layout.field(id).map_err(read_failure)?;
+        Ok(match layout.read(parent, &field).map_err(read_failure)? {
+            ValueRef::Bool(value) => Some(FrameScalar::Boolean(value)),
+            ValueRef::BoundedInteger { lower, offset } => lower
+                .to_i128()
+                .and_then(|lower| lower.checked_add(i128::from(offset)))
+                .map(FrameScalar::Integer),
+            ValueRef::Enumeration { ordinal, .. } => {
+                u32::try_from(ordinal).ok().map(FrameScalar::Enumeration)
+            }
+            ValueRef::Binary64Bits(bits) => Some(FrameScalar::Binary64(bits)),
+            _ => None,
+        })
+    };
+    let bind = |operand: &FrameOperand| -> Result<Option<BoundOperand>, ExpansionFailure> {
+        let frozen = match operand {
+            FrameOperand::Literal(value) => Some(*value),
+            FrameOperand::Argument(slot) => invocation
                 .arguments
                 .get(*slot)
-                .and_then(|(_, value)| FrameScalar::from_value(value))),
-            FrameOperand::Parent(field) => {
+                .and_then(|(_, value)| FrameScalar::from_value(value)),
+            FrameOperand::Parent(field) | FrameOperand::Post(field) => {
                 let Some(field) = resolve(field) else {
                     return Ok(None);
                 };
-                let id = layout
-                    .field_id(&action.population, &action.receiver, &field.key)
-                    .map_err(read_failure)?;
-                let field = layout.field(id).map_err(read_failure)?;
-                Ok(match layout.read(parent, &field).map_err(read_failure)? {
-                    ValueRef::Bool(value) => Some(FrameScalar::Boolean(value)),
-                    ValueRef::BoundedInteger { lower, offset } => lower
-                        .to_i128()
-                        .and_then(|lower| lower.checked_add(i128::from(offset)))
-                        .map(FrameScalar::Integer),
-                    _ => None,
-                })
+                if matches!(operand, FrameOperand::Post(_)) {
+                    if let Some(slot) = frame.dimensions.iter().position(|dimension| {
+                        *dimension.member.0 == action.population
+                            && *dimension.member.1 == action.receiver
+                            && dimension.field.key == field.key
+                    }) {
+                        if field.optional {
+                            return Ok(None);
+                        }
+                        return Ok(Some(BoundOperand::Write(slot)));
+                    }
+                }
+                read_parent(field)?
             }
-            FrameOperand::Post(_) => Ok(None),
-        }
+        };
+        Ok(frozen.map(BoundOperand::Frozen))
     };
-    // Bypass C1 writes for rejected ranks only when all candidate writes are
-    // fixed scalar fields on existing objects. A membership or reference
-    // check could otherwise precede the postcondition's rejection.
-    if layout.has_reference_fields()
-        || frame.dimensions.iter().any(|dimension| {
-            dimension.field.optional
-                || !matches!(&*dimension.values, Domain::Boolean | Domain::Int { .. })
-                || !matches!(dimension.allowed, frames::Allowed::All)
-        })
-    {
-        return Ok(None);
+    // Membership-preserving frames can reject ranks without opening C1
+    // when every reference-bearing field survives unchanged.
+    if layout.has_reference_fields() {
+        for dimension in frame.dimensions.iter() {
+            if checked_type_has_references(&dimension.field.value_type, system.types, ctx.bounds())
+                .map_err(read_failure)?
+            {
+                return Ok(None);
+            }
+        }
     }
     let mut solved = Vec::new();
     'arms: for arm in &alternatives.0 {
-        let mut ranks = Vec::new();
-        for (left, right) in arm {
+        let mut tests = Vec::new();
+        tests
+            .try_reserve_exact(arm.len())
+            .map_err(|_| allocation::<(BoundOperand, BoundOperand, bool)>())?;
+        for test in arm {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            let (field, value) = match (left, right) {
-                (FrameOperand::Post(field), operand) | (operand, FrameOperand::Post(field)) => {
-                    (field, operand)
-                }
-                _ => {
-                    let (Some(left), Some(right)) = (frozen(left)?, frozen(right)?) else {
-                        return Ok(None);
-                    };
-                    if left != right {
-                        continue 'arms;
+            let (Some(left), Some(right)) = (bind(&test.left)?, bind(&test.right)?) else {
+                return Ok(None);
+            };
+            tests.push((left, right, test.equal));
+        }
+        let mut assignments = Vec::new();
+        assignments
+            .try_reserve_exact(frame.dimensions.len())
+            .map_err(|_| allocation::<Option<FrameScalar>>())?;
+        assignments.resize(frame.dimensions.len(), None);
+        // Propagate constants across simultaneous equalities. Components
+        // without an anchor remain exact residuals at the original ranks.
+        loop {
+            let mut changed = false;
+            for &(left, right, equal) in &tests {
+                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                match (left.value(&assignments), right.value(&assignments)) {
+                    (Some(lhs), Some(rhs)) if (lhs == rhs) != equal => continue 'arms,
+                    (Some(value), None) if equal => {
+                        if let BoundOperand::Write(slot) = right {
+                            assignments[slot] = Some(value);
+                            changed = true;
+                        }
                     }
-                    continue;
+                    (None, Some(value)) if equal => {
+                        if let BoundOperand::Write(slot) = left {
+                            assignments[slot] = Some(value);
+                            changed = true;
+                        }
+                    }
+                    _ => {}
                 }
-            };
-            let Some(field) = resolve(field) else {
-                return Ok(None);
-            };
-            let Some((slot, dimension)) =
-                frame.dimensions.iter().enumerate().find(|(_, dimension)| {
-                    *dimension.member.0 == action.population
-                        && *dimension.member.1 == action.receiver
-                        && dimension.field.key == field.key
-                })
-            else {
-                return Ok(None);
-            };
-            let Some(value) = frozen(value)? else {
-                return Ok(None);
-            };
-            let rank = match (&*dimension.values, value) {
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut ranks = Vec::new();
+        for (slot, value) in assignments.into_iter().enumerate() {
+            let Some(value) = value else { continue };
+            let dimension = &frame.dimensions[slot];
+            let domain_rank = match (&*dimension.values, value) {
                 (Domain::Boolean, FrameScalar::Boolean(value)) => u128::from(value),
+                (Domain::Binary64, FrameScalar::Binary64(bits)) => u128::from(bits),
                 (Domain::Int { lower, len }, FrameScalar::Integer(value)) => {
                     let Some(lower) = lower.to_i128() else {
                         return Ok(None);
@@ -549,7 +644,29 @@ pub(super) fn solve_arms(
                     }
                     value.abs_diff(lower)
                 }
+                (Domain::Listed(values), value) => {
+                    let Some(index) = values
+                        .iter()
+                        .position(|candidate| FrameScalar::from_value(candidate) == Some(value))
+                    else {
+                        continue 'arms;
+                    };
+                    index as u128
+                }
                 _ => return Ok(None),
+            };
+            let rank = match &dimension.allowed {
+                frames::Allowed::All => Some(domain_rank),
+                frames::Allowed::Range { start, len } => {
+                    domain_rank.checked_sub(*start).filter(|rank| rank < len)
+                }
+                frames::Allowed::Listed(ranks) => ranks
+                    .iter()
+                    .position(|rank| *rank == domain_rank)
+                    .map(|rank| rank as u128),
+            };
+            let Some(rank) = rank.filter(|rank| *rank < frame.radices[slot]) else {
+                continue 'arms;
             };
             ranks
                 .try_reserve(1)

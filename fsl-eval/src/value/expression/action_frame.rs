@@ -14,8 +14,11 @@ use crate::simulation::ExpansionFailure;
 pub(crate) enum FrameScalar {
     Boolean(bool),
     Integer(i128),
+    Enumeration(u32),
+    Binary64(u64),
 }
 
+#[derive(Clone)]
 pub(crate) enum FrameOperand {
     Literal(FrameScalar),
     Argument(usize),
@@ -23,7 +26,19 @@ pub(crate) enum FrameOperand {
     Post(FieldRef),
 }
 
-pub(crate) struct TotalFrameAlternatives(pub(crate) Vec<Vec<(FrameOperand, FrameOperand)>>);
+#[derive(Clone)]
+pub(crate) struct FrameTest {
+    pub(crate) left: FrameOperand,
+    pub(crate) right: FrameOperand,
+    pub(crate) equal: bool,
+}
+
+type Arms = Vec<Vec<FrameTest>>;
+pub(crate) struct TotalFrameAlternatives(pub(crate) Arms);
+
+// Keep reusable preparation proportional to the supported guarded shape.
+// Larger boolean products are evaluated by the original checked clause.
+const ARM_LIMIT: usize = 256;
 
 impl TotalFrameAlternatives {
     pub(crate) fn checked(
@@ -38,6 +53,10 @@ impl TotalFrameAlternatives {
         bounds: &Bounds,
     ) -> Result<Option<Self>, Stop> {
         alternatives(ReaderNode::root(clause.projection()), bounds)
+    }
+
+    pub(crate) fn and(self, other: Self, bounds: &Bounds) -> Result<Option<Self>, Stop> {
+        conjunction(&self.0, &other.0, bounds).map(|arms| arms.map(Self))
     }
 }
 
@@ -106,57 +125,119 @@ fn alternatives<'a, N: NodeSource<'a>>(
     root: N,
     bounds: &Bounds,
 ) -> Result<Option<TotalFrameAlternatives>, Stop> {
-    if !matches!(root.kind(), NodeKind::Connective(Connective::Or, ..)) {
-        return Ok(None);
-    }
-    let mut branches = Vec::new();
-    let mut alternatives = Vec::new();
-    push(&mut branches, root)?;
-    while let Some(branch) = branches.pop() {
-        bounds.poll()?;
-        if let NodeKind::Connective(Connective::Or, _, left, right) = branch.kind() {
-            push(&mut branches, branch.at(*right))?;
-            push(&mut branches, branch.at(*left))?;
-            continue;
-        }
-        let mut pending = Vec::new();
-        let mut equations = Vec::new();
-        let mut writes = false;
-        push(&mut pending, branch)?;
-        while let Some(node) = pending.pop() {
-            bounds.poll()?;
-            match node.kind() {
-                NodeKind::Connective(Connective::And, _, left, right) => {
-                    push(&mut pending, node.at(*right))?;
-                    push(&mut pending, node.at(*left))?;
-                }
-                NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
-                    let (Some(left), Some(right)) =
-                        (operand(node.at(*left)), operand(node.at(*right)))
-                    else {
-                        return Ok(None);
-                    };
-                    match (&left, &right) {
-                        (FrameOperand::Post(_), FrameOperand::Post(_)) => return Ok(None),
-                        (FrameOperand::Post(_), _) | (_, FrameOperand::Post(_)) => writes = true,
-                        _ => {}
-                    }
-                    push(&mut equations, (left, right))?;
-                }
-                _ => return Ok(None),
-            }
-        }
-        // A wholly predecessor-only arm is already handled by the ordinary
-        // guarded narrowing path, which defines a different frame rank range.
-        if !writes {
-            return Ok(None);
-        }
-        push(&mut alternatives, equations)?;
-    }
-    Ok(Some(TotalFrameAlternatives(alternatives)))
+    boolean_arms(root, false, 0, bounds).map(|arms| arms.map(TotalFrameAlternatives))
 }
 
-fn operand<'a, N: NodeSource<'a>>(mut node: N) -> Option<FrameOperand> {
+fn boolean_arms<'a, N: NodeSource<'a>>(
+    node: N,
+    inverted: bool,
+    depth: u8,
+    bounds: &Bounds,
+) -> Result<Option<Arms>, Stop> {
+    bounds.poll()?;
+    if depth >= 64 {
+        return Ok(None);
+    }
+    match node.kind() {
+        NodeKind::Not(child) => boolean_arms(node.at(*child), !inverted, depth + 1, bounds),
+        NodeKind::Connective(connective, _, left, right) => {
+            let (negate_left, conjunction) = match connective {
+                Connective::And => (false, !inverted),
+                Connective::Or => (false, inverted),
+                Connective::Implies => (true, inverted),
+            };
+            let left_inverted = inverted ^ negate_left;
+            let Some(mut left) = boolean_arms(node.at(*left), left_inverted, depth + 1, bounds)?
+            else {
+                return Ok(None);
+            };
+            let Some(right) = boolean_arms(node.at(*right), inverted, depth + 1, bounds)? else {
+                return Ok(None);
+            };
+            if conjunction {
+                return self::conjunction(&left, &right, bounds);
+            }
+            if left.len().saturating_add(right.len()) > ARM_LIMIT {
+                return Ok(None);
+            }
+            for arm in right {
+                push(&mut left, arm)?;
+            }
+            Ok(Some(left))
+        }
+        NodeKind::Equality(operator, _, left, right) => {
+            let left = node.at(*left);
+            let right = node.at(*right);
+            if matches!(left.value_type(), ValueType::Enum(_))
+                || matches!(right.value_type(), ValueType::Enum(_))
+            {
+                if left.value_type() != right.value_type() {
+                    return Ok(None);
+                }
+            }
+            let (Some(left), Some(right)) = (operand(left, false), operand(right, false)) else {
+                return Ok(None);
+            };
+            let equal = match operator {
+                EqualityOperator::Equal => !inverted,
+                EqualityOperator::NotEqual => inverted,
+            };
+            one_test(FrameTest { left, right, equal })
+        }
+        NodeKind::IeeeBitIdentical(left, right) => {
+            let (Some(left), Some(right)) = (
+                operand(node.at(*left), true),
+                operand(node.at(*right), true),
+            ) else {
+                return Ok(None);
+            };
+            one_test(FrameTest {
+                left,
+                right,
+                equal: !inverted,
+            })
+        }
+        _ if matches!(node.value_type(), ValueType::Boolean) => {
+            let Some(left) = operand(node, false) else {
+                return Ok(None);
+            };
+            one_test(FrameTest {
+                left,
+                right: FrameOperand::Literal(FrameScalar::Boolean(!inverted)),
+                equal: true,
+            })
+        }
+        _ => Ok(None),
+    }
+}
+
+fn one_test(test: FrameTest) -> Result<Option<Arms>, Stop> {
+    let mut arm = Vec::new();
+    push(&mut arm, test)?;
+    let mut arms = Vec::new();
+    push(&mut arms, arm)?;
+    Ok(Some(arms))
+}
+
+fn conjunction(left: &Arms, right: &Arms, bounds: &Bounds) -> Result<Option<Arms>, Stop> {
+    if left.len().saturating_mul(right.len()) > ARM_LIMIT {
+        return Ok(None);
+    }
+    let mut joined = Vec::new();
+    for left in left {
+        for right in right {
+            bounds.poll()?;
+            let mut arm = Vec::new();
+            for test in left.iter().chain(right) {
+                push(&mut arm, test.clone())?;
+            }
+            push(&mut joined, arm)?;
+        }
+    }
+    Ok(Some(joined))
+}
+
+fn operand<'a, N: NodeSource<'a>>(mut node: N, bit_identity: bool) -> Option<FrameOperand> {
     // The checker retains Integer literals and inserts a range obligation
     // when a bounded field supplies their comparison type. Strip that node
     // only when the complete source range (or the literal) fits.
@@ -167,10 +248,16 @@ fn operand<'a, N: NodeSource<'a>>(mut node: N) -> Option<FrameOperand> {
         }
         node = source;
     }
-    if !matches!(
-        node.value_type(),
-        ValueType::Boolean | ValueType::Int(_) | ValueType::Integer
-    ) {
+    let admissible = match node.value_type() {
+        ValueType::Float(float) => {
+            bit_identity && float.width() == filament_exact::IeeeWidth::Binary64
+        }
+        ValueType::Boolean | ValueType::Int(_) | ValueType::Integer | ValueType::Enum(_) => {
+            !bit_identity
+        }
+        _ => false,
+    };
+    if !admissible {
         return None;
     }
     match node.kind() {
@@ -211,6 +298,10 @@ impl FrameScalar {
         match value {
             Value::Boolean(value) => Some(Self::Boolean(*value)),
             Value::Integer(value) => value.to_i128().map(Self::Integer),
+            Value::Enum(value) => Some(Self::Enumeration(value.rank())),
+            Value::Float(value) if value.width() == filament_exact::IeeeWidth::Binary64 => {
+                Some(Self::Binary64(value.bits()))
+            }
             _ => None,
         }
     }

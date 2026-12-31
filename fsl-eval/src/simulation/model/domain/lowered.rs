@@ -1,14 +1,124 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Count and seek bounded map domains without building the candidate product.
 
-use filament_exact::{MapType, Value};
+use filament_exact::{IeeeWidth, MapType, Value};
 use fsl_foundation::walk::{Entered, Kids};
 use ix_trace_rs::implements;
+
+use super::super::{EvalContext, ModelKeyExpansionError};
 
 use super::{
     combinations_selected, value_capacity, value_poll, value_push, ChoiceOrigins, Counted, Domain,
     PastEnd, RankPath, Ranked, Ranking, Unranker,
 };
+
+impl Domain {
+    /// Invert the finite ordinary equality class without visiting every rank.
+    /// `None` leaves the checked evaluator's residual enumerator in charge.
+    #[implements("FR-1070-AC-1", "FR-1070-AC-13", "FR-120-AC-44")]
+    pub(in crate::simulation::model) fn lowered_equality_ranks(
+        &self,
+        value: &Value,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Vec<u128>>, ModelKeyExpansionError> {
+        super::choosing(ctx, false, |origins| {
+            equality_ranks(self, value, 0, origins)
+        })
+        .map(|selected| selected.map(|(ranks, _)| ranks))
+    }
+}
+
+fn equality_ranks(
+    domain: &Domain,
+    value: &Value,
+    depth: u8,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<Vec<u128>> {
+    value_poll(origins)?;
+    if depth == 64 {
+        return None;
+    }
+    let mut ranks = value_capacity(origins, 0)?;
+    match (domain, value) {
+        (Domain::Boolean, Value::Boolean(value)) => {
+            value_push(origins, &mut ranks, u128::from(*value))?
+        }
+        (Domain::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
+            let bits = value.bits();
+            let magnitude = bits & 0x7fff_ffff_ffff_ffff;
+            if magnitude == 0 {
+                value_push(origins, &mut ranks, 0)?;
+                value_push(origins, &mut ranks, 1_u128 << 63)?;
+            } else if magnitude <= 0x7ff0_0000_0000_0000 {
+                value_push(origins, &mut ranks, u128::from(bits))?;
+            }
+        }
+        (Domain::Reference(references), Value::Reference(value)) => {
+            for (rank, reference) in references.iter().enumerate() {
+                value_poll(origins)?;
+                if reference == value {
+                    value_push(origins, &mut ranks, rank as u128)?;
+                }
+            }
+        }
+        (
+            Domain::Option {
+                payload_type,
+                inner,
+            },
+            Value::Option(value),
+        ) if &**payload_type == value.payload_type() => match value.payload() {
+            None => value_push(origins, &mut ranks, 0)?,
+            Some(value) => {
+                for rank in equality_ranks(inner, value, depth + 1, origins)? {
+                    value_push(origins, &mut ranks, rank.checked_add(1)?)?;
+                }
+            }
+        },
+        (
+            Domain::Sequence {
+                collection,
+                element,
+                min,
+                max,
+            },
+            Value::Collection(value),
+        ) if &**collection == value.collection_type() => {
+            let length = u64::try_from(value.elements().len()).ok()?;
+            if length < *min || length > *max {
+                return Some(ranks);
+            }
+            let base = super::count_selected(
+                Counted::Domain(element),
+                &mut super::TextCache::default(),
+                &mut super::Counts::default(),
+                origins,
+            )?;
+            let mut prefix = 0_u128;
+            for length in *min..length {
+                value_poll(origins)?;
+                prefix = prefix.checked_add(value_combinations(base, length))?;
+            }
+            value_push(origins, &mut ranks, 0)?;
+            for value in value.elements() {
+                let digits = equality_ranks(element, value, depth + 1, origins)?;
+                let mut next = value_capacity(origins, 0)?;
+                for rank in ranks {
+                    let rank = rank.checked_mul(base)?;
+                    for &digit in &digits {
+                        value_push(origins, &mut next, rank.checked_add(digit)?)?;
+                    }
+                }
+                ranks = next;
+            }
+            for rank in &mut ranks {
+                *rank = rank.checked_add(prefix)?;
+            }
+        }
+        _ => return None,
+    }
+    Some(ranks)
+}
 
 fn count_limit(keys: u128, max: u64) -> u64 {
     max.min(u64::try_from(keys).unwrap_or(u64::MAX))

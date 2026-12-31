@@ -82,6 +82,11 @@ impl<'s> PreparedActions<'s> {
         lower_actions: bool,
     ) -> Result<bool, NativeIrExportError<ExpansionFailure>> {
         use super::super::native_ir::NativeIrUnsupported as Unsupported;
+        if lower_actions {
+            lowering::check_effects(system, ctx)?;
+            lowering::check_literal_roots(system, layout, root, ctx)?;
+            return Ok(true);
+        }
         let mut meter = || ctx.bounds().poll().map_err(ExpansionFailure::from_stop);
         let model = match system.native_model_ir(ctx, &mut meter) {
             Ok(model) => model,
@@ -100,28 +105,14 @@ impl<'s> PreparedActions<'s> {
                         | Unsupported::Map
                         | Unsupported::RelationshipExtent
                         | Unsupported::ValueShape
-                ) && (lower_actions || !has_reference_values(system)) =>
+                ) && !has_reference_values(system) =>
             {
                 None
             }
-            // C1 layouts and exact frame domains support these shapes even
-            // when the legacy scalar exporter cannot express them.
-            Err(NativeIrExportError::Unsupported {
-                kind: Unsupported::OperationResult,
-                ..
-            }) if lower_actions => None,
-            Err(error) if lower_actions => return Err(error),
             Err(_) => return Ok(false),
         };
-        if !lower_actions
-            && model.is_none()
-            && (has_reference_values(system) || applications_have_results(system))
-        {
+        if model.is_none() && (has_reference_values(system) || applications_have_results(system)) {
             return Ok(false);
-        }
-        if lower_actions {
-            lowering::check_literal_roots(system, layout, root, ctx)?;
-            return Ok(true);
         }
         // The scalar projection recognizes literal reference reads. Keep its
         // exact root check when the projection is available.
@@ -1911,7 +1902,11 @@ impl<'a> Frame<'a> {
         let effect = action.application.declaration.effect();
         let mut dimensions = Scratch::default();
         let mut enumerate = false;
-        let scope = frames::NarrowScope::Rows(ctx);
+        let scope = if action.lowered.is_some() {
+            frames::NarrowScope::LoweredRows(ctx)
+        } else {
+            frames::NarrowScope::Rows(ctx)
+        };
         for &(population, reference) in members.iter() {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let member = (population, reference);
