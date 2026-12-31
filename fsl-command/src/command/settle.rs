@@ -156,10 +156,7 @@ pub(super) fn value_call_items(
                 )
                 .map_err(|stop| super::ctx_stop(route_ctx, stop))?,
                 row.occurrence.ordinal,
-                route_ctx.bounds(),
-                route_ctx.builder(),
-            )
-            .map_err(|stop| super::ctx_stop(route_ctx, stop))?,
+            ),
         );
         let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::AnalyzeFault)?;
         let named = requirements.named_for(&wire);

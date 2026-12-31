@@ -2009,7 +2009,7 @@ fn assignment_value(
             .is_some_and(|bound| bound.violation(1).is_some())
             || !declared
                 .element()
-                .admits(&element, ctx.bounds(), ctx.builder())?
+                .admits(&element, ctx.bounds())?
         {
             return Err(invalid());
         }
