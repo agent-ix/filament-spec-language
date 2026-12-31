@@ -130,8 +130,7 @@ impl PlanInput {
         let package = LibraryName::new(package.as_str())?;
         let role =
             Role::construct(role.to_owned(), bounds, storage).map_err(PlanInputError::Stopped)?;
-        let origin = Origin::construct(role, occurrence.ordinal, bounds, storage)
-            .map_err(PlanInputError::Stopped)?;
+        let origin = Origin::construct(role, occurrence.ordinal);
         Ok((
             SourceIdentity::new(&self.checked_source.0, &self.checked_source.1),
             MonitorSubject::new(
