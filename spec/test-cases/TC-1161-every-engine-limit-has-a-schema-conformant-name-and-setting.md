@@ -47,8 +47,13 @@ Scope: FR-255-AC-12, FR-255-AC-13 and FR-255-AC-83.
    of step 3 with the operand `explore.states=3` only.
 5. Run FR-126-AC-6's `max_automaton_states` 50 check and FR-254-AC-3's
    `max_sample_steps` 1 run.
-6. For each of the six FR-1070 resident-execution settings, give the settings
-   operation a valid value and verify that only the matching
+6. Omit all six resident-execution overrides from an admitted native
+   `analyze` request and a routed `monitor` request. At each owning request
+   boundary, observe the effective limits and verify they are respectively
+   4096 rows, 268435456 candidate bytes, 1024 staged slots, 268435456 staged
+   bytes, 67108864 merge-workspace bytes, and 512 parent/task descriptors, as
+   published in FR-255. Then, for each resident-execution setting, give the
+   settings operation a valid value and verify that only the matching
    `NativeExecutionLimitsV1` field changes. Pass the setting through an
    admitted native `analyze` request and a routed `monitor` request; verify
    each route receives only that field. Verify that reference `analyze` and
@@ -82,7 +87,8 @@ Tag the tests `#[trace("TC-1161", "<criterion>")]`.
   with `max_states` at its default 10000000.
 - Step 5: `model_check.max_automaton_states` and
   `statistical.max_sample_steps` are named.
-- Step 6: each `NativeExecutionLimitsV1` field has one distinct
+- Step 6: omitted overrides resolve to the six FR-255 values at both owning
+  request boundaries; each `NativeExecutionLimitsV1` field has one distinct
   `model_check.native_execution_*` name and changes only its corresponding
   field on admitted native analyze and routed monitor paths. Exact-need runs
   complete; one-below runs return the matching typed stop, preserving the
