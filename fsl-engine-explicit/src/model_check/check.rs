@@ -1836,7 +1836,7 @@ fn native_scalar_invariant(
         let context = relation
             .context(parent_ordinal, parent_row)
             .map_err(|failure| ModelCheckRefusal::StateUnobservable(failure))?;
-        let row_width = relation.schema().byte_len;
+        let row_width = relation.schema().byte_len();
         if row_width != 8 {
             return Err(fault("native-scalar-row-width-is-not-one-word"));
         }

@@ -1675,6 +1675,24 @@ impl PackedLayout {
         self.payload_for_value_in_context(value, field_ordinal, bounds, false)
     }
 
+    fn payload_for_typed_value(
+        &self,
+        value: &Value,
+        value_type: &ValueType,
+        field_ordinal: u32,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let admitted = value_type
+            .admits(value, bounds)
+            .map_err(RowLayoutError::stopped)?;
+        if !admitted {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+        }
+        self.payload_for_value(value, field_ordinal, bounds)
+    }
+
     fn payload_for_value_in_context(
         &self,
         value: &Value,
@@ -2803,6 +2821,7 @@ impl PackedLayout {
                 }
                 let mut cursor = 8usize;
                 let mut ordinal = 0usize;
+                let mut selected = path.is_empty();
                 while ordinal < count {
                     let length_bytes: [u8; 8] = bytes
                         .get(cursor..cursor.checked_add(8).ok_or_else(invalid)?)
@@ -2853,6 +2872,7 @@ impl PackedLayout {
                             multiplicity: child_multiplicity,
                         })?;
                     } else if path.first() == Some(&selector) {
+                        selected = true;
                         self.visit_payload_children(
                             child,
                             nested,
@@ -2867,9 +2887,7 @@ impl PackedLayout {
                 if cursor != bytes.len() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 }
-                if !path.is_empty()
-                    && !matches!(path.first(), Some(ValueSelector::Element(index)) if usize::try_from(*index).ok().is_some_and(|index| index < count))
-                {
+                if !selected {
                     return Err(invalid());
                 }
                 Ok(())
@@ -3581,11 +3599,12 @@ impl PackedLayout {
                             })?;
                         }
                         match &field.value {
-                            PackedValueType::Dynamic(_) => {
+                            PackedValueType::Dynamic(value_type) => {
                                 let ordinal = u32::try_from(field_index).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?;
-                                let encoded = self.payload_for_value(value, ordinal, bounds)?;
+                                let encoded = self
+                                    .payload_for_typed_value(value, value_type, ordinal, bounds)?;
                                 let location = out.try_push_payload(&encoded).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
@@ -4884,6 +4903,7 @@ impl PackedLayout {
                 }
             }
             PackedValueType::Collection {
+                kind,
                 minimum,
                 maximum,
                 length_bits,
@@ -4903,12 +4923,43 @@ impl PackedLayout {
                 let count = usize::try_from(count).map_err(|_| invalid())?;
                 let maximum = usize::try_from(*maximum).map_err(|_| invalid())?;
                 for index in 0..count {
-                    self.validate_fixed_value(
-                        row,
-                        element,
-                        base.checked_add(index.checked_mul(element_bits).ok_or_else(invalid)?)
-                            .ok_or_else(invalid)?,
-                    )?;
+                    let element_offset = base
+                        .checked_add(index.checked_mul(element_bits).ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?;
+                    self.validate_fixed_value(row, element, element_offset)?;
+                    if index > 0 && matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
+                        let previous_offset = element_offset
+                            .checked_sub(element_bits)
+                            .ok_or_else(invalid)?;
+                        let order = element
+                            .compare_canonical_bits(
+                                row.bytes(),
+                                previous_offset,
+                                row.bytes(),
+                                element_offset,
+                                None,
+                            )
+                            .map_err(RowLayoutError::stopped)?
+                            .ok_or_else(invalid)?;
+                        if order.is_gt() || (*kind == CollectionKind::Set && order.is_eq()) {
+                            return Err(RowLayoutError::new(
+                                RowLayoutErrorCode::NonCanonicalPadding,
+                            ));
+                        }
+                    }
+                    if index > 0 && *kind == CollectionKind::OrderedSet {
+                        let mut previous = base;
+                        for _ in 0..index {
+                            if equal_bit_ranges(row.bytes(), previous, element_offset, element_bits)
+                                .ok_or_else(invalid)?
+                            {
+                                return Err(RowLayoutError::new(
+                                    RowLayoutErrorCode::NonCanonicalPadding,
+                                ));
+                            }
+                            previous = previous.checked_add(element_bits).ok_or_else(invalid)?;
+                        }
+                    }
                 }
                 let unused_start = base
                     .checked_add(count.checked_mul(element_bits).ok_or_else(invalid)?)
@@ -4955,6 +5006,20 @@ impl PackedLayout {
                         value,
                         slot.checked_add(key_bits).ok_or_else(invalid)?,
                     )?;
+                    if index > 0 {
+                        let previous = base
+                            .checked_add((index - 1).checked_mul(slot_bits).ok_or_else(invalid)?)
+                            .ok_or_else(invalid)?;
+                        let order = key
+                            .compare_canonical_bits(row.bytes(), previous, row.bytes(), slot, None)
+                            .map_err(RowLayoutError::stopped)?
+                            .ok_or_else(invalid)?;
+                        if order != Ordering::Less {
+                            return Err(RowLayoutError::new(
+                                RowLayoutErrorCode::NonCanonicalPadding,
+                            ));
+                        }
+                    }
                 }
                 let unused_start = base
                     .checked_add(count.checked_mul(slot_bits).ok_or_else(invalid)?)
@@ -4968,6 +5033,84 @@ impl PackedLayout {
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn validate_active_object(
+        &self,
+        row: RowRef<'_>,
+        descriptor: &PackedObjectDescriptor,
+        object: &PackedObject,
+        variant_index: usize,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        let variant = object.variants.get(variant_index).ok_or_else(invalid)?;
+        let mut field_offset = descriptor
+            .bit_offset
+            .checked_add(1)
+            .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        let payload_start = field_offset;
+        for (field_index, field) in variant.fields.iter().enumerate() {
+            let value_offset = field_offset
+                .checked_add(usize::from(field.optional))
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            let present = if field.optional {
+                read_row_bit(row.bytes(), field_offset)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+            } else {
+                true
+            };
+            let width = field
+                .value
+                .bit_len()
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+            if !present {
+                if !row_bits_are_zero(row.bytes(), value_offset, width)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+                {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+            } else {
+                match &field.value {
+                    PackedValueType::Dynamic(value_type) => {
+                        let ordinal = usize::try_from(
+                            read_row_bits(row.bytes(), value_offset, 64).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?,
+                        )
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                        let payload = row.payload_at(ordinal).map_err(Self::row_error)?;
+                        let field_binding: [u8; 4] = payload
+                            .get(..4)
+                            .ok_or_else(invalid)?
+                            .try_into()
+                            .map_err(|_| invalid())?;
+                        if u32::from_le_bytes(field_binding)
+                            != u32::try_from(field_index).map_err(|_| invalid())?
+                        {
+                            return Err(invalid());
+                        }
+                        self.payload_value(payload, value_type)?;
+                        self.validate_payload_tree(payload, value_type)?;
+                    }
+                    value_type => self.validate_fixed_value(row, value_type, value_offset)?,
+                }
+            }
+            field_offset = field_offset
+                .checked_add(field.bit_len().ok_or_else(invalid)?)
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        }
+        let used = field_offset
+            .checked_sub(payload_start)
+            .ok_or_else(invalid)?;
+        let unused = object.payload_bits.checked_sub(used).ok_or_else(invalid)?;
+        if !row_bits_are_zero(row.bytes(), field_offset, unused)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+        {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
         }
         Ok(())
     }
@@ -5032,6 +5175,7 @@ impl PackedLayout {
                 let length = usize::try_from(length)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
                 let mut index = 0;
+                let mut selected = path.is_empty();
                 while index < length {
                     let child_offset = base
                         .checked_add(index.checked_mul(element_bits).ok_or_else(|| {
@@ -5086,14 +5230,12 @@ impl PackedLayout {
                             multiplicity,
                         })?;
                     } else if path.first() == Some(&selector) {
+                        selected = true;
                         self.visit_fixed_children(row, element, child_offset, &path[1..], visit)?;
                     }
                     index = next_index;
                 }
-                if !path.is_empty()
-                    && !matches!(path.first(), Some(ValueSelector::Element(index))
-                        if usize::try_from(*index).ok().is_some_and(|index| index < length))
-                {
+                if !selected {
                     return Err(invalid());
                 }
                 Ok(())
@@ -5296,7 +5438,8 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                         (PackedValueType::Dynamic(value_type), value) => {
                             let ordinal = u32::try_from(field_index)
                                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-                            let payload = self.payload_for_value(value, ordinal, bounds)?;
+                            let payload =
+                                self.payload_for_typed_value(value, value_type, ordinal, bounds)?;
                             self.payload_value(&payload, value_type)?;
                             self.validate_payload_tree(&payload, value_type)?;
                             let location = out
@@ -5507,9 +5650,36 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
         )
         .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-        if selected_variant != descriptor.variant || object.variants.get(selected_variant).is_none()
-        {
+        let selected = object
+            .variants
+            .get(selected_variant)
+            .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
+        if selected_variant != descriptor.variant {
             return Err(fail(RowLayoutErrorCode::UnknownTarget));
+        }
+        self.validate_active_object(row, descriptor, object, selected_variant)?;
+        let payload_start = variant_offset
+            .checked_add(usize::from(object.type_bits))
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+        let used = selected.fields.iter().try_fold(0usize, |used, field| {
+            used.checked_add(
+                field
+                    .bit_len()
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?,
+            )
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))
+        })?;
+        let unused = object
+            .payload_bits
+            .checked_sub(used)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+        let unused_start = payload_start
+            .checked_add(used)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+        if !row_bits_are_zero(row.bytes(), unused_start, unused)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
+        {
+            return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
         }
         let mut offset = descriptor.bit_offset;
         if packed_field.optional {
@@ -5519,6 +5689,15 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 .checked_add(1)
                 .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
             if !present {
+                let width = packed_field
+                    .value
+                    .bit_len()
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                if !row_bits_are_zero(row.bytes(), offset, width)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
+                {
+                    return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
+                }
                 return Ok(ValueRef::Absent);
             }
         }
@@ -5796,6 +5975,225 @@ impl PackedValueType {
             Self::Map { key, value, .. } => key.supports_exact_key() && value.supports_exact_key(),
             Self::Dynamic(_) => false,
         }
+    }
+
+    /// Compare two already well-formed fixed values using the descriptor's
+    /// Exact key order. This read-side form needs no run budget: every walk
+    /// is bounded by the prepared finite bit layout.
+    fn compare_canonical_bits(
+        &self,
+        left: &[u8],
+        left_offset: usize,
+        right: &[u8],
+        right_offset: usize,
+        bounds: Option<&Bounds>,
+    ) -> Result<Option<Ordering>, Stop> {
+        let ordering = match self {
+            Self::Boolean => read_row_bit(left, left_offset)
+                .zip(read_row_bit(right, right_offset))
+                .map(|(left, right)| left.cmp(&right)),
+            Self::Binary64 => read_row_bits(left, left_offset, 64)
+                .zip(read_row_bits(right, right_offset, 64))
+                .map(|(left, right)| {
+                    IeeeValue::binary64(left)
+                        .total_order_key()
+                        .cmp(&IeeeValue::binary64(right).total_order_key())
+                }),
+            Self::Integer { bits, .. } => read_row_bits(left, left_offset, *bits)
+                .zip(read_row_bits(right, right_offset, *bits))
+                .map(|(left, right)| left.cmp(&right)),
+            Self::Enum { variants, bits, .. } => {
+                let left = read_row_bits(left, left_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                let right = read_row_bits(right, right_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                left.zip(right).and_then(|(left, right)| {
+                    variants.get(left)?;
+                    variants.get(right)?;
+                    Some(left.cmp(&right))
+                })
+            }
+            Self::Reference {
+                references, bits, ..
+            } => {
+                let left = read_row_bits(left, left_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                let right = read_row_bits(right, right_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                left.zip(right).and_then(|(left, right)| {
+                    Some(references.get(left)?.cmp(references.get(right)?))
+                })
+            }
+            Self::Option { payload, .. } => {
+                let Some(left_state) = read_row_bits(left, left_offset, 2) else {
+                    return Ok(None);
+                };
+                let Some(right_state) = read_row_bits(right, right_offset, 2) else {
+                    return Ok(None);
+                };
+                match (left_state, right_state) {
+                    (left, right) if left <= 1 && right <= 1 => Some(left.cmp(&right)),
+                    (left, right) if left <= 1 && right == 2 => Some(Ordering::Less),
+                    (2, right) if right <= 1 => Some(Ordering::Greater),
+                    (2, 2) => {
+                        let Some(left_payload) = left_offset.checked_add(2) else {
+                            return Ok(None);
+                        };
+                        let Some(right_payload) = right_offset.checked_add(2) else {
+                            return Ok(None);
+                        };
+                        return payload.compare_canonical_bits(
+                            left,
+                            left_payload,
+                            right,
+                            right_payload,
+                            bounds,
+                        );
+                    }
+                    _ => None,
+                }
+            }
+            Self::Collection {
+                minimum,
+                maximum,
+                length_bits,
+                element,
+                ..
+            } => {
+                let Some(left_count) = read_row_bits(left, left_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                let Some(right_count) = read_row_bits(right, right_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                if left_count < *minimum
+                    || right_count < *minimum
+                    || left_count > *maximum
+                    || right_count > *maximum
+                {
+                    return Ok(None);
+                }
+                let Some(left_base) = left_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(right_base) = right_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(width) = element.bit_len() else {
+                    return Ok(None);
+                };
+                let common = left_count.min(right_count);
+                let Ok(common) = usize::try_from(common) else {
+                    return Ok(None);
+                };
+                for index in 0..common {
+                    if let Some(bounds) = bounds {
+                        bounds.poll()?;
+                    }
+                    let Some(offset) = index.checked_mul(width) else {
+                        return Ok(None);
+                    };
+                    let Some(left_offset) = left_base.checked_add(offset) else {
+                        return Ok(None);
+                    };
+                    let Some(right_offset) = right_base.checked_add(offset) else {
+                        return Ok(None);
+                    };
+                    match element.compare_canonical_bits(
+                        left,
+                        left_offset,
+                        right,
+                        right_offset,
+                        bounds,
+                    )? {
+                        Some(Ordering::Equal) => {}
+                        Some(ordering) => return Ok(Some(ordering)),
+                        None => return Ok(None),
+                    }
+                }
+                Some(left_count.cmp(&right_count))
+            }
+            Self::Map {
+                minimum,
+                maximum,
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let Some(left_count) = read_row_bits(left, left_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                let Some(right_count) = read_row_bits(right, right_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                if left_count < *minimum
+                    || right_count < *minimum
+                    || left_count > *maximum
+                    || right_count > *maximum
+                {
+                    return Ok(None);
+                }
+                let Some(left_base) = left_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(right_base) = right_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(key_width) = key.bit_len() else {
+                    return Ok(None);
+                };
+                let Some(value_width) = value.bit_len() else {
+                    return Ok(None);
+                };
+                let Some(slot_width) = key_width.checked_add(value_width) else {
+                    return Ok(None);
+                };
+                let common = left_count.min(right_count);
+                let Ok(common) = usize::try_from(common) else {
+                    return Ok(None);
+                };
+                for index in 0..common {
+                    if let Some(bounds) = bounds {
+                        bounds.poll()?;
+                    }
+                    let Some(slot) = index.checked_mul(slot_width) else {
+                        return Ok(None);
+                    };
+                    let Some(left_key) = left_base.checked_add(slot) else {
+                        return Ok(None);
+                    };
+                    let Some(right_key) = right_base.checked_add(slot) else {
+                        return Ok(None);
+                    };
+                    let Some(left_value) = left_key.checked_add(key_width) else {
+                        return Ok(None);
+                    };
+                    let Some(right_value) = right_key.checked_add(key_width) else {
+                        return Ok(None);
+                    };
+                    match key.compare_canonical_bits(left, left_key, right, right_key, bounds)? {
+                        Some(Ordering::Equal) => {}
+                        Some(ordering) => return Ok(Some(ordering)),
+                        None => return Ok(None),
+                    }
+                    match value.compare_canonical_bits(
+                        left,
+                        left_value,
+                        right,
+                        right_value,
+                        bounds,
+                    )? {
+                        Some(Ordering::Equal) => {}
+                        Some(ordering) => return Ok(Some(ordering)),
+                        None => return Ok(None),
+                    }
+                }
+                Some(left_count.cmp(&right_count))
+            }
+            Self::Dynamic(_) => None,
+        };
+        Ok(ordering)
     }
 
     #[implements("FR-101-AC-21")]
@@ -6502,193 +6900,31 @@ impl PackedValueType {
     ) -> Result<Option<Ordering>, Stop> {
         let left_start = left.bit_index;
         let right_start = right.bit_index;
-        let ordering = match self {
-            Self::Dynamic(_) => return Ok(None),
-            Self::Boolean => left
-                .read_bit()
-                .zip(right.read_bit())
-                .map(|(left, right)| left.cmp(&right)),
-            Self::Binary64 => left.read(64).zip(right.read(64)).map(|(left, right)| {
-                IeeeValue::binary64(left)
-                    .total_order_key()
-                    .cmp(&IeeeValue::binary64(right).total_order_key())
-            }),
-            Self::Integer { bits, .. } => left
-                .read(*bits)
-                .zip(right.read(*bits))
-                .map(|(left, right)| left.cmp(&right)),
-            Self::Enum { variants, bits, .. } => {
-                let left = left.read(*bits).and_then(|rank| usize::try_from(rank).ok());
-                let right = right
-                    .read(*bits)
-                    .and_then(|rank| usize::try_from(rank).ok());
-                left.zip(right).and_then(|(left, right)| {
-                    variants.get(left)?;
-                    variants.get(right)?;
-                    // Exact orders admitted enum keys by their declared rank.
-                    Some(left.cmp(&right))
-                })
-            }
-            Self::Reference {
-                references, bits, ..
-            } => {
-                let left = left.read(*bits).and_then(|rank| usize::try_from(rank).ok());
-                let right = right
-                    .read(*bits)
-                    .and_then(|rank| usize::try_from(rank).ok());
-                left.zip(right)
-                    .and_then(|(left, right)| Some((references.get(left)?, references.get(right)?)))
-                    .map(|(left, right)| left.cmp(right))
-            }
-            Self::Option { payload, .. } => {
-                let (Some(left_state), Some(right_state)) = (left.read(2), right.read(2)) else {
-                    return Ok(None);
-                };
-                match (left_state, right_state) {
-                    (left_state, right_state) if left_state <= 1 && right_state <= 1 => {
-                        let Some(width) = payload.bit_len() else {
-                            return Ok(None);
-                        };
-                        if left.skip(width).is_none() || right.skip(width).is_none() {
-                            return Ok(None);
-                        }
-                        Some(left_state.cmp(&right_state))
-                    }
-                    (left_state, right_state) if left_state <= 1 && right_state == 2 => {
-                        let Some(width) = payload.bit_len() else {
-                            return Ok(None);
-                        };
-                        if left.skip(width).is_none()
-                            || payload.validate_bits(right, bounds)?.is_none()
-                        {
-                            return Ok(None);
-                        }
-                        Some(Ordering::Less)
-                    }
-                    (2, right_state) if right_state <= 1 => {
-                        let Some(width) = payload.bit_len() else {
-                            return Ok(None);
-                        };
-                        if payload.validate_bits(left, bounds)?.is_none()
-                            || right.skip(width).is_none()
-                        {
-                            return Ok(None);
-                        }
-                        Some(Ordering::Greater)
-                    }
-                    (2, 2) => payload.compare_bits(left, right, bounds)?,
-                    _ => None,
-                }
-            }
-            Self::Collection {
-                minimum,
-                maximum,
-                length_bits,
-                element,
-                ..
-            } => {
-                let (Some(left_count), Some(right_count)) =
-                    (left.read(*length_bits), right.read(*length_bits))
-                else {
-                    return Ok(None);
-                };
-                if left_count < *minimum
-                    || right_count < *minimum
-                    || left_count > *maximum
-                    || right_count > *maximum
-                {
-                    return Ok(None);
-                }
-                let common = left_count.min(right_count);
-                let Ok(common) = usize::try_from(common) else {
-                    return Ok(None);
-                };
-                let mut ordering = Ordering::Equal;
-                for _ in 0..common {
-                    bounds.poll()?;
-                    match element.compare_bits(left, right, bounds)? {
-                        Some(Ordering::Equal) => {}
-                        Some(found) => {
-                            ordering = found;
-                            break;
-                        }
-                        None => return Ok(None),
-                    }
-                }
-                if ordering.is_eq() {
-                    Some(left_count.cmp(&right_count))
-                } else {
-                    Some(ordering)
-                }
-            }
-            Self::Map {
-                minimum,
-                maximum,
-                length_bits,
-                key,
-                value,
-                ..
-            } => {
-                let (Some(left_count), Some(right_count)) =
-                    (left.read(*length_bits), right.read(*length_bits))
-                else {
-                    return Ok(None);
-                };
-                if left_count < *minimum
-                    || right_count < *minimum
-                    || left_count > *maximum
-                    || right_count > *maximum
-                {
-                    return Ok(None);
-                }
-                let common = usize::try_from(left_count.min(right_count)).ok();
-                let Some(common) = common else {
-                    return Ok(None);
-                };
-                let mut ordering = Ordering::Equal;
-                for _ in 0..common {
-                    bounds.poll()?;
-                    match key.compare_bits(left, right, bounds)? {
-                        Some(Ordering::Equal) => {}
-                        Some(found) => {
-                            ordering = found;
-                            break;
-                        }
-                        None => return Ok(None),
-                    }
-                    match value.compare_bits(left, right, bounds)? {
-                        Some(Ordering::Equal) => {}
-                        Some(found) => {
-                            ordering = found;
-                            break;
-                        }
-                        None => return Ok(None),
-                    }
-                }
-                if ordering.is_eq() {
-                    Some(left_count.cmp(&right_count))
-                } else {
-                    Some(ordering)
-                }
-            }
+        let Some(ordering) = self.compare_canonical_bits(
+            left.bytes,
+            left_start,
+            right.bytes,
+            right_start,
+            Some(bounds),
+        )?
+        else {
+            return Ok(None);
         };
-        if ordering.is_some() {
-            let Some(width) = self.bit_len() else {
-                return Ok(None);
-            };
-            let Some(left_end) = left_start.checked_add(width) else {
-                return Ok(None);
-            };
-            let Some(right_end) = right_start.checked_add(width) else {
-                return Ok(None);
-            };
-            if left_end > left.bit_len || right_end > right.bit_len {
-                return Ok(None);
-            }
-            left.bit_index = left_end;
-            right.bit_index = right_end;
+        let Some(width) = self.bit_len() else {
+            return Ok(None);
+        };
+        let Some(left_end) = left_start.checked_add(width) else {
+            return Ok(None);
+        };
+        let Some(right_end) = right_start.checked_add(width) else {
+            return Ok(None);
+        };
+        if left_end > left.bit_len || right_end > right.bit_len {
+            return Ok(None);
         }
-        Ok(ordering)
+        left.bit_index = left_end;
+        right.bit_index = right_end;
+        Ok(Some(ordering))
     }
 
     /// Write `value`; `None` when it lies outside this type.
@@ -8185,6 +8421,134 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
+    fn dynamic_payloads_reject_wrong_nested_and_bounded_element_domains() {
+        roomy(|bounds, storage| {
+            let expected_option = ValueType::option(ValueType::String, bounds, storage)
+                .expect("Option<Text> target is checked");
+            let wrong_option_type = ValueType::option(integer_type(0, 2), bounds, storage)
+                .expect("Option<Int> source is checked");
+            let wrong_none = option_value(&wrong_option_type, None);
+            let reference = object_reference();
+            let references =
+                BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
+            let option_layout = layout_with_references(expected_option, &references);
+            let PackedValueType::Dynamic(_) =
+                &option_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+            else {
+                panic!("Option<Text> has a dynamic payload descriptor");
+            };
+            let valid_none = option_value(&ValueType::String, None);
+            let parent_payload = option_layout
+                .payload_for_value(&valid_none, 0, bounds)
+                .expect("valid Option<Text>::None payload");
+            let mut parent_buffer = RowBuffer::new();
+            let mut parent_bytes = vec![0; option_layout.row_schema().byte_len()];
+            let object = &option_layout.schema.populations[0].objects[0];
+            set_row_bit(&mut parent_bytes, object.bit_offset, true).unwrap();
+            set_row_bits(
+                &mut parent_bytes,
+                option_layout.schema.field_descriptors[0].bit_offset,
+                64,
+                0,
+            )
+            .unwrap();
+            parent_buffer.try_extend_from_slice(&parent_bytes).unwrap();
+            parent_buffer.try_push_payload(&parent_payload).unwrap();
+            let parent = parent_buffer
+                .try_row(option_layout.row_schema())
+                .expect("parent row has a valid payload owner");
+            let mut refused = RowBuffer::new();
+            let error = option_layout
+                .apply_updates(
+                    parent,
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(wrong_none),
+                    }],
+                    &mut refused,
+                    bounds,
+                )
+                .expect_err("Option<Int>::None cannot erase into Option<Text>");
+            assert_eq!(error.code, RowLayoutErrorCode::UnsupportedDomain);
+            assert!(
+                refused.as_slice().is_empty(),
+                "refusal precedes publication"
+            );
+
+            let target_collection =
+                CollectionType::new(CollectionKind::Sequence, integer_type(0, 2), None);
+            let target_type = ValueType::Collection(admitted(target_collection));
+            let source_collection =
+                CollectionType::new(CollectionKind::Sequence, integer_type(0, 9), None);
+            let out_of_range = completed(form_collection(
+                &source_collection,
+                vec![Value::Integer(Integer::from(5_i64))],
+                bounds,
+                storage,
+            ))
+            .expect("source collection is admitted in its wider domain");
+            let target_collection = match &target_type {
+                ValueType::Collection(collection) => collection,
+                _ => unreachable!("constructed collection type"),
+            };
+            let valid_empty = completed(form_collection(
+                target_collection,
+                Vec::new(),
+                bounds,
+                storage,
+            ))
+            .expect("empty target collection is admitted");
+            let collection_layout = layout_with_references(target_type, &references);
+            let PackedValueType::Dynamic(_) =
+                &collection_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+            else {
+                panic!("unbounded collection has a dynamic payload descriptor");
+            };
+            let parent_payload = collection_layout
+                .payload_for_value(&valid_empty, 0, bounds)
+                .expect("valid empty target collection payload");
+            let mut parent_buffer = RowBuffer::new();
+            let mut parent_bytes = vec![0; collection_layout.row_schema().byte_len()];
+            let object = &collection_layout.schema.populations[0].objects[0];
+            set_row_bit(&mut parent_bytes, object.bit_offset, true).unwrap();
+            set_row_bits(
+                &mut parent_bytes,
+                collection_layout.schema.field_descriptors[0].bit_offset,
+                64,
+                0,
+            )
+            .unwrap();
+            parent_buffer.try_extend_from_slice(&parent_bytes).unwrap();
+            parent_buffer.try_push_payload(&parent_payload).unwrap();
+            let parent = parent_buffer
+                .try_row(collection_layout.row_schema())
+                .expect("parent row has a valid payload owner");
+            let mut refused = RowBuffer::new();
+            let error = collection_layout
+                .apply_updates(
+                    parent,
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(out_of_range),
+                    }],
+                    &mut refused,
+                    bounds,
+                )
+                .expect_err("out-of-range element is rejected before dynamic erasure");
+            assert_eq!(error.code, RowLayoutErrorCode::UnsupportedDomain);
+            assert!(
+                refused.as_slice().is_empty(),
+                "refusal precedes publication"
+            );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
     fn row_layout_option_null_differs_from_absent_and_wrong_domain_empty_option_refuses() {
         let payload_type = ValueType::Boolean;
         let option_type = roomy(|bounds, storage| {
@@ -8805,6 +9169,14 @@ mod tests {
             set_row_bits(&mut reversed_set, elements + 3, 3, 1).expect("second key fits");
             let invalid_set = RowRef::try_from_bytes(&reversed_set, set_layout.row_schema())
                 .expect("outer row shape is valid");
+            let set_field = RowLayout::field(&set_layout, set_layout.row_schema().field_id(0))
+                .expect("set field handle");
+            assert_eq!(
+                RowLayout::read(&set_layout, invalid_set, &set_field)
+                    .expect_err("raw reordered Set is rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
             let mut output = RowBuffer::new();
             assert_eq!(
                 set_layout
@@ -8819,6 +9191,12 @@ mod tests {
             set_row_bits(&mut duplicate_set, elements + 3, 3, 1).expect("second key fits");
             let invalid_set = RowRef::try_from_bytes(&duplicate_set, set_layout.row_schema())
                 .expect("outer row shape is valid");
+            assert_eq!(
+                RowLayout::read(&set_layout, invalid_set, &set_field)
+                    .expect_err("raw duplicate Set is rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
             assert_eq!(
                 set_layout
                     .apply_updates(invalid_set, &[], &mut output, bounds)
@@ -8858,6 +9236,14 @@ mod tests {
             set_row_bits(&mut reversed_map, entries + 6, 3, 1).expect("second key fits");
             let invalid_map = RowRef::try_from_bytes(&reversed_map, map_layout.row_schema())
                 .expect("outer row shape is valid");
+            let map_field = RowLayout::field(&map_layout, map_layout.row_schema().field_id(0))
+                .expect("map field handle");
+            assert_eq!(
+                RowLayout::read(&map_layout, invalid_map, &map_field)
+                    .expect_err("raw reordered Map is rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
             assert_eq!(
                 map_layout
                     .apply_updates(invalid_map, &[], &mut output, bounds)
@@ -8871,6 +9257,12 @@ mod tests {
             set_row_bits(&mut duplicate_map, entries + 6, 3, 1).expect("second key fits");
             let invalid_map = RowRef::try_from_bytes(&duplicate_map, map_layout.row_schema())
                 .expect("outer row shape is valid");
+            assert_eq!(
+                RowLayout::read(&map_layout, invalid_map, &map_field)
+                    .expect_err("raw duplicate Map keys are rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
             assert_eq!(
                 map_layout
                     .apply_updates(invalid_map, &[], &mut output, bounds)
@@ -9490,6 +9882,93 @@ mod tests {
                 .expect_err("foreign object handle is rejected")
                 .code,
             RowLayoutErrorCode::WrongSchema
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn raw_rows_reject_absent_field_payload_and_short_variant_tail() {
+        let optional_layout = two_field_layout(integer_type(0, 7), true);
+        let parent = pack(&optional_layout, &two_field_state(None, true))
+            .expect("optional sibling row packs");
+        let mut absent_payload = parent
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("parent row remains retained");
+        let absent = optional_layout.schema.field_descriptors[0];
+        set_row_bit(&mut absent_payload, absent.bit_offset + 1, true)
+            .expect("reserved payload bit fits");
+        let malformed = RowRef::try_from_bytes(&absent_payload, optional_layout.row_schema())
+            .expect("raw shape retains valid length");
+        let present_sibling =
+            RowLayout::field(&optional_layout, optional_layout.row_schema().field_id(1))
+                .expect("present sibling handle");
+        assert_eq!(
+            RowLayout::read(&optional_layout, malformed, &present_sibling)
+                .expect_err("reading any field validates the full active variant")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
+        );
+
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("short-type"), declaration("long-type")],
+            symmetric: false,
+        };
+        let fields = BTreeMap::from([
+            (
+                declaration("short-type"),
+                Arc::new(vec![StateField {
+                    key: declaration("short-field"),
+                    name: "short-field".to_owned(),
+                    value_type: admitted(ValueType::Boolean),
+                    optional: false,
+                }]),
+            ),
+            (
+                declaration("long-type"),
+                Arc::new(vec![
+                    StateField {
+                        key: declaration("long-first"),
+                        name: "long-first".to_owned(),
+                        value_type: admitted(ValueType::Boolean),
+                        optional: false,
+                    },
+                    StateField {
+                        key: declaration("long-second"),
+                        name: "long-second".to_owned(),
+                        value_type: admitted(ValueType::Boolean),
+                        optional: false,
+                    },
+                ]),
+            ),
+        ]);
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &fields,
+                &BTreeMap::new(),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("two-variant layout is admitted")
+        })
+        .expect("two-variant layout is retained");
+        let mut row_bytes = vec![0; layout.row_schema().byte_len()];
+        set_row_bit(&mut row_bytes, 0, true).unwrap();
+        set_row_bits(&mut row_bytes, 1, 1, 0).unwrap();
+        set_row_bit(&mut row_bytes, 2, true).unwrap();
+        set_row_bit(&mut row_bytes, 3, true).unwrap();
+        let malformed = RowRef::try_from_bytes(&row_bytes, layout.row_schema())
+            .expect("raw shape is long enough");
+        let short_field = RowLayout::field(&layout, layout.row_schema().field_id(0))
+            .expect("short variant field handle");
+        assert_eq!(
+            RowLayout::read(&layout, malformed, &short_field)
+                .expect_err("unused tail of short active variant is zero")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
         );
     }
 
@@ -11043,6 +11522,19 @@ mod tests {
                     assert_eq!(children.len(), 1);
                     assert_eq!(children[0].0, ValueSelector::Element(0));
                     assert_eq!(children[0].2.map(std::num::NonZeroU64::get), Some(2));
+                    assert_eq!(
+                        layout
+                            .visit_payload_children(
+                                decoded,
+                                &encoded,
+                                &expected,
+                                &[ValueSelector::Element(1)],
+                                &mut |_| Ok(()),
+                            )
+                            .expect_err("a compressed Bag run has no Element(1) selector")
+                            .code,
+                        RowLayoutErrorCode::InvalidPath,
+                    );
                 } else {
                     assert_eq!(children.len(), 2);
                     assert!(children.iter().all(|(_, value, multiplicity)| {
@@ -11051,6 +11543,95 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn fixed_bag_selector_must_match_a_multiplicity_run() {
+        use fsl_eval_kernel::row_view::ValueSelector;
+
+        let collection_type = CollectionType::new(
+            CollectionKind::Bag,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 3).expect("Bag bound")),
+        );
+        let value = roomy(|bounds, storage| {
+            completed(form_collection(
+                &collection_type,
+                vec![Value::Boolean(true), Value::Boolean(true)],
+                bounds,
+                storage,
+            ))
+            .expect("Bag values are admitted")
+        });
+        let layout = layout(ValueType::Collection(admitted(collection_type)));
+        let row = pack(&layout, &state_with_value(value)).expect("fixed Bag row packs");
+        let field =
+            RowLayout::field(&layout, layout.row_schema().field_id(0)).expect("Bag field handle");
+        assert_eq!(
+            RowLayout::visit_children(&layout, row, &field, &[ValueSelector::Element(1)], |_| Ok(
+                ()
+            ),)
+            .expect_err("fixed Bag selector must name a run representative")
+            .code,
+            RowLayoutErrorCode::InvalidPath,
+        );
+
+        let mut noncanonical = row
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("Bag row remains retained");
+        let descriptor = layout.schema.field_descriptors[0];
+        let PackedValueType::Collection { length_bits, .. } =
+            &layout.schema.populations[0].objects[0].variants[0].fields[0].value
+        else {
+            panic!("Bag uses the fixed collection descriptor");
+        };
+        let first_element = descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut noncanonical, first_element, true).unwrap();
+        set_row_bit(&mut noncanonical, first_element + 1, false).unwrap();
+        let noncanonical = RowRef::try_from_bytes(&noncanonical, layout.row_schema())
+            .expect("raw row shape remains valid");
+        assert_eq!(
+            RowLayout::read(&layout, noncanonical, &field)
+                .expect_err("raw Bag order follows Exact key order")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
+        );
+
+        let three_type = CollectionType::new(
+            CollectionKind::Bag,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 3).expect("Bag bound")),
+        );
+        let three_values = roomy(|bounds, storage| {
+            completed(form_collection(
+                &three_type,
+                vec![
+                    Value::Boolean(false),
+                    Value::Boolean(true),
+                    Value::Boolean(true),
+                ],
+                bounds,
+                storage,
+            ))
+            .expect("three Bag entries are admitted")
+        });
+        let canonical = pack(&layout, &state_with_value(three_values)).expect("Bag packs");
+        let mut bag_true_false_true = canonical
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("Bag bytes are retained");
+        let base = descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut bag_true_false_true, base, true).unwrap();
+        set_row_bit(&mut bag_true_false_true, base + 1, false).unwrap();
+        set_row_bit(&mut bag_true_false_true, base + 2, true).unwrap();
+        let malformed = RowRef::try_from_bytes(&bag_true_false_true, layout.row_schema())
+            .expect("raw Bag row shape remains valid");
+        assert_eq!(
+            RowLayout::read(&layout, malformed, &field)
+                .expect_err("raw Bag [true, false, true] is not in Exact order")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
+        );
     }
 
     #[trace("FR-1097-AC-7")]
