@@ -178,4 +178,4 @@ path = "tests/it/product_scorecard.rs"
 
 [[test]]
 name = "field_inputs"
-path = "tests/it/field_inputs.rs"
+path = "tests/field_inputs/main.rs"

@@ -63,7 +63,11 @@ fn catalog_request_admits_the_wide_snapshot_at_the_default_limit() {
     .unwrap_or_else(|error| panic!("warehouse catalog request refused: {error:?}"));
     let result = run.value.as_value();
     assert_eq!(run.exit_code, 0, "{result}");
-    assert_eq!(result["items"][0]["axes"]["truth"], "true");
+    assert_eq!(
+        result["disposition"]["outcome"]["value"],
+        json!({"kind": "boolean", "value": true}),
+        "{result}"
+    );
 }
 
 struct LinkedModelCheck;
