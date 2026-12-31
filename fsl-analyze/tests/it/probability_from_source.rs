@@ -2438,12 +2438,16 @@ fn a_partial_shifted_proof_writes_a_schema_valid_basis() {
     const PARTIAL: &str =
         "probabilistic Partial using ev on M over (m: M::Msg) under every scheduler on origin \
          { quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 4) <= 2 }";
-    let document = run(
-        "partial-shifted-basis",
-        PARTIAL,
-        json!([{"claim": "Partial", "probabilistic": {
-            "evidence": "exact", "limits": {"max_states": 3}}}]),
+    let workspace = Workspace::new("partial-shifted-basis");
+    let request = request_over(
+        &workspace,
+        &unit(PARTIAL),
+        LINK_MODEL,
+        &[LINK_START.to_vec()],
+        json!({"evidence": "checked", "items": [{"claim": "Partial", "probabilistic": {
+            "evidence": "exact", "limits": {"max_states": 3}}}]}),
     );
+    let document = analyze(&request).document();
     let item = &document["items"][0];
     assert_eq!(label(item), "proved", "{item}");
     assert_admitted_msg_reference(&item["record"]["basis"]["entries"][0]["binding"]);
