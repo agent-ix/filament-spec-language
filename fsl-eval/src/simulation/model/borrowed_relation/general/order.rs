@@ -4,7 +4,7 @@
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use super::{allocation, ExpansionFailure};
+use super::{allocation, EvalContext, ExpansionFailure, ModelKeyExpansionError, TransitionLabel};
 
 pub(super) const WINDOW_EDGES: usize = 256;
 
@@ -15,6 +15,12 @@ pub(super) struct EdgeKey {
     pub(super) transition: Arc<[u8]>,
     pub(super) post: Vec<u8>,
     pub(super) ordinal: usize,
+}
+
+impl TransitionLabel for EdgeKey {
+    fn encode(&self, _: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
+        Ok(self.transition.clone())
+    }
 }
 
 #[derive(Default)]

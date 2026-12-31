@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The finite checked relation outside the compiled row specialization.
 
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, Range},
+};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
@@ -10,6 +13,7 @@ use fsl_eval_kernel::row_view::{RowBuffer, RowObject, ValueRef};
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
+use super::super::native_ir::{NativeIrNodeIdentity, NativeIrUnsupported, NativeSourceLocus};
 use super::super::{
     clock_domain::construction_stop,
     contracts,
@@ -21,33 +25,38 @@ use super::scratch::Scratch;
 use super::{
     checked_write_sequence, stop, ActionOccurrence, Arc, BorrowedRelation, BoundChoice,
     EvalContext, ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary,
-    ModelKeyExpansionError, ModelSystem, NativeIrExportError, NativeParentOrdinal, NativeRank,
-    NativeRowOrdinal, ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate,
-    StepRef, SuccessorSink, TransitionLabel, BROKEN,
+    ModelKeyExpansionError, ModelSystem, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
+    ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate, StepRef, SuccessorSink,
+    TransitionLabel, BROKEN,
 };
-use crate::simulation::runtime_contract::{ChoiceGroupEvent, RowLayout};
+use crate::simulation::runtime_contract::{ChoiceGroupEvent, PreparedAction, RowLayout};
 
 mod lowering;
+use super::NativeIrExportError;
 mod order;
 mod preflight;
 pub(in crate::simulation) use preflight::StagedStep;
 
 pub(super) struct PreparedActions<'s> {
-    actions: Vec<PreparedAction<'s>>,
+    actions: Vec<ActionBinding<'s>>,
     frame_stride: usize,
-    lowered_limits: Option<filament_exact::ValueLimits>,
 }
 
-struct PreparedAction<'s> {
+struct ActionBinding<'s> {
     population: DeclarationKey,
     receiver: ObjectReference,
     object: RowObject,
+    operation: triomphe::Arc<PreparedApplication<'s>>,
+    bindings: Range<usize>,
+}
+
+struct PreparedApplication<'s> {
     application: &'s Application<'s>,
     arguments: Vec<Domain>,
     radices: Vec<u128>,
-    bindings: Range<usize>,
+    binding_count: usize,
     creation_slots: Vec<CreationSlot>,
-    lowered: Option<triomphe::Arc<lowering::LoweredFrame<'s>>>,
+    implementation: PreparedAction<(), lowering::LoweredFrame<'s>>,
 }
 
 struct CreationSlot {
@@ -56,130 +65,19 @@ struct CreationSlot {
 }
 
 impl<'s> PreparedActions<'s> {
-    #[implements("FR-1097-AC-9", "FR-120-AC-2")]
+    pub(super) fn compiled_count(&self) -> usize {
+        self.actions
+            .iter()
+            .filter(|action| action.lowered().is_some())
+            .count()
+    }
+
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-120-AC-2")]
     pub(super) fn prepare<'m: 's>(
         system: &'s ModelSystem<'m>,
         layout: &PackedLayout,
-        root: &PackedModelState,
-        invariant: &str,
         ctx: &EvalContext<'_>,
-        lower_actions: bool,
-    ) -> Result<Option<Self>, NativeIrExportError<ExpansionFailure>> {
-        if !Self::check_profile(system, layout, root, invariant, ctx, lower_actions)? {
-            return Ok(None);
-        }
-        Self::bind(system, layout, ctx).map_err(NativeIrExportError::Model)
-    }
-
-    #[implements("FR-1070-AC-2", "FR-1070-AC-5")]
-    fn check_profile(
-        system: &ModelSystem<'_>,
-        layout: &PackedLayout,
-        root: &PackedModelState,
-        invariant: &str,
-        ctx: &EvalContext<'_>,
-        lower_actions: bool,
-    ) -> Result<bool, NativeIrExportError<ExpansionFailure>> {
-        use super::super::native_ir::NativeIrUnsupported as Unsupported;
-        let mut meter = || ctx.bounds().poll().map_err(ExpansionFailure::from_stop);
-        let model = match system.native_model_ir(ctx, &mut meter) {
-            Ok(model) => model,
-            Err(error @ (NativeIrExportError::Meter(_) | NativeIrExportError::Model(_))) => {
-                return Err(error)
-            }
-            Err(NativeIrExportError::Unsupported { kind, .. })
-                if matches!(
-                    kind,
-                    Unsupported::Binary32
-                        | Unsupported::Rational
-                        | Unsupported::Text
-                        | Unsupported::CompositeValue
-                        | Unsupported::Sequence
-                        | Unsupported::Set
-                        | Unsupported::Map
-                        | Unsupported::RelationshipExtent
-                        | Unsupported::ValueShape
-                ) && (lower_actions || !has_reference_values(system)) =>
-            {
-                None
-            }
-            // C1 layouts and exact frame domains support these shapes even
-            // when the legacy scalar exporter cannot express them.
-            Err(NativeIrExportError::Unsupported {
-                kind: Unsupported::OperationResult,
-                ..
-            }) if lower_actions => None,
-            Err(error) if lower_actions => return Err(error),
-            Err(_) => return Ok(false),
-        };
-        if !lower_actions
-            && model.is_none()
-            && (has_reference_values(system) || applications_have_results(system))
-        {
-            return Ok(false);
-        }
-        if lower_actions {
-            lowering::check_literal_roots(system, layout, root, ctx)?;
-            return Ok(true);
-        }
-        // The scalar projection recognizes literal reference reads. Keep its
-        // exact root check when the projection is available.
-        if let Some(model) = model {
-            if !super::membership::invariant_literal_targets_are_live(&model, None, invariant) {
-                let live_mask = root
-                    .with_row_view(|row| -> Result<Option<u64>, ExpansionFailure> {
-                        let mut mask = 0u64;
-                        if model.layout.objects.len() > u64::BITS as usize {
-                            return Ok(None);
-                        }
-                        for (slot, identity) in model.layout.objects.iter().enumerate() {
-                            let Some(reference) = layout
-                                .population_references()
-                                .get(&identity.identity.population)
-                                .and_then(|references| {
-                                    references.iter().find(|reference| {
-                                        reference.object().as_str().as_bytes()
-                                            == identity.identity.key
-                                    })
-                                })
-                            else {
-                                return Ok(None);
-                            };
-                            let object = layout
-                                .object(
-                                    layout
-                                        .object_id(&identity.identity.population, reference)
-                                        .map_err(read_failure)?,
-                                )
-                                .map_err(read_failure)?;
-                            if layout.contains(row, &object).map_err(read_failure)? {
-                                mask |= 1u64 << slot;
-                            }
-                        }
-                        Ok(Some(mask))
-                    })
-                    .map_err(|_| stop(BROKEN))
-                    .and_then(|result| result)
-                    .map_err(NativeIrExportError::Model)?;
-                let Some(live_mask) = live_mask else {
-                    return Ok(false);
-                };
-                if !super::membership::invariant_literal_targets_are_live(
-                    &model,
-                    Some(live_mask),
-                    invariant,
-                ) {
-                    return Ok(false);
-                }
-            }
-        }
-        Ok(true)
-    }
-
-    fn bind<'m: 's>(
-        system: &'s ModelSystem<'m>,
-        layout: &PackedLayout,
-        ctx: &EvalContext<'_>,
+        compile_actions: bool,
     ) -> Result<Option<Self>, ExpansionFailure> {
         let mut slots = try_collect(layout.population_references().iter().flat_map(
             |(population, refs)| refs.iter().map(move |reference| (population, reference)),
@@ -196,6 +94,7 @@ impl<'s> PreparedActions<'s> {
         else {
             return Ok(None);
         };
+        let mut prepared = BTreeMap::new();
         let mut actions = Vec::new();
         let mut next = 0usize;
         for (population, reference) in slots {
@@ -203,6 +102,7 @@ impl<'s> PreparedActions<'s> {
             let Some(applications) = system.applications.get(reference.object_type()) else {
                 continue;
             };
+            let receiver_type = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
             let object = layout
                 .object(
                     layout
@@ -211,87 +111,48 @@ impl<'s> PreparedActions<'s> {
                 )
                 .map_err(read_failure)?;
             for application in applications {
-                let mut arguments = Vec::new();
-                let mut radices = Vec::new();
-                let mut count = 1usize;
-                for (_, ty) in application.declaration.parameters() {
-                    if !loan_type(ty) {
-                        return Ok(None);
+                // Applications include their effective receiver's bound clauses.
+                // An inherited declaration alone is not a sufficient cache key.
+                let operation = match prepared.entry(std::ptr::from_ref(application)) {
+                    std::collections::btree_map::Entry::Occupied(entry) => {
+                        triomphe::Arc::clone(entry.get())
                     }
-                    let Some(domain) = system.value_domain(ty, &references, ctx)? else {
-                        return Ok(None);
-                    };
-                    let radix = domain.len(ctx).map_err(construction_stop)?;
-                    let Some(product) = usize::try_from(radix)
-                        .ok()
-                        .and_then(|radix| count.checked_mul(radix))
-                    else {
-                        return Ok(None);
-                    };
-                    count = product;
-                    radices.push(radix);
-                    arguments.push(domain);
-                }
-                if application
-                    .declaration
-                    .result()
-                    .is_some_and(|ty| !loan_type(ty))
-                {
-                    return Ok(None);
-                }
-                if let Some(ty) = application.declaration.result() {
-                    if system.value_domain(ty, &references, ctx)?.is_none() {
-                        return Ok(None);
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let Some(operation) = PreparedApplication::prepare(
+                            system,
+                            layout,
+                            application,
+                            receiver_type,
+                            &references,
+                            ctx,
+                            compile_actions,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let operation = triomphe::Arc::try_new(operation)
+                            .map_err(|_| allocation::<PreparedApplication<'_>>())?;
+                        triomphe::Arc::clone(entry.insert(operation))
                     }
-                }
-                if count == 0 {
+                };
+                if operation.binding_count == 0 {
                     continue;
                 }
                 let Some(end) = next
-                    .checked_add(count)
+                    .checked_add(operation.binding_count)
                     .filter(|end| end.checked_mul(frame_stride).is_some())
                 else {
                     return Ok(None);
                 };
-                let effect = application.declaration.effect();
-                let creatable = system
-                    .creatable_types(effect, ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionFailure::from_stop)?;
-                let Some(creation_slots) = creation_slots(system, layout, &creatable, ctx)? else {
-                    return Ok(None);
-                };
-                for (candidate_population, candidates) in layout.population_references() {
-                    for candidate in candidates {
-                        let ty = system.type_key_of(candidate).ok_or_else(|| stop(BROKEN))?;
-                        for field in system.fields.get(ty).ok_or_else(|| stop(BROKEN))?.iter() {
-                            if (creatable.contains(ty)
-                                || effect.modifies.contains(&field.key)
-                                || (candidate_population == population
-                                    && candidate == reference
-                                    && effect.receiver_modifies.contains(&field.key)))
-                                && system.field_domain(ty, field, &references, ctx)?.is_none()
-                                && (application.clauses.post.is_empty()
-                                    || !frames::can_narrow(effect)
-                                    || !frames::can_solve_without_domain(field))
-                            {
-                                return Ok(None);
-                            }
-                        }
-                    }
-                }
                 actions
                     .try_reserve(1)
-                    .map_err(|_| allocation::<PreparedAction<'_>>())?;
-                actions.push(PreparedAction {
+                    .map_err(|_| allocation::<ActionBinding<'_>>())?;
+                actions.push(ActionBinding {
                     population: population.clone(),
                     receiver: reference.clone(),
                     object,
-                    application,
-                    arguments,
-                    radices,
+                    operation,
                     bindings: next..end,
-                    creation_slots,
-                    lowered: None,
                 });
                 next = end;
             }
@@ -299,53 +160,7 @@ impl<'s> PreparedActions<'s> {
         Ok(Some(Self {
             actions,
             frame_stride,
-            lowered_limits: None,
         }))
-    }
-
-    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
-    pub(super) fn lower_frames<'m: 's>(
-        &mut self,
-        system: &'s ModelSystem<'m>,
-        layout: &PackedLayout,
-        ctx: &EvalContext<'_>,
-    ) -> Result<bool, ExpansionFailure> {
-        let references = try_collect(layout.population_references().values().flatten().cloned())?;
-        let mut frames = BTreeMap::<_, triomphe::Arc<lowering::LoweredFrame<'s>>>::new();
-        let mut selected = Vec::new();
-        selected
-            .try_reserve_exact(self.actions.len())
-            .map_err(|_| allocation::<triomphe::Arc<lowering::LoweredFrame<'s>>>())?;
-        for action in &self.actions {
-            let application = action.application;
-            let frame = match frames.entry(std::ptr::from_ref(application)) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    let receiver_type = system
-                        .type_key_of(&action.receiver)
-                        .ok_or_else(|| stop(BROKEN))?;
-                    let Some(frame) = lowering::LoweredFrame::compile(
-                        system,
-                        application,
-                        receiver_type,
-                        &references,
-                        ctx,
-                    )?
-                    else {
-                        return Ok(false);
-                    };
-                    let frame = triomphe::Arc::try_new(frame)
-                        .map_err(|_| allocation::<lowering::LoweredFrame<'s>>())?;
-                    entry.insert(frame).clone()
-                }
-            };
-            selected.push(frame);
-        }
-        for (action, frame) in self.actions.iter_mut().zip(selected) {
-            action.lowered = Some(frame);
-        }
-        self.lowered_limits = Some(*ctx.bounds().limits());
-        Ok(true)
     }
 
     pub(super) fn label(
@@ -365,7 +180,7 @@ impl<'s> PreparedActions<'s> {
         .resolve(ctx)
     }
 
-    fn action_at(&self, binding: usize) -> Result<&PreparedAction<'_>, ExpansionFailure> {
+    fn action_at(&self, binding: usize) -> Result<&ActionBinding<'_>, ExpansionFailure> {
         self.actions
             .get(
                 self.actions
@@ -376,37 +191,141 @@ impl<'s> PreparedActions<'s> {
     }
 }
 
-fn applications_have_results(system: &ModelSystem<'_>) -> bool {
-    system
-        .applications
-        .values()
-        .flatten()
-        .any(|application| application.declaration.result().is_some())
+impl<'s> Deref for ActionBinding<'s> {
+    type Target = PreparedApplication<'s>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.operation
+    }
 }
 
-fn has_reference_values(system: &ModelSystem<'_>) -> bool {
-    system
-        .fields
-        .values()
-        .flat_map(|fields| fields.iter())
-        .any(|field| {
-            matches!(
-                loan_payload_type(&field.value_type),
-                ValueType::Reference(_)
-            )
+impl<'s> PreparedApplication<'s> {
+    fn prepare<'m: 's>(
+        system: &'s ModelSystem<'m>,
+        layout: &PackedLayout,
+        application: &'s Application<'s>,
+        receiver_type: &DeclarationKey,
+        references: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+        compile_actions: bool,
+    ) -> Result<Option<Self>, ExpansionFailure> {
+        let mut arguments = Vec::new();
+        let mut radices = Vec::new();
+        let mut binding_count = 1usize;
+        for (_, ty) in application.declaration.parameters() {
+            if !loan_type(ty) {
+                return Ok(None);
+            }
+            let Some(domain) = system.value_domain(ty, references, ctx)? else {
+                return Ok(None);
+            };
+            let radix = domain.len(ctx).map_err(construction_stop)?;
+            let Some(product) = usize::try_from(radix)
+                .ok()
+                .and_then(|radix| binding_count.checked_mul(radix))
+            else {
+                return Ok(None);
+            };
+            binding_count = product;
+            radices.try_reserve(1).map_err(|_| allocation::<u128>())?;
+            arguments
+                .try_reserve(1)
+                .map_err(|_| allocation::<Domain>())?;
+            radices.push(radix);
+            arguments.push(domain);
+        }
+        if let Some(ty) = application.declaration.result() {
+            if !loan_type(ty) || system.value_domain(ty, references, ctx)?.is_none() {
+                return Ok(None);
+            }
+        }
+        let effect = application.declaration.effect();
+        let creatable = system
+            .creatable_types(effect, ctx.bounds(), ctx.builder())
+            .map_err(ExpansionFailure::from_stop)?;
+        let Some(creation_slots) = creation_slots(system, layout, &creatable, ctx)? else {
+            return Ok(None);
+        };
+        let implementation = if compile_actions && binding_count != 0 {
+            Self::select(system, application, receiver_type, references, ctx)?
+        } else {
+            PreparedAction::Interpreted {
+                kernel: (),
+                decline: None,
+            }
+        };
+        if matches!(implementation, PreparedAction::Interpreted { .. }) && binding_count != 0 {
+            // The interpreter still needs an exact row domain for every write
+            // or a checked defining assignment that supplies its value.
+            let narrow = !application.clauses.post.is_empty() && frames::can_narrow(effect);
+            for candidate in references {
+                let ty = system.type_key_of(candidate).ok_or_else(|| stop(BROKEN))?;
+                let fields = system.fields.get(ty).ok_or_else(|| stop(BROKEN))?;
+                for field in fields.iter() {
+                    let changed = creatable.contains(ty)
+                        || effect.modifies.contains(&field.key)
+                        || (ty == receiver_type && effect.receiver_modifies.contains(&field.key));
+                    if changed
+                        && !(narrow && frames::can_solve_without_domain(field))
+                        && system.field_domain(ty, field, references, ctx)?.is_none()
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        Ok(Some(Self {
+            application,
+            arguments,
+            radices,
+            binding_count,
+            creation_slots,
+            implementation,
+        }))
+    }
+
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn select<'m: 's>(
+        system: &'s ModelSystem<'m>,
+        application: &'s Application<'s>,
+        receiver_type: &DeclarationKey,
+        references: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<PreparedAction<(), lowering::LoweredFrame<'s>>, ExpansionFailure> {
+        let kind = if application.declaration.effect().is_empty() {
+            NativeIrUnsupported::NoActionFrame
+        } else {
+            if let Some(frame) = lowering::LoweredFrame::compile(
+                system,
+                application,
+                receiver_type,
+                references,
+                ctx,
+            )? {
+                return Ok(PreparedAction::Compiled(frame));
+            }
+            NativeIrUnsupported::Frame
+        };
+        Ok(PreparedAction::Interpreted {
+            kernel: (),
+            decline: Some((
+                kind,
+                NativeSourceLocus {
+                    declaration: application.key.clone(),
+                    node: NativeIrNodeIdentity::Declaration(application.key.clone()),
+                    artifact_id: None,
+                    coordinates: None,
+                },
+            )),
         })
-        || system.applications.values().flatten().any(|application| {
-            application
-                .declaration
-                .parameters()
-                .iter()
-                .any(|(_, value_type)| {
-                    matches!(loan_payload_type(value_type), ValueType::Reference(_))
-                })
-                || application.declaration.result().is_some_and(|value_type| {
-                    matches!(loan_payload_type(value_type), ValueType::Reference(_))
-                })
-        })
+    }
+
+    fn lowered(&self) -> Option<&lowering::LoweredFrame<'s>> {
+        match &self.implementation {
+            PreparedAction::Compiled(frame) => Some(frame),
+            PreparedAction::Interpreted { .. } => None,
+        }
+    }
 }
 
 fn creation_slots(
@@ -518,7 +437,7 @@ fn try_collect<T>(items: impl IntoIterator<Item = T>) -> Result<Vec<T>, Expansio
     Ok(values)
 }
 
-impl PreparedAction<'_> {
+impl ActionBinding<'_> {
     fn can_report_findings(&self) -> bool {
         let clauses = &self.application.clauses;
         !clauses.pre.is_empty()
@@ -573,7 +492,7 @@ impl PreparedAction<'_> {
 
 struct ActionLabel<'a, 'm> {
     system: &'a ModelSystem<'m>,
-    action: &'a PreparedAction<'a>,
+    action: &'a ActionBinding<'a>,
     arguments: &'a [(String, Value)],
 }
 
@@ -619,36 +538,27 @@ fn action_label<'a, 'm>(
 }
 
 impl BorrowedRelation<'_, '_> {
-    #[cfg(test)]
-    pub(in crate::simulation::model) fn uses_general_for_test(&self) -> bool {
-        self.general.is_some()
-    }
-
-    #[cfg(test)]
-    pub(in crate::simulation::model) fn prepare_general_for_test(
-        &mut self,
-        invariant: &str,
-        ctx: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        if self.general.is_none() {
-            self.general = Some(
-                PreparedActions::prepare(
-                    self.system,
-                    &self.layout,
-                    &self.root,
-                    invariant,
-                    ctx,
-                    false,
-                )
-                .map_err(|error| match error {
-                    NativeIrExportError::Meter(error) | NativeIrExportError::Model(error) => error,
-                    _ => stop(BROKEN),
-                })?
-                .ok_or_else(|| stop(BROKEN))?,
-            );
-        }
-        self.optimized = None;
-        Ok(())
+    /// Inspect each bound operation's native capability decision. An absent
+    /// decline identifies a compiled action in the default prepared relation.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn prepared_actions(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &DeclarationKey,
+            &ObjectReference,
+            Option<(NativeIrUnsupported, &NativeSourceLocus)>,
+        ),
+    > {
+        self.general.actions.iter().map(|action| {
+            let decline = match &action.implementation {
+                PreparedAction::Compiled(_) => None,
+                PreparedAction::Interpreted { decline, .. } => {
+                    decline.as_ref().map(|(kind, locus)| (*kind, locus))
+                }
+            };
+            (&action.application.key, &action.receiver, decline)
+        })
     }
 
     pub(super) fn visit_general_choice_groups<'a>(
@@ -667,20 +577,12 @@ impl BorrowedRelation<'_, '_> {
             context,
             eval,
             &mut RowBuffer::new(),
-            Distribution::<NoSink>::Staged {
-                preflight: &mut preflight,
-                groups: true,
-            },
+            Distribution::<NoSink>::Choices(&mut preflight),
         )?;
-        preflight.publish_groups(
-            self.general.as_ref().ok_or_else(|| stop(BROKEN))?,
-            parent,
-            eval,
-            offer,
-        )
+        preflight.publish_groups(&self.general, parent, eval, offer)
     }
 
-    #[implements("FR-1097-AC-9", "FR-120-AC-3")]
+    #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9", "FR-120-AC-3")]
     pub(super) fn visit_general<S: SuccessorSink>(
         &self,
         parent: RowRef<'_>,
@@ -690,33 +592,6 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
         let out = &mut scratch.successor;
-        let mut preflight = preflight::Preflight::default();
-        if self.has_lowered_actions() {
-            return self.visit_lowered(parent, context, eval, out, sink);
-        }
-        let mut summary = self.traverse_general(
-            parent,
-            context,
-            eval,
-            out,
-            Distribution::<S>::Staged {
-                preflight: &mut preflight,
-                groups: false,
-            },
-        )?;
-        summary.finding = preflight.publish(self, parent, context, eval, sink)?;
-        Ok(summary)
-    }
-
-    #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
-    fn visit_lowered<S: SuccessorSink>(
-        &self,
-        parent: RowRef<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        out: &mut RowBuffer,
-        sink: &mut S,
-    ) -> Result<ExpansionSummary, S::Error> {
         let mut findings = preflight::Preflight::default();
         self.traverse_general(
             parent,
@@ -743,9 +618,9 @@ impl BorrowedRelation<'_, '_> {
             let (mut edges, more) = window.drain();
             let Some(last) = edges.pop() else { break };
             for edge in edges {
-                self.replay_lowered(parent, context, eval, out, sink, edge.ordinal, Some(&edge))?;
+                self.replay_candidate(parent, context, eval, out, sink, edge.ordinal, Some(&edge))?;
             }
-            self.replay_lowered(parent, context, eval, out, sink, last.ordinal, Some(&last))?;
+            self.replay_candidate(parent, context, eval, out, sink, last.ordinal, Some(&last))?;
             if !more {
                 break;
             }
@@ -764,14 +639,8 @@ impl BorrowedRelation<'_, '_> {
         Ok(summary)
     }
 
-    pub(super) fn has_lowered_actions(&self) -> bool {
-        self.general
-            .as_ref()
-            .is_some_and(|actions| actions.lowered_limits.is_some())
-    }
-
     #[implements("FR-1097-AC-9")]
-    pub(super) fn execute_lowered_choice<S: SuccessorSink>(
+    pub(super) fn execute_streamed_choice<S: SuccessorSink>(
         &self,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
@@ -780,15 +649,12 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
         ordinal: usize,
     ) -> Result<ExpansionSummary, S::Error> {
-        if self.root_limits != *eval.bounds().limits() {
-            return Err(stop(BROKEN).into());
-        }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         sink.preflight_complete(eval)?;
-        self.replay_lowered(parent, context, eval, out, sink, ordinal, None)
+        self.replay_candidate(parent, context, eval, out, sink, ordinal, None)
     }
 
-    fn replay_lowered<S: SuccessorSink>(
+    fn replay_candidate<S: SuccessorSink>(
         &self,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
@@ -834,18 +700,12 @@ impl BorrowedRelation<'_, '_> {
         {
             return Err(stop(BROKEN).into());
         }
-        let prepared = self.general.as_ref().ok_or_else(|| stop(BROKEN))?;
-        if prepared
-            .lowered_limits
-            .is_some_and(|limits| limits != *eval.bounds().limits())
-        {
-            return Err(stop(BROKEN).into());
-        }
+        let prepared = &self.general;
         if distribution.only_findings()
             && !prepared
                 .actions
                 .iter()
-                .any(PreparedAction::can_report_findings)
+                .any(ActionBinding::can_report_findings)
         {
             return Ok(ExpansionSummary::default());
         }
@@ -908,11 +768,7 @@ impl BorrowedRelation<'_, '_> {
                     observations: &observations,
                 };
                 traversal.invocation(invocation, &members, out, eval)?;
-                if let Distribution::Staged {
-                    preflight,
-                    groups: true,
-                } = &mut traversal.distribution
-                {
+                if let Distribution::Choices(preflight) = &mut traversal.distribution {
                     preflight.event(
                         preflight::Event::CompleteGroup {
                             binding: rank,
@@ -928,7 +784,7 @@ impl BorrowedRelation<'_, '_> {
 }
 
 struct Invocation<'a> {
-    action: &'a PreparedAction<'a>,
+    action: &'a ActionBinding<'a>,
     rank: usize,
     arguments: &'a [(String, Value)],
     observations: &'a RowObservations<'a>,
@@ -943,7 +799,7 @@ impl Invocation<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<frames::Narrowing>, ExpansionFailure> {
         let application = self.action.application;
-        let narrow = self.action.lowered.as_ref().map_or_else(
+        let narrow = self.action.lowered().map_or_else(
             || {
                 !application.clauses.post.is_empty()
                     && frames::can_narrow(application.declaration.effect())
@@ -1002,10 +858,7 @@ impl Invocation<'_> {
 // The choice-group consumer deliberately retains its full group. Expansion
 // first collects only canonical findings, then lends one current successor.
 enum Distribution<'a, S> {
-    Staged {
-        preflight: &'a mut preflight::Preflight,
-        groups: bool,
-    },
+    Choices(&'a mut preflight::Preflight),
     Findings(&'a mut preflight::Preflight),
     Scan {
         window: &'a mut order::EdgeWindow,
@@ -1077,10 +930,14 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let system = self.relation.system;
         let action = invocation.action;
+        let lowered = action.lowered();
+        if lowered.is_some() && self.relation.root_limits != *eval.bounds().limits() {
+            return Err(stop(BROKEN).into());
+        }
         let start = invocation.rank * self.stride;
         let selected = self.distribution.ordinal().map(|ordinal| ordinal - start);
         let verdict = evaluate(
-            system,
+            self.relation,
             &invocation,
             invocation.observations,
             true,
@@ -1102,7 +959,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             }
         }
         if let Some(probe) = system.input().native_probe() {
-            probe.borrowed_operation(false);
+            probe.borrowed_operation(lowered.is_some());
         }
         let narrowing = invocation.narrowing(system, live, eval)?;
         let mut local = 0usize;
@@ -1174,10 +1031,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 } else {
                     None
                 };
-                let alternatives = action
-                    .lowered
-                    .as_ref()
-                    .and_then(|plan| plan.alternatives.as_ref());
+                let alternatives = lowered.and_then(|plan| plan.alternatives.as_ref());
                 let layout = &*self.relation.layout;
                 let arms = if let Some(alternatives) = alternatives {
                     lowering::solve_arms(
@@ -1192,17 +1046,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 } else {
                     None
                 };
-                if let Some(probe) = system.input().native_probe() {
-                    if arms.is_some() {
-                        probe.borrowed_operation(true);
-                    }
-                }
-                let mut choices = frame.choices(
-                    action.lowered.is_some(),
-                    selected_frame,
-                    &mut frame_digits,
-                    eval,
-                )?;
+                let mut choices =
+                    frame.choices(lowered.is_some(), selected_frame, &mut frame_digits, eval)?;
                 while let Some(choice_ranks) = choices.next() {
                     // A seek supplies digits at the selected rank, while
                     // local still counts the preceding membership frames.
@@ -1313,7 +1158,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 .map_err(construction_stop)?
                 .flatten();
             let verdict = evaluate(
-                system,
+                self.relation,
                 invocation,
                 observations,
                 false,
@@ -1331,7 +1176,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             }
             let layout = &*self.relation.layout;
             match &mut self.distribution {
-                Distribution::Staged { preflight, .. } => {
+                Distribution::Choices(preflight) => {
                     self.relation
                         .validate_canonical_key(post, eval)
                         .map_err(super::canonical::expansion_failure)?;
@@ -1378,24 +1223,24 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     expected,
                     ..
                 } => {
-                    let label = action_label(system, invocation);
-                    if let Some(expected) = expected {
-                        let transition = label.encode(eval).map_err(construction_stop)?;
-                        let key = self
-                            .relation
-                            .canonical_key_bytes(post, eval)
-                            .map_err(super::canonical::expansion_failure)?;
-                        if expected.ordinal != ordinal
-                            || transition != expected.transition
-                            || key != expected.post
-                        {
+                    let action_label = action_label(system, invocation);
+                    let label: &dyn TransitionLabel = if let Some(expected) = expected {
+                        let matched = PackedLayout::match_canonical_key(&expected.post, |sink| {
+                            self.relation.write_canonical_key(post, eval, sink)
+                        })
+                        .map_err(super::canonical::expansion_failure)?;
+                        // The ordinal binds the original action and its exact
+                        // argument ranks, so the scanned transition is reusable.
+                        if expected.ordinal != ordinal || !matched {
                             return Err(stop(BROKEN).into());
                         }
+                        *expected
                     } else {
                         self.relation
                             .validate_canonical_key(post, eval)
                             .map_err(super::canonical::expansion_failure)?;
-                    }
+                        &action_label
+                    };
                     let unchanged = layout
                         .equivalent_rows(self.parent, layout, post)
                         .map_err(read_failure)?;
@@ -1412,7 +1257,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         self.parent,
                         context,
                         layout,
-                        &label,
+                        label,
                         unchanged,
                         eval,
                         *sink,
@@ -1434,11 +1279,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let occurrence = occurrence.disabled();
         match &mut self.distribution {
-            Distribution::Staged { preflight, .. } => {
-                preflight.event(preflight::Event::Rejected(occurrence, reason), eval)?;
-                Ok(())
-            }
-            Distribution::Findings(_) => Ok(()),
+            Distribution::Choices(_) | Distribution::Findings(_) => Ok(()),
             Distribution::Scan {
                 rejected: Some(sink),
                 ..
@@ -1456,7 +1297,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         eval: &EvalContext<'_>,
     ) -> Result<Option<Arc<ClauseOutcome>>, ExpansionFailure> {
         let preflight = match &mut self.distribution {
-            Distribution::Staged { preflight, .. } | Distribution::Findings(preflight) => preflight,
+            Distribution::Choices(preflight) | Distribution::Findings(preflight) => preflight,
             Distribution::Scan {
                 rejected: Some(_), ..
             } => {
@@ -1556,13 +1397,14 @@ enum Verdict {
 }
 
 fn evaluate(
-    system: &ModelSystem<'_>,
+    relation: &BorrowedRelation<'_, '_>,
     invocation: &Invocation<'_>,
     observations: &RowObservations<'_>,
     pre: bool,
     result: Option<&Value>,
     eval: &mut EvalContext<'_>,
 ) -> Result<Verdict, ExpansionFailure> {
+    let system = relation.system;
     let action = invocation.action;
     let bound = &action.application.clauses;
     let (entries, indices, declarations) = if pre {
@@ -1572,20 +1414,30 @@ fn evaluate(
     };
     let mut verdict = Verdict::True;
     for &index in indices {
-        let value = observations.evaluate_clause(
+        let next = match relation.predicates.read_operation(
             system,
-            &entries[index],
+            &relation.layout,
+            index,
+            action.object,
             &action.receiver,
-            invocation.arguments,
-            result,
+            observations,
+            pre,
             eval,
-        )?;
-        merge_verdict(
-            &mut verdict,
-            contracts::verdict(value.evaluation.outcome, value.evaluation.location.as_ref()),
-            || entries[index].name.clone(),
-            eval,
-        )?;
+        )? {
+            Some(verdict) => verdict,
+            None => {
+                let value = observations.evaluate_clause(
+                    system,
+                    &entries[index],
+                    &action.receiver,
+                    invocation.arguments,
+                    result,
+                    eval,
+                )?;
+                contracts::verdict(value.evaluation.outcome, value.evaluation.location.as_ref())
+            }
+        };
+        merge_verdict(&mut verdict, next, || entries[index].name.clone(), eval)?;
         if pre && !matches!(verdict, Verdict::True) {
             return Ok(verdict);
         }
@@ -1668,7 +1520,7 @@ struct Membership<'a> {
 impl<'a> Membership<'a> {
     fn of(
         system: &ModelSystem<'_>,
-        action: &'a PreparedAction<'_>,
+        action: &'a ActionBinding<'_>,
         arguments: &[(String, Value)],
         live: &[Member<'a>],
         ctx: &EvalContext<'_>,
@@ -1678,7 +1530,7 @@ impl<'a> Membership<'a> {
         let mut creations = Scratch::default();
         for &(population, reference) in live {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            if let Some(lowered) = &action.lowered {
+            if let Some(lowered) = action.lowered() {
                 let receiver = *population == action.population && *reference == action.receiver;
                 let key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
                 if lowered.for_type(key)?.delete
@@ -1783,7 +1635,7 @@ impl FrameChoices<'_> {
 impl<'a> Frame<'a> {
     fn of(
         system: &'a ModelSystem<'_>,
-        action: &'a PreparedAction<'_>,
+        action: &'a ActionBinding<'_>,
         live: &[Member<'a>],
         removed: &[Member<'a>],
         created: &[Member<'a>],
@@ -1815,7 +1667,7 @@ impl<'a> Frame<'a> {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let member = (population, reference);
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
-            if let Some(lowered) = &action.lowered {
+            if let Some(lowered) = action.lowered() {
                 let created = created.contains(&member);
                 let receiver = *population == action.population && *reference == action.receiver;
                 for write in lowered.for_type(type_key)?.writes(created, receiver) {
@@ -2036,7 +1888,7 @@ impl StepLoan<'_> {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         layout: &PackedLayout,
-        label: &ActionLabel<'_, '_>,
+        label: &dyn TransitionLabel,
         unchanged: bool,
         eval: &mut EvalContext<'_>,
         sink: &mut S,

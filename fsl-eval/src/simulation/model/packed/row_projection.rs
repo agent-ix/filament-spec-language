@@ -161,6 +161,16 @@ impl<'a> PreparedObject<'a> {
 }
 
 impl PackedLayout {
+    #[implements("FR-1097-AC-7")]
+    pub(in crate::simulation::model) fn match_canonical_key(
+        expected: &[u8],
+        write: impl FnOnce(&mut dyn Sink) -> Result<(), RowKeyExpansionError>,
+    ) -> Result<bool, RowKeyExpansionError> {
+        let mut comparison = CanonicalKeyMatch::new(std::iter::once(expected));
+        write(&mut comparison)?;
+        Ok(comparison.finish())
+    }
+
     pub(in crate::simulation::model) fn canonical_row_view<'a>(
         &self,
         row: RowRef<'a>,
