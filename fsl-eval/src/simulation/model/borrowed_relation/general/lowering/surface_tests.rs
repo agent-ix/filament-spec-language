@@ -29,6 +29,7 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
     let package = "test/lowered-nested-reference";
     let cell = format!("ix://{package}/Cell");
     let record = format!("ix://{package}/Record");
+    let status = format!("ix://{package}/Status");
     let population = format!("ix://{package}/cells");
     let model = Model {
         package,
@@ -45,11 +46,13 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
         body: "invariant Live using v on M::Cell at current { true }".to_owned(),
         initial: json!({"record": {"record": {"type": record, "fields": {
             "targets": {"sequence": [{"reference": {"population": population, "key": "b"}}]},
-            "flags": {"set": [{"boolean": false}]}
+            "flags": {"set": [{"boolean": false}]},
+            "status": {"variant": {"type": status, "case": "Linked"}}
         }}}}),
     };
     let unlinked_fields = json!({"record": {"record": {"type": record, "fields": {
-        "targets": {"sequence": []}, "flags": {"set": [{"boolean": true}]}
+        "targets": {"sequence": []}, "flags": {"set": [{"boolean": true}]},
+        "status": {"variant": {"type": status, "case": "Unlinked"}}
     }}}});
     let fixture = World::with_population(&model, &[("b", unlinked_fields)], |document| {
         document["types"][0]["operations"][0]["frame"]["deletes"] = json!([cell]);
@@ -59,6 +62,11 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
             "construct": {"identity": "none", "shape": "record",
                 "members": {"identityFields": "optional"},
                 "meaning": meaning::RECORD_VALUE_TYPE}
+        }));
+        document["constructs"].as_array_mut().unwrap().push(json!({
+            "kind": {"module": package, "name": "variant_type"}, "moduleVersion": "1.0.0",
+            "construct": {"identity": "none", "shape": "enumeration",
+                "members": {"variants": "required"}, "meaning": meaning::VARIANT_TYPE}
         }));
         let origin = |identity: &str| {
             json!({"generated": {
@@ -81,8 +89,25 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
             "extensions": [], "unknownPolicy": "reject", "supertypes": [],
             "fields": [
                 member("targets", &cell, 0, 2, true, false),
-                member("flags", BOOLEAN, 0, 2, false, true)
+                member("flags", BOOLEAN, 0, 2, false, true),
+                member("status", &status, 1, 1, false, true)
             ]
+        }));
+        let variants = ["Unlinked", "Linked"].map(|name| {
+            let identity = model.ident(&format!("variant/Status-{name}"));
+            json!({
+                "identity": identity, "name": name,
+                "origin": {"source": {
+                    "sourceIdentity": model.ident("spec"), "path": "spec.fspec",
+                    "startLine": 1, "startColumn": 1
+                }}
+            })
+        });
+        document["types"].as_array_mut().unwrap().push(json!({
+            "identity": status, "displayName": "Status",
+            "kind": {"module": package, "name": "variant_type"},
+            "roles": [], "origin": origin(&status), "constraints": [],
+            "extensions": [], "unknownPolicy": "reject", "variants": variants
         }));
     });
 
@@ -169,6 +194,16 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
                 })
                 .collect();
             assert_eq!(sink.edge_deletions, expected);
+            if let Some(ordinary) = system.borrowed_relation(&root, "Live", eval).unwrap() {
+                let row = ordinary.root().row_view().unwrap();
+                let context = ordinary.context(NativeParentOrdinal(0), row).unwrap();
+                let mut ordinary_sink = MembershipSink::default();
+                ordinary
+                    .expand(row, &context, eval, &mut scratch, &mut ordinary_sink)
+                    .unwrap();
+                ordinary_sink.edge_deletions.sort();
+                assert_eq!(ordinary_sink.edge_deletions, expected);
+            }
 
             let population = DeclarationKey {
                 package: package.to_owned(),
