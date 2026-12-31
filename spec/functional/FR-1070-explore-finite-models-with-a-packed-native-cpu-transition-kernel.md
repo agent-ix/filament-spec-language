@@ -158,18 +158,19 @@ with another route.
 The published defaults are `candidate_tile_rows=4096`,
 `candidate_tile_bytes=268435456`, `staged_output_slots=1024`,
 `staged_output_bytes=268435456`, `merge_workspace_bytes=67108864`, and
-`parent_task_descriptors=512` (FR-255). These capacities are conservative
-roundings above the largest measured field-diversity extents: 4,048 warehouse
-objects, 433 dispatch states and 864 transitions, and 2,016 trace records.
-The ordinary product's maximum observed RSS was 251,396,096 bytes; the 256 MiB
-candidate and staged-output byte ceilings round above that observation, while
-the 64 MiB merge workspace keeps merge scratch independently bounded. Counts
-are rounded above their corresponding observed extents, with staged slots and
-parent/task descriptors allowing multiple in-flight items per observed state.
-These are published admission defaults, not a claim that general-route object,
-state, transition, or trace counts directly measure native-route allocations.
-Each native resource remains independently charged at its owning retention
-point and can stop at its configured ceiling.
+`parent_task_descriptors=512` (FR-255). The row count rounds above the 4,048
+warehouse objects, staged slots round above the 864 dispatch transitions, and
+parent/task descriptors round above the 433 dispatch states. These are
+independent capacity choices; the descriptor count does not imply multiple
+descriptors per observed state. The ordinary product's maximum observed RSS
+was 251,396,096 bytes, so each 256 MiB byte ceiling rounds above that
+observation. The 64 MiB merge-workspace ceiling is a policy choice set to one
+quarter of the 256 MiB byte ceiling; there is no native-route workspace
+high-water measurement. These are published admission defaults, not a claim
+that general-route object, state, transition, trace, or RSS measurements
+directly measure native-route allocations. Each native resource remains
+independently charged at its owning retention point and can stop at its
+configured ceiling.
 
 ## Prepared plan isolation
 
