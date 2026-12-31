@@ -3856,9 +3856,9 @@ mod proofs;
 /// Every combination of digits `0..radix` for a list of radices, the last
 /// digit moving fastest, produced one at a time. No radices is one empty
 /// combination; a zero radix is none.
-pub(super) struct Odometer {
-    radices: Vec<u128>,
-    digits: Vec<u128>,
+pub(super) struct Odometer<R = Vec<u128>, D = Vec<u128>> {
+    radices: R,
+    digits: D,
     started: bool,
     exhausted: bool,
 }
@@ -3877,37 +3877,6 @@ impl Odometer {
     /// The next combination, or `None` once every one has been produced.
     pub(super) fn next_digits(&mut self) -> Option<Vec<u128>> {
         self.advance(&mut || Some(()))?.then(|| self.digits.clone())
-    }
-
-    fn advance(&mut self, work: &mut impl FnMut() -> Option<()>) -> Option<bool> {
-        if self.exhausted {
-            return Some(false);
-        }
-        if !self.started {
-            self.started = true;
-            for radix in &self.radices {
-                work()?;
-                if *radix == 0 {
-                    self.exhausted = true;
-                    return Some(false);
-                }
-            }
-            return Some(true);
-        }
-        let mut position = self.digits.len();
-        loop {
-            work()?;
-            let Some(previous) = position.checked_sub(1) else {
-                self.exhausted = true;
-                return Some(false);
-            };
-            position = previous;
-            self.digits[position] += 1;
-            if self.digits[position] < self.radices[position] {
-                return Some(true);
-            }
-            self.digits[position] = 0;
-        }
     }
 
     #[implements("FR-226-AC-13")]
@@ -3942,6 +3911,58 @@ impl Odometer {
             admission.push(&mut digits, *digit)?;
         }
         Some(Some(digits))
+    }
+}
+
+impl<'a> Odometer<&'a [u128], &'a mut [u128]> {
+    pub(super) fn borrowed(radices: &'a [u128], digits: &'a mut [u128]) -> Self {
+        debug_assert_eq!(radices.len(), digits.len());
+        digits.fill(0);
+        Self {
+            radices,
+            digits,
+            started: false,
+            exhausted: false,
+        }
+    }
+
+    pub(super) fn next_borrowed(&mut self) -> Option<&[u128]> {
+        self.advance(&mut || Some(()))?.then_some(&*self.digits)
+    }
+}
+
+impl<R: AsRef<[u128]>, D: AsMut<[u128]>> Odometer<R, D> {
+    fn advance(&mut self, work: &mut impl FnMut() -> Option<()>) -> Option<bool> {
+        if self.exhausted {
+            return Some(false);
+        }
+        let radices = self.radices.as_ref();
+        if !self.started {
+            self.started = true;
+            for radix in radices {
+                work()?;
+                if *radix == 0 {
+                    self.exhausted = true;
+                    return Some(false);
+                }
+            }
+            return Some(true);
+        }
+        let digits = self.digits.as_mut();
+        let mut position = digits.len();
+        loop {
+            work()?;
+            let Some(previous) = position.checked_sub(1) else {
+                self.exhausted = true;
+                return Some(false);
+            };
+            position = previous;
+            digits[position] += 1;
+            if digits[position] < radices[position] {
+                return Some(true);
+            }
+            digits[position] = 0;
+        }
     }
 }
 

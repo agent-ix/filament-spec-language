@@ -17,6 +17,7 @@ use super::super::{
     frames, Application, ClauseOutcome, ModelKeyError, NativeCandidateMeter, NativeScalarAction,
 };
 use super::observation::{live_members, read_failure, RowObservations};
+use super::scratch::Scratch;
 use super::{
     checked_write, stop, ActionOccurrence, Arc, BorrowedRelation, BoundChoice, EvalContext,
     ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary, ModelKeyExpansionError,
@@ -144,22 +145,15 @@ impl<'s> PreparedActions<'s> {
                 }
             }
         }
-        let mut slots: Vec<_> = layout
-            .population_references()
-            .iter()
-            .flat_map(|(population, refs)| {
-                refs.iter().map(move |reference| (population, reference))
-            })
-            .collect();
+        let mut slots = try_collect(layout.population_references().iter().flat_map(
+            |(population, refs)| refs.iter().map(move |reference| (population, reference)),
+        ))?;
         slots.sort_unstable_by(|(p, r), (q, s)| {
             p.cmp(q)
                 .then_with(|| r.object().as_str().cmp(s.object().as_str()))
                 .then_with(|| r.object_type().cmp(s.object_type()))
         });
-        let references: Vec<_> = slots
-            .iter()
-            .map(|(_, reference)| (*reference).clone())
-            .collect();
+        let references = try_collect(slots.iter().map(|(_, reference)| (*reference).clone()))?;
         let Some(frame_stride) = usize::try_from(system.native_candidate_meter().limit())
             .ok()
             .and_then(|limit| limit.checked_add(1))
@@ -360,7 +354,10 @@ fn creation_slots(
                     .conforms(&ty, &target, ctx.bounds(), ctx.builder())
                     .map_err(ExpansionFailure::from_stop)?
                 {
-                    admitted.push(ty.clone());
+                    admitted
+                        .try_reserve(1)
+                        .map_err(|_| allocation::<filament_exact::EffectiveId>())?;
+                    admitted.push(ty);
                     break;
                 }
             }
@@ -379,8 +376,15 @@ fn creation_slots(
                 }) else {
                     return Ok(None);
                 };
+                variants
+                    .try_reserve(1)
+                    .map_err(|_| allocation::<ObjectReference>())?;
                 variants.push(reference.clone());
             }
+            variants.sort_unstable_by_key(|reference| system.type_key_of(reference));
+            slots
+                .try_reserve(1)
+                .map_err(|_| allocation::<CreationSlot>())?;
             slots.push(CreationSlot {
                 population: population.clone(),
                 variants,
@@ -768,43 +772,53 @@ impl Traversal<'_, '_, '_> {
         }
         let narrowing = invocation.narrowing(system, live, eval)?;
         let mut local = 0usize;
-        let membership = Membership::of(
-            system,
-            &self.relation.layout,
-            action,
-            invocation.arguments,
-            live,
+        let membership = Membership::of(system, action, invocation.arguments, live, eval)?;
+        let mut deletion_radices = Scratch::default();
+        let mut deletion_digits = Scratch::default();
+        deletion_radices.resize(membership.deletions.len(), 2, eval)?;
+        deletion_digits.resize(deletion_radices.len(), 0, eval)?;
+        let mut deletions = Odometer::borrowed(&deletion_radices, deletion_digits.as_mut_slice());
+
+        let mut creation_radices = Scratch::default();
+        let mut creation_digits = Scratch::default();
+        creation_radices.replace(
+            membership
+                .creations
+                .iter()
+                .map(|slot| slot.variants.len() as u128 + 1),
             eval,
         )?;
-        let mut deletion_radices = Vec::new();
-        deletion_radices
-            .try_reserve_exact(membership.deletions.len())
-            .map_err(|_| allocation::<u128>())?;
-        deletion_radices.resize(membership.deletions.len(), 2);
-        let mut deletions = Odometer::new(deletion_radices);
-        while let Some(deleted) = deletions.next_digits() {
-            let removed = try_collect(
+        creation_digits.resize(creation_radices.len(), 0, eval)?;
+
+        let mut removed = Scratch::default();
+        let mut created = Scratch::default();
+        let mut frame_digits = Scratch::default();
+        let mut assignment = Scratch::default();
+        while let Some(deleted) = deletions.next_borrowed() {
+            removed.replace(
                 membership
                     .deletions
                     .iter()
                     .zip(deleted)
-                    .filter_map(|(&member, flag)| (flag != 0).then_some(member)),
+                    .filter_map(|(&member, &flag)| (flag != 0).then_some(member)),
+                eval,
             )?;
-            let mut creations = Odometer::new(try_collect(
-                membership
-                    .creations
-                    .iter()
-                    .map(|choices| choices.len() as u128 + 1),
-            )?);
-            while let Some(created) = creations.next_digits() {
-                let created = try_collect(membership.creations.iter().zip(created).filter_map(
-                    |(choices, digit)| {
-                        digit
-                            .checked_sub(1)
-                            .and_then(|digit| choices.get(digit as usize))
-                            .copied()
-                    },
-                ))?;
+            let mut creations =
+                Odometer::borrowed(&creation_radices, creation_digits.as_mut_slice());
+            while let Some(digits) = creations.next_borrowed() {
+                created.replace(
+                    membership
+                        .creations
+                        .iter()
+                        .zip(digits)
+                        .filter_map(|(slot, digit)| {
+                            digit
+                                .checked_sub(1)
+                                .and_then(|digit| slot.variants.get(digit as usize))
+                                .map(|reference| (&slot.population, reference))
+                        }),
+                    eval,
+                )?;
                 let frame = Frame::of(
                     system,
                     action,
@@ -814,15 +828,16 @@ impl Traversal<'_, '_, '_> {
                     narrowing.as_ref(),
                     eval,
                 )?;
-                let mut frames = Odometer::new(try_collect(frame.radices.iter().copied())?);
-                while let Some(digits) = frames.next_digits() {
+                frame_digits.resize(frame.radices.len(), 0, eval)?;
+                let mut frames = Odometer::borrowed(&frame.radices, frame_digits.as_mut_slice());
+                while let Some(digits) = frames.next_borrowed() {
                     let ordinal = start.checked_add(local).ok_or_else(|| stop(BROKEN))?;
                     let choice = local;
                     local += 1;
                     self.candidates.advance(eval)?;
                     self.summary.candidates += 1;
-                    let assignment = frame.assignment(&digits, eval)?;
-                    let effects = frame.effects(&removed, &created, &assignment)?;
+                    frame.assign(digits, &mut assignment, eval)?;
+                    let effects = frame.effects(&removed, &created, &assignment, eval)?;
                     let layout = &*self.relation.layout;
                     let post = if effects.is_empty() {
                         self.parent
@@ -1155,23 +1170,23 @@ fn observe_rejection<S: SuccessorSink>(
 type Member<'a> = (&'a DeclarationKey, &'a ObjectReference);
 
 struct Membership<'a> {
-    deletions: Vec<Member<'a>>,
-    creations: Vec<Vec<Member<'a>>>,
+    deletions: Scratch<Member<'a>>,
+    creations: Scratch<&'a CreationSlot>,
 }
 
 impl<'a> Membership<'a> {
     fn of(
         system: &ModelSystem<'_>,
-        layout: &'a PackedLayout,
         action: &'a PreparedAction<'_>,
         arguments: &[(String, Value)],
         live: &[Member<'a>],
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let effect = action.application.declaration.effect();
-        let mut deletions = Vec::new();
-        let mut creations = Vec::new();
+        let mut deletions = Scratch::default();
+        let mut creations = Scratch::default();
         for &(population, reference) in live {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let receiver = effect.deletes_receiver
                 && *population == action.population
                 && *reference == action.receiver;
@@ -1194,31 +1209,19 @@ impl<'a> Membership<'a> {
                 }
             }
             if granted {
-                deletions
-                    .try_reserve(1)
-                    .map_err(|_| allocation::<Member<'_>>())?;
-                deletions.push((population, reference));
+                deletions.push((population, reference), ctx)?;
             }
         }
         for slot in &action.creation_slots {
-            if live.iter().any(|&(population, object)| {
-                population == &slot.population
-                    && object.object().as_str()
-                        == slot.variants.first().map_or("", |v| v.object().as_str())
-            }) {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let Some(first) = slot.variants.first() else {
                 continue;
-            }
-            let mut choices = try_collect(
-                slot.variants
-                    .iter()
-                    .map(|reference| (&slot.population, reference)),
-            )?;
-            choices.sort_by_key(|(_, reference)| system.type_key_of(reference));
-            if !choices.is_empty() {
-                creations
-                    .try_reserve(1)
-                    .map_err(|_| allocation::<Vec<Member<'_>>>())?;
-                creations.push(choices);
+            };
+            if !live.iter().any(|&(population, object)| {
+                population == &slot.population
+                    && object.object().as_str() == first.object().as_str()
+            }) {
+                creations.push(slot, ctx)?;
             }
         }
         Ok(Self {
@@ -1236,9 +1239,9 @@ struct Dimension<'a> {
 }
 
 struct Frame<'a> {
-    dimensions: Vec<Dimension<'a>>,
-    radices: Vec<u128>,
-    references: Vec<ObjectReference>,
+    dimensions: Scratch<Dimension<'a>>,
+    radices: Scratch<u128>,
+    references: Scratch<ObjectReference>,
 }
 
 impl<'a> Frame<'a> {
@@ -1251,22 +1254,30 @@ impl<'a> Frame<'a> {
         narrowing: Option<&frames::Narrowing>,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
-        let mut members = try_collect(
+        let mut members = Scratch::default();
+        members.replace(
             live.iter()
                 .copied()
                 .filter(|member| !removed.contains(member))
                 .chain(created.iter().copied()),
+            ctx,
         )?;
-        members.sort_by(|(p, r), (q, s)| {
+        members.as_mut_slice().sort_unstable_by(|(p, r), (q, s)| {
             p.cmp(q)
                 .then_with(|| r.object().as_str().cmp(s.object().as_str()))
         });
-        let references = try_collect(members.iter().map(|(_, reference)| (*reference).clone()))?;
+        let mut references = Scratch::default();
+        references.replace(
+            members.iter().map(|(_, reference)| (*reference).clone()),
+            ctx,
+        )?;
         let effect = action.application.declaration.effect();
-        let mut dimensions = Vec::new();
+        let mut dimensions = Scratch::default();
         let mut enumerate = false;
         let scope = frames::NarrowScope::Rows(ctx);
-        for member @ (population, reference) in members {
+        for &(population, reference) in members.iter() {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let member = (population, reference);
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
             for field in fields.iter() {
@@ -1288,30 +1299,29 @@ impl<'a> Frame<'a> {
                     &scope,
                 )?;
                 enumerate |= allowed.is_none();
-                dimensions
-                    .try_reserve(1)
-                    .map_err(|_| allocation::<Dimension<'_>>())?;
-                dimensions.push(Dimension {
-                    member,
-                    field,
-                    values,
-                    allowed: allowed.unwrap_or(frames::Allowed::All),
-                });
+                dimensions.push(
+                    Dimension {
+                        member,
+                        field,
+                        values,
+                        allowed: allowed.unwrap_or(frames::Allowed::All),
+                    },
+                    ctx,
+                )?;
             }
         }
-        let mut radices = Vec::new();
-        radices
-            .try_reserve_exact(dimensions.len())
-            .map_err(|_| allocation::<u128>())?;
-        for dimension in &mut dimensions {
+        let mut radices = Scratch::default();
+        radices.reserve(dimensions.len(), ctx)?;
+        for dimension in dimensions.as_mut_slice() {
             if enumerate {
                 dimension.allowed = frames::Allowed::All;
             }
-            radices.push(dimension.allowed.radix(
-                &dimension.values,
-                dimension.field.optional,
-                &scope,
-            )?);
+            radices.push(
+                dimension
+                    .allowed
+                    .radix(&dimension.values, dimension.field.optional, &scope)?,
+                ctx,
+            )?;
         }
         Ok(Self {
             dimensions,
@@ -1320,22 +1330,21 @@ impl<'a> Frame<'a> {
         })
     }
 
-    fn assignment(
+    fn assign(
         &self,
         digits: &[u128],
+        values: &mut Scratch<FieldValue>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<FieldValue>, ExpansionFailure> {
-        let mut values = Vec::new();
-        values
-            .try_reserve_exact(self.dimensions.len())
-            .map_err(|_| allocation::<FieldValue>())?;
+    ) -> Result<(), ExpansionFailure> {
+        values.clear();
+        values.reserve(self.dimensions.len(), ctx)?;
         for (dimension, &digit) in self.dimensions.iter().zip(digits) {
             let Some(rank) = dimension
                 .allowed
                 .domain_index(digit, dimension.field.optional)
                 .ok_or_else(|| stop(BROKEN))?
             else {
-                values.push(FieldValue::Absent);
+                values.push(FieldValue::Absent, ctx)?;
                 continue;
             };
             values.push(
@@ -1345,9 +1354,10 @@ impl<'a> Frame<'a> {
                     .map_err(construction_stop)?
                     .map(FieldValue::Present)
                     .ok_or_else(|| stop(BROKEN))?,
-            );
+                ctx,
+            )?;
         }
-        Ok(values)
+        Ok(())
     }
 
     fn effects<'b>(
@@ -1355,8 +1365,10 @@ impl<'a> Frame<'a> {
         removed: &[Member<'b>],
         created: &[Member<'b>],
         values: &'b [FieldValue],
-    ) -> Result<Vec<RowUpdate<'b>>, ExpansionFailure> {
-        try_collect(
+        ctx: &EvalContext<'_>,
+    ) -> Result<Scratch<RowUpdate<'b>>, ExpansionFailure> {
+        let mut effects = Scratch::default();
+        effects.replace(
             removed
                 .iter()
                 .map(|&(population, object)| RowUpdate::Remove { population, object })
@@ -1376,7 +1388,9 @@ impl<'a> Frame<'a> {
                             value,
                         }),
                 ),
-        )
+            ctx,
+        )?;
+        Ok(effects)
     }
 }
 

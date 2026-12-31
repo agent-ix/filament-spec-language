@@ -16,6 +16,7 @@ mod root_loan;
 pub use root_loan::AdmittedRoot;
 mod scalar;
 pub use scalar::NativeScalarRelation;
+mod scratch;
 
 use super::{
     native_ir::{

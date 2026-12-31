@@ -13,7 +13,7 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::implements;
 
 use super::super::{contracts, state_document, walk, ClauseInfo, ModelSystem};
-use super::{stop, EvalContext, ExpansionFailure, PackedLayout, RowRef, BROKEN};
+use super::{scratch::Scratch, stop, EvalContext, ExpansionFailure, PackedLayout, RowRef, BROKEN};
 use crate::simulation::runtime_contract::{
     Observation as PredicateObservation, RowLayout, RowLayoutError, RowLayoutErrorCode,
 };
@@ -67,23 +67,17 @@ pub(super) fn live_members<'a>(
     layout: &'a PackedLayout,
     row: RowRef<'_>,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<(&'a DeclarationKey, &'a ObjectReference)>, ExpansionFailure> {
-    let mut members = Vec::new();
+) -> Result<Scratch<(&'a DeclarationKey, &'a ObjectReference)>, ExpansionFailure> {
+    let mut members = Scratch::default();
     for (population, references) in layout.population_references() {
         for reference in references {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             if active(layout, row, population, reference)? {
-                members.try_reserve(1).map_err(|_| {
-                    ExpansionFailure::allocation(std::mem::size_of::<(
-                        &DeclarationKey,
-                        &ObjectReference,
-                    )>())
-                })?;
-                members.push((population, reference));
+                members.push((population, reference), ctx)?;
             }
         }
     }
-    members.sort_unstable_by(|(p, r), (q, s)| {
+    members.as_mut_slice().sort_unstable_by(|(p, r), (q, s)| {
         p.cmp(q)
             .then_with(|| r.object().as_str().cmp(s.object().as_str()))
     });
@@ -107,7 +101,7 @@ fn metadata(
         .iter()
         .map(|population| (PopulationKey::from_declaration(&population.key), Vec::new()))
         .collect();
-    for (population, reference) in live_members(system, layout, row, ctx)? {
+    for &(population, reference) in live_members(system, layout, row, ctx)?.iter() {
         listed
             .get_mut(&PopulationKey::from_declaration(population))
             .ok_or_else(|| stop(BROKEN))?
