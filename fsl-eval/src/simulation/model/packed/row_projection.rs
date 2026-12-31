@@ -178,16 +178,6 @@ impl PackedLayout {
         self.enum_family_bytes(key)
     }
 
-    pub(in crate::simulation::model) fn canonical_union_members(
-        &self,
-        key: &NodeKey,
-    ) -> Option<&[filament_semantic_value::declaration::UnionMemberDeclaration]> {
-        let super::PackedCompositeShape::Union(members) = self.composite_shape(key)? else {
-            return None;
-        };
-        Some(members)
-    }
-
     /// Compare the canonical key of a retained row with the producer's key.
     ///
     /// The prepared model owner binds the query and supplies its reusable

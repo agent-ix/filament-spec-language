@@ -801,4 +801,25 @@ fn canonical_keys_include_owned_payloads_and_preserve_writer_stops() {
     }
     assert_eq!(fixed_rows[0], fixed_rows[1]);
     assert_ne!(keys[0], keys[1]);
+
+    let identity = system
+        .identity_limits()
+        .with_input_bytes(u64::try_from(keys[0].len() - 1).unwrap());
+    let tight_system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx)
+        .unwrap()
+        .with_identity_limits(identity);
+    let first = tight_system
+        .generated_initial()
+        .pull(&ctx)
+        .unwrap()
+        .unwrap();
+    let tight_relation = tight_system
+        .borrowed_relation(&first, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        tight_relation
+            .with_admitted_root::<()>(&first, &mut ctx, |_, _| panic!("key exceeds root budget")),
+        Err(RowKeyExpansionError::Key(ModelKeyError::Encoding(_)))
+    ));
 }

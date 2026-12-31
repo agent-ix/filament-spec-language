@@ -55,6 +55,7 @@ fn issue_context<'a>(
         owner,
         relation: Some((binding, parent, visit, row)),
         step: None,
+        predicate: None,
         observations: &[],
         history: &[],
         clocks: &[],

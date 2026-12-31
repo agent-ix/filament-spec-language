@@ -424,11 +424,7 @@ impl RowProjection<'_, '_> {
             (ValueRef::Tuple { .. }, CompositeShape::Tuple(components)) => {
                 ("tuple", None, components.as_slice())
             }
-            (ValueRef::Union { member, .. }, CompositeShape::Union(_)) => {
-                let members = self
-                    .layout
-                    .canonical_union_members(declaration)
-                    .ok_or(INVALID_ROW)?;
+            (ValueRef::Union { member, .. }, CompositeShape::Union(members)) => {
                 let active = members.get(usize::try_from(member)?).ok_or(INVALID_ROW)?;
                 ("union", Some(active.identifier()), active.positions())
             }

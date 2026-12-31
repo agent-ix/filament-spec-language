@@ -364,20 +364,33 @@ impl Eq for PackedLayout {}
 /// A model state stored as a canonical little-endian packed row.
 #[derive(Clone, Debug)]
 pub struct PackedModelState {
-    _bytes: Vec<u8>,
+    data: PackedStateData,
     schema: SharedArc<PackedSchema>,
 }
 
+#[derive(Clone, Debug)]
+enum PackedStateData {
+    Fixed(Vec<u8>),
+    Complete(SharedArc<RowBuffer>),
+}
+
 impl PackedModelState {
-    /// Borrow the exact encoded row while its owner and lease remain live.
+    /// Borrow the fixed row bytes. Use `with_row_view` to borrow the resolved
+    /// payloads along with them.
     #[implements("FR-101-AC-21")]
     pub fn with_row_bytes<R>(&self, use_row: impl FnOnce(&[u8]) -> R) -> Result<R, ModelRowError> {
-        Ok(use_row(&self._bytes))
+        match &self.data {
+            PackedStateData::Fixed(bytes) => Ok(use_row(bytes)),
+            PackedStateData::Complete(_) => self.with_row_view(|row| use_row(row.bytes())),
+        }
     }
 
     /// Borrow the validated row view owned by this packed state.
     pub(crate) fn row_view(&self) -> Result<RowRef<'_>, fsl_eval_kernel::row_view::RowReadError> {
-        self.schema.payload_issuer.checked_fixed(&self._bytes)
+        match &self.data {
+            PackedStateData::Fixed(bytes) => self.schema.payload_issuer.checked_fixed(bytes),
+            PackedStateData::Complete(row) => row.try_row(self.schema.row),
+        }
     }
 
     /// Whether the retained row schema includes reference-bearing fields.
@@ -409,18 +422,43 @@ impl PackedModelState {
         tile_bytes: usize,
         use_tiles: impl FnOnce(RowTiles<'_>) -> R,
     ) -> Result<R, ModelRowError> {
-        let tiles = RowTiles::new(&self._bytes, tile_bytes)?;
-        Ok(use_tiles(tiles))
+        self.with_row_bytes(|bytes| RowTiles::new(bytes, tile_bytes).map(use_tiles))?
     }
 }
 
 impl PartialEq for PackedModelState {
     fn eq(&self, other: &Self) -> bool {
-        self.schema == other.schema && self._bytes == other._bytes
+        if self.schema != other.schema {
+            return false;
+        }
+        match (&self.data, &other.data) {
+            (PackedStateData::Fixed(left), PackedStateData::Fixed(right)) => left == right,
+            _ => match (self.row_view(), other.row_view()) {
+                (Ok(left), Ok(right)) => same_packed_row_contents(left, right).unwrap_or(false),
+                _ => false,
+            },
+        }
     }
 }
 
 impl Eq for PackedModelState {}
+
+fn same_packed_row_contents(
+    left: RowRef<'_>,
+    right: RowRef<'_>,
+) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+    if left.bytes() != right.bytes() || left.payload_count() != right.payload_count() {
+        return Ok(false);
+    }
+    for ordinal in 0..left.payload_count() {
+        if left.payload_at(ordinal).map_err(PackedLayout::row_error)?
+            != right.payload_at(ordinal).map_err(PackedLayout::row_error)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 /// Read-only layout metadata for consumers that need to interpret packed
 /// states without rebuilding the checked model's packer.
@@ -3970,20 +4008,10 @@ impl PackedLayout {
         if left.schema() != self.schema.row || right.schema() != other.schema.row {
             return Err(invalid());
         }
-        if self.schema != other.schema || left.bytes() != right.bytes() {
+        if self.schema != other.schema {
             return Ok(false);
         }
-        if left.payload_count() != right.payload_count() {
-            return Ok(false);
-        }
-        for ordinal in 0..left.payload_count() {
-            if left.payload_at(ordinal).map_err(Self::row_error)?
-                != right.payload_at(ordinal).map_err(Self::row_error)?
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        same_packed_row_contents(left, right)
     }
 
     /// Restore the padded native fixed-width representation into transient
@@ -4019,7 +4047,7 @@ impl PackedLayout {
             return Ok(None);
         }
         Ok(Some(PackedModelState {
-            _bytes: row,
+            data: PackedStateData::Fixed(row),
             schema: SharedArc::clone(&self.schema),
         }))
     }
@@ -4734,6 +4762,25 @@ impl PackedLayout {
         self.pack_with_policy(state, bounds, storage, true)
     }
 
+    /// Own the original admitted root's complete C1 row, including its payload directory.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9")]
+    pub(super) fn pack_borrowed_root(
+        &self,
+        state: &ModelSimState,
+        bounds: &Bounds,
+    ) -> Result<PackedModelState, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayout, RowLayoutError, RowLayoutErrorCode};
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        let mut buffer = RowBuffer::new();
+        self.encode(state, &mut buffer, bounds)?;
+        let owner = SharedArc::try_new(buffer)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        Ok(PackedModelState {
+            data: PackedStateData::Complete(owner),
+            schema: SharedArc::clone(&self.schema),
+        })
+    }
+
     fn pack_with_policy(
         &self,
         state: &ModelState,
@@ -4749,7 +4796,7 @@ impl PackedLayout {
             return Ok(None);
         };
         Ok(Some(PackedModelState {
-            _bytes: writer.bytes,
+            data: PackedStateData::Fixed(writer.bytes),
             schema: SharedArc::clone(&self.schema),
         }))
     }
@@ -4899,7 +4946,15 @@ impl PackedLayout {
         if self.schema != packed.schema {
             return Ok(None);
         }
-        self.unpack_bytes(&packed._bytes, bounds, storage)
+        match &packed.data {
+            PackedStateData::Fixed(bytes) => self.unpack_bytes(bytes, bounds, storage),
+            PackedStateData::Complete(_) => match packed.row_view() {
+                Ok(row) if row.payload_count() == 0 => {
+                    self.unpack_bytes(row.bytes(), bounds, storage)
+                }
+                _ => Ok(None),
+            },
+        }
     }
 
     pub(super) fn unpack_bytes(
@@ -5593,9 +5648,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         let mut writer = BitWriter::with_capacity(self.schema.bit_len)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
         for key in state.state().populations.keys() {
-            bounds
-                .poll()
-                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+            bounds.poll().map_err(RowLayoutError::stopped)?;
             if !self
                 .schema
                 .populations
@@ -5606,9 +5659,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             }
         }
         for population in &self.schema.populations {
-            bounds
-                .poll()
-                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+            bounds.poll().map_err(RowLayoutError::stopped)?;
             let Some(objects) = state.state().populations.get(&population.key) else {
                 // This schema has no presence bit for the population itself.
                 // Publishing an omitted population as an empty present one
@@ -5616,9 +5667,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
             };
             for key in objects.keys() {
-                bounds
-                    .poll()
-                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                bounds.poll().map_err(RowLayoutError::stopped)?;
                 if !population
                     .objects
                     .iter()
@@ -5628,9 +5677,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 }
             }
             for object in &population.objects {
-                bounds
-                    .poll()
-                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                bounds.poll().map_err(RowLayoutError::stopped)?;
                 let Some(value) = objects.get(object.key.as_str()) else {
                     writer.write_bit(false);
                     writer.write(0, object.type_bits);
@@ -5656,17 +5703,13 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                     .get(variant_index)
                     .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
                 for key in value.fields.keys() {
-                    bounds
-                        .poll()
-                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
                     if !variant.fields.iter().any(|field| field.key == *key) {
                         return Err(fail(RowLayoutErrorCode::UnknownField));
                     }
                 }
                 for (field_index, field) in variant.fields.iter().enumerate() {
-                    bounds
-                        .poll()
-                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
                     let field_value = value.fields.get(&field.key);
                     if field.optional {
                         writer.write_bit(field_value.is_some());
@@ -10301,7 +10344,7 @@ mod tests {
             writer.write(3, 2);
             writer.write_zeroes(bounded.schema.bit_len - writer.bit_len);
             let malformed = PackedModelState {
-                _bytes: writer.bytes,
+                data: PackedStateData::Fixed(writer.bytes),
                 schema: SharedArc::clone(&bounded.schema),
             };
             assert!(bounded
