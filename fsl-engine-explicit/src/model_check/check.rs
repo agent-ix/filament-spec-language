@@ -108,9 +108,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    Insertion, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
+    CandidateDiscovery, CheckedStepDiscovery, ExecutedRouteClass, Insertion, StateStore,
+    StoreError, StoreErrorCode, StoreProductStateId,
 };
-use fsl_engine_kernel::model_check::store::ExactStateStore;
+use fsl_engine_kernel::model_check::store::{ExactKeyAccessError, ExactStateStore};
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -180,6 +181,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
+#[cfg(feature = "engine-probe")]
+mod borrowed_checkpoint;
 mod lanes;
 mod ordered_discovery;
 mod ordered_frontier;
@@ -198,7 +201,7 @@ use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
-use fsl_replay_base::model_check::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
+use fsl_replay_base::model_check::spill::{Resident, SeenSetBackend};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -557,14 +560,17 @@ struct Node<State, Transition> {
     /// Present while the node is waiting for expansion; expanded nodes are
     /// reconstructed from their first-parent path when a witness needs them.
     state: Option<Box<State>>,
-    /// Exact state key in resident mode, a fixed-width HMAC identity in
-    /// fingerprint mode, or a scratch-file range in exact spill mode.
+    /// Temporary model identity during candidate evaluation, then the owner-
+    /// scoped C2 product-state ID after the composite key is published.
     identity: NodeIdentity,
     depth: usize,
     /// The counted steps from the initial state (ADR-027 PB-3): the depth
     /// when every step counts.
     distance: usize,
-    parent: Option<(usize, ParentStep<Transition>)>,
+    /// Source handle exists only while a candidate is being prepared. C2
+    /// retains the published parent; the typed action remains on this node.
+    parent: Option<StoreProductStateId>,
+    step: Option<ParentStep<Transition>>,
     initial_index: usize,
     monitor: SmallVec<[StateId; 1]>,
     /// The permutation the canonicaliser mapped the reached state to
@@ -595,23 +601,73 @@ impl<Transition> From<Option<Transition>> for ParentStep<Transition> {
 }
 
 enum NodeIdentity {
+    /// A borrowed-key identity for a node still being prepared.
     Memory(Vec<u8>),
-    Spilled { offset: u64, len: u64 },
-}
-
-impl NodeIdentity {
-    fn memory(&self) -> Option<&[u8]> {
-        match self {
-            Self::Memory(bytes) => Some(bytes),
-            Self::Spilled { .. } => None,
-        }
-    }
+    /// The exact composite identity retained by C2.
+    Store(StoreProductStateId),
 }
 
 /// A product state's key: the model state's key bytes, the monitor state of
 /// each instance and, where it decides which later positions the claim
 /// reads, the counted distance (see [`Run::product`]).
 type ProductKey<'a> = (&'a [u8], &'a [StateId], usize, &'a [BoundedState]);
+
+type ProductStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
+
+fn new_product_store(max_states: usize, spill_memory_ceiling_bytes: Option<u64>) -> ProductStore {
+    let mut store =
+        ExactStateStore::with_backend(max_states, SeenSetBackend::new(spill_memory_ceiling_bytes));
+    store.start_queue(spill_memory_ceiling_bytes);
+    store
+}
+
+fn preserve_existing_uncounted_edge<T>(
+    edges: &mut Vec<(usize, usize, T)>,
+    edge: Option<(usize, T)>,
+    target: usize,
+) {
+    if let Some((parent, transition)) = edge {
+        edges.push((parent, target, transition));
+    }
+}
+
+pub(super) fn product_store_error(error: StoreError) -> ModelCheckRefusal {
+    if let Some(storage) = error.storage {
+        return ModelCheckRefusal::SpillStorage(
+            fsl_replay_base::model_check::spill::SpillStorageError {
+                store: storage.store,
+                operation: storage.operation,
+                category: storage.category,
+                segment: storage.segment,
+                requested_bytes: storage.requested_bytes,
+            },
+        );
+    }
+    match error.code {
+        StoreErrorCode::Allocation => ModelCheckRefusal::StateUnobservable(
+            ExpansionFailure::allocation(error.requested_bytes.unwrap_or(usize::MAX)),
+        ),
+        StoreErrorCode::Bound => fault("product-store-state-bound-exceeded"),
+        StoreErrorCode::IdOverflow => fault("product-store-id-overflow"),
+        StoreErrorCode::Read => fault("product-store-read-failed"),
+        StoreErrorCode::Write => fault("product-store-write-failed"),
+        StoreErrorCode::KeyMismatch => fault("product-store-key-mismatch"),
+        StoreErrorCode::UnknownId => fault("product-store-id-not-owned"),
+    }
+}
+
+fn product_key_error(error: ExactKeyAccessError) -> StoreError {
+    match error {
+        ExactKeyAccessError::Allocation { requested_bytes } => {
+            StoreError::allocation(requested_bytes)
+        }
+        ExactKeyAccessError::Read => StoreError::new(StoreErrorCode::Read),
+        ExactKeyAccessError::Write => StoreError::new(StoreErrorCode::Write),
+        ExactKeyAccessError::UnknownHandle => StoreError::new(StoreErrorCode::UnknownId),
+        ExactKeyAccessError::KeyMismatch => StoreError::new(StoreErrorCode::KeyMismatch),
+        ExactKeyAccessError::Storage(storage) => StoreError::storage(storage),
+    }
+}
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
 pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
@@ -844,6 +900,7 @@ pub fn check_model(
 ///
 /// # Errors
 /// Returns an EN-1 refusal or a typed compiled-provider failure.
+#[implements("FR-127-AC-23")]
 pub fn check_model_with_native_preparation_limits(
     request: ModelCheckRequest<'_>,
     native_limits: NativePreparationLimits,
@@ -860,6 +917,7 @@ pub fn check_model_with_native_preparation_limits(
         #[cfg(feature = "engine-probe")]
         None,
         None,
+        &mut None,
         ctx,
     )
     .map(|run| run.outcome)
@@ -867,6 +925,7 @@ pub fn check_model_with_native_preparation_limits(
 
 /// Decide a model item while recording engine work in `probe`.
 #[cfg(feature = "engine-probe")]
+#[implements("FR-127-AC-23")]
 pub fn check_model_with_probe_counters(
     request: ModelCheckRequest<'_>,
     probe: &super::ModelCheckProbe,
@@ -882,6 +941,7 @@ pub fn check_model_with_probe_counters(
         NativePreparationLimits::default(),
         Some(probe),
         None,
+        &mut None,
         ctx,
     )
     .map(|run| run.outcome)
@@ -894,13 +954,18 @@ fn published_budget(ctx: &EvalContext<'_>) -> Budget {
 
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
+#[implements("FR-127-AC-23")]
 pub struct ModelCheckRun<'a> {
-    outcome: ModelCheckOutcome,
-    system: Option<ModelSystem<'a>>,
-    binding: Option<RunSettlementBinding<'a>>,
+    /// Result established by the selected model runtime.
+    pub outcome: ModelCheckOutcome,
+    /// Admitted system for legacy clause projection.
+    pub system: Option<ModelSystem<'a>>,
+    pub(super) binding: Option<RunSettlementBinding<'a>>,
+    /// Execution observed by the selected model runtime.
+    pub execution_class: Option<ExecutedRouteClass>,
 }
 
-struct RunSettlementBinding<'a> {
+pub(super) struct RunSettlementBinding<'a> {
     subject: Option<ModelSubject<'a>>,
     claim: CheckItem<'a>,
     history: Option<super::ModelDiscoveryHistory<'a>>,
@@ -912,6 +977,7 @@ impl<'a> ModelCheckRun<'a> {
             outcome,
             system,
             binding: None,
+            execution_class: None,
         }
     }
 
@@ -932,16 +998,20 @@ impl<'a> ModelCheckRun<'a> {
             Self {
                 outcome,
                 system: Some(system),
-                binding: Some(RunSettlementBinding { subject: Some(subject), claim, history }),
-            } => {
-                Ok(super::ModelBoundOutcome::from_exploration(
-                    subject,
-                    Some(claim),
-                    system,
-                    fsl_replay_base::model_check::outcome::RuntimeOutcome::Exploration(outcome),
-                    history,
-                ))
-            }
+                binding:
+                    Some(RunSettlementBinding {
+                        subject: Some(subject),
+                        claim,
+                        history,
+                    }),
+                ..
+            } => Ok(super::ModelBoundOutcome::from_exploration(
+                subject,
+                Some(claim),
+                system,
+                fsl_replay_base::model_check::outcome::RuntimeOutcome::Exploration(outcome),
+                history,
+            )),
             run => Err(run),
         }
     }
@@ -949,14 +1019,40 @@ impl<'a> ModelCheckRun<'a> {
 
 /// Retain the original model runtime and actual search accounting through native failures.
 #[implements("FR-621-AC-37")]
+#[implements("FR-127-AC-23")]
 #[doc(hidden)]
 pub fn check_model_retaining_system_with_accounting<'a>(
+    request: ModelCheckRequest<'a>,
+    stutter_closure: bool,
+    evidence: EvidenceMode,
+    retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    let mut execution_class = None;
+    check_model_retaining_system_with_accounting_and_route(
+        request,
+        stutter_closure,
+        evidence,
+        retained,
+        packing_workspace_bytes,
+        accounting,
+        &mut execution_class,
+        ctx,
+    )
+}
+
+#[implements("FR-127-AC-23")]
+#[doc(hidden)]
+pub fn check_model_retaining_system_with_accounting_and_route<'a>(
     mut request: ModelCheckRequest<'a>,
     stutter_closure: bool,
     evidence: EvidenceMode,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     request.subject.simulation.input = request
@@ -974,6 +1070,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
         #[cfg(feature = "engine-probe")]
         None,
         Some(accounting),
+        execution_class,
         ctx,
     )
 }
@@ -1002,6 +1099,37 @@ pub fn check_model_with_stutter_closure_with_accounting(
     .map(|run| run.outcome)
 }
 
+/// The same model-item run with its actual explicit-state route retained for Analyze observation.
+#[implements("FR-127-AC-23")]
+#[doc(hidden)]
+pub fn check_model_with_stutter_closure_with_accounting_and_route(
+    request: ModelCheckRequest<'_>,
+    stutter_closure: bool,
+    evidence: EvidenceMode,
+    retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    execution_class: &mut Option<ExecutedRouteClass>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRun<'static>, ModelCheckRefusal> {
+    check_model_retaining_system_with_accounting_and_route(
+        request,
+        stutter_closure,
+        evidence,
+        retained,
+        packing_workspace_bytes,
+        accounting,
+        execution_class,
+        ctx,
+    )
+    .map(|run| ModelCheckRun {
+        outcome: run.outcome,
+        system: None,
+        binding: None,
+        execution_class: run.execution_class,
+    })
+}
+
 /// A run whose refusal carries a route stop settles as that stop
 /// ([`settle_stop`]); the admitted system is not retained then.
 fn settle_run<'a>(
@@ -1016,6 +1144,7 @@ fn settle_run<'a>(
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
 #[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
+#[implements("FR-127-AC-23")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
@@ -1025,6 +1154,7 @@ fn check_model_with_probe<'a>(
     native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let result = decide_model(
@@ -1037,18 +1167,21 @@ fn check_model_with_probe<'a>(
         #[cfg(feature = "engine-probe")]
         probe,
         accounting,
+        execution_class,
         ctx,
     );
     settle_run(result, ctx).map(|mut run| {
         if run.binding.is_none() {
             run.outcome = run.outcome.with_evidence_mode(evidence);
         }
+        run.execution_class = combine_execution_classes(run.execution_class, *execution_class);
         run
     })
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
 #[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
+#[implements("FR-127-AC-23")]
 fn decide_model<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
@@ -1058,6 +1191,7 @@ fn decide_model<'a>(
     native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
@@ -1096,6 +1230,7 @@ fn decide_model<'a>(
                 #[cfg(feature = "engine-probe")]
                 probe,
                 accounting.as_deref_mut(),
+                execution_class,
                 ctx,
             );
         }
@@ -1110,6 +1245,7 @@ fn decide_model<'a>(
                 listed,
                 retained,
                 accounting.as_deref_mut(),
+                execution_class,
                 ctx,
             )
         });
@@ -1128,6 +1264,7 @@ fn decide_model<'a>(
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
+            execution_class,
             ctx,
         )
     })?;
@@ -1218,22 +1355,22 @@ fn combine_with_earlier(
     "FR-126-AC-27",
     "FR-126-AC-28",
     "FR-125-AC-16",
-    "FR-940-AC-61"
+    "FR-940-AC-61",
+    "FR-127-AC-23"
 )]
 fn combine_runs_with_earlier<'a>(
     earlier: ModelCheckRun<'a>,
     kept: ModelCheckRun<'a>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let (earlier_work, kept_work) = (earlier.outcome.stats(), kept.outcome.stats());
+    let execution_class = combine_execution_classes(earlier.execution_class, kept.execution_class);
     let verdict = match &earlier.outcome {
         ModelCheckOutcome::Violated { .. } | ModelCheckOutcome::ViolatedUnchecked { .. } => {
             InstanceVerdict::Refuted(earlier)
         }
         ModelCheckOutcome::Holds { .. }
         | ModelCheckOutcome::HoldsUnchecked { .. }
-        | ModelCheckOutcome::HoldsReduced { .. } => {
-            InstanceVerdict::Proved(earlier)
-        }
+        | ModelCheckOutcome::HoldsReduced { .. } => InstanceVerdict::Proved(earlier),
         ModelCheckOutcome::Stopped { stop, .. }
             if fsl_foundation::stop_record::is_interruption(stop) =>
         {
@@ -1273,18 +1410,40 @@ fn combine_runs_with_earlier<'a>(
             Ok(ModelCheckRun {
                 outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)),
                 system: outcome.system,
+                execution_class,
                 binding: outcome.binding,
             })
         }
         Ok(Combined::Refuted { outcome, .. }) => Ok(ModelCheckRun {
             outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)),
             system: outcome.system,
+            execution_class,
             binding: outcome.binding,
         }),
         Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
             Err(fault("a-kept-refutation-settles-the-item"))
         }
     }
+}
+
+#[implements("FR-127-AC-23")]
+fn combine_execution_classes(
+    first: Option<ExecutedRouteClass>,
+    second: Option<ExecutedRouteClass>,
+) -> Option<ExecutedRouteClass> {
+    match (first, second) {
+        (Some(ExecutedRouteClass::General), Some(ExecutedRouteClass::Compiled))
+        | (Some(ExecutedRouteClass::Compiled), Some(ExecutedRouteClass::General))
+        | (Some(ExecutedRouteClass::Mixed), Some(_))
+        | (Some(_), Some(ExecutedRouteClass::Mixed)) => Some(ExecutedRouteClass::Mixed),
+        (Some(class), Some(_)) | (Some(class), None) | (None, Some(class)) => Some(class),
+        (None, None) => None,
+    }
+}
+
+#[implements("FR-127-AC-23")]
+fn record_execution_class(slot: &mut Option<ExecutedRouteClass>, observed: ExecutedRouteClass) {
+    *slot = combine_execution_classes(*slot, Some(observed));
 }
 
 /// `outcome` with its stats replaced by `change` of them.
@@ -1335,12 +1494,13 @@ fn restat(
             counterexample,
             stats: change(stats),
         },
-        ModelCheckOutcome::ViolatedUnchecked { counterexample, stats } => {
-            ModelCheckOutcome::ViolatedUnchecked {
-                counterexample,
-                stats: change(stats),
-            }
-        }
+        ModelCheckOutcome::ViolatedUnchecked {
+            counterexample,
+            stats,
+        } => ModelCheckOutcome::ViolatedUnchecked {
+            counterexample,
+            stats: change(stats),
+        },
         ModelCheckOutcome::RefutedIgnoringConstraints { stats } => {
             ModelCheckOutcome::RefutedIgnoringConstraints {
                 stats: change(stats),
@@ -1375,6 +1535,7 @@ fn restat(
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-127-AC-23")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
     evidence: EvidenceMode,
@@ -1386,6 +1547,7 @@ fn check_safety<'a>(
     native_meter: &mut PreparationMeter<'_>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     #[cfg(feature = "test-support")]
@@ -1493,14 +1655,10 @@ fn check_safety<'a>(
             max_depth: request.max_depth,
             fingerprint: request.fingerprint,
             spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-            scratch: None,
-            state_keys: None,
-            packing: packing_workspace_bytes
-                .filter(|_| {
-                    request.spill_memory_ceiling_bytes.is_none() && request.fingerprint.is_none()
-                })
-                .and_then(FrontierPacking::new),
-            product_identity: product::Identity::default(),
+            product_store: new_product_store(
+                limits.limits.max_states,
+                request.spill_memory_ceiling_bytes,
+            ),
             fingerprint_key_inputs: 0,
             max_candidates,
             #[cfg(feature = "engine-probe")]
@@ -1511,10 +1669,8 @@ fn check_safety<'a>(
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
-            queue: Frontier::new(request.spill_memory_ceiling_bytes),
             edges: 0,
             stutter_edges: 0,
             horizon_cut: false,
@@ -1583,598 +1739,31 @@ fn check_safety<'a>(
             }
         }
         if request.workers == 1
-            && request.max_depth.is_none()
             && request.spill_memory_ceiling_bytes.is_none()
             && request.fingerprint.is_none()
-            && limits == ModelCheckLimits::default()
+            && !evidence.is_checked()
         {
-            if let Item::Invariant { name } = &item {
-                if let Some(outcome) = native_scalar_invariant(
-                    &system,
-                    name,
-                    limits.limits,
-                    request.subject.simulation.limits.expansion.max_candidates,
-                    ctx,
-                )? {
+            if let (Item::Invariant { name }, Some(claim)) =
+                (&item, ModelCheckRequest::check_item(&request.item, None))
+            {
+                if let Some((outcome, bound)) =
+                    ordered_discovery::decide(&system, claim, name, limits, request.max_depth, ctx)?
+                {
+                    record_execution_class(execution_class, ExecutedRouteClass::General);
+                    binding = Some(bound);
                     return Ok(outcome);
                 }
             }
         }
+        record_execution_class(execution_class, ExecutedRouteClass::General);
         run.decide(&instances, ctx)
     })();
     outcome.map(|outcome| ModelCheckRun {
         outcome,
         system: Some(system),
+        execution_class: *execution_class,
         binding,
     })
-}
-
-/// Consume the producer's one-worker packed scalar relation for the exact
-/// untimed, single-invariant profile. `Ok(None)` selects the general explorer
-/// before publishing any result; producer stops and allocations stay typed.
-fn native_scalar_invariant(
-    system: &ModelSystem<'_>,
-    invariant: &str,
-    limits: fsl_eval::simulation::ExplorationLimits,
-    candidate_limit: u64,
-    ctx: &mut EvalContext<'_>,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
-    let mut roots = system.initial_for_search(limits.max_states, None, None, None);
-    let first_root = match roots.next_with(ctx) {
-        Some(Ok(root)) => root,
-        Some(Err(refusal)) => {
-            return model_initial_refusal(
-                refusal,
-                ctx,
-                system.max_candidates(),
-                initial_admission_stats(system),
-            )
-            .map(Some);
-        }
-        None => {
-            return Ok(Some(ModelCheckOutcome::Undecided {
-                cause: UndecidedCause::NoInitialState,
-                stats: RunStats::default(),
-            }));
-        }
-    };
-    let relation = match system.native_scalar_relation(&first_root, invariant, ctx) {
-        Ok(Some(relation)) => relation,
-        Ok(None) => return Ok(None),
-        Err(error) => return Err(native_scalar_plan_refusal(error)),
-    };
-    let plan = relation.plan();
-    let mut store = ExactStateStore::for_relation(limits.max_states, relation.discovery_key());
-    let mut frontier = Vec::new();
-    let mut depths = Vec::new();
-    let mut witness_path = Vec::new();
-    let mut witness_prefix = Vec::new();
-    let mut scratch = ScalarScratch::new(ctx)?;
-    let mut first_bad = None;
-    let mut pending_root = Some(first_root);
-    loop {
-        let explored = store.len();
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(explored),
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let root = match pending_root.take() {
-            Some(root) => root,
-            None => match roots.next_with(ctx) {
-                Some(Ok(root)) => root,
-                Some(Err(refusal)) => {
-                    return model_initial_refusal(
-                        refusal,
-                        ctx,
-                        system.max_candidates(),
-                        RunStats {
-                            product_states: widen(store.len()),
-                            ..RunStats::default()
-                        },
-                    )
-                    .map(Some);
-                }
-                None => break,
-            },
-        };
-        let root_word = if explored == 0 {
-            plan.root()
-        } else {
-            let root_plan = match system.native_scalar_plan(&root, invariant, ctx) {
-                Ok(Some(plan)) => plan,
-                Ok(None) => return Err(fault("admitted-native-scalar-root-has-no-plan")),
-                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
-                    return model_expansion_outcome(
-                        failure,
-                        ctx,
-                        system.max_candidates(),
-                        RunStats {
-                            product_states: widen(explored),
-                            ..RunStats::default()
-                        },
-                    )
-                    .map(Some);
-                }
-                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                    fsl_eval::simulation::model::ModelKeyError::Stopped(record),
-                )) => {
-                    return Ok(Some(native_scalar_key_stop(
-                        record,
-                        RunStats {
-                            product_states: widen(explored),
-                            ..RunStats::default()
-                        },
-                    )))
-                }
-                Err(error) => return Err(native_scalar_plan_refusal(error)),
-            };
-            if root_plan.key_bits() != plan.key_bits()
-                || root_plan.action_count() != plan.action_count()
-            {
-                return Err(fault("native-scalar-root-profile-mismatch"));
-            }
-            root_plan.root()
-        };
-        let root_bytes = root_word.to_le_bytes();
-        let existing = store
-            .lookup(&root_bytes[..])
-            .map_err(native_scalar_store_refusal)?;
-        if let Some(probe) = system.input().native_probe() {
-            probe.scalar_probes(1);
-        }
-        let next_states = if existing.is_none() {
-            if store.len() >= limits.max_states {
-                return Ok(Some(scalar_limit_outcome(
-                    ModelCheckLimit::MaxStates,
-                    widen(limits.max_states),
-                    RunStats::default(),
-                )));
-            }
-            scratch.grow_one(&mut frontier, limits.max_states)?;
-            scratch.grow_one(&mut depths, limits.max_states)?;
-            Some(
-                store
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?,
-            )
-        } else {
-            None
-        };
-        let mut store_admission_failure = None;
-        let insertion = store
-            .discover_root(&root_bytes[..], || {
-                let Some(next_states) = next_states else {
-                    return Err(StoreError::new(StoreErrorCode::UnknownId));
-                };
-                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
-                    store_admission_failure = Some(refusal);
-                    return Err(StoreError::allocation(0));
-                }
-                scalar_copy_key(&root_bytes)
-            })
-            .map_err(|error| {
-                store_admission_failure
-                    .take()
-                    .unwrap_or_else(|| native_scalar_store_refusal(error))
-            })?;
-        if let Insertion::New(id) = insertion {
-            let index = store
-                .discovery_ordinal(id)
-                .map_err(native_scalar_store_refusal)?;
-            if index != depths.len() || frontier.len() != depths.len() {
-                return Err(fault("native-scalar-store-order-mismatch"));
-            }
-            frontier.push(id);
-            depths.push(0);
-            match plan.holds(root_word) {
-                Some(true) => {}
-                Some(false) => {
-                    first_bad = Some(id);
-                    break;
-                }
-                None => return Err(fault("native-scalar-invariant-provider-failed")),
-            }
-        }
-    }
-    if store.is_empty() {
-        return Err(fault("admitted-native-scalar-search-has-a-root"));
-    }
-
-    let mut edges = 0_u64;
-    let mut deepest = 0_u64;
-    let mut at = 0_usize;
-    while at < frontier.len() {
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(store.len()),
-                product_edges: edges,
-                depth: deepest,
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let parent_id = *frontier
-            .get(at)
-            .ok_or_else(|| fault("native-scalar-frontier-parent-missing"))?;
-        if first_bad == Some(parent_id) {
-            return scalar_invariant_violation(
-                system,
-                &relation,
-                &store,
-                &depths,
-                parent_id,
-                edges,
-                deepest,
-                &mut witness_path,
-                &mut witness_prefix,
-                &mut scratch,
-                limits.max_states,
-                ctx,
-            );
-        }
-        // Root and prior FIFO findings precede work limits. The producer's
-        // action count is the complete operation-position ceiling; check it
-        // only when that parent's turn is reached.
-        if u64::from(plan.action_count()) > candidate_limit {
-            return Ok(Some(scalar_limit_outcome(
-                ModelCheckLimit::MaxCandidates,
-                candidate_limit,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        // The sole admitted invariant is a total state finding and was
-        // evaluated at discovery. Once pending, finish the ordered producer
-        // walk without admitting later successors; the FIFO prefix decides.
-        if let Some(source) = scalar_cancel_cause(ctx) {
-            return Ok(Some(scalar_cancelled_outcome(
-                source,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        let parent_bytes = store
-            .with_key(parent_id, |key| <[u8; 8]>::try_from(key.as_slice()).ok())
-            .map_err(native_scalar_store_refusal)?
-            .ok_or_else(|| fault("native-scalar-parent-width-mismatch"))?;
-        let parent_row = RowRef::try_from_bytes(&parent_bytes, relation.schema())
-            .map_err(|_| fault("native-scalar-parent-schema-mismatch"))?;
-        let parent_ordinal = NativeParentOrdinal(
-            u128::try_from(
-                store
-                    .discovery_ordinal(parent_id)
-                    .map_err(native_scalar_store_refusal)?,
-            )
-            .map_err(|_| fault("native-scalar-parent-ordinal-overflow"))?,
-        );
-        let context = relation
-            .context(parent_ordinal, parent_row)
-            .map_err(|failure| ModelCheckRefusal::StateUnobservable(failure))?;
-        let row_width = relation.schema().byte_len;
-        if row_width != 8 {
-            return Err(fault("native-scalar-row-width-is-not-one-word"));
-        }
-        let mut expansion_bytes = [0_u8; 8];
-        let mut expansion_scratch = ExpansionScratch::new(&mut expansion_bytes);
-        let mut sink = NativeScalarStoreSink {
-            system,
-            plan,
-            store: &mut store,
-            parent: parent_id,
-            parent_row,
-            parent_index: at,
-            max_states: limits.max_states,
-            max_transitions: limits.max_transitions,
-            queue: &mut frontier,
-            depths: &mut depths,
-            first_bad: &mut first_bad,
-            edges: &mut edges,
-            deepest: &mut deepest,
-            scratch: &mut scratch,
-            search_stop: None,
-            scratch_failure: None,
-            provider_fault: false,
-        };
-        let expansion =
-            relation.expand(parent_row, &context, ctx, &mut expansion_scratch, &mut sink);
-        let search_stop = sink.search_stop;
-        let scratch_failure = sink.scratch_failure.take();
-        let provider_fault = sink.provider_fault;
-        drop(sink);
-        if let Some(error) = scratch_failure {
-            return Err(error);
-        }
-        if provider_fault {
-            return Err(fault("native-scalar-provider-returned-malformed-row"));
-        }
-        if let Some((limit, bound)) = search_stop {
-            return Ok(Some(scalar_limit_outcome(
-                limit,
-                bound,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        let summary = match expansion {
-            Ok(summary) => summary,
-            Err(failure) => {
-                return model_expansion_outcome(
-                    failure,
-                    ctx,
-                    system.max_candidates(),
-                    RunStats {
-                        product_states: widen(store.len()),
-                        product_edges: edges,
-                        depth: deepest,
-                        ..RunStats::default()
-                    },
-                )
-                .map(Some);
-            }
-        };
-        if first_bad.is_none() && summary.candidates > candidate_limit {
-            return Ok(Some(scalar_limit_outcome(
-                ModelCheckLimit::MaxCandidates,
-                candidate_limit,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        at += 1;
-    }
-
-    if let Some(outcome) = scalar_cancelled(
-        ctx,
-        RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: deepest,
-            ..RunStats::default()
-        },
-    ) {
-        return Ok(Some(outcome));
-    }
-    Ok(Some(ModelCheckOutcome::HoldsReduced {
-        reductions: Vec::new(),
-        stats: RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: deepest,
-            ..RunStats::default()
-        },
-    }))
-}
-
-struct NativeScalarStoreSink<'a, 'm, 'r> {
-    system: &'a ModelSystem<'m>,
-    plan: &'a dyn NativeScalarPlan,
-    store: &'a mut ExactStateStore<Vec<u8>>,
-    parent: StoreProductStateId,
-    parent_row: RowRef<'r>,
-    parent_index: usize,
-    max_states: usize,
-    max_transitions: usize,
-    queue: &'a mut Vec<StoreProductStateId>,
-    depths: &'a mut Vec<u64>,
-    first_bad: &'a mut Option<StoreProductStateId>,
-    edges: &'a mut u64,
-    deepest: &'a mut u64,
-    scratch: &'a mut ScalarScratch,
-    search_stop: Option<(ModelCheckLimit, u64)>,
-    scratch_failure: Option<ModelCheckRefusal>,
-    provider_fault: bool,
-}
-
-impl NativeScalarStoreSink<'_, '_, '_> {
-    fn stop_for(&mut self, limit: ModelCheckLimit, bound: u64) -> ExpansionFailure {
-        self.search_stop = Some((limit, bound));
-        ExpansionFailure::Stopped(limit.stop_record(bound, None))
-    }
-
-    fn record_storage_failure(&mut self, error: ModelCheckRefusal) -> ExpansionFailure {
-        let failure = match &error {
-            ModelCheckRefusal::StateUnobservable(failure) => failure.clone(),
-            _ => ExpansionFailure::allocation(0),
-        };
-        self.scratch_failure = Some(error);
-        failure
-    }
-
-    fn expansion_for_store_error(&mut self, error: StoreError) -> ExpansionFailure {
-        if error.code == StoreErrorCode::Allocation {
-            return self.record_storage_failure(ModelCheckRefusal::StateUnobservable(
-                ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0)),
-            ));
-        }
-        self.provider_fault = true;
-        ExpansionFailure::fault(CatalogCode::new(
-            "runtime_invariant",
-            "native-scalar-store-rejected-producer-step",
-        ))
-    }
-
-    fn enabled(
-        &mut self,
-        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let post_state = step.post_state();
-        let existing = self
-            .store
-            .lookup(post_state.bytes())
-            .map_err(|error| self.expansion_for_store_error(error))?;
-        if let Some(probe) = self.system.input().native_probe() {
-            probe.scalar_probes(1);
-        }
-        if self.first_bad.is_some() {
-            return Ok(());
-        }
-        if *self.edges >= u64::try_from(self.max_transitions).unwrap_or(u64::MAX) {
-            return Err(self.stop_for(ModelCheckLimit::MaxTransitions, widen(self.max_transitions)));
-        }
-        *self.edges = self.edges.saturating_add(1);
-        if existing.is_some() {
-            return Ok(());
-        }
-        if self.store.len() >= self.max_states {
-            return Err(self.stop_for(ModelCheckLimit::MaxStates, widen(self.max_states)));
-        }
-        let Some(next_states) = self.store.len().checked_add(1) else {
-            self.provider_fault = true;
-            return Err(ExpansionFailure::fault(CatalogCode::new(
-                "runtime_invariant",
-                "native-scalar-store-capacity-overflow",
-            )));
-        };
-        for result in [
-            self.scratch.grow_one(self.queue, self.max_states),
-            self.scratch.grow_one(self.depths, self.max_states),
-        ] {
-            if let Err(error) = result {
-                return Err(self.record_storage_failure(error));
-            }
-        }
-        let mut store_admission_failure = None;
-        let (store, scratch) = (&mut self.store, &mut self.scratch);
-        let insertion = store
-            .discover_step(self.parent, self.parent_row, step, || {
-                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
-                    store_admission_failure = Some(refusal);
-                    return Err(StoreError::allocation(0));
-                }
-                scalar_copy_key(post_state.bytes())
-            })
-            .map_err(|error| match store_admission_failure.take() {
-                Some(refusal) => self.record_storage_failure(refusal),
-                None => self.expansion_for_store_error(error),
-            })?;
-        if let Insertion::New(id) = insertion {
-            let index = self
-                .store
-                .discovery_ordinal(id)
-                .map_err(|error| self.expansion_for_store_error(error))?;
-            if index != self.depths.len() || self.queue.len() != self.depths.len() {
-                self.provider_fault = true;
-                return Err(ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-store-order-mismatch",
-                )));
-            }
-            let parent_depth = *self.depths.get(self.parent_index).ok_or_else(|| {
-                ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-parent-depth-missing",
-                ))
-            })?;
-            let depth = parent_depth.saturating_add(1);
-            self.queue.push(id);
-            self.depths.push(depth);
-            *self.deepest = (*self.deepest).max(depth);
-            let word = u64::from_le_bytes(post_state.bytes().try_into().map_err(|_| {
-                ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-successor-width-mismatch",
-                ))
-            })?);
-            match self.plan.holds(word) {
-                Some(true) => {}
-                Some(false) => *self.first_bad = Some(id),
-                None => {
-                    self.provider_fault = true;
-                    return Err(ExpansionFailure::fault(CatalogCode::new(
-                        "runtime_invariant",
-                        "native-scalar-invariant-provider-failed",
-                    )));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl SuccessorSink for NativeScalarStoreSink<'_, '_, '_> {
-    type Error = ExpansionFailure;
-
-    fn observe(
-        &mut self,
-        event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<(), Self::Error> {
-        match event {
-            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
-                self.enabled(step)
-            }
-            ExpansionEvent::Disabled { .. } => Ok(()),
-            ExpansionEvent::Finding { .. }
-            | ExpansionEvent::Undefined { .. }
-            | ExpansionEvent::Refused { .. } => {
-                self.provider_fault = true;
-                Err(ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-relation-emitted-unadmitted-event",
-                )))
-            }
-        }
-    }
-}
-
-fn scalar_copy_key(bytes: &[u8]) -> Result<Vec<u8>, StoreError> {
-    let mut key = Vec::new();
-    key.try_reserve_exact(bytes.len())
-        .map_err(|_| StoreError::allocation(bytes.len()))?;
-    key.extend_from_slice(bytes);
-    Ok(key)
-}
-
-fn native_scalar_store_refusal(error: StoreError) -> ModelCheckRefusal {
-    match error.code {
-        StoreErrorCode::Allocation => {
-            ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(
-                error.requested_bytes.unwrap_or(0),
-            ))
-        }
-        StoreErrorCode::Bound => fault("native-scalar-store-bound-exceeded-before-admission"),
-        StoreErrorCode::IdOverflow => fault("native-scalar-store-id-overflow"),
-        StoreErrorCode::Read => fault("native-scalar-store-read-failed"),
-        StoreErrorCode::KeyMismatch => fault("native-scalar-store-key-mismatch"),
-        StoreErrorCode::UnknownId => fault("native-scalar-store-id-not-owned"),
-    }
-}
-
-fn native_scalar_plan_refusal(
-    error: fsl_eval::simulation::model::ModelKeyExpansionError,
-) -> ModelCheckRefusal {
-    match error {
-        fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure) => {
-            ModelCheckRefusal::StateUnobservable(failure)
-        }
-        fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => {
-            ModelCheckRefusal::KeyConstruction(error)
-        }
-    }
 }
 
 fn model_initial_refusal(
@@ -2209,113 +1798,6 @@ fn model_expansion_outcome(
     }
 }
 
-fn native_scalar_key_stop(record: StopRecord, stats: RunStats) -> ModelCheckOutcome {
-    ModelCheckOutcome::Stopped {
-        stop: record,
-        stats,
-    }
-}
-
-struct ScalarScratch {
-    lease: StorageLease,
-    bytes: u64,
-    store_bytes: u64,
-}
-
-impl ScalarScratch {
-    fn new(ctx: &EvalContext<'_>) -> Result<Self, ModelCheckRefusal> {
-        Ok(Self {
-            lease: ctx.builder().reserve(0).map_err(stopped_refusal)?,
-            bytes: 0,
-            store_bytes: 0,
-        })
-    }
-
-    /// Admit the shared store's planned retained-capacity increase before a
-    /// new key can grow its arrays or index. Key payloads are eight-byte rows
-    /// in this scalar relation; allocator metadata is outside logical storage.
-    fn admit_store_capacity(&mut self, next_states: usize) -> Result<(), ModelCheckRefusal> {
-        let bytes = fsl_engine_kernel::model_check::store::ExactStateStore::<Vec<u8>>::planned_retained_capacity_bytes_with_payload(
-            next_states,
-            std::mem::size_of::<u64>(),
-        )
-            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
-        let planned_store_bytes =
-            u64::try_from(bytes).map_err(|_| fault("native-scalar-store-capacity-overflow"))?;
-        if planned_store_bytes <= self.store_bytes {
-            return Ok(());
-        }
-        let additional = planned_store_bytes - self.store_bytes;
-        let planned_total = self
-            .bytes
-            .checked_add(additional)
-            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
-        self.lease.resize(planned_total).map_err(stopped_refusal)?;
-        self.bytes = planned_total;
-        self.store_bytes = planned_store_bytes;
-        Ok(())
-    }
-
-    /// Grow one retained vector under a single live-storage lease. The lease
-    /// changes before `try_reserve_exact`; allocator failure releases the
-    /// just-admitted increment and remains a typed allocation refusal.
-    fn grow_one<T>(&mut self, items: &mut Vec<T>, maximum: usize) -> Result<(), ModelCheckRefusal> {
-        let needed = items
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        if needed <= items.capacity() {
-            return Ok(());
-        }
-        if needed > maximum {
-            return Err(fault("native-scalar-retained-capacity-exceeded"));
-        }
-        let old_capacity = items.capacity();
-        let doubled = old_capacity.checked_mul(2).unwrap_or(maximum);
-        let target_capacity = needed
-            .max(if old_capacity == 0 { 4 } else { doubled })
-            .min(maximum);
-        let additional_capacity = target_capacity
-            .checked_sub(old_capacity)
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        let requested_bytes = additional_capacity
-            .checked_mul(std::mem::size_of::<T>())
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        let planned_total = self
-            .bytes
-            .checked_add(
-                u64::try_from(requested_bytes)
-                    .map_err(|_| fault("native-scalar-retained-overflow"))?,
-            )
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        self.lease.resize(planned_total).map_err(stopped_refusal)?;
-        if items
-            .try_reserve_exact(target_capacity.saturating_sub(items.len()))
-            .is_err()
-        {
-            self.lease.resize(self.bytes).map_err(stopped_refusal)?;
-            return Err(ModelCheckRefusal::StateUnobservable(
-                ExpansionFailure::allocation(requested_bytes),
-            ));
-        }
-        let actual_capacity = items.capacity();
-        let actual_bytes = actual_capacity
-            .checked_sub(old_capacity)
-            .and_then(|capacity| capacity.checked_mul(std::mem::size_of::<T>()))
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        let actual_total = self
-            .bytes
-            .checked_add(
-                u64::try_from(actual_bytes)
-                    .map_err(|_| fault("native-scalar-retained-overflow"))?,
-            )
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        self.lease.resize(actual_total).map_err(stopped_refusal)?;
-        self.bytes = actual_total;
-        Ok(())
-    }
-}
-
 fn scalar_limit_outcome(limit: ModelCheckLimit, bound: u64, stats: RunStats) -> ModelCheckOutcome {
     ModelCheckOutcome::Stopped {
         stop: limit.stop_record(bound, None),
@@ -2323,263 +1805,384 @@ fn scalar_limit_outcome(limit: ModelCheckLimit, bound: u64, stats: RunStats) -> 
     }
 }
 
-fn scalar_cancel_cause(ctx: &EvalContext<'_>) -> Option<filament_exact::CancelCause> {
-    let cancel = ctx.bounds().cancel();
-    cancel.poll().then(|| cancel.cause()).flatten()
-}
-
-fn scalar_cancelled_outcome(
-    source: filament_exact::CancelCause,
-    stats: RunStats,
-) -> ModelCheckOutcome {
-    ModelCheckOutcome::Stopped {
-        stop: *cancelled_stop(source),
-        stats,
-    }
-}
-
-fn scalar_cancelled(ctx: &EvalContext<'_>, stats: RunStats) -> Option<ModelCheckOutcome> {
-    scalar_cancel_cause(ctx).map(|source| scalar_cancelled_outcome(source, stats))
-}
-
-fn scalar_invariant_violation(
-    system: &ModelSystem<'_>,
-    relation: &NativeScalarRelation<'_>,
-    store: &ExactStateStore<Vec<u8>>,
-    depths: &[u64],
-    at: StoreProductStateId,
-    edges: u64,
-    deepest: u64,
-    path: &mut Vec<StoreProductStateId>,
-    prefix: &mut Vec<ModelStep>,
-    scratch: &mut ScalarScratch,
-    max_states: usize,
-    ctx: &mut EvalContext<'_>,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
-    if let Some(outcome) = scalar_cancelled(
-        ctx,
-        RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: deepest,
-            ..RunStats::default()
-        },
-    ) {
-        return Ok(Some(outcome));
-    }
-    let at_index = store
-        .discovery_ordinal(at)
-        .map_err(native_scalar_store_refusal)?;
-    let witness_depth = *depths
-        .get(at_index)
-        .ok_or_else(|| fault("native-scalar-witness-depth-missing"))?;
-    path.clear();
-    let mut index = at;
-    let initial_state = loop {
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(store.len()),
-                product_edges: edges,
-                depth: witness_depth,
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let (root, step) = store
-            .with_predecessor(index, |predecessor| {
-                (
-                    predecessor.root_ordinal(),
-                    predecessor
-                        .step()
-                        .map(|step| (step.parent, step.occurrence)),
-                )
-            })
-            .map_err(native_scalar_store_refusal)?;
-        if let Some((parent, _)) = step {
-            scratch.grow_one(path, max_states)?;
-            path.push(index);
-            index = parent;
-            continue;
-        }
-        let root = root.ok_or_else(|| fault("native-scalar-witness-root-missing"))?;
-        break usize::try_from(root.0)
-            .map_err(|_| fault("native-scalar-witness-root-index-overflow"))?;
-    };
-    path.reverse();
-    prefix.clear();
-    if path.len() > max_states {
-        return Err(fault("native-scalar-witness-capacity-exceeded"));
-    }
-    for child in path.iter().copied() {
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(store.len()),
-                product_edges: edges,
-                depth: witness_depth,
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let (parent, occurrence) = store
-            .with_predecessor(child, |predecessor| {
-                predecessor
-                    .step()
-                    .map(|step| (step.parent, step.occurrence))
-            })
-            .map_err(native_scalar_store_refusal)?
-            .ok_or_else(|| fault("native-scalar-witness-action-missing"))?;
-        let parent_ordinal = u128::try_from(
-            store
-                .discovery_ordinal(parent)
-                .map_err(native_scalar_store_refusal)?,
-        )
-        .map_err(|_| fault("native-scalar-parent-ordinal-overflow"))?;
-        let action = relation
-            .retained_label(NativeParentOrdinal(parent_ordinal), occurrence)
-            .map_err(ModelCheckRefusal::StateUnobservable)?;
-        let row = store
-            .with_key(child, |key| <[u8; 8]>::try_from(key.as_slice()).ok())
-            .map_err(native_scalar_store_refusal)?
-            .ok_or_else(|| fault("native-scalar-witness-row-width-mismatch"))?;
-        let post_state = match system.native_scalar_state_key(u64::from_le_bytes(row), ctx) {
-            Ok(Some(key)) => key,
-            Ok(None) => return Err(fault("native-scalar-witness-key-missing")),
-            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
-                return model_expansion_outcome(
-                    failure,
-                    ctx,
-                    system.max_candidates(),
-                    RunStats {
-                        product_states: widen(store.len()),
-                        product_edges: edges,
-                        depth: witness_depth,
-                        ..RunStats::default()
-                    },
-                )
-                .map(Some);
-            }
-            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                fsl_eval::simulation::model::ModelKeyError::Stopped(record),
-            )) => {
-                return Ok(Some(native_scalar_key_stop(
-                    record,
-                    RunStats {
-                        product_states: widen(store.len()),
-                        product_edges: edges,
-                        depth: witness_depth,
-                        ..RunStats::default()
-                    },
-                )))
-            }
-            Err(error) => return Err(native_scalar_plan_refusal(error)),
-        };
-        scratch.grow_one(prefix, max_states.saturating_sub(1))?;
-        prefix.push(ModelStep {
-            transition: action.transition.clone(),
-            post_state,
-            delay: None,
-        });
-    }
-    if let Some(outcome) = scalar_cancelled(
-        ctx,
-        RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: witness_depth,
-            ..RunStats::default()
-        },
-    ) {
-        return Ok(Some(outcome));
-    }
-    Ok(Some(ModelCheckOutcome::Violated {
-        counterexample: Box::new(TemporalCounterexample {
-            initial_state,
-            prefix: std::mem::take(prefix),
-            over_binding: None,
-            fairness: Vec::new(),
-            kind: CounterexampleKind::Formula,
-            lasso: None,
-            blocked: Vec::new(),
-            refinement: None,
-            final_delay: None,
-            closure_stutters: Vec::new(),
-        }),
-        stats: RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: witness_depth,
-            ..RunStats::default()
-        },
-    }))
-}
-
 #[cfg(test)]
 mod native_scalar_contract_tests {
     use super::*;
+    use filament_canonical::{Encode, Sink, Writer};
+    use filament_checked::key::DeclarationKey;
+    use filament_checked::model::protocol::CheckedProtocolFairness;
+    use fsl_eval::fairness::Constraint;
+    use fsl_eval::simulation::model::TerminalClass;
+    use fsl_eval::simulation::protocol::BlockedThread;
+    use fsl_eval::simulation::protocol::{AccessRecord, Conflict, EarlierKind, ThreadPath};
+    use fsl_eval::simulation::{ConstraintError, Plain, TransitionNumbering};
+    use fsl_eval::simulation::{Expansion, InitialStream, StateKey};
+    use ix_trace_rs::trace;
+    use std::borrow::Cow;
+    use std::convert::Infallible;
 
-    #[test]
-    fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds = filament_exact::Bounds::new(
-            filament_exact::ValueLimits {
-                integer_bits: u64::MAX,
-                decimal_digits: u64::MAX,
-                scale_expansion: u64::MAX,
-                text_input_bytes: u64::MAX,
-                text_scalars: u64::MAX,
-                normalized_scalars: u64::MAX,
-                unit_edges: u64::MAX,
-                value_occurrences: u64::MAX,
-            },
-            cancel,
-        );
-        let mut ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits {
-                pending_bytes: 0,
-                builder_bytes: 0,
-            },
-        );
-        let mut scratch = ScalarScratch::new(&ctx).expect("zero-sized lease is admitted");
-        let mut retained = Vec::<u64>::new();
-        let refusal = scratch
-            .grow_one(&mut retained, 1)
-            .expect_err("the first capacity growth exceeds the builder budget");
-        assert!(matches!(
-            refusal,
-            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(record))
-                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-        ));
-        assert_eq!(
-            retained.capacity(),
-            0,
-            "storage is refused before allocation"
-        );
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct RaceTestTransition {
+        id: u8,
+        access: Option<AccessRecord>,
+        race: Option<DataRace>,
+    }
+
+    impl Encode for RaceTestTransition {
+        fn encode_into<S: Sink + ?Sized>(
+            &self,
+            writer: &mut Writer<'_, S>,
+        ) -> Result<(), filament_canonical::Error> {
+            writer.integer(i128::from(self.id))
+        }
+    }
+
+    impl SubjectTransition for RaceTestTransition {
+        type Fairness = ();
+
+        fn access(&self) -> Option<&AccessRecord> {
+            self.access.as_ref()
+        }
+
+        fn race(&self) -> Option<&DataRace> {
+            self.race.as_ref()
+        }
+    }
+
+    struct RaceTestSystem {
+        prior: RaceTestTransition,
+        benign: RaceTestTransition,
+        racing: RaceTestTransition,
+    }
+
+    impl TransitionSystem for RaceTestSystem {
+        type State = u8;
+        type TransitionId = RaceTestTransition;
+        type Key = u8;
+        type Finding = ModelFinding;
+        type InitialError = Infallible;
+
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
+        {
+            let successors = match state {
+                0 => vec![(self.prior.clone(), 1)],
+                1 => vec![(self.benign.clone(), 2), (self.racing.clone(), 2)],
+                _ => Vec::new(),
+            };
+            Ok(Expansion {
+                successors,
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    impl SubjectSystem for RaceTestSystem {
+        fn state_key(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<(Vec<u8>, StateKey), StateKeyError> {
+            let key = vec![*state];
+            Ok((key.clone(), StateKey::from_canonical_bytes(key)))
+        }
+
+        fn canonical_state_key(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<StateKey, StateKeyError> {
+            Ok(StateKey::from_canonical_bytes(vec![*state]))
+        }
+
+        fn transition_key(
+            &self,
+            transition: &Self::TransitionId,
+        ) -> Result<Vec<u8>, EncodingRefusal> {
+            Ok(vec![transition.id])
+        }
+
+        fn terminal_class(
+            &self,
+            _state: &Self::State,
+            _expansion: &Expansion<Self::TransitionId, Self::State, ModelFinding>,
+            _cut: Cut,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<TerminalClass, ExpansionFailure> {
+            Ok(TerminalClass::NotTerminal)
+        }
+
+        fn clause_constraints(
+            &self,
+            _authored: &[FairnessConstraint],
+            _authored_targets: &[CheckedProtocolFairness],
+            _transitions: &[Self::TransitionId],
+            _identity: &TransitionNumbering<'_, Self::TransitionId>,
+        ) -> Result<Vec<Constraint>, ConstraintError> {
+            Ok(Vec::new())
+        }
+
+        fn atom_state<'s>(&self, _state: &'s Self::State) -> Cow<'s, ModelSimState> {
+            unreachable!("race checks do not read temporal atoms")
+        }
+
+        fn blocked(
+            &self,
+            _state: &Self::State,
+            _prefix: &[&Self::TransitionId],
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<Vec<BlockedThread>, ExpansionFailure> {
+            Ok(Vec::new())
+        }
+    }
+
+    impl RetainedTransitionSystem for RaceTestSystem {
+        type Reconstruction = u8;
+
+        fn reconstruction(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Self::Reconstruction, super::super::graph::ReconstructionError> {
+            Ok(*state)
+        }
+
+        fn restore(
+            &self,
+            reconstruction: &Self::Reconstruction,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Self::State, super::super::graph::StateRebuildError> {
+            Ok(*reconstruction)
+        }
     }
 
     #[test]
-    fn native_scalar_key_stop_keeps_admitted_run_stats() {
-        let record = StopRecord::interruption(filament_exact::CancelCause::Requested);
-        let outcome = native_scalar_key_stop(
-            record.clone(),
-            RunStats {
-                product_states: 4,
-                product_edges: 3,
-                depth: 2,
-                ..RunStats::default()
+    #[trace("FR-126-AC-34", "FR-126-AC-35")]
+    fn duplicate_racing_product_retains_its_own_parent_and_witness() {
+        let location = Location::AnyField {
+            field: DeclarationKey {
+                package: "test/race".to_owned(),
+                node: "test/race/x".to_owned(),
             },
-        );
-        let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
-            panic!("a key stop remains a stopped outcome");
         };
-        assert_eq!(stop, record);
-        assert_eq!(stats.product_states, 4);
-        assert_eq!(stats.product_edges, 3);
-        assert_eq!(stats.depth, 2);
+        let thread = ThreadPath::root(0);
+        let access = AccessRecord {
+            thread: thread.clone(),
+            location: location.clone(),
+            reads: false,
+            writes: true,
+            ordering: None,
+        };
+        let race = DataRace {
+            location: location.clone(),
+            earlier: vec![Conflict {
+                thread,
+                kind: EarlierKind::Write,
+            }],
+        };
+        let prior = RaceTestTransition {
+            id: 1,
+            access: Some(access),
+            race: None,
+        };
+        let benign = RaceTestTransition {
+            id: 2,
+            access: None,
+            race: None,
+        };
+        let racing = RaceTestTransition {
+            id: 3,
+            access: None,
+            race: Some(race),
+        };
+        let system = RaceTestSystem {
+            prior: prior.clone(),
+            benign: benign.clone(),
+            racing: racing.clone(),
+        };
+        let item = Item::Race;
+        let automaton: Box<dyn SafetyAutomaton> = Box::new(GbaBuilder::new().build());
+        let monitor = Monitor::bad_prefix(automaton, 8).expect("small race monitor is admitted");
+        let mut run = Run {
+            accounting: None,
+            evidence: EvidenceMode::Off,
+            system: &system,
+            native_expander: None,
+            independent_evidence: false,
+            #[cfg(feature = "test-support")]
+            initial_counts: None,
+            fairness: &[],
+            reducer: None,
+            item: &item,
+            workers: 1,
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            product_store: new_product_store(16, None),
+            fingerprint_key_inputs: 0,
+            max_candidates: u64::MAX,
+            #[cfg(feature = "engine-probe")]
+            probe: None,
+            resident: Resident::capacity_owner(u64::MAX),
+            nodes: Vec::new(),
+            reconstructions: Vec::new(),
+            canonical: Vec::new(),
+            uncounted_edges: Vec::new(),
+            enabled: BTreeMap::new(),
+            edges: 0,
+            stutter_edges: 0,
+            horizon_cut: false,
+            first_bad: None,
+            deferred_local: BTreeMap::new(),
+            shared_names: BTreeSet::new(),
+            monitor,
+            lanes: LaneStore::default(),
+            lane_limit: 8,
+            group: SymmetryGroup::default(),
+            constraint: None,
+            boundary: 0,
+            chooser: None,
+            reduction_applied: false,
+            memory_bound: None,
+            bound_limited: BTreeSet::new(),
+            message_bound: None,
+            message_bound_limited: BTreeSet::new(),
+            instance_bound: None,
+            instance_limited: BTreeSet::new(),
+        };
+
+        let make_node = |state, depth, parent, step| Node {
+            state: Some(Box::new(state)),
+            identity: NodeIdentity::Memory(Vec::new()),
+            depth,
+            distance: depth,
+            parent,
+            step,
+            initial_index: 0,
+            monitor: Default::default(),
+            permutation: Permutation::identity(),
+            boundary: false,
+        };
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![0])),
+                make_node(0, 0, None, None),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap_or_else(|_| panic!("root product is admitted"));
+            let root = run.product_store.id_at(0).expect("root product exists");
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![1])),
+                make_node(1, 1, Some(root), Some(ParentStep::Stored(prior))),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap_or_else(|_| panic!("prior access product is admitted"));
+            let parent = run.product_store.id_at(1).expect("parent product exists");
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![2])),
+                make_node(2, 2, Some(parent), Some(ParentStep::Stored(benign))),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap_or_else(|_| panic!("benign product is admitted"));
+
+            // The same model and monitor key was already admitted by the
+            // benign edge. `advance` now derives a race from the incoming
+            // transition; C2 must retain this violating occurrence separately.
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![2])),
+                make_node(2, 2, Some(parent), Some(ParentStep::Stored(racing))),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap_or_else(|_| panic!("violating duplicate occurrence is admitted"));
+            assert_eq!(run.product_store.backend_len(), 4);
+            let Some((at, violation)) = &run.first_bad else {
+                panic!("the racing duplicate is retained as the first violation");
+            };
+            assert_eq!(*at, 3);
+            assert_eq!(violation.at, 3);
+            let NodeIdentity::Store(violation_id) = run.nodes[3].identity else {
+                panic!("the violating node has the store-issued occurrence ID");
+            };
+            assert_eq!(
+                run.product_store
+                    .with_predecessor(violation_id, |predecessor| predecessor.parent())
+                    .expect("violation predecessor can be read"),
+                Some(parent)
+            );
+            assert!(matches!(
+                run.stored_step(3).expect("violation step can be read"),
+                Some(ParentStep::Stored(step)) if step.id == 3
+            ));
+            let expected_kind = match &violation.kind {
+                CounterexampleKind::Race(race) => CounterexampleKind::Race(race.clone()),
+                _ => panic!("the violating occurrence must be a race"),
+            };
+            let counterexample = run
+                .counterexample(expected_kind, violation.at, violation.binding.clone(), ctx)
+                .unwrap_or_else(|_| panic!("race counterexample is reconstructed"));
+            assert!(matches!(
+                counterexample.kind,
+                CounterexampleKind::Race(Race {
+                    earlier: 1,
+                    later: 2,
+                    ..
+                })
+            ));
+            assert_eq!(counterexample.prefix.len(), 2);
+            assert_eq!(counterexample.prefix[0].transition.id, 1);
+            assert_eq!(counterexample.prefix[1].transition.id, 3);
+        });
+    }
+
+    #[test]
+    fn product_store_error_preserves_spill_details() {
+        for operation in ["read", "close"] {
+            let refusal = product_store_error(StoreError::storage(
+                fsl_eval_kernel::exact_key_index::ExactKeyStorageFailure {
+                    store: "seen-set",
+                    operation,
+                    category: "invalid-data",
+                    segment: Some(2),
+                    requested_bytes: Some(77),
+                },
+            ));
+            assert!(matches!(
+                refusal,
+                ModelCheckRefusal::SpillStorage(error)
+                    if error.store == "seen-set"
+                        && error.operation == operation
+                        && error.category == "invalid-data"
+                        && error.segment == Some(2)
+                        && error.requested_bytes == Some(77)
+            ));
+        }
+    }
+
+    #[test]
+    fn known_uncounted_target_keeps_its_closing_edge() {
+        let mut edges = vec![(0, 1, "first")];
+        preserve_existing_uncounted_edge(&mut edges, Some((1, "cycle")), 0);
+        assert_eq!(edges, [(0, 1, "first"), (1, 0, "cycle")]);
     }
 }
 
@@ -3769,10 +3372,10 @@ impl ProtocolRun<'_> {
             max_depth: self.max_depth,
             fingerprint: self.fingerprint,
             spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
-            scratch: None,
-            state_keys: None,
-            packing: None,
-            product_identity: product::Identity::default(),
+            product_store: new_product_store(
+                self.limits.limits.max_states,
+                self.spill_memory_ceiling_bytes,
+            ),
             fingerprint_key_inputs: 0,
             max_candidates: self.max_candidates,
             #[cfg(feature = "engine-probe")]
@@ -3783,10 +3386,8 @@ impl ProtocolRun<'_> {
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
-            queue: Frontier::new(self.spill_memory_ceiling_bytes),
             edges: 0,
             stutter_edges: 0,
             horizon_cut: false,
@@ -4027,6 +3628,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-127-AC-23")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
     evidence: EvidenceMode,
@@ -4035,6 +3637,7 @@ fn check_reduced<'a>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
@@ -4161,10 +3764,10 @@ fn check_reduced<'a>(
                 max_depth: request.max_depth,
                 fingerprint: request.fingerprint,
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-                scratch: None,
-                state_keys: None,
-                packing: None,
-                product_identity: product::Identity::default(),
+                product_store: new_product_store(
+                    limits.limits.max_states,
+                    request.spill_memory_ceiling_bytes,
+                ),
                 fingerprint_key_inputs: 0,
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
@@ -4175,10 +3778,8 @@ fn check_reduced<'a>(
                 nodes: Vec::new(),
                 reconstructions: Vec::new(),
                 canonical: Vec::new(),
-                known: SeenSet::new(),
                 uncounted_edges: Vec::new(),
                 enabled: BTreeMap::new(),
-                queue: Frontier::new(request.spill_memory_ceiling_bytes),
                 edges: 0,
                 stutter_edges: 0,
                 horizon_cut: false,
@@ -4202,6 +3803,7 @@ fn check_reduced<'a>(
                 instance_limited: BTreeSet::new(),
             };
             run.capture_search_entry();
+            record_execution_class(execution_class, ExecutedRouteClass::General);
             let explored = run.explore(ctx);
             total = sum(total, run.stats());
             let halt = match explored {
@@ -4365,7 +3967,12 @@ fn check_reduced<'a>(
             }
         })
     })();
-    outcome.map(|outcome| ModelCheckRun::legacy(outcome, Some(system)))
+    outcome.map(|outcome| ModelCheckRun {
+        outcome,
+        system: Some(system),
+        binding: None,
+        execution_class: *execution_class,
+    })
 }
 
 /// The ample-set choice and the enforcing expansion of a partial-order run
@@ -4416,16 +4023,31 @@ thread_local! {
 #[cfg(feature = "test-support")]
 type DiscoveryObserver = fn(&[u8], usize, Option<usize>, usize);
 
+#[cfg(test)]
+type StoreMeasurementObserver = (usize, fn(usize, usize, usize, usize, usize));
+
 #[cfg(feature = "test-support")]
 thread_local! {
     static DISCOVERY: std::cell::Cell<Option<DiscoveryObserver>> = const { std::cell::Cell::new(None) };
 }
+
+#[cfg(test)]
+static STORE_MEASUREMENT: std::sync::OnceLock<std::sync::Mutex<Option<StoreMeasurementObserver>>> =
+    std::sync::OnceLock::new();
 
 /// Observe the original key, root ordinal, first parent and depth at admission
 /// on the calling test thread. No key is retained by the engine for this.
 #[cfg(feature = "test-support")]
 pub fn observe_discoveries_for_test(observer: Option<DiscoveryObserver>) {
     DISCOVERY.with(|slot| slot.set(observer));
+}
+
+#[cfg(test)]
+fn observe_store_measurements_for_test(observer: Option<StoreMeasurementObserver>) {
+    let slot = STORE_MEASUREMENT.get_or_init(|| std::sync::Mutex::new(None));
+    *slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = observer;
 }
 
 pub(super) fn parallel_map<State, Output>(
@@ -5253,82 +4875,6 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
 type RetainDirectory<S, T> = fn(&S, &mut T, &T, usize) -> Option<PackedProductDirectory>;
 type CloneRestored<S, T> = fn(&S, &mut T, &mut T, &mut PackedProductDirectory) -> T;
 
-struct FrontierPacking<S, T> {
-    bytes: usize,
-    retain: RetainDirectory<S, T>,
-    clone_restored: CloneRestored<S, T>,
-    #[cfg(feature = "test-support")]
-    observe_native: fn(&T),
-    slot: std::cell::RefCell<Option<PackedFrontierPair<T>>>,
-}
-
-struct PackedFrontierPair<T> {
-    borrower: Option<PackedFrontierNode<T>>,
-    donor_at: usize,
-    donor: Box<T>,
-}
-
-struct PackedFrontierNode<T> {
-    at: usize,
-    state: Box<T>,
-    directory: PackedProductDirectory,
-}
-
-impl<'a> FrontierPacking<ModelSystem<'a>, ModelSimState> {
-    fn new(bytes: u64) -> Option<Self> {
-        let bytes = usize::try_from(bytes)
-            .unwrap_or(usize::MAX)
-            .checked_sub(std::mem::size_of::<Option<Self>>())?;
-        Some(Self {
-            bytes,
-            retain: |system, borrower, donor, bytes| {
-                let prepared = system.prepare_product_directory(borrower, donor, bytes)?;
-                Some(prepared.retain(borrower))
-            },
-            clone_restored: |system, borrower, donor, directory| {
-                system.with_restored_product_state(borrower, donor, directory, ModelSimState::clone)
-            },
-            #[cfg(feature = "test-support")]
-            observe_native: fsl_eval::simulation::model::record_native_product_state,
-            slot: std::cell::RefCell::new(None),
-        })
-    }
-}
-
-impl<S, T: Clone> FrontierPacking<S, T> {
-    fn contains(&self, index: usize) -> bool {
-        self.slot.borrow().as_ref().is_some_and(|pair| {
-            pair.donor_at == index || pair.borrower.as_ref().is_some_and(|node| node.at == index)
-        })
-    }
-
-    fn clone_state(&self, system: &S, index: usize) -> Option<T> {
-        let mut slot = self.slot.borrow_mut();
-        let pair = slot.as_mut()?;
-        if pair.donor_at == index {
-            return Some(pair.donor.as_ref().clone());
-        }
-        let borrower = pair.borrower.as_mut().filter(|node| node.at == index)?;
-        Some((self.clone_restored)(
-            system,
-            &mut borrower.state,
-            &mut pair.donor,
-            &mut borrower.directory,
-        ))
-    }
-
-    fn release(&mut self, index: usize) {
-        let slot = self.slot.get_mut();
-        let Some(pair) = slot else { return };
-        if index == pair.donor_at {
-            debug_assert!(pair.borrower.is_none());
-            *slot = None;
-        } else if pair.borrower.as_ref().is_some_and(|node| node.at == index) {
-            pair.borrower = None;
-        }
-    }
-}
-
 type NativeExpansion<S> =
     Expansion<<S as TransitionSystem>::TransitionId, <S as TransitionSystem>::State, ModelFinding>;
 
@@ -5360,25 +4906,19 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
-    scratch: Option<Scratch>,
-    state_keys: Option<StateKeyStore>,
-    product_identity: product::Identity,
+    product_store: ProductStore,
     fingerprint_key_inputs: u64,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'r super::probe::ModelCheckProbe>,
     resident: Resident,
     nodes: Vec<Node<S::State, S::TransitionId>>,
-    packing: Option<FrontierPacking<S, S::State>>,
     /// Compact state snapshots used to restore spill-mode nodes without
     /// replaying and caching their entire ancestor expansions.
     reconstructions: Vec<Option<S::Reconstruction>>,
     /// For each node, each instance's canonical bounded state after reading
     /// its position; empty unless the item has canonical translations.
     canonical: Vec<Vec<BoundedState>>,
-    /// Each product state's index by its key: the model state's key bytes
-    /// and the monitor state of each instance.
-    known: SeenSet,
     /// The product edges taken on a step that does not count for interval
     /// distance (ADR-027 PB-3), by node, kept only for a claim that reads
     /// the distinction.
@@ -5388,7 +4928,6 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// charged expansion (FR-212). A reduced run (`chooser`) keeps none: its
     /// expansion is a subset, and the search expands those nodes in full.
     enabled: BTreeMap<usize, Vec<S::TransitionId>>,
-    queue: Frontier,
     edges: usize,
     /// The terminal stutter edges among `edges`.
     stutter_edges: usize,
@@ -5453,6 +4992,27 @@ where
     S::State: Send,
     S::TransitionId: Send,
 {
+    /// Resolve the authoritative parent through C2 for a published product
+    /// state. Nodes retain only their payload and typed action sidecar.
+    fn stored_parent_index(&self, child: usize) -> Result<Option<usize>, StoreError> {
+        let id = self.product_store.id_at(child)?;
+        self.product_store.with_predecessor(id, |predecessor| {
+            predecessor.parent().map(StoreProductStateId::index)
+        })
+    }
+
+    /// Read the typed action named by C2's first-predecessor sidecar index.
+    fn stored_step(
+        &self,
+        child: usize,
+    ) -> Result<Option<&ParentStep<S::TransitionId>>, StoreError> {
+        let id = self.product_store.id_at(child)?;
+        let action = self
+            .product_store
+            .with_predecessor(id, |predecessor| predecessor.action_index())?;
+        Ok(action.and_then(|index| self.nodes.get(index)?.step.as_ref()))
+    }
+
     /// Expand a bounded BFS batch under the route context. The coordinator
     /// consumes these indexed outcomes in queue order, so expansion order
     /// cannot change a finding, refusal, or budget boundary.
@@ -5538,14 +5098,7 @@ where
                 .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() });
         }
         if let Some(state) = &node.state {
-            #[cfg(feature = "test-support")]
-            if let Some(packing) = &self.packing {
-                (packing.observe_native)(state);
-            }
             return Ok(state.as_ref().clone());
-        }
-        if let Some(state) = self.packed_frontier_state(index) {
-            return Ok(state);
         }
 
         // No path allocation during spill recovery. Sparse checkpoints
@@ -5554,18 +5107,17 @@ where
         let mut root = index;
         while self.reconstructions.get(root).is_none_or(Option::is_none)
             && self.nodes[root].state.is_none()
-            && !self
-                .packing
-                .as_ref()
-                .is_some_and(|packing| packing.contains(root))
         {
-            let Some((parent, _)) = &self.nodes[root].parent else {
+            let Some(parent) = self
+                .stored_parent_index(root)
+                .map_err(product_store_error)?
+            else {
                 break;
             };
             if self.spill_memory_ceiling_bytes.is_none() {
                 path.push(root);
             }
-            root = *parent;
+            root = parent;
         }
         let mut state = if let Some(Some(reconstruction)) = self.reconstructions.get(root) {
             self.system
@@ -5573,8 +5125,6 @@ where
                 .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() })?
         } else if let Some(state) = self.nodes[root].state.as_ref() {
             state.as_ref().clone()
-        } else if let Some(state) = self.packed_frontier_state(root) {
-            state
         } else {
             // The ordinal names a root already admitted, so reconstruction
             // needs no distinct-root check or fresh seen index.
@@ -5624,17 +5174,20 @@ where
             } else {
                 self.poll(ctx)?;
                 let mut child = index;
-                while let Some((parent, _)) = &self.nodes[child].parent {
-                    if *parent == root {
+                while let Some(parent) = self
+                    .stored_parent_index(child)
+                    .map_err(product_store_error)?
+                {
+                    if parent == root {
                         break;
                     }
-                    child = *parent;
+                    child = parent;
                 }
                 child
             };
-            let (_, step) = self.nodes[child]
-                .parent
-                .as_ref()
+            let step = self
+                .stored_step(child)
+                .map_err(product_store_error)?
                 .ok_or_else(|| fault("a-recovered-child-has-a-parent"))?;
             root = child;
             let transition = match step {
@@ -5852,15 +5405,7 @@ where
             // Exact spill reads a canonical model key from disk. Share that
             // Arc across all of this node's instance product states instead
             // of allocating the same key once per instance.
-            let model_state = match &node.identity {
-                NodeIdentity::Memory(bytes) => StateKey::from_canonical_bytes(bytes.clone()),
-                NodeIdentity::Spilled { offset, len } => self
-                    .state_keys
-                    .as_ref()
-                    .ok_or_else(|| fault("a-spilled-certificate-has-a-key-store"))?
-                    .reference(*offset, *len)
-                    .map_err(ModelCheckRefusal::SpillStorage)?,
-            };
+            let model_state = self.identity_key(&node.identity)?;
             for (instance_index, instance) in instances.iter().enumerate() {
                 let automaton_state = match &instance.translation {
                     Translation::Safety(translation) => {
@@ -5923,9 +5468,8 @@ where
         Ok(ClosureCertificate { states })
     }
 
-    /// Exact spill keeps canonical keys in its scratch key store. Once a clean
-    /// run is complete, read them into the closure certificate in bounded
-    /// batches while releasing node storage.
+    /// Exact spill lends composite keys from C2 and extracts the model-key
+    /// component only while constructing the closure certificate.
     #[implements("FR-126-AC-34")]
     fn certificate_spilled_single(
         &mut self,
@@ -5944,25 +5488,11 @@ where
                 let key = translation.key(SafetyState::Carried)?;
                 self.reconstructions.clear();
                 self.reconstructions.shrink_to_fit();
-                let ranges = std::mem::take(&mut self.nodes)
-                    .into_iter()
-                    .map(|node| match node.identity {
-                        NodeIdentity::Spilled { offset, len } => Ok((offset, len)),
-                        NodeIdentity::Memory(_) => {
-                            Err(fault("an-exact-spill-node-has-a-stored-key-range"))
-                        }
-                    })
-                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
-                for batch in ranges.chunks(BATCH) {
-                    for &(offset, len) in batch {
-                        let model_state = self
-                            .state_keys
-                            .as_ref()
-                            .ok_or_else(|| fault("a-spilled-certificate-has-a-key-store"))?
-                            .reference(offset, len)
-                            .map_err(ModelCheckRefusal::SpillStorage)?;
+                let nodes = std::mem::take(&mut self.nodes);
+                for batch in nodes.chunks(BATCH) {
+                    for node in batch {
                         states.push(ProductStateRef {
-                            model_state,
+                            model_state: self.identity_key(&node.identity)?,
                             automaton_state: key.clone(),
                         });
                     }
@@ -6048,22 +5578,6 @@ where
             requested: usize::try_from(requested).unwrap_or(usize::MAX),
         }
         .into()
-    }
-
-    fn reserve_frontier_push(&mut self) -> Step<()> {
-        match self.queue.reserve_memory_push(&self.resident) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(self.retained_capacity_stop()),
-            Err(requested) => Err(Self::allocation_refusal(requested)),
-        }
-    }
-
-    fn reserve_seen_insert(&mut self, key_len: usize) -> Step<()> {
-        match self.known.reserve_memory_insert(key_len, &self.resident) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(self.retained_capacity_stop()),
-            Err(requested) => Err(Self::allocation_refusal(requested)),
-        }
     }
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
@@ -6156,18 +5670,8 @@ where
 
     #[implements("FR-126-AC-35")]
     fn cleanup_spill_storage(&mut self) -> Result<(), ModelCheckRefusal> {
-        let mut first = self
-            .queue
-            .close()
-            .and(self.known.close())
-            .and(self.product_identity.close());
-        if let Some(keys) = &self.state_keys {
-            first = first.and(StateKeyStore::close(keys));
-        }
-        if let Some(scratch) = &mut self.scratch {
-            first = first.and(scratch.remove());
-        }
-        first.map_err(ModelCheckRefusal::SpillStorage)
+        let mut first = self.product_store.close().map_err(product_store_error);
+        first
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7")]
@@ -6487,6 +5991,7 @@ where
                 depth: 0,
                 distance: 0,
                 parent: None,
+                step: None,
                 initial_index: index,
                 monitor: SmallVec::new(),
                 permutation,
@@ -6501,23 +6006,33 @@ where
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
         self.seed_frontier(ctx)?;
-        self.pack_frontier_pair();
         drive_fifo(|| {
-            if self.queue.is_empty() {
+            if self
+                .product_store
+                .queued_at(0)
+                .map_err(product_store_error)?
+                .is_none()
+            {
                 return Ok(false);
             }
             let (one, many);
             let batch_positions: &[usize] =
                 if self.native_expander.is_some() || self.spill_memory_ceiling_bytes.is_some() {
-                    one = [Frontier::peek_at(&self.queue, 0)
-                        .map_err(ModelCheckRefusal::SpillStorage)?
-                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
+                    let id = self
+                        .product_store
+                        .queued_at(0)
+                        .map_err(product_store_error)?
+                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?;
+                    one = [id.index()];
                     &one
                 } else {
                     many = self
-                        .queue
-                        .peek_front(self.workers.max(1))
-                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                        .product_store
+                        .queued_front(self.workers.max(1))
+                        .map_err(product_store_error)?
+                        .into_iter()
+                        .map(StoreProductStateId::index)
+                        .collect::<Vec<_>>();
                     &many
                 };
             let mut expanded_batch = if self.native_expander.is_some() {
@@ -6536,17 +6051,15 @@ where
                     None => (expected, self.state_at(expected, ctx)?, None),
                 };
                 let queued = self
-                    .queue
-                    .pop_front()
-                    .map_err(ModelCheckRefusal::SpillStorage)?;
+                    .product_store
+                    .dequeue()
+                    .map_err(product_store_error)?
+                    .map(StoreProductStateId::index);
                 if at != expected || queued != Some(at) {
                     return Err(fault("worker-results-preserve-breadth-first-order").into());
                 }
-                if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].parent.is_some() {
+                if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].step.is_some() {
                     self.nodes[at].state = None;
-                    if let Some(packing) = &mut self.packing {
-                        packing.release(at);
-                    }
                 }
                 if self.spill_memory_ceiling_bytes.is_some()
                     && !self.nodes[at]
@@ -6722,7 +6235,10 @@ where
                                 identity: NodeIdentity::Memory(Vec::new()),
                                 depth: depth.saturating_add(1),
                                 distance: self.distance_after(at, None),
-                                parent: Some((at, ParentStep::Stutter)),
+                                parent: Some(
+                                    self.product_store.id_at(at).map_err(product_store_error)?,
+                                ),
+                                step: Some(ParentStep::Stutter),
                                 initial_index: self.nodes[at].initial_index,
                                 monitor: SmallVec::new(),
                                 permutation,
@@ -6745,8 +6261,10 @@ where
                     .into_iter();
                 for (order, key, transition, state, permutation) in steps {
                     #[cfg(feature = "test-support")]
-                    fsl_eval::simulation::model::record_product_charge(
-                        fsl_eval::simulation::model::ProductRouteCharge::Transition(self.edges),
+                    fsl_eval::simulation::model::record_product_boundary(
+                        fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(
+                            self.edges,
+                        ),
                     );
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
@@ -6764,7 +6282,8 @@ where
                         identity: NodeIdentity::Memory(Vec::new()),
                         depth: depth.saturating_add(1),
                         distance: self.distance_after(at, transition.as_ref()),
-                        parent: Some((at, transition.into())),
+                        parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
+                        step: Some(transition.into()),
                         initial_index: self.nodes[at].initial_index,
                         monitor: SmallVec::new(),
                         permutation,
@@ -6776,59 +6295,9 @@ where
                     }
                 }
             }
-            self.pack_frontier_pair();
             Ok(true)
         })?;
         Ok(())
-    }
-
-    fn packed_frontier_state(&self, index: usize) -> Option<S::State> {
-        self.packing.as_ref()?.clone_state(self.system, index)
-    }
-
-    /// The second FIFO node remains live when the first is borrowed. Only
-    /// ordinary resident checked-model runs install this operation table.
-    #[implements("FR-101-AC-22")]
-    fn pack_frontier_pair(&mut self) {
-        let Some(packing) = &mut self.packing else {
-            return;
-        };
-        if packing.slot.get_mut().is_some() {
-            return;
-        }
-        let Some(at) = Frontier::peek_at(&self.queue, 0).ok().flatten() else {
-            return;
-        };
-        let Some(donor_at) = Frontier::peek_at(&self.queue, 1).ok().flatten() else {
-            return;
-        };
-        let Ok([borrower, donor]) = self.nodes.get_disjoint_mut([at, donor_at]) else {
-            return;
-        };
-        let (Some(state), Some(donor_state)) = (&mut borrower.state, &donor.state) else {
-            return;
-        };
-        let Some(directory) = (packing.retain)(self.system, state, donor_state, packing.bytes)
-        else {
-            return;
-        };
-        // Both boxes are the original allocations and there is no fallible
-        // work after releasing the borrower's native directory.
-        *packing.slot.get_mut() = Some(PackedFrontierPair {
-            borrower: Some(PackedFrontierNode {
-                at,
-                state: borrower
-                    .state
-                    .take()
-                    .expect("the packed frontier state is present"),
-                directory,
-            }),
-            donor_at,
-            donor: donor
-                .state
-                .take()
-                .expect("the donor frontier state is present"),
-        });
     }
 
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
@@ -6892,7 +6361,8 @@ where
                 }),
                 depth: depth.saturating_add(1),
                 distance: self.distance_after(at, transition.as_ref()),
-                parent: Some((at, transition.clone().into())),
+                parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
+                step: Some(transition.clone().into()),
                 initial_index: self.nodes[at].initial_index,
                 monitor: SmallVec::new(),
                 permutation: permutation.clone(),
@@ -6980,11 +6450,11 @@ where
         ) {
             return None;
         }
-        match &node.parent {
-            Some((parent, ParentStep::Stored(transition)))
+        match (&node.parent, &node.step) {
+            (Some(parent), Some(ParentStep::Stored(transition)))
                 if !self.system.counts_step(transition) =>
             {
-                Some((*parent, transition.clone()))
+                Some((parent.index(), transition.clone()))
             }
             _ => None,
         }
@@ -7224,26 +6694,29 @@ where
                 || key == bytes.as_slice(),
                 |fp| fingerprint(fp, key).as_slice() == bytes.as_slice(),
             )),
-            NodeIdentity::Spilled { offset, len } => {
-                let keys = self
-                    .state_keys
-                    .as_ref()
-                    .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?;
-                StateKeyStore::matches(keys, *offset, *len, key)
-                    .map_err(ModelCheckRefusal::SpillStorage)
-            }
+            NodeIdentity::Store(id) => product::retained_model_key_matches_identity(
+                &self.product_store,
+                *id,
+                key,
+                self.fingerprint,
+            )
+            .map_err(product_store_error),
         }
     }
 
     fn identity_key(&self, identity: &NodeIdentity) -> Result<StateKey, ModelCheckRefusal> {
         match identity {
             NodeIdentity::Memory(bytes) => Ok(StateKey::from_canonical_bytes(bytes.clone())),
-            NodeIdentity::Spilled { offset, len } => self
-                .state_keys
-                .as_ref()
-                .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?
-                .reference(*offset, *len)
-                .map_err(ModelCheckRefusal::SpillStorage),
+            NodeIdentity::Store(id) => {
+                match product::retained_model_key_ref(&self.product_store, *id)
+                    .map_err(product_store_error)?
+                {
+                    Some(key) => Ok(key),
+                    None => product::retained_model_key(&self.product_store, *id)
+                        .map(StateKey::from_canonical_bytes)
+                        .map_err(product_store_error),
+                }
+            }
         }
     }
 
@@ -7256,19 +6729,12 @@ where
     }
 
     #[implements("FR-126-AC-34")]
-    fn lookup_product(
-        &mut self,
-        product: ProductKey<'_>,
-    ) -> Result<Option<usize>, ModelCheckRefusal> {
-        self.product_identity
-            .lookup(
-                product,
-                self.fingerprint,
-                self.spill_memory_ceiling_bytes,
-                &mut self.scratch,
-                &mut self.known,
-            )
-            .map_err(ModelCheckRefusal::SpillStorage)
+    fn lookup_product(&self, product: ProductKey<'_>) -> Result<Option<usize>, ModelCheckRefusal> {
+        let query = product::ProductKeyView::new(product, self.fingerprint);
+        self.product_store
+            .lookup_bytes(&query)
+            .map(|id| id.map(StoreProductStateId::index))
+            .map_err(product_store_error)
     }
 
     fn product<'a>(
@@ -7356,14 +6822,10 @@ where
         ctx: &mut EvalContext<'_>,
     ) -> Step<()> {
         let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
-        node.identity = NodeIdentity::Memory(if spill_exact_key {
-            Vec::new()
-        } else {
-            self.state_identity(&key)
-        });
+        node.identity = NodeIdentity::Memory(Vec::new());
         // Roots were counted before canonical coalescing; an existing
         // reading is a candidate already charged by the ample-set probe.
-        if node.parent.is_some() && read.is_none() {
+        if node.step.is_some() && read.is_none() {
             self.count_candidate()?;
         }
         let (after, canonical, mut bad) = match read {
@@ -7386,9 +6848,9 @@ where
                     }
             )
         {
-            if let Some((parent, ParentStep::Stored(transition))) = &node.parent {
+            if let Some(ParentStep::Stored(transition)) = &node.step {
                 let counted = self.system.counts_step(transition);
-                node.parent = Some((*parent, ParentStep::Reconstruct { counted }));
+                node.step = Some(ParentStep::Reconstruct { counted });
             }
         }
         let uncounted_edge = self.uncounted_edge(&node);
@@ -7399,20 +6861,20 @@ where
             bad.is_some(),
             || node,
         );
-        let target = match &admission {
-            CandidateAdmission::Existing(target)
-            | CandidateAdmission::ExistingAndNew(target, _) => Some(*target),
-            CandidateAdmission::New(_) | CandidateAdmission::OverLimit => None,
-        };
-        if let Some((parent, transition)) = &uncounted_edge {
-            self.uncounted_edges.push((
-                *parent,
-                target.unwrap_or(self.nodes.len()),
-                transition.clone(),
-            ));
+        if uncounted_edge.is_some() {
+            self.uncounted_edges.try_reserve(1).map_err(|_| {
+                Self::allocation_refusal(
+                    std::mem::size_of::<(usize, usize, S::TransitionId)>() as u64
+                )
+            })?;
         }
-        let (mut node, add_known) = match admission {
-            CandidateAdmission::Existing(_target) if bad.is_none() => {
+        let path_specific_violation = matches!(
+            &admission,
+            CandidateAdmission::ExistingAndNew(_, _) if bad.is_some()
+        );
+        let (mut node, _add_known) = match admission {
+            CandidateAdmission::Existing(target) if bad.is_none() => {
+                preserve_existing_uncounted_edge(&mut self.uncounted_edges, uncounted_edge, target);
                 return Ok(());
             }
             CandidateAdmission::ExistingAndNew(_, node) => (node, false),
@@ -7473,33 +6935,12 @@ where
                 }
             }
         }
-        if spill_exact_key {
-            let scratch = match &mut self.scratch {
-                Some(scratch) => scratch,
-                empty => empty
-                    .insert(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?),
-            };
-            if self.state_keys.is_none() {
-                self.state_keys = Some(
-                    scratch
-                        .create_state_key_store()
-                        .map_err(ModelCheckRefusal::SpillStorage)?,
-                );
-            }
-            let (offset, len) = self
-                .state_keys
-                .as_mut()
-                .expect("state-key store is created above")
-                .append(&key)
-                .map_err(ModelCheckRefusal::SpillStorage)?;
-            node.identity = NodeIdentity::Spilled { offset, len };
-        }
         // Exact spill reconstructs frontier states from their parent path.
         // Retaining a reconstruction for every queued node duplicates a
         // substantial portion of the frontier in RAM and defeats the spill
         // ceiling on wide BFS layers.
         let reconstruction = if self.spill_memory_ceiling_bytes.is_some()
-            && node.parent.is_some()
+            && node.step.is_some()
             && node.depth % EXACT_SPILL_RECONSTRUCTION_DEPTH == 0
         {
             let state = node
@@ -7525,54 +6966,112 @@ where
         } else {
             None
         };
-        if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
+        if self.spill_memory_ceiling_bytes.is_some() && node.step.is_some() {
             node.state = None;
         }
-        if self.spill_memory_ceiling_bytes.is_none() && add_known && bad.is_none() {
-            let key_len = usize::try_from(self.product_identity.len()).unwrap_or(usize::MAX);
-            self.reserve_seen_insert(key_len)?;
+        let at: usize = self.nodes.len();
+        self.nodes
+            .try_reserve(1)
+            .map_err(|_| Self::allocation_refusal(std::mem::size_of_val(&node) as u64))?;
+        self.reconstructions.try_reserve(1).map_err(|_| {
+            Self::allocation_refusal(std::mem::size_of::<Option<S::Reconstruction>>() as u64)
+        })?;
+        let has_canonical =
+            matches!(self.item, Item::Clause { canonical, .. } if !canonical.is_empty());
+        if has_canonical {
+            self.canonical.try_reserve(1).map_err(|_| {
+                Self::allocation_refusal(std::mem::size_of::<Vec<BoundedState>>() as u64)
+            })?;
         }
-        self.reserve_frontier_push()?;
+        let pending_violation = bad.take().and_then(|(kind, instance)| {
+            self.first_bad.is_none().then(|| {
+                let binding = self.binding_of(instance);
+                Box::new(Violation { kind, at, binding })
+            })
+        });
         #[cfg(feature = "test-support")]
         if let Some(observe) = DISCOVERY.with(std::cell::Cell::get) {
             observe(
                 &key,
                 node.initial_index,
-                node.parent.as_ref().map(|(at, _)| *at),
+                node.parent.map(StoreProductStateId::index),
                 node.depth,
             );
         }
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
-            if let Some(identity) = node.identity.memory() {
-                probe.model_key(identity);
-            } else {
-                probe.model_key(&key);
-            }
+            probe.model_key(&key);
         }
-        let at = self.nodes.len();
-        self.nodes.push(node);
-        self.reconstructions.push(reconstruction);
-        if matches!(self.item, Item::Clause { canonical, .. } if !canonical.is_empty()) {
-            self.canonical.push(canonical);
-        }
-        self.queue
-            .push_back(at, &mut self.scratch)
-            .map_err(ModelCheckRefusal::SpillStorage)?;
-        match bad {
-            Some((kind, instance)) => {
-                let binding = self.binding_of(instance);
-                if self.first_bad.is_none() {
-                    self.first_bad = Some((at, Box::new(Violation { kind, at, binding })));
+        let query = product::ProductKeyView::new_with_violation(
+            self.product(&key, &node.monitor, node.distance, &canonical),
+            self.fingerprint,
+            path_specific_violation.then_some(u64::try_from(at).unwrap_or(u64::MAX)),
+        );
+        let store_id = match node.parent {
+            Some(parent) => {
+                match self
+                    .product_store
+                    .discover_successor_by(parent, Some(at), &query, || {
+                        let key = product::retain_key(&query).map_err(product_key_error)?;
+                        Ok((key, ()))
+                    })
+                    .map_err(product_store_error)?
+                {
+                    CheckedStepDiscovery::New(id, ()) => id,
+                    CheckedStepDiscovery::Existing(_) => {
+                        return Err(fault("product-store-probe-and-publish-agree").into());
+                    }
                 }
             }
-            None if add_known => {
-                self.product_identity
-                    .insert(at, &mut self.known, &mut self.scratch)
-                    .map_err(ModelCheckRefusal::SpillStorage)?;
-            }
-            None => {}
+            None => match self
+                .product_store
+                .discover_root_bytes(&query, || {
+                    product::retain_key(&query).map_err(product_key_error)
+                })
+                .map_err(product_store_error)?
+            {
+                Insertion::New(id) => id,
+                Insertion::Existing(_) => {
+                    return Err(fault("product-root-probe-and-publish-agree").into());
+                }
+            },
+        };
+        if store_id.index() != at {
+            return Err(fault("product-store-and-node-order-agree").into());
+        }
+        node.identity = NodeIdentity::Store(store_id);
+        // C2 now owns the published parent. Keep only the consumer-owned typed
+        // action sidecar on the retained node.
+        node.parent = None;
+        if let Some((parent, transition)) = uncounted_edge {
+            self.uncounted_edges.push((parent, at, transition));
+        }
+        self.nodes.push(node);
+        self.reconstructions.push(reconstruction);
+        if has_canonical {
+            self.canonical.push(canonical);
+        }
+        #[cfg(test)]
+        if let Some((max_states, observe)) = STORE_MEASUREMENT
+            .get()
+            .and_then(|slot| {
+                *slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            })
+            .filter(|(max_states, _)| *max_states == self.limits.limits.max_states)
+        {
+            observe(
+                self.nodes.len(),
+                self.product_store.index_capacity(),
+                self.product_store.retained_capacity_bytes(),
+                self.product_store.predecessor_record_bytes(),
+                self.nodes.capacity(),
+            );
+        }
+        if let Some(violation) = pending_violation {
+            self.first_bad = Some((at, violation));
         }
         Ok(())
     }
@@ -7597,29 +7096,29 @@ where
             return self.invariant_letter(node, before, name, ctx);
         }
         if matches!(self.item, Item::Race) {
-            let bad = match &node.parent {
-                Some((parent, ParentStep::Stored(transition))) => match transition.race() {
-                    Some(race) => Some((self.race_found(race, *parent, node.depth)?, 0)),
+            let bad = match (&node.parent, &node.step) {
+                (Some(parent), Some(ParentStep::Stored(transition))) => match transition.race() {
+                    Some(race) => Some((self.race_found(race, parent.index(), node.depth)?, 0)),
                     None => None,
                 },
-                Some((_, ParentStep::Stutter)) | None => None,
-                Some((_, ParentStep::Reconstruct { .. })) => {
+                (_, Some(ParentStep::Stutter)) | (None, None) => None,
+                (_, Some(ParentStep::Reconstruct { .. })) => {
                     return Err(fault("race-search-retains-parent-transitions").into());
                 }
+                _ => return Err(fault("candidate-parent-and-action-arrive-together").into()),
             };
             return Ok((before.to_vec(), Vec::new(), bad));
         }
-        let counted = match &node.parent {
-            Some((_, ParentStep::Stored(transition))) => self.system.counts_step(transition),
-            Some((_, ParentStep::Reconstruct { counted })) => *counted,
+        let counted = match &node.step {
+            Some(ParentStep::Stored(transition)) => self.system.counts_step(transition),
+            Some(ParentStep::Reconstruct { counted }) => *counted,
             // An initial state has no step into it, and the terminal stutter
             // step counts (ADR-027 PB-3).
-            Some((_, ParentStep::Stutter)) | None => true,
+            Some(ParentStep::Stutter) | None => true,
         };
         let earlier: Vec<BoundedState> = node
             .parent
-            .as_ref()
-            .and_then(|(parent, _)| self.canonical.get(*parent))
+            .and_then(|parent| self.canonical.get(parent.index()))
             .cloned()
             .unwrap_or_default();
         let mut after = Vec::with_capacity(before.len());
@@ -7714,12 +7213,10 @@ where
         // its read stays refused rather than guessed.
         let reads_steps = letters.step_reads().reads_any();
         if reads_steps {
-            letters.at_step(match &node.parent {
-                Some((_, ParentStep::Stored(transition))) => {
-                    self.system.step_position(Some(transition))
-                }
-                Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
-                Some((_, ParentStep::Reconstruct { .. })) => None,
+            letters.at_step(match &node.step {
+                Some(ParentStep::Stored(transition)) => self.system.step_position(Some(transition)),
+                Some(ParentStep::Stutter) | None => self.system.step_position(None),
+                Some(ParentStep::Reconstruct { .. }) => None,
             });
         }
         if reads_position {
@@ -7959,16 +7456,19 @@ where
         let mut cursor = parent;
         let earlier = loop {
             let node = &self.nodes[cursor];
-            let Some((up, step)) = &node.parent else {
+            let Some(up) = self
+                .stored_parent_index(cursor)
+                .map_err(product_store_error)?
+            else {
                 return Err(fault("a-race-names-an-earlier-access").into());
             };
-            if matches!(step, ParentStep::Stored(transition) if transition
+            if matches!(self.stored_step(cursor).map_err(product_store_error)?, Some(ParentStep::Stored(transition)) if transition
                 .access()
                 .is_some_and(|access| access.is_named_by(race))
             ) {
                 break node.depth;
             }
-            cursor = *up;
+            cursor = up;
         };
         Ok(CounterexampleKind::Race(Race {
             location: race.location.clone(),
@@ -8132,15 +7632,18 @@ where
     /// concretised under symmetry (FR-161). A terminal stutter step is no
     /// model step: the behaviour is the model prefix to the terminal state,
     /// stuttered forever.
-    fn path(&self, at: usize) -> Vec<usize> {
+    fn path(&self, at: usize) -> Step<Vec<usize>> {
         let mut path = vec![at];
         let mut cursor = at;
-        while let Some((parent, _)) = &self.nodes[cursor].parent {
-            cursor = *parent;
+        while let Some(parent) = self
+            .stored_parent_index(cursor)
+            .map_err(product_store_error)?
+        {
+            cursor = parent;
             path.push(cursor);
         }
         path.reverse();
-        path
+        Ok(path)
     }
 
     fn replay_transition(
@@ -8220,7 +7723,7 @@ where
     }
 
     fn lift_path(&self, at: usize, ctx: &mut EvalContext<'_>) -> Step<(usize, Lift<'_, S>)> {
-        let path = self.path(at);
+        let path = self.path(at)?;
         let root = path.first().ok_or_else(|| fault("a-path-has-a-root"))?;
         let root_state = self.state_at(*root, ctx)?;
         let (initial_state, mut lift) = Lift::start(
@@ -8238,13 +7741,19 @@ where
         .map_err(|stop| self.lift_stop(stop, ctx))?;
         for index in path.iter().skip(1) {
             let node = &self.nodes[*index];
-            let Some((parent, step)) = node.parent.as_ref() else {
+            let Some(step) = self.stored_step(*index).map_err(product_store_error)? else {
                 continue;
             };
             let transition = match step {
                 ParentStep::Stored(transition) => transition.clone(),
                 ParentStep::Stutter => continue,
-                ParentStep::Reconstruct { .. } => self.replay_transition(*parent, *index, ctx)?,
+                ParentStep::Reconstruct { .. } => {
+                    let parent = self
+                        .stored_parent_index(*index)
+                        .map_err(product_store_error)?
+                        .ok_or_else(|| fault("a-reconstructed-step-has-a-parent"))?;
+                    self.replay_transition(parent, *index, ctx)?
+                }
             };
             let target = self.state_at(*index, ctx)?;
             lift.edge(&transition, &target, &Permutation::identity(), ctx)
@@ -8288,7 +7797,10 @@ where
         // behaviour that stutters at the prefix's last state forever, whose
         // stutter step the prefix does not list: the marker says so.
         let stutter = matches!(kind, CounterexampleKind::Formula)
-            && matches!(self.nodes[at].parent, Some((_, ParentStep::Stutter)));
+            && matches!(
+                self.stored_step(at).map_err(product_store_error)?,
+                Some(ParentStep::Stutter)
+            );
         let lasso = stutter.then_some(Lasso {
             entry: prefix.len(),
             terminal_stutter: true,
@@ -8322,7 +7834,7 @@ impl Run<'_, '_, ModelSystem<'_>> {
         if self.group.is_trivial() {
             return self.counterexample(kind, at, over_binding, ctx);
         }
-        let path = self.path(at);
+        let path = self.path(at)?;
         let (initial_state, prefix) = self.concretise(&path, &mut kind, ctx)?;
         self.finished(kind, at, over_binding, initial_state, prefix, ctx)
     }
@@ -8343,15 +7855,24 @@ impl Run<'_, '_, ModelSystem<'_>> {
         let mut replayed_edges = Vec::new();
         for index in path.iter().skip(1) {
             let node = &self.nodes[*index];
-            if let Some((_, ParentStep::Stored(transition))) = &node.parent {
+            if let Some(ParentStep::Stored(transition)) =
+                self.stored_step(*index).map_err(product_store_error)?
+            {
                 replayed_edges.push((
                     transition.clone(),
                     self.state_at(*index, ctx)?,
                     node.permutation.clone(),
                 ));
-            } else if let Some((parent, ParentStep::Reconstruct { .. })) = &node.parent {
+            } else if matches!(
+                self.stored_step(*index).map_err(product_store_error)?,
+                Some(ParentStep::Reconstruct { .. })
+            ) {
+                let parent = self
+                    .stored_parent_index(*index)
+                    .map_err(product_store_error)?
+                    .ok_or_else(|| fault("a-reconstructed-step-has-a-parent"))?;
                 replayed_edges.push((
-                    self.replay_transition(*parent, *index, ctx)?,
+                    self.replay_transition(parent, *index, ctx)?,
                     self.state_at(*index, ctx)?,
                     node.permutation.clone(),
                 ));
