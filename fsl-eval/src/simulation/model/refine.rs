@@ -1518,6 +1518,10 @@ impl<'a> ModelSystem<'a> {
         )?;
         // Replacing the root population invalidates bindings to the old admission.
         self.observation_owner = std::sync::Arc::new(());
+        // The packed layouts embed the previous admission owner. Rebuild
+        // both row and reconstruction layouts for the replacement roots.
+        self.packed_layout = std::sync::OnceLock::new();
+        self.reconstruction_layout = std::sync::OnceLock::new();
         for state in &mut self.initial_base {
             state.bind_initial_owner(&self.observation_owner);
         }

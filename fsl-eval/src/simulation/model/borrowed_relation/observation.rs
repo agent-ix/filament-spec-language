@@ -15,7 +15,10 @@ use super::super::{contracts, state_document, walk, ClauseInfo, ModelSystem};
 use super::{
     stop, EvalContext, ExpansionFailure, ObservationContext, PackedLayout, RowRef, BROKEN,
 };
-use crate::simulation::runtime_contract::{RowLayout, RowLayoutError, RowLayoutErrorCode};
+use crate::simulation::runtime_contract::{
+    ClockObservation, Observation as PredicateObservation, RowLayout, RowLayoutError,
+    RowLayoutErrorCode,
+};
 
 pub(super) struct RowObservations<'a> {
     layout: &'a PackedLayout,
@@ -23,9 +26,11 @@ pub(super) struct RowObservations<'a> {
     post: Option<RowRef<'a>>,
     pre_metadata: Observation,
     post_metadata: Option<Observation>,
+    pub(super) history: &'a [PredicateObservation<'a>],
+    pub(super) clocks: &'a [ClockObservation<'a>],
 }
 
-fn active(
+pub(super) fn active(
     layout: &PackedLayout,
     row: RowRef<'_>,
     population: &DeclarationKey,
@@ -125,7 +130,7 @@ impl<'a> RowObservations<'a> {
     pub(super) fn new(
         system: &ModelSystem<'_>,
         layout: &'a PackedLayout,
-        _context: &ObservationContext<'_>,
+        context: &ObservationContext<'a>,
         parent: RowRef<'a>,
         post: Option<RowRef<'a>>,
         ctx: &EvalContext<'_>,
@@ -140,6 +145,8 @@ impl<'a> RowObservations<'a> {
             post,
             pre_metadata,
             post_metadata,
+            history: context.history,
+            clocks: context.clocks,
         })
     }
 
@@ -160,6 +167,8 @@ impl<'a> RowObservations<'a> {
             } else {
                 Some(metadata(system, self.layout, post, ctx)?)
             },
+            history: self.history,
+            clocks: self.clocks,
         })
     }
 
@@ -335,11 +344,26 @@ impl<'a> RowObservations<'a> {
     }
 }
 
-fn copy_arguments(args: &[(String, Value)], ctx: &EvalContext<'_>) -> Result<Vec<(String, Value)>, ExpansionFailure> {
-    args.iter().map(|(name, value)| value.checked_copy(ctx.bounds()).map(|value| (name.clone(), value))
-        .map_err(ExpansionFailure::from_stop)).collect()
+fn copy_arguments(
+    args: &[(String, Value)],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<(String, Value)>, ExpansionFailure> {
+    args.iter()
+        .map(|(name, value)| {
+            value
+                .checked_copy(ctx.bounds())
+                .map(|value| (name.clone(), value))
+                .map_err(ExpansionFailure::from_stop)
+        })
+        .collect()
 }
 
-fn copy_result(result: Option<&Value>, ctx: &EvalContext<'_>) -> Result<Option<Value>, ExpansionFailure> {
-    result.map(|value| value.checked_copy(ctx.bounds())).transpose().map_err(ExpansionFailure::from_stop)
+fn copy_result(
+    result: Option<&Value>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, ExpansionFailure> {
+    result
+        .map(|value| value.checked_copy(ctx.bounds()))
+        .transpose()
+        .map_err(ExpansionFailure::from_stop)
 }

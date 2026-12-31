@@ -307,6 +307,92 @@ fn successor_loan_preserves_request_context_and_layout_failure() {
 }
 
 #[test]
+#[trace("FR-1097-AC-10")]
+fn successor_predicate_context_carries_the_requested_history() {
+    struct HistorySink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        parent: NativeParentOrdinal,
+        expected: &'a [fsl_eval::simulation::runtime_contract::Observation<'a>],
+        reads: usize,
+    }
+
+    impl SuccessorSink for HistorySink<'_, '_, '_> {
+        type Error = RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut fsl_eval::context::EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            if let ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) = event {
+                self.relation.visit_step_predicates(
+                    self.parent,
+                    step,
+                    eval,
+                    |context, observation, _| {
+                        assert!(context
+                            .historical(&self.expected[0].occurrence(), 0)
+                            .is_some());
+                        assert_eq!(
+                            context.binding().map(|bound| bound.occurrence()),
+                            Some(step.occurrence())
+                        );
+                        assert_eq!(observation.arguments(), step.arguments());
+                        assert_eq!(observation.result(), step.result());
+                        self.reads += 1;
+                        Ok(())
+                    },
+                )?;
+            }
+            Ok(())
+        }
+    }
+
+    let world = world(Frame::WriteSelf);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let relation = system
+        .borrowed_relation(initial, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let mut prior = None;
+    relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            relation.visit_predicates(row, &context, &mut ctx, |_, observation, _| {
+                prior = Some(observation.as_historical());
+                Ok(())
+            })
+        })
+        .unwrap()
+        .unwrap();
+    let history = [prior.expect("root predicate observation")];
+    let mut sink = HistorySink {
+        relation: &relation,
+        parent: NativeParentOrdinal(0),
+        expected: &history,
+        reads: 0,
+    };
+    relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation
+                .context(NativeParentOrdinal(0), row)
+                .unwrap()
+                .with_history(&history)
+                .unwrap();
+            let mut scratch = ExpansionScratch::new(&mut []);
+            relation.expand(row, &context, &mut ctx, &mut scratch, &mut sink)
+        })
+        .unwrap()
+        .unwrap();
+    assert!(sink.reads > 0);
+}
+
+#[test]
 #[trace("FR-120-AC-3", "FR-1097-AC-9")]
 fn fixed_sparse_population_enumerates_only_the_live_receiver() {
     compare(&world(Frame::WriteSelf), (2, 4));
@@ -725,6 +811,7 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
     assert!(relation
         .with_admitted_root(&first, &mut ctx, |loan, _| {
             loan.first_finding("Live", &mut foreign_context)
+                .map_err(Into::into)
         })
         .is_err());
 }
@@ -775,6 +862,7 @@ fn canonical_keys_include_owned_payloads_and_preserve_writer_stops() {
 
     let mut keys = Vec::new();
     let mut fixed_rows = Vec::new();
+    let mut retained_rows = Vec::new();
     for initial in [&first, &second] {
         let expected = system
             .state_key_bytes_with_budget(initial, system.identity_limits(), &ctx)
@@ -784,6 +872,7 @@ fn canonical_keys_include_owned_payloads_and_preserve_writer_stops() {
                 let row = loan.row();
                 assert_eq!(row.payload_count(), 1);
                 fixed_rows.push(row.bytes().to_vec());
+                retained_rows.push(row.retain().unwrap());
 
                 let mut bytes = Vec::new();
                 assert!(matches!(
@@ -801,6 +890,15 @@ fn canonical_keys_include_owned_payloads_and_preserve_writer_stops() {
     }
     assert_eq!(fixed_rows[0], fixed_rows[1]);
     assert_ne!(keys[0], keys[1]);
+    for (retained, expected) in retained_rows.iter().zip(&keys) {
+        assert_eq!(
+            relation
+                .canonical_key_bytes(retained.row().unwrap(), &ctx)
+                .unwrap(),
+            *expected,
+            "retained rows must preserve distinct indirect payload keys"
+        );
+    }
 
     let identity = system
         .identity_limits()

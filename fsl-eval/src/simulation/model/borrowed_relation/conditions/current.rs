@@ -479,7 +479,14 @@ impl BorrowedRelation<'_, '_> {
                         )?),
                     };
                     let evaluation = exact
-                        .evaluate_clause(self.system, clause, &receiver.reference, &[], None, eval)?
+                        .evaluate_clause(
+                            self.system,
+                            clause,
+                            &receiver.reference,
+                            step.map_or(&[], |step| step.exact_arguments),
+                            step.and_then(|step| step.exact_result),
+                            eval,
+                        )?
                         .evaluation;
                     self.system.check_replay_evaluation(&evaluation.outcome)?;
                     let location = evaluation.location;

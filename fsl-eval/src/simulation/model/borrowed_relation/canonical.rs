@@ -5,8 +5,25 @@ use filament_canonical::{Error, Sink};
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use ix_trace_rs::implements;
 
-use super::super::{encode::bounded, NativeKeyProjection, RowKeyExpansionError};
-use super::{BorrowedRelation, EvalContext, RowRef};
+use super::super::{
+    encode::bounded, ModelKeyError, NativeKeyProjection, RowExpansionFailure, RowKeyExpansionError,
+    BROKEN,
+};
+use super::{stop, BorrowedRelation, EvalContext, ExpansionFailure, RowRef};
+
+pub(super) fn expansion_failure(error: RowKeyExpansionError) -> ExpansionFailure {
+    match error {
+        RowKeyExpansionError::Key(ModelKeyError::Stopped(record)) => {
+            ExpansionFailure::Stopped(record)
+        }
+        RowKeyExpansionError::Expansion(RowExpansionFailure::Expansion(failure)) => failure,
+        RowKeyExpansionError::Expansion(RowExpansionFailure::Layout(error)) => error
+            .stop
+            .map(ExpansionFailure::from_stop)
+            .unwrap_or_else(|| stop(BROKEN)),
+        RowKeyExpansionError::Key(_) => stop(BROKEN),
+    }
+}
 
 impl BorrowedRelation<'_, '_> {
     /// Write the full semantic key of an admitted root or successor.

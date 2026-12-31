@@ -172,7 +172,7 @@ fn compare(
         // The reference search and deliberate projection of retained labels
         // below are outside the ordinary expansion window.
         assert_eq!(probe.counts(), before);
-        let mut oracle = system.successors(&state, &mut ctx).unwrap();
+        let oracle = system.successors(&state, &mut ctx).unwrap();
         violations += oracle
             .findings
             .iter()
@@ -190,7 +190,7 @@ fn compare(
                 .retained_label(edge.occurrence, parent, &ctx)
                 .unwrap();
             assert_eq!(
-                system.shared_transition_key(transition).unwrap(),
+                system.shared_transition_key(&transition).unwrap(),
                 label.key,
                 "borrowed transition order must match the ordinary relation"
             );

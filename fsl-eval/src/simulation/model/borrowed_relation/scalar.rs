@@ -62,8 +62,12 @@ impl ModelSystem<'_> {
         ) {
             Ok(Some(model)) => model,
             Ok(None) => return Ok(None),
-            Err(super::super::native_ir::NativeIrExportError::Model(error)) => return Err(error.into()),
-            Err(super::super::native_ir::NativeIrExportError::Meter(error)) => return Err(error.into()),
+            Err(super::super::native_ir::NativeIrExportError::Model(error)) => {
+                return Err(error.into())
+            }
+            Err(super::super::native_ir::NativeIrExportError::Meter(error)) => {
+                return Err(error.into())
+            }
             Err(_) => return Ok(None),
         };
         let Some(mut bound) = bind::Plan::bind(&model, &layout, &domains, ctx.bounds())? else {
@@ -122,7 +126,12 @@ impl ModelSystem<'_> {
         Ok(Some(NativeScalarRelation {
             binding: next_binding().ok_or_else(|| stop(BROKEN))?,
             owner: &self.observation_owner,
-            model: self.native_successors.get().ok_or_else(|| stop(BROKEN))?.model.as_ref(),
+            model: self
+                .native_successors
+                .get()
+                .ok_or_else(|| stop(BROKEN))?
+                .model
+                .as_ref(),
             plan,
             layout,
             bound,
@@ -264,10 +273,14 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 operation: &self.model.operations[action.operation].declaration,
                 receiver: Some(&self.model.layout.references[action.reference].reference),
                 arguments: &[],
+                exact_arguments: &[],
                 argument_ranks: &[],
                 choice: NativeRank::Absent,
                 result: None,
+                exact_result: None,
                 effects: updates.as_slice(),
+                history: &[],
+                clocks: &[],
                 label: self.retained_label(id, occurrence)?,
             };
             enabled = true;

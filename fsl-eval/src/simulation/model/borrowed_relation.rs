@@ -164,8 +164,9 @@ impl<'m> ModelSystem<'m> {
         let general = if optimized.is_some() {
             None
         } else {
-            let Some(actions) = general::PreparedActions::prepare(self, &layout, ctx)
-                .map_err(NativeIrExportError::Model)?
+            let Some(actions) =
+                general::PreparedActions::prepare(self, &layout, &root, invariant, ctx)
+                    .map_err(NativeIrExportError::Model)?
             else {
                 return Ok(None);
             };
@@ -397,7 +398,7 @@ impl BorrowedRelation<'_, '_> {
         selection: Option<ActionOccurrence>,
     ) -> Result<ExpansionSummary, S::Error> {
         if let Some(optimized) = &self.optimized {
-            return optimized.visit(parent, context, eval, scratch, sink, selection);
+            return optimized.visit(self, parent, context, eval, scratch, sink, selection);
         }
         self.visit_general(parent, context, eval, scratch, sink, selection)
     }
@@ -521,6 +522,7 @@ impl OptimizedRelation<'_, '_> {
 
     fn visit<S: SuccessorSink>(
         &self,
+        relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
@@ -671,6 +673,7 @@ impl OptimizedRelation<'_, '_> {
                     operation: &self.model.operations[action.operation].declaration,
                     receiver: Some(receiver),
                     arguments: &arguments,
+                    exact_arguments: &[],
                     argument_ranks: &ranks,
                     occurrence,
                     choice: if action.width == 1 {
@@ -681,9 +684,15 @@ impl OptimizedRelation<'_, '_> {
                         )
                     },
                     result,
+                    exact_result: None,
                     effects,
+                    history: context.history,
+                    clocks: context.clocks,
                     label: &label,
                 };
+                relation
+                    .validate_canonical_key(post_state, eval)
+                    .map_err(canonical::expansion_failure)?;
                 summary.enabled = true;
                 sink.observe(
                     if self.same_row(post_state, parent)? {

@@ -164,6 +164,51 @@ pub(super) fn literal_targets_are_live(model: &NativeModelIr, fixed: Option<u64>
     true
 }
 
+/// Refuse row predicates that can read a vacant object identity.
+pub(super) fn invariant_literal_targets_are_live(
+    model: &NativeModelIr,
+    fixed: Option<u64>,
+    invariant: &str,
+) -> bool {
+    use super::super::native_ir::{NativeExpression, NativeLiteral};
+
+    for clause in model
+        .invariants
+        .iter()
+        .filter(|clause| clause.name == invariant)
+    {
+        for node in &clause.nodes {
+            let NativeExpression::Literal(value) = &node.expression else {
+                continue;
+            };
+            let mut literal = value;
+            while let NativeLiteral::Some(inner) = literal {
+                literal = inner;
+            }
+            if let NativeLiteral::ObjectIdentity(rank) = literal {
+                let Some(target) = model.layout.references.get(*rank as usize) else {
+                    return false;
+                };
+                let Some(mask) = fixed else {
+                    return false;
+                };
+                if !model
+                    .layout
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .any(|(slot, object)| {
+                        mask & (1u64 << slot) != 0 && object.contains_reference(target)
+                    })
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 impl super::OptimizedRelation<'_, '_> {
     pub(super) fn live_positions(
         &self,

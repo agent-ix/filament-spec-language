@@ -4962,7 +4962,7 @@ fn compare_borrowed_positions(
     let new_root = &replaced.initial_states(&ctx).unwrap()[0];
     assert!(replaced
         .borrowed_relation(new_root, "TypeSafety", &mut ctx)
-        .unwrap()
+        .unwrap_or_else(|error| panic!("replacement root preparation failed: {error:?}"))
         .is_some());
 }
 
@@ -5123,9 +5123,16 @@ fn discovery_rejects_a_step_from_another_relation_on_the_same_row() {
             let mut rejected = 0;
             let mut sink = Sink(|step: StepRef<'_>| {
                 let refusal = store
-                    .discover_step(root, row, step, || {
+                    .discover_step(
+                        root,
+                        row.bytes(),
+                        step.post_state().bytes(),
+                        row,
+                        step,
+                        || {
                         panic!("foreign step must refuse before retention")
-                    })
+                        },
+                    )
                     .unwrap_err();
                 assert_eq!(refusal.code, StoreErrorCode::UnknownId);
                 rejected += 1;

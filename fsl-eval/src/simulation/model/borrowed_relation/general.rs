@@ -20,8 +20,9 @@ use super::observation::{live_members, read_failure, RowObservations};
 use super::{
     checked_write, stop, ActionOccurrence, Arc, BorrowedRelation, BoundChoice, EvalContext,
     ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary, ModelKeyExpansionError,
-    ModelSystem, NativeParentOrdinal, NativeRank, NativeRowOrdinal, ObservationContext,
-    PackedLayout, RowRef, RowUpdate, StepRef, SuccessorSink, TransitionLabel, BROKEN,
+    ModelSystem, NativeIrExportError, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
+    ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate, StepRef, SuccessorSink,
+    TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::RowLayout;
 
@@ -51,8 +52,95 @@ impl<'s> PreparedActions<'s> {
     pub(super) fn prepare<'m: 's>(
         system: &'s ModelSystem<'m>,
         layout: &PackedLayout,
+        root: &PackedModelState,
+        invariant: &str,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<Self>, ExpansionFailure> {
+        // The general evaluator can preserve an undefined reference read as a
+        // model fault only on the ordinary route. Refuse a borrowed relation
+        // when a literal target is absent from this admitted root; otherwise
+        // its projection could turn that fault into a successful predicate.
+        let mut meter = || ctx.bounds().poll().map_err(ExpansionFailure::from_stop);
+        let model = match system.native_model_ir(ctx, &mut meter) {
+            Ok(model) => model,
+            Err(NativeIrExportError::Meter(error) | NativeIrExportError::Model(error)) => {
+                return Err(error)
+            }
+            Err(NativeIrExportError::Unsupported { kind, .. })
+                if matches!(
+                    kind,
+                    super::super::native_ir::NativeIrUnsupported::Binary32
+                        | super::super::native_ir::NativeIrUnsupported::Rational
+                        | super::super::native_ir::NativeIrUnsupported::Text
+                        | super::super::native_ir::NativeIrUnsupported::CompositeValue
+                        | super::super::native_ir::NativeIrUnsupported::Sequence
+                        | super::super::native_ir::NativeIrUnsupported::Set
+                        | super::super::native_ir::NativeIrUnsupported::Map
+                        | super::super::native_ir::NativeIrUnsupported::RelationshipExtent
+                        | super::super::native_ir::NativeIrUnsupported::ValueShape
+                ) && !has_reference_values(system) =>
+            {
+                None
+            }
+            Err(
+                NativeIrExportError::Admission(_)
+                | NativeIrExportError::Unsupported { .. }
+                | NativeIrExportError::UnrepresentableLayout,
+            ) => return Ok(None),
+        };
+        if model.is_none() && has_reference_values(system) {
+            return Ok(None);
+        }
+        if model.is_none() && applications_have_results(system) {
+            return Ok(None);
+        }
+        if let Some(model) = model {
+            if !super::membership::invariant_literal_targets_are_live(&model, None, invariant) {
+                let live_mask = root
+                    .with_row_view(|row| -> Result<Option<u64>, ExpansionFailure> {
+                        let mut mask = 0u64;
+                        if model.layout.objects.len() > u64::BITS as usize {
+                            return Ok(None);
+                        }
+                        for (slot, identity) in model.layout.objects.iter().enumerate() {
+                            let Some(reference) = layout
+                                .population_references()
+                                .get(&identity.identity.population)
+                                .and_then(|references| {
+                                    references.iter().find(|reference| {
+                                        reference.object().as_str().as_bytes()
+                                            == identity.identity.key
+                                    })
+                                })
+                            else {
+                                return Ok(None);
+                            };
+                            let object = layout
+                                .object(
+                                    layout
+                                        .object_id(&identity.identity.population, reference)
+                                        .map_err(read_failure)?,
+                                )
+                                .map_err(read_failure)?;
+                            if layout.contains(row, &object).map_err(read_failure)? {
+                                mask |= 1u64 << slot;
+                            }
+                        }
+                        Ok(Some(mask))
+                    })
+                    .map_err(|_| stop(BROKEN))??;
+                let Some(live_mask) = live_mask else {
+                    return Ok(None);
+                };
+                if !super::membership::invariant_literal_targets_are_live(
+                    &model,
+                    Some(live_mask),
+                    invariant,
+                ) {
+                    return Ok(None);
+                }
+            }
+        }
         let mut slots: Vec<_> = layout
             .population_references()
             .iter()
@@ -202,8 +290,37 @@ impl<'s> PreparedActions<'s> {
     }
 }
 
+fn applications_have_results(system: &ModelSystem<'_>) -> bool {
+    system
+        .applications
+        .values()
+        .flatten()
+        .any(|application| application.declaration.result().is_some())
+}
+
+fn has_reference_values(system: &ModelSystem<'_>) -> bool {
+    system
+        .fields
+        .values()
+        .flat_map(|fields| fields.iter())
+        .any(|field| matches!(&*field.value_type, ValueType::Reference(_)))
+        || system.applications.values().flatten().any(|application| {
+            application
+                .declaration
+                .parameters()
+                .iter()
+                .any(|(_, value_type)| matches!(&*value_type, ValueType::Reference(_)))
+                || application
+                    .declaration
+                    .result()
+                    .is_some_and(|value_type| matches!(&*value_type, ValueType::Reference(_)))
+        })
+}
+
 fn creation_slots(
-    system: &ModelSystem<'_>, layout: &PackedLayout, creatable: &[DeclarationKey],
+    system: &ModelSystem<'_>,
+    layout: &PackedLayout,
+    creatable: &[DeclarationKey],
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Vec<CreationSlot>>, ExpansionFailure> {
     let mut slots = Vec::new();
@@ -211,30 +328,54 @@ fn creation_slots(
         return Ok(Some(slots));
     }
     for (population, keys) in &system.universes {
-        let Some(declaration) = system.populations().iter().find(|entry| entry.key == *population) else {
+        let Some(declaration) = system
+            .populations()
+            .iter()
+            .find(|entry| entry.key == *population)
+        else {
             return Ok(None);
         };
         let mut admitted = Vec::new();
         for candidate in creatable {
-            let ty = system.model.type_identity(candidate).ok_or_else(|| stop(BROKEN))?;
+            let ty = system
+                .model
+                .type_identity(candidate)
+                .ok_or_else(|| stop(BROKEN))?;
             for member in &declaration.member_types {
-                let target = system.model.type_identity(member).ok_or_else(|| stop(BROKEN))?;
-                if system.types.conforms(&ty, &target, ctx.bounds(), ctx.builder()).map_err(ExpansionFailure::from_stop)? {
+                let target = system
+                    .model
+                    .type_identity(member)
+                    .ok_or_else(|| stop(BROKEN))?;
+                if system
+                    .types
+                    .conforms(&ty, &target, ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionFailure::from_stop)?
+                {
                     admitted.push(ty.clone());
                     break;
                 }
             }
         }
-        if admitted.is_empty() { continue; }
-        let Some(references) = layout.population_references().get(population) else { return Ok(None); };
+        if admitted.is_empty() {
+            continue;
+        }
+        let Some(references) = layout.population_references().get(population) else {
+            return Ok(None);
+        };
         for key in keys {
             let mut variants = Vec::new();
             for ty in &admitted {
-                let Some(reference) = references.iter().find(|reference| reference.object().as_str() == key
-                    && reference.object_type() == ty) else { return Ok(None); };
+                let Some(reference) = references.iter().find(|reference| {
+                    reference.object().as_str() == key && reference.object_type() == ty
+                }) else {
+                    return Ok(None);
+                };
                 variants.push(reference.clone());
             }
-            slots.push(CreationSlot { population: population.clone(), variants });
+            slots.push(CreationSlot {
+                population: population.clone(),
+                variants,
+            });
         }
     }
     Ok(Some(slots))
@@ -257,6 +398,15 @@ fn loan_type(ty: &ValueType) -> bool {
 
 fn allocation<T>() -> ExpansionFailure {
     ExpansionFailure::allocation(std::mem::size_of::<T>())
+}
+
+fn try_collect<T>(items: impl IntoIterator<Item = T>) -> Result<Vec<T>, ExpansionFailure> {
+    let mut values = Vec::new();
+    for item in items {
+        values.try_reserve(1).map_err(|_| allocation::<T>())?;
+        values.push(item);
+    }
+    Ok(values)
 }
 
 impl PreparedAction<'_> {
@@ -542,35 +692,37 @@ impl Traversal<'_, '_, '_> {
             live,
             eval,
         )?;
-        let mut deletions = Odometer::new(vec![2; membership.deletions.len()]);
+        let mut deletion_radices = Vec::new();
+        deletion_radices
+            .try_reserve_exact(membership.deletions.len())
+            .map_err(|_| allocation::<u128>())?;
+        deletion_radices.resize(membership.deletions.len(), 2);
+        let mut deletions = Odometer::new(deletion_radices);
         while let Some(deleted) = deletions.next_digits() {
-            let removed: Vec<_> = membership
-                .deletions
-                .iter()
-                .zip(deleted)
-                .filter_map(|(&member, flag)| (flag != 0).then_some(member))
-                .collect();
-            let mut creations = Odometer::new(
+            let removed = try_collect(
+                membership
+                    .deletions
+                    .iter()
+                    .zip(deleted)
+                    .filter_map(|(&member, flag)| (flag != 0).then_some(member)),
+            )?;
+            let mut creations = Odometer::new(try_collect(
                 membership
                     .creations
                     .iter()
-                    .map(|choices| choices.len() as u128 + 1)
-                    .collect(),
-            );
+                    .map(|choices| choices.len() as u128 + 1),
+            )?);
             while let Some(created) = creations.next_digits() {
-                let created: Vec<_> = membership
-                    .creations
-                    .iter()
-                    .zip(created)
-                    .filter_map(|(choices, digit)| {
+                let created = try_collect(membership.creations.iter().zip(created).filter_map(
+                    |(choices, digit)| {
                         digit
                             .checked_sub(1)
                             .and_then(|digit| choices.get(digit as usize))
                             .copied()
-                    })
-                    .collect();
+                    },
+                ))?;
                 let frame = Frame::of(system, action, live, &removed, &created, eval)?;
-                let mut frames = Odometer::new(frame.radices.clone());
+                let mut frames = Odometer::new(try_collect(frame.radices.iter().copied())?);
                 while let Some(digits) = frames.next_digits() {
                     let ordinal = start.checked_add(local).ok_or_else(|| stop(BROKEN))?;
                     let choice = local;
@@ -581,7 +733,7 @@ impl Traversal<'_, '_, '_> {
                     self.candidates.advance(eval)?;
                     self.summary.candidates += 1;
                     let assignment = frame.assignment(&digits, eval)?;
-                    let effects = frame.effects(&removed, &created, &assignment);
+                    let effects = frame.effects(&removed, &created, &assignment)?;
                     let layout = &*self.relation.layout;
                     let post = if effects.is_empty() {
                         self.parent
@@ -589,6 +741,9 @@ impl Traversal<'_, '_, '_> {
                         checked_write(layout, self.parent, &effects, out, eval)?;
                         out.try_row(layout.row_schema()).map_err(|_| stop(BROKEN))?
                     };
+                    if !surviving_references_are_live(system, layout, post, eval)? {
+                        continue;
+                    }
                     let observations = invocation.observations.with_post(
                         system,
                         post,
@@ -667,15 +822,18 @@ impl Traversal<'_, '_, '_> {
                 continue;
             }
             let layout = &*self.relation.layout;
-            let argument_loans = invocation
-                .arguments
-                .iter()
-                .map(|(_, value)| ValueLoan::new(layout, value, eval))
-                .collect::<Result<Vec<_>, _>>()?;
-            let arguments = argument_loans
-                .iter()
-                .map(ValueLoan::view)
-                .collect::<Vec<_>>();
+            let mut argument_loans = Vec::new();
+            argument_loans
+                .try_reserve_exact(invocation.arguments.len())
+                .map_err(|_| allocation::<ValueLoan<'_>>())?;
+            for (_, value) in invocation.arguments {
+                argument_loans.push(ValueLoan::new(layout, value, eval)?);
+            }
+            let mut arguments = Vec::new();
+            arguments
+                .try_reserve_exact(argument_loans.len())
+                .map_err(|_| allocation::<ValueRef<'_>>())?;
+            arguments.extend(argument_loans.iter().map(ValueLoan::view));
             let result_loan = selected_result
                 .as_ref()
                 .map(|value| ValueLoan::new(layout, value, eval))
@@ -693,13 +851,20 @@ impl Traversal<'_, '_, '_> {
                 operation: &action.application.key,
                 receiver: Some(&action.receiver),
                 arguments: &arguments,
+                exact_arguments: invocation.arguments,
                 argument_ranks: &ranks,
                 occurrence,
                 choice: NativeRank::Present(choice as u128),
                 result,
+                exact_result: selected_result.as_ref(),
                 effects,
+                history: invocation.observations.history,
+                clocks: invocation.observations.clocks,
                 label: &label,
             };
+            self.relation
+                .validate_canonical_key(post, eval)
+                .map_err(super::canonical::expansion_failure)?;
             self.summary.enabled = true;
             let unchanged = layout
                 .equivalent_rows(self.parent, layout, post)
@@ -715,6 +880,59 @@ impl Traversal<'_, '_, '_> {
         }
         observe_verdict(rejected, occurrence, eval, sink)
     }
+}
+
+fn surviving_references_are_live(
+    system: &ModelSystem<'_>,
+    layout: &PackedLayout,
+    row: RowRef<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, ExpansionFailure> {
+    for (population, references) in layout.population_references() {
+        for reference in references {
+            if !super::observation::active(layout, row, population, reference)? {
+                continue;
+            }
+            let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
+            let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
+            for field in fields.iter() {
+                if !matches!(&*field.value_type, ValueType::Reference(_)) {
+                    continue;
+                }
+                let id = layout
+                    .field_id(population, reference, &field.key)
+                    .map_err(read_failure)?;
+                let value = layout
+                    .materialize_field(row, &layout.field(id).map_err(read_failure)?, ctx)
+                    .map_err(read_failure)?;
+                if let FieldValue::Present(Value::Reference(target)) = value {
+                    let mut target_is_live = false;
+                    for (target_population, candidates) in layout.population_references() {
+                        for candidate in candidates {
+                            if candidate == &target
+                                && super::observation::active(
+                                    layout,
+                                    row,
+                                    target_population,
+                                    candidate,
+                                )?
+                            {
+                                target_is_live = true;
+                                break;
+                            }
+                        }
+                        if target_is_live {
+                            break;
+                        }
+                    }
+                    if !target_is_live {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+    Ok(true)
 }
 
 enum Verdict {
@@ -865,18 +1083,30 @@ impl<'a> Membership<'a> {
                 }
             }
             if granted {
+                deletions
+                    .try_reserve(1)
+                    .map_err(|_| allocation::<Member<'_>>())?;
                 deletions.push((population, reference));
             }
         }
         for slot in &action.creation_slots {
             if live.iter().any(|&(population, object)| {
-                population == &slot.population && object.object().as_str() == slot.variants.first().map_or("", |v| v.object().as_str())
+                population == &slot.population
+                    && object.object().as_str()
+                        == slot.variants.first().map_or("", |v| v.object().as_str())
             }) {
                 continue;
             }
-            let mut choices: Vec<_> = slot.variants.iter().map(|reference| (&slot.population, reference)).collect();
+            let mut choices = try_collect(
+                slot.variants
+                    .iter()
+                    .map(|reference| (&slot.population, reference)),
+            )?;
             choices.sort_by_key(|(_, reference)| system.type_key_of(reference));
             if !choices.is_empty() {
+                creations
+                    .try_reserve(1)
+                    .map_err(|_| allocation::<Vec<Member<'_>>>())?;
                 creations.push(choices);
             }
         }
@@ -908,20 +1138,17 @@ impl<'a> Frame<'a> {
         created: &[Member<'a>],
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
-        let mut members: Vec<_> = live
-            .iter()
-            .copied()
-            .filter(|member| !removed.contains(member))
-            .chain(created.iter().copied())
-            .collect();
+        let mut members = try_collect(
+            live.iter()
+                .copied()
+                .filter(|member| !removed.contains(member))
+                .chain(created.iter().copied()),
+        )?;
         members.sort_by(|(p, r), (q, s)| {
             p.cmp(q)
                 .then_with(|| r.object().as_str().cmp(s.object().as_str()))
         });
-        let references = members
-            .iter()
-            .map(|(_, reference)| (*reference).clone())
-            .collect::<Vec<_>>();
+        let references = try_collect(members.iter().map(|(_, reference)| (*reference).clone()))?;
         let effect = action.application.declaration.effect();
         let mut dimensions = Vec::new();
         let mut radices = Vec::new();
@@ -945,6 +1172,10 @@ impl<'a> Frame<'a> {
                     .map_err(construction_stop)?
                     .checked_add(u128::from(field.optional))
                     .ok_or_else(|| stop(BROKEN))?;
+                dimensions
+                    .try_reserve(1)
+                    .map_err(|_| allocation::<Dimension<'_>>())?;
+                radices.try_reserve(1).map_err(|_| allocation::<u128>())?;
                 dimensions.push(Dimension {
                     member,
                     field,
@@ -965,21 +1196,25 @@ impl<'a> Frame<'a> {
         digits: &[u128],
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<FieldValue>, ExpansionFailure> {
-        self.dimensions
-            .iter()
-            .zip(digits)
-            .map(|(dimension, &digit)| {
-                let Some(rank) = digit.checked_sub(u128::from(dimension.field.optional)) else {
-                    return Ok(FieldValue::Absent);
-                };
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(self.dimensions.len())
+            .map_err(|_| allocation::<FieldValue>())?;
+        for (dimension, &digit) in self.dimensions.iter().zip(digits) {
+            let Some(rank) = digit.checked_sub(u128::from(dimension.field.optional)) else {
+                values.push(FieldValue::Absent);
+                continue;
+            };
+            values.push(
                 dimension
                     .values
                     .nth(rank, ctx)
                     .map_err(construction_stop)?
                     .map(FieldValue::Present)
-                    .ok_or_else(|| stop(BROKEN))
-            })
-            .collect()
+                    .ok_or_else(|| stop(BROKEN))?,
+            );
+        }
+        Ok(values)
     }
 
     fn effects<'b>(
@@ -987,27 +1222,28 @@ impl<'a> Frame<'a> {
         removed: &[Member<'b>],
         created: &[Member<'b>],
         values: &'b [FieldValue],
-    ) -> Vec<RowUpdate<'b>> {
-        removed
-            .iter()
-            .map(|&(population, object)| RowUpdate::Remove { population, object })
-            .chain(
-                created
-                    .iter()
-                    .map(|&(population, object)| RowUpdate::Create { population, object }),
-            )
-            .chain(
-                self.dimensions
-                    .iter()
-                    .zip(values)
-                    .map(|(dimension, value)| RowUpdate::Field {
-                        population: dimension.member.0,
-                        object: dimension.member.1,
-                        field: &dimension.field.key,
-                        value,
-                    }),
-            )
-            .collect()
+    ) -> Result<Vec<RowUpdate<'b>>, ExpansionFailure> {
+        try_collect(
+            removed
+                .iter()
+                .map(|&(population, object)| RowUpdate::Remove { population, object })
+                .chain(
+                    created
+                        .iter()
+                        .map(|&(population, object)| RowUpdate::Create { population, object }),
+                )
+                .chain(
+                    self.dimensions
+                        .iter()
+                        .zip(values)
+                        .map(|(dimension, value)| RowUpdate::Field {
+                            population: dimension.member.0,
+                            object: dimension.member.1,
+                            field: &dimension.field.key,
+                            value,
+                        }),
+                ),
+        )
     }
 }
 
@@ -1025,7 +1261,10 @@ impl<'a> ValueLoan<'a> {
     ) -> Result<Self, ExpansionFailure> {
         let view = match value {
             Value::Boolean(value) => ValueRef::Bool(*value),
-            Value::Integer(value) => ValueRef::BoundedInteger { lower: value, offset: 0 },
+            Value::Integer(value) => ValueRef::BoundedInteger {
+                lower: value,
+                offset: 0,
+            },
             Value::Enum(value) => {
                 return Ok(Self::Enumeration(
                     PackedLayout::node_identity_bytes(value.variant().owner(), eval.bounds())

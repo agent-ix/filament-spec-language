@@ -10,7 +10,7 @@ use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Bounds;
-use filament_exact::{FieldValue, ObjectReference};
+use filament_exact::{FieldValue, ObjectReference, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
@@ -302,6 +302,14 @@ impl<'a> Observation<'a> {
     pub fn phase(self) -> ObservationPhase {
         self.phase
     }
+
+    /// Carry this checked reading as one historical item in a later context.
+    pub fn as_historical(self) -> Self {
+        Self {
+            phase: ObservationPhase::Historical,
+            ..self
+        }
+    }
 }
 
 impl<'a> ObservationContext<'a> {
@@ -331,10 +339,23 @@ impl<'a> ObservationContext<'a> {
             step: Some(step),
             predicate: None,
             observations: &[],
-            history: &[],
-            clocks: &[],
+            history: step.history,
+            clocks: step.clocks,
             candidate_limit,
         })
+    }
+
+    /// Add checked earlier readings to a parent context. Every reading must
+    /// belong to this relation and be explicitly marked historical.
+    pub fn with_history(mut self, history: &'a [Observation<'a>]) -> Option<Self> {
+        if history.iter().any(|observation| {
+            !std::sync::Arc::ptr_eq(self.owner, observation.owner)
+                || observation.phase != ObservationPhase::Historical
+        }) {
+            return None;
+        }
+        self.history = history;
+        Some(self)
     }
 
     /// Participating observations in their original order.
@@ -601,11 +622,15 @@ pub struct StepRef<'a> {
     pub(super) operation: &'a DeclarationKey,
     pub(super) receiver: Option<&'a ObjectReference>,
     pub(super) arguments: &'a [ValueRef<'a>],
+    pub(super) exact_arguments: &'a [(String, Value)],
     pub(super) argument_ranks: &'a [NativeRank],
     pub(super) occurrence: ActionOccurrence,
     pub(super) choice: NativeRank,
     pub(super) result: Option<ValueRef<'a>>,
+    pub(super) exact_result: Option<&'a Value>,
     pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) history: &'a [Observation<'a>],
+    pub(super) clocks: &'a [ClockObservation<'a>],
     pub(super) label: &'a dyn TransitionLabel,
 }
 

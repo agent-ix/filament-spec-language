@@ -57,16 +57,30 @@ impl SuccessorSink for Discover<'_> {
         let copy = RowRef::try_from_bytes(&other, self.row.schema()).unwrap();
         assert_eq!(
             self.store
-                .discover_step(self.id, copy, step, || panic!())
+                .discover_step(
+                    self.id,
+                    self.row.bytes(),
+                    step.post_state().bytes(),
+                    copy,
+                    step,
+                    || panic!(),
+                )
                 .unwrap_err()
                 .code,
             StoreErrorCode::UnknownId
         );
         self.insertion = Some(
             self.store
-                .discover_step(self.id, self.row, step, || {
+                .discover_step(
+                    self.id,
+                    self.row.bytes(),
+                    step.post_state().bytes(),
+                    self.row,
+                    step,
+                    || {
                     Ok(step.post_state().bytes().to_vec())
-                })
+                    },
+                )
                 .unwrap(),
         );
         Ok(())
