@@ -62,8 +62,8 @@ impl ModelSystem<'_> {
         ) {
             Ok(Some(model)) => model,
             Ok(None) => return Ok(None),
-            Err(super::super::NativeIrExportError::Model(error)) => return Err(error.into()),
-            Err(super::super::NativeIrExportError::Meter(error)) => return Err(error.into()),
+            Err(super::super::native_ir::NativeIrExportError::Model(error)) => return Err(error.into()),
+            Err(super::super::native_ir::NativeIrExportError::Meter(error)) => return Err(error.into()),
             Err(_) => return Ok(None),
         };
         let Some(mut bound) = bind::Plan::bind(&model, &layout, &domains, ctx.bounds())? else {
