@@ -608,7 +608,7 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
 
 #[trace("FR-226-AC-9", "FR-1097-AC-9")]
 #[test]
-fn borrowed_equal_reference_write_retains_its_origin_shadow() {
+fn lowered_action_custody_matches_borrowed_equal_reference_write() {
     use crate::simulation::runtime_contract::{
         ActionKernel, ExpansionEvent, ExpansionScratch, RetainedObservation, SuccessorSink,
     };
@@ -674,7 +674,7 @@ fn borrowed_equal_reference_write_retains_its_origin_shadow() {
                         .is_some()
                 };
             assert!(has_origin(indices));
-            for force_general in [false, true] {
+            for (force_general, lower) in [(false, false), (true, false), (true, true)] {
                 let mut relation = system
                     .borrowed_relation(root, "Live", &mut ctx)
                     .expect("preparation")
@@ -683,6 +683,9 @@ fn borrowed_equal_reference_write_retains_its_origin_shadow() {
                     relation
                         .prepare_general_for_test("Live", &ctx)
                         .expect("general reference producer");
+                }
+                if lower {
+                    assert!(relation.lower_action_frames(&ctx).expect("action lowering"));
                 }
                 let initial = relation
                     .with_admitted_root(root, &mut ctx, |loan, _| Ok(loan.retain_observation()?))

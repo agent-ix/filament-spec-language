@@ -34,6 +34,7 @@ pub(in crate::simulation) use preflight::StagedStep;
 pub(super) struct PreparedActions<'s> {
     actions: Vec<PreparedAction<'s>>,
     frame_stride: usize,
+    lowered_limits: Option<filament_exact::ValueLimits>,
 }
 
 struct PreparedAction<'s> {
@@ -265,6 +266,7 @@ impl<'s> PreparedActions<'s> {
         Ok(Some(Self {
             actions,
             frame_stride,
+            lowered_limits: None,
         }))
     }
 
@@ -309,6 +311,7 @@ impl<'s> PreparedActions<'s> {
         for (action, frame) in self.actions.iter_mut().zip(selected) {
             action.lowered = Some(frame);
         }
+        self.lowered_limits = Some(*ctx.bounds().limits());
         Ok(true)
     }
 
@@ -626,6 +629,12 @@ impl BorrowedRelation<'_, '_> {
             return Err(stop(BROKEN).into());
         }
         let prepared = self.general.as_ref().ok_or_else(|| stop(BROKEN))?;
+        if prepared
+            .lowered_limits
+            .is_some_and(|limits| limits != *eval.bounds().limits())
+        {
+            return Err(stop(BROKEN));
+        }
         let mut traversal = Traversal {
             relation: self,
             parent,
@@ -880,15 +889,15 @@ impl Traversal<'_, '_, '_> {
                     narrowing.as_ref(),
                     eval,
                 )?;
-                frame_digits.resize(frame.radices.len(), 0, eval)?;
-                let mut frames = Odometer::borrowed(&frame.radices, frame_digits.as_mut_slice());
-                while let Some(digits) = frames.next_borrowed() {
+                let mut choices =
+                    frame.choices(action.lowered.is_some(), &mut frame_digits, eval)?;
+                while let Some(choice_ranks) = choices.next() {
                     let ordinal = start.checked_add(local).ok_or_else(|| stop(BROKEN))?;
                     let choice = local;
                     local += 1;
                     self.candidates.advance(eval)?;
                     self.summary.candidates += 1;
-                    frame.assign(digits, &mut assignment, eval)?;
+                    frame.assign(choice_ranks, &mut assignment, eval)?;
                     let effects = frame.effects(&removed, &created, &assignment);
                     let layout = &*self.relation.layout;
                     let post = if effects.len() == 0 {
@@ -1310,6 +1319,30 @@ struct Frame<'a> {
     references: Scratch<ObjectReference>,
 }
 
+enum FrameChoices<'a> {
+    Empty,
+    Direct,
+    Enumerated(Odometer<&'a [u128], &'a mut [u128]>),
+}
+
+enum FrameRanks<'a> {
+    Direct,
+    Enumerated(&'a [u128]),
+}
+
+impl FrameChoices<'_> {
+    fn next(&mut self) -> Option<FrameRanks<'_>> {
+        match self {
+            Self::Empty => None,
+            Self::Direct => {
+                *self = Self::Empty;
+                Some(FrameRanks::Direct)
+            }
+            Self::Enumerated(choices) => choices.next_borrowed().map(FrameRanks::Enumerated),
+        }
+    }
+}
+
 impl<'a> Frame<'a> {
     fn of(
         system: &'a ModelSystem<'_>,
@@ -1418,15 +1451,43 @@ impl<'a> Frame<'a> {
         })
     }
 
+    // A definition guarded by the immutable parent may determine every
+    // write. A remaining dimension still uses the original rank order.
+    #[implements("FR-1070-AC-1", "FR-120-AC-44")]
+    fn choices<'b>(
+        &'b self,
+        lowered: bool,
+        digits: &'b mut Scratch<u128>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<FrameChoices<'b>, ExpansionFailure> {
+        if lowered {
+            if self.radices.contains(&0) {
+                return Ok(FrameChoices::Empty);
+            }
+            if self.radices.iter().all(|&radix| radix == 1) {
+                return Ok(FrameChoices::Direct);
+            }
+        }
+        digits.resize(self.radices.len(), 0, ctx)?;
+        Ok(FrameChoices::Enumerated(Odometer::borrowed(
+            &self.radices,
+            digits.as_mut_slice(),
+        )))
+    }
+
     fn assign(
         &self,
-        digits: &[u128],
+        ranks: FrameRanks<'_>,
         values: &mut Scratch<FieldValue>,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         values.clear();
         values.reserve(self.dimensions.len(), ctx)?;
-        for (dimension, &digit) in self.dimensions.iter().zip(digits) {
+        for (index, dimension) in self.dimensions.iter().enumerate() {
+            let digit = match ranks {
+                FrameRanks::Direct => 0,
+                FrameRanks::Enumerated(digits) => digits[index],
+            };
             let Some(rank) = dimension
                 .allowed
                 .domain_index(digit, dimension.field.optional)

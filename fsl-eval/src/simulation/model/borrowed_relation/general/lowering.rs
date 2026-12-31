@@ -8,6 +8,9 @@ use ix_trace_rs::implements;
 use super::super::super::packed::checked_type_has_references;
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) struct LoweredFrame<'s> {
     types: Vec<FrameType<'s>>,
     delete_receiver: bool,
