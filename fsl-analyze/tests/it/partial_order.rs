@@ -81,6 +81,40 @@ fn reaches_two() -> World {
     }])
 }
 
+#[trace("FR-126-AC-26", "FR-162-AC-6", "FR-162-AC-8")]
+#[test]
+fn ordered_discovery_uses_c2_fifo_for_an_applied_reduction() {
+    use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
+    use std::{cell::RefCell, rc::Rc};
+
+    let world = bumps(&[Clause {
+        profile: INFINITE,
+        formula: "always holds(x.v <= 2)",
+    }]);
+    let boundaries = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&boundaries);
+    let result = observe_product_boundaries(
+        move |boundary| observed.borrow_mut().push(boundary),
+        || {
+            world.run(
+                Some(0),
+                vec![atom(|v| Some(v <= 2))],
+                reduced(),
+                None,
+                ModelCheckLimits::default(),
+            )
+        },
+    )
+    .expect("the reduced invariant checks");
+    assert!(matches!(result, ModelCheckOutcome::HoldsReduced { .. }));
+    let boundaries = boundaries.borrow();
+    assert!(boundaries.contains(&ProductRouteBoundary::OrderedParent(0)));
+    assert!(boundaries.iter().any(|event| matches!(
+        event,
+        ProductRouteBoundary::ReductionPruned { before, after } if before > after
+    )));
+}
+
 /// The chooser `retain_reduced` calls: the ample set of `por`, with a
 /// transition fresh when every successor through it is undiscovered.
 struct ModelAmple<'p, 'r, 'a>(&'p Por<'r, 'a>);

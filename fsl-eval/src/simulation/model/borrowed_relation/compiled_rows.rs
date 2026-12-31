@@ -313,9 +313,9 @@ impl OptimizedRelation<'_, '_> {
         Ok(true)
     }
 
-    pub(super) fn evaluate_action<'a>(
+    pub(super) fn evaluate_action(
         &self,
-        action: &'a bind::Action,
+        action: &bind::Action,
         index: usize,
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
@@ -324,7 +324,7 @@ impl OptimizedRelation<'_, '_> {
         out: &mut fsl_eval_kernel::row_view::RowBuffer,
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &crate::context::EvalContext<'_>,
-    ) -> Result<Evaluation<'a>, ExpansionFailure> {
+    ) -> Result<Evaluation, ExpansionFailure> {
         // A rejected residual has no published value. When a register can
         // exceed the caller's limit, test the relation before the C1 write.
         let stage_filter = eval.bounds().limits().integer_bits >= 128;

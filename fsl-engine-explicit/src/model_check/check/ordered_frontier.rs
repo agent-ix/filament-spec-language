@@ -32,6 +32,10 @@ pub(super) fn explore<P: OrderedProducer>(
         return Ok(());
     }
     while let Some(parent) = producer.frontier().next_parent().map_err(P::store_error)? {
+        #[cfg(feature = "test-support")]
+        fsl_eval::simulation::model::record_product_boundary(
+            fsl_eval::simulation::model::ProductRouteBoundary::OrderedParent(parent.index()),
+        );
         if !producer.publish_parent(parent, eval)? {
             break;
         }

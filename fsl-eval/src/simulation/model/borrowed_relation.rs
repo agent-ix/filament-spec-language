@@ -12,6 +12,7 @@ pub(in crate::simulation) use general::StagedStep;
 mod membership;
 mod observation;
 mod ordered;
+mod ordered_runs;
 mod origins;
 mod results;
 mod root_loan;
@@ -35,7 +36,7 @@ use crate::simulation::runtime_contract::{
     RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
 use bind::Evaluation;
-use fsl_eval_kernel::row_view::{RetainedRow, RowRef, ValueRef};
+use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use ix_trace_rs::implements;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -359,28 +360,62 @@ impl<'m> ModelSystem<'m> {
     }
 }
 
-struct StagedOptimizedStep<'a> {
-    action: &'a bind::Action,
+struct StagedOptimizedStep {
     index: usize,
-    occurrence: ActionOccurrence,
-    post: Option<RetainedRow>,
-    result: Option<ValueRef<'a>>,
-    effects: Vec<general::Effect>,
-    origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+    post: Option<Vec<u8>>,
+    result: Option<i128>,
 }
 
-impl StagedOptimizedStep<'_> {
+impl StagedOptimizedStep {
     fn post_row<'a>(&'a self, parent: RowRef<'a>) -> Result<RowRef<'a>, ExpansionFailure> {
-        self.post
-            .as_ref()
-            .map_or(Ok(parent), |row| row.row().map_err(|_| stop(BROKEN)))
+        ordered_post_row(self.post.as_deref(), parent)
     }
+}
+
+fn ordered_post_row<'a>(
+    post: Option<&'a [u8]>,
+    parent: RowRef<'a>,
+) -> Result<RowRef<'a>, ExpansionFailure> {
+    post.map_or(Ok(parent), |bytes| {
+        RowRef::try_from_bytes(bytes, parent.schema()).map_err(|_| stop(BROKEN))
+    })
 }
 
 impl TransitionLabel for Arc<[u8]> {
     fn encode(&self, _: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
         Ok(self.clone())
     }
+}
+
+struct OptimizedLabel<'a, 's, 'm> {
+    relation: &'a OptimizedRelation<'s, 'm>,
+    index: usize,
+}
+
+impl TransitionLabel for OptimizedLabel<'_, '_, '_> {
+    fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
+        Ok(self.relation.label(self.index, ctx)?.key)
+    }
+}
+
+fn spool_optimized_step(
+    runs: &mut ordered_runs::OrderedRuns,
+    relation: &BorrowedRelation<'_, '_>,
+    occurrence: NativeRowOrdinal,
+    transition: &[u8],
+    post: RowRef<'_>,
+    unchanged: bool,
+    result: Option<i128>,
+    eval: &mut EvalContext<'_>,
+) -> Result<(), ExpansionFailure> {
+    let key = relation
+        .project_canonical_key(post, eval)
+        .map_err(canonical::expansion_failure)?;
+    let mut header = [0; 17];
+    header[0] = u8::from(result.is_some());
+    header[1..].copy_from_slice(&result.unwrap_or(0).to_le_bytes());
+    let row = if unchanged { &[] } else { post.bytes() };
+    runs.push(occurrence, transition, &key, &[&header, row], eval)
 }
 
 impl BorrowedRelation<'_, '_> {
@@ -796,7 +831,8 @@ impl OptimizedRelation<'_, '_> {
         let mut stack = Vec::new();
         let mut results = Vec::new();
         let mut values = Vec::new();
-        let mut successful = ordered::OrderedSuccessors::new();
+        let mut successful = ordered::OrderedSuccessors::<StagedOptimizedStep>::new();
+        let mut runs: Option<ordered_runs::OrderedRuns> = None;
         let out = &mut scratch.successor;
         let selected = match selection {
             Some(occurrence) => {
@@ -893,12 +929,6 @@ impl OptimizedRelation<'_, '_> {
                         out.try_row(parent.schema()).map_err(|_| stop(BROKEN))?
                     }
                 };
-                let origin_indices = origins::successor_origins(
-                    self.system,
-                    context.parent_origins,
-                    effects.iter().copied(),
-                    eval,
-                )?;
                 relation
                     .validate_canonical_key(post_state, eval)
                     .map_err(canonical::expansion_failure)?;
@@ -909,73 +939,134 @@ impl OptimizedRelation<'_, '_> {
                 let row_bytes = if unchanged {
                     0
                 } else {
-                    post_state
-                        .retention_bytes()
-                        .ok_or_else(|| ExpansionFailure::allocation(post_state.bytes().len()))?
+                    post_state.bytes().len()
                 };
-                let retained_bytes = row_bytes.saturating_add(
-                    effects
-                        .len()
-                        .saturating_mul(std::mem::size_of::<general::Effect>()),
-                );
-                successful.push(
-                    transition.key,
-                    occurrence.ordinal(),
-                    retained_bytes,
-                    eval,
-                    || {
-                        let post = (!unchanged)
-                            .then(|| {
-                                post_state
-                                    .retain()
-                                    .map_err(|_| ExpansionFailure::allocation(row_bytes))
+                if runs.is_none() && successful.needs_run(row_bytes, eval) {
+                    let mut spilled = ordered_runs::OrderedRuns::new(eval)?;
+                    let tile =
+                        std::mem::replace(&mut successful, ordered::OrderedSuccessors::new());
+                    for (label, ordinal, staged) in tile.into_unsorted() {
+                        spool_optimized_step(
+                            &mut spilled,
+                            relation,
+                            ordinal,
+                            &label,
+                            staged.post_row(parent)?,
+                            staged.post.is_none(),
+                            staged.result,
+                            eval,
+                        )?;
+                    }
+                    runs = Some(spilled);
+                }
+                if let Some(runs) = runs.as_mut() {
+                    spool_optimized_step(
+                        runs,
+                        relation,
+                        occurrence.ordinal(),
+                        &transition.key,
+                        post_state,
+                        unchanged,
+                        result,
+                        eval,
+                    )?;
+                } else {
+                    successful.push(
+                        transition.key,
+                        occurrence.ordinal(),
+                        row_bytes,
+                        eval,
+                        || {
+                            let post = if unchanged {
+                                None
+                            } else {
+                                let mut bytes = Vec::new();
+                                bytes
+                                    .try_reserve_exact(row_bytes)
+                                    .map_err(|_| ExpansionFailure::allocation(row_bytes))?;
+                                bytes.extend_from_slice(post_state.bytes());
+                                Some(bytes)
+                            };
+                            Ok(StagedOptimizedStep {
+                                index,
+                                post,
+                                result,
                             })
-                            .transpose()?;
-                        let effects = general::try_collect(
-                            effects
-                                .iter()
-                                .copied()
-                                .map(|effect| general::Effect::copy(effect, eval)),
-                        )?
-                        .into_iter()
-                        .collect::<Result<_, _>>()?;
-                        Ok(StagedOptimizedStep {
-                            action,
-                            index,
-                            occurrence,
-                            post,
-                            result,
-                            effects,
-                            origins: origin_indices,
-                        })
-                    },
-                )?;
+                        },
+                    )?;
+                }
                 summary.enabled = true;
             }
         }
-        successful.publish(
-            eval,
-            |step, eval| {
-                relation
-                    .project_canonical_key(step.post_row(parent)?, eval)
-                    .map_err(canonical::expansion_failure)
-            },
-            |staged, label, eval| self.publish(staged, label, parent, context, eval, sink),
-        )?;
+        if let Some(runs) = runs {
+            runs.publish(eval, |ordinal, payload, eval| {
+                let index = usize::try_from(ordinal.0).map_err(|_| stop(BROKEN))?;
+                let (header, row) = payload.split_at_checked(17).ok_or_else(|| stop(BROKEN))?;
+                let result = if header[0] == 0 {
+                    None
+                } else {
+                    Some(i128::from_le_bytes(header[1..].try_into().unwrap()))
+                };
+                let post = ordered_post_row((!row.is_empty()).then_some(row), parent)?;
+                let label = OptimizedLabel {
+                    relation: self,
+                    index,
+                };
+                self.publish(
+                    index,
+                    post,
+                    row.is_empty(),
+                    result,
+                    &label,
+                    parent,
+                    context,
+                    live,
+                    eval,
+                    sink,
+                )
+            })?;
+        } else {
+            successful.publish(
+                eval,
+                |step, eval| {
+                    relation
+                        .project_canonical_key(step.post_row(parent)?, eval)
+                        .map_err(canonical::expansion_failure)
+                },
+                |staged, label, eval| {
+                    self.publish(
+                        staged.index,
+                        staged.post_row(parent)?,
+                        staged.post.is_none(),
+                        staged.result,
+                        label,
+                        parent,
+                        context,
+                        live,
+                        eval,
+                        sink,
+                    )
+                },
+            )?;
+        }
         Ok(summary)
     }
 
     fn publish<S: SuccessorSink>(
         &self,
-        staged: StagedOptimizedStep<'_>,
-        label: &Arc<[u8]>,
+        index: usize,
+        post_state: RowRef<'_>,
+        unchanged: bool,
+        result: Option<i128>,
+        label: &dyn TransitionLabel,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
+        live: u64,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
-        let action = staged.action;
-        let binding = action.binding(staged.index);
+        let action = self.plan.action(index).ok_or_else(|| stop(BROKEN))?;
+        let binding = action.binding(index);
         let arguments =
             general::try_collect(
                 action.arguments.iter().enumerate().map(|(slot, arg)| {
@@ -990,34 +1081,67 @@ impl OptimizedRelation<'_, '_> {
                 .iter()
                 .map(|arg| NativeRank::Present(arg.rank(binding))),
         )?;
-        let effects = general::try_collect(staged.effects.iter().map(general::Effect::view))?;
+        let rank = (index - action.positions.start) % action.width;
+        let mut values = Vec::new();
+        let writes;
+        let membership;
+        let effects = if let Some(frame) = &action.membership {
+            let choice = frame.select(live, rank)?;
+            membership = frame.updates(&self.model, &choice, &mut values)?;
+            membership.as_slice()
+        } else {
+            let mut results = Vec::new();
+            action.read_results(&self.plan, post_state, &mut results)?;
+            writes = action.field_updates(&self.model, &results, &mut values)?;
+            writes.as_slice()
+        };
+        let origins = origins::successor_origins(
+            self.system,
+            context.parent_origins,
+            effects.iter().copied(),
+            eval,
+        )?;
+        let result = result
+            .map(|value| {
+                action
+                    .signature
+                    .result
+                    .as_ref()
+                    .ok_or_else(|| stop(BROKEN))?
+                    .select(value)
+            })
+            .transpose()?;
+        let (relation, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
         let step = StepRef {
             parent,
-            post_state: staged.post_row(parent)?,
+            post_state,
             operation: &self.model.operations[action.operation].declaration,
             receiver: Some(&self.model.layout.references[action.reference].reference),
             arguments: &arguments,
             exact_arguments: &[],
             argument_ranks: &ranks,
-            occurrence: staged.occurrence,
+            occurrence: ActionOccurrence::general(
+                relation,
+                parent_id,
+                visit,
+                NativeRowOrdinal(index as u128),
+            ),
             choice: if action.width == 1 {
                 NativeRank::Absent
             } else {
-                NativeRank::Present(
-                    ((staged.index - action.positions.start) % action.width) as u128,
-                )
+                NativeRank::Present(rank as u128)
             },
-            result: staged.result,
+            result,
             exact_result: None,
-            effects: &effects,
+            effects,
             prepared: None,
             parent_origins: context.parent_origins,
-            origins: staged.origins.as_ref(),
+            origins: origins.as_ref(),
             history: context.history,
             clocks: context.clocks,
             label,
         };
-        let event = if staged.post.is_none() {
+        let event = if unchanged {
             ExpansionEvent::EnabledSelfLoop(step)
         } else {
             ExpansionEvent::Enabled(step)

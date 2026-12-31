@@ -6321,6 +6321,15 @@ where
             )
             .map_err(|stop| self.expansion_stop(stop, ctx))?;
         self.reduction_applied |= chosen.len() < enabled.len();
+        #[cfg(feature = "test-support")]
+        if chosen.len() < enabled.len() {
+            fsl_eval::simulation::model::record_product_boundary(
+                fsl_eval::simulation::model::ProductRouteBoundary::ReductionPruned {
+                    before: enabled.len(),
+                    after: chosen.len(),
+                },
+            );
+        }
         let kept: Vec<bool> = steps
             .iter()
             .map(|step| {

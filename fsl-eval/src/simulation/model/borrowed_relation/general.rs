@@ -31,7 +31,6 @@ use crate::simulation::runtime_contract::{ChoiceGroupEvent, RowLayout};
 mod lowering;
 mod order;
 mod preflight;
-pub(super) use preflight::Effect;
 pub(in crate::simulation) use preflight::StagedStep;
 
 pub(super) struct PreparedActions<'s> {

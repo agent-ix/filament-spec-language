@@ -64,9 +64,9 @@ pub(super) struct Plan {
     pub(super) actions: Vec<Action>,
 }
 
-pub(super) enum Evaluation<'a> {
+pub(super) enum Evaluation {
     Disabled,
-    Enabled(Option<ValueRef<'a>>),
+    Enabled(Option<i128>),
     Packed([u8; 8]),
     /// C1 already wrote the checked candidate for a compiled residual predicate.
     Filtered,
@@ -123,7 +123,7 @@ impl Action {
         results: &mut Vec<i128>,
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &EvalContext<'_>,
-    ) -> Result<Evaluation<'_>, ExpansionFailure> {
+    ) -> Result<Evaluation, ExpansionFailure> {
         if !self.assignments(index, plan, row, stack, results)? {
             return Ok(Evaluation::Disabled);
         }
@@ -153,7 +153,7 @@ impl Action {
             let holds = self.residual.holds(plan, row, stack, results, binding)?;
             results.pop();
             if holds {
-                return Ok(Evaluation::Enabled(Some(result.select(value)?)));
+                return Ok(Evaluation::Enabled(Some(value)));
             }
         }
         Ok(Evaluation::Disabled)
