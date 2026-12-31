@@ -39,6 +39,24 @@ pub fn emit_limits(count: usize) -> fsl_package::EmitLimits {
     fsl_package::EmitLimits::new(1 << 32).with_use_location_limits(use_limit, use_limit)
 }
 
+/// Caller allowance for one selected overlap fixture.
+#[implements("NFR-160-AC-1")]
+pub fn overlap_emit_limits(count: usize, source_bytes: usize) -> fsl_package::EmitLimits {
+    let count = u64::try_from(count).unwrap_or(u64::MAX);
+    let per_model = count.saturating_mul(100_000);
+    let use_limit = per_model
+        .saturating_add(
+            u64::try_from(source_bytes)
+                .unwrap_or(u64::MAX)
+                .saturating_add(count)
+                .saturating_add(256)
+                .saturating_add(1),
+        )
+        .max(fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS)
+        .max(fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE);
+    fsl_package::EmitLimits::new(1 << 32).with_use_location_limits(use_limit, use_limit)
+}
+
 /// Compile one timed-model workload and prepare its read input.
 #[implements("NFR-141-AC-1")]
 pub fn fixture(count: usize) -> Result<Fixture, String> {
@@ -52,13 +70,20 @@ pub fn fixture_with_workload(
     sum_additions: usize,
     let_bindings: usize,
 ) -> Result<Fixture, String> {
-    fixture_from_source(
-        count,
-        source_with_workload(count, sum_additions, let_bindings),
-    )
+    let unit = source_with_workload(count, sum_additions, let_bindings);
+    let limits = overlap_emit_limits(count, unit.len());
+    fixture_from_source_with_emit_limits(count, unit, limits)
 }
 
 fn fixture_from_source(count: usize, unit: String) -> Result<Fixture, String> {
+    fixture_from_source_with_emit_limits(count, unit, emit_limits(count))
+}
+
+fn fixture_from_source_with_emit_limits(
+    count: usize,
+    unit: String,
+    emission_limits: fsl_package::EmitLimits,
+) -> Result<Fixture, String> {
     let models = models(count);
     let documents: Vec<Vec<u8>> = models.iter().map(Model::document).collect();
     let bounds = crate::route::bounds(crate::world::AMPLE);
@@ -71,8 +96,8 @@ fn fixture_from_source(count: usize, unit: String) -> Result<Fixture, String> {
     let mut limits = fsl_replay::spine::SpineLimits::default();
     limits.source = limits
         .source
-        .with_tokens(count.saturating_mul(200).max(limits.source.tokens))
-        .with_nodes(count.saturating_mul(100).max(limits.source.nodes));
+        .with_tokens(source_token_limit(unit.len()))
+        .with_nodes(source_node_limit(unit.len()));
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &identity,
@@ -105,12 +130,11 @@ fn fixture_from_source(count: usize, unit: String) -> Result<Fixture, String> {
     let temporal_selections =
         fsl_replay_engine::spine::request_package_selections(&clocks, &checked, &[&parsed])
             .map_err(|error| format!("package temporal clock selection: {error:?}"))?;
-    let emit_limits = emit_limits(count);
-    let mut emission_owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
+    let mut emission_owner = fsl_package::UseEmissionBudget::new(emission_limits, &cancel);
     let emission = fsl_package::source_emission_operation(checked_package, &mut emission_owner)
         .and_then(|mut operation| {
             operation.emit(
-                &fsl_package::EmitRequest::new(emit_limits)
+                &fsl_package::EmitRequest::new(emission_limits)
                     .selections(&temporal_selections)
                     .regions(&|location| checked_package.checker_record().region(location)),
             )
@@ -134,6 +158,20 @@ pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
 /// The matched TC-3321 endpoint fixtures used for owner overlap comparison.
 pub const OVERLAP_WORKLOADS: [(usize, usize, usize); 2] =
     [(10, 2_500, 2_500), (500, 10_000, 5_000)];
+
+/// Source-token allowance for the checked package benchmark fixture.
+#[implements("NFR-160-AC-1")]
+pub fn source_token_limit(source_bytes: usize) -> usize {
+    let default = fsl_replay::spine::SpineLimits::default().source.tokens;
+    source_bytes.saturating_add(1).max(default)
+}
+
+/// Source-node allowance for the checked package benchmark fixture.
+#[implements("NFR-160-AC-1")]
+pub fn source_node_limit(source_bytes: usize) -> usize {
+    let default = fsl_replay::spine::SpineLimits::default().source.nodes;
+    source_bytes.saturating_add(1).max(default)
+}
 
 /// Whether a package overlap command selects one validated TC-3321 fixture.
 #[must_use]
@@ -958,6 +996,13 @@ mod tests {
             .expect("replay function exists");
         assert_eq!(replay.matches("let ").count(), 5);
         assert!(replay.contains("deep_sum("));
+    }
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn largest_overlap_fixture_fits_its_derived_source_limits() {
+        fixture_with_workload(500, 10_000, 5_000)
+            .expect("the TC-3321 500-model endpoint parses within its fixture limits");
     }
 
     #[trace("NFR-141-AC-4", "NFR-141-AC-5")]

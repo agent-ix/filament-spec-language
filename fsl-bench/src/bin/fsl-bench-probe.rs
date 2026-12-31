@@ -491,6 +491,7 @@ fn probe_package_overlap(
         handoff_rss_kib.map_or_else(|| "unavailable".to_owned(), |kib| kib.to_string());
     let emission_bytes = fixture.emission.package().bytes().len();
     let document_bytes = fixture.documents.iter().map(Vec::len).sum::<usize>();
+    let use_limits = package::overlap_emit_limits(count, unit.len());
     #[cfg(feature = "heap-probe")]
     let allocation_fields = format!(
         "phase_allocations={} phase_live_bytes={} phase_peak_bytes={}",
@@ -503,7 +504,11 @@ fn probe_package_overlap(
             .to_owned()
     };
     println!(
-        "axis=package/overlap/{axis} M={count} sum_additions={sum_additions} let_bindings={let_bindings} fixture={} fixture_handoff=[setup_live_bytes:{setup_live_bytes},setup_peak_bytes:{setup_peak_bytes},source_bytes:{},emission_bytes:{emission_bytes},model_document_bytes:{document_bytes},replay_request_document_bytes:{replay_request_document_bytes},replay_requests:{replay_request_count}] handoff_peak_rss_kib={handoff_rss_kib} wall_ms={wall_ms:.6} peak_rss_kib={peak_rss_kib} {allocation_fields} wall_succeeded={wall_succeeded} succeeded={succeeded}",
+        "axis=package/overlap/{axis} M={count} sum_additions={sum_additions} let_bindings={let_bindings} source_token_limit={} source_node_limit={} use_location_steps={} use_location_storage={} fixture={} fixture_handoff=[setup_live_bytes:{setup_live_bytes},setup_peak_bytes:{setup_peak_bytes},source_bytes:{},emission_bytes:{emission_bytes},model_document_bytes:{document_bytes},replay_request_document_bytes:{replay_request_document_bytes},replay_requests:{replay_request_count}] handoff_peak_rss_kib={handoff_rss_kib} wall_ms={wall_ms:.6} peak_rss_kib={peak_rss_kib} {allocation_fields} wall_succeeded={wall_succeeded} succeeded={succeeded}",
+        package::source_token_limit(unit.len()),
+        package::source_node_limit(unit.len()),
+        use_limits.use_location_steps,
+        use_limits.use_location_storage,
         if matches!(axis, OverlapAxis::Replay) { "ObservedTemporal-control" } else { "TC-3321" },
         unit.len(),
     );

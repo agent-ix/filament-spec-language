@@ -121,7 +121,13 @@ These are fixture limits. Record refusals under product defaults separately.
 timed-package inputs use the TC-3321 endpoints: 10 models with 2,500 deep-sum
 additions and 2,500 nested-let bindings, and 500 models with 10,000 additions
 and 5,000 bindings. The sum and let chains are part of each selected source
-unit; replay invokes both.
+unit; replay invokes both. The checked-source token and node allowances are
+each `max(default, source bytes + 1)`. Fixture-local source-use work and
+storage are each
+`max(default, models × 100,000 + source bytes + models + 256 + 1)`.
+The 100,000 per-model work ceiling is the already qualified 50M fixture-local
+cap at the 500-model endpoint; checked-source bytes, one byte per model and
+256 bytes of owner bookkeeping are the fixture-local margin.
 Each selected row builds and validates the same input before its timed samples.
 The filter labels are `package/overlap/<phase>/<models>-sum<additions>-let<bindings>`,
 where phase is `emit`, `read` or `replay`, for example:
