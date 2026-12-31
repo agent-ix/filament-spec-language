@@ -24,7 +24,6 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_eval_kernel::model_rows::ModelRowError;
-use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::{
@@ -46,13 +45,10 @@ use super::{
     RunSettlementBinding, RunStats, Step, UndecidedCause,
 };
 
-struct Successors<'a, 's, 'm, Publish> {
-    relation: &'a BorrowedRelation<'s, 'm>,
+struct Successors<'a, Publish> {
     scalar_probe: Option<&'a dyn NativeExecutionProbe>,
     publish: Publish,
     parent: PendingState,
-    parent_row: RowRef<'a>,
-    parent_ordinal: NativeParentOrdinal,
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
     selected: &'a mut Option<PendingFinding>,
@@ -502,7 +498,7 @@ fn expansion_error(error: RowKeyExpansionError) -> Result<ExpansionFailure, Mode
     }
 }
 
-impl<Publish> SuccessorSink for Successors<'_, '_, '_, Publish>
+impl<Publish> SuccessorSink for Successors<'_, Publish>
 where
     Publish: for<'step, 'eval> FnMut(
         StepRef<'step>,
@@ -563,13 +559,6 @@ where
         // Complete the producer visit while keeping the first pending
         // position in the FIFO. Earlier parents can still report findings.
         if self.selected.is_some() {
-            if !step.is_successor_of(
-                self.relation.discovery_key(),
-                self.parent_row,
-                self.parent_ordinal,
-            ) {
-                return Err(discovery_fault("borrowed-discovery-foreign-successor").into());
-            }
             return Ok(());
         }
         if self.horizon.is_some_and(|limit| self.parent.depth >= limit) {
@@ -741,12 +730,9 @@ fn search<'relation, 's, 'm>(
                         .map_err(|error| adapter_failure(error, limits.max_states))
                 };
                 let mut successors = Successors {
-                    relation,
                     scalar_probe,
                     publish,
                     parent,
-                    parent_row: row,
-                    parent_ordinal: ordinal,
                     limits,
                     stats: &mut stats,
                     selected: &mut selected,
