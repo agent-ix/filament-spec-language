@@ -1204,8 +1204,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     eval,
                 )?;
                 while let Some(choice_ranks) = choices.next() {
-                    let ordinal = start.checked_add(local).ok_or_else(|| stop(BROKEN))?;
-                    let choice = local;
+                    // A seek supplies digits at the selected rank, while
+                    // local still counts the preceding membership frames.
+                    let choice = selected.unwrap_or(local);
+                    let ordinal = start.checked_add(choice).ok_or_else(|| stop(BROKEN))?;
                     local += 1;
                     self.candidates.advance(eval)?;
                     self.summary.candidates += 1;

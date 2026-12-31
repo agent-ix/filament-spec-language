@@ -512,6 +512,13 @@ fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
             )?;
             assert!(summary.enabled);
             assert_eq!(summary.candidates, 1);
+            let original = step.occurrence().ordinal();
+            assert!(original.0 > 0);
+            assert!(matches!(
+                selected.events.as_slice(),
+                [Recorded::Enabled { ordinal, choice: NativeRank::Present(10), .. }]
+                    if *ordinal == original
+            ));
             assert_eq!(
                 selected.events.as_slice(),
                 &self.capture.events[self.capture.events.len() - 1..]
