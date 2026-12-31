@@ -2898,9 +2898,9 @@ impl Domain {
     /// distinct keys each with a value, so with `|K|` keys and `|V|` values it
     /// holds the sum over entry counts `k` from `min` to `max` of
     /// C(`|K|`, `k`) * `|V|`^`k`. Its values order by entry count, then by
-    /// keys ascending in `K`'s domain order, then by values in `V`'s. The
-    /// value kernel has no map value, so the domain is counted and never
-    /// materialized: [`Self::map_size`] is what a limit check reads.
+    /// keys ascending in `K`'s domain order, then by values in `V`'s.
+    /// The ordinary evaluator uses this size for limit checks. The packed
+    /// action kernel seeks individual values through its qualified domain.
     #[cfg(test)]
     pub(super) fn map_size(
         value_type: &ValueType,
