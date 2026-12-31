@@ -183,3 +183,53 @@ pub(super) fn retain_key(view: &ProductKeyView<'_>) -> Result<Vec<u8>, ExactKeyA
     })?;
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_engine_kernel::model_check::store::{ExactStateStore, Insertion};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
+    fn composite_hit_does_not_retain_again_and_residuals_remain_distinct() {
+        let monitor = [StateId::interned(3)];
+        let idle = [BoundedState::Idle];
+        let open = [BoundedState::Open { remaining: 2 }];
+        let idle_key = ProductKeyView::new((b"same-model", &monitor, 1, &idle), None);
+        let open_key = ProductKeyView::new((b"same-model", &monitor, 1, &open), None);
+        let mut store = ExactStateStore::<Vec<u8>>::new(4);
+        let Insertion::New(idle_id) = store
+            .discover_root_bytes(&idle_key, || Ok(retain_key(&idle_key).expect("valid key")))
+            .unwrap()
+        else {
+            panic!("first composite is a new root");
+        };
+
+        let mut retained = false;
+        assert_eq!(
+            store
+                .discover_bytes(&idle_key, |_| {
+                    retained = true;
+                    Err(
+                        fsl_engine_kernel::model_check::runtime_contract::StoreError::new(
+                            fsl_engine_kernel::model_check::runtime_contract::StoreErrorCode::Bound,
+                        ),
+                    )
+                })
+                .unwrap(),
+            Insertion::Existing(idle_id)
+        );
+        assert!(!retained, "a repeated composite hit keeps no second key");
+        assert_eq!(store.lookup_bytes(&open_key).unwrap(), None);
+
+        let Insertion::New(open_id) = store
+            .discover_root_bytes(&open_key, || Ok(retain_key(&open_key).expect("valid key")))
+            .unwrap()
+        else {
+            panic!("a distinct residual is a separate product state");
+        };
+        assert_ne!(idle_id, open_id);
+        assert_eq!(store.backend_len(), 2);
+    }
+}
