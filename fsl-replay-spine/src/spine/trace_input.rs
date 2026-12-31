@@ -723,28 +723,101 @@ pub fn ordered_timestamped_positions<'a>(
     positions
 }
 
-/// FR-501 canonical order over a borrowed read source.
+/// Ordered positions over a borrowed read source. Already-canonical input is
+/// kept as a borrowed range; only an out-of-order input needs a retained index
+/// vector. The observations themselves always remain owned by the input.
 #[doc(hidden)]
-pub fn ordered_timestamped_read_positions<'a>(
-    input: &TimestampedReadView<'a>,
-) -> Vec<(usize, TimestampedObservationRef<'a>)> {
+pub struct OrderedTimestampedReadPositions<'view, 'source> {
+    input: &'view TimestampedReadView<'source>,
+    indices: Option<Vec<(usize, usize)>>,
+    len: usize,
+}
+
+impl<'view, 'source> OrderedTimestampedReadPositions<'view, 'source> {
+    /// Number of valid positions in canonical read order.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether this source has no valid positions.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Read positions in canonical order without copying observation metadata.
+    pub fn iter(&self) -> OrderedTimestampedReadPositionIter<'_, 'source> {
+        let indices = match self.indices.as_ref() {
+            Some(indices) => ReadPositionIndices::Sorted(indices.iter()),
+            None => ReadPositionIndices::Listed(0..self.input.len()),
+        };
+        OrderedTimestampedReadPositionIter {
+            input: self.input,
+            indices,
+        }
+    }
+}
+
+enum ReadPositionIndices<'a> {
+    Listed(std::ops::Range<usize>),
+    Sorted(std::slice::Iter<'a, (usize, usize)>),
+}
+
+/// Iterator over source-owned timestamped rows in canonical order.
+pub struct OrderedTimestampedReadPositionIter<'view, 'source> {
+    input: &'view TimestampedReadView<'source>,
+    indices: ReadPositionIndices<'view>,
+}
+
+impl<'view, 'source> Iterator for OrderedTimestampedReadPositionIter<'view, 'source> {
+    type Item = (usize, TimestampedObservationRef<'source>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let (read_index, known_source_index) = match &mut self.indices {
+                ReadPositionIndices::Listed(indices) => (indices.next()?, None),
+                ReadPositionIndices::Sorted(indices) => {
+                    let (source_index, read_index) = indices.next()?;
+                    (*read_index, Some(*source_index))
+                }
+            };
+            let source_index = match known_source_index {
+                Some(source_index) => source_index,
+                None => {
+                    let Some(source_index) = self.input.source_index(read_index) else {
+                        continue;
+                    };
+                    source_index
+                }
+            };
+            if let Some(observation) = self.input.get(read_index) {
+                return Some((source_index, observation));
+            }
+        }
+    }
+}
+
+/// FR-501 canonical order over a borrowed read source. Sorted inputs are
+/// streamed directly; unsorted inputs retain only source indexes, so the
+/// caller's immutable observation metadata is never copied into a second row
+/// buffer.
+#[implements("FR-501-AC-18", "FR-501-AC-21")]
+#[doc(hidden)]
+pub fn ordered_timestamped_read_positions<'view, 'source>(
+    input: &'view TimestampedReadView<'source>,
+) -> OrderedTimestampedReadPositions<'view, 'source> {
     fn order(position: TimestampedObservationRef<'_>) -> Option<(&str, i64)> {
         position
             .order_key
             .map(|order| (order.authority.as_str(), order.key))
     }
     let cover = eval_cover(input.window.cover);
-    let span = |index: usize, position: TimestampedObservationRef<'_>| {
-        cover.order_span(position.stamp, interval_at(&input.window.late, index))
-    };
-    let mut positions: Vec<_> = (0..input.len())
-        .filter_map(|index| Some((input.source_index(index)?, input.get(index)?)))
-        .collect();
-    positions.sort_by(|(left_index, left), (right_index, right)| {
-        span(*left_index, *left)
-            .cmp(&span(*right_index, *right))
+    let compare = |(left_index, left): (usize, TimestampedObservationRef<'_>),
+                   (right_index, right): (usize, TimestampedObservationRef<'_>)| {
+        cover
+            .order_span(left.stamp, interval_at(&input.window.late, left_index))
+            .cmp(&cover.order_span(right.stamp, interval_at(&input.window.late, right_index)))
             .then_with(|| left.stamp.cmp(&right.stamp))
-            .then_with(|| match (order(*left), order(*right)) {
+            .then_with(|| match (order(left), order(right)) {
                 (Some(left), Some(right)) => left.cmp(&right),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
@@ -755,8 +828,154 @@ pub fn ordered_timestamped_read_positions<'a>(
                     &observation_identity_labels(right.authority, right.identity),
                 )
             })
-    });
-    positions
+    };
+
+    let mut previous: Option<(usize, TimestampedObservationRef<'source>)> = None;
+    let mut len = 0;
+    let mut listed_is_ordered = true;
+    for read_index in 0..input.len() {
+        let Some(source_index) = input.source_index(read_index) else {
+            continue;
+        };
+        let Some(observation) = input.get(read_index) else {
+            continue;
+        };
+        len += 1;
+        if previous.is_some_and(|previous| compare(previous, (source_index, observation)).is_gt()) {
+            listed_is_ordered = false;
+            break;
+        }
+        previous = Some((source_index, observation));
+    }
+    if listed_is_ordered {
+        return OrderedTimestampedReadPositions {
+            input,
+            indices: None,
+            len,
+        };
+    }
+
+    let mut indices = Vec::with_capacity(input.len());
+    for read_index in 0..input.len() {
+        if let (Some(source_index), Some(_)) =
+            (input.source_index(read_index), input.get(read_index))
+        {
+            indices.push((source_index, read_index));
+        }
+    }
+    indices.sort_by(
+        |(left_source_index, left_read_index), (right_source_index, right_read_index)| {
+            let left = input.get(*left_read_index);
+            let right = input.get(*right_read_index);
+            match (left, right) {
+                (Some(left), Some(right)) => {
+                    compare((*left_source_index, left), (*right_source_index, right))
+                }
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+        },
+    );
+    len = indices.len();
+    OrderedTimestampedReadPositions {
+        input,
+        indices: Some(indices),
+        len,
+    }
+}
+
+#[cfg(test)]
+mod ordered_read_position_tests {
+    use super::*;
+    use crate::spine::progress::{ProgressClosure, ProgressCompleteness};
+
+    fn observation(
+        identity: &str,
+        stamp: u64,
+        order_key: Option<(&str, i64)>,
+    ) -> TimestampedObservation {
+        TimestampedObservation {
+            document: DocumentRef {
+                authority: "fixture".to_owned(),
+                identity: identity.to_owned(),
+            },
+            stamp,
+            order_key: order_key.map(|(authority, key)| TimestampedOrderKey {
+                authority: authority.to_owned(),
+                key,
+            }),
+        }
+    }
+
+    fn window() -> TimestampedWindow {
+        TimestampedWindow {
+            binding: None,
+            authoritative_origin: true,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: LateInputs::default(),
+        }
+    }
+
+    fn view<'a>(
+        observations: &'a [TimestampedObservation],
+        window: &'a TimestampedWindow,
+    ) -> TimestampedReadView<'a> {
+        TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(observations),
+            progress: ProgressAssertion {
+                watermark: 0,
+                completeness: ProgressCompleteness::Complete { through: 0 },
+                scope: ProgressClosure::Closed,
+                execution: ProgressClosure::Closed,
+            },
+            validated_prefix: 0,
+            window,
+            source_indices: None,
+            effective_arrivals: None,
+        }
+    }
+
+    #[trace("FR-501-AC-18")]
+    #[test]
+    fn canonical_read_order_streams_without_a_second_position_buffer() {
+        let observations = [
+            observation("first", 0, None),
+            observation("second", 2, None),
+            observation("third", 5, None),
+        ];
+        let window = window();
+        let input = view(&observations, &window);
+
+        let ordered = ordered_timestamped_read_positions(&input);
+        assert_eq!(ordered.len(), observations.len());
+        assert_eq!(ordered.iter().count(), observations.len());
+        assert!(ordered.indices.is_none());
+    }
+
+    #[trace("FR-501-AC-18", "FR-501-AC-21")]
+    #[test]
+    fn unsorted_read_positions_keep_stamp_and_same_stamp_key_order() {
+        let observations = [
+            observation("late", 5, None),
+            observation("keyless", 0, None),
+            observation("b1", 0, Some(("B", 1))),
+            observation("a1", 0, Some(("A", 1))),
+        ];
+        let window = window();
+        let input = view(&observations, &window);
+        let ordered = ordered_timestamped_read_positions(&input);
+
+        assert!(ordered.indices.is_some());
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|(_, observation)| observation.identity)
+                .collect::<Vec<_>>(),
+            ["a1", "b1", "keyless", "late"]
+        );
+    }
 }
 
 /// FR-330 Inputs: the `{population, key}` object the clause's `over`
