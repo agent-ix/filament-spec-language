@@ -250,8 +250,40 @@ pub enum BoundedCoverageError {
 #[derive(Default)]
 struct CoverageSet {
     edges: BTreeSet<Arc<ConcreteModelEdge>>,
-    pairs: BTreeSet<ConcreteModelPair>,
+    pairs: BTreeSet<InternedPair>,
     outgoing: OutgoingRows,
+}
+
+/// Both edges are interned in the same coverage set and remain alive. Their
+/// allocations uniquely identify the exact coordinates while counting pairs.
+/// The public report is sorted by the concrete pair values.
+#[repr(transparent)]
+struct InternedPair(ConcreteModelPair);
+
+impl InternedPair {
+    fn allocation_ids(&self) -> (*const ConcreteModelEdge, *const ConcreteModelEdge) {
+        (Arc::as_ptr(&self.0.first), Arc::as_ptr(&self.0.second))
+    }
+}
+
+impl PartialEq for InternedPair {
+    fn eq(&self, other: &Self) -> bool {
+        self.allocation_ids() == other.allocation_ids()
+    }
+}
+
+impl Eq for InternedPair {}
+
+impl PartialOrd for InternedPair {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for InternedPair {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.allocation_ids().cmp(&other.allocation_ids())
+    }
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -363,10 +395,10 @@ impl CoverageSet {
         remaining: &mut usize,
     ) -> Option<()> {
         if let Some(first) = previous {
-            let pair = ConcreteModelPair {
+            let pair = InternedPair(ConcreteModelPair {
                 first: first.clone(),
                 second: edge.clone(),
-            };
+            });
             if !self.pairs.contains(&pair) {
                 *remaining = remaining.checked_sub(size_of::<ConcreteModelPair>())?;
                 self.pairs.insert(pair);
@@ -471,10 +503,21 @@ fn assess_with_remaining(
     }
 
     let mut feasible = CoverageSet::default();
-    let closure = match close(system, limits, &mut feasible, &mut remaining, walk, ctx) {
+    let closed = close(system, limits, &mut feasible, &mut remaining, walk, ctx);
+    let observed_pairs = observed
+        .pairs
+        .into_iter()
+        .map(|pair| pair.0)
+        .collect::<BTreeSet<_>>();
+    let feasible_pairs = feasible
+        .pairs
+        .into_iter()
+        .map(|pair| pair.0)
+        .collect::<BTreeSet<_>>();
+    let closure = match closed {
         Ok(())
             if observed.edges.is_subset(&feasible.edges)
-                && observed.pairs.is_subset(&feasible.pairs) =>
+                && observed_pairs.is_subset(&feasible_pairs) =>
         {
             BoundedCoverageClosure::ClosedWithinBound
         }
@@ -486,9 +529,9 @@ fn assess_with_remaining(
             horizon: limits.horizon,
             closure,
             feasible_edges: feasible.edges,
-            feasible_pairs: feasible.pairs,
+            feasible_pairs,
             observed_edges: observed.edges,
-            observed_pairs: observed.pairs,
+            observed_pairs,
             outgoing: feasible.outgoing,
         },
         remaining,

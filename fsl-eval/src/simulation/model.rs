@@ -9162,9 +9162,9 @@ impl<T: SampledRunObserver> SampledRunObserver for &mut T {
 
 /// The expansions of one run's sampled walks, kept so that a state the walks
 /// reach again is expanded once. A reusable entry is tied to its canonical
-/// key, anchor and complete provenance payload. The memo is request-local: its
-/// owner must keep it with one subject and evaluation context, and drop it at
-/// the end of that request.
+/// key and the provenance its expansion reads. The memo is request-local:
+/// its owner must keep it with one subject and evaluation context, and drop
+/// it at the end of that request.
 pub struct WalkMemo {
     expansions: std::cell::RefCell<
         BTreeMap<crate::simulation::StateKey, AnchoredExpansions<SharedModelExpansion>>,
@@ -9274,7 +9274,24 @@ impl WalkMemo {
     }
 
     fn same_payload(&self, entry: &OrderedMemoEntry, state: &ModelSimState) -> bool {
-        if entry.anchor.as_ref() != state.anchor() || &entry.provenance != state.provenance() {
+        // The admitted untimed scalar walk expands the current fields and
+        // produces each successor's own effect. The incoming effect does
+        // not affect that expansion. The incoming anchor labels any
+        // findings, so a row carrying findings still needs the same anchor.
+        let same_scalar_input = self.scalar_coverage
+            && match (entry.anchor.as_ref(), state.anchor()) {
+                (Some(held), Some(actual)) => {
+                    held == actual
+                        || matches!(
+                            entry.expanded.as_ref(),
+                            Expanded::Successors { findings, .. } if findings.is_empty()
+                        )
+                }
+                _ => false,
+            };
+        if !same_scalar_input
+            && (entry.anchor.as_ref() != state.anchor() || &entry.provenance != state.provenance())
+        {
             return false;
         }
         match (state.origin_custody(), entry.origin_custody.as_ref()) {

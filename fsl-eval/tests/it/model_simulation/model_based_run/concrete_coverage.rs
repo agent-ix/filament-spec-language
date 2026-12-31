@@ -198,6 +198,67 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
     ));
 }
 
+#[trace("FR-1074-AC-2", "FR-1074-AC-5")]
+#[test]
+fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
+    let clauses = format!(
+        "{INC}\n\
+        pre CanReset using v on M::Counter::reset {{ self.value > 0 }}\n\
+        post Reset using v on M::Counter::reset {{ self.value = 0 }}"
+    );
+    let mut fixture = scalar_counter(&["inc", "reset"], &clauses);
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let limits = BoundedCoverageLimits {
+        horizon: 4,
+        max_contexts: 7,
+        max_transition_visits: 11,
+        ..limits()
+    };
+    let assess = |limits| {
+        assess_bounded_model_coverage(&system, &[], limits, &mut route::root(&route::bounds()))
+            .unwrap()
+    };
+
+    let report = assess(limits);
+    assert_eq!(report.closure, BoundedCoverageClosure::ClosedWithinBound);
+    assert_eq!(report.feasible_edges.len(), 7);
+    assert_eq!(report.feasible_pairs.len(), 8);
+    // Reset arrives at zero after two different incoming writes. Both
+    // concrete pairs retain their own predecessor and the same outgoing edge.
+    let resets_then_inc = report
+        .feasible_pairs
+        .iter()
+        .filter(|pair| {
+            pair.first.transition.operation().contains("/reset")
+                && pair.second.transition.operation().contains("/inc")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(resets_then_inc.len(), 2);
+    assert_ne!(
+        resets_then_inc[0].first.source,
+        resets_then_inc[1].first.source
+    );
+    assert_eq!(resets_then_inc[0].second, resets_then_inc[1].second);
+
+    assert_eq!(
+        assess(BoundedCoverageLimits {
+            max_contexts: 6,
+            ..limits
+        })
+        .closure,
+        BoundedCoverageClosure::Undetermined(BoundedCoverageStop::ContextLimit(6))
+    );
+    assert_eq!(
+        assess(BoundedCoverageLimits {
+            max_transition_visits: 10,
+            ..limits
+        })
+        .closure,
+        BoundedCoverageClosure::Undetermined(BoundedCoverageStop::TransitionLimit(10))
+    );
+}
+
 #[trace("FR-1074-AC-1", "FR-1074-AC-2")]
 #[test]
 fn guided_windows_keep_the_same_selected_native_pairs() {
