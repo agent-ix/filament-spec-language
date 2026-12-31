@@ -71,7 +71,7 @@ impl FractionWeight<'_> {
     }
 }
 
-/// What a dense linear solve must fit: the byte ceiling of its matrices
+/// What an exact linear solve must fit: the working-storage byte ceiling
 /// (`certificate_check.max_working_bytes`) and the bit length of every entry
 /// it forms.
 #[derive(Clone, Copy)]
@@ -260,9 +260,9 @@ pub enum UnboundedError {
     /// A long-run component has no positive total weight.
     #[error("a long-run component has zero total weight")]
     ZeroWeightComponent,
-    /// A dense linear system would exceed the working-storage ceiling
+    /// An exact linear system would exceed the working-storage ceiling
     /// (`certificate_check.max_working_bytes`).
-    #[error("the dense exact linear system exceeds the working-storage limit")]
+    #[error("the exact linear system exceeds the working-storage limit")]
     MaxWorkingBytes,
 }
 
@@ -332,30 +332,6 @@ pub fn decide_always(
     Ok(result)
 }
 
-fn product_with_blocked(
-    product: &ProbProduct,
-    blocked: &[bool],
-) -> Result<ProbProduct, UnboundedError> {
-    if blocked.len() != product.states.len()
-        || product.edges.iter().any(|edge| {
-            edge.from.index() >= blocked.len() || edge.to.index() >= product.states.len()
-        })
-    {
-        return Err(UnboundedError::InvalidState);
-    }
-    let mut product = product.clone();
-    product.edges.retain(|edge| !blocked[edge.from.index()]);
-    for (index, is_blocked) in blocked.iter().copied().enumerate() {
-        if is_blocked {
-            let state = ProbStateId(index);
-            if !product.decided.iter().any(|(decided, _)| *decided == state) {
-                product.decided.push((state, super::MonitorVerdict::Reject));
-            }
-        }
-    }
-    Ok(product)
-}
-
 /// An evaluation with its target and blocked labels extended to it.
 type EvaluatedReach<'p> = (Evaluation<'p>, Vec<bool>, Option<Vec<bool>>);
 
@@ -416,12 +392,7 @@ fn reachability(
     if blocked.is_some_and(|blocked| blocked.len() != target.len()) {
         return Err(UnboundedError::InvalidState);
     }
-    let product_with_terminals = match blocked {
-        Some(blocked) => Some(product_with_blocked(product, blocked)?),
-        None => None,
-    };
-    let product = product_with_terminals.as_ref().unwrap_or(product);
-    let graph = Graph::new(product, item)?;
+    let graph = Graph::build(product, &[], blocked.unwrap_or_default(), false, item)?;
     // Nominal MDP products with exactly one semantic action are chains. Use
     // the exact chain qualitative boundary without changing their identity,
     // action labels or the general MDP operator.
@@ -433,12 +404,12 @@ fn reachability(
     let fixed_zero = match (chain, objective) {
         (true, _) => graph.dtmc_prob0(target)?,
         (false, UnboundedObjective::Max) => graph.max_prob0(target)?,
-        (false, UnboundedObjective::Min) => graph.min_prob0(target)?,
+        (false, UnboundedObjective::Min) => graph.safe_avoid_target(target, blocked, item)?,
     };
     let min_prob_one = if !chain && objective == UnboundedObjective::Min {
         Some(
             graph
-                .can_avoid_target(target)?
+                .can_avoid_target_with_blocked(target, blocked, item)?
                 .iter()
                 .map(|can_avoid| !can_avoid)
                 .collect::<Vec<_>>(),
@@ -605,21 +576,18 @@ fn reachability_threshold(
     if blocked.is_some_and(|blocked| blocked.len() != target.len()) {
         return Err(UnboundedError::InvalidState);
     }
-    let product_with_terminals = match blocked {
-        Some(blocked) => Some(product_with_blocked(product, blocked)?),
-        None => None,
-    };
-    let product = product_with_terminals.as_ref().unwrap_or(product);
-    let graph = Graph::new(product, item)?;
+    let graph = Graph::build(product, &[], blocked.unwrap_or_default(), false, item)?;
     let fixed_zero = match (product.kind, objective) {
         (ProductKind::Dtmc, _) => graph.dtmc_prob0(target)?,
         (ProductKind::Mdp, UnboundedObjective::Max) => graph.max_prob0(target)?,
-        (ProductKind::Mdp, UnboundedObjective::Min) => graph.min_prob0(target)?,
+        (ProductKind::Mdp, UnboundedObjective::Min) => {
+            graph.safe_avoid_target(target, blocked, item)?
+        }
     };
     let min_prob_one = if product.kind == ProductKind::Mdp && objective == UnboundedObjective::Min {
         Some(
             graph
-                .can_avoid_target(target)?
+                .can_avoid_target_with_blocked(target, blocked, item)?
                 .iter()
                 .map(|can_avoid| !can_avoid)
                 .collect::<Vec<_>>(),
@@ -753,7 +721,7 @@ fn expected_reward(
         return Err(UnboundedError::InvalidState);
     }
     let graph = Graph::new(product, item)?;
-    let can_avoid = graph.can_avoid_target(target)?;
+    let can_avoid = graph.can_avoid_target(target, item)?;
     let almost_sure_some_policy = graph.almost_sure_reach(target, item)?;
     let infinite = match objective {
         UnboundedObjective::Max => can_avoid,
@@ -1506,7 +1474,7 @@ pub struct Graph<'a> {
 
 impl<'a> Graph<'a> {
     pub fn new(product: &'a ProbProduct, item: &ItemExec<'_>) -> Result<Self, UnboundedError> {
-        Self::build(product, &[], false, item)
+        Self::build(product, &[], &[], false, item)
     }
 
     /// A numerical view of independently decided physical outcomes. Original
@@ -1516,7 +1484,7 @@ impl<'a> Graph<'a> {
         product: &'a ProbProduct,
         item: &ItemExec<'_>,
     ) -> Result<Self, UnboundedError> {
-        Self::build(product, &[], true, item)
+        Self::build(product, &[], &[], true, item)
     }
 
     /// The graph of `product` in which every state with a `terminal` value is
@@ -1526,20 +1494,40 @@ impl<'a> Graph<'a> {
         terminal: &[Option<Q>],
         item: &ItemExec<'_>,
     ) -> Result<Self, UnboundedError> {
-        Self::build(product, terminal, false, item)
+        Self::build(product, terminal, &[], false, item)
     }
 
     #[implements("FR-204-AC-44", "FR-196-AC-16")]
     fn build(
         product: &'a ProbProduct,
         terminal: &[Option<Q>],
+        blocked: &[bool],
         absorb_decided: bool,
         item: &ItemExec<'_>,
     ) -> Result<Self, UnboundedError> {
-        let mut choices = Vec::with_capacity(product.states.len());
+        let count = product.states.len();
+        let mut decided = vec![false; count];
+        for (state, _) in &product.decided {
+            *decided
+                .get_mut(state.index())
+                .ok_or(UnboundedError::InvalidState)? = true;
+        }
+        if !blocked.is_empty()
+            && product
+                .edges
+                .iter()
+                .any(|edge| edge.from.index() >= count || edge.to.index() >= count)
+        {
+            return Err(UnboundedError::InvalidState);
+        }
+        let mut choices = Vec::with_capacity(count);
         for state in product.ids() {
-            if terminal.get(state.index()).is_some_and(Option::is_some)
-                || (absorb_decided && product.decided.iter().any(|(id, _)| *id == state))
+            let index = state.index();
+            let is_blocked = blocked.get(index).copied().unwrap_or(false);
+            decided[index] |= is_blocked;
+            if is_blocked
+                || terminal.get(index).is_some_and(Option::is_some)
+                || (absorb_decided && decided[index])
             {
                 choices.push(Vec::new());
                 continue;
@@ -1572,6 +1560,12 @@ impl<'a> Graph<'a> {
                 }
             }
             for group in &groups {
+                if let [edge] = group.edges.as_slice() {
+                    if is_one(&edge.probability) {
+                        continue;
+                    }
+                    return Err(UnboundedError::InvalidProbability);
+                }
                 let mut mass = item.zero()?;
                 for edge in &group.edges {
                     mass = item.add(&mass, &edge.probability)?;
@@ -1580,7 +1574,7 @@ impl<'a> Graph<'a> {
                     return Err(UnboundedError::InvalidProbability);
                 }
             }
-            if !product.decided.iter().any(|(id, _)| *id == state) && groups.is_empty() {
+            if !decided[index] && groups.is_empty() {
                 return Err(UnboundedError::MissingAction);
             }
             choices.push(groups);
@@ -1590,24 +1584,32 @@ impl<'a> Graph<'a> {
 
     fn dtmc_prob0(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
         let mut reaches_target = target.to_vec();
-        loop {
-            let mut changed = false;
-            for state in self.product.ids() {
-                let i = state.index();
-                if reaches_target[i] || self.product.decided.iter().any(|(id, _)| *id == state) {
-                    continue;
-                }
-                if self.choices[i][0]
-                    .edges
-                    .iter()
-                    .any(|edge| reaches_target[edge.to.index()])
-                {
-                    reaches_target[i] = true;
-                    changed = true;
+        let decided = self.decision_mask()?;
+        let mut predecessors = vec![Vec::new(); reaches_target.len()];
+        for state in self.product.ids() {
+            let source = state.index();
+            if decided[source] {
+                continue;
+            }
+            for choice in &self.choices[source] {
+                for edge in &choice.edges {
+                    predecessors[edge.to.index()].push(source);
                 }
             }
-            if !changed {
-                break;
+        }
+        let mut frontier = reaches_target
+            .iter()
+            .enumerate()
+            .filter_map(|(state, reaches)| reaches.then_some(state))
+            .collect::<Vec<_>>();
+        let mut cursor = 0;
+        while let Some(destination) = frontier.get(cursor).copied() {
+            cursor += 1;
+            for source in &predecessors[destination] {
+                if !reaches_target[*source] {
+                    reaches_target[*source] = true;
+                    frontier.push(*source);
+                }
             }
         }
         Ok(reaches_target.iter().map(|reaches| !reaches).collect())
@@ -1638,9 +1640,15 @@ impl<'a> Graph<'a> {
     }
 
     /// States from which some scheduler can avoid the target with probability 1.
-    fn min_prob0(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
+    fn safe_avoid_target(
+        &self,
+        target: &[bool],
+        blocked: Option<&[bool]>,
+        item: &ItemExec<'_>,
+    ) -> Result<Vec<bool>, UnboundedError> {
         // A safe end component is found by iteratively deleting states with
         // no action whose positive-probability successors remain in the set.
+        let decided = self.decision_mask()?;
         let mut safe = target
             .iter()
             .map(|is_target| !is_target)
@@ -1648,9 +1656,11 @@ impl<'a> Graph<'a> {
         loop {
             let mut next = safe.clone();
             for state in self.product.ids() {
+                poll(item)?;
                 let i = state.index();
                 if safe[i]
-                    && !self.product.decided.iter().any(|(id, _)| *id == state)
+                    && !decided[i]
+                    && !blocked.is_some_and(|blocked| blocked[i])
                     && !self.choices[i]
                         .iter()
                         .any(|choice| choice.edges.iter().all(|edge| safe[edge.to.index()]))
@@ -1659,62 +1669,46 @@ impl<'a> Graph<'a> {
                 }
             }
             if next == safe {
-                break;
+                return Ok(safe);
             }
             safe = next;
         }
-        let mut reachable = safe.clone();
-        loop {
-            let mut next = reachable.clone();
-            for state in self.product.ids() {
-                let i = state.index();
-                if !target[i]
-                    && !reachable[i]
-                    && self.choices[i]
-                        .iter()
-                        .any(|choice| choice.edges.iter().all(|edge| reachable[edge.to.index()]))
-                {
-                    next[i] = true;
-                }
-            }
-            if next == reachable {
-                return Ok(reachable);
-            }
-            reachable = next;
+    }
+
+    fn decision_mask(&self) -> Result<Vec<bool>, UnboundedError> {
+        let mut decided = vec![false; self.choices.len()];
+        for (state, _) in &self.product.decided {
+            *decided
+                .get_mut(state.index())
+                .ok_or(UnboundedError::InvalidState)? = true;
         }
+        Ok(decided)
     }
 
     /// States from which a scheduler can fail to reach the target with
     /// positive probability.
-    pub fn can_avoid_target(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
-        let mut safe = target
-            .iter()
-            .map(|is_target| !is_target)
-            .collect::<Vec<_>>();
-        loop {
-            let mut next = safe.clone();
-            for state in self.product.ids() {
-                let index = state.index();
-                if safe[index]
-                    && !self.product.decided.iter().any(|(id, _)| *id == state)
-                    && !self.choices[index]
-                        .iter()
-                        .any(|choice| choice.edges.iter().all(|edge| safe[edge.to.index()]))
-                {
-                    next[index] = false;
-                }
-            }
-            if next == safe {
-                break;
-            }
-            safe = next;
-        }
+    pub fn can_avoid_target(
+        &self,
+        target: &[bool],
+        item: &ItemExec<'_>,
+    ) -> Result<Vec<bool>, UnboundedError> {
+        self.can_avoid_target_with_blocked(target, None, item)
+    }
+
+    fn can_avoid_target_with_blocked(
+        &self,
+        target: &[bool],
+        blocked: Option<&[bool]>,
+        item: &ItemExec<'_>,
+    ) -> Result<Vec<bool>, UnboundedError> {
+        let safe = self.safe_avoid_target(target, blocked, item)?;
         // A finite positive-probability path into the safe set suffices;
         // other successors need not themselves permit target avoidance.
         let mut reachable = safe.clone();
         loop {
             let mut next = reachable.clone();
             for state in self.product.ids() {
+                poll(item)?;
                 let index = state.index();
                 if !target[index]
                     && !reachable[index]
@@ -2038,49 +2032,30 @@ fn evaluate_reward_policy(
     item: &ItemExec<'_>,
 ) -> Result<Vec<ExtRational>, UnboundedError> {
     let policy_infinite = policy_infinite_states(graph, target, infinite, policy, item)?;
-    let transient = (0..fixed.len())
-        .filter(|index| fixed[*index].is_none() && !policy_infinite[*index])
-        .collect::<Vec<_>>();
-    let mut positions = vec![None; fixed.len()];
-    for (position, state) in transient.iter().copied().enumerate() {
-        positions[state] = Some(position);
-    }
-    let one = item.one()?;
     let zero = item.zero()?;
-    let mut matrix = dense_system(transient.len(), dense, item)?;
-    for (row, state) in transient.iter().copied().enumerate() {
-        matrix[row][row] = one.clone();
-        let choice_index = policy[state].ok_or(UnboundedError::MissingAction)?;
-        let choice = graph.choices[state]
-            .get(choice_index)
-            .ok_or(UnboundedError::MissingAction)?;
-        for edge in &choice.edges {
-            let earned = reward_value(edge, reward, item)?;
-            let paid = item.mul(&edge.probability, &earned)?;
-            matrix[row][transient.len()] = item.add(&matrix[row][transient.len()], &paid)?;
-            if !target[edge.to.index()] && !policy_infinite[edge.to.index()] {
-                if let Some(column) = positions[edge.to.index()] {
-                    matrix[row][column] = item.sub(&matrix[row][column], &edge.probability)?;
-                }
-            }
-        }
-    }
-    let solved = solve_linear(matrix, dense, item)?;
-    let mut values = fixed
+    let boundary = fixed
         .iter()
-        .enumerate()
-        .map(|(state, value)| {
-            if policy_infinite[state] {
-                ExtRational::PlusInfinity
+        .zip(&policy_infinite)
+        .map(|(value, infinite)| {
+            if *infinite {
+                Some(zero.clone())
             } else {
-                ExtRational::Finite(value.clone().unwrap_or_else(|| zero.clone()))
+                value.clone()
             }
         })
         .collect::<Vec<_>>();
-    for (position, state) in transient.into_iter().enumerate() {
-        values[state] = ExtRational::Finite(solved[position].clone());
-    }
-    Ok(values)
+    let values = solve_policy_components(graph, boundary, policy, Some(reward), dense, item)?;
+    Ok(values
+        .into_iter()
+        .zip(policy_infinite)
+        .map(|(value, infinite)| {
+            if infinite {
+                ExtRational::PlusInfinity
+            } else {
+                ExtRational::Finite(value)
+            }
+        })
+        .collect())
 }
 
 fn policy_infinite_states(
@@ -2204,46 +2179,131 @@ fn evaluate_policy(
     dense: Dense,
     item: &ItemExec<'_>,
 ) -> Result<Vec<Q>, UnboundedError> {
-    let count = fixed.len();
-    let transient = (0..count)
-        .filter(|index| fixed[*index].is_none())
-        .collect::<Vec<_>>();
-    let mut positions = vec![None; count];
-    for (position, state) in transient.iter().copied().enumerate() {
-        positions[state] = Some(position);
+    solve_policy_components(graph, fixed.to_vec(), policy, None, dense, item)
+}
+
+/// Evaluate a selected action per state. The condensation order makes all
+/// external continuations known before a component is solved. Acyclic rows
+/// need one substitution, while a residual cycle needs its own exact system.
+#[implements("FR-198-AC-2", "FR-203-AC-28")]
+fn solve_policy_components(
+    graph: &Graph<'_>,
+    mut values: Vec<Option<Q>>,
+    policy: &[Option<usize>],
+    reward: Option<&str>,
+    dense: Dense,
+    item: &ItemExec<'_>,
+) -> Result<Vec<Q>, UnboundedError> {
+    let count = graph.choices.len();
+    let bytes = count
+        .checked_mul(std::mem::size_of::<Option<&Choice<'_>>>() + std::mem::size_of::<usize>())
+        .and_then(|bytes| u64::try_from(bytes).ok());
+    if bytes.is_none_or(|bytes| bytes > dense.max_bytes) {
+        return Err(UnboundedError::MaxWorkingBytes);
     }
+    let mut selected = Vec::new();
+    selected
+        .try_reserve_exact(count)
+        .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+    for (state, choices) in graph.choices.iter().enumerate() {
+        poll(item)?;
+        let choice = if values[state].is_some() {
+            None
+        } else {
+            let action = policy[state].ok_or(UnboundedError::MissingAction)?;
+            Some(choices.get(action).ok_or(UnboundedError::MissingAction)?)
+        };
+        selected.push(choice);
+    }
+    let groups = fsl_engine_kernel::model_check::scc::try_component_groups(
+        count,
+        |state, next| Some(selected[state]?.edges.get(next)?.to.index()),
+        &mut || poll(item),
+    )?;
+    let mut local = vec![usize::MAX; count];
     let one = item.one()?;
-    let zero = item.zero()?;
-    let mut matrix = dense_system(transient.len(), dense, item)?;
-    for (row, state) in transient.iter().copied().enumerate() {
-        matrix[row][row] = one.clone();
-        let choice_index = policy[state].ok_or(UnboundedError::MissingAction)?;
-        let choice = graph.choices[state]
-            .get(choice_index)
-            .ok_or(UnboundedError::MissingAction)?;
-        for edge in &choice.edges {
-            match fixed[edge.to.index()].as_ref() {
-                Some(value) => {
+    for group in groups.into_iter().rev() {
+        if let [state] = group.as_slice() {
+            let Some(choice) = selected[*state] else {
+                continue;
+            };
+            if choice.edges.iter().all(|edge| edge.to.index() != *state) {
+                values[*state] = Some(substitute_policy_row(choice, &values, reward, dense, item)?);
+                continue;
+            }
+        }
+        for (index, state) in group.iter().copied().enumerate() {
+            local[state] = index;
+        }
+        let mut system = SparseSystem::new(group.len(), dense, item)?;
+        for (row, state) in group.iter().copied().enumerate() {
+            system.update(row, row, &one, false, None, item)?;
+            let choice = selected[state].ok_or(UnboundedError::MissingAction)?;
+            for edge in &choice.edges {
+                poll(item)?;
+                let destination = edge.to.index();
+                let column = local[destination];
+                if column != usize::MAX {
+                    system.update(row, column, &edge.probability, true, None, item)?;
+                } else {
+                    let value = values[destination]
+                        .as_ref()
+                        .ok_or(UnboundedError::InvalidState)?;
                     let term = item.mul(&edge.probability, value)?;
-                    matrix[row][transient.len()] =
-                        item.add(&matrix[row][transient.len()], &term)?;
+                    system.add_rhs(row, &term, item)?;
                 }
-                None => {
-                    let column = positions[edge.to.index()].ok_or(UnboundedError::InvalidState)?;
-                    matrix[row][column] = item.sub(&matrix[row][column], &edge.probability)?;
+                if let Some(reward) = reward {
+                    let earned = reward_value(edge, reward, item)?;
+                    let term = item.mul(&edge.probability, &earned)?;
+                    system.add_rhs(row, &term, item)?;
                 }
             }
         }
+        for (state, value) in group.into_iter().zip(solve_sparse(system, dense, item)?) {
+            local[state] = usize::MAX;
+            values[state] = Some(value);
+        }
     }
-    let solved = solve_linear(matrix, dense, item)?;
-    let mut values = fixed
-        .iter()
-        .map(|value| value.clone().unwrap_or_else(|| zero.clone()))
-        .collect::<Vec<_>>();
-    for (position, state) in transient.into_iter().enumerate() {
-        values[state] = solved[position].clone();
+    values
+        .into_iter()
+        .map(|value| value.ok_or(UnboundedError::InvalidState))
+        .collect()
+}
+
+fn substitute_policy_row(
+    choice: &Choice<'_>,
+    values: &[Option<Q>],
+    reward: Option<&str>,
+    dense: Dense,
+    item: &ItemExec<'_>,
+) -> Result<Q, UnboundedError> {
+    poll(item)?;
+    // A single successor therefore carries the entire continuation as-is.
+    if reward.is_none() {
+        if let [edge] = choice.edges.as_slice() {
+            if is_one(&edge.probability) {
+                let value = values[edge.to.index()]
+                    .as_ref()
+                    .ok_or(UnboundedError::InvalidState)?;
+                return check_dense_result(dense, value.clone());
+            }
+        }
     }
-    Ok(values)
+    let mut result = item.zero()?;
+    for edge in &choice.edges {
+        poll(item)?;
+        let value = values[edge.to.index()]
+            .as_ref()
+            .ok_or(UnboundedError::InvalidState)?;
+        let term = item.mul(&edge.probability, value)?;
+        result = item.add(&result, &term)?;
+        if let Some(reward) = reward {
+            let earned = reward_value(edge, reward, item)?;
+            let term = item.mul(&edge.probability, &earned)?;
+            result = item.add(&result, &term)?;
+        }
+    }
+    check_dense_result(dense, result)
 }
 
 /// Poll the item's cancellation and deadline without counting a visit.
@@ -2325,6 +2385,339 @@ fn solve_linear(
     Ok(solution)
 }
 
+/// A sparse augmented policy system. Rows keep sorted `(column, value)`
+/// entries so exact elimination has deterministic traversal and can account
+/// for fill-in as it appears.
+struct SparseSystem {
+    rows: Vec<Vec<(usize, Q)>>,
+    columns: Vec<Vec<usize>>,
+    rhs: Vec<Q>,
+    dense: Dense,
+    base_bytes: usize,
+    row_entry_capacity: usize,
+    column_entry_capacity: usize,
+}
+
+impl SparseSystem {
+    fn new(size: usize, dense: Dense, item: &ItemExec<'_>) -> Result<Self, UnboundedError> {
+        let base = size
+            .checked_mul(2 * std::mem::size_of::<Vec<(usize, Q)>>() + 2 * std::mem::size_of::<Q>())
+            .ok_or(UnboundedError::MaxWorkingBytes)?;
+        if u64::try_from(base).map_or(true, |bytes| bytes > dense.max_bytes) {
+            return Err(UnboundedError::MaxWorkingBytes);
+        }
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(size)
+            .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+        rows.resize_with(size, Vec::new);
+        let mut columns = Vec::new();
+        columns
+            .try_reserve_exact(size)
+            .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+        columns.resize_with(size, Vec::new);
+        let mut rhs = Vec::new();
+        rhs.try_reserve_exact(size)
+            .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+        for _ in 0..size {
+            rhs.push(item.zero()?);
+        }
+        let base_bytes = rows
+            .capacity()
+            .checked_mul(std::mem::size_of::<Vec<(usize, Q)>>())
+            .and_then(|bytes| {
+                columns
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<Vec<usize>>())
+                    .and_then(|columns| bytes.checked_add(columns))
+            })
+            .and_then(|bytes| {
+                rhs.capacity()
+                    .checked_mul(std::mem::size_of::<Q>())
+                    .and_then(|rhs| bytes.checked_add(rhs))
+            })
+            .and_then(|bytes| {
+                size.checked_mul(std::mem::size_of::<Q>())
+                    .and_then(|solution| bytes.checked_add(solution))
+            })
+            .ok_or(UnboundedError::MaxWorkingBytes)?;
+        if u64::try_from(base_bytes).map_or(true, |bytes| bytes > dense.max_bytes) {
+            return Err(UnboundedError::MaxWorkingBytes);
+        }
+        Ok(Self {
+            rows,
+            columns,
+            rhs,
+            dense,
+            base_bytes,
+            row_entry_capacity: 0,
+            column_entry_capacity: 0,
+        })
+    }
+
+    fn storage_bytes(&self) -> Result<usize, UnboundedError> {
+        self.row_entry_capacity
+            .checked_mul(std::mem::size_of::<(usize, Q)>())
+            .and_then(|entries| {
+                self.column_entry_capacity
+                    .checked_mul(std::mem::size_of::<usize>())
+                    .and_then(|columns| entries.checked_add(columns))
+            })
+            .and_then(|entries| self.base_bytes.checked_add(entries))
+            .ok_or(UnboundedError::MaxWorkingBytes)
+    }
+
+    fn reserve_entry(&mut self, row: usize, column: usize) -> Result<(), UnboundedError> {
+        let row_growth = self.rows[row].len() == self.rows[row].capacity();
+        let column_growth = self.columns[column].len() == self.columns[column].capacity();
+        let predicted = self
+            .storage_bytes()?
+            .checked_add(if row_growth {
+                std::mem::size_of::<(usize, Q)>()
+            } else {
+                0
+            })
+            .and_then(|bytes| {
+                bytes.checked_add(if column_growth {
+                    std::mem::size_of::<usize>()
+                } else {
+                    0
+                })
+            })
+            .ok_or(UnboundedError::MaxWorkingBytes)?;
+        if u64::try_from(predicted).map_or(true, |bytes| bytes > self.dense.max_bytes) {
+            return Err(UnboundedError::MaxWorkingBytes);
+        }
+        if self.rows[row].len() == self.rows[row].capacity() {
+            let before = self.rows[row].capacity();
+            self.rows[row]
+                .try_reserve_exact(1)
+                .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+            let increase = self.rows[row]
+                .capacity()
+                .checked_sub(before)
+                .ok_or(UnboundedError::MaxWorkingBytes)?;
+            self.row_entry_capacity = self
+                .row_entry_capacity
+                .checked_add(increase)
+                .ok_or(UnboundedError::MaxWorkingBytes)?;
+        }
+        if self.columns[column].len() == self.columns[column].capacity() {
+            let before = self.columns[column].capacity();
+            self.columns[column]
+                .try_reserve_exact(1)
+                .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+            let increase = self.columns[column]
+                .capacity()
+                .checked_sub(before)
+                .ok_or(UnboundedError::MaxWorkingBytes)?;
+            self.column_entry_capacity = self
+                .column_entry_capacity
+                .checked_add(increase)
+                .ok_or(UnboundedError::MaxWorkingBytes)?;
+        }
+        if u64::try_from(self.storage_bytes()?).map_or(true, |bytes| bytes > self.dense.max_bytes) {
+            return Err(UnboundedError::MaxWorkingBytes);
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, row: usize, column: usize) {
+        if let Ok(index) = self.rows[row].binary_search_by_key(&column, |(entry, _)| *entry) {
+            self.rows[row].remove(index);
+            if let Ok(index) = self.columns[column].binary_search(&row) {
+                self.columns[column].remove(index);
+            }
+        }
+    }
+
+    fn swap_rows(&mut self, left: usize, right: usize) {
+        if left == right {
+            return;
+        }
+        self.rows.swap(left, right);
+        self.rhs.swap(left, right);
+        for column in 0..self.columns.len() {
+            if self.rows[left]
+                .binary_search_by_key(&column, |(entry, _)| *entry)
+                .is_err()
+                && self.rows[right]
+                    .binary_search_by_key(&column, |(entry, _)| *entry)
+                    .is_err()
+            {
+                continue;
+            }
+            self.remove_column_row(column, left);
+            self.remove_column_row(column, right);
+            if self.rows[left]
+                .binary_search_by_key(&column, |(entry, _)| *entry)
+                .is_ok()
+            {
+                self.insert_column_row(column, left);
+            }
+            if self.rows[right]
+                .binary_search_by_key(&column, |(entry, _)| *entry)
+                .is_ok()
+            {
+                self.insert_column_row(column, right);
+            }
+        }
+    }
+
+    fn remove_column_row(&mut self, column: usize, row: usize) {
+        if let Ok(index) = self.columns[column].binary_search(&row) {
+            self.columns[column].remove(index);
+        }
+    }
+
+    fn insert_column_row(&mut self, column: usize, row: usize) {
+        if let Err(index) = self.columns[column].binary_search(&row) {
+            self.columns[column].insert(index, row);
+        }
+    }
+
+    fn update(
+        &mut self,
+        row: usize,
+        column: usize,
+        value: &Q,
+        subtract: bool,
+        elimination_bound: Option<Dense>,
+        item: &ItemExec<'_>,
+    ) -> Result<(), UnboundedError> {
+        let entries = self.rows.get(row).ok_or(UnboundedError::InvalidState)?;
+        let found = entries.binary_search_by_key(&column, |(column, _)| *column);
+        let next = match (found, subtract) {
+            (Ok(index), true) => item.sub(&entries[index].1, value)?,
+            (Ok(index), false) => item.add(&entries[index].1, value)?,
+            (Err(_), true) => {
+                let zero = item.zero()?;
+                item.sub(&zero, value)?
+            }
+            (Err(_), false) => value.clone(),
+        };
+        // The solve checks each assembled coefficient. During elimination,
+        // every update already belongs to the working system.
+        let next = match elimination_bound {
+            Some(dense) => check_dense_result(dense, next)?,
+            None => next,
+        };
+        match found {
+            Ok(index) if next.is_zero() => {
+                self.rows[row].remove(index);
+                if let Ok(index) = self.columns[column].binary_search(&row) {
+                    self.columns[column].remove(index);
+                }
+            }
+            Ok(index) => self.rows[row][index].1 = next,
+            Err(_) if next.is_zero() => {}
+            Err(index) => {
+                self.reserve_entry(row, column)?;
+                self.rows[row].insert(index, (column, next));
+                self.insert_column_row(column, row);
+            }
+        }
+        Ok(())
+    }
+
+    fn add_rhs(
+        &mut self,
+        row: usize,
+        value: &Q,
+        item: &ItemExec<'_>,
+    ) -> Result<(), UnboundedError> {
+        let current = self.rhs.get(row).ok_or(UnboundedError::InvalidState)?;
+        self.rhs[row] = item.add(current, value)?;
+        Ok(())
+    }
+}
+
+/// Solve a sparse augmented system by exact Gaussian elimination. The
+/// selected policy may contain any supported stochastic row; elimination
+/// materializes fill-in only where the exact equations require it.
+#[implements("FR-203-AC-28")]
+fn solve_sparse(
+    mut system: SparseSystem,
+    dense: Dense,
+    item: &ItemExec<'_>,
+) -> Result<Vec<Q>, UnboundedError> {
+    if system.rows.len() != system.rhs.len() {
+        return Err(UnboundedError::Singular);
+    }
+    let size = system.rows.len();
+    for (row, rhs) in system.rows.iter().zip(&system.rhs) {
+        poll(item)?;
+        if rhs.max_part_bits() > dense.max_rational_bits
+            || row
+                .iter()
+                .any(|(_, value)| value.max_part_bits() > dense.max_rational_bits)
+        {
+            return Err(UnboundedError::MaxRationalBits);
+        }
+    }
+    let zero = item.zero()?;
+    for column in 0..size {
+        let pivot_row = system.columns[column]
+            .iter()
+            .copied()
+            .find(|row| *row >= column)
+            .ok_or(UnboundedError::Singular)?;
+        system.swap_rows(column, pivot_row);
+        let pivot = system.rows[column]
+            .binary_search_by_key(&column, |(entry, _)| *entry)
+            .ok()
+            .map(|index| system.rows[column][index].1.clone())
+            .ok_or(UnboundedError::Singular)?;
+        let pivot_len = system.rows[column].len();
+        let mut row_cursor = system.columns[column].partition_point(|row| *row <= column);
+        while let Some(row) = system.columns[column].get(row_cursor).copied() {
+            #[cfg(feature = "test-support")]
+            let _poll = PivotPoll::enter();
+            poll(item)?;
+            let Ok(index) = system.rows[row].binary_search_by_key(&column, |(entry, _)| *entry)
+            else {
+                row_cursor += 1;
+                continue;
+            };
+            let factor = check_dense_result(
+                dense,
+                item.div(&system.rows[row][index].1, &pivot)?
+                    .ok_or(UnboundedError::Singular)?,
+            )?;
+            for entry in 0..pivot_len {
+                let (target_column, pivot_value) = system.rows[column][entry].clone();
+                if target_column <= column {
+                    continue;
+                }
+                let scaled = check_dense_result(dense, item.mul(&factor, &pivot_value)?)?;
+                system.update(row, target_column, &scaled, true, Some(dense), item)?;
+            }
+            let scaled_rhs = check_dense_result(dense, item.mul(&factor, &system.rhs[column])?)?;
+            system.rhs[row] = check_dense_result(dense, item.sub(&system.rhs[row], &scaled_rhs)?)?;
+            system.remove(row, column);
+        }
+    }
+    let mut solution = vec![zero; size];
+    for row in (0..size).rev() {
+        poll(item)?;
+        let mut value = system.rhs[row].clone();
+        for (column, coefficient) in system.rows[row].iter().filter(|(column, _)| *column > row) {
+            let product = check_dense_result(dense, item.mul(coefficient, &solution[*column])?)?;
+            value = check_dense_result(dense, item.sub(&value, &product)?)?;
+        }
+        let diagonal = system.rows[row]
+            .binary_search_by_key(&row, |(column, _)| *column)
+            .ok()
+            .map(|index| system.rows[row][index].1.clone())
+            .ok_or(UnboundedError::Singular)?;
+        solution[row] = check_dense_result(
+            dense,
+            item.div(&value, &diagonal)?
+                .ok_or(UnboundedError::Singular)?,
+        )?;
+    }
+    Ok(solution)
+}
+
 fn check_dense_result(dense: Dense, value: Q) -> Result<Q, UnboundedError> {
     if value.max_part_bits() > dense.max_rational_bits {
         Err(UnboundedError::MaxRationalBits)
@@ -2367,6 +2760,14 @@ fn choice_value(
     values: &[Q],
     item: &ItemExec<'_>,
 ) -> Result<Q, UnboundedError> {
+    if let [edge] = choice.edges.as_slice() {
+        if is_one(&edge.probability) {
+            return values
+                .get(edge.to.index())
+                .cloned()
+                .ok_or(UnboundedError::InvalidState);
+        }
+    }
     let mut sum = item.zero()?;
     for edge in &choice.edges {
         let value = values

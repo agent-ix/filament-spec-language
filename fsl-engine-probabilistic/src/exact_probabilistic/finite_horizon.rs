@@ -22,6 +22,9 @@ use filament_checked::model::probabilistic::Bound;
 use fsl_eval::probabilistic::MonitorState;
 use ix_trace_rs::implements;
 
+mod stationary;
+pub use stationary::stationary_bounded_roots;
+
 /// The scheduler objective for a bounded claim over every scheduler.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FhObjective {
@@ -2369,6 +2372,61 @@ mod tests {
             panic!("small rational result should remain exact");
         };
         assert_eq!(values[0], kit.rational(1, 3));
+    }
+
+    #[trace("FR-197-AC-1", "FR-197-AC-4")]
+    #[test]
+    fn stationary_bounded_roots_preserve_duplicate_mass_and_root_order() {
+        let kit = Kit::new();
+        let mut product = kit.product();
+        product.states.push(product.states[2].clone());
+        product.states[3].model = vec![3];
+        product.decided = vec![
+            (ProbStateId(2), MonitorVerdict::Accept),
+            (ProbStateId(3), MonitorVerdict::Reject),
+        ];
+        product.initial = vec![
+            (0, None, ProbStateId(0)),
+            (1, None, ProbStateId(1)),
+            (2, None, ProbStateId(0)),
+        ];
+        let edge = |from, to, numerator, denominator| {
+            kit.edge(
+                from,
+                ProductAction::TerminalStutter,
+                to,
+                kit.rational(numerator, denominator),
+                kit.rational(0, 1),
+            )
+        };
+        product.edges = vec![
+            edge(0, 1, 1, 4),
+            edge(0, 1, 1, 4),
+            edge(0, 3, 1, 2),
+            edge(1, 2, 1, 2),
+            edge(1, 3, 1, 2),
+        ];
+        let roots = stationary_bounded_roots(&product, 64, kit.item)
+            .expect("complete DTMC")
+            .expect("constant survival mass");
+        assert_eq!(
+            roots,
+            vec![kit.rational(1, 4), kit.rational(1, 2), kit.rational(1, 4)]
+        );
+        assert!(stationary_bounded_roots(&product, 2, kit.item)
+            .expect("ordinary induction can try its interval")
+            .is_none());
+
+        product.edges[3].probability = kit.rational(1, 3);
+        product.edges[4].probability = kit.rational(2, 3);
+        assert!(stationary_bounded_roots(&product, 64, kit.item)
+            .expect("mass is valid")
+            .is_none());
+        product.edges[4].probability = kit.rational(1, 3);
+        assert!(matches!(
+            stationary_bounded_roots(&product, 64, kit.item),
+            Err(FhError::InvalidProbability)
+        ));
     }
 
     /// Trace: TC-632

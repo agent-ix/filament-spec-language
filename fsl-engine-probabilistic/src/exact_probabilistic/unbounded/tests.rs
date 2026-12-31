@@ -103,6 +103,35 @@ fn graph(kind: ProductKind, edges: Vec<ProbEdge>) -> ProbProduct {
     }
 }
 
+fn long_deterministic_chain(states: usize) -> ProbProduct {
+    let mut edges = (0..states.saturating_sub(1))
+        .map(|state| edge(state, state + 1, one()))
+        .collect::<Vec<_>>();
+    if states > 0 {
+        edges.push(edge(states - 1, states - 1, one()));
+    }
+    ProbProduct {
+        states: (0..states)
+            .map(|state| ProbKey {
+                binding: None,
+                activation_binding: None,
+                model: state.to_le_bytes().to_vec(),
+                monitor: None,
+                accumulator: None,
+                pending: None,
+                certificate_state: None,
+            })
+            .collect(),
+        kind: ProductKind::Dtmc,
+        edges,
+        initial: Vec::new(),
+        decided: Vec::new(),
+        labels: Vec::new(),
+        fairness_operations: Vec::new(),
+        fairness: Vec::new(),
+    }
+}
+
 fn edge(from: usize, to: usize, probability: Q) -> ProbEdge {
     ProbEdge {
         from: ProbStateId(from),
@@ -890,6 +919,152 @@ fn policy_evaluation_stops_at_the_working_storage_limit() {
         &item(),
     );
     assert!(decided.is_ok(), "{:?}", decided.err());
+}
+
+/// A 10k-state sparse chain fits beneath the 1 GiB working-storage ceiling,
+/// while its equivalent dense system is refused. A stochastic cyclic system
+/// also exercises fill-in during sparse elimination.
+#[trace("FR-203-AC-28")]
+#[test]
+fn policy_evaluation_uses_sparse_exact_storage_for_stochastic_and_long_rows() {
+    let states = 10_001;
+    let product = long_deterministic_chain(states);
+    let mut target = vec![false; states];
+    target[states - 1] = true;
+    let mut limits = ExactProbLimits::default();
+    limits.document.storage_bytes = 1_u64 << 30;
+    assert!(matches!(
+        dense_system(
+            states - 1,
+            Dense {
+                max_bytes: limits.document.storage_bytes,
+                max_rational_bits: limits.max_rational_bits,
+            },
+            &item(),
+        ),
+        Err(UnboundedError::MaxWorkingBytes)
+    ));
+    let result = decide_reachability(&product, &target, UnboundedObjective::Max, &limits, &item())
+        .expect("the deterministic chain is exact without a dense matrix");
+    assert_eq!(result.values.len(), states);
+    assert!(result
+        .values
+        .iter()
+        .all(|value| *value == ExtRational::Finite(one())));
+
+    let stochastic_cycle = graph(
+        ProductKind::Dtmc,
+        vec![
+            edge(0, 1, ratio(1, 2)),
+            edge(0, 3, ratio(1, 2)),
+            edge(1, 2, ratio(1, 2)),
+            edge(1, 3, ratio(1, 2)),
+            edge(2, 0, ratio(1, 2)),
+            edge(2, 3, ratio(1, 2)),
+            edge(3, 3, one()),
+        ],
+    );
+    let result = decide_reachability(
+        &stochastic_cycle,
+        &[false, false, false, true],
+        UnboundedObjective::Max,
+        &limits,
+        &item(),
+    )
+    .expect("stochastic selected-policy rows solve with exact sparse fill-in");
+    assert_eq!(
+        result.values,
+        vec![
+            ExtRational::Finite(one()),
+            ExtRational::Finite(one()),
+            ExtRational::Finite(one()),
+            ExtRational::Finite(one()),
+        ]
+    );
+
+    let size = 3_usize;
+    let base_bytes =
+        size * (2 * std::mem::size_of::<Vec<(usize, Q)>>() + 2 * std::mem::size_of::<Q>());
+    let dense = |max_bytes| Dense {
+        max_bytes,
+        max_rational_bits: u64::MAX,
+    };
+    assert!(matches!(
+        SparseSystem::new(size, dense(base_bytes as u64 - 1), &item()),
+        Err(UnboundedError::MaxWorkingBytes)
+    ));
+    assert!(SparseSystem::new(size, dense(base_bytes as u64), &item()).is_ok());
+}
+
+#[trace("FR-198-AC-7")]
+#[test]
+fn policy_evaluation_checks_the_assembled_rational() {
+    let product = graph(
+        ProductKind::Dtmc,
+        vec![
+            edge(0, 1, ratio(1, 14)),
+            edge(0, 2, ratio(1, 18)),
+            edge(0, 3, ratio(3, 7)),
+            edge(0, 4, ratio(4, 9)),
+            edge(1, 1, one()),
+            edge(2, 2, one()),
+            edge(3, 3, one()),
+            edge(4, 4, one()),
+        ],
+    );
+    let limits = ExactProbLimits {
+        max_rational_bits: 5,
+        ..ExactProbLimits::default()
+    };
+    let result = decide_reachability(
+        &product,
+        &[false, true, true, true, true],
+        UnboundedObjective::Max,
+        &limits,
+        &item(),
+    )
+    .expect("the assembled right-hand side is one");
+    assert_eq!(result.values[0], ExtRational::Finite(one()));
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-28")]
+#[test]
+fn policy_evaluation_polls_cancellation_during_sparse_elimination() {
+    use std::sync::{Arc, OnceLock};
+
+    let handle = Arc::new(OnceLock::<Cancel>::new());
+    let observer = Arc::downgrade(&handle);
+    let cancel = Cancel::observing(move || {
+        if polling_dense_elimination() {
+            if let Some(handle) = observer.upgrade().and_then(|slot| slot.get().cloned()) {
+                handle.cancel(CancelCause::Requested);
+            }
+        }
+    });
+    assert!(handle.set(cancel.clone()).is_ok());
+    let exec = crate::exact_probabilistic::item::fixture::item_with(cancel, u64::MAX);
+    let product = graph(
+        ProductKind::Dtmc,
+        vec![
+            edge(0, 1, ratio(1, 2)),
+            edge(0, 2, ratio(1, 2)),
+            edge(1, 0, ratio(1, 2)),
+            edge(1, 2, ratio(1, 2)),
+            edge(2, 2, one()),
+        ],
+    );
+    assert!(matches!(
+        decide_reachability(
+            &product,
+            &[false, false, true],
+            UnboundedObjective::Max,
+            &ExactProbLimits::default(),
+            &exec,
+        ),
+        Err(UnboundedError::Stopped(stop))
+            if stop.0.cause == fsl_foundation::stop_record::StopCause::Cancelled
+    ));
 }
 
 /// Trace: FR-203-AC-28. Each of the four dense-system call sites (policy,
