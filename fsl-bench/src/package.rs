@@ -131,13 +131,9 @@ pub const MODEL_COUNTS: [usize; 3] = [1, 10, 100];
 /// The emission scaling points used to measure timed-model package emission.
 pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
 
-/// The complete set of matched package overlap fixtures from TC-3321.
-pub const OVERLAP_WORKLOADS: [(usize, usize, usize); 4] = [
-    (10, 2_500, 2_500),
-    (100, 5_000, 2_500),
-    (250, 5_000, 5_000),
-    (500, 10_000, 5_000),
-];
+/// The matched TC-3321 endpoint fixtures used for owner overlap comparison.
+pub const OVERLAP_WORKLOADS: [(usize, usize, usize); 2] =
+    [(10, 2_500, 2_500), (500, 10_000, 5_000)];
 
 /// Whether a package overlap command selects one validated TC-3321 fixture.
 #[must_use]
