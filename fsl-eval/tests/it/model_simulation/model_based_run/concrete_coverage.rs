@@ -587,7 +587,7 @@ fn guided_selected_walk_executes_and_matches_independent_native_check() {
         &mut route::root(&route::bounds()),
     )
     .expect("the selected ordinal settles through independent native replay");
-    let settled = &suite.product_test_selected_models()[0];
+    let settled = suite.product_test_selected_model(0).unwrap();
     assert_eq!(settled.trace.steps, native.trace.steps);
     assert_eq!(settled.trace.provenance, native.trace.provenance);
     assert_eq!(settled.effects, native.effects);

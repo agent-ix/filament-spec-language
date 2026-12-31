@@ -21,9 +21,10 @@ pub use super::super::super::prepared_walk::guided::{
 use super::super::super::{
     check_model_bounds, draw_model_sample_with_roots_and_memo, finish_drawn_model_sample_timed,
     prepare_model_initial_states, InitialState, ModelFinding, ModelRunView, ModelSampleError,
-    ModelSimState, ModelTrace, ModelTransition, NodeKey, NotSimulated, SampledRuns, StepEffect,
-    ValueType, WalkMemo,
+    ModelSimState, ModelTrace, ModelTransition, NodeKey, NotSimulated, SampledRuns, ValueType,
+    WalkMemo,
 };
+use super::super::SelectedModelWalk;
 use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
 use super::{
@@ -71,16 +72,16 @@ pub struct GuidedModelSuite {
     /// Selected cases in fixed logical window order.
     pub selected: Vec<GuidedCoverageCase>,
     /// Selected native traces for the ordinary model-test oracle.
-    pub(in crate::simulation::model::model_based_test) selected_models: Vec<ModelTrace>,
+    pub(in crate::simulation::model::model_based_test) selected_models: Vec<SelectedModelWalk>,
     /// Typed interruption, with earlier windows retained.
     pub stopped: Option<GuidedSuiteStop>,
 }
 
 #[cfg(feature = "test-support")]
 impl GuidedModelSuite {
-    /// The settled native traces, for comparison with independent replay in tests.
-    pub fn product_test_selected_models(&self) -> &[ModelTrace] {
-        &self.selected_models
+    /// A settled native trace, for comparison with independent replay in tests.
+    pub fn product_test_selected_model(&self, index: usize) -> Option<&ModelTrace> {
+        self.selected_models.get(index).map(|walk| &walk.model)
     }
 }
 
@@ -477,7 +478,7 @@ fn select_window<'s, 'a>(
     for ordinal in range {
         let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;
-        let mut drawn_effects = (!verify_candidates && prepared_initial.is_some()).then(Vec::new);
+        let mut drawn_states = (!verify_candidates && prepared_initial.is_some()).then(Vec::new);
         let (view, trace) = draw_model_sample_with_roots_and_memo(
             system,
             request.coverage.position_limit,
@@ -488,7 +489,7 @@ fn select_window<'s, 'a>(
             Some(memo),
             roots,
             prepared_initial,
-            drawn_effects.as_mut(),
+            drawn_states.as_mut(),
             ctx,
         )
         .map_err(|cause| GuidedSuiteStop::Replay {
@@ -529,7 +530,7 @@ fn select_window<'s, 'a>(
             best_drawn = Some(DrawnCandidate {
                 view: Some(view),
                 trace: Some(trace),
-                drawn_effects,
+                drawn_states,
                 score,
                 replayed: None,
             });
@@ -547,7 +548,7 @@ fn select_window<'s, 'a>(
     };
     let effects_started = measure_timings.then(Instant::now);
     let model =
-        super::super::finish_selected_model_sample(system, view, trace, best.drawn_effects, ctx)
+        super::super::finish_selected_model_sample(system, view, trace, best.drawn_states, ctx)
             .map_err(|cause| GuidedSuiteStop::Replay {
                 ordinal: best.score.ordinal,
                 cause: Box::new(cause),
@@ -561,7 +562,7 @@ fn select_window<'s, 'a>(
 struct DrawnCandidate<'s, 'a> {
     view: Option<ModelRunView<'s, 'a>>,
     trace: Option<crate::simulation::Trace<ModelTransition, ModelFinding>>,
-    drawn_effects: Option<Vec<Option<StepEffect>>>,
+    drawn_states: Option<Vec<ModelSimState>>,
     score: CandidateScore,
     replayed: Option<ReplayedCandidate>,
 }
@@ -583,7 +584,7 @@ impl DrawnCandidate<'_, '_> {
         Self {
             view: None,
             trace: None,
-            drawn_effects: None,
+            drawn_states: None,
             score,
             replayed: Some(candidate),
         }
@@ -692,7 +693,7 @@ struct ReplayedCandidate {
     case: GuidedCoverageCase,
     new_edges: BTreeSet<CatalogEdgeId>,
     new_pairs: BTreeSet<CatalogPairId>,
-    model: ModelTrace,
+    model: SelectedModelWalk,
     extra_edge_bytes: usize,
 }
 
@@ -721,12 +722,15 @@ impl ReplayedCandidate {
             case: score.case,
             new_edges: score.new_edges,
             new_pairs: score.new_pairs,
-            model,
+            model: SelectedModelWalk {
+                model,
+                states: None,
+            },
             extra_edge_bytes: score.extra_edge_bytes,
         })
     }
 
-    fn from_score_parts(score: CandidateScore, model: ModelTrace) -> Self {
+    fn from_score_parts(score: CandidateScore, model: SelectedModelWalk) -> Self {
         Self {
             case: score.case,
             new_edges: score.new_edges,
@@ -745,7 +749,7 @@ impl ReplayedCandidate {
         observed_edges: &mut BTreeSet<Arc<ConcreteModelEdge>>,
         observed_pairs: &mut BTreeSet<super::ConcreteModelPair>,
         selected: &mut Vec<GuidedCoverageCase>,
-        selected_models: &mut Vec<ModelTrace>,
+        selected_models: &mut Vec<SelectedModelWalk>,
         remaining: &mut usize,
         catalog: &PreparedTransitionCatalog<'_>,
         coverage_index: &mut CoverageIndex,

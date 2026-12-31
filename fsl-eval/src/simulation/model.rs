@@ -8521,7 +8521,7 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
     memo: Option<&WalkMemo>,
     roots: &[(NodeKey, Vec<u32>, &ValueType)],
     prepared_initial: Option<&[InitialState<ModelSimState>]>,
-    mut drawn_effects: Option<&mut Vec<Option<StepEffect>>>,
+    mut drawn_states: Option<&mut Vec<ModelSimState>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     let mut view = ModelRunView::new(system, omitted_clause);
@@ -8573,8 +8573,8 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
             initial,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
             |state| {
-                if let Some(effects) = drawn_effects.as_deref_mut() {
-                    effects.push(state.reached_by().cloned());
+                if let Some(states) = drawn_states.as_deref_mut() {
+                    states.push(state.clone());
                 }
             },
             &mut *ctx,

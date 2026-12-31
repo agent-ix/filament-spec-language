@@ -65,7 +65,7 @@ use super::{
     ModelOperationCoverageLimit, ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
     ModelOperationCoverageSummaryStatus, ModelPartitionStatus, ModelPartitionUncoveredReason,
     ModelRunView, ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest,
-    ModelStoppedBy, ModelSystem, ModelTrace, StepEffect,
+    ModelStoppedBy, ModelSystem, ModelTrace,
 };
 use super::{
     AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind, NoClaimInstances,
@@ -1301,29 +1301,41 @@ fn run_model_subject(
     Ok((result, guided_result))
 }
 
+/// The selected walk and its private native observations, retained through
+/// this same request's ordinary model test. Shrink candidates have no draw
+/// observations and must be replayed.
+#[derive(Clone, Debug)]
+struct SelectedModelWalk {
+    model: ModelTrace,
+    states: Option<std::sync::Arc<[ModelSimState]>>,
+}
+
 /// Settle the selected native draw with the effects of its actual successors.
 /// Requests without a prepared draw still use the ordinary effects path.
 #[implements("FR-1074-AC-3")]
-pub(super) fn finish_selected_model_sample(
+fn finish_selected_model_sample(
     system: &ModelSystem<'_>,
     view: ModelRunView<'_, '_>,
     trace: Trace<ModelTransition, ModelFinding>,
-    drawn_effects: Option<Vec<Option<StepEffect>>>,
+    drawn_states: Option<Vec<ModelSimState>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelTrace, ModelSampleError> {
-    let effects = if let Some(drawn_effects) = drawn_effects {
-        let mut drawn_effects = drawn_effects.into_iter();
+) -> Result<SelectedModelWalk, ModelSampleError> {
+    let effects = if let Some(states) = drawn_states.as_ref() {
         trace
             .steps
             .iter()
             .enumerate()
             .map(|(index, step)| {
-                drawn_effects.next().flatten().ok_or_else(|| {
-                    ModelSampleError::Replay(ReplayError::MissingTransition {
-                        step: index,
-                        transition: step.transition.clone(),
+                states
+                    .get(index + 1)
+                    .and_then(ModelSimState::reached_by)
+                    .cloned()
+                    .ok_or_else(|| {
+                        ModelSampleError::Replay(ReplayError::MissingTransition {
+                            step: index,
+                            transition: step.transition.clone(),
+                        })
                     })
-                })
             })
             .collect::<Result<Vec<_>, _>>()?
     } else {
@@ -1347,12 +1359,15 @@ pub(super) fn finish_selected_model_sample(
             .map(|p| (p.sampler.clone(), p.seed, p.trace)),
         max_states: None,
     };
-    Ok(ModelTrace {
-        initial_context,
-        trace,
-        effects,
-        attempted: None,
-        boundary_partitions,
+    Ok(SelectedModelWalk {
+        model: ModelTrace {
+            initial_context,
+            trace,
+            effects,
+            attempted: None,
+            boundary_partitions,
+        },
+        states: drawn_states.map(std::sync::Arc::from),
     })
 }
 
@@ -1734,7 +1749,7 @@ fn run_model_based_state_invariant_with_selected(
     max_value_bits: Option<u64>,
     position_limit: u64,
     reachability_limits: ExplorationLimits,
-    selected: Option<Vec<ModelTrace>>,
+    selected: Option<Vec<SelectedModelWalk>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     validate_limits(max_cases, max_trace_length)?;
@@ -1768,7 +1783,7 @@ fn run_model_based_state_invariant_with_selected(
         selected,
         &RunStops::default(),
         &detail,
-        |trace, _, ctx| invariant_result(system, trace, clause, &detail, ctx),
+        |trace, states, _, ctx| invariant_result(system, trace, states, clause, &detail, ctx),
         ctx,
     )
 }
@@ -1858,7 +1873,7 @@ fn run_model_based_test_with_system_and_admission(
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
     include_contract_evidence: bool,
-    guided_models: Option<Vec<ModelTrace>>,
+    guided_models: Option<Vec<SelectedModelWalk>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let outcome = dispatch_model_based_test(
@@ -2099,7 +2114,7 @@ fn dispatch_model_based_test(
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
     include_contract_evidence: bool,
-    guided_models: Option<Vec<ModelTrace>>,
+    guided_models: Option<Vec<SelectedModelWalk>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     if let Some(checked) = system
@@ -3178,7 +3193,7 @@ fn run_model_based_temporal_clause(
     position_limit: u64,
     reachability_limits: ExplorationLimits,
     step_cut: Option<u64>,
-    selected: Option<Vec<ModelTrace>>,
+    selected: Option<Vec<SelectedModelWalk>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     system.reset_value_bound_cuts();
@@ -3199,7 +3214,7 @@ fn run_model_based_temporal_clause(
         selected,
         &RunStops::default(),
         &detail,
-        |trace, truncated, ctx| temporal_result(system, clause, trace, truncated, &detail, ctx),
+        |trace, _, truncated, ctx| temporal_result(system, clause, trace, truncated, &detail, ctx),
         ctx,
     )
 }
@@ -3220,7 +3235,7 @@ fn run_model_based_contract_clause(
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     include_contract_evidence: bool,
-    selected: Option<Vec<ModelTrace>>,
+    selected: Option<Vec<SelectedModelWalk>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let identity = clause.identity.clone();
@@ -3291,7 +3306,7 @@ fn run_model_based_contract_clause(
         selected,
         &stops,
         &detail,
-        |trace, _, ctx| {
+        |trace, _, _, ctx| {
             contract_result(
                 system,
                 clause,
@@ -3332,14 +3347,19 @@ fn run_model_based_with_oracle<F>(
     omitted_clause: Option<NodeKey>,
     partition_cases: Option<Vec<PartitionRunCase>>,
     step_cut: Option<u64>,
-    selected_traces: Option<Vec<ModelTrace>>,
+    selected_traces: Option<Vec<SelectedModelWalk>>,
     stops: &RunStops,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
     mut oracle: F,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError>
 where
-    F: FnMut(&ModelTrace, bool, &mut EvalContext<'_>) -> Result<CaseResult, ModelBasedTestError>,
+    F: FnMut(
+        &ModelTrace,
+        Option<&[ModelSimState]>,
+        bool,
+        &mut EvalContext<'_>,
+    ) -> Result<CaseResult, ModelBasedTestError>,
 {
     let outcome = (|| {
         if let Err(stop) =
@@ -3419,7 +3439,7 @@ where
                 )?;
                 // A partition trace belongs to a contract clause, whose checks
                 // each read one step, so it is never read as truncated.
-                let result = oracle(&trace, false, ctx)?;
+                let result = oracle(&trace, None, false, ctx)?;
                 if matches!(result, CaseResult::Pass | CaseResult::Fail(_)) {
                     cover_trace_partitions(
                         system,
@@ -3427,6 +3447,7 @@ where
                         &mut partitions,
                         current_case,
                         omitted_clause.as_ref(),
+                        None,
                         ctx,
                     )?;
                 }
@@ -3464,7 +3485,7 @@ where
                             system,
                             &trace,
                             omitted_clause.clone(),
-                            |candidate, ctx| match oracle(candidate, false, ctx) {
+                            |candidate, ctx| match oracle(candidate, None, false, ctx) {
                                 Ok(CaseResult::Fail(candidate_disposition)) => {
                                     candidate_disposition == disposition
                                 }
@@ -3479,7 +3500,7 @@ where
                         if let Some(run_error) = error {
                             return Err(run_error);
                         }
-                        oracle(&minimized, false, ctx)?;
+                        oracle(&minimized, None, false, ctx)?;
                         trace_evidence = detail.take();
                         counterexample_disposition = Some(disposition);
                         counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
@@ -3504,22 +3525,31 @@ where
             }
             let current_case = selected_trace
                 .as_ref()
-                .and_then(|trace| trace.trace.provenance.as_ref())
+                .and_then(|walk| walk.model.trace.provenance.as_ref())
                 .map_or(case_index, |provenance| provenance.trace);
             case_index = case_index.saturating_add(1);
             counts.generated = counts.generated.saturating_add(1);
-            let mut trace = match selected_trace {
-                Some(trace) => trace,
-                None => sample_model_with_omitted_clause(
-                    system,
-                    position_limit,
-                    sampler,
-                    (seed, current_case),
-                    max_trace_length,
-                    omitted_clause.clone(),
-                    ctx,
-                )?,
+            let (mut trace, drawn_states) = match selected_trace {
+                Some(walk) => (walk.model, walk.states),
+                None => (
+                    sample_model_with_omitted_clause(
+                        system,
+                        position_limit,
+                        sampler,
+                        (seed, current_case),
+                        max_trace_length,
+                        omitted_clause.clone(),
+                        ctx,
+                    )?,
+                    None,
+                ),
             };
+            // The ordinary draw used the complete scalar relation. A
+            // contract oracle that omits a clause, or a separately bounded
+            // value domain, still needs its own reconstruction.
+            let drawn_states = drawn_states
+                .as_deref()
+                .filter(|_| omitted_clause.is_none() && max_value_bits.is_none());
             trace.initial_context.max_states = Some(reachability_limits.max_states);
             if let Some(sample) = &trace.trace.provenance {
                 provenance.push(ModelBasedCaseProvenance {
@@ -3560,7 +3590,7 @@ where
                 stops,
                 ctx,
             )?;
-            let outcome = oracle(&trace, truncated, ctx)?;
+            let outcome = oracle(&trace, drawn_states, truncated, ctx)?;
             if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
                 cover_trace_partitions(
                     system,
@@ -3568,6 +3598,7 @@ where
                     &mut partitions,
                     current_case,
                     omitted_clause.as_ref(),
+                    drawn_states,
                     ctx,
                 )?;
             }
@@ -3592,6 +3623,7 @@ where
                         omitted_clause.clone(),
                         |candidate, ctx| match oracle(
                             candidate,
+                            None,
                             truncated || stopped_short(candidate, max_trace_length),
                             ctx,
                         ) {
@@ -3611,6 +3643,7 @@ where
                     }
                     oracle(
                         &minimized,
+                        None,
                         truncated || stopped_short(&minimized, max_trace_length),
                         ctx,
                     )?;
@@ -3799,6 +3832,7 @@ fn cover_trace_partitions(
     partitions: &mut [ModelBoundaryPartition],
     case: u64,
     omitted: Option<&NodeKey>,
+    drawn_states: Option<&[ModelSimState]>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), ModelBasedTestError> {
     for partition in partitions.iter_mut() {
@@ -3849,7 +3883,33 @@ fn cover_trace_partitions(
     if candidates.is_empty() {
         return Ok(());
     }
-    let Some((_, states)) = super::rebuild_model_trace(
+    let states = case_states(system, trace, omitted, drawn_states, ctx)?;
+    for (index, field) in candidates {
+        for state in states.iter() {
+            if state_has_field_value(ctx, state, &field, &partitions[index])? {
+                partitions[index].status = Some(ModelPartitionStatus::Covered { first_case: case });
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read a selected walk's admitted states, or replay a case whose states were
+/// not retained by this native draw. Only the runner supplies retained states.
+#[implements("FR-1074-AC-3")]
+fn case_states<'s>(
+    system: &ModelSystem<'_>,
+    trace: &ModelTrace,
+    omitted: Option<&NodeKey>,
+    drawn_states: Option<&'s [ModelSimState]>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<std::borrow::Cow<'s, [ModelSimState]>, ModelBasedTestError> {
+    if let Some(states) = drawn_states {
+        ctx.bounds().poll().map_err(settled_stop)?;
+        return Ok(std::borrow::Cow::Borrowed(states));
+    }
+    super::rebuild_model_trace(
         system,
         &trace.trace.initial,
         &trace.trace.steps,
@@ -3858,20 +3918,10 @@ fn cover_trace_partitions(
         &trace.initial_context,
         ctx,
     )?
-    else {
-        return Err(ModelBasedTestError::Shrink(
-            ModelShrinkError::NotCounterexample,
-        ));
-    };
-    for (index, field) in candidates {
-        for state in &states {
-            if state_has_field_value(ctx, state, &field, &partitions[index])? {
-                partitions[index].status = Some(ModelPartitionStatus::Covered { first_case: case });
-                break;
-            }
-        }
-    }
-    Ok(())
+    .map(|(_, states)| std::borrow::Cow::Owned(states))
+    .ok_or(ModelBasedTestError::Shrink(
+        ModelShrinkError::NotCounterexample,
+    ))
 }
 
 #[implements("FR-752-AC-22")]
@@ -5414,6 +5464,7 @@ fn value_partition_has_value(
 fn invariant_result(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
+    drawn_states: Option<&[ModelSimState]>,
     clause: &str,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
     ctx: &mut EvalContext<'_>,
@@ -5423,23 +5474,10 @@ fn invariant_result(
         Shared(std::sync::Arc<ClauseOutcome>),
     }
     detail.replace(None);
-    let Some((_, states)) = super::rebuild_model_trace(
-        system,
-        &trace.trace.initial,
-        &trace.trace.steps,
-        trace.trace.provenance.as_ref(),
-        None,
-        &trace.initial_context,
-        ctx,
-    )?
-    else {
-        return Err(ModelBasedTestError::Shrink(
-            ModelShrinkError::NotCounterexample,
-        ));
-    };
+    let states = case_states(system, trace, None, drawn_states, ctx)?;
     let mut failed = false;
     let mut over = None;
-    for state in &states {
+    for state in states.iter() {
         let values: Vec<(ObjectReference, InvariantReading)> = if system.initial_domain {
             system
                 .invariant_values(state, Some(clause), ctx)
