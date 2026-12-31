@@ -4,8 +4,7 @@
 use crate::graph_world::{Field, Model, Operation, World};
 use crate::route::TestRoot;
 use filament_semantic_value::checking::CheckMode;
-use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{BorrowedRelation, ModelSystem};
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink, ValueRef,
 };
@@ -68,7 +67,7 @@ fn typed_world(
     )
 }
 
-#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Debug, Eq, PartialEq)]
 enum Answer {
     Boolean(bool),
     Unsigned(u128),
@@ -76,26 +75,26 @@ enum Answer {
     Member(u128),
 }
 
-#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Debug, Eq, PartialEq)]
 struct Edge {
     label: Vec<u8>,
-    row: Vec<u8>,
+    post_key: Vec<u8>,
     answer: Answer,
 }
 
-struct Capture<'a, 'b> {
-    ctx: &'a EvalContext<'b>,
+struct Capture<'a, 's, 'm> {
+    relation: &'a BorrowedRelation<'s, 'm>,
     hint: u128,
     edges: Vec<Edge>,
 }
 
-impl SuccessorSink for Capture<'_, '_> {
+impl SuccessorSink for Capture<'_, '_, '_> {
     type Error = ExpansionFailure;
 
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), Self::Error> {
         match event {
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
@@ -103,8 +102,11 @@ impl SuccessorSink for Capture<'_, '_> {
                 assert_eq!(step.arguments().len(), 1);
                 let answer = step.result().expect("the operation has a result");
                 self.edges.push(Edge {
-                    label: step.encode_transition(self.ctx).unwrap().to_vec(),
-                    row: step.post_state().bytes().to_vec(),
+                    label: step.encode_transition(eval).unwrap().to_vec(),
+                    post_key: self
+                        .relation
+                        .canonical_key_bytes(step.post_state(), eval)
+                        .unwrap(),
                     answer: match answer {
                         ValueRef::Bool(value) => Answer::Boolean(value),
                         ValueRef::BoundedInteger { lower, offset } => {
@@ -136,7 +138,6 @@ impl SuccessorSink for Capture<'_, '_> {
 fn check(world: &World, hint: u128, answers: [Answer; 2]) {
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let keys = root.exec();
     let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
     let initial = system.initial_states(&ctx).unwrap()[0].clone();
     assert!(matches!(
@@ -175,10 +176,11 @@ fn check(world: &World, hint: u128, answers: [Answer; 2]) {
                 Answer::Member(*rank)
             }
         };
-        let post = system.pack_state(&child, &ctx).unwrap().unwrap();
         expected.push(Edge {
             label: system.shared_transition_key(&label).unwrap().to_vec(),
-            row: post.with_row_bytes(|bytes| bytes.to_vec()).unwrap(),
+            post_key: system
+                .state_key_bytes_with_budget(&child, system.identity_limits(), &ctx)
+                .unwrap(),
             answer,
         });
     }
@@ -188,7 +190,7 @@ fn check(world: &World, hint: u128, answers: [Answer; 2]) {
             let context = relation.context(NativeParentOrdinal(0), row).unwrap();
             let mut scratch = ExpansionScratch::new(&mut []);
             let mut actual = Capture {
-                ctx: &keys,
+                relation: &relation,
                 hint,
                 edges: Vec::new(),
             };
@@ -204,7 +206,7 @@ fn check(world: &World, hint: u128, answers: [Answer; 2]) {
                 .unwrap();
             assert_eq!(choices.len(), 2);
             let mut selected = Capture {
-                ctx: &keys,
+                relation: &relation,
                 hint,
                 edges: Vec::new(),
             };
@@ -214,8 +216,6 @@ fn check(world: &World, hint: u128, answers: [Answer; 2]) {
                     .unwrap();
             }
             assert_eq!(actual.edges, selected.edges);
-            actual.edges.sort();
-            expected.sort();
             assert_eq!(actual.edges, expected);
         })
         .unwrap();
@@ -253,7 +253,6 @@ fn late_result_cannot_escape_the_candidate_bound() {
     request.limits.expansion.max_candidates = 2;
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let keys = root.exec();
     let system = ModelSystem::new(request, &mut ctx).unwrap();
     let initial = system.initial_states(&ctx).unwrap()[0].clone();
     let relation = system
@@ -271,7 +270,7 @@ fn late_result_cannot_escape_the_candidate_bound() {
             let context = relation.context(NativeParentOrdinal(0), row).unwrap();
             let mut scratch = ExpansionScratch::new(&mut []);
             let mut output = Capture {
-                ctx: &keys,
+                relation: &relation,
                 hint: 0,
                 edges: Vec::new(),
             };
@@ -302,7 +301,6 @@ fn failed_guards_count_once_per_binding_without_entering_the_frame() {
         request.limits.expansion.max_candidates = limit;
         let root = TestRoot::new();
         let mut ctx = root.exec();
-        let keys = root.exec();
         let system = ModelSystem::new(request, &mut ctx).unwrap();
         let initial = system.initial_states(&ctx).unwrap()[0].clone();
         let relation = system
@@ -315,7 +313,7 @@ fn failed_guards_count_once_per_binding_without_entering_the_frame() {
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let mut scratch = ExpansionScratch::new(&mut []);
                 let mut output = Capture {
-                    ctx: &keys,
+                    relation: &relation,
                     hint: 0,
                     edges: Vec::new(),
                 };

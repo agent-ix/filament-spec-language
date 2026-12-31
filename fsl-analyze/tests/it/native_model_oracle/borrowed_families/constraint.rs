@@ -146,6 +146,7 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
             relation: &relation,
             parent,
             edges: Vec::new(),
+            parent_findings: Vec::new(),
         });
         let mut root_findings = Vec::new();
         let before = probe.counts();
