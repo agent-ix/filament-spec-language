@@ -38,7 +38,7 @@ impl ProductRows {
     fn matches_row(&self, id: &ModelRowId, row: RowRef<'_>) -> Result<bool, ModelRowError> {
         let retained = self.arena.row(*id)?;
         self.layout
-            .equivalent_rows(retained, self.layout, row)
+            .equivalent_rows(retained, &self.layout, row)
             .map_err(|_| ModelRowError::WrongSchema)
     }
 }
@@ -86,7 +86,7 @@ impl SchemaRows for ProductRows {
         let left = self.arena.row(*left)?;
         let right = other.arena.row(*right)?;
         self.layout
-            .equivalent_rows(left, other.layout, right)
+            .equivalent_rows(left, &other.layout, right)
             .map_err(|_| ModelRowError::WrongSchema)
     }
 }
