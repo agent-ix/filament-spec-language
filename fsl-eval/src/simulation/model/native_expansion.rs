@@ -2244,7 +2244,12 @@ fn native_value_from_ordinal(
             let payload = match ordinal {
                 0 => return Err(malformed()), // Null is a field state, never an argument.
                 1 => None,
-                rank => Some(native_value_from_ordinal(shape.payload(), inner, rank - 2, ctx)?),
+                rank => Some(native_value_from_ordinal(
+                    shape.payload(),
+                    inner,
+                    rank - 2,
+                    ctx,
+                )?),
             };
             let payload_type = shape
                 .payload()
@@ -2274,6 +2279,31 @@ mod range_tests {
         NativeInitialStates, NativePackedParentRow, NativeParentRangeError, NativeStateLayout,
     };
     use ix_trace_rs::trace;
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn optional_parameter_ranks_materialize_only_authored_arguments() {
+        let (bounds, storage) = crate::test_support::context();
+        let ty = ValueType::option(ValueType::Boolean, &bounds, &storage).unwrap();
+        let ctx = EvalContext::route_root_with_owner(&bounds, storage);
+        let domain = NativeValueDomain::Optional {
+            inner: Box::new(NativeValueDomain::Boolean),
+            depth: 1,
+        };
+        let decode = |rank| native_value_from_ordinal(&ty, &domain, rank, &ctx);
+        assert!(decode(0).is_err());
+        for (rank, expected) in [(1, None), (2, Some(false)), (3, Some(true))] {
+            let Ok(Value::Option(value)) = decode(rank) else {
+                panic!("expected option argument at rank {rank}");
+            };
+            assert!(
+                matches!((value.payload(), expected), (None, None))
+                    || matches!((value.payload(), expected),
+                (Some(Value::Boolean(actual)), Some(want)) if *actual == want)
+            );
+        }
+        assert!(decode(4).is_err());
+    }
 
     fn parent(ordinal: u128) -> NativePackedParentRow {
         NativePackedParentRow {

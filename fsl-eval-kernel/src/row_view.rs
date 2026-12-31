@@ -539,7 +539,9 @@ impl RowBuffer {
                 self.issued_for == Some(schema.id()),
             ),
             None if self.payload_locations.is_empty() => {
-                RowRef::try_from_bytes(&self.bytes, schema)
+                let mut row = RowRef::try_from_bytes(&self.bytes, schema)?;
+                row.issued = self.issued_for == Some(schema.id());
+                Ok(row)
             }
             None => Err(RowReadError::InvalidSchema),
         }

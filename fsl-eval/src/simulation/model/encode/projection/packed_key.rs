@@ -205,15 +205,8 @@ mod tests {
     #[trace("FR-120-AC-4", "FR-1097-AC-9")]
     #[test]
     fn packed_option_projection_matches_authored_values() {
-        let (bounds, _) = crate::test_support::context();
-        let ctx = EvalContext::route_root(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-            crate::context::StorageSettings {
-                builder: "storage.builder_bytes",
-                pending: "storage.session_bytes",
-            },
-        );
+        let (bounds, storage) = crate::test_support::context();
+        let ctx = EvalContext::route_root_with_owner(&bounds, storage);
         let domain = NativeValueDomain::Optional {
             inner: Box::new(NativeValueDomain::Boolean),
             depth: 1,

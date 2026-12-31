@@ -10260,6 +10260,20 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn raw_rows_reject_absent_field_payload_and_short_variant_tail() {
+        let option = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage).unwrap()
+        });
+        let layout = two_field_layout(option, false);
+        let sibling = layout.field(layout.schema().field_id(1)).unwrap();
+        let mut bytes = [0; 8];
+        let descriptor = layout.schema.field_descriptors[0];
+        set_row_bit(&mut bytes, descriptor.object_bit_offset, true).unwrap();
+        set_row_bits(&mut bytes, descriptor.bit_offset, 2, 3).unwrap();
+        let raw = RowRef::try_from_bytes(&bytes, layout.schema()).unwrap();
+        assert!(layout.read(raw, &sibling).is_err());
+        assert!(layout.validate(&bytes).is_err());
+        assert!(ModelRowArena::new().intern(raw).is_err());
+
         let optional_layout = two_field_layout(integer_type(0, 7), true);
         let parent = pack(&optional_layout, &two_field_state(None, true))
             .expect("optional sibling row packs");

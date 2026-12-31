@@ -1191,11 +1191,9 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     assert_eq!(summary.charged, expected.len() as u128);
     assert_eq!(summary.pages, expected.len() as u128 + 3);
 
-    let row_schema = system
-        .packed_layout(&setup_ctx)
-        .unwrap()
-        .unwrap()
-        .row_schema();
+    use fsl_eval::simulation::runtime_contract::RowLayout;
+    let layout = system.packed_layout(&setup_ctx).unwrap().unwrap();
+    let row_schema = layout.row_schema();
     let mut row_arena = fsl_eval::simulation::ModelRowArena::try_new()
         .expect("the stored-parent fixture row arena allocates");
     let stored_ids = parents
@@ -1206,12 +1204,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
                 .pad_logical_row(&parent.packed_state)
                 .expect("the logical fixture row pads to the declared stride");
             row_arena
-                .intern(
-                    fsl_eval::simulation::runtime_contract::RowRef::try_from_bytes(
-                        &padded, row_schema,
-                    )
-                    .unwrap(),
-                )
+                .intern(layout.validate(&padded).unwrap())
                 .expect("the packed parent is interned without changing its bytes")
         })
         .collect::<Vec<_>>();
@@ -1335,13 +1328,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
         .pad_logical_row(&parents.rows()[0].packed_state)
         .expect("the wrong-owner fixture row pads");
     let wrong_owner_id = wrong_owner_arena
-        .intern(
-            fsl_eval::simulation::runtime_contract::RowRef::try_from_bytes(
-                &wrong_owner_padded,
-                row_schema,
-            )
-            .unwrap(),
-        )
+        .intern(layout.validate(&wrong_owner_padded).unwrap())
         .expect("the wrong-owner row is interned");
     let wrong_owner_rows = [
         fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
@@ -1590,13 +1577,9 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
         .expect("the parent row pads to the shared stride");
     let row = arena
         .intern(
-            fsl_eval::simulation::runtime_contract::RowRef::try_from_bytes(
+            fsl_eval::simulation::runtime_contract::RowLayout::validate(
+                &*system.packed_layout(&setup_ctx).unwrap().unwrap(),
                 &padded,
-                system
-                    .packed_layout(&setup_ctx)
-                    .unwrap()
-                    .unwrap()
-                    .row_schema(),
             )
             .unwrap(),
         )
@@ -1636,6 +1619,15 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
         let complete = matches!(
             stored.state,
             fsl_eval::simulation::NativeExpansionPageState::Complete
+        );
+        assert!(
+            complete
+                || matches!(
+                    stored.state,
+                    fsl_eval::simulation::NativeExpansionPageState::More
+                ),
+            "unexpected page state {:?}",
+            stored.state
         );
         pages.push(stored);
         if complete {
@@ -2028,6 +2020,15 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         let complete = matches!(
             page.state,
             fsl_eval::simulation::NativeExpansionPageState::Complete
+        );
+        assert!(
+            complete
+                || matches!(
+                    page.state,
+                    fsl_eval::simulation::NativeExpansionPageState::More
+                ),
+            "unexpected page state {:?}",
+            page.state
         );
         pages.push(page);
         if complete {
@@ -2640,13 +2641,9 @@ fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
         .expect("the CPU-owned packed row pads to the shared stride");
     let row = arena
         .intern(
-            fsl_eval::simulation::runtime_contract::RowRef::try_from_bytes(
+            fsl_eval::simulation::runtime_contract::RowLayout::validate(
+                &*system.packed_layout(&setup_ctx).unwrap().unwrap(),
                 &padded_parent,
-                system
-                    .packed_layout(&setup_ctx)
-                    .unwrap()
-                    .unwrap()
-                    .row_schema(),
             )
             .unwrap(),
         )
@@ -2940,13 +2937,9 @@ fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop()
         .expect("the parent is padded according to the binding layout");
     let row = arena
         .intern(
-            fsl_eval::simulation::runtime_contract::RowRef::try_from_bytes(
+            fsl_eval::simulation::runtime_contract::RowLayout::validate(
+                &*system.packed_layout(&setup_ctx).unwrap().unwrap(),
                 &padded_parent,
-                system
-                    .packed_layout(&setup_ctx)
-                    .unwrap()
-                    .unwrap()
-                    .row_schema(),
             )
             .unwrap(),
         )
