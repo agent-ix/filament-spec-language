@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Interpreted actions on checked borrowed rows. The prepared relation owns
+//! Actions on checked borrowed rows. The prepared relation owns
 //! the receiver, field bindings, and the meaning of each candidate index.
 
 mod bind;
@@ -298,6 +298,21 @@ impl TransitionLabel for Label<'_, '_, '_> {
 }
 
 impl BorrowedRelation<'_, '_> {
+    /// Lower the finite action frames already bound to this relation.
+    ///
+    /// A capability decline leaves the original action selection intact.
+    /// The same relation remains the issuer of contexts, effects and choices.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn lower_action_frames(&mut self, ctx: &EvalContext<'_>) -> Result<bool, ExpansionFailure> {
+        let Some(actions) = &mut self.general else {
+            return Ok(false);
+        };
+        if self.root_limits != *ctx.bounds().limits() {
+            return Err(stop(BROKEN));
+        }
+        actions.lower_frames(self.system, &self.layout, ctx)
+    }
+
     /// The original prepared relation's opaque discovery authority.
     pub fn discovery_key(&self) -> crate::simulation::runtime_contract::BorrowedRelationKey {
         crate::simulation::runtime_contract::BorrowedRelationKey(self.binding)

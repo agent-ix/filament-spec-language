@@ -1079,7 +1079,7 @@ impl PackedValueType {
     }
 }
 
-fn checked_type_has_references(
+pub(super) fn checked_type_has_references(
     value_type: &ValueType,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     bounds: &Bounds,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The finite checked relation outside the compiled row specialization.
 
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
@@ -27,6 +27,7 @@ use super::{
 };
 use crate::simulation::runtime_contract::{ChoiceGroupEvent, RowLayout};
 
+mod lowering;
 mod preflight;
 pub(in crate::simulation) use preflight::StagedStep;
 
@@ -44,6 +45,7 @@ struct PreparedAction<'s> {
     radices: Vec<u128>,
     bindings: Range<usize>,
     creation_slots: Vec<CreationSlot>,
+    lowered: Option<triomphe::Arc<lowering::LoweredFrame<'s>>>,
 }
 
 struct CreationSlot {
@@ -255,6 +257,7 @@ impl<'s> PreparedActions<'s> {
                     radices,
                     bindings: next..end,
                     creation_slots,
+                    lowered: None,
                 });
                 next = end;
             }
@@ -263,6 +266,50 @@ impl<'s> PreparedActions<'s> {
             actions,
             frame_stride,
         }))
+    }
+
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub(super) fn lower_frames<'m: 's>(
+        &mut self,
+        system: &'s ModelSystem<'m>,
+        layout: &PackedLayout,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        let references = try_collect(layout.population_references().values().flatten().cloned())?;
+        let mut frames = BTreeMap::<_, triomphe::Arc<lowering::LoweredFrame<'s>>>::new();
+        let mut selected = Vec::new();
+        selected
+            .try_reserve_exact(self.actions.len())
+            .map_err(|_| allocation::<triomphe::Arc<lowering::LoweredFrame<'s>>>())?;
+        for action in &self.actions {
+            let application = action.application;
+            let frame = match frames.entry(std::ptr::from_ref(application)) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let receiver_type = system
+                        .type_key_of(&action.receiver)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    let Some(frame) = lowering::LoweredFrame::compile(
+                        system,
+                        application,
+                        receiver_type,
+                        &references,
+                        ctx,
+                    )?
+                    else {
+                        return Ok(false);
+                    };
+                    let frame = triomphe::Arc::try_new(frame)
+                        .map_err(|_| allocation::<lowering::LoweredFrame<'s>>())?;
+                    entry.insert(frame).clone()
+                }
+            };
+            selected.push(frame);
+        }
+        for (action, frame) in self.actions.iter_mut().zip(selected) {
+            action.lowered = Some(frame);
+        }
+        Ok(true)
     }
 
     pub(super) fn label(
@@ -656,9 +703,14 @@ impl Invocation<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<frames::Narrowing>, ExpansionFailure> {
         let application = self.action.application;
-        if application.clauses.post.is_empty()
-            || !frames::can_narrow(application.declaration.effect())
-        {
+        let narrow = self.action.lowered.as_ref().map_or_else(
+            || {
+                !application.clauses.post.is_empty()
+                    && frames::can_narrow(application.declaration.effect())
+            },
+            |lowered| lowered.narrow,
+        );
+        if !narrow {
             return Ok(None);
         }
         let result = if let Some(ty) = application.declaration.result() {
@@ -1191,6 +1243,16 @@ impl<'a> Membership<'a> {
         let mut creations = Scratch::default();
         for &(population, reference) in live {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            if let Some(lowered) = &action.lowered {
+                let receiver = *population == action.population && *reference == action.receiver;
+                let key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
+                if lowered.for_type(key)?.delete
+                    || lowered.deletes_selected(receiver, reference, arguments)
+                {
+                    deletions.push((population, reference), ctx)?;
+                }
+                continue;
+            }
             let receiver = effect.deletes_receiver
                 && *population == action.population
                 && *reference == action.receiver;
@@ -1238,7 +1300,7 @@ impl<'a> Membership<'a> {
 struct Dimension<'a> {
     member: Member<'a>,
     field: &'a StateField,
-    values: Domain,
+    values: lowering::FrameDomain<'a>,
     allowed: frames::Allowed,
 }
 
@@ -1251,7 +1313,7 @@ struct Frame<'a> {
 impl<'a> Frame<'a> {
     fn of(
         system: &'a ModelSystem<'_>,
-        action: &PreparedAction<'_>,
+        action: &'a PreparedAction<'_>,
         live: &[Member<'a>],
         removed: &[Member<'a>],
         created: &[Member<'a>],
@@ -1283,6 +1345,28 @@ impl<'a> Frame<'a> {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let member = (population, reference);
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
+            if let Some(lowered) = &action.lowered {
+                let created = created.contains(&member);
+                let receiver = *population == action.population && *reference == action.receiver;
+                for write in lowered.for_type(type_key)?.writes(created, receiver) {
+                    let field = write.field;
+                    let targets =
+                        narrowing.and_then(|narrowing| narrowing.targets(reference, field));
+                    let (values, allowed) =
+                        write.bind(system, type_key, &references, targets, created, &scope, ctx)?;
+                    enumerate |= allowed.is_none();
+                    dimensions.push(
+                        Dimension {
+                            member,
+                            field,
+                            values,
+                            allowed: allowed.unwrap_or(frames::Allowed::All),
+                        },
+                        ctx,
+                    )?;
+                }
+                continue;
+            }
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
             for field in fields.iter() {
                 if !created.contains(&member)
@@ -1307,7 +1391,7 @@ impl<'a> Frame<'a> {
                     Dimension {
                         member,
                         field,
-                        values,
+                        values: lowering::FrameDomain::Selected(values),
                         allowed: allowed.unwrap_or(frames::Allowed::All),
                     },
                     ctx,
