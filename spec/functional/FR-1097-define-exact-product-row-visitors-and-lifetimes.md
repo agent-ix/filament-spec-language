@@ -287,6 +287,14 @@ variants, and canonical padding. The production `PackedLayout` SHALL implement
 contents, resolving indirect values through each owner; it SHALL not compare
 owner-local segment or row indices.
 
+For canonical state identity, C3 SHALL bind the model's semantic key writer
+to the prepared C1 schema and original key policy. The writer SHALL read
+object membership, the active variant, and complete typed values through C1
+loans. Root admission, reached-row key limits, retained-key comparison and
+selected state-key materialization SHALL use this same projection. Projection
+to a caller's canonical sink SHALL preserve a C1 layout error or original
+request stop even if the sink has already observed unequal bytes.
+
 ### C2. Discovery
 
 The engine kernel SHALL look up a borrowed full key before any retained copy.
