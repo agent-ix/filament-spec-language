@@ -1,0 +1,40 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {
+      "source": {
+        "file": "model.native",
+        "authority": "test",
+        "identity": "qsl-5100/stationary",
+        "document": "NoFault",
+        "formal_revision": 1
+      }
+    },
+    "models": [
+      {
+        "format": "semantic-ir/2.0.0",
+        "source": {
+          "file": "model.semantic-ir.json",
+          "authority": "test",
+          "identity": "qsl-5100/stationary/model",
+          "document": "NoFaultModel",
+          "formal_revision": 1
+        }
+      }
+    ],
+    "documents": [
+      {
+        "file": "start.snapshot.json"
+      }
+    ],
+    "items": [
+      {
+        "claim": "NoFault",
+        "kind": "probabilistic-satisfaction",
+        "probabilistic": {
+          "evidence": "exact"
+        }
+      }
+    ]
+  }
+}

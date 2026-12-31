@@ -1,0 +1,15 @@
+dtmc
+
+module model
+  s : [0..3] init 0;
+  [] s=0 -> 1/2 : (s'=1) + 1/2 : (s'=2);
+  [] s=1 -> 1/2 : (s'=0) + 1/2 : (s'=3);
+  [] s>=2 -> 1 : (s'=s);
+endmodule
+
+label "done" = s>=2;
+
+rewards "cost"
+  s=0 : 1;
+  s=1 : 2;
+endrewards

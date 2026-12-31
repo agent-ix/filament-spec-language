@@ -1,0 +1,241 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {
+    "algorithm": "rfc8785-v1"
+  },
+  "source": {
+    "identity": "ix://test/qsl-5100-stationary/spec",
+    "version": "1.0.0",
+    "dialect": "spec-bundle"
+  },
+  "package": {
+    "identity": "test/qsl-5100-stationary",
+    "version": "1.0.0",
+    "mappingVersions": [],
+    "profileVersions": []
+  },
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {
+      "kind": {
+        "module": "test/qsl-5100-stationary",
+        "name": "object_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.object-type/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-stationary",
+        "name": "population"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.population/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-stationary",
+        "name": "value_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.value-type/v1"
+      }
+    }
+  ],
+  "types": [
+    {
+      "identity": "ix://test/qsl-5100-stationary/At",
+      "displayName": "ix://test/qsl-5100-stationary/At",
+      "kind": {
+        "module": "test/qsl-5100-stationary",
+        "name": "value_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-stationary/At",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-stationary/At"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "identity": "ix://test/qsl-5100-stationary/At/constraints/min",
+          "keyword": "min",
+          "operands": {
+            "value": "0"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.min",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-stationary/At/constraints/min",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-stationary/At/constraints/min"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-stationary/At/constraints/max",
+          "keyword": "max",
+          "operands": {
+            "value": "1"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.max",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-stationary/At/constraints/max",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-stationary/At/constraints/max"
+              ]
+            }
+          }
+        }
+      ],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "scalar": "integer"
+    },
+    {
+      "identity": "ix://test/qsl-5100-stationary/Node",
+      "displayName": "ix://test/qsl-5100-stationary/Node",
+      "kind": {
+        "module": "test/qsl-5100-stationary",
+        "name": "object_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-stationary/Node",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-stationary/Node"
+          ]
+        }
+      },
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "supertypes": [],
+      "fields": [
+        {
+          "identity": "ix://test/qsl-5100-stationary/Node/at",
+          "name": "at",
+          "typeRef": "ix://test/qsl-5100-stationary/At",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-stationary/Node/at",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-stationary/Node/at"
+              ]
+            }
+          }
+        }
+      ],
+      "operations": [
+        {
+          "identity": "ix://test/qsl-5100-stationary/Node/first",
+          "name": "first",
+          "params": [
+            {
+              "identity": "ix://test/qsl-5100-stationary/Node/first/dest",
+              "name": "dest",
+              "typeRef": "ix://test/qsl-5100-stationary/At",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://test/qsl-5100-stationary/Node/first/dest",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://test/qsl-5100-stationary/Node/first/dest"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-stationary/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-stationary/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        }
+      ],
+      "relationships": []
+    }
+  ],
+  "populations": [
+    {
+      "identity": "ix://test/qsl-5100-stationary/nodes",
+      "displayName": "ix://test/qsl-5100-stationary/nodes",
+      "kind": {
+        "module": "test/qsl-5100-stationary",
+        "name": "population"
+      },
+      "members": [
+        "ix://test/qsl-5100-stationary/Node"
+      ],
+      "extent": "closed",
+      "symmetric": false,
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-stationary/nodes",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-stationary/nodes"
+          ]
+        }
+      }
+    }
+  ]
+}
