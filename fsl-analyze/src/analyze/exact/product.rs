@@ -498,7 +498,13 @@ fn settle_ordinary_product(
     system: &ModelSystem<'_>,
 ) -> Step<EngineReport> {
     let basis = if prep.lower_product.is_some() {
-        ordinary::partial_lower_basis(basis, method, cx.exec)?
+        let one = cx.exec.one().map_err(|failure| {
+            Box::new(match failure {
+                super::Fail::Stopped(record) => super::stopped(&record),
+                super::Fail::Kernel(_) => broken(),
+            })
+        })?;
+        ordinary::partial_lower_basis(basis, method, Some(&one), cx.exec)?
     } else {
         basis
     };

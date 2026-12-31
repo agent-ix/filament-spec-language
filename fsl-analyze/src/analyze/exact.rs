@@ -3141,13 +3141,6 @@ fn run_timed_mean<'a>(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::admission(failure), subject, exec),
     };
-    let checker = match check_subject(&simulation, exec) {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::admission(failure), subject, exec)
-        }
-        None => return broken(),
-    };
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         &system,
         claim.subject(),
@@ -3322,6 +3315,63 @@ fn run_timed_mean<'a>(
             exec,
         );
     }
+    if !exec.evidence_mode().is_checked()
+        && lower_product.is_some()
+        && !fair
+        && !workload
+        && !region
+        && holds
+        && matches!(bound, Bound::AtLeast(_))
+        && starts.iter().all(|start| {
+            matches!(
+                solved.values.get(start.index()),
+                Some(ExtRational::Finite(_))
+            )
+        })
+    {
+        // Continuing an omitted edge with zero future time can only lower
+        // the hitting time. The completion retained that edge's own cost.
+        let binding = match claim_binding(&system, claim, exec) {
+            Ok(binding) => binding,
+            Err(error) => {
+                return document_failure_at_claim(
+                    reward_admission::claim_subject_error(error),
+                    subject,
+                    claim,
+                    exec,
+                )
+            }
+        };
+        let Some(values) = solved.values.get(..product.states.len()) else {
+            return broken();
+        };
+        let basis = match ordinary::product_value_basis(
+            &product,
+            values,
+            binding.as_ref(),
+            bound,
+            extremum,
+            exec,
+        ) {
+            Ok(basis) => basis,
+            Err(report) => return *report,
+        };
+        let method = fsl_replay::BoundsMethod::IntervalIteration {
+            precision_bits: limits.max_precision_bits,
+            sweeps: 0,
+        };
+        return match ordinary::partial_lower_basis(basis, method, None, exec) {
+            Ok(basis) => ordinary::proof(basis, &system, exec),
+            Err(report) => *report,
+        };
+    }
+    let checker = match check_subject(&simulation, exec) {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => {
+            return build_refusal(ProductRefusal::admission(failure), subject, exec)
+        }
+        None => return broken(),
+    };
     if lower_product.is_some() {
         if !holds || !matches!(bound, Bound::AtLeast(_)) || fair || workload {
             return max_states_limit(&limits, subject, exec);

@@ -54,6 +54,7 @@ pub(super) fn compare(
 pub(super) fn partial_lower_basis(
     basis: ProofBasis,
     method: BoundsMethod,
+    upper: Option<&Rational>,
     exec: &ItemExec<'_>,
 ) -> Step<ProofBasis> {
     let (lower, entries) = match basis {
@@ -61,12 +62,10 @@ pub(super) fn partial_lower_basis(
         ProofBasis::ValueBounds { lower, entries, .. } => (lower, entries),
         _ => return stop(broken()),
     };
-    let one = match exec.one() {
-        Ok(one) => one,
-        Err(Fail::Stopped(record)) => return stop(stopped(&record)),
-        Err(Fail::Kernel(_)) => return stop(broken()),
+    let upper = || match upper {
+        Some(upper) => rational(upper, exec).map(ExactBound::Finite),
+        None => Ok(ExactBound::Infinity),
     };
-    let upper = || rational(&one, exec).map(ExactBound::Finite);
     let entries = entries
         .into_iter()
         .map(|entry| {

@@ -1205,6 +1205,44 @@ fn every_scheduler_infinite_mean_time_is_certified() {
     assert_eq!(rejected_item_rule(&tampered), CertificateRule::Malformed);
 }
 
+/// The omitted clock successor retains the cost of reaching its horizon.
+#[trace("TC-639", "FR-1042-AC-11", "FR-201-AC-88")]
+#[test]
+fn ordinary_partial_mean_time_retains_the_elapsed_edge_cost() {
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) >= 1 ms }}\n",
+            timed_world::DENSE
+        ),
+    );
+    let mut analysis_request = request(&world, "MeanTime");
+    analysis_request.limits.max_clock_cap = 2;
+    analysis_request.limits.model.limits = analysis_request.limits.model.limits.with_max_states(1);
+    analysis_request.limits.document.bytes = 1;
+    let record = settle_in_mode(analysis_request, EvidenceMode::Off);
+    let terminal = record
+        .terminal()
+        .expect("the partial elapsed claim settles");
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: fsl_replay::ExactBound::Infinity,
+                exploration: fsl_replay::BoundsExploration::Partial,
+                ..
+            },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary partial elapsed claim: {terminal:?}");
+    };
+    assert_eq!(lower.value(), &ratio(1, 1));
+    assert!(terminal.exact_certificate_document().is_none());
+}
+
 /// FR-204-AC-22 / FR-201-AC-81: a finite maximum-side Lower policy is
 /// replayed as the counterexample to the cap-2 no-operation oracle.
 #[trace("TC-639", "FR-201-AC-81", "FR-204-AC-22")]
