@@ -1007,6 +1007,7 @@ fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() 
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
 fn a_mixed_layout_preserves_the_undefined_invariant_on_an_absent_literal() {
     use crate::simulation::model::ModelFinding;
+    use filament_semantic_value::catalog::UndefinedReason;
 
     let fixture = mixed_frame_fixture("self = M::Cell#\"b\"");
     let check = |system: ModelSystem<'_>| {
@@ -1021,9 +1022,15 @@ fn a_mixed_layout_preserves_the_undefined_invariant_on_an_absent_literal() {
                     Ok(loan.first_finding("Live", eval)?)
                 })
                 .unwrap();
-            assert!(
-                matches!(finding, Some(ModelFinding::InvariantUndetermined { clause, .. }) if clause == "Live")
-            );
+            assert!(matches!(
+                finding,
+                Some(ModelFinding::InvariantUndetermined { clause, evaluation, .. })
+                    if clause == "Live"
+                        && matches!(
+                            evaluation.as_ref(),
+                            ClauseOutcome::FamilyUndefined(UndefinedReason::AbsentKey)
+                        )
+            ));
         });
     };
     check(fixture.system());
