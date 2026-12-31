@@ -428,11 +428,9 @@ fn cancelled(cancel: &Cancel) -> Result<(), Failure> {
 
 fn copy_position<'p>(
     position: &AdmittedPosition<'p>,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<AdmittedPosition<'p>, Stop> {
     let value = match &position.value {
-        AdmittedValue::Sample(value) => AdmittedValue::Sample(value.checked_copy(bounds, storage)?),
+        AdmittedValue::Sample(value) => AdmittedValue::Sample(value.checked_copy()?),
         AdmittedValue::Snapshot(bytes) => AdmittedValue::Snapshot(bytes),
     };
     Ok(AdmittedPosition {
@@ -1400,9 +1398,8 @@ impl<'a> MonitorSession<'a> {
         cancelled(cancel)?;
         let timed_stamp = self.timed_stamp(observation.stamp.as_ref())?;
         let position = self.admit_observation(&observation, context)?;
-        let bounds = context.bounds();
         let mut positions: Vec<Option<AdmittedPosition<'_>>> = (0..self.slots.len())
-            .map(|_| copy_position(&position, bounds, context.pending()).map(Some))
+            .map(|_| copy_position(&position).map(Some))
             .collect::<Result<_, _>>()
             .map_err(|stop| stopped(context, stop))?;
         let stamp = position.stamp;
