@@ -169,14 +169,19 @@ fn each_member_comparison_of_one_clause_compares_at_the_scalar_type() {
 
 #[trace("FSpec-TC-1926", "FSpec-FR-322-AC-288")]
 #[test]
-fn one_constant_compared_with_a_member_and_a_parameter_takes_each_operand_type() {
+fn a_constant_compared_with_a_member_or_parameter_takes_the_operand_type() {
     let wire = admitted(&format!(
-        "{}function same using v(p: Float64[exact]): Boolean pure {{ p = {NAN} }}\n",
+        "{}function same using v(p: Float64[exact]): Boolean pure {{ p = {NAN} }}\n\
+         function rounded using v(p: Float64[nearest-even]): Boolean pure {{ p = {NAN} }}\n",
         invariant(&format!("self.a = {NAN}")),
     ));
     assert_eq!(
         operand_forms(&wire),
-        [["float64", "float64"], ["float_rounding", "float_rounding"]]
+        [
+            ["float64", "float64"],
+            ["float64", "float64"],
+            ["float_rounding", "float_rounding"],
+        ]
     );
 }
 
@@ -184,7 +189,7 @@ fn one_constant_compared_with_a_member_and_a_parameter_takes_each_operand_type()
 /// at the constant's own float type node.
 #[trace("TC-1091", "FR-397-AC-10")]
 #[test]
-fn a_constant_argument_of_numeric_equal_keeps_its_rounding_type() {
+fn an_exact_constant_argument_of_numeric_equal_has_the_scalar_type() {
     let wire = admitted(&invariant(&format!(
         "filament::value::ieee::numericEqual(self.a, {NAN})"
     )));
@@ -193,5 +198,5 @@ fn a_constant_argument_of_numeric_equal_keeps_its_rounding_type() {
         .filter(|node| node["body"]["value_kind"] == "float64_bits")
         .map(|node| form(&node["semantic_type"]))
         .collect();
-    assert_eq!(literals, ["float_rounding"]);
+    assert_eq!(literals, ["float64"]);
 }
