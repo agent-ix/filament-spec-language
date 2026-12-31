@@ -307,18 +307,7 @@ fn result_constants(
             ctx,
         )?
     } else {
-        use super::super::super::PendingPackageForm;
-        system
-            .finite_package_result_values(&application.declaring, &application.name, ty, ctx)
-            .map_err(|failure| match failure {
-                PendingPackageForm::Stopped(record) => {
-                    NativeIrExportError::Model(ExpansionFailure::Stopped(record))
-                }
-                PendingPackageForm::Allocation { requested_bytes } => {
-                    NativeIrExportError::Model(ExpansionFailure::allocation(requested_bytes))
-                }
-                _ => unsupported(),
-            })?
+        package_result_constants(system, application, ty, ctx)?
     };
     if let Some(values) = values {
         return Ok(Some(values.into_ordered(system.typing(), ctx)?));
@@ -329,6 +318,73 @@ fn result_constants(
         }
     }
     Err(unsupported())
+}
+
+fn package_result_constants(
+    system: &ModelSystem<'_>,
+    application: &Application<'_>,
+    result_type: &ValueType,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<frames::CandidateValues>, NativeIrExportError<ExpansionFailure>> {
+    use crate::value::plan_nodes::ReaderNode;
+
+    let Some(owner) = system.original_package_owner else {
+        return Ok(None);
+    };
+    for &index in &application.clauses.post {
+        let entry = &system.clauses.postconditions[index];
+        let clause = owner
+            .package()
+            .project_state_clause_with_types(
+                &entry.identity,
+                &entry.name,
+                system.types,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|failure| {
+                crate::value::selection_stop(&failure)
+                    .map(ExpansionFailure::from_stop)
+                    .map_or_else(
+                        || clause_refusal(application, entry),
+                        NativeIrExportError::Model,
+                    )
+            })?;
+        let Some((_, slot)) = clause
+            .parameters()
+            .iter()
+            .find(|(name, _)| name == "result")
+        else {
+            continue;
+        };
+        if let Some(values) = frames::finite_result_conjunct(
+            ReaderNode::root(clause.projection()),
+            *slot,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionFailure::from_stop)?
+        {
+            return Ok(Some(values));
+        }
+    }
+    Ok(None)
+}
+
+fn clause_refusal(
+    application: &Application<'_>,
+    entry: &super::super::super::ClauseInfo,
+) -> NativeIrExportError<ExpansionFailure> {
+    NativeIrExportError::Unsupported {
+        kind: Unsupported::OperationResult,
+        locus: NativeSourceLocus {
+            declaration: application.key.clone(),
+            node: NativeIrNodeIdentity::Clause(entry.identity.clone()),
+            artifact_id: None,
+            coordinates: None,
+        },
+    }
 }
 
 fn compile_alternatives(
