@@ -38,10 +38,18 @@ worker transport is a separate measurement from the production formats.
 
 ## Verification
 
-Run the TC-3321 matrix with the NFR-141 same-host live A/B method. Use the
-same fixtures, limits, build profile, allocator instrumentation and load
-sampling on both sides. Retain five paired observations per size and phase,
-including failures, and report medians and the session noise. Use the
-matching uninstrumented runs for elapsed time. Keep the suite's prior breadth,
-deep Debug, comparison and descriptor controls. The result of one phase
-cannot establish the result of a later phase.
+Run the TC-3321 endpoint workloads on the candidate revision:
+10 models with 2,500 sum additions and 2,500 nested lets, and 500 models with
+10,000 sum additions and 5,000 nested lets. Use the validated fixture,
+limits and build profile. Retain three timing observations per phase and
+endpoint, including failures, and report median wall time with host load.
+Record live-owner bytes, peak bytes and process RSS once per phase and
+endpoint. Each phase must reproduce its
+canonical expected output. Preserve owner, refusal and replay parity controls.
+The result of one phase cannot establish the result of a later phase.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| NFR-160-AC-1 | The overlap benchmark measures package emission, strict read, and independent replay on the candidate revision for the TC-3321 endpoint workloads: 10 models with 2,500 sum additions and 2,500 nested lets, and 500 models with 10,000 sum additions and 5,000 nested lets. Replay measures the timestamped public ClauseRun phase separately from the positional observed-replay end-to-end control. | The retained candidate report contains all six phase and endpoint cells with three timings and one memory observation each. For every cell it identifies the phase, workload tuple, fixture identity, limits, build profile, host, wall time, live-owner bytes, peak bytes and process RSS. Each phase reproduces its canonical expected output. The replay observation identifies timestamped ClauseRun and positional observed-replay time and memory separately; it does not attribute timestamps to the observed replay envelope. Owner/refusal/replay parity controls pass at both endpoints. |

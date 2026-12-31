@@ -4255,8 +4255,8 @@ fn run_finite_window_core<E>(
             .iter()
             .map(|(index, position)| {
                 (
-                    window_observation(*position),
-                    fsl_replay_spine::spine::trace_input::interval_at(late, *index),
+                    window_observation(position),
+                    fsl_replay_spine::spine::trace_input::interval_at(late, index),
                 )
             })
             .collect(),
@@ -4270,7 +4270,7 @@ fn run_finite_window_core<E>(
     let mut lateness = screened.map_or_else(Default::default, |screened| screened.lateness.clone());
     lateness.arrivals = ordered
         .iter()
-        .map(|(index, _)| input.arrival_for_source_index(*index))
+        .map(|(index, _)| input.arrival_for_source_index(index))
         .collect();
     let trace = trace.with_lateness(lateness);
     // The valuation lists name positions by listing index; the evaluator reads
@@ -4280,7 +4280,7 @@ fn run_finite_window_core<E>(
             .iter()
             .filter_map(|valuation| {
                 let listed = usize::try_from(valuation.position).ok()?;
-                let position = ordered.iter().position(|(index, _)| *index == listed)?;
+                let position = ordered.iter().position(|(index, _)| index == listed)?;
                 Some((u64::try_from(position).ok()?, valuation.atom))
             })
             .collect()
@@ -5603,10 +5603,7 @@ mod package_admission_tests {
     }
 
     impl fsl_eval::temporal::TemporalLetters for IdentityLetters {
-        fn reads_captures(
-            &self,
-            _atom: filament_checked::model::temporal::FormulaNodeId,
-        ) -> bool {
+        fn reads_captures(&self, _atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
             false
         }
 
@@ -5616,16 +5613,18 @@ mod package_admission_tests {
             position: fsl_eval::temporal::TemporalPosition,
             _ctx: &mut EvalContext<'_>,
         ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::temporal::LetterStop> {
-            Ok(if self
-                .values
-                .get(usize::try_from(position.index()).unwrap_or(usize::MAX))
-                .copied()
-                .unwrap_or(false)
-            {
-                fsl_eval::temporal::AtomReading::True
-            } else {
-                fsl_eval::temporal::AtomReading::False
-            })
+            Ok(
+                if self
+                    .values
+                    .get(usize::try_from(position.index()).unwrap_or(usize::MAX))
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    fsl_eval::temporal::AtomReading::True
+                } else {
+                    fsl_eval::temporal::AtomReading::False
+                },
+            )
         }
 
         fn activation(
@@ -5641,9 +5640,7 @@ mod package_admission_tests {
     #[test]
     fn owned_and_borrowed_cutoff_runs_keep_identity_and_retained_witness() {
         use fsl_eval::temporal::{ResultIdentity, WindowVerdict};
-        use fsl_replay_spine::spine::trace_input::{
-            LateInputs, TimestampedObservationSourceRef,
-        };
+        use fsl_replay_spine::spine::trace_input::{LateInputs, TimestampedObservationSourceRef};
         use fsl_replay_spine::spine::{LateCutoff, TimestampedWindow};
 
         let fixture = FixtureContext::new();
@@ -5659,11 +5656,8 @@ mod package_admission_tests {
                 1,
             )
             + "\ntemporal Cutoff using w over (c: Counters::Counter) clock \"model-steps\" on origin { eventually[0,5] holds(c.value > 0) }\n";
-        let selections = crate::temporal_fixture::temporal_clock_selections(
-            &identity,
-            path,
-            unit.as_bytes(),
-        );
+        let selections =
+            crate::temporal_fixture::temporal_clock_selections(&identity, path, unit.as_bytes());
         let package_name = fsl_semantics::library::LibraryName::new("fixture")
             .expect("the fixture package name is valid");
         let dependencies = fsl_replay_spine::spine::DependencyInput::default();
@@ -5759,7 +5753,10 @@ mod package_admission_tests {
             observations: owned_observations,
             progress: owned_progress,
             window: owned_window,
-        } = owned_screened.trace.as_ref().expect("owned trace is retained")
+        } = owned_screened
+            .trace
+            .as_ref()
+            .expect("owned trace is retained")
         else {
             panic!("screening retains timestamped observations");
         };
@@ -5844,9 +5841,9 @@ mod package_admission_tests {
             .expect("the finite-window core completes");
             assert!(matches!(
                 result.disposition,
-                ClauseDisposition::Temporal(
-                    fsl_replay_spine::spine::TemporalVerdict::Violated { at: 0 }
-                )
+                ClauseDisposition::Temporal(fsl_replay_spine::spine::TemporalVerdict::Violated {
+                    at: 0
+                })
             ));
             (
                 identity.expect("the evaluator computes a result identity"),
@@ -5854,14 +5851,8 @@ mod package_admission_tests {
             )
         }
 
-        let (owned_identity, owned_witness) = evaluate_core(
-            clause,
-            key,
-            &facts,
-            &owned_view,
-            &owned_screened,
-            &fixture,
-        );
+        let (owned_identity, owned_witness) =
+            evaluate_core(clause, key, &facts, &owned_view, &owned_screened, &fixture);
         let (borrowed_identity, borrowed_witness) = evaluate_core(
             clause,
             key,
@@ -5874,9 +5865,11 @@ mod package_admission_tests {
         assert_eq!(owned_witness, borrowed_witness);
         assert_eq!(
             owned_witness.prefix,
-            [fsl_replay_base::model_check::counterexample::ObservedTemporalStep {
-                document: retained.document,
-            }]
+            [
+                fsl_replay_base::model_check::counterexample::ObservedTemporalStep {
+                    document: retained.document,
+                }
+            ]
         );
         assert_eq!(owned_witness.trace_position.index(), 0);
         assert_eq!(
@@ -6032,7 +6025,16 @@ mod package_admission_tests {
                 .covered()
                 .map(|position| position.identity.as_str())
                 .collect::<Vec<_>>(),
-            [r#"{"level":1}"#, r#"{"level":2}"#]
+            [r#"{"level":1}"#, r#"{"level":2}"#].map(|sample| {
+                let authority = fsl_replay_spine::spine::SAMPLE_AUTHORITY;
+                format!(
+                    "{}:{}{}:{}",
+                    authority.len(),
+                    authority,
+                    sample.len(),
+                    sample
+                )
+            })
         );
     }
 }

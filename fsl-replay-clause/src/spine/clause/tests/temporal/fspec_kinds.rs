@@ -415,14 +415,17 @@ fn progress_contradictions_read_exact_refusals() {
 #[trace("FSpec-TC-1485", "FSpec-FR-352-AC-17")]
 #[test]
 fn incomplete_and_violated_rows_refuse_temporal_category_mismatches() {
+    let guard = filament_semantic_value::location::ExpressionLocation::at(
+        filament_semantic_value::location::ExpressionOwner::StateClause {
+            clause: "Window".to_owned(),
+            index: 0,
+        },
+        &[1, 0],
+    );
     let mut incomplete = document(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::Pending,
+        TemporalVerdict::ActivationIncomplete { at: 1, guard },
     )));
-    incomplete["disposition"] = json!({
-        "stage": "evaluate", "category": "pending", "temporal": {"kind": "incomplete"},
-        "outcome": {"kind": "incomplete", "limit": "node count"},
-    });
-    incomplete["basis"] = json!("unavailable");
+    incomplete["disposition"]["category"] = json!("pending");
     refuses_at(&incomplete, "disposition.category");
 
     let mut violated = document(&report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1])));

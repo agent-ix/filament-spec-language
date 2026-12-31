@@ -91,7 +91,8 @@ benchmark time.
 
 `make bench-package` runs the separately selectable `package/emit`,
 `package/read` and `replay/request` groups at 1, 10, 100, 250, 500 and 1,000 timed models.
-The reporter retains its three original comparison points. The fixture’s source-token and source-node ceilings scale
+The reporter retains the three original comparison points and includes the
+separate TC-3321 overlap matrix described below. The fixture’s source-token and source-node ceilings scale
 with M so the 1,000-model input remains a checked workload. Each model has one object
 type with one clock and one integer value, one operation, one pre/post timed
 transition and one temporal claim. `src/package.rs` prepares the models and
@@ -112,6 +113,109 @@ control. Read and replay allow 128 MiB of package input, 1 GiB of strict read
 storage, 2^30 native join units, 2^20 nodes and 2^22 edges and
 occurrences. Replay allows 2^20 source nodes and tokens and 128 MiB emission.
 These are fixture limits. Record refusals under product defaults separately.
+
+### Artifact-owner overlap (TC-3321)
+
+`make bench-package` also exposes `package/overlap/emit`,
+`package/overlap/read` and `package/overlap/replay`. Their matched
+timed-package inputs use the TC-3321 endpoints: 10 models with 2,500 deep-sum
+additions and 2,500 nested-let bindings, and 500 models with 10,000 additions
+and 5,000 bindings. The sum and let chains are part of each selected source
+unit. The observed replay control reconstructs that source and evaluates its
+selected temporal clause. The checked-source token and node allowances are
+each `max(default, source bytes + 1)`. Fixture-local source-use work and
+storage are each
+`max(default, models × 100,000 + source bytes + models + 256 + 1)`.
+The 100,000 per-model work ceiling is the already qualified 50M fixture-local
+cap at the 500-model endpoint; checked-source bytes, one byte per model and
+256 bytes of owner bookkeeping are the fixture-local margin.
+Each selected row builds and validates the same input before its timed samples.
+The filter labels are `package/overlap/<phase>/<models>-sum<additions>-let<bindings>`,
+where phase is `emit`, `read` or `replay`, for example:
+
+```sh
+make bench-package BENCH_ARGS='package/overlap/read/500-sum10000-let5000'
+make bench-package BENCH_ARGS='package/overlap/replay/500-sum10000-let5000'
+make bench-package BENCH_ARGS='package/overlap/emit/500-sum10000-let5000'
+```
+
+Run the candidate revision three times at each endpoint. Record host load and
+wall time each round. Record live-owner bytes, peak bytes and process RSS once
+per phase and endpoint. Preserve
+the owner-lifetime, refusal and replay-parity controls at both endpoints.
+
+Build the candidate bench and heap probe, start one result session, then run
+the complete endpoint matrix:
+
+```sh
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  build-bench target/package-candidate-bench
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  build-probe target/package-candidate-probe
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  run-candidate target/package-candidate-bench target/package-candidate-probe \
+  target/package-candidate-results.json
+```
+
+The candidate runner uses Criterion quick mode for each independent timing
+round. A long cell may execute only once within a round. Use the median across
+rounds for the wall-time observation.
+The probe's live-byte fields are net allocator changes from the start of the
+phase. Replay can report a negative change when it releases prepared input.
+
+The candidate report requires three wall-time observations and one memory
+observation for each of the six cells in one live session. It prints each Criterion estimate,
+median and owner probe output, including positional observed-replay metrics
+and the timestamped ClauseRun phase separately. Keep the raw result file and
+record the exact candidate revision used to build both executables.
+
+For a fresh-process read wall/RSS and allocator profile on a matched package,
+enable `heap-probe` and pass the count plus its sum and let controls:
+
+```sh
+ix-build run --ticket QSL-5082 --class block -- \
+  cargo run --release --locked -j 4 -p fsl-bench --features heap-probe \
+  --bin fsl-bench-probe -- package overlap read 500 10000 5000
+```
+
+This probe prepares the same checked fixture before timing the read operation.
+It reports process peak RSS, elapsed wall time, and allocator live and peak
+bytes for that operation. The production `CallerKey` vector profile separately
+reports reserved bytes for each live projection vector, storage-owner live
+bytes, process allocation live/peak, and end-to-end `with_rows` wall time.
+
+### CallerKey room-growth comparison (QSL-5082)
+
+The test-only profile compares the former geometric reserve candidate with the
+parent per-entry policy for each of the four projection vectors and through
+`with_rows`. The production implementation remains the parent policy because
+the candidate's peak was higher at every size and its 500-row wall time was
+slower. Request 14372 recorded these same-host `with_rows` results:
+
+| Rows | Parent wall (μs) | Parent peak bytes | Geometric wall (μs) | Geometric peak bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 500 | 4,142 | 297,458 | 4,253 | 298,942 |
+| 1,000 | 12,151 | 594,898 | 7,116 | 597,866 |
+| 4,000 | 49,366 | 2,382,538 | 19,740 | 2,394,410 |
+| 12,500 | 327,711 | 7,142,054 | 55,486 | 7,411,550 |
+| 25,000 | 1,469,959 | 14,295,226 | 181,162 | 14,834,194 |
+
+The geometric candidate saved 5,035, 29,626, 272,225 and 1,288,797 μs at
+1,000 through 25,000 rows, but increased peak bytes by 2,968, 11,872, 269,496
+and 538,968 respectively. At 500 it was 111 μs slower with 1,484 extra peak
+bytes. Because the gate requires no peak increase, the measured speed gain
+does not qualify the policy for production.
+
+One admitted 89-node timed package was measured through the real
+`WireGraph::try_with_operand_rows` path: 5,307 allocations, 1,891 peak live
+allocations, 1,152,285 allocated bytes, 146,872 peak bytes and 5,267 μs wall
+time. This is one real-package observation; the larger size sweep above is a
+controlled vector profile rather than a real-package family.
 
 ### End-to-end performance cases
 
@@ -185,11 +289,11 @@ revision behind each side before using the reporter.
 The A/B Criterion runs do not compile counters; their only difference is
 candidate production code, with the identical FSL benchmark harness. The A/B
 probe runs compile the identical counter seam and harness on both sides. The
-reporter alternates A then B for five rounds and uses 10 Criterion samples per
-estimate. `run-ab` collects the complete matrix in one invocation. When the
+reporter alternates A then B for three rounds and uses 10 Criterion samples per
+estimate. `run-ab` collects the endpoint matrix in one invocation. When the
 host's measurement limit requires one measurement per command, use the
-filter-scoped form below. Each `run-ab-cell` command measures exactly one axis
-at one M, or one replay RSS size, while retaining five alternating A/B rounds.
+filter-scoped form below. Each `run-ab-cell` command measures one overlap phase
+at M=10 or M=500, or one replay RSS endpoint, with three alternating A/B rounds.
 Run `start` once after builds, with the same `CARGO_TARGET_DIR` as every cell
 command. Use one results directory per side; each command creates one unique
 cell file and refuses to replace an existing file.
@@ -201,7 +305,7 @@ locked-build run \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
   cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
 mkdir -p target/package-a-results target/package-b-results
-# Repeat once for each of the nine axis/M pairs and three RSS sizes.
+# Repeat once for each of the six timing axis/M pairs and two RSS endpoints.
 locked-build run \
   --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
@@ -209,14 +313,13 @@ locked-build run \
   run-ab-cell package/emit 1 target/package-a-bench target/package-b-bench \
   target/package-a-probe target/package-b-probe \
   target/package-a-results target/package-b-results
-# Each cell is a separate locked-build request. Select axis package/emit,
-# package/read or replay/request and M 1, 10 or 100. Use this separate form
-# for each RSS size:
+# Each cell is a separate ix-build request. Select an overlap axis at M 10 or
+# 500. Use this separate form for each replay RSS endpoint:
 locked-build run \
   --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
   cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
-  run-ab-cell rss 1 target/package-a-bench target/package-b-bench \
+  run-ab-cell rss 10 target/package-a-bench target/package-b-bench \
   target/package-a-probe target/package-b-probe \
   target/package-a-results target/package-b-results
 locked-build run \
@@ -226,8 +329,8 @@ locked-build run \
   report-ab-aggregate target/package-a-results target/package-b-results
 ```
 
-The aggregate requires the exact twelve expected files on both sides, each
-containing one exact cell and five complete rounds. It rejects missing/failed
+The aggregate requires the exact eight expected files on both sides, each
+containing one exact cell and three complete rounds. It rejects missing/failed
 rows, duplicate or extra JSON files, missing load records, and files whose
 session ids differ from one another or from the active marker. It prints each
 cell's load records, per-round measurements,
@@ -236,7 +339,7 @@ Keep every raw per-cell file and diagnostic. Do not rerun a failed cell under
 new output names or combine files from separate `start` sessions. A cell file
 is reserved before its first round and checkpointed after each completed
 round. If a measurement fails or the 15-minute timeout interrupts it, that
-file remains with an error or fewer than five rounds; the aggregator rejects
+file remains with an error or fewer than three rounds; the aggregator rejects
 it. The same cell command refuses to overwrite the file. Preserve the partial
 file and its diagnostic, and do not rerun the cell with another filename as a
 substitute. For the unfiltered path, `report-ab <A-results.json> <B-results.json>`
@@ -250,8 +353,8 @@ round with a loaded rerun or select a subset of rounds.
 
 ## Comparing a candidate with current main
 
-For package axes, the commands above are the source/build procedure. The
-general steps below define the five-round comparison and threshold only.
+For overlap package axes, the commands above are the source/build procedure.
+The general steps below define the three-round comparison and threshold only.
 
 1. Use the ticket's single worktree. Build A's Criterion binary from
    `origin/main` plus the FSL harness patch, then build A's probe separately
@@ -259,12 +362,12 @@ general steps below define the five-round comparison and threshold only.
    the candidate using separate target directories. Retain the exact build
    commands with the evidence; the report does not claim source identity from
    the reporter checkout.
-2. In one session, alternate A and B for five rounds each on the same machine;
+2. In one session, alternate A and B for three rounds each on the same machine;
    record load average before and after every round. For Criterion axes, each
    round runs the named axis at every required size. For isolated probes, each
    round starts a fresh process at every required size.
-3. For each benchmark, calculate each side's median of its five point estimates.
-4. Calculate the session noise from those ten live observations: the largest
+3. For each benchmark, calculate each side's median of its three point estimates.
+4. Calculate the session noise from those six live observations: the largest
    of A's and B's MAD/median and, for criterion runs, the widest 95%
    confidence-interval half-width divided by its estimate. Probe runs use the
    two sides' MAD/median because they do not report criterion intervals.

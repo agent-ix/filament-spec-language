@@ -14,6 +14,8 @@ use std::path::Path;
 
 /// A package fixture prepared once and reused by the package axes.
 pub struct Fixture {
+    /// The emission budget used to prepare this fixture.
+    pub emission_limits: fsl_package::EmitLimits,
     /// The selected, checked source unit.
     pub checked: fsl_replay::spine::CheckedUnit,
     /// The admitted model documents used by package read.
@@ -22,6 +24,8 @@ pub struct Fixture {
     pub emission: std::sync::Arc<fsl_package::Emission>,
     /// Raw domain-package documents provisioned to replay requests.
     pub documents: Vec<Vec<u8>>,
+    /// The checked temporal clock selections used by package emission and replay.
+    pub temporal_selections: Vec<fsl_package_base::TemporalClockSelection>,
 }
 
 /// Build generous caller limits for the checked package emission fixture.
@@ -37,9 +41,51 @@ pub fn emit_limits(count: usize) -> fsl_package::EmitLimits {
     fsl_package::EmitLimits::new(1 << 32).with_use_location_limits(use_limit, use_limit)
 }
 
+/// Caller allowance for one selected overlap fixture.
+#[implements("NFR-160-AC-1")]
+pub fn overlap_emit_limits(count: usize, source_bytes: usize) -> fsl_package::EmitLimits {
+    let count = u64::try_from(count).unwrap_or(u64::MAX);
+    let per_model = count.saturating_mul(100_000);
+    let use_limit = per_model
+        .saturating_add(
+            u64::try_from(source_bytes)
+                .unwrap_or(u64::MAX)
+                .saturating_add(count)
+                .saturating_add(256)
+                .saturating_add(1),
+        )
+        .max(fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS)
+        .max(fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE);
+    fsl_package::EmitLimits::new(1 << 32).with_use_location_limits(use_limit, use_limit)
+}
+
 /// Compile one timed-model workload and prepare its read input.
 #[implements("NFR-141-AC-1")]
 pub fn fixture(count: usize) -> Result<Fixture, String> {
+    fixture_from_source(count, source(count))
+}
+
+/// Compile the matched timed-package input with the deep sum and let controls.
+#[implements("NFR-160-AC-1")]
+pub fn fixture_with_workload(
+    count: usize,
+    sum_additions: usize,
+    let_bindings: usize,
+) -> Result<Fixture, String> {
+    let unit = source_with_workload(count, sum_additions, let_bindings);
+    let limits = overlap_emit_limits(count, unit.len());
+    fixture_from_source_with_emit_limits(count, unit, limits)
+}
+
+fn fixture_from_source(count: usize, unit: String) -> Result<Fixture, String> {
+    fixture_from_source_with_emit_limits(count, unit, emit_limits(count))
+}
+
+fn fixture_from_source_with_emit_limits(
+    count: usize,
+    unit: String,
+    emission_limits: fsl_package::EmitLimits,
+) -> Result<Fixture, String> {
     let models = models(count);
     let documents: Vec<Vec<u8>> = models.iter().map(Model::document).collect();
     let bounds = crate::route::bounds(crate::world::AMPLE);
@@ -47,14 +93,13 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let input =
         fsl_model_intake::package_input(documents.iter().map(Vec::as_slice), &bounds, &storage)
             .map_err(|error| format!("model package admission: {error:?}"))?;
-    let unit = source(count);
     let identity = fsl_foundation::SourceIdentity::new("bench", "package");
     let cancel = filament_exact::Cancel::new();
     let mut limits = fsl_replay::spine::SpineLimits::default();
     limits.source = limits
         .source
-        .with_tokens(count.saturating_mul(200).max(limits.source.tokens))
-        .with_nodes(count.saturating_mul(100).max(limits.source.nodes));
+        .with_tokens(source_token_limit(unit.len()))
+        .with_nodes(source_node_limit(unit.len()));
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &identity,
@@ -83,21 +128,27 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     .map_err(|error| format!("source check: {error:?}"))?
     .into_value();
     let checked_package = checked.package();
-    let emit_limits = emit_limits(count);
-    let mut emission_owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
+    let clocks = fsl_replay::RequestClocks::default();
+    let temporal_selections =
+        fsl_replay_engine::spine::request_package_selections(&clocks, &checked, &[&parsed])
+            .map_err(|error| format!("package temporal clock selection: {error:?}"))?;
+    let mut emission_owner = fsl_package::UseEmissionBudget::new(emission_limits, &cancel);
     let emission = fsl_package::source_emission_operation(checked_package, &mut emission_owner)
         .and_then(|mut operation| {
             operation.emit(
-                &fsl_package::EmitRequest::new(emit_limits)
+                &fsl_package::EmitRequest::new(emission_limits)
+                    .selections(&temporal_selections)
                     .regions(&|location| checked_package.checker_record().region(location)),
             )
         })
         .map_err(|error| format!("package emission: {error:?}"))?;
     Ok(Fixture {
+        emission_limits,
         checked,
         packages: input,
         emission,
         documents,
+        temporal_selections,
     })
 }
 
@@ -106,6 +157,31 @@ pub const MODEL_COUNTS: [usize; 3] = [1, 10, 100];
 
 /// The emission scaling points used to measure timed-model package emission.
 pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
+
+/// The matched TC-3321 endpoint fixtures used for owner overlap comparison.
+pub const OVERLAP_WORKLOADS: [(usize, usize, usize); 2] =
+    [(10, 2_500, 2_500), (500, 10_000, 5_000)];
+
+/// Source-token allowance for the checked package benchmark fixture.
+#[implements("NFR-160-AC-1")]
+pub fn source_token_limit(source_bytes: usize) -> usize {
+    let default = fsl_replay::spine::SpineLimits::default().source.tokens;
+    source_bytes.saturating_add(1).max(default)
+}
+
+/// Source-node allowance for the checked package benchmark fixture.
+#[implements("NFR-160-AC-1")]
+pub fn source_node_limit(source_bytes: usize) -> usize {
+    let default = fsl_replay::spine::SpineLimits::default().source.nodes;
+    source_bytes.saturating_add(1).max(default)
+}
+
+/// Whether a package overlap command selects one validated TC-3321 fixture.
+#[must_use]
+#[implements("NFR-160-AC-1")]
+pub fn is_overlap_workload(count: usize, sum_additions: usize, let_bindings: usize) -> bool {
+    OVERLAP_WORKLOADS.contains(&(count, sum_additions, let_bindings))
+}
 
 /// Adapt the replay request's domain-package documents into FSL's neutral input.
 pub fn packages_for_request(
@@ -213,6 +289,60 @@ pub fn source(count: usize) -> String {
     source
 }
 
+/// Add one deep sum and one nested-let chain to the matched timed source.
+pub fn source_with_workload(count: usize, sum_additions: usize, let_bindings: usize) -> String {
+    let mut source = source(count);
+    let replay_probe = source
+        .rfind("function replay_probe ")
+        .expect("base package source has its replay probe");
+    source.truncate(replay_probe);
+    let sum = std::iter::repeat_n("x", sum_additions.saturating_add(1))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    source.push_str(&format!(
+        "function deep_sum using q(x: Integer): Integer pure {{ {sum} }}\n"
+    ));
+    let mut body = String::new();
+    let mut value = "x".to_owned();
+    for index in 0..let_bindings {
+        let name = format!("v{index}");
+        body.push_str(&format!("let {name}: Integer = {value} in "));
+        value = name;
+    }
+    source.push_str(&format!(
+        "function replay_probe using q(x: Integer): Boolean pure {{ deep_sum({body}{value}) >= 0 }}\n"
+    ));
+    source
+}
+
+/// Build a separate positional observed-replay control package. Its extra
+/// infinite-trace clause never enters the TC-3321 measured package source.
+#[implements("NFR-160-AC-1")]
+pub fn observed_temporal_control_fixture(
+    count: usize,
+    sum_additions: usize,
+    let_bindings: usize,
+) -> Result<(Fixture, String), String> {
+    let mut unit = source_with_workload(count, sum_additions, let_bindings);
+    let model = unit
+        .find("model M0 ")
+        .ok_or_else(|| "control source has no model declaration".to_owned())?;
+    unit.insert_str(
+        model,
+        "profile ti = \"filament.temporal.infinite-trace/v1\";\n",
+    );
+    let deep_sum = unit
+        .find("function deep_sum ")
+        .ok_or_else(|| "control source has no deep-sum declaration".to_owned())?;
+    unit.insert_str(
+        deep_sum,
+        "temporal ObservedClaim using ti over (m: M0::Clocked0) clock \"model-time\" on origin { always holds(m.value >= 0) }\n",
+    );
+    let limits = overlap_emit_limits(count, unit.len());
+    let fixture = fixture_from_source_with_emit_limits(count, unit.clone(), limits)?;
+    Ok((fixture, unit))
+}
+
 /// The explicit invocation document identity selected by the replay probe
 /// fixture. Callers pass it into [`replay_request`]; it is not derived from
 /// the source unit's two-label identity.
@@ -264,6 +394,147 @@ pub fn timed_replay_request(
     Ok(request)
 }
 
+/// Build an observed positional-temporal replay request for the end-to-end
+/// control paired with the timestamped ClauseRun phase.
+#[implements("NFR-160-AC-1")]
+pub fn observed_temporal_replay_request(
+    fixture: &Fixture,
+    unit: &str,
+) -> Result<
+    (
+        fsl_replay::ReplayRequestWire,
+        Vec<fsl_package_base::TemporalClockSelection>,
+    ),
+    String,
+> {
+    use fsl_replay::{
+        EnvelopeSource, ObservedTemporalCounterexample, ReplayOverBinding, ReplaySource,
+        ReplayTarget, Witness, WitnessEnvelope, WitnessPacket,
+    };
+    use fsl_replay_spine::spine::{TemporalVerdict, TraceInput};
+
+    let request_seed = replay_request(fixture, unit, &invocation_reference())?;
+    let bounds = crate::route::bounds(request_seed.value_limits);
+    let storage = crate::route::builder();
+    let name = fsl_replay::QualifiedName::unqualified("ObservedClaim", &bounds, &storage)
+        .map_err(|error| format!("temporal claim name: {error:?}"))?;
+    let clause = fixture
+        .checked
+        .package()
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|clause| clause.clause().name() == "ObservedClaim")
+        .ok_or_else(|| "temporal fixture has no ObservedClaim clause".to_owned())?;
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+        clause.identity().clone(),
+        clause.claim().clone(),
+    );
+    let target = ReplayTarget::state_clause(name.clone());
+    let target_members = target
+        .try_into()
+        .map_err(|error| format!("temporal target members: {error:?}"))?;
+    let package_document = fixture
+        .packages
+        .values()
+        .next()
+        .ok_or_else(|| "temporal fixture has no model package".to_owned())?;
+    let package_identity = package_document
+        .tree()
+        .pointer("/package/identity")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "temporal model package identity is missing".to_owned())?;
+    let population = format!("ix://{package_identity}/clocked");
+    let type_identity = format!("ix://{package_identity}/Clocked0");
+    let snapshots = (0..2)
+        .map(|index| {
+            let reference = fsl_replay::DocumentRef {
+                authority: "bench".to_owned(),
+                identity: format!("ix://bench/package/temporal-{index}"),
+            };
+            let bytes = serde_json::json!({
+                "format": "filament.state.snapshot/v1",
+                "identity": {"authority": reference.authority, "identity": reference.identity},
+                "observation": "current",
+                "anchor": {"kind": "initialization", "name": "start"},
+                "model": {"identity": package_identity},
+                "populations": [{
+                    "population": population,
+                    "complete": true,
+                    "objects": [{
+                        "key": "item",
+                        "type": type_identity,
+                        "fields": {
+                            "value": {"integer": "-1"}
+                        }
+                    }]
+                }]
+            });
+            serde_json::to_vec(&bytes)
+                .map(|bytes| (reference, bytes))
+                .map_err(|error| format!("serialize temporal snapshot: {error}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let population_key = fsl_semantics::model::key::PopulationKey::decode(population);
+    let over = ReplayOverBinding {
+        population: population_key,
+        key: "item".to_owned(),
+    };
+    let temporal_target = fsl_replay::RequestTargetWire::state_clause_over(name, over);
+    let trace = TraceInput::Finite(
+        snapshots
+            .iter()
+            .map(|(reference, _)| reference.clone())
+            .collect(),
+    );
+    let payload = fsl_replay_engine::observed_counterexample::with_observed_counterexample(
+        clause.clause(),
+        &trace,
+        Some(&TemporalVerdict::Violated { at: 0 }),
+        None,
+    )
+    .map_err(|error| format!("construct temporal counterexample: {error:?}"))?
+    .ok_or_else(|| "temporal fixture did not produce a counterexample".to_owned())?;
+    let packet = WitnessPacket::<ObservedTemporalCounterexample> {
+        obligation_identity: Some(
+            fsl_package::ObligationIdentity::from_claim_occurrence(&occurrence)
+                .map_err(|error| format!("temporal obligation identity: {error}"))?,
+        ),
+        occurrence_key: Some(occurrence.clone()),
+        clause_node: Some(clause.identity().clone()),
+        replay_target: target_members,
+        profile_selections: Some(Vec::new()),
+        run_limits: Some(request_seed.value_limits),
+        declared_domains: Some(Vec::new()),
+        backend: Some("fsl-bench".to_owned()),
+        trace_position: Some(Some(fsl_replay::TracePosition::new("0".to_owned()))),
+        source: Some(EnvelopeSource::Witness(
+            Witness::parse("<<<assertion|fsl-bench|temporal|>>>")
+                .map_err(|error| format!("temporal witness transcript: {error:?}"))?,
+        )),
+        family_payload: Some(payload),
+    };
+    let envelope = WitnessEnvelope::reconstruct(
+        packet,
+        fsl_replay::ReplayLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .map_err(|error| format!("reconstruct temporal witness envelope: {error:?}"))?;
+    let mut request = request_seed;
+    request.replay_target = temporal_target;
+    request.source = std::sync::Arc::new(ReplaySource::ObservedTemporal(Box::new(envelope)));
+    request.obligation_identity =
+        fsl_package::ObligationIdentity::from_claim_occurrence(&occurrence)
+            .map_err(|error| format!("temporal request obligation identity: {error}"))?;
+    request.invocation = None;
+    request.source_invocation = None;
+    request
+        .documents
+        .extend(snapshots.into_iter().map(|(_, bytes)| bytes));
+    Ok((request, fixture.temporal_selections.clone()))
+}
+
 /// The input fixture evaluates replay_probe(1). An admitted replay can
 /// still return an incomplete or stopped result.
 #[implements("NFR-141-AC-3")]
@@ -272,6 +543,14 @@ pub fn replay_completed(result: &fsl_replay::ReplayResult) -> bool {
         if input.category() == filament_semantic_value::catalog::Category::Success
             && matches!(input.value(), Some(fsl_replay::EvaluatedValue::Boolean(true)))
             && input.stop().is_none() && input.pre_call_limit().is_none())
+}
+
+/// Whether an observed temporal replay reproduced its positional witness.
+#[implements("NFR-160-AC-1")]
+pub fn observed_temporal_replay_completed(result: &fsl_replay::ReplayResult) -> bool {
+    matches!(result, fsl_replay::ReplayResult::ObservedTemporal(result)
+        if result.settlement() == fsl_replay::ObservedTemporalSettlement::ReproducedWithEvaluatedWitness
+            && result.stop().is_none())
 }
 
 /// Construct the negative control without a selected source observation.
@@ -658,8 +937,59 @@ impl ReplayProbeRow {
 
 #[cfg(test)]
 mod tests {
-    use super::{models, source, ReplayProbeRow, MODEL_COUNTS};
+    use super::{
+        fixture_with_workload, models, source, source_with_workload, ReplayProbeRow, MODEL_COUNTS,
+    };
     use ix_trace_rs::trace;
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn overlap_workloads_reject_zero_and_unbounded_cli_dimensions() {
+        for workload in super::OVERLAP_WORKLOADS {
+            assert!(super::is_overlap_workload(
+                workload.0, workload.1, workload.2
+            ));
+        }
+        assert!(!super::is_overlap_workload(0, 2_500, 2_500));
+        assert!(!super::is_overlap_workload(10, usize::MAX, 2_500));
+        assert!(!super::is_overlap_workload(10, 2_500, usize::MAX));
+        assert!(!super::is_overlap_workload(11, 2_500, 2_500));
+    }
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn overlap_source_builds_exact_sum_and_let_controls() {
+        let source = source_with_workload(1, 7, 5);
+        fixture_with_workload(1, 7, 5).expect("small overlap fixture compiles");
+        let sum = source
+            .split("function deep_sum ")
+            .nth(1)
+            .expect("deep sum function exists")
+            .split("function replay_probe ")
+            .next()
+            .expect("sum function has a boundary");
+        let expression = sum
+            .split_once('{')
+            .expect("sum function body starts")
+            .1
+            .split_once('}')
+            .expect("sum function body ends")
+            .0;
+        assert_eq!(expression.matches(" + ").count(), 7);
+        let replay = source
+            .split("function replay_probe ")
+            .nth(1)
+            .expect("replay function exists");
+        assert_eq!(replay.matches("let ").count(), 5);
+        assert!(replay.contains("deep_sum("));
+    }
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn largest_overlap_fixture_fits_its_derived_source_limits() {
+        fixture_with_workload(500, 10_000, 5_000)
+            .expect("the TC-3321 500-model endpoint parses within its fixture limits");
+    }
 
     #[trace("NFR-141-AC-4", "NFR-141-AC-5")]
     #[test]
@@ -880,6 +1210,98 @@ mod tests {
         ))
         .expect("positive replay control must succeed");
         assert!(super::replay_completed(&result), "{result:?}");
+    }
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn overlap_replay_selects_positional_observed_temporal_route() {
+        let (fixture, unit) = super::observed_temporal_control_fixture(10, 2_500, 2_500)
+            .expect("the separate positional replay control package compiles");
+        let checked_package = fixture.checked.package();
+        let emit_limits = fixture.emission_limits;
+        let cancel = filament_exact::Cancel::new();
+        let mut owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
+        let reemitted = fsl_package::source_emission_operation(checked_package, &mut owner)
+            .and_then(|mut operation| {
+                operation.emit(
+                    &fsl_package::EmitRequest::new(emit_limits)
+                        .selections(&fixture.temporal_selections)
+                        .regions(&|location| checked_package.checker_record().region(location)),
+                )
+            })
+            .expect("real overlap package re-emits");
+        assert_eq!(
+            reemitted.package().bytes(),
+            fixture.emission.package().bytes(),
+            "matched emission retains canonical real-package bytes"
+        );
+        let (request, temporal_selections) =
+            super::observed_temporal_replay_request(&fixture, &unit)
+                .expect("the observed temporal request builds");
+        assert!(matches!(
+            request.source.as_ref(),
+            fsl_replay::ReplaySource::ObservedTemporal(_)
+        ));
+        assert!(temporal_selections.is_empty());
+        let (mut missing_snapshot_request, _) =
+            super::observed_temporal_replay_request(&fixture, &unit)
+                .expect("the missing-snapshot control request builds");
+        missing_snapshot_request.documents.pop();
+        let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
+        let bounds = crate::route::bounds(request.value_limits);
+        let mut context = crate::route::root(&bounds);
+        let storage = crate::route::builder();
+        let mut output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+            },
+        );
+        let result = fsl_replay::replay(fsl_replay::ReplayJob {
+            route: fsl_replay::ReplayRoute::Source {
+                temporal_selections: &temporal_selections,
+            },
+            ..fsl_replay::ReplayJob::new(
+                fsl_replay::decode_replay_request(request, limits),
+                &fixture.packages,
+                limits,
+                &mut context,
+                &mut output,
+                &storage,
+            )
+        })
+        .expect("observed temporal replay completes");
+        assert!(
+            super::observed_temporal_replay_completed(&result),
+            "{result:?}"
+        );
+
+        let mut refusal_context = crate::route::root(&bounds);
+        let mut refusal_output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+            },
+        );
+        let refusal = fsl_replay::replay(fsl_replay::ReplayJob {
+            route: fsl_replay::ReplayRoute::Source {
+                temporal_selections: &temporal_selections,
+            },
+            ..fsl_replay::ReplayJob::new(
+                fsl_replay::decode_replay_request(missing_snapshot_request, limits),
+                &fixture.packages,
+                limits,
+                &mut refusal_context,
+                &mut refusal_output,
+                &storage,
+            )
+        });
+        let Err(fsl_replay::ReplayRefusal::Admission(
+            fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+        )) = refusal
+        else {
+            panic!("missing temporal snapshot preserves the typed incomplete refusal: {refusal:?}");
+        };
+        assert_eq!(record.catalog.code(), "unavailable_observation");
+        assert_eq!(record.catalog.cause(), "missing-required-artifact");
     }
 
     #[trace("NFR-141-AC-4", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]

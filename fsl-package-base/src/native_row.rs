@@ -659,7 +659,6 @@ mod tests {
     #[test]
     fn a_cold_integer_copy_is_refused_by_a_short_owner_without_allocating() {
         let bounds = bounds(Cancel::new());
-        let fixture = owner(1 << 20);
         let cold = Integer::parse_canonical(
             "-340282366920938463463374607431768211457",
             &bounds,

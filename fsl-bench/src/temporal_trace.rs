@@ -17,6 +17,7 @@ use fsl_replay::{DocumentRef, SourceIdentity};
 use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay_spine::spine::{ClauseRunSelection, TimestampedWindow, TraceInput};
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 
 const MAX_POSITIONS: usize = 16;
 const STAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
@@ -145,6 +146,18 @@ fn evaluate(name: &str, trace: TraceInput, value_occurrences: u64) -> ClauseRunR
     report
 }
 
+/// Run the public timestamped clause path used to qualify temporal ordering.
+/// This phase is measured separately from end-to-end observed replay, whose
+/// envelope currently retains document order but not timestamp stamps.
+#[implements("NFR-160-AC-1")]
+pub fn overlap_timestamped_clause_phase() -> ClauseRunReport {
+    evaluate(
+        "Window",
+        timestamped(&[(5, 0), (0, 0), (2, 1)], true),
+        2_500,
+    )
+}
+
 /// Generate at most sixteen positions from at most 34 bytes, mutating valid
 /// lasso and timestamped seeds. Covers empty loops, splits past the end,
 /// bounded-profile lasso refusals, finite traces, repeated and unordered stamps,
@@ -227,6 +240,14 @@ pub fn fuzz(data: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::implements;
+
+    #[test]
+    #[implements("NFR-160-AC-1")]
+    fn overlap_timestamped_clause_phase_runs_the_public_temporal_route() {
+        let report = overlap_timestamped_clause_phase();
+        assert_eq!(report.disposition.exit_code(), 0, "{report:?}");
+    }
     use fsl_replay::spine::{ClauseRunStage, TemporalVerdict};
     use ix_trace_rs::trace;
 

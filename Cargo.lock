@@ -1367,6 +1367,7 @@ dependencies = [
  "fsl-replay",
  "fsl-replay-base",
  "fsl-replay-clause",
+ "fsl-replay-engine",
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
