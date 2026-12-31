@@ -1294,7 +1294,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         layout,
                         post,
                         &frame.references,
-                        action.lowered.is_some(),
                         eval,
                     )? {
                         if selected.is_some() {
@@ -1593,7 +1592,6 @@ fn surviving_references_are_live(
     layout: &PackedLayout,
     row: RowRef<'_>,
     live: &[ObjectReference],
-    lowered: bool,
     ctx: &EvalContext<'_>,
 ) -> Result<bool, ExpansionFailure> {
     if !layout.has_reference_fields() {
@@ -1607,19 +1605,12 @@ fn surviving_references_are_live(
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
             for field in fields.iter() {
-                let contains_references = if lowered {
-                    super::super::packed::checked_type_has_references(
-                        &field.value_type,
-                        system.types,
-                        ctx.bounds(),
-                    )
-                    .map_err(read_failure)?
-                } else {
-                    matches!(
-                        loan_payload_type(&field.value_type),
-                        ValueType::Reference(_)
-                    )
-                };
+                let contains_references = super::super::packed::checked_type_has_references(
+                    &field.value_type,
+                    system.types,
+                    ctx.bounds(),
+                )
+                .map_err(read_failure)?;
                 if !contains_references {
                     continue;
                 }
@@ -1630,18 +1621,13 @@ fn surviving_references_are_live(
                     .materialize_field(row, &layout.field(id).map_err(read_failure)?, ctx)
                     .map_err(read_failure)?;
                 if let FieldValue::Present(value) = value {
-                    let target_is_live = if lowered {
-                        super::origins::visit_references(
-                            &value,
-                            system.types,
-                            false,
-                            ctx,
-                            |target, _| Ok(live.contains(target)),
-                        )?
-                    } else {
-                        super::origins::optional_reference(&value)
-                            .is_none_or(|(target, _)| live.contains(target))
-                    };
+                    let target_is_live = super::origins::visit_references(
+                        &value,
+                        system.types,
+                        false,
+                        ctx,
+                        |target, _| Ok(live.contains(target)),
+                    )?;
                     if !target_is_live {
                         return Ok(false);
                     }

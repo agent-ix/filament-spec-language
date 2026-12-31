@@ -4364,15 +4364,15 @@ impl PackedLayout {
             }
         }
         let mut reference_universes = Vec::<PreparedReferenceUniverse>::new();
+        let mut enum_declarations = Vec::new();
         if let Some(system) = system {
-            let mut declarations = Vec::new();
             for field in fields.values().flat_map(|values| values.iter()) {
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 if let Err(error) = checked_type_owner_facts(
                     &field.value_type,
                     system,
                     bounds,
-                    &mut declarations,
+                    &mut enum_declarations,
                     &mut reference_universes,
                 ) {
                     if let Some(stop) = error.stop {
@@ -4726,16 +4726,17 @@ impl PackedLayout {
             .flat_map(|object| &object.variants)
             .flat_map(|variant| &variant.fields)
             .any(|field| field.value.has_reference_fields());
-        let mut enum_declarations = Vec::new();
-        for field in packed_populations
-            .iter()
-            .flat_map(|population| &population.objects)
-            .flat_map(|object| &object.variants)
-            .flat_map(|variant| &variant.fields)
-        {
-            field
-                .value
-                .collect_enum_declarations(&mut enum_declarations);
+        if system.is_none() {
+            for field in packed_populations
+                .iter()
+                .flat_map(|population| &population.objects)
+                .flat_map(|object| &object.variants)
+                .flat_map(|variant| &variant.fields)
+            {
+                field
+                    .value
+                    .collect_enum_declarations(&mut enum_declarations);
+            }
         }
         enum_declarations.sort();
         enum_declarations.dedup();
