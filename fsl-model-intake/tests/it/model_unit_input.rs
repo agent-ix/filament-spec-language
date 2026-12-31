@@ -1459,7 +1459,6 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
                 built(value_type.admits(
                     &Value::Integer(Integer::from(value)),
                     &kernel::bounds(),
-                    &kernel::storage(),
                 )),
                 expected,
                 "admission of {value} under {field_type}"
