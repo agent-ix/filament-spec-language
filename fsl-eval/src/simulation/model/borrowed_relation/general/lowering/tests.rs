@@ -249,8 +249,29 @@ fn lowered_action_records_direct_and_full_frames_with_original_occurrences() {
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+#[trace(
+    "FR-101-AC-1",
+    "FR-1070-AC-1",
+    "FR-1070-AC-13",
+    "FR-1097-AC-9",
+    "FR-120-AC-3"
+)]
 fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
+    use crate::simulation::model::NativeExecutionProbe;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug, Default)]
+    struct Routes([AtomicUsize; 2]);
+
+    impl NativeExecutionProbe for Routes {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, compiled: bool) {
+            self.0[usize::from(compiled)].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     let model = Model {
         package: "test/lowered-membership",
         object: "Cell",
@@ -290,9 +311,22 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
         History(Option<Vec<bool>>),
     }
 
+    #[derive(Debug, Eq, PartialEq)]
+    struct MembershipEvent {
+        transition: Arc<[u8]>,
+        post: Vec<u8>,
+        ordinal: NativeRowOrdinal,
+        operation: DeclarationKey,
+        receiver: ObjectReference,
+        choice: NativeRank,
+        self_loop: bool,
+        effects: Vec<Effect>,
+    }
+
     struct MembershipSink<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
-        events: Vec<(Arc<[u8]>, Vec<u8>, NativeRowOrdinal, Vec<Effect>)>,
+        parent: RowRef<'a>,
+        events: Vec<MembershipEvent>,
     }
 
     impl SuccessorSink for MembershipSink<'_, '_, '_> {
@@ -303,10 +337,19 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
             event: ExpansionEvent<'_>,
             eval: &mut EvalContext<'_>,
         ) -> Result<(), Self::Error> {
+            let self_loop = matches!(event, ExpansionEvent::EnabledSelfLoop(_));
             let step = match event {
                 ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
                 other => panic!("all membership choices should be enabled: {other:?}"),
             };
+            assert!(step.is_successor_of(
+                self.relation.discovery_key(),
+                self.parent,
+                NativeParentOrdinal(0),
+            ));
+            assert!(step.arguments().is_empty());
+            assert!(step.argument_ranks().is_empty());
+            assert!(step.result().is_none());
             let mut effects = Vec::new();
             step.visit_effects(|update| {
                 effects.push(match update {
@@ -337,34 +380,44 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
                 });
                 Ok(())
             })?;
-            self.events.push((
-                step.encode_transition(eval).map_err(construction_stop)?,
-                self.relation
+            self.events.push(MembershipEvent {
+                transition: step.encode_transition(eval).map_err(construction_stop)?,
+                post: self
+                    .relation
                     .canonical_key_bytes(step.post_state(), eval)
                     .unwrap(),
-                step.occurrence().ordinal(),
+                ordinal: step.occurrence().ordinal(),
+                operation: step.operation().clone(),
+                receiver: step.receiver().unwrap().clone(),
+                choice: step.choice(),
+                self_loop,
                 effects,
-            ));
+            });
             Ok(())
         }
     }
 
-    let check = |system: ModelSystem<'_>| {
+    let check = |mut system: ModelSystem<'_>| {
+        let routes = Arc::new(Routes::default());
+        system.input = system.input.clone().with_native_probe(routes.clone());
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let interpreted = system
-                .borrowed_relation(&root, "Live", eval)
+                .interpreted_borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let lowered = system
                 .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
-            let run = |relation: &BorrowedRelation<'_, '_>, eval: &mut EvalContext<'_>| {
+            let run = |relation: &BorrowedRelation<'_, '_>,
+                       compiled: bool,
+                       eval: &mut EvalContext<'_>| {
                 let row = relation.root().row_view().unwrap();
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let mut sink = MembershipSink {
                     relation,
+                    parent: row,
                     events: Vec::new(),
                 };
                 relation
@@ -376,18 +429,24 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
                         &mut sink,
                     )
                     .unwrap();
+                let expected = routes.0[usize::from(compiled)].swap(0, Ordering::Relaxed);
+                let unexpected = routes.0[usize::from(!compiled)].swap(0, Ordering::Relaxed);
+                assert!(expected > 0, "the membership frame did not execute");
+                assert_eq!(unexpected, 0, "the wrong membership frame executed");
                 sink.events
             };
-            let compiled = run(&lowered, eval);
-            let mut reference = run(&interpreted, eval);
-            reference.sort_by(|left, right| {
-                (&left.0, &left.1, left.2).cmp(&(&right.0, &right.1, right.2))
-            });
+            let compiled = run(&lowered, true, eval);
+            let reference = run(&interpreted, false, eval);
             assert_eq!(compiled, reference);
             assert_eq!(compiled.len(), 11);
+            assert!(compiled.windows(2).all(|pair| {
+                let [left, right] = pair else { unreachable!() };
+                (&left.transition, &left.post, left.ordinal)
+                    < (&right.transition, &right.post, right.ordinal)
+            }));
             let effects: Vec<_> = compiled
                 .iter()
-                .map(|(_, _, _, effects)| effects.as_slice())
+                .map(|event| event.effects.as_slice())
                 .collect();
             assert!(effects.contains(&[Effect::Remove("a".to_owned())].as_slice()));
             assert!(effects

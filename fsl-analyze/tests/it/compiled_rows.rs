@@ -460,7 +460,7 @@ impl NativeKernelCompiler for Rebound {
 }
 
 #[test]
-#[trace("FR-1097-AC-9")]
+#[trace("FR-1097-AC-10")]
 fn a_structurally_equal_allocation_cannot_replace_the_checked_owner() {
     rejected_binding(
         fixture(Family::TwoPhaseCommit, 2, Variant::Split),
