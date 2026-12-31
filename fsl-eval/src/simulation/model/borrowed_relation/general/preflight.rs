@@ -616,9 +616,10 @@ mod tests {
                 .to_owned(),
             initial: json!({"x": {"integer": "0"}, "marker": {"integer": "123"}}),
         };
-        let fixture = World::with_profiles(
+        let fixture = World::with_check_mode(
             &model,
             &[("d", "filament.value.integer-division.truncating/v1")],
+            filament_semantic_value::checking::CheckMode::Kernel,
         );
         let check = |system: ModelSystem<'_>| {
             let root = initial(&system);
