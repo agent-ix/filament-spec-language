@@ -2868,7 +2868,7 @@ fn argument_value_binds_native_uuid_and_timestamp_values() {
     );
     let uuid = filament_exact::Uuid::from_canonical_text("00112233-4455-6677-8899-aabbccddeeff")
         .expect("canonical UUID");
-    let stamp = filament_exact::Timestamp::from_canonical_text("5", &bounds, &storage)
+    let stamp = filament_exact::Timestamp::from_canonical_text("5", &bounds)
         .expect("canonical Timestamp");
     assert!(matches!(
         argument_value(0, Value::Uuid(uuid), &ValueType::Uuid),

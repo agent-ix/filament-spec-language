@@ -156,10 +156,7 @@ pub fn with_embedded_function<T>(
     let origin = Origin::construct(
         role,
         function.declaration.ordinal,
-        limits.bounds,
-        limits.storage,
-    )
-    .map_err(ProjectionError::from)?;
+    );
     let occurrence = OccurrenceKey::new(key, origin);
     let projection = Projection::read(
         input.plan,

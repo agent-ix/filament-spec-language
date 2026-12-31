@@ -226,8 +226,7 @@ fn record_declarations(package: &pkg::CheckedPackage) {
                 exec.storage().budget(),
             )
             .expect("the declaration role is well formed");
-            let origin = Origin::construct(role, 0, exec.bounds(), exec.storage().budget())
-                .expect("the declaration origin is well formed");
+            let origin = Origin::construct(role, 0);
             let key = OccurrenceKey::new(callable.identity().clone(), origin);
             DECLARATIONS.with(|declarations| {
                 declarations

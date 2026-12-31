@@ -187,7 +187,7 @@ impl CallRequirementsExt for CallRequirements {
 fn same_value(left: &Value, right: &Value, exec: &Exec) -> Result<bool, Stop> {
     match (left, right) {
         (Value::Population(left), Value::Population(right)) => Ok(left == right),
-        _ => match planned_equality(left, right, exec.bounds(), exec.storage().budget()) {
+        _ => match planned_equality(left, right, exec.bounds()) {
             Outcome::Completed(equal) => Ok(equal),
             Outcome::Stopped(stop) => Err(stop),
         },
