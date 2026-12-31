@@ -6,10 +6,10 @@ mod worker_determinism_tests {
     use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
     use fsl_eval::simulation::test_route::with_ctx;
+    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 
@@ -33,29 +33,26 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
-        let subject = counter::subject(
-            &package,
-            &documents,
-            initial,
-            &["a", "b", "c", "d"],
-        );
+        let subject = counter::subject(&package, &documents, initial, &["a", "b", "c", "d"]);
 
-        let refusal = with_ctx(|ctx| check_model(
-            ModelCheckRequest {
-                subject,
-                workers: 1,
-                temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                fingerprint: None,
-                spill_memory_ceiling_bytes: Some(0),
-                reductions: Reductions::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-            },
-            ctx,
-        ))
+        let refusal = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(0),
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        })
         .expect_err("zero cannot start an EN-1 run");
 
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
@@ -75,20 +72,18 @@ mod worker_determinism_tests {
         );
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let request = || {
-            ModelCheckRequest {
-                subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
-                workers: 1,
-                temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
-                reductions: Reductions::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-            }
+        let request = || ModelCheckRequest {
+            subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::DeadlockFreedom,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
         };
         let ordinary = with_ctx(|ctx| {
             let retained = published_budget(ctx);
@@ -127,10 +122,7 @@ mod worker_determinism_tests {
             (result, execution_class)
         });
         let routed = routed.expect("route-observed general exploration completes");
-        assert_eq!(
-            format!("{:?}", routed.outcome),
-            format!("{ordinary:?}")
-        );
+        assert_eq!(format!("{:?}", routed.outcome), format!("{ordinary:?}"));
         assert_eq!(
             execution_class,
             Some(fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General)
@@ -146,42 +138,48 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let run = |evidence| with_ctx(|ctx| {
-            let retained = published_budget(ctx);
-            check_model_with_probe(
-                ModelCheckRequest {
-                    subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
-                    workers: 1,
-                    temporal_clock_selections: &[],
-                    item: ModelCheckItem::DeadlockFreedom,
-                    max_depth: None,
-                    limits: ModelCheckLimits::default(),
-                    fingerprint: None,
-                    spill_memory_ceiling_bytes: None,
-                    reductions: Reductions::default(),
-                    smt_encoding: Default::default(),
-                    smt_run: Default::default(),
-                },
-                false,
-                evidence,
-                &retained,
-                None,
-                super::NativePreparationLimits::default(),
-                #[cfg(feature = "engine-probe")]
-                None,
-                None,
-                &mut None,
-                ctx,
-            )
-            .unwrap()
-            .outcome
-        });
+        let run = |evidence| {
+            with_ctx(|ctx| {
+                let retained = published_budget(ctx);
+                check_model_with_probe(
+                    ModelCheckRequest {
+                        subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
+                        workers: 1,
+                        temporal_clock_selections: &[],
+                        item: ModelCheckItem::DeadlockFreedom,
+                        max_depth: None,
+                        limits: ModelCheckLimits::default(),
+                        fingerprint: None,
+                        spill_memory_ceiling_bytes: None,
+                        reductions: Reductions::default(),
+                        smt_encoding: Default::default(),
+                        smt_run: Default::default(),
+                    },
+                    false,
+                    evidence,
+                    &retained,
+                    None,
+                    super::NativePreparationLimits::default(),
+                    #[cfg(feature = "engine-probe")]
+                    None,
+                    None,
+                    &mut None,
+                    ctx,
+                )
+                .unwrap()
+                .outcome
+            })
+        };
         let checked = run(EvidenceMode::Checked);
         let unchecked = run(EvidenceMode::Off);
         let ModelCheckOutcome::Violated { counterexample, .. } = checked else {
             panic!("the checked run finds a deadlock");
         };
-        let ModelCheckOutcome::ViolatedUnchecked { counterexample: finding, .. } = unchecked else {
+        let ModelCheckOutcome::ViolatedUnchecked {
+            counterexample: finding,
+            ..
+        } = unchecked
+        else {
             panic!("the unchecked run returns its concrete native counterexample");
         };
         assert_eq!(finding.kind, CounterexampleKind::Deadlock);
@@ -195,19 +193,15 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let system = || with_ctx(|ctx| {
-            ModelSystem::new(
-                counter::subject(
-                    &package,
-                    &documents,
-                    initial.clone(),
-                    &["a"],
+        let system = || {
+            with_ctx(|ctx| {
+                ModelSystem::new(
+                    counter::subject(&package, &documents, initial.clone(), &["a"]).simulation,
+                    ctx,
                 )
-                .simulation,
-                ctx,
-            )
-            .expect("actual admitted runtime")
-        });
+                .expect("actual admitted runtime")
+            })
+        };
         for cancelled in [false, true] {
             let earlier = system();
             let kept = system();
@@ -268,22 +262,24 @@ mod worker_determinism_tests {
                 .expect("a valid fixed seed"),
         };
 
-        let outcome = with_ctx(|ctx| check_model(
-            ModelCheckRequest {
-                subject,
-                workers: 1,
-                temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                fingerprint: Some(fingerprint),
-                spill_memory_ceiling_bytes: None,
-                reductions: Reductions::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-            },
-            ctx,
-        ))
+        let outcome = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: Some(fingerprint),
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        })
         .expect("the bounded counter model admits");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("the value-3 terminal state must be reported as a deadlock: {outcome:?}");
@@ -291,6 +287,44 @@ mod worker_determinism_tests {
         assert_eq!(counterexample.prefix.len(), 3);
         assert!(!counterexample.prefix[0].post_state.as_bytes().is_empty());
         assert!(!counterexample.prefix[2].post_state.as_bytes().is_empty());
+    }
+
+    #[test]
+    #[trace("FR-126-AC-33", "FR-126-AC-35", "FR-1097-AC-8")]
+    fn spill_product_store_reconstructs_first_predecessor_witness() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+
+        let outcome = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(1_048_576),
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        })
+        .expect("the spill-backed exact product store admits the counter model");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the terminal state remains a reported deadlock: {outcome:?}");
+        };
+        assert_eq!(counterexample.prefix.len(), 3);
+        assert!(counterexample
+            .prefix
+            .iter()
+            .all(|step| !step.post_state.as_bytes().is_empty()));
     }
 
     /// FR-126-AC-27: a search of the earlier instances that stops on a limit
@@ -314,7 +348,7 @@ mod worker_determinism_tests {
             stopped(ModelCheckLimit::MaxStates.stop_record(2, None)),
             kept(),
         )
-            .expect("combined");
+        .expect("combined");
         let ModelCheckOutcome::BoundReached {
             depth: 7,
             stats: total,
@@ -323,7 +357,8 @@ mod worker_determinism_tests {
             panic!("the kept outcome, got {limited:?}");
         };
         assert_eq!(total.product_states, 3);
-        let cancelled = combine_with_earlier(stopped(cancellation_stop()), kept()).expect("combined");
+        let cancelled =
+            combine_with_earlier(stopped(cancellation_stop()), kept()).expect("combined");
         let ModelCheckOutcome::Stopped {
             stop: found,
             stats: total,
@@ -375,12 +410,7 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
-        let mut subject = counter::subject(
-            &package,
-            &documents,
-            initial,
-            &["a", "b", "c", "d"],
-        );
+        let mut subject = counter::subject(&package, &documents, initial, &["a", "b", "c", "d"]);
         subject.simulation.limits.expansion.max_candidates = max_candidates;
         let outcome = with_ctx(|ctx| {
             if cancel_before_search {
@@ -408,12 +438,11 @@ mod worker_determinism_tests {
         outcome
     }
 
-    fn stopped(outcome: &ModelCheckOutcome) -> (&fsl_foundation::stop_record::StopRecord, RunStats) {
+    fn stopped(
+        outcome: &ModelCheckOutcome,
+    ) -> (&fsl_foundation::stop_record::StopRecord, RunStats) {
         match outcome {
-            ModelCheckOutcome::Stopped {
-                stop,
-                stats,
-            } => (stop, *stats),
+            ModelCheckOutcome::Stopped { stop, stats } => (stop, *stats),
             other => panic!("expected a stopped run, got {other:?}"),
         }
     }

@@ -85,7 +85,17 @@ pub struct FingerprintOptions {
 /// Compute the truncated HMAC-SHA-256 fingerprint of a canonical state key.
 #[implements("FR-126-AC-33")]
 pub fn fingerprint(options: FingerprintOptions, key: &[u8]) -> Vec<u8> {
-    hmac_sha256(&options.seed.bytes(), key)[..options.bits.byte_len()].to_vec()
+    let mut fingerprint = [0; 16];
+    let length = fingerprint_into(options, key, &mut fingerprint);
+    fingerprint[..length].to_vec()
+}
+
+/// Compute a truncated fingerprint into caller-owned stack storage.
+#[implements("FR-126-AC-33")]
+pub fn fingerprint_into(options: FingerprintOptions, key: &[u8], output: &mut [u8; 16]) -> usize {
+    let length = options.bits.byte_len();
+    output[..length].copy_from_slice(&hmac_sha256(&options.seed.bytes(), key)[..length]);
+    length
 }
 
 fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {

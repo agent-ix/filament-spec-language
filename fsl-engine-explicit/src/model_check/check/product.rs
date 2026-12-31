@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! One composite identity at a time, streamed into a reusable file when
-//! bounded. The exact state is already present in the original expansion.
+//! Borrowed product-key projection for the shared C2 discovery store.
 
-use super::{fingerprint, BoundedState, FingerprintOptions, ProductKey};
-use fsl_replay_base::model_check::spill::{Journal, Scratch, SeenSet, SpillStorageError};
-use ix_trace_rs::implements;
+use super::{BoundedState, FingerprintOptions, ProductKey};
+use fsl_engine_kernel::model_check::store::{
+    ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView,
+};
+use fsl_eval::automaton::StateId;
+use fsl_eval_kernel::exact_key_index::ExactKeyFingerprintBuilder;
+use fsl_replay_base::model_check::fingerprint::fingerprint_into;
 
 /// The original, in-memory identity supplied by the evaluator. Compare
 /// slices directly in root and successor ordering, without a second copy
-/// or the file-transfer buffers used by general StateKey ordering.
+/// or the file-transfer buffers used by general state-key ordering.
 pub(super) struct Original(pub(super) super::StateKey);
 
 impl std::ops::Deref for Original {
@@ -39,100 +42,144 @@ impl Ord for Original {
     }
 }
 
-// The state's bytes are borrowed from the original candidate. Reserve the
-// largest digest and the streaming writer in addition to the common stores.
-pub(super) const WORKSPACE: u64 = (size_of::<Identity>() + 16) as u64;
+/// Fixed scratch retained while a borrowed composite query is active.
+pub(super) const WORKSPACE: u64 = std::mem::size_of::<ProductKeyView<'static>>() as u64;
 
-#[derive(Default)]
-pub(super) struct Identity {
-    memory: Vec<u8>,
-    disk: Option<Journal>,
+/// Borrowed full product identity. Its logical byte stream is stable across
+/// chunk boundaries and includes the residual monitor state.
+pub(super) struct ProductKeyView<'a> {
+    model: &'a [u8],
+    fingerprint: [u8; 16],
+    fingerprint_len: usize,
+    monitor: &'a [StateId],
+    distance: usize,
+    canonical: &'a [BoundedState],
 }
 
-impl Identity {
-    #[implements("FR-126-AC-34")]
-    fn append(&mut self, bytes: &[u8]) -> Result<(), SpillStorageError> {
-        match &mut self.disk {
-            Some(journal) => Journal::append(journal, bytes),
-            None => {
-                self.memory.extend_from_slice(bytes);
-                Ok(())
-            }
+impl<'a> ProductKeyView<'a> {
+    /// Build a borrowed query, allocating model-key bytes only in fingerprint mode.
+    pub(super) fn new(product: ProductKey<'a>, options: Option<FingerprintOptions>) -> Self {
+        let (model, monitor, distance, canonical) = product;
+        let mut fingerprint = [0; 16];
+        let fingerprint_len = options.map_or(0, |options| {
+            fingerprint_into(options, model, &mut fingerprint)
+        });
+        Self {
+            model,
+            fingerprint,
+            fingerprint_len,
+            monitor,
+            distance,
+            canonical,
         }
     }
 
-    fn number(&mut self, value: usize) -> Result<(), SpillStorageError> {
-        self.append(&(value as u64).to_le_bytes())
-    }
-
-    #[implements("FR-126-AC-33", "FR-126-AC-34")]
-    pub(super) fn lookup(
-        &mut self,
-        product: ProductKey<'_>,
-        options: Option<FingerprintOptions>,
-        ceiling: Option<u64>,
-        scratch: &mut Option<Scratch>,
-        seen: &mut SeenSet,
-    ) -> Result<Option<usize>, SpillStorageError> {
-        if let Some(journal) = &mut self.disk {
-            if !Journal::is_empty(journal) {
-                Journal::truncate(journal, 0)?;
-            }
-        } else if ceiling.is_some() {
-            self.disk = Some(Journal::new(scratch)?);
+    fn model_bytes(&self) -> &[u8] {
+        if self.fingerprint_len == 0 {
+            self.model
         } else {
-            self.memory.clear();
+            &self.fingerprint[..self.fingerprint_len]
         }
-        let (state, monitor, distance, canonical) = product;
-        let digest = options.map(|fp| fingerprint(fp, state));
-        let state = digest.as_deref().unwrap_or(state);
-        self.append(b"FSL-product-key-v1")?;
-        self.number(state.len())?;
-        self.append(state)?;
-        self.number(monitor.len())?;
-        for state in monitor {
-            self.number(state.index())?;
+    }
+
+    fn visit<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        fn number<V>(visitor: &mut V, value: u64) -> Result<(), ExactKeyAccessError>
+        where
+            V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+        {
+            visitor(&value.to_le_bytes())
         }
-        self.number(distance)?;
-        self.number(canonical.len())?;
-        for state in canonical {
+
+        visitor(b"FSL-product-key-v1")?;
+        number(
+            visitor,
+            u64::try_from(self.model_bytes().len()).map_err(|_| ExactKeyAccessError::Read)?,
+        )?;
+        visitor(self.model_bytes())?;
+        number(
+            visitor,
+            u64::try_from(self.monitor.len()).map_err(|_| ExactKeyAccessError::Read)?,
+        )?;
+        for state in self.monitor {
+            number(
+                visitor,
+                u64::try_from(state.index()).map_err(|_| ExactKeyAccessError::Read)?,
+            )?;
+        }
+        number(
+            visitor,
+            u64::try_from(self.distance).map_err(|_| ExactKeyAccessError::Read)?,
+        )?;
+        number(
+            visitor,
+            u64::try_from(self.canonical.len()).map_err(|_| ExactKeyAccessError::Read)?,
+        )?;
+        for state in self.canonical {
             match state {
                 BoundedState::Open { remaining } => {
-                    self.append(&[0])?;
-                    self.append(&remaining.to_le_bytes())?;
+                    visitor(&[0])?;
+                    number(visitor, *remaining)?;
                 }
-                BoundedState::Idle => self.append(&[1])?,
-                BoundedState::Accept => self.append(&[2])?,
-                BoundedState::Reject => self.append(&[3])?,
+                BoundedState::Idle => visitor(&[1])?,
+                BoundedState::Accept => visitor(&[2])?,
+                BoundedState::Reject => visitor(&[3])?,
             }
         }
-        match &self.disk {
-            Some(journal) => seen.get_range(journal, 0, journal.len()),
-            None => seen.get(&self.memory),
+        Ok(())
+    }
+}
+
+impl ExactKeyView for ProductKeyView<'_> {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        self.visit(visitor)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        let mut length = 0_u64;
+        self.visit(&mut |chunk| {
+            length = length
+                .checked_add(u64::try_from(chunk.len()).map_err(|_| ExactKeyAccessError::Read)?)
+                .ok_or(ExactKeyAccessError::Read)?;
+            Ok(())
+        })?;
+        Ok(length)
+    }
+}
+
+impl ExactKeyFingerprint for ProductKeyView<'_> {
+    fn exact_key_fingerprint(&self) -> u64 {
+        if self.exact_len().is_err() {
+            return u64::MAX;
+        }
+        let mut fingerprint = ExactKeyFingerprintBuilder::default();
+        match self.visit(&mut |chunk| {
+            fingerprint.update(chunk).ok_or(ExactKeyAccessError::Read)?;
+            Ok(())
+        }) {
+            Ok(()) => fingerprint.finish(),
+            Err(_) => u64::MAX,
         }
     }
+}
 
-    #[implements("FR-126-AC-34")]
-    pub(super) fn insert(
-        &self,
-        handle: usize,
-        seen: &mut SeenSet,
-        scratch: &mut Option<Scratch>,
-    ) -> Result<(), SpillStorageError> {
-        match &self.disk {
-            Some(journal) => seen.insert_range(journal, 0, journal.len(), handle, scratch),
-            None => seen.insert(&self.memory, handle, None, scratch),
-        }
-    }
-
-    pub(super) fn len(&self) -> u64 {
-        self.disk
-            .as_ref()
-            .map_or(self.memory.len() as u64, Journal::len)
-    }
-
-    #[implements("FR-126-AC-35")]
-    pub(super) fn close(&mut self) -> Result<(), SpillStorageError> {
-        self.disk.as_mut().map_or(Ok(()), Journal::close)
-    }
+/// Materialize the exact retained key only after the C2 lookup misses.
+pub(super) fn retain_key(view: &ProductKeyView<'_>) -> Result<Vec<u8>, ExactKeyAccessError> {
+    let length = usize::try_from(view.exact_len()?).map_err(|_| ExactKeyAccessError::Read)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| ExactKeyAccessError::Allocation {
+            requested_bytes: length,
+        })?;
+    view.visit(&mut |chunk| {
+        bytes.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok(bytes)
 }

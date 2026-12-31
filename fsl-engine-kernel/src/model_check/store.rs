@@ -182,6 +182,33 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         self.backend.len()
     }
 
+    /// Issue the owner-scoped ID at one published discovery position.
+    pub fn id_at(&self, index: usize) -> Result<StoreProductStateId, StoreError> {
+        if index >= self.backend.len() {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        Ok(StoreProductStateId::new(self.owner, index))
+    }
+
+    /// Visit the immutable predecessor published with this owner-issued ID.
+    pub fn with_predecessor<R>(
+        &self,
+        id: StoreProductStateId,
+        visit: impl FnOnce(&PredecessorView<'_>) -> R,
+    ) -> Result<R, StoreError> {
+        let index = self.validate_backend_id(id)?;
+        let record = self
+            .predecessors
+            .get(index)
+            .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+        let details = self.details_for(index);
+        Ok(visit(&PredecessorView {
+            owner: self.owner,
+            record,
+            details,
+        }))
+    }
+
     /// Owner token used by graph handles backed by this exact store.
     pub(in crate::model_check) const fn owner(&self) -> u64 {
         self.owner
@@ -424,7 +451,7 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         ParentKey: ExactKeyView + ?Sized,
         CandidateKey: ExactKeyView + ?Sized,
     {
-        let parent_index = self.validate_id(parent)?;
+        let parent_index = self.validate_backend_id(parent)?;
         let relation = self
             .relation
             .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
@@ -452,23 +479,34 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             .lookup(candidate)
             .map_err(exact_key_error_to_store)?
         {
-            return Ok(CheckedStepDiscovery::Existing(self.id(index)));
+            return Ok(CheckedStepDiscovery::Existing(StoreProductStateId::new(
+                self.owner, index,
+            )));
         }
         if self.backend.len() >= self.max_states {
             return Err(StoreError::new(StoreErrorCode::Bound).into());
         }
         let (retained, prepared) = retain(self, parent).map_err(ExactStoreError::Store)?;
-        if retained.exact_key_fingerprint()
-            != exact_key_view_fingerprint(candidate).map_err(exact_key_error_to_store)?
+        let candidate_fingerprint =
+            exact_key_view_fingerprint(candidate).map_err(exact_key_error_to_store)?;
+        if ExactKeyFingerprint::exact_key_fingerprint(&retained) != candidate_fingerprint
             || !exact_key_views_equal(&retained, candidate).map_err(exact_key_error_to_store)?
         {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
         }
-        let predecessor = self
-            .step_predecessor(parent, step.occurrence(), step.choice(), None, None)
-            .map_err(ExactStoreError::Store)?;
-        self.validate_predecessor(&predecessor)
-            .map_err(ExactStoreError::Store)?;
+        let predecessor = Predecessor {
+            owner: self.owner,
+            record: PredecessorRecord::Step {
+                parent: parent_index,
+                action: None,
+            },
+            details: Some(PredecessorDetails {
+                occurrence: step.occurrence(),
+                choice: step.choice(),
+                origin_delta: None,
+                permutation: None,
+            }),
+        };
         self.backend
             .reserve_insert(1)
             .map_err(exact_key_error_to_store)
@@ -500,7 +538,7 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         if let Some(details) = predecessor.details {
             self.predecessor_details.push((index, details));
         }
-        let id = self.id(index);
+        let id = StoreProductStateId::new(self.owner, index);
         if let (Some(queue), Some(prepared_queue)) = (&mut self.queue, queue_push) {
             queue.commit(prepared_queue);
         }
@@ -514,74 +552,67 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
     /// is checked against this store, exact projected lookup runs before key
     /// construction, and a miss publishes its first predecessor and optional
     /// FIFO entry with the key as one logical operation.
-    pub fn discover_successor_by<Q, E, T>(
+    pub fn discover_successor_by<Q, T>(
         &mut self,
         parent: StoreProductStateId,
+        action: Option<usize>,
         query: &Q,
-        mut matches: impl FnMut(&K, &Q) -> Result<bool, E>,
         retain: impl FnOnce() -> Result<(K, T), StoreError>,
-    ) -> Result<CheckedStepDiscovery<T>, ExactStoreError<E>>
+    ) -> Result<CheckedStepDiscovery<T>, StoreError>
     where
         K: ExactKeyView + ExactKeyFingerprint,
         Q: ExactKeyView + ExactKeyFingerprint + ?Sized,
     {
-        let parent_index = self.validate_id(parent)?;
+        let parent_index = self.validate_backend_id(parent)?;
+        let query_fingerprint =
+            exact_key_view_fingerprint(query).map_err(exact_key_error_to_store)?;
+        if ExactKeyFingerprint::exact_key_fingerprint(query) != query_fingerprint {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
         if let Some(index) = self
             .backend
-            .lookup_by(query, |stored, query| matches(stored, query))
-            .map_err(ExactStoreError::Projection)?
+            .lookup(query)
+            .map_err(exact_key_error_to_store)?
         {
-            return Ok(CheckedStepDiscovery::Existing(self.id(index)));
+            return Ok(CheckedStepDiscovery::Existing(StoreProductStateId::new(
+                self.owner, index,
+            )));
         }
         if self.backend.len() >= self.max_states {
-            return Err(StoreError::new(StoreErrorCode::Bound).into());
+            return Err(StoreError::new(StoreErrorCode::Bound));
         }
-        let (key, prepared) = retain().map_err(ExactStoreError::Store)?;
-        if key.exact_key_fingerprint() != query.exact_key_fingerprint() {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
+        let (key, prepared) = retain()?;
+        if ExactKeyFingerprint::exact_key_fingerprint(&key) != query_fingerprint {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
         }
-        if !exact_key_views_equal(&key, query).map_err(exact_key_error_to_store)?
-            || !matches(&key, query).map_err(ExactStoreError::Projection)?
-        {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
+        if !exact_key_views_equal(&key, query).map_err(exact_key_error_to_store)? {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
         }
         let predecessor = Predecessor {
             owner: self.owner,
             record: PredecessorRecord::Step {
                 parent: parent_index,
+                action,
             },
             details: None,
         };
-        self.validate_predecessor(&predecessor)
-            .map_err(ExactStoreError::Store)?;
         self.backend
             .reserve_insert(1)
-            .map_err(exact_key_error_to_store)
-            .map_err(ExactStoreError::Store)?;
+            .map_err(exact_key_error_to_store)?;
         self.predecessors
             .try_reserve(1)
-            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))
-            .map_err(ExactStoreError::Store)?;
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
         let index = self.backend.len();
         let queue_push = self
             .queue
             .as_mut()
             .map(|queue| queue.prepare(index))
-            .transpose()
-            .map_err(ExactStoreError::Store)?;
-        let inserted = self
-            .backend
-            .insert_by(query, key, index, |stored, query| matches(stored, query))?;
-        if !inserted {
-            let existing = self
-                .backend
-                .lookup_by(query, |stored, query| matches(stored, query))
-                .map_err(ExactStoreError::Projection)?
-                .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-            return Ok(CheckedStepDiscovery::Existing(self.id(existing)));
-        }
+            .transpose()?;
+        self.backend
+            .insert(key, index)
+            .map_err(exact_key_error_to_store)?;
         self.predecessors.push(predecessor.record);
-        let id = self.id(index);
+        let id = StoreProductStateId::new(self.owner, index);
         if let (Some(queue), Some(prepared_queue)) = (&mut self.queue, queue_push) {
             queue.commit(prepared_queue);
         }
@@ -672,7 +703,7 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
         match predecessor.record() {
-            PredecessorRecord::Step { parent }
+            PredecessorRecord::Step { parent, .. }
             | PredecessorRecord::GeneralStep { parent, .. }
             | PredecessorRecord::RetainedStep { parent, .. }
                 if *parent >= self.backend.len() =>
@@ -798,6 +829,14 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
         Ok(id.index())
+    }
+
+    fn details_for(&self, index: usize) -> Option<&PredecessorDetails> {
+        self.predecessor_details
+            .binary_search_by_key(&index, |(held, _)| *held)
+            .ok()
+            .and_then(|position| self.predecessor_details.get(position))
+            .map(|(_, details)| details)
     }
 }
 
@@ -1159,7 +1198,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
                 .checked_add(1)
                 .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
         }
-        if let PredecessorRecord::Step { parent }
+        if let PredecessorRecord::Step { parent, .. }
         | PredecessorRecord::GeneralStep { parent, .. }
         | PredecessorRecord::RetainedStep { parent, .. } = predecessor.record()
         {
@@ -1177,14 +1216,6 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
                 .checked_add(1)
                 .expect("root ordinal is checked during predecessor validation");
         }
-    }
-
-    fn details_for(&self, index: usize) -> Option<&PredecessorDetails> {
-        self.predecessor_details
-            .binary_search_by_key(&index, |(held, _)| *held)
-            .ok()
-            .and_then(|position| self.predecessor_details.get(position))
-            .map(|(_, details)| details)
     }
 
     /// Construct a root predecessor owned by this store.
@@ -1227,7 +1258,10 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         }
         Ok(Predecessor {
             owner: self.owner,
-            record: PredecessorRecord::Step { parent },
+            record: PredecessorRecord::Step {
+                parent,
+                action: None,
+            },
             details: Some(PredecessorDetails {
                 occurrence,
                 choice,
@@ -1676,12 +1710,9 @@ mod tests {
 
         let first_query = b"model-child|monitor=0|distance=2";
         let first = store
-            .discover_successor_by(
-                root,
-                first_query.as_slice(),
-                |stored, query| Ok::<_, Infallible>(stored.as_slice() == query),
-                || Ok((first_query.to_vec(), "first")),
-            )
+            .discover_successor_by(root, Some(17), first_query.as_slice(), || {
+                Ok((first_query.to_vec(), "first"))
+            })
             .expect("the first composite successor publishes");
         let CheckedStepDiscovery::New(child, retained) = first else {
             panic!("the first composite successor is new");
@@ -1691,17 +1722,20 @@ mod tests {
             store
                 .with_predecessor(child, |predecessor| predecessor.parent())
                 .unwrap(),
-            root
+            Some(root)
+        );
+        assert_eq!(
+            store
+                .with_predecessor(child, |predecessor| predecessor.action_index())
+                .unwrap(),
+            Some(17)
         );
 
         let distinct_residual = b"model-child|monitor=1|distance=2";
         let distinct = store
-            .discover_successor_by(
-                root,
-                distinct_residual.as_slice(),
-                |stored, query| Ok::<_, Infallible>(stored.as_slice() == query),
-                || Ok((distinct_residual.to_vec(), "other residual")),
-            )
+            .discover_successor_by(root, None, distinct_residual.as_slice(), || {
+                Ok((distinct_residual.to_vec(), "other residual"))
+            })
             .expect("a distinct monitor residual remains a distinct state");
         assert!(
             matches!(distinct, CheckedStepDiscovery::New(_, value) if value == "other residual")
@@ -1710,9 +1744,11 @@ mod tests {
         let duplicate = store
             .discover_successor_by(
                 root,
+                Some(99),
                 first_query.as_slice(),
-                |stored, query| Ok::<_, Infallible>(stored.as_slice() == query),
-                || panic!("an exact hit must not retain a duplicate composite key"),
+                || -> Result<(Vec<u8>, &'static str), StoreError> {
+                    panic!("an exact hit must not retain a duplicate composite key")
+                },
             )
             .expect("an exact composite hit is accepted");
         assert!(matches!(duplicate, CheckedStepDiscovery::Existing(id) if id == child));
@@ -1720,7 +1756,13 @@ mod tests {
             store
                 .with_predecessor(child, |predecessor| predecessor.parent())
                 .unwrap(),
-            root
+            Some(root)
+        );
+        assert_eq!(
+            store
+                .with_predecessor(child, |predecessor| predecessor.action_index())
+                .unwrap(),
+            Some(17)
         );
         assert_eq!(store.queued_at(0).unwrap(), Some(root));
         assert_eq!(store.queued_at(1).unwrap(), Some(child));
@@ -1876,7 +1918,7 @@ mod tests {
 
     impl ExactKeyFingerprint for BorrowedKey<'_> {
         fn exact_key_fingerprint(&self) -> u64 {
-            fsl_eval_kernel::exact_key_index::ExactKeyView::exact_key_fingerprint(&self.0)
+            ExactKeyFingerprint::exact_key_fingerprint(&self.0)
         }
     }
 
@@ -1985,7 +2027,7 @@ mod tests {
 
     impl ExactKeyFingerprint for MismatchedFingerprintKey {
         fn exact_key_fingerprint(&self) -> u64 {
-            fsl_eval_kernel::exact_key_index::ExactKeyView::exact_key_fingerprint(&self.0) ^ 1
+            ExactKeyFingerprint::exact_key_fingerprint(&self.0) ^ 1
         }
     }
 
@@ -2027,23 +2069,19 @@ mod tests {
             fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
         );
         let Insertion::New(root) = store
-            .discover_root(&b"root"[..], || Ok(b"root".to_vec()))
+            .discover_root_bytes(&b"root"[..], || Ok(b"root".to_vec()))
             .unwrap()
         else {
             panic!()
         };
         fsl_replay_base::model_check::spill::inject_failure_once("seen-set", "read");
-        let error = store
-            .lookup_by(&b"root"[..], |stored, query| {
-                Ok::<_, Infallible>(stored.as_slice() == query)
-            })
-            .unwrap_err();
+        let error = store.lookup_bytes(&b"root"[..]).unwrap_err();
         assert_eq!(error.code, StoreErrorCode::Read);
         let storage = error.storage.expect("structured backend failure");
         assert_eq!(storage.store, "seen-set");
         assert_eq!(storage.operation, "read");
-        assert_eq!(store.len(), 1);
-        assert!(store.with_key(root, |_| ()).is_err());
+        assert_eq!(store.backend_len(), 1);
+        assert!(store.with_key(root, |_| Ok(())).is_err());
     }
 
     #[test]

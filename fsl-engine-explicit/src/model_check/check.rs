@@ -108,9 +108,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    ExecutedRouteClass, Insertion, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
+    CheckedStepDiscovery, ExecutedRouteClass, Insertion, StateStore, StoreError, StoreErrorCode,
+    StoreProductStateId,
 };
-use fsl_engine_kernel::model_check::store::ExactStateStore;
+use fsl_engine_kernel::model_check::store::{ExactKeyAccessError, ExactStateStore};
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -199,7 +200,7 @@ use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
-use fsl_replay_base::model_check::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
+use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSetBackend, StateKeyStore};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -565,7 +566,10 @@ struct Node<State, Transition> {
     /// The counted steps from the initial state (ADR-027 PB-3): the depth
     /// when every step counts.
     distance: usize,
-    parent: Option<(usize, ParentStep<Transition>)>,
+    /// Source handle exists only while a candidate is being prepared. C2
+    /// retains the published parent; the typed action remains on this node.
+    parent: Option<StoreProductStateId>,
+    step: Option<ParentStep<Transition>>,
     initial_index: usize,
     monitor: SmallVec<[StateId; 1]>,
     /// The permutation the canonicaliser mapped the reached state to
@@ -613,6 +617,53 @@ impl NodeIdentity {
 /// each instance and, where it decides which later positions the claim
 /// reads, the counted distance (see [`Run::product`]).
 type ProductKey<'a> = (&'a [u8], &'a [StateId], usize, &'a [BoundedState]);
+
+type ProductStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
+
+fn new_product_store(max_states: usize, spill_memory_ceiling_bytes: Option<u64>) -> ProductStore {
+    let mut store =
+        ExactStateStore::with_backend(max_states, SeenSetBackend::new(spill_memory_ceiling_bytes));
+    store.start_queue(spill_memory_ceiling_bytes);
+    store
+}
+
+fn product_store_error(error: StoreError) -> ModelCheckRefusal {
+    if let Some(storage) = error.storage {
+        return ModelCheckRefusal::SpillStorage(
+            fsl_replay_base::model_check::spill::SpillStorageError {
+                store: storage.store,
+                operation: storage.operation,
+                category: storage.category,
+                segment: storage.segment,
+                requested_bytes: storage.requested_bytes,
+            },
+        );
+    }
+    match error.code {
+        StoreErrorCode::Allocation => ModelCheckRefusal::StateUnobservable(
+            ExpansionFailure::allocation(error.requested_bytes.unwrap_or(usize::MAX)),
+        ),
+        StoreErrorCode::Bound => fault("product-store-state-bound-exceeded"),
+        StoreErrorCode::IdOverflow => fault("product-store-id-overflow"),
+        StoreErrorCode::Read => fault("product-store-read-failed"),
+        StoreErrorCode::Write => fault("product-store-write-failed"),
+        StoreErrorCode::KeyMismatch => fault("product-store-key-mismatch"),
+        StoreErrorCode::UnknownId => fault("product-store-id-not-owned"),
+    }
+}
+
+fn product_key_error(error: ExactKeyAccessError) -> StoreError {
+    match error {
+        ExactKeyAccessError::Allocation { requested_bytes } => {
+            StoreError::allocation(requested_bytes)
+        }
+        ExactKeyAccessError::Read => StoreError::new(StoreErrorCode::Read),
+        ExactKeyAccessError::Write => StoreError::new(StoreErrorCode::Write),
+        ExactKeyAccessError::UnknownHandle => StoreError::new(StoreErrorCode::UnknownId),
+        ExactKeyAccessError::KeyMismatch => StoreError::new(StoreErrorCode::KeyMismatch),
+        ExactKeyAccessError::Storage(storage) => StoreError::storage(storage),
+    }
+}
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
 pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
@@ -1342,10 +1393,7 @@ fn combine_execution_classes(
 }
 
 #[implements("FR-127-AC-23")]
-fn record_execution_class(
-    slot: &mut Option<ExecutedRouteClass>,
-    observed: ExecutedRouteClass,
-) {
+fn record_execution_class(slot: &mut Option<ExecutedRouteClass>, observed: ExecutedRouteClass) {
     *slot = combine_execution_classes(*slot, Some(observed));
 }
 
@@ -1560,7 +1608,10 @@ fn check_safety<'a>(
             spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
             scratch: None,
             state_keys: None,
-            product_identity: product::Identity::default(),
+            product_store: new_product_store(
+                limits.limits.max_states,
+                request.spill_memory_ceiling_bytes,
+            ),
             fingerprint_key_inputs: 0,
             max_candidates,
             #[cfg(feature = "engine-probe")]
@@ -1571,10 +1622,8 @@ fn check_safety<'a>(
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
-            queue: Frontier::new(request.spill_memory_ceiling_bytes),
             edges: 0,
             stutter_edges: 0,
             horizon_cut: false,
@@ -3882,7 +3931,10 @@ impl ProtocolRun<'_> {
             spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
             scratch: None,
             state_keys: None,
-            product_identity: product::Identity::default(),
+            product_store: new_product_store(
+                self.limits.limits.max_states,
+                self.spill_memory_ceiling_bytes,
+            ),
             fingerprint_key_inputs: 0,
             max_candidates: self.max_candidates,
             #[cfg(feature = "engine-probe")]
@@ -3893,10 +3945,8 @@ impl ProtocolRun<'_> {
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
-            queue: Frontier::new(self.spill_memory_ceiling_bytes),
             edges: 0,
             stutter_edges: 0,
             horizon_cut: false,
@@ -4275,7 +4325,10 @@ fn check_reduced<'a>(
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                 scratch: None,
                 state_keys: None,
-                product_identity: product::Identity::default(),
+                    product_store: new_product_store(
+                    limits.limits.max_states,
+                    request.spill_memory_ceiling_bytes,
+                ),
                 fingerprint_key_inputs: 0,
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
@@ -4286,10 +4339,8 @@ fn check_reduced<'a>(
                 nodes: Vec::new(),
                 reconstructions: Vec::new(),
                 canonical: Vec::new(),
-                known: SeenSet::new(),
                 uncounted_edges: Vec::new(),
                 enabled: BTreeMap::new(),
-                queue: Frontier::new(request.spill_memory_ceiling_bytes),
                 edges: 0,
                 stutter_edges: 0,
                 horizon_cut: false,
@@ -5402,7 +5453,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     spill_memory_ceiling_bytes: Option<u64>,
     scratch: Option<Scratch>,
     state_keys: Option<StateKeyStore>,
-    product_identity: product::Identity,
+    product_store: ProductStore,
     fingerprint_key_inputs: u64,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
@@ -5415,9 +5466,6 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// For each node, each instance's canonical bounded state after reading
     /// its position; empty unless the item has canonical translations.
     canonical: Vec<Vec<BoundedState>>,
-    /// Each product state's index by its key: the model state's key bytes
-    /// and the monitor state of each instance.
-    known: SeenSet,
     /// The product edges taken on a step that does not count for interval
     /// distance (ADR-027 PB-3), by node, kept only for a claim that reads
     /// the distinction.
@@ -5427,7 +5475,6 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// charged expansion (FR-212). A reduced run (`chooser`) keeps none: its
     /// expansion is a subset, and the search expands those nodes in full.
     enabled: BTreeMap<usize, Vec<S::TransitionId>>,
-    queue: Frontier,
     edges: usize,
     /// The terminal stutter edges among `edges`.
     stutter_edges: usize,
@@ -5492,6 +5539,27 @@ where
     S::State: Send,
     S::TransitionId: Send,
 {
+    /// Resolve the authoritative parent through C2 for a published product
+    /// state. Nodes retain only their payload and typed action sidecar.
+    fn stored_parent_index(&self, child: usize) -> Result<Option<usize>, StoreError> {
+        let id = self.product_store.id_at(child)?;
+        self.product_store.with_predecessor(id, |predecessor| {
+            predecessor.parent().map(StoreProductStateId::index)
+        })
+    }
+
+    /// Read the typed action named by C2's first-predecessor sidecar index.
+    fn stored_step(
+        &self,
+        child: usize,
+    ) -> Result<Option<&ParentStep<S::TransitionId>>, StoreError> {
+        let id = self.product_store.id_at(child)?;
+        let action = self
+            .product_store
+            .with_predecessor(id, |predecessor| predecessor.action_index())?;
+        Ok(action.and_then(|index| self.nodes.get(index)?.step.as_ref()))
+    }
+
     /// Expand a bounded BFS batch under the route context. The coordinator
     /// consumes these indexed outcomes in queue order, so expansion order
     /// cannot change a finding, refusal, or budget boundary.
@@ -5587,13 +5655,16 @@ where
         while self.reconstructions.get(root).is_none_or(Option::is_none)
             && self.nodes[root].state.is_none()
         {
-            let Some((parent, _)) = &self.nodes[root].parent else {
+            let Some(parent) = self
+                .stored_parent_index(root)
+                .map_err(product_store_error)?
+            else {
                 break;
             };
             if self.spill_memory_ceiling_bytes.is_none() {
                 path.push(root);
             }
-            root = *parent;
+            root = parent;
         }
         let mut state = if let Some(Some(reconstruction)) = self.reconstructions.get(root) {
             self.system
@@ -5650,17 +5721,20 @@ where
             } else {
                 self.poll(ctx)?;
                 let mut child = index;
-                while let Some((parent, _)) = &self.nodes[child].parent {
-                    if *parent == root {
+                while let Some(parent) = self
+                    .stored_parent_index(child)
+                    .map_err(product_store_error)?
+                {
+                    if parent == root {
                         break;
                     }
-                    child = *parent;
+                    child = parent;
                 }
                 child
             };
-            let (_, step) = self.nodes[child]
-                .parent
-                .as_ref()
+            let step = self
+                .stored_step(child)
+                .map_err(product_store_error)?
                 .ok_or_else(|| fault("a-recovered-child-has-a-parent"))?;
             root = child;
             let transition = match step {
@@ -6076,22 +6150,6 @@ where
         .into()
     }
 
-    fn reserve_frontier_push(&mut self) -> Step<()> {
-        match self.queue.reserve_memory_push(&self.resident) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(self.retained_capacity_stop()),
-            Err(requested) => Err(Self::allocation_refusal(requested)),
-        }
-    }
-
-    fn reserve_seen_insert(&mut self, key_len: usize) -> Step<()> {
-        match self.known.reserve_memory_insert(key_len, &self.resident) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(self.retained_capacity_stop()),
-            Err(requested) => Err(Self::allocation_refusal(requested)),
-        }
-    }
-
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
         Finish::Stopped(Box::new(limit.stop_record(value, None)))
     }
@@ -6182,18 +6240,14 @@ where
 
     #[implements("FR-126-AC-35")]
     fn cleanup_spill_storage(&mut self) -> Result<(), ModelCheckRefusal> {
-        let mut first = self
-            .queue
-            .close()
-            .and(self.known.close())
-            .and(self.product_identity.close());
+        let mut first = self.product_store.close().map_err(product_store_error);
         if let Some(keys) = &self.state_keys {
-            first = first.and(StateKeyStore::close(keys));
+            first = first.and(StateKeyStore::close(keys).map_err(ModelCheckRefusal::SpillStorage));
         }
         if let Some(scratch) = &mut self.scratch {
-            first = first.and(scratch.remove());
+            first = first.and(scratch.remove().map_err(ModelCheckRefusal::SpillStorage));
         }
-        first.map_err(ModelCheckRefusal::SpillStorage)
+        first
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7")]
@@ -6513,6 +6567,7 @@ where
                 depth: 0,
                 distance: 0,
                 parent: None,
+                step: None,
                 initial_index: index,
                 monitor: SmallVec::new(),
                 permutation,
@@ -6528,21 +6583,32 @@ where
     fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
         self.seed_frontier(ctx)?;
         drive_fifo(|| {
-            if self.queue.is_empty() {
+            if self
+                .product_store
+                .queued_at(0)
+                .map_err(product_store_error)?
+                .is_none()
+            {
                 return Ok(false);
             }
             let (one, many);
             let batch_positions: &[usize] =
                 if self.native_expander.is_some() || self.spill_memory_ceiling_bytes.is_some() {
-                    one = [Frontier::peek_at(&self.queue, 0)
-                        .map_err(ModelCheckRefusal::SpillStorage)?
-                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
+                    let id = self
+                        .product_store
+                        .queued_at(0)
+                        .map_err(product_store_error)?
+                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?;
+                    one = [id.index()];
                     &one
                 } else {
                     many = self
-                        .queue
-                        .peek_front(self.workers.max(1))
-                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                        .product_store
+                        .queued_front(self.workers.max(1))
+                        .map_err(product_store_error)?
+                        .into_iter()
+                        .map(StoreProductStateId::index)
+                        .collect::<Vec<_>>();
                     &many
                 };
             let mut expanded_batch = if self.native_expander.is_some() {
@@ -6561,13 +6627,14 @@ where
                     None => (expected, self.state_at(expected, ctx)?, None),
                 };
                 let queued = self
-                    .queue
-                    .pop_front()
-                    .map_err(ModelCheckRefusal::SpillStorage)?;
+                    .product_store
+                    .dequeue()
+                    .map_err(product_store_error)?
+                    .map(StoreProductStateId::index);
                 if at != expected || queued != Some(at) {
                     return Err(fault("worker-results-preserve-breadth-first-order").into());
                 }
-                if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].parent.is_some() {
+                if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].step.is_some() {
                     self.nodes[at].state = None;
                 }
                 if self.spill_memory_ceiling_bytes.is_some()
@@ -6744,7 +6811,10 @@ where
                                 identity: NodeIdentity::Memory(Vec::new()),
                                 depth: depth.saturating_add(1),
                                 distance: self.distance_after(at, None),
-                                parent: Some((at, ParentStep::Stutter)),
+                                parent: Some(
+                                    self.product_store.id_at(at).map_err(product_store_error)?,
+                                ),
+                                step: Some(ParentStep::Stutter),
                                 initial_index: self.nodes[at].initial_index,
                                 monitor: SmallVec::new(),
                                 permutation,
@@ -6786,7 +6856,8 @@ where
                         identity: NodeIdentity::Memory(Vec::new()),
                         depth: depth.saturating_add(1),
                         distance: self.distance_after(at, transition.as_ref()),
-                        parent: Some((at, transition.into())),
+                        parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
+                        step: Some(transition.into()),
                         initial_index: self.nodes[at].initial_index,
                         monitor: SmallVec::new(),
                         permutation,
@@ -6864,7 +6935,8 @@ where
                 }),
                 depth: depth.saturating_add(1),
                 distance: self.distance_after(at, transition.as_ref()),
-                parent: Some((at, transition.clone().into())),
+                parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
+                step: Some(transition.clone().into()),
                 initial_index: self.nodes[at].initial_index,
                 monitor: SmallVec::new(),
                 permutation: permutation.clone(),
@@ -6952,11 +7024,11 @@ where
         ) {
             return None;
         }
-        match &node.parent {
-            Some((parent, ParentStep::Stored(transition)))
+        match (&node.parent, &node.step) {
+            (Some(parent), Some(ParentStep::Stored(transition)))
                 if !self.system.counts_step(transition) =>
             {
-                Some((*parent, transition.clone()))
+                Some((parent.index(), transition.clone()))
             }
             _ => None,
         }
@@ -7228,19 +7300,12 @@ where
     }
 
     #[implements("FR-126-AC-34")]
-    fn lookup_product(
-        &mut self,
-        product: ProductKey<'_>,
-    ) -> Result<Option<usize>, ModelCheckRefusal> {
-        self.product_identity
-            .lookup(
-                product,
-                self.fingerprint,
-                self.spill_memory_ceiling_bytes,
-                &mut self.scratch,
-                &mut self.known,
-            )
-            .map_err(ModelCheckRefusal::SpillStorage)
+    fn lookup_product(&self, product: ProductKey<'_>) -> Result<Option<usize>, ModelCheckRefusal> {
+        let query = product::ProductKeyView::new(product, self.fingerprint);
+        self.product_store
+            .lookup_bytes(&query)
+            .map(|id| id.map(StoreProductStateId::index))
+            .map_err(product_store_error)
     }
 
     fn product<'a>(
@@ -7335,7 +7400,7 @@ where
         });
         // Roots were counted before canonical coalescing; an existing
         // reading is a candidate already charged by the ample-set probe.
-        if node.parent.is_some() && read.is_none() {
+        if node.step.is_some() && read.is_none() {
             self.count_candidate()?;
         }
         let (after, canonical, mut bad) = match read {
@@ -7358,9 +7423,9 @@ where
                     }
             )
         {
-            if let Some((parent, ParentStep::Stored(transition))) = &node.parent {
+            if let Some(ParentStep::Stored(transition)) = &node.step {
                 let counted = self.system.counts_step(transition);
-                node.parent = Some((*parent, ParentStep::Reconstruct { counted }));
+                node.step = Some(ParentStep::Reconstruct { counted });
             }
         }
         let uncounted_edge = self.uncounted_edge(&node);
@@ -7371,19 +7436,14 @@ where
             bad.is_some(),
             || node,
         );
-        let target = match &admission {
-            CandidateAdmission::Existing(target)
-            | CandidateAdmission::ExistingAndNew(target, _) => Some(*target),
-            CandidateAdmission::New(_) | CandidateAdmission::OverLimit => None,
-        };
-        if let Some((parent, transition)) = &uncounted_edge {
-            self.uncounted_edges.push((
-                *parent,
-                target.unwrap_or(self.nodes.len()),
-                transition.clone(),
-            ));
+        if uncounted_edge.is_some() {
+            self.uncounted_edges.try_reserve(1).map_err(|_| {
+                Self::allocation_refusal(
+                    std::mem::size_of::<(usize, usize, S::TransitionId)>() as u64
+                )
+            })?;
         }
-        let (mut node, add_known) = match admission {
+        let (mut node, _add_known) = match admission {
             CandidateAdmission::Existing(_target) if bad.is_none() => {
                 return Ok(());
             }
@@ -7471,7 +7531,7 @@ where
         // substantial portion of the frontier in RAM and defeats the spill
         // ceiling on wide BFS layers.
         let reconstruction = if self.spill_memory_ceiling_bytes.is_some()
-            && node.parent.is_some()
+            && node.step.is_some()
             && node.depth % EXACT_SPILL_RECONSTRUCTION_DEPTH == 0
         {
             let state = node
@@ -7497,20 +7557,35 @@ where
         } else {
             None
         };
-        if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
+        if self.spill_memory_ceiling_bytes.is_some() && node.step.is_some() {
             node.state = None;
         }
-        if self.spill_memory_ceiling_bytes.is_none() && add_known && bad.is_none() {
-            let key_len = usize::try_from(self.product_identity.len()).unwrap_or(usize::MAX);
-            self.reserve_seen_insert(key_len)?;
+        let at: usize = self.nodes.len();
+        self.nodes
+            .try_reserve(1)
+            .map_err(|_| Self::allocation_refusal(std::mem::size_of_val(&node) as u64))?;
+        self.reconstructions.try_reserve(1).map_err(|_| {
+            Self::allocation_refusal(std::mem::size_of::<Option<S::Reconstruction>>() as u64)
+        })?;
+        let has_canonical =
+            matches!(self.item, Item::Clause { canonical, .. } if !canonical.is_empty());
+        if has_canonical {
+            self.canonical.try_reserve(1).map_err(|_| {
+                Self::allocation_refusal(std::mem::size_of::<Vec<BoundedState>>() as u64)
+            })?;
         }
-        self.reserve_frontier_push()?;
+        let pending_violation = bad.take().and_then(|(kind, instance)| {
+            self.first_bad.is_none().then(|| {
+                let binding = self.binding_of(instance);
+                Box::new(Violation { kind, at, binding })
+            })
+        });
         #[cfg(feature = "test-support")]
         if let Some(observe) = DISCOVERY.with(std::cell::Cell::get) {
             observe(
                 &key,
                 node.initial_index,
-                node.parent.as_ref().map(|(at, _)| *at),
+                node.parent.map(StoreProductStateId::index),
                 node.depth,
             );
         }
@@ -7523,28 +7598,55 @@ where
                 probe.model_key(&key);
             }
         }
-        let at = self.nodes.len();
-        self.nodes.push(node);
-        self.reconstructions.push(reconstruction);
-        if matches!(self.item, Item::Clause { canonical, .. } if !canonical.is_empty()) {
-            self.canonical.push(canonical);
-        }
-        self.queue
-            .push_back(at, &mut self.scratch)
-            .map_err(ModelCheckRefusal::SpillStorage)?;
-        match bad {
-            Some((kind, instance)) => {
-                let binding = self.binding_of(instance);
-                if self.first_bad.is_none() {
-                    self.first_bad = Some((at, Box::new(Violation { kind, at, binding })));
+        let query = product::ProductKeyView::new(
+            self.product(&key, &node.monitor, node.distance, &canonical),
+            self.fingerprint,
+        );
+        let store_id = match node.parent {
+            Some(parent) => {
+                match self
+                    .product_store
+                    .discover_successor_by(parent, Some(at), &query, || {
+                        let key = product::retain_key(&query).map_err(product_key_error)?;
+                        Ok((key, ()))
+                    })
+                    .map_err(product_store_error)?
+                {
+                    CheckedStepDiscovery::New(id, ()) => id,
+                    CheckedStepDiscovery::Existing(_) => {
+                        return Err(fault("product-store-probe-and-publish-agree").into());
+                    }
                 }
             }
-            None if add_known => {
-                self.product_identity
-                    .insert(at, &mut self.known, &mut self.scratch)
-                    .map_err(ModelCheckRefusal::SpillStorage)?;
-            }
-            None => {}
+            None => match self
+                .product_store
+                .discover_root_bytes(&query, || {
+                    product::retain_key(&query).map_err(product_key_error)
+                })
+                .map_err(product_store_error)?
+            {
+                Insertion::New(id) => id,
+                Insertion::Existing(_) => {
+                    return Err(fault("product-root-probe-and-publish-agree").into());
+                }
+            },
+        };
+        if store_id.index() != at {
+            return Err(fault("product-store-and-node-order-agree").into());
+        }
+        // C2 now owns the published parent. Keep only the consumer-owned typed
+        // action sidecar on the retained node.
+        node.parent = None;
+        if let Some((parent, transition)) = uncounted_edge {
+            self.uncounted_edges.push((parent, at, transition));
+        }
+        self.nodes.push(node);
+        self.reconstructions.push(reconstruction);
+        if has_canonical {
+            self.canonical.push(canonical);
+        }
+        if let Some(violation) = pending_violation {
+            self.first_bad = Some((at, violation));
         }
         Ok(())
     }
@@ -7569,29 +7671,29 @@ where
             return self.invariant_letter(node, before, name, ctx);
         }
         if matches!(self.item, Item::Race) {
-            let bad = match &node.parent {
-                Some((parent, ParentStep::Stored(transition))) => match transition.race() {
-                    Some(race) => Some((self.race_found(race, *parent, node.depth)?, 0)),
+            let bad = match (&node.parent, &node.step) {
+                (Some(parent), Some(ParentStep::Stored(transition))) => match transition.race() {
+                    Some(race) => Some((self.race_found(race, parent.index(), node.depth)?, 0)),
                     None => None,
                 },
-                Some((_, ParentStep::Stutter)) | None => None,
-                Some((_, ParentStep::Reconstruct { .. })) => {
+                (_, Some(ParentStep::Stutter)) | (None, None) => None,
+                (_, Some(ParentStep::Reconstruct { .. })) => {
                     return Err(fault("race-search-retains-parent-transitions").into());
                 }
+                _ => return Err(fault("candidate-parent-and-action-arrive-together").into()),
             };
             return Ok((before.to_vec(), Vec::new(), bad));
         }
-        let counted = match &node.parent {
-            Some((_, ParentStep::Stored(transition))) => self.system.counts_step(transition),
-            Some((_, ParentStep::Reconstruct { counted })) => *counted,
+        let counted = match &node.step {
+            Some(ParentStep::Stored(transition)) => self.system.counts_step(transition),
+            Some(ParentStep::Reconstruct { counted }) => *counted,
             // An initial state has no step into it, and the terminal stutter
             // step counts (ADR-027 PB-3).
-            Some((_, ParentStep::Stutter)) | None => true,
+            Some(ParentStep::Stutter) | None => true,
         };
         let earlier: Vec<BoundedState> = node
             .parent
-            .as_ref()
-            .and_then(|(parent, _)| self.canonical.get(*parent))
+            .and_then(|parent| self.canonical.get(parent.index()))
             .cloned()
             .unwrap_or_default();
         let mut after = Vec::with_capacity(before.len());
@@ -7686,12 +7788,10 @@ where
         // its read stays refused rather than guessed.
         let reads_steps = letters.step_reads().reads_any();
         if reads_steps {
-            letters.at_step(match &node.parent {
-                Some((_, ParentStep::Stored(transition))) => {
-                    self.system.step_position(Some(transition))
-                }
-                Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
-                Some((_, ParentStep::Reconstruct { .. })) => None,
+            letters.at_step(match &node.step {
+                Some(ParentStep::Stored(transition)) => self.system.step_position(Some(transition)),
+                Some(ParentStep::Stutter) | None => self.system.step_position(None),
+                Some(ParentStep::Reconstruct { .. }) => None,
             });
         }
         if reads_position {
@@ -7931,16 +8031,19 @@ where
         let mut cursor = parent;
         let earlier = loop {
             let node = &self.nodes[cursor];
-            let Some((up, step)) = &node.parent else {
+            let Some(up) = self
+                .stored_parent_index(cursor)
+                .map_err(product_store_error)?
+            else {
                 return Err(fault("a-race-names-an-earlier-access").into());
             };
-            if matches!(step, ParentStep::Stored(transition) if transition
+            if matches!(self.stored_step(cursor).map_err(product_store_error)?, Some(ParentStep::Stored(transition)) if transition
                 .access()
                 .is_some_and(|access| access.is_named_by(race))
             ) {
                 break node.depth;
             }
-            cursor = *up;
+            cursor = up;
         };
         Ok(CounterexampleKind::Race(Race {
             location: race.location.clone(),
@@ -8104,15 +8207,18 @@ where
     /// concretised under symmetry (FR-161). A terminal stutter step is no
     /// model step: the behaviour is the model prefix to the terminal state,
     /// stuttered forever.
-    fn path(&self, at: usize) -> Vec<usize> {
+    fn path(&self, at: usize) -> Step<Vec<usize>> {
         let mut path = vec![at];
         let mut cursor = at;
-        while let Some((parent, _)) = &self.nodes[cursor].parent {
-            cursor = *parent;
+        while let Some(parent) = self
+            .stored_parent_index(cursor)
+            .map_err(product_store_error)?
+        {
+            cursor = parent;
             path.push(cursor);
         }
         path.reverse();
-        path
+        Ok(path)
     }
 
     fn replay_transition(
@@ -8192,7 +8298,7 @@ where
     }
 
     fn lift_path(&self, at: usize, ctx: &mut EvalContext<'_>) -> Step<(usize, Lift<'_, S>)> {
-        let path = self.path(at);
+        let path = self.path(at)?;
         let root = path.first().ok_or_else(|| fault("a-path-has-a-root"))?;
         let root_state = self.state_at(*root, ctx)?;
         let (initial_state, mut lift) = Lift::start(
@@ -8210,13 +8316,19 @@ where
         .map_err(|stop| self.lift_stop(stop, ctx))?;
         for index in path.iter().skip(1) {
             let node = &self.nodes[*index];
-            let Some((parent, step)) = node.parent.as_ref() else {
+            let Some(step) = self.stored_step(*index).map_err(product_store_error)? else {
                 continue;
             };
             let transition = match step {
                 ParentStep::Stored(transition) => transition.clone(),
                 ParentStep::Stutter => continue,
-                ParentStep::Reconstruct { .. } => self.replay_transition(*parent, *index, ctx)?,
+                ParentStep::Reconstruct { .. } => {
+                    let parent = self
+                        .stored_parent_index(*index)
+                        .map_err(product_store_error)?
+                        .ok_or_else(|| fault("a-reconstructed-step-has-a-parent"))?;
+                    self.replay_transition(parent, *index, ctx)?
+                }
             };
             let target = self.state_at(*index, ctx)?;
             lift.edge(&transition, &target, &Permutation::identity(), ctx)
@@ -8260,7 +8372,10 @@ where
         // behaviour that stutters at the prefix's last state forever, whose
         // stutter step the prefix does not list: the marker says so.
         let stutter = matches!(kind, CounterexampleKind::Formula)
-            && matches!(self.nodes[at].parent, Some((_, ParentStep::Stutter)));
+            && matches!(
+                self.stored_step(at).map_err(product_store_error)?,
+                Some(ParentStep::Stutter)
+            );
         let lasso = stutter.then_some(Lasso {
             entry: prefix.len(),
             terminal_stutter: true,
@@ -8294,7 +8409,7 @@ impl Run<'_, '_, ModelSystem<'_>> {
         if self.group.is_trivial() {
             return self.counterexample(kind, at, over_binding, ctx);
         }
-        let path = self.path(at);
+        let path = self.path(at)?;
         let (initial_state, prefix) = self.concretise(&path, &mut kind, ctx)?;
         self.finished(kind, at, over_binding, initial_state, prefix, ctx)
     }
@@ -8315,15 +8430,24 @@ impl Run<'_, '_, ModelSystem<'_>> {
         let mut replayed_edges = Vec::new();
         for index in path.iter().skip(1) {
             let node = &self.nodes[*index];
-            if let Some((_, ParentStep::Stored(transition))) = &node.parent {
+            if let Some(ParentStep::Stored(transition)) =
+                self.stored_step(*index).map_err(product_store_error)?
+            {
                 replayed_edges.push((
                     transition.clone(),
                     self.state_at(*index, ctx)?,
                     node.permutation.clone(),
                 ));
-            } else if let Some((parent, ParentStep::Reconstruct { .. })) = &node.parent {
+            } else if matches!(
+                self.stored_step(*index).map_err(product_store_error)?,
+                Some(ParentStep::Reconstruct { .. })
+            ) {
+                let parent = self
+                    .stored_parent_index(*index)
+                    .map_err(product_store_error)?
+                    .ok_or_else(|| fault("a-reconstructed-step-has-a-parent"))?;
                 replayed_edges.push((
-                    self.replay_transition(*parent, *index, ctx)?,
+                    self.replay_transition(parent, *index, ctx)?,
                     self.state_at(*index, ctx)?,
                     node.permutation.clone(),
                 ));

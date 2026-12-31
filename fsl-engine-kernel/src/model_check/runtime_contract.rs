@@ -81,6 +81,9 @@ pub(super) enum PredecessorRecord {
     },
     Step {
         parent: usize,
+        /// Index into the producer's typed action sidecar. The exact action
+        /// remains owned by the consumer; C2 retains its first-action link.
+        action: Option<usize>,
     },
     RetainedStep {
         parent: usize,
@@ -120,7 +123,7 @@ impl PredecessorView<'_> {
         match self.record {
             PredecessorRecord::Root(_) => None,
             PredecessorRecord::GeneralStep { parent, .. }
-            | PredecessorRecord::Step { parent }
+            | PredecessorRecord::Step { parent, .. }
             | PredecessorRecord::RetainedStep { parent, .. } => {
                 Some(StoreProductStateId::new(self.owner, *parent))
             }
@@ -137,6 +140,17 @@ impl PredecessorView<'_> {
         }
     }
 
+    /// Index of the consumer-owned typed action sidecar for the first
+    /// discovering step, when that producer retains an action identity.
+    pub fn action_index(&self) -> Option<usize> {
+        match self.record {
+            PredecessorRecord::Step { action, .. } => *action,
+            PredecessorRecord::Root(_)
+            | PredecessorRecord::GeneralStep { .. }
+            | PredecessorRecord::RetainedStep { .. } => None,
+        }
+    }
+
     /// Compact first-discovery edge, with exceptional witness data borrowed
     /// from the store's separate sidecar.
     pub fn step(&self) -> Option<PredecessorStep<'_>> {
@@ -145,7 +159,7 @@ impl PredecessorView<'_> {
             PredecessorRecord::GeneralStep { parent, occurrence } => {
                 (*parent, occurrence.occurrence(), NativeRank::Absent, None)
             }
-            PredecessorRecord::Step { parent } => {
+            PredecessorRecord::Step { parent, .. } => {
                 let details = self.details?;
                 (*parent, details.occurrence, details.choice, Some(details))
             }
