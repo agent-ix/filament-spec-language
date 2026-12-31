@@ -5964,9 +5964,6 @@ where
         })?;
         let before = vec![start; self.item.instance_count()];
         for (index, (state, permutation)) in initial {
-            if self.first_bad.is_some() && !self.has_unresolved_local_access() {
-                break;
-            }
             let key = product::Original(self.system.visited_state_key(
                 &state,
                 self.limits.identity,
