@@ -28,6 +28,7 @@ use ix_trace_rs::implements;
 #[implements("FR-940-AC-39")]
 #[implements("FR-920-AC-13")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-42", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -492,12 +493,18 @@ pub(super) fn run<'item>(
             claim.form(),
             ProbForm::Probability {
                 event: Event::Compare {
-                    measure: BoundedMeasure::Steps { .. },
+                    measure: BoundedMeasure::Steps { .. }
+                        | BoundedMeasure::Accumulate {
+                            timed_within: None, ..
+                        },
                     ..
                 },
                 ..
             } | ProbForm::Quantile {
-                measure: BoundedMeasure::Steps { .. },
+                measure: BoundedMeasure::Steps { .. }
+                    | BoundedMeasure::Accumulate {
+                        timed_within: None, ..
+                    },
                 ..
             }
         )

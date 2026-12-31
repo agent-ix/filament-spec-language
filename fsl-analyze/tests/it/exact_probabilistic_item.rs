@@ -548,6 +548,79 @@ fn ordinary_partial_step_quantile_retains_shifted_bounds() {
     assert!(terminal.exact_certificate_document().is_none());
 }
 
+#[trace("FR-203-AC-42", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_accumulating_reward_retains_checked_lower_bounds() {
+    let mut link = prob_world::link(
+        "probabilistic Event using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.7 [accumulate cost from holds(true) until holds(m.delivered) within 4 <= 2] }\n\
+         probabilistic Quantile using ev on M over (m: M::Msg) under every scheduler on origin \
+         { quantile 0.5 of (accumulate cost from holds(true) until holds(m.delivered) within 4) <= 2 }\n\
+         probabilistic TooCheap using ev on M over (m: M::Msg) under every scheduler on origin \
+         { probability >= 0.1 [accumulate cost from holds(true) until holds(m.delivered) within 4 <= 1] }",
+    );
+    link.body = link
+        .body
+        .replace("reward cost on Msg::send_a = 1;", "reward cost on Msg::send_a = 2;")
+        .replace("reward cost on Msg::send_b = 1;", "reward cost on Msg::send_b = 2;");
+    let world = World::new(&link);
+    let limits = ModelCheckLimits {
+        limits: ExplorationLimits::default().with_max_states(3),
+        ..ModelCheckLimits::default()
+    };
+    for (claim, expected_lower, expected_upper) in [
+        ("Event", ratio(17, 20), ratio(1, 1)),
+        ("Quantile", ratio(3, 10), ratio(1, 2)),
+    ] {
+        let mut request = world.request(claim, limits);
+        request.limits.document.bytes = 1;
+        let ordinary = settle_request_with_evidence(request, EvidenceMode::Off);
+        let checked = settle(&world, claim, limits);
+        let terminal = ordinary
+            .terminal()
+            .expect("the partial reward measure settles");
+        let TerminalValue::Proved {
+            basis:
+                basis @ ProofBasis::ValueBounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Finite(upper),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary partial reward measure {claim}: {terminal:?}");
+        };
+        let checked = checked
+            .terminal()
+            .expect("the checked partial reward measure settles");
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked.value().native_value()
+        else {
+            panic!("checked partial reward measure {claim}: {checked:?}");
+        };
+        assert_eq!(lower.value(), &expected_lower, "{claim}");
+        assert_eq!(upper.value(), &expected_upper, "{claim}");
+        assert_eq!(basis, checked_basis, "{claim}");
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+    for mode in [EvidenceMode::Off, EvidenceMode::Checked] {
+        let record = settle_with_evidence(&world, "TooCheap", limits, mode);
+        assert!(
+            matches!(
+                record.terminal().unwrap().value().native_value(),
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                        && stop.bound == Some(3)
+            ),
+            "the partial event cannot establish its bound: {record:?}"
+        );
+    }
+}
+
 #[trace("FR-1042-AC-11", "FR-1042-AC-25")]
 #[test]
 fn ordinary_partial_expected_reward_keeps_omitted_draw_cost() {
