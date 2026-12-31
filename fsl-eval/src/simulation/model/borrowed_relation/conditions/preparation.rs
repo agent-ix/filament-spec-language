@@ -286,6 +286,11 @@ pub(super) fn read(
     current: RowRef<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<bool>, ExpansionFailure> {
+    // Every scalar read must admit one value occurrence in the exact
+    // evaluator. Let it report the original limit and source location.
+    if ctx.bounds().limits().value_occurrences == 0 {
+        return Ok(None);
+    }
     match selection {
         PreparedPredicate::Direct(Direct::Constant(value)) => Ok(Some(*value)),
         PreparedPredicate::Direct(Direct::Field(field, phase)) => {

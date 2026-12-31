@@ -340,7 +340,8 @@ fn compiled_predicate_checks_the_observation_value_limits() {
         "",
         // The native compiler folds this comparison, but the exact reader
         // still checks the integer literal under the observation's limits.
-        "invariant Safe using v on C::Counter at current { self.value <= 3 }",
+        "invariant LiteralTrue using v on C::Counter at current { true }
+         invariant Safe using v on C::Counter at current { self.value <= 3 }",
     );
     let root = TestRoot::new();
     let mut ctx = root.exec();
@@ -385,6 +386,32 @@ fn compiled_predicate_checks_the_observation_value_limits() {
         assert!(
             matches!(stopped, ExpansionFailure::Stopped(record) if record.cause == StopCause::ValueLimit)
         );
+    }
+    let zero_occurrences = TestRoot::with_limits(
+        filament_exact::ValueLimits {
+            value_occurrences: 0,
+            ..crate::route::value_limits()
+        },
+        &filament_exact::Cancel::new(),
+    );
+    for prepared in [&relation, &ordinary] {
+        let stopped = prepared
+            .root()
+            .with_row_view(|row| {
+                let observation = prepared.context(NativeParentOrdinal(0), row).unwrap();
+                prepared.visit_predicates(
+                    row,
+                    &observation,
+                    &mut zero_occurrences.exec(),
+                    |_, _, _| panic!("even the direct Boolean needs one value occurrence"),
+                )
+            })
+            .unwrap()
+            .unwrap_err();
+        let setting =
+            fsl_foundation::stop_record::limit_setting(filament_exact::LimitKind::ValueOccurrences);
+        assert!(matches!(stopped, ExpansionFailure::Stopped(record)
+                if record.cause == StopCause::ValueLimit && record.setting == Some(setting)));
     }
     assert_eq!(probe.compiled_predicates.load(Ordering::Relaxed), 0);
     assert!(relation
