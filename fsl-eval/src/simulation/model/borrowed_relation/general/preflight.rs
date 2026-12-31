@@ -10,10 +10,16 @@ use super::super::super::{retained, walk::ContractFinding, ModelFinding, SharedC
 use super::super::{canonical, ordered::OrderedSuccessors, ordered_runs::OrderedRuns};
 use super::*;
 
+mod spool;
+use spool::StepRuns;
+
 #[derive(Default)]
 pub(super) struct Preflight {
     findings: Vec<StagedFinding>,
     events: Vec<(Event, StorageLease)>,
+    successful: Option<OrderedSuccessors<TicketArc<StagedStep>>>,
+    runs: Option<StepRuns>,
+    scratch_unavailable: bool,
 }
 
 struct StagedFinding {
@@ -155,6 +161,40 @@ impl Preflight {
         Ok(())
     }
 
+    pub(super) fn enabled(
+        &mut self,
+        step: TicketArc<StagedStep>,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let label = step
+            .label(relation)?
+            .encode(eval)
+            .map_err(|error| canonical::expansion_failure(error.into()))?;
+        let held = usize::try_from(step._lease.bytes()).unwrap_or(usize::MAX);
+        let held = held.saturating_add(label.len());
+        let successful = self.successful.get_or_insert_with(OrderedSuccessors::new);
+        if !self.scratch_unavailable && self.runs.is_none() && successful.needs_run(held, eval) {
+            if let Some(runs) = OrderedRuns::new(eval)? {
+                let mut runs = StepRuns::new(runs);
+                let tile = std::mem::replace(successful, OrderedSuccessors::new());
+                for (label, _, step) in tile.into_unsorted() {
+                    runs.push(&step, &label, relation, parent, eval)?;
+                }
+                self.runs = Some(runs);
+            } else {
+                self.scratch_unavailable = true;
+            }
+        }
+        if let Some(runs) = &mut self.runs {
+            runs.push(&step, &label, relation, parent, eval)
+        } else {
+            successful.account_payload(held);
+            successful.push(label, step.occurrence.ordinal(), 0, eval, || Ok(step))
+        }
+    }
+
     pub(super) fn publish<S: SuccessorSink>(
         mut self,
         relation: &BorrowedRelation<'_, '_>,
@@ -164,105 +204,28 @@ impl Preflight {
         sink: &mut S,
     ) -> Result<bool, S::Error> {
         let finding = self.publish_findings(eval, sink)?;
-        let mut successful = OrderedSuccessors::<usize>::new();
-        let mut runs: Option<OrderedRuns> = None;
-        for (index, (event, _)) in self.events.iter().enumerate() {
+        for (event, _) in self.events {
             match event {
                 Event::Rejected(occurrence, reason) => {
-                    observe_rejection(*occurrence, reason.as_deref(), eval, sink)?
+                    observe_rejection(occurrence, reason.as_deref(), eval, sink)?
                 }
-                Event::Enabled(step) => {
-                    let transition = step
-                        .label(relation)?
-                        .encode(eval)
-                        .map_err(|error| canonical::expansion_failure(error.into()))?;
-                    if runs.is_none() && successful.needs_run(0, eval) {
-                        let mut spilled = OrderedRuns::new(eval)?;
-                        let tile = std::mem::replace(&mut successful, OrderedSuccessors::new());
-                        for (label, ordinal, index) in tile.into_unsorted() {
-                            let step = self.step(index)?;
-                            Self::spool_step(
-                                &mut spilled,
-                                relation,
-                                parent,
-                                step,
-                                ordinal,
-                                index,
-                                &label,
-                                eval,
-                            )?;
-                        }
-                        runs = Some(spilled);
-                    }
-                    if let Some(runs) = runs.as_mut() {
-                        Self::spool_step(
-                            runs,
-                            relation,
-                            parent,
-                            step,
-                            step.occurrence.ordinal(),
-                            index,
-                            &transition,
-                            eval,
-                        )?;
-                    } else {
-                        successful
-                            .push(transition, step.occurrence.ordinal(), 0, eval, || Ok(index))?;
-                    }
-                }
-                Event::CompleteGroup { .. } => {}
+                _ => return Err(stop(BROKEN).into()),
             }
         }
-        if let Some(runs) = runs {
-            runs.publish(eval, |occurrence, payload, eval| {
-                let index = u64::from_le_bytes(payload.try_into().map_err(|_| stop(BROKEN))?);
-                let index = usize::try_from(index).map_err(|_| stop(BROKEN))?;
-                let step = self.step(index)?;
-                if step.occurrence.ordinal() != occurrence {
-                    return Err(stop(BROKEN).into());
-                }
-                StagedStep::publish(step, relation, parent, context, eval, sink)
-            })?;
-        } else {
+        if let Some(runs) = self.runs {
+            runs.publish(relation, parent, context, eval, sink)?;
+        } else if let Some(successful) = self.successful {
             successful.publish(
                 eval,
-                |index, eval| {
+                |step, eval| {
                     relation
-                        .project_canonical_key(self.step(*index)?.post_row(parent)?, eval)
+                        .project_canonical_key(step.post_row(parent)?, eval)
                         .map_err(canonical::expansion_failure)
                 },
-                |index, _, eval| {
-                    StagedStep::publish(self.step(index)?, relation, parent, context, eval, sink)
-                },
+                |step, _, eval| StagedStep::publish(&step, relation, parent, context, eval, sink),
             )?;
         }
         Ok(finding)
-    }
-
-    fn step(&self, index: usize) -> Result<&TicketArc<StagedStep>, ExpansionFailure> {
-        match self.events.get(index) {
-            Some((Event::Enabled(step), _)) => Ok(step),
-            _ => Err(stop(BROKEN)),
-        }
-    }
-
-    fn spool_step(
-        runs: &mut OrderedRuns,
-        relation: &BorrowedRelation<'_, '_>,
-        parent: RowRef<'_>,
-        step: &StagedStep,
-        ordinal: NativeRowOrdinal,
-        index: usize,
-        label: &[u8],
-        eval: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let index = u64::try_from(index)
-            .map_err(|_| stop(BROKEN))?
-            .to_le_bytes();
-        let key = relation
-            .project_canonical_key(step.post_row(parent)?, eval)
-            .map_err(canonical::expansion_failure)?;
-        runs.push(ordinal, label, &key, &[&index], eval)
     }
 
     pub(super) fn publish_findings<S: SuccessorSink>(
@@ -292,12 +255,17 @@ pub(in crate::simulation) struct StagedStep {
     choice: u128,
     arguments: Vec<(String, Value)>,
     result: Option<Value>,
-    post: Option<RetainedRow>,
+    post: Option<StagedPost>,
     unchanged: bool,
     limits: filament_exact::ValueLimits,
     effects: Vec<Effect>,
     origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     _lease: StorageLease,
+}
+
+enum StagedPost {
+    Retained(RetainedRow),
+    Scratch(RowBuffer),
 }
 
 enum Effect {
@@ -358,7 +326,13 @@ impl StagedStep {
     ) -> Result<RowRef<'loan>, ExpansionFailure> {
         self.post
             .as_ref()
-            .map(|row| row.row().map_err(|_| stop(BROKEN)))
+            .map(|row| {
+                match row {
+                    StagedPost::Retained(row) => row.row(),
+                    StagedPost::Scratch(row) => row.try_row(parent.schema()),
+                }
+                .map_err(|_| stop(BROKEN))
+            })
             .transpose()
             .map(|row| row.unwrap_or(parent))
     }
@@ -412,6 +386,7 @@ impl StagedStep {
         let post = retain
             .then(|| {
                 post.retain()
+                    .map(StagedPost::Retained)
                     .map_err(|_| ExpansionFailure::allocation(row_bytes))
             })
             .transpose()?;
@@ -641,9 +616,19 @@ mod tests {
         }
 
         crate::simulation::test_route::with_ctx(|ctx| {
-            use super::super::super::ordered_runs::{take_opened_for_test, TILE_ROWS};
+            use super::super::super::ordered_runs::{
+                take_opened_for_test, with_scratch_denied_for_test,
+            };
 
-            for (maximum, force_general) in [(10, false), (10, true), (194, false), (194, true)] {
+            for (maximum, force_general, deny_scratch) in [
+                (10, false, false),
+                (10, true, false),
+                (32, false, false),
+                (194, false, false),
+                (194, true, false),
+                (194, false, true),
+                (194, true, true),
+            ] {
                 let fixture = fixture(maximum);
                 let system = fixture.system();
                 let root = initial(&system);
@@ -659,19 +644,20 @@ mod tests {
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let mut captured = Capture::default();
                 take_opened_for_test();
-                let summary = relation
-                    .expand(
+                let summary = with_scratch_denied_for_test(deny_scratch, || {
+                    relation.expand(
                         row,
                         &context,
                         ctx,
                         &mut ExpansionScratch::new(&mut []),
                         &mut captured,
                     )
-                    .unwrap();
+                })
+                .unwrap();
                 assert!(summary.enabled);
                 let mut expected: Vec<_> = (0..=maximum as u128).collect();
                 expected.sort_by_key(|rank| rank.to_string());
-                assert_eq!(take_opened_for_test() != 0, maximum as usize >= TILE_ROWS);
+                assert_eq!(take_opened_for_test() != 0, maximum == 194 && !deny_scratch);
                 for sequence in [captured.arguments, captured.choices] {
                     assert_eq!(
                         sequence.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),

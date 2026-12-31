@@ -255,6 +255,27 @@ impl PayloadIssuer {
         Ok(row)
     }
 
+    /// Reopen a row written to private producer scratch by this issuer.
+    /// Payloads and clock universes are supplied in their original row order.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9")]
+    pub fn reopen_scratch_row<'a>(
+        &self,
+        fixed: &[u8],
+        payloads: impl IntoIterator<Item = (&'a [u8], &'a [(usize, filament_exact::UniverseId)])>,
+    ) -> Result<RowBuffer, RowBufferError> {
+        let mut buffer = RowBuffer::new();
+        buffer.try_extend_from_slice(fixed)?;
+        for (bytes, clocks) in payloads {
+            self.push_checked_payload(&mut buffer, bytes, clocks)?;
+        }
+        buffer.last_component = self.0.components.checked_sub(1).map(|ordinal| RowComponentId {
+            schema: self.0.id(),
+            ordinal,
+        });
+        self.finish(&mut buffer).map_err(|_| RowBufferError::WrongSchema)?;
+        Ok(buffer)
+    }
+
     /// Attach the checked universe of each clock at its payload-relative value offset.
     #[implements("FR-1097-AC-7")]
     pub fn push_checked_payload(

@@ -833,6 +833,7 @@ impl OptimizedRelation<'_, '_> {
         let mut values = Vec::new();
         let mut successful = ordered::OrderedSuccessors::<StagedOptimizedStep>::new();
         let mut runs: Option<ordered_runs::OrderedRuns> = None;
+        let mut scratch_available = true;
         let out = &mut scratch.successor;
         let selected = match selection {
             Some(occurrence) => {
@@ -941,23 +942,29 @@ impl OptimizedRelation<'_, '_> {
                 } else {
                     post_state.bytes().len()
                 };
-                if runs.is_none() && successful.needs_run(row_bytes, eval) {
-                    let mut spilled = ordered_runs::OrderedRuns::new(eval)?;
-                    let tile =
-                        std::mem::replace(&mut successful, ordered::OrderedSuccessors::new());
-                    for (label, ordinal, staged) in tile.into_unsorted() {
-                        spool_optimized_step(
-                            &mut spilled,
-                            relation,
-                            ordinal,
-                            &label,
-                            staged.post_row(parent)?,
-                            staged.post.is_none(),
-                            staged.result,
-                            eval,
-                        )?;
+                if scratch_available
+                    && runs.is_none()
+                    && successful.needs_run(row_bytes.saturating_add(transition.key.len()), eval)
+                {
+                    if let Some(mut spilled) = ordered_runs::OrderedRuns::new(eval)? {
+                        let tile =
+                            std::mem::replace(&mut successful, ordered::OrderedSuccessors::new());
+                        for (label, ordinal, staged) in tile.into_unsorted() {
+                            spool_optimized_step(
+                                &mut spilled,
+                                relation,
+                                ordinal,
+                                &label,
+                                staged.post_row(parent)?,
+                                staged.post.is_none(),
+                                staged.result,
+                                eval,
+                            )?;
+                        }
+                        runs = Some(spilled);
+                    } else {
+                        scratch_available = false;
                     }
-                    runs = Some(spilled);
                 }
                 if let Some(runs) = runs.as_mut() {
                     spool_optimized_step(
@@ -971,6 +978,7 @@ impl OptimizedRelation<'_, '_> {
                         eval,
                     )?;
                 } else {
+                    successful.account_payload(transition.key.len());
                     successful.push(
                         transition.key,
                         occurrence.ordinal(),

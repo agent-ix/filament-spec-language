@@ -649,7 +649,7 @@ fn lowered_action_enumerates_bounded_map_fields_in_the_same_packed_sink() {
 
 #[test]
 #[trace("FR-101-AC-1", "FR-1070-AC-14", "FR-1070-AC-15", "FR-1097-AC-9")]
-fn lowered_action_windows_preserve_adjacent_fanout_and_route_local_cancellation() {
+fn lowered_action_runs_preserve_adjacent_fanout_and_route_local_cancellation() {
     use filament_exact::{Bounds, Cancel, CancelCause};
     use fsl_foundation::stop_record::StopCause;
 
@@ -693,8 +693,8 @@ fn lowered_action_windows_preserve_adjacent_fanout_and_route_local_cancellation(
         }
     }
 
-    let window = super::super::order::WINDOW_EDGES;
-    for count in [window - 1, window, window + 1] {
+    let tile = super::super::super::ordered_runs::TILE_ROWS;
+    for count in [tile - 1, tile, tile + 1] {
         let fixture = World::new(&Model {
             package: "test/lowered-window-limits",
             object: "Cell",
@@ -720,7 +720,7 @@ fn lowered_action_windows_preserve_adjacent_fanout_and_route_local_cancellation(
         });
         let row = relation.root().row_view().unwrap();
         let mut scratch = ExpansionScratch::new(&mut []);
-        if count == window + 1 {
+        if count == tile + 1 {
             let cancel = Cancel::new();
             let bounds = Bounds::new(
                 *crate::simulation::test_route::bounds().limits(),
