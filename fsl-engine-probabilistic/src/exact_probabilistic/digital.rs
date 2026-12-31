@@ -3766,7 +3766,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         for value in values {
             output.push(
                 self.item
-                    .kernel(value.checked_copy(self.item.bounds(), self.item.storage()))?,
+                    .kernel(value.checked_copy(self.item.bounds()))?,
             );
         }
         Ok(output)
@@ -3789,7 +3789,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             output.push((
                 name.clone(),
                 self.item
-                    .kernel(value.checked_copy(self.item.bounds(), self.item.storage()))?,
+                    .kernel(value.checked_copy(self.item.bounds()))?,
             ));
         }
         Ok(output)

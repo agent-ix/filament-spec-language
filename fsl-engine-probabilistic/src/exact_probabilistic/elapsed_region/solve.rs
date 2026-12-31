@@ -345,7 +345,7 @@ pub(super) fn identity_storage(
 /// The bytes `value` retains, measured under the item's bounds.
 #[implements("FR-877-AC-10")]
 fn value_storage(value: &Value, item: &ItemExec<'_>) -> Result<usize, ProductRefusal> {
-    Ok(item.kernel(value.checked_retained_bytes(item.bounds(), item.storage()))?)
+    Ok(item.kernel(value.checked_retained_bytes(item.bounds()))?)
 }
 
 #[implements("FR-877-AC-10")]
