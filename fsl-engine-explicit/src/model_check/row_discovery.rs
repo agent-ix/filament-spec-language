@@ -2,9 +2,11 @@
 //! C1 row ownership at the C2 exact discovery boundary.
 
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CheckedStepDiscovery, StoreError, StoreErrorCode, StoreProductStateId,
+    CheckedStepDiscovery, DiscoveryFrontier, StoreError, StoreErrorCode, StoreProductStateId,
 };
-use fsl_engine_kernel::model_check::store::{ExactStateStore, ExactStoreError};
+use fsl_engine_kernel::model_check::store::{
+    ExactKeyBackend, ExactKeyView, ExactStateStore, ExactStoreError, MemoryBackend,
+};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     AdmittedRoot, BorrowedRelation, PackedLayout, RowKeyExpansionError,
@@ -30,6 +32,8 @@ pub enum DiscoveryError<E> {
     Projection(RowKeyExpansionError),
     /// The caller's typed miss hook failed before publication.
     Callback(E),
+    /// The next distinct row would exceed the item's retained-state allowance.
+    RetainedBytes { limit: u64 },
 }
 
 /// One layout-bound owner for product rows. Row equality remains the C1
@@ -288,11 +292,12 @@ impl SchemaRows for ProductRows {
 
 /// Store producer-derived canonical row keys and retain authoritative row IDs
 /// only when the shared C2 exact index reports a miss.
-pub struct ProductDiscoveryStore<'relation, 'system, 'model> {
-    store: ExactStateStore<Vec<u8>>,
+pub struct ProductDiscoveryStore<'relation, 'system, 'model, B = MemoryBackend<Vec<u8>>> {
+    store: ExactStateStore<Vec<u8>, B>,
     rows: ProductRows,
     row_ids: Vec<ModelRowId>,
     origins: Vec<RetainedRowOrigins>,
+    allowance: Option<RetainedAllowance>,
     relation: BorrowedRelationKey,
     producer: &'relation BorrowedRelation<'system, 'model>,
 }
@@ -300,15 +305,38 @@ pub struct ProductDiscoveryStore<'relation, 'system, 'model> {
 impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'model> {
     /// Bind row and discovery ownership to the same prepared relation.
     pub fn new(producer: &'relation BorrowedRelation<'system, 'model>, max_states: usize) -> Self {
+        Self::with_backend(producer, max_states, MemoryBackend::new(), None)
+    }
+}
+
+impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
+    ProductDiscoveryStore<'relation, 'system, 'model, B>
+{
+    /// Bind the prepared row producer to one shared C2 storage backend.
+    pub fn with_backend(
+        producer: &'relation BorrowedRelation<'system, 'model>,
+        max_states: usize,
+        backend: B,
+        spill_memory_ceiling_bytes: Option<u64>,
+    ) -> Self {
         let relation = producer.discovery_key();
+        let mut store = ExactStateStore::for_relation_with_backend(max_states, backend, relation);
+        store.start_queue(spill_memory_ceiling_bytes);
         Self {
-            store: ExactStateStore::for_relation(max_states, relation),
+            store,
             rows: ProductRows::new(producer.packed_layout().clone()),
             row_ids: Vec::new(),
             origins: Vec::new(),
+            allowance: None,
             relation,
             producer,
         }
+    }
+
+    /// Apply the per-item logical retained-state allowance to this empty store.
+    pub(crate) fn with_retained_limit(mut self, limit: u64) -> Self {
+        self.allowance = Some(RetainedAllowance { limit, used: 0 });
+        self
     }
 
     /// Discover a root and prepare typed caller data only on an exact miss.
@@ -337,7 +365,10 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         let mut callback_error = None;
         let mut row_error = None;
         let mut projection_error = None;
+        let mut retained_limit = None;
+        let mut charge = 0;
         let result = self.store.discover_root_bytes(&key, || {
+            charge = check_retention(&self.allowance, row, &key, &mut retained_limit)?;
             let loan = root
                 .take()
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
@@ -352,9 +383,9 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
             self.row_ids
                 .try_reserve(1)
                 .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
-            self.origins.try_reserve(1).map_err(|_| {
-                StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
-            })?;
+            self.origins
+                .try_reserve(1)
+                .map_err(|_| StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>()))?;
             let retained_key = match key.try_to_vec() {
                 Ok(retained_key) => retained_key,
                 Err(error) => {
@@ -383,10 +414,16 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         if let Some(error) = projection_error {
             return Err(DiscoveryError::Projection(error));
         }
+        if let Some(limit) = retained_limit {
+            return Err(DiscoveryError::RetainedBytes { limit });
+        }
         let result = result.map_err(DiscoveryError::Store)?;
         if let fsl_engine_kernel::model_check::runtime_contract::Insertion::New(id) = result {
             self.record_row(id, retained, origins)
                 .map_err(DiscoveryError::Store)?;
+            if let Some(allowance) = &mut self.allowance {
+                allowance.used += charge;
+            }
             let payload = payload
                 .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId)))?;
             return Ok(CheckedStepDiscovery::New(id, payload));
@@ -406,7 +443,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         visit: impl for<'p> FnOnce(
             RowRef<'p>,
             ObservationContext<'p>,
-            &mut ParentPublisher<'p, 'relation, 'system, 'model>,
+            &mut ParentPublisher<'p, 'relation, 'system, 'model, B>,
         ) -> Result<T, E>,
     ) -> Result<T, DiscoveryError<E>> {
         let ordinal = self
@@ -424,6 +461,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
             rows,
             row_ids,
             origins: retained_origins,
+            allowance,
             relation: relation_key,
             producer: relation,
         } = self;
@@ -441,6 +479,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
                     rows,
                     row_ids,
                     origins: retained_origins,
+                    allowance,
                     relation: *relation_key,
                     producer: relation,
                     parent,
@@ -462,8 +501,13 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     }
 
     /// Borrow the C2 store that owns the same selected discovery history.
-    pub fn store(&self) -> &ExactStateStore<Vec<u8>> {
+    pub fn store(&self) -> &ExactStateStore<Vec<u8>, B> {
         &self.store
+    }
+
+    /// Finish storage for the same graph and frontier after settlement.
+    pub fn close(&mut self) -> Result<(), StoreError> {
+        self.store.close()
     }
 
     fn record_row(
@@ -484,19 +528,30 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     }
 }
 
+impl<B: ExactKeyBackend<Vec<u8>>> DiscoveryFrontier for ProductDiscoveryStore<'_, '_, '_, B> {
+    fn next_parent(&mut self) -> Result<Option<StoreProductStateId>, StoreError> {
+        self.store.next_parent()
+    }
+
+    fn finish_parent(&mut self, parent: StoreProductStateId) -> Result<(), StoreError> {
+        self.store.finish_parent(parent)
+    }
+}
+
 /// Publication capability bound to one pinned parent row and C3 visit.
-pub struct ParentPublisher<'p, 'r, 's, 'm> {
-    store: &'p mut ExactStateStore<Vec<u8>>,
+pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>> {
+    store: &'p mut ExactStateStore<Vec<u8>, B>,
     rows: &'p ProductRows,
     row_ids: &'p mut Vec<ModelRowId>,
     origins: &'p mut Vec<RetainedRowOrigins>,
+    allowance: &'p mut Option<RetainedAllowance>,
     relation: BorrowedRelationKey,
     producer: &'r BorrowedRelation<'s, 'm>,
     parent: StoreProductStateId,
     parent_row: RowRef<'p>,
 }
 
-impl<'p, 'r, 's, 'm> ParentPublisher<'p, 'r, 's, 'm> {
+impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm, B> {
     /// Publish one successful step issued by the scoped parent visit.
     pub fn discover_checked_step<T, E>(
         &mut self,
@@ -526,6 +581,8 @@ impl<'p, 'r, 's, 'm> ParentPublisher<'p, 'r, 's, 'm> {
         let mut row_error = None;
         let mut projection_error = None;
         let mut origin_error = None;
+        let mut retained_limit = None;
+        let mut charge = 0;
         let result = self.store.discover_checked_step(
             self.parent,
             &parent_key,
@@ -545,6 +602,12 @@ impl<'p, 'r, 's, 'm> ParentPublisher<'p, 'r, 's, 'm> {
                 )
             },
             |_, _| {
+                charge = check_retention(
+                    self.allowance,
+                    candidate_row,
+                    &candidate_key,
+                    &mut retained_limit,
+                )?;
                 self.row_ids
                     .try_reserve(1)
                     .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
@@ -596,6 +659,9 @@ impl<'p, 'r, 's, 'm> ParentPublisher<'p, 'r, 's, 'm> {
         if let Some(error) = origin_error {
             return Err(DiscoveryError::Projection(error));
         }
+        if let Some(limit) = retained_limit {
+            return Err(DiscoveryError::RetainedBytes { limit });
+        }
         let result = result.map_err(|error| match error {
             ExactStoreError::Projection(never) => match never {},
             ExactStoreError::Store(error) => DiscoveryError::Store(error),
@@ -609,6 +675,9 @@ impl<'p, 'r, 's, 'm> ParentPublisher<'p, 'r, 's, 'm> {
                     )));
                 }
                 self.record_row(id, row_id, retained_origins)?;
+                if let Some(allowance) = self.allowance {
+                    allowance.used += charge;
+                }
                 Ok(CheckedStepDiscovery::New(id, payload))
             }
         }
@@ -634,6 +703,40 @@ impl<'p, 'r, 's, 'm> ParentPublisher<'p, 'r, 's, 'm> {
         self.row_ids.push(row_id);
         self.origins.push(origins);
         Ok(())
+    }
+}
+
+struct RetainedAllowance {
+    limit: u64,
+    used: u64,
+}
+
+/// Check the existing projection and row size before the owner retains either.
+fn check_retention(
+    allowance: &Option<RetainedAllowance>,
+    row: RowRef<'_>,
+    key: &impl ExactKeyView,
+    denied: &mut Option<u64>,
+) -> Result<u64, StoreError> {
+    let Some(allowance) = allowance else {
+        return Ok(0);
+    };
+    let row_bytes = row
+        .retention_bytes()
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+    let key_bytes = key
+        .exact_len()
+        .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
+    let charge = row_bytes
+        .checked_add(key_bytes)
+        .and_then(|bytes| bytes.checked_add(super::check::EN1_STATE_OVERHEAD_BYTES));
+    match charge.filter(|charge| *charge <= allowance.limit - allowance.used) {
+        Some(charge) => Ok(charge),
+        None => {
+            *denied = Some(allowance.limit);
+            Err(StoreError::new(StoreErrorCode::Bound))
+        }
     }
 }
 
@@ -808,10 +911,7 @@ mod tests {
                 .expect("first colliding key retained");
             for (ordinal, step_id) in step_ids.iter().copied().enumerate() {
                 assert_eq!(
-                    store
-                        .store()
-                        .id_at(ordinal + 1)
-                        .expect("step discovery ID"),
+                    store.store().id_at(ordinal + 1).expect("step discovery ID"),
                     step_id
                 );
                 let row_id = store.row_id(step_id).expect("step row mapping");

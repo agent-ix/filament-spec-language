@@ -134,6 +134,8 @@ pub(super) mod test_support {
         Entered,
         /// A discovered row is about to be expanded.
         BeforeExpansion(usize),
+        /// The shared FIFO lent a retained row to the borrowed relation.
+        BorrowedParent(usize),
         /// Transition count immediately before an attempted edge.
         BeforeTransition(usize),
         /// Return from the checked product.

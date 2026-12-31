@@ -46,6 +46,7 @@ fn check_ordered<R>(
         Default::default(),
         None,
         Default::default(),
+        None,
         inspect,
     )
 }
@@ -57,6 +58,7 @@ fn check_ordered_with_options<R>(
     limits: ModelCheckLimits,
     spill: Option<u64>,
     reductions: fsl_route::reductions::Reductions,
+    retained_limit: Option<u64>,
     inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
 ) -> R {
     let document = counter::document(false);
@@ -80,7 +82,14 @@ fn check_ordered_with_options<R>(
     let cancel = filament_exact::Cancel::new();
     let route = TestRoot::with_cancel(&cancel);
     let mut ctx = route.exec();
-    let retained = Budget::from_settings(&CallerLimits::default(), &cancel);
+    let caller = match retained_limit {
+        Some(limit) => {
+            CallerLimits::from_operands([format!("analysis.retained_bytes={limit}").as_str()])
+                .expect("valid retained byte limit")
+        }
+        None => CallerLimits::default(),
+    };
+    let retained = Budget::from_settings(&caller, &cancel);
     let mut accounting = fsl_replay_base::outcome::accounting::ItemAccounting::new(
         fsl_foundation::RequestIndex::new(0),
         fsl_replay_base::outcome::accounting::AccountingSettlement::Result,
@@ -122,7 +131,8 @@ fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample 
     check_ordered(roots, 2, None, |bound, receiver_text| {
         let (_, claim, _, outcome) = bound.into_parts();
         assert!(claim.is_some());
-        let RuntimeOutcome::Exploration(ModelCheckOutcome::Violated { counterexample, .. }) = outcome
+        let RuntimeOutcome::Exploration(ModelCheckOutcome::Violated { counterexample, .. }) =
+            outcome
         else {
             panic!("expected the selected concrete finding: {outcome:?}");
         };
@@ -222,6 +232,7 @@ fn explorer_handoff_keeps_the_typed_search_limits() {
             },
             None,
             Default::default(),
+            None,
             |result, _| {
                 let (_, _, _, outcome) = result.into_parts();
                 let RuntimeOutcome::Exploration(ModelCheckOutcome::Stopped { stop, stats }) =
@@ -240,17 +251,84 @@ fn explorer_handoff_keeps_the_typed_search_limits() {
     }
 }
 
-#[trace("FR-126-AC-34", "FR-127-AC-22")]
+#[trace("FR-255-AC-8", "FR-126-AC-26")]
 #[test]
-fn explorer_handoff_preserves_the_spilled_counterexample() {
+fn explorer_handoff_reserves_retained_bytes_before_the_first_root() {
     check_ordered_with_options(
         &[("root", 0)],
         2,
         None,
         Default::default(),
-        Some(64 * 1024),
+        None,
         Default::default(),
-        assert_materialized_witness,
+        Some(1),
+        |bound, _| {
+            let (_, _, _, outcome) = bound.into_parts();
+            let RuntimeOutcome::Exploration(ModelCheckOutcome::Stopped { stop, stats }) = outcome
+            else {
+                panic!("a one-byte retained bound must stop before the first root: {outcome:?}");
+            };
+            assert_eq!(stop.cause, StopCause::StorageLimit);
+            assert_eq!(stop.setting, Some("analysis.retained_bytes"));
+            assert_eq!(stop.bound, Some(1));
+            assert_eq!(stats.product_states, 0);
+        },
+    );
+}
+
+#[trace("FR-126-AC-34", "FR-127-AC-22")]
+#[test]
+fn explorer_handoff_preserves_the_spilled_counterexample() {
+    use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
+    use fsl_replay_base::model_check::spill::observe_scratch_removals_for_test;
+    use std::{cell::Cell, rc::Rc};
+
+    thread_local! {
+        static SPILLED: Cell<u8> = const { Cell::new(0) };
+    }
+    struct ResetSpillObserver;
+    impl Drop for ResetSpillObserver {
+        fn drop(&mut self) {
+            observe_scratch_removals_for_test(None);
+        }
+    }
+    SPILLED.set(0);
+    observe_scratch_removals_for_test(Some(|kind, path| {
+        assert!(!path.exists());
+        let bit = match kind {
+            "seen-set" => 1,
+            "frontier" => 2,
+            _ => 0,
+        };
+        SPILLED.set(SPILLED.get() | bit);
+    }));
+    let _reset = ResetSpillObserver;
+    let borrowed = Rc::new(Cell::new(false));
+    let observed = Rc::clone(&borrowed);
+    observe_product_boundaries(
+        move |event| {
+            if matches!(event, ProductRouteBoundary::BorrowedParent(_)) {
+                observed.set(true);
+            }
+        },
+        || {
+            check_ordered_with_options(
+                &[("root", 0)],
+                2,
+                None,
+                Default::default(),
+                Some(64 * 1024),
+                Default::default(),
+                None,
+                assert_materialized_witness,
+            )
+        },
+    );
+    assert!(borrowed.get());
+    assert_eq!(
+        SPILLED.get(),
+        3,
+        "the exact seen index and FIFO both spilled"
     );
 }
 
@@ -267,6 +345,7 @@ fn explorer_handoff_preserves_the_partial_order_counterexample() {
             partial_order: true,
             ..Default::default()
         },
+        None,
         assert_materialized_witness,
     );
 }

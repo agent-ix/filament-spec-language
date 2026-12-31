@@ -1700,6 +1700,7 @@ fn check_safety<'a>(
             limits,
             evidence,
             native,
+            retained,
             execution_class,
             ctx,
             || Run {
@@ -1726,9 +1727,9 @@ fn check_safety<'a>(
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
                 probe,
-                resident: Resident::capacity_owner(retained.held_bound(fsl_foundation::held_setting!(
-                    Setting::AnalysisRetainedBytes
-                ))),
+                resident: Resident::capacity_owner(retained.held_bound(
+                    fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes),
+                )),
                 nodes: Vec::new(),
                 reconstructions: Vec::new(),
                 canonical: Vec::new(),
@@ -5873,7 +5874,8 @@ where
                 return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
             }
         }
-        self.product_store.start_queue(self.spill_memory_ceiling_bytes);
+        self.product_store
+            .start_queue(self.spill_memory_ceiling_bytes);
         self.poll(ctx)?;
         let start = self.exploration_start_state()?;
         // Equal keys coalesce into the first initial state that has the key;
@@ -5987,297 +5989,247 @@ where
         Ok(())
     }
 
-    /// Expand and publish the next materialized batch in FIFO order.
-    fn advance_frontier(&mut self, ctx: &mut EvalContext<'_>) -> Step<bool> {
-        if self
-            .product_store
-            .queued_at(0)
-            .map_err(product_store_error)?
-            .is_none()
-        {
-            return Ok(false);
-        }
-        let (one, many);
-        let batch_positions: &[usize] =
-            if self.native_expander.is_some() || self.spill_memory_ceiling_bytes.is_some() {
-                let id = self
-                    .product_store
-                    .queued_at(0)
-                    .map_err(product_store_error)?
-                    .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?;
-                one = [id.index()];
-                &one
-            } else {
-                many = self
-                    .product_store
-                    .queued_front(self.workers.max(1))
-                    .map_err(product_store_error)?
-                    .into_iter()
-                    .map(StoreProductStateId::index)
-                    .collect::<Vec<_>>();
-                &many
-            };
-        let mut expanded_batch = if self.native_expander.is_some() {
-            None
-        } else {
-            Some(self.expand_batch(batch_positions, ctx)?.into_iter())
+    /// Read, settle and publish the product of one director-selected parent.
+    fn publish_parent(
+        &mut self,
+        parent: StoreProductStateId,
+        prefetched: Option<IndexedExpansion<S::TransitionId, S::State>>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Step<()> {
+        let at = parent.index();
+        let (state, expanded) = match prefetched {
+            Some((position, state, expansion)) if position == at => (state, Some(expansion)),
+            Some(_) => return Err(fault("worker-results-preserve-breadth-first-order").into()),
+            None => (self.state_at(at, ctx)?, None),
         };
-        for &expected in batch_positions {
-            let (at, state, expanded) = match &mut expanded_batch {
-                Some(batch) => {
-                    let (position, state, expansion) = batch
-                        .next()
-                        .ok_or_else(|| fault("every-queued-expansion-has-a-result"))?;
-                    (position, state, Some(expansion))
-                }
-                None => (expected, self.state_at(expected, ctx)?, None),
+        if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].step.is_some() {
+            self.nodes[at].state = None;
+        }
+        if self.spill_memory_ceiling_bytes.is_some()
+            && !self.nodes[at]
+                .depth
+                .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH)
+        {
+            // Keep sparse exact-spill checkpoints after expansion so
+            // descendants can restore from the nearest ancestor;
+            // other nodes retain only their on-disk identity and
+            // parent link.
+            self.reconstructions[at] = None;
+        }
+        self.poll(ctx)?;
+        if self.first_bad.as_ref().is_some_and(|(bad, _)| *bad == at)
+            && !self.has_unresolved_local_access()
+        {
+            if let Some((_, violation)) = self.first_bad.take() {
+                return Err(Finish::Violated(violation).into());
+            }
+        }
+        if let Some(violation) = self.system.loop_proof_violation(&state) {
+            let target = match self.item {
+                Item::LoopInvariant { repeat } => (repeat, LoopProofObligation::Invariant),
+                Item::LoopTermination { repeat } => (repeat, LoopProofObligation::Termination),
+                _ => return Err(fault("loop-proof-failure-has-loop-proof-item").into()),
             };
-            let queued = self
-                .product_store
-                .dequeue()
-                .map_err(product_store_error)?
-                .map(StoreProductStateId::index);
-            if at != expected || queued != Some(at) {
-                return Err(fault("worker-results-preserve-breadth-first-order").into());
+            if *target.0 != violation.repeat {
+                return Err(fault("loop-proof-failure-names-requested-repeat").into());
             }
-            if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].step.is_some() {
-                self.nodes[at].state = None;
-            }
-            if self.spill_memory_ceiling_bytes.is_some()
-                && !self.nodes[at]
-                    .depth
-                    .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH)
-            {
-                // Keep sparse exact-spill checkpoints after expansion so
-                // descendants can restore from the nearest ancestor;
-                // other nodes retain only their on-disk identity and
-                // parent link.
-                self.reconstructions[at] = None;
-            }
-            self.poll(ctx)?;
-            if self.first_bad.as_ref().is_some_and(|(bad, _)| *bad == at)
-                && !self.has_unresolved_local_access()
-            {
-                if let Some((_, violation)) = self.first_bad.take() {
-                    return Err(Finish::Violated(violation).into());
-                }
-            }
-            if let Some(violation) = self.system.loop_proof_violation(&state) {
-                let target = match self.item {
-                    Item::LoopInvariant { repeat } => (repeat, LoopProofObligation::Invariant),
-                    Item::LoopTermination { repeat } => {
-                        (repeat, LoopProofObligation::Termination)
-                    }
-                    _ => return Err(fault("loop-proof-failure-has-loop-proof-item").into()),
-                };
-                if *target.0 != violation.repeat {
-                    return Err(fault("loop-proof-failure-names-requested-repeat").into());
-                }
-                use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
-                let failure = match &violation.failure {
-                    Failure::InvariantFalse => LoopProofFailure::InvariantFalse,
-                    Failure::Undefined => LoopProofFailure::Undefined,
-                    Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
-                    Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
-                    Failure::FamilyIncomplete(cause) => {
-                        return Err(Finish::Incomplete(
-                            IncompleteCause::SharedFamilySemanticIncomplete(
-                                std::sync::Arc::clone(cause),
-                            ),
-                        )
-                        .into());
-                    }
-                    Failure::EvaluationRefused => {
-                        return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
-                    }
-                };
-                return Err(Finish::violated(
-                    CounterexampleKind::LoopProof(LoopProofCounterexample {
-                        repeat: violation.repeat.index(),
-                        obligation: target.1,
-                        failure,
-                    }),
-                    at,
-                    None,
-                )
-                .into());
-            }
-            // FR-158: a boundary state is never expanded, stutter-extended
-            // or classified as a deadlock.
-            if self.nodes[at].boundary {
-                continue;
-            }
-            let (expansion, cut) = if let Some(expand) = self.native_expander {
-                let expansion =
-                    expand(self.system, &state, ctx).map_err(|error| match error {
-                        NativeExpansionError::Semantic(stop) => {
-                            self.expansion_stop(stop.failure, ctx)
-                        }
-                        NativeExpansionError::Provider(stop) => {
-                            ModelCheckRefusal::NativeProvider(stop).into()
-                        }
-                    })?;
-                (expansion, Cut::default())
-            } else {
-                match expanded.ok_or_else(|| fault("every-queued-expansion-has-a-result"))? {
-                    Ok(expanded) => expanded,
-                    Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
-                }
-            };
-            self.record_weak_access_classification(&expansion.findings)?;
-            self.contracts(at, &expansion.findings, ctx)?;
-            if cut.memory {
-                self.bound_limited.insert(self.node_identity(at)?);
-                // ADR-025 MB-3: a state whose only enabled steps are cut
-                // stores is a boundary state: never stutter-extended and
-                // never a deadlock.
-                if expansion.successors.is_empty() {
-                    continue;
-                }
-            }
-            if cut.messages {
-                self.message_bound_limited.insert(self.node_identity(at)?);
-                if expansion.successors.is_empty() {
-                    continue;
-                }
-            }
-            // ADR-027 AE-4: an instance-limited state is never terminal. With
-            // no expanded successor it is a boundary state, as MB-3's is:
-            // never closed, stutter-extended or a deadlock.
-            if cut.instances {
-                self.instance_limited.insert(self.node_identity(at)?);
-                if expansion.successors.is_empty() {
-                    continue;
-                }
-            }
-            if matches!(self.item, Item::Deadlock) {
-                let after = self.deadlock_letter(at, &state, &expansion, cut, ctx)?;
-                self.nodes[at].monitor = std::iter::once(after).collect();
-            }
-            if self.chooser.is_none()
-                && matches!(
-                    self.item,
-                    Item::Clause {
-                        uncounted: Some(_),
-                        ..
-                    }
-                )
-            {
-                let enabled = expansion
-                    .successors
-                    .iter()
-                    .map(|(transition, _)| transition.clone())
-                    .collect();
-                self.enabled.insert(at, enabled);
-            }
-            let terminal = expansion.successors.is_empty();
-            if terminal {
-                self.close(at)?;
-            }
-            if self.first_bad.is_some() && !self.has_unresolved_local_access() {
-                continue;
-            }
-            let mut steps = Vec::with_capacity(expansion.successors.len());
-            for (transition, state) in expansion.successors {
-                let order = self
-                    .system
-                    .encoded_transition_key(&transition, self.limits.identity)?;
-                let (state, permutation) = self.canonical(state, ctx)?;
-                let key = product::Original(self.system.visited_state_key(
-                    &state,
-                    self.limits.identity,
-                    ctx,
-                )?);
-                steps.push((order, key, Some(transition), state, permutation));
-            }
-            steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-            if terminal && self.stutters() {
-                let key = product::Original(self.system.visited_state_key(
-                    &state,
-                    self.limits.identity,
-                    ctx,
-                )?);
-                steps.push((
-                    Vec::new(),
-                    key,
-                    None,
-                    state.clone(),
-                    Permutation::identity(),
-                ));
-            }
-            let depth = self.nodes[at].depth;
-            let before = self.nodes[at].monitor.clone();
-            if self.max_depth.is_some_and(|horizon| depth >= horizon) {
-                // A terminal stutter that coalesces with an explored product
-                // state leaves nothing unexplored.
-                let unexplored = match steps.pop() {
-                    Some((_, key, None, state, permutation)) => {
-                        let node = Node {
-                            state: Some(Box::new(state)),
-                            identity: NodeIdentity::Memory(Vec::new()),
-                            depth: depth.saturating_add(1),
-                            distance: self.distance_after(at, None),
-                            parent: Some(
-                                self.product_store.id_at(at).map_err(product_store_error)?,
-                            ),
-                            step: Some(ParentStep::Stutter),
-                            initial_index: self.nodes[at].initial_index,
-                            monitor: SmallVec::new(),
-                            permutation,
-                            boundary: false,
-                        };
-                        let (after, canonical, bad) = self.advance(&node, &before, ctx)?;
-                        self.count_candidate()?;
-                        let product = self.product(&key, &after, node.distance, &canonical);
-                        let known = self.lookup_product(product)?;
-                        bad.is_some() || known.is_none()
-                    }
-                    Some(_) => true,
-                    None => false,
-                };
-                self.horizon_cut |= unexplored;
-                continue;
-            }
-            let mut reads = self
-                .ample(at, &state, &before, &mut steps, ctx)?
-                .into_iter();
-            for (order, key, transition, state, permutation) in steps {
-                #[cfg(feature = "test-support")]
-                fsl_eval::simulation::model::record_product_boundary(
-                    fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(
-                        self.edges,
-                    ),
-                );
-                if self.edges >= self.limits.limits.max_transitions {
-                    return Err(Self::stopped(
-                        ModelCheckLimit::MaxTransitions,
-                        widen(self.limits.limits.max_transitions),
+            use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
+            let failure = match &violation.failure {
+                Failure::InvariantFalse => LoopProofFailure::InvariantFalse,
+                Failure::Undefined => LoopProofFailure::Undefined,
+                Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
+                Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
+                Failure::FamilyIncomplete(cause) => {
+                    return Err(Finish::Incomplete(
+                        IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::clone(
+                            cause,
+                        )),
                     )
                     .into());
                 }
-                self.edges += 1;
-                if transition.is_none() {
-                    self.stutter_edges += 1;
+                Failure::EvaluationRefused => {
+                    return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
                 }
-                let node = Node {
-                    state: Some(Box::new(state)),
-                    identity: NodeIdentity::Memory(Vec::new()),
-                    depth: depth.saturating_add(1),
-                    distance: self.distance_after(at, transition.as_ref()),
-                    parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
-                    step: Some(transition.into()),
-                    initial_index: self.nodes[at].initial_index,
-                    monitor: SmallVec::new(),
-                    permutation,
-                    boundary: false,
-                };
-                self.create(key, node, &before, reads.next().flatten(), ctx)?;
-                if self.first_bad.is_some() && !self.has_unresolved_local_access() {
-                    break;
+            };
+            return Err(Finish::violated(
+                CounterexampleKind::LoopProof(LoopProofCounterexample {
+                    repeat: violation.repeat.index(),
+                    obligation: target.1,
+                    failure,
+                }),
+                at,
+                None,
+            )
+            .into());
+        }
+        // FR-158: a boundary state is never expanded, stutter-extended
+        // or classified as a deadlock.
+        if self.nodes[at].boundary {
+            return Ok(());
+        }
+        let (expansion, cut) = if let Some(expand) = self.native_expander {
+            let expansion = expand(self.system, &state, ctx).map_err(|error| match error {
+                NativeExpansionError::Semantic(stop) => self.expansion_stop(stop.failure, ctx),
+                NativeExpansionError::Provider(stop) => {
+                    ModelCheckRefusal::NativeProvider(stop).into()
                 }
+            })?;
+            (expansion, Cut::default())
+        } else {
+            match expanded.ok_or_else(|| fault("every-queued-expansion-has-a-result"))? {
+                Ok(expanded) => expanded,
+                Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
+            }
+        };
+        self.record_weak_access_classification(&expansion.findings)?;
+        self.contracts(at, &expansion.findings, ctx)?;
+        if cut.memory {
+            self.bound_limited.insert(self.node_identity(at)?);
+            // ADR-025 MB-3: a state whose only enabled steps are cut
+            // stores is a boundary state: never stutter-extended and
+            // never a deadlock.
+            if expansion.successors.is_empty() {
+                return Ok(());
             }
         }
-        Ok(true)
+        if cut.messages {
+            self.message_bound_limited.insert(self.node_identity(at)?);
+            if expansion.successors.is_empty() {
+                return Ok(());
+            }
+        }
+        // ADR-027 AE-4: an instance-limited state is never terminal. With
+        // no expanded successor it is a boundary state, as MB-3's is:
+        // never closed, stutter-extended or a deadlock.
+        if cut.instances {
+            self.instance_limited.insert(self.node_identity(at)?);
+            if expansion.successors.is_empty() {
+                return Ok(());
+            }
+        }
+        if matches!(self.item, Item::Deadlock) {
+            let after = self.deadlock_letter(at, &state, &expansion, cut, ctx)?;
+            self.nodes[at].monitor = std::iter::once(after).collect();
+        }
+        if self.chooser.is_none()
+            && matches!(
+                self.item,
+                Item::Clause {
+                    uncounted: Some(_),
+                    ..
+                }
+            )
+        {
+            let enabled = expansion
+                .successors
+                .iter()
+                .map(|(transition, _)| transition.clone())
+                .collect();
+            self.enabled.insert(at, enabled);
+        }
+        let terminal = expansion.successors.is_empty();
+        if terminal {
+            self.close(at)?;
+        }
+        if self.first_bad.is_some() && !self.has_unresolved_local_access() {
+            return Ok(());
+        }
+        let mut steps = Vec::with_capacity(expansion.successors.len());
+        for (transition, state) in expansion.successors {
+            let order = self
+                .system
+                .encoded_transition_key(&transition, self.limits.identity)?;
+            let (state, permutation) = self.canonical(state, ctx)?;
+            let key = product::Original(self.system.visited_state_key(
+                &state,
+                self.limits.identity,
+                ctx,
+            )?);
+            steps.push((order, key, Some(transition), state, permutation));
+        }
+        steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        if terminal && self.stutters() {
+            let key = product::Original(self.system.visited_state_key(
+                &state,
+                self.limits.identity,
+                ctx,
+            )?);
+            steps.push((
+                Vec::new(),
+                key,
+                None,
+                state.clone(),
+                Permutation::identity(),
+            ));
+        }
+        let depth = self.nodes[at].depth;
+        let before = self.nodes[at].monitor.clone();
+        if self.max_depth.is_some_and(|horizon| depth >= horizon) {
+            // A terminal stutter that coalesces with an explored product
+            // state leaves nothing unexplored.
+            let unexplored = match steps.pop() {
+                Some((_, key, None, state, permutation)) => {
+                    let node = Node {
+                        state: Some(Box::new(state)),
+                        identity: NodeIdentity::Memory(Vec::new()),
+                        depth: depth.saturating_add(1),
+                        distance: self.distance_after(at, None),
+                        parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
+                        step: Some(ParentStep::Stutter),
+                        initial_index: self.nodes[at].initial_index,
+                        monitor: SmallVec::new(),
+                        permutation,
+                        boundary: false,
+                    };
+                    let (after, canonical, bad) = self.advance(&node, &before, ctx)?;
+                    self.count_candidate()?;
+                    let product = self.product(&key, &after, node.distance, &canonical);
+                    let known = self.lookup_product(product)?;
+                    bad.is_some() || known.is_none()
+                }
+                Some(_) => true,
+                None => false,
+            };
+            self.horizon_cut |= unexplored;
+            return Ok(());
+        }
+        let mut reads = self
+            .ample(at, &state, &before, &mut steps, ctx)?
+            .into_iter();
+        for (order, key, transition, state, permutation) in steps {
+            #[cfg(feature = "test-support")]
+            fsl_eval::simulation::model::record_product_boundary(
+                fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(self.edges),
+            );
+            if self.edges >= self.limits.limits.max_transitions {
+                return Err(Self::stopped(
+                    ModelCheckLimit::MaxTransitions,
+                    widen(self.limits.limits.max_transitions),
+                )
+                .into());
+            }
+            self.edges += 1;
+            if transition.is_none() {
+                self.stutter_edges += 1;
+            }
+            let node = Node {
+                state: Some(Box::new(state)),
+                identity: NodeIdentity::Memory(Vec::new()),
+                depth: depth.saturating_add(1),
+                distance: self.distance_after(at, transition.as_ref()),
+                parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
+                step: Some(transition.into()),
+                initial_index: self.nodes[at].initial_index,
+                monitor: SmallVec::new(),
+                permutation,
+                boundary: false,
+            };
+            self.create(key, node, &before, reads.next().flatten(), ctx)?;
+            if self.first_bad.is_some() && !self.has_unresolved_local_access() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
@@ -6949,6 +6901,19 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.step.is_some() {
             node.state = None;
         }
+        let query = product::ProductKeyView::new_with_violation(
+            self.product(&key, &node.monitor, node.distance, &canonical),
+            self.fingerprint,
+            path_specific_violation.then_some(u64::try_from(self.nodes.len()).unwrap_or(u64::MAX)),
+        );
+        let retained_bytes = query
+            .exact_len()
+            .map_err(product_key_error)
+            .map_err(product_store_error)?
+            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
+        if !self.resident.reserve_capacity(retained_bytes) {
+            return Err(self.retained_capacity_stop());
+        }
         let at: usize = self.nodes.len();
         self.nodes
             .try_reserve(1)
@@ -6983,11 +6948,6 @@ where
             probe.product_state();
             probe.model_key(&key);
         }
-        let query = product::ProductKeyView::new_with_violation(
-            self.product(&key, &node.monitor, node.distance, &canonical),
-            self.fingerprint,
-            path_specific_violation.then_some(u64::try_from(at).unwrap_or(u64::MAX)),
-        );
         let retain = || query.retain_bytes().map_err(product_key_error);
         let store_id = match node.parent {
             Some(parent) => {
