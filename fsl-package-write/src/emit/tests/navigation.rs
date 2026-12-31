@@ -206,7 +206,7 @@ fn native_float_collection_projection_and_equality_use_the_model_member_type() {
     let unit = b"language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
         model M = \"acme/orders\";\n\
-        predicate same using v(a: M::Widget, b: M::Widget): Boolean { a.readings = b.readings }\n\
+        predicate same using v(a: M::Widget, b: M::Widget): Boolean { deref(a).readings = deref(b).readings }\n\
         function authored using v(a: Sequence<Float64[exact]>[0,2], b: Sequence<Float64[exact]>[0,2]): Boolean pure { a = b }";
     let graph = assemble_with_models(unit, &packages)
         .expect("the source assembles")
