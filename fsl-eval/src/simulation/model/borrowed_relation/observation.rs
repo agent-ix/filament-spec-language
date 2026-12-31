@@ -13,13 +13,12 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::implements;
 
 use super::super::{contracts, state_document, walk, ClauseInfo, ModelSystem};
-use super::{
-    stop, EvalContext, ExpansionFailure, ObservationContext, PackedLayout, RowRef, BROKEN,
-};
+use super::{stop, EvalContext, ExpansionFailure, PackedLayout, RowRef, BROKEN};
 use crate::simulation::runtime_contract::{
-    ClockObservation, Observation as PredicateObservation, RowLayout, RowLayoutError,
-    RowLayoutErrorCode,
+    Observation as PredicateObservation, RowLayout, RowLayoutError, RowLayoutErrorCode,
 };
+
+type RowWithOrigins<'a> = (RowRef<'a>, Option<&'a ReferenceOriginIndices>);
 
 pub(super) struct RowObservations<'a> {
     layout: &'a PackedLayout,
@@ -28,8 +27,6 @@ pub(super) struct RowObservations<'a> {
     pre_metadata: Observation,
     post_metadata: Option<Observation>,
     pub(super) origins: Option<ReferenceOriginIndices>,
-    pub(super) history: &'a [PredicateObservation<'a>],
-    pub(super) clocks: &'a [ClockObservation<'a>],
 }
 
 pub(super) fn active(
@@ -132,18 +129,13 @@ impl<'a> RowObservations<'a> {
     pub(super) fn new(
         system: &ModelSystem<'_>,
         layout: &'a PackedLayout,
-        context: &ObservationContext<'a>,
-        parent: RowRef<'a>,
-        post: Option<RowRef<'a>>,
+        (parent, parent_origins): RowWithOrigins<'a>,
+        post: Option<RowWithOrigins<'a>>,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
-        let pre_metadata = install_origins(
-            metadata(system, layout, parent, ctx)?,
-            context.parent_origins,
-        );
-        let origins = context.step.and_then(|step| step.origins);
+        let pre_metadata = install_origins(metadata(system, layout, parent, ctx)?, parent_origins);
         let post_metadata = post
-            .map(|row| {
+            .map(|(row, origins)| {
                 metadata(system, layout, row, ctx)
                     .map(|observation| install_origins(observation, origins))
             })
@@ -151,13 +143,29 @@ impl<'a> RowObservations<'a> {
         Ok(Self {
             layout,
             parent,
-            post,
+            post: post.map(|(row, _)| row),
             pre_metadata,
             post_metadata,
-            origins: origins.cloned(),
-            history: context.history,
-            clocks: context.clocks,
+            origins: post.and_then(|(_, origins)| origins.cloned()),
         })
+    }
+
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn for_predicate(
+        system: &ModelSystem<'_>,
+        layout: &'a PackedLayout,
+        observation: PredicateObservation<'a>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let row = observation.row();
+        let (parent, post) = match observation.step {
+            Some(step) => (
+                (step.parent, step.parent_origins),
+                Some((row, step.origins)),
+            ),
+            None => ((row, observation.parent_origins), None),
+        };
+        Self::new(system, layout, parent, post, ctx)
     }
 
     pub(super) fn with_post<'post>(
@@ -184,8 +192,6 @@ impl<'a> RowObservations<'a> {
                     .map(|origins| install_origins(self.pre_metadata.clone(), Some(origins)))
             },
             origins,
-            history: self.history,
-            clocks: self.clocks,
         })
     }
 

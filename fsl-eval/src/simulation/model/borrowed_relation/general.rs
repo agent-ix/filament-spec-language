@@ -587,8 +587,13 @@ impl BorrowedRelation<'_, '_> {
             stride: prepared.frame_stride,
         };
         let members = live_members(self.system, &self.layout, parent, eval)?;
-        let observations =
-            RowObservations::new(self.system, &self.layout, context, parent, None, eval)?;
+        let observations = RowObservations::new(
+            self.system,
+            &self.layout,
+            (parent, context.parent_origins),
+            None,
+            eval,
+        )?;
         for action in &prepared.actions {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let active = self

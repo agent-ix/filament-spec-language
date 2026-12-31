@@ -149,6 +149,9 @@ fn direct_checked_field_reads_only_the_bound_observation() {
             layout.encode(&[ready, false], &mut bytes, &bounds).unwrap();
             let observation = Observation {
                 owner: &system.observation_owner,
+                relation: None,
+                step: None,
+                parent_origins: None,
                 row: layout.validate(bytes.as_slice()).unwrap(),
                 occurrence: &occurrence,
                 receiver: Some(receiver),
@@ -350,6 +353,9 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                 layout.encode(&[ready, done], &mut bytes, &bounds).unwrap();
                 let observation = Observation {
                     owner: &system.observation_owner,
+                    relation: None,
+                    step: None,
+                    parent_origins: None,
                     row: layout.validate(bytes.as_slice()).unwrap(),
                     occurrence: &occurrence,
                     receiver: Some(receiver),

@@ -308,11 +308,14 @@ fn successor_loan_preserves_request_context_and_layout_failure() {
 
 #[test]
 #[trace("FR-1097-AC-10")]
-fn successor_predicate_context_carries_the_requested_history() {
+fn successor_predicates_evaluate_the_selected_historical_row() {
+    use fsl_eval::simulation::model::PredicateReading;
+
     struct HistorySink<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
         parent: NativeParentOrdinal,
         reads: usize,
+        changes: usize,
     }
 
     impl SuccessorSink for HistorySink<'_, '_, '_> {
@@ -324,22 +327,55 @@ fn successor_predicate_context_carries_the_requested_history() {
             eval: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<(), Self::Error> {
             if let ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) = event {
+                let mut observed = None;
                 self.relation.visit_step_predicates(
                     self.parent,
                     step,
                     eval,
-                    |context, observation, _| {
-                        assert!(context.historical(&observation.occurrence(), 0).is_some());
-                        assert_eq!(
-                            context.binding().map(|bound| bound.occurrence()),
-                            Some(step.occurrence())
-                        );
-                        assert_eq!(observation.arguments(), step.arguments());
-                        assert_eq!(observation.result(), step.result());
-                        self.reads += 1;
+                    |context, observation, reading| {
+                        assert!(observed.replace((*context, observation, reading)).is_none());
                         Ok(())
                     },
                 )?;
+                let (context, observation, current) = observed.expect("one bound predicate");
+                let occurrence = observation.occurrence();
+                let previous = context
+                    .historical(occurrence, 0)
+                    .expect("parent observation");
+                assert_eq!(
+                    context.binding().map(|bound| bound.occurrence()),
+                    Some(step.occurrence())
+                );
+                assert_eq!(observation.arguments(), step.arguments());
+                assert_eq!(observation.result(), step.result());
+                assert!(matches!(
+                    self.relation
+                        .read_historical_predicate(&context, occurrence, 0, eval)?,
+                    Some(PredicateReading::True)
+                ));
+
+                let history = [previous, observation.as_historical()];
+                let updated = context.with_history(&history).expect("same relation");
+                let selected = self
+                    .relation
+                    .read_historical_predicate(&updated, occurrence, 0, eval)?;
+                match (current, selected) {
+                    (PredicateReading::True, Some(PredicateReading::True)) => {}
+                    (PredicateReading::False, Some(PredicateReading::False)) => {
+                        self.changes += 1;
+                    }
+                    other => panic!("wrong evaluation at the selected history: {other:?}"),
+                }
+                assert!(matches!(
+                    self.relation
+                        .read_historical_predicate(&updated, occurrence, 1, eval)?,
+                    Some(PredicateReading::True)
+                ));
+                assert!(self
+                    .relation
+                    .read_historical_predicate(&updated, occurrence, 2, eval)?
+                    .is_none());
+                self.reads += 1;
             }
             Ok(())
         }
@@ -354,11 +390,16 @@ fn successor_predicate_context_carries_the_requested_history() {
         .borrowed_relation(initial, "Live", &mut ctx)
         .unwrap()
         .unwrap();
+    let foreign_relation = system
+        .borrowed_relation(initial, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
     let mut check = root.exec();
     let mut sink = HistorySink {
         relation: &relation,
         parent: NativeParentOrdinal(0),
         reads: 0,
+        changes: 0,
     };
     relation
         .root()
@@ -366,6 +407,11 @@ fn successor_predicate_context_carries_the_requested_history() {
             let context = relation.context(NativeParentOrdinal(0), row).unwrap();
             relation.visit_predicates(row, &context, &mut ctx, |_, observation, _| {
                 let history = [observation.as_historical()];
+                assert!(foreign_relation
+                    .context(NativeParentOrdinal(0), row)
+                    .unwrap()
+                    .with_history(&history)
+                    .is_none());
                 let context = relation
                     .context(NativeParentOrdinal(0), row)
                     .unwrap()
@@ -380,7 +426,8 @@ fn successor_predicate_context_carries_the_requested_history() {
         })
         .unwrap()
         .unwrap();
-    assert!(sink.reads > 0);
+    assert_eq!(sink.reads, 2);
+    assert_eq!(sink.changes, 1);
 }
 
 #[test]
@@ -676,7 +723,8 @@ fn package_census_bounds_the_creatable_population_before_expansion() {
 #[test]
 #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4", "FR-120-AC-5")]
 fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
-    use fsl_eval::simulation::model::ModelFinding;
+    use fsl_eval::simulation::model::{ModelFinding, RowExpansionFailure};
+    use fsl_eval::simulation::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
     let mut world = World::with_profiles(
         Model {
@@ -786,17 +834,33 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
     let foreign_packed = foreign.pack_state(foreign_initial, &ctx).unwrap().unwrap();
     foreign_packed
         .with_row_view(|foreign_row| {
-            use fsl_eval::simulation::model::RowExpansionFailure;
-            use fsl_eval::simulation::runtime_contract::RowLayoutErrorCode;
             let mut bytes = Vec::new();
+            let mut calls = 0;
             assert!(matches!(
-                relation.write_canonical_key(foreign_row, &mut ctx, &mut bytes),
+                relation.with_admitted_root(&first, &mut ctx, |_, ctx| {
+                    calls += 1;
+                    relation.write_canonical_key(foreign_row, ctx, &mut bytes)
+                }),
                 Err(RowKeyExpansionError::Expansion(RowExpansionFailure::Layout(error)))
-                    if error.code == RowLayoutErrorCode::WrongSchema
+                    if error.code == RowLayoutErrorCode::WrongSchema && error.stop.is_none()
             ));
+            assert_eq!(calls, 1);
             assert!(bytes.is_empty());
         })
         .unwrap();
+
+    let cancel = filament_exact::Cancel::new();
+    let cancelled = TestRoot::with_cancel(&cancel);
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let expected = RowLayoutError {
+        code: RowLayoutErrorCode::Stopped,
+        stop: Some(cancelled.exec().bounds().poll().unwrap_err()),
+    };
+    assert!(matches!(
+        relation.with_admitted_root::<()>(&first, &mut ctx, |_, _| Err(expected.clone().into())),
+        Err(RowKeyExpansionError::Expansion(RowExpansionFailure::Layout(error)))
+            if error == expected
+    ));
 
     let mut foreign_context = root.exec();
     assert!(relation

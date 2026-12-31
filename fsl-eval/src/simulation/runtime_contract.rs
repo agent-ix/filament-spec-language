@@ -233,6 +233,9 @@ pub enum ObservationPhase {
 #[derive(Clone, Copy, Debug)]
 pub struct Observation<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
+    pub(super) relation: Option<BorrowedRelationKey>,
+    pub(super) step: Option<StepRef<'a>>,
+    pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     /// The row being observed.
     pub(super) row: RowRef<'a>,
     /// Stable occurrence within the checked source.
@@ -306,7 +309,7 @@ impl<'a> Observation<'a> {
         self.phase
     }
 
-    /// Carry this checked reading as one historical item in a later context.
+    /// Lend this checked observation as one historical item in a later context.
     pub fn as_historical(self) -> Self {
         Self {
             phase: ObservationPhase::Historical,
@@ -351,11 +354,12 @@ impl<'a> ObservationContext<'a> {
 
     /// Add checked earlier readings to a parent context. Every reading must
     /// belong to this relation and be explicitly marked historical.
+    #[implements("FR-1097-AC-10")]
     pub fn with_history(mut self, history: &'a [Observation<'a>]) -> Option<Self> {
-        if history.iter().any(|observation| {
-            !std::sync::Arc::ptr_eq(self.owner, observation.owner)
-                || observation.phase != ObservationPhase::Historical
-        }) {
+        if history
+            .iter()
+            .any(|observation| !self.owns_history(observation))
+        {
             return None;
         }
         self.history = history;
@@ -397,6 +401,7 @@ impl<'a> ObservationContext<'a> {
             .chain(self.predicate.iter())
             .any(|issued| {
                 std::sync::Arc::ptr_eq(self.owner, issued.owner)
+                    && issued.relation == observation.relation
                     && issued.occurrence == observation.occurrence
                     && issued.phase == observation.phase
                     && issued.row == observation.row
@@ -407,16 +412,22 @@ impl<'a> ObservationContext<'a> {
                     && issued.choice == observation.choice
             })
     }
+    fn owns_history(&self, observation: &Observation<'_>) -> bool {
+        observation.phase == ObservationPhase::Historical
+            && std::sync::Arc::ptr_eq(observation.owner, self.owner)
+            && observation.relation
+                == self
+                    .relation
+                    .map(|(relation, ..)| BorrowedRelationKey(relation))
+    }
+
     /// Select one clause's earlier occurrence, counting from the latest.
+    #[implements("FR-1097-AC-10")]
     pub fn historical(&self, key: &OccurrenceKey, offset: usize) -> Option<Observation<'a>> {
         self.history
             .iter()
             .rev()
-            .filter(|o| {
-                o.phase == ObservationPhase::Historical
-                    && std::sync::Arc::ptr_eq(o.owner, self.owner)
-                    && o.occurrence == key
-            })
+            .filter(|observation| self.owns_history(observation) && observation.occurrence == key)
             .nth(offset)
             .copied()
     }

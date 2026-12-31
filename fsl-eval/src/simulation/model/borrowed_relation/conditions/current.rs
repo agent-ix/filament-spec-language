@@ -259,6 +259,47 @@ impl BorrowedRelation<'_, '_> {
         self.visit_predicate_readings(step.post_state(), &context, eval, visit)
     }
 
+    /// Evaluate an earlier occurrence against its original row and binding.
+    /// The offset is counted from the latest matching occurrence.
+    #[implements("FR-1097-AC-10")]
+    pub fn read_historical_predicate<'a>(
+        &'a self,
+        context: &ObservationContext<'a>,
+        occurrence: &OccurrenceKey,
+        offset: usize,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<Option<PredicateReading>, ExpansionFailure> {
+        if context.relation.map(|(binding, ..)| binding) != Some(self.binding)
+            || !std::sync::Arc::ptr_eq(context.owner, &self.system.observation_owner)
+            || !context.clocks.is_empty()
+        {
+            return Err(stop(BROKEN));
+        }
+        eval.poll()
+            .map_err(|record| ExpansionFailure::Stopped(*record))?;
+        let Some(observation) = context.historical(occurrence, offset) else {
+            return Ok(None);
+        };
+        if !self.admits_row(observation.row()) {
+            return Err(stop(BROKEN));
+        }
+        let index = self
+            .predicates
+            .clauses
+            .iter()
+            .position(|clause| &clause.occurrence == occurrence)
+            .ok_or_else(|| stop(BROKEN))?;
+        let exact = RowObservations::for_predicate(self.system, &self.layout, observation, eval)?;
+        let (reading, location) = read_interpreted(
+            self.system,
+            &exact,
+            &self.system.clauses.invariants[index],
+            observation,
+            eval,
+        )?;
+        reading_from_verdict(reading, location).map(Some)
+    }
+
     fn visit_predicate_readings<'a>(
         &'a self,
         row: RowRef<'a>,
@@ -427,6 +468,7 @@ impl BorrowedRelation<'_, '_> {
                 && expected == parent
                 && std::ptr::eq(expected.bytes(), parent.bytes())
         }) || !std::sync::Arc::ptr_eq(context.owner, &self.system.observation_owner)
+            || !context.clocks.is_empty()
             || !self.admits_row(row)
             || step.is_some_and(|step| {
                 step.post_state() != row || !std::ptr::eq(step.post_state().bytes(), row.bytes())
@@ -459,6 +501,9 @@ impl BorrowedRelation<'_, '_> {
                 previous = Some(&receiver.reference);
                 let observation = Observation {
                     owner: context.owner,
+                    relation: Some(self.discovery_key()),
+                    step,
+                    parent_origins: context.parent_origins,
                     row,
                     occurrence: &bound.occurrence,
                     receiver: Some(&receiver.reference),
@@ -482,34 +527,14 @@ impl BorrowedRelation<'_, '_> {
                 } else {
                     let exact = match &mut exact {
                         Some(exact) => exact,
-                        slot @ None => slot.insert(RowObservations::new(
+                        slot @ None => slot.insert(RowObservations::for_predicate(
                             self.system,
                             &self.layout,
-                            context,
-                            parent,
-                            step.map(StepRef::post_state),
+                            observation,
                             eval,
                         )?),
                     };
-                    let evaluation = exact
-                        .evaluate_clause(
-                            self.system,
-                            clause,
-                            &receiver.reference,
-                            step.map_or(&[], |step| step.exact_arguments),
-                            step.and_then(|step| step.exact_result),
-                            eval,
-                        )?
-                        .evaluation;
-                    self.system.check_replay_evaluation(&evaluation.outcome)?;
-                    let location = evaluation.location;
-                    let reading = verdict(evaluation.outcome, location.as_ref());
-                    if let ClauseEvaluationVerdict::Undecided(outcome) = &reading {
-                        if let Some(stop) = current_execution_failure(outcome) {
-                            return Err(stop);
-                        }
-                    }
-                    (reading, location)
+                    read_interpreted(self.system, exact, clause, observation, eval)?
                 };
                 if visit(clause, observation, &receiver.reference, reading, location)?.is_break() {
                     return Ok(());
@@ -518,6 +543,36 @@ impl BorrowedRelation<'_, '_> {
         }
         Ok(())
     }
+}
+
+fn read_interpreted(
+    system: &ModelSystem<'_>,
+    rows: &RowObservations<'_>,
+    clause: &ClauseInfo,
+    observation: Observation<'_>,
+    eval: &mut EvalContext<'_>,
+) -> Result<(ClauseEvaluationVerdict, Option<ExpressionLocation>), ExpansionFailure> {
+    let receiver = observation.receiver().ok_or_else(|| stop(BROKEN))?;
+    let step = observation.step;
+    let evaluation = rows
+        .evaluate_clause(
+            system,
+            clause,
+            receiver,
+            step.map_or(&[], |step| step.exact_arguments),
+            step.and_then(|step| step.exact_result),
+            eval,
+        )?
+        .evaluation;
+    system.check_replay_evaluation(&evaluation.outcome)?;
+    let location = evaluation.location;
+    let reading = verdict(evaluation.outcome, location.as_ref());
+    if let ClauseEvaluationVerdict::Undecided(outcome) = &reading {
+        if let Some(stop) = current_execution_failure(outcome) {
+            return Err(stop);
+        }
+    }
+    Ok((reading, location))
 }
 
 fn current_execution_failure(outcome: &ClauseOutcome) -> Option<ExpansionFailure> {
