@@ -585,7 +585,7 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-6", "FR-1097-AC-9")]
     fn general_finishes_later_candidate_findings_before_the_first_edge() {
-        let fixture = World::new(&Model {
+        let model = Model {
             package: "test/ordered-parent-findings",
             object: "Node",
             population: "nodes",
@@ -605,7 +605,11 @@ mod tests {
                 post A using v on M::Node::step { self.x = 0 or (3 div (self.x - 1)) = 3 }"
                 .to_owned(),
             initial: json!({"x": {"integer": "0"}, "marker": {"integer": "123"}}),
-        });
+        };
+        let fixture = World::with_profiles(
+            &model,
+            &[("d", "filament.value.integer-division.truncating/v1")],
+        );
         let check = |system: ModelSystem<'_>| {
             let root = initial(&system);
             crate::simulation::test_route::with_ctx(|ctx| {
