@@ -19,8 +19,9 @@ pub use super::super::super::prepared_walk::guided::{
     GuidedWalkProbeFailure, GuidedWalkProbeLimits,
 };
 use super::super::super::{
-    draw_model_sample_with_memo, finish_drawn_model_sample_timed, ModelFinding, ModelRunView,
-    ModelSampleError, ModelTrace, ModelTransition, SampledRuns, WalkMemo,
+    check_model_bounds, draw_model_sample_with_roots_and_memo, finish_drawn_model_sample_timed,
+    ModelFinding, ModelRunView, ModelSampleError, ModelTrace, ModelTransition, NotSimulated,
+    SampledRuns, WalkMemo,
 };
 use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
@@ -407,6 +408,22 @@ fn select_window<'s, 'a>(
     measure_timings: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
+    check_model_bounds(system, request.coverage.position_limit, ctx).map_err(|cause| {
+        GuidedSuiteStop::Replay {
+            ordinal: range.start,
+            cause: Box::new(ModelSampleError::from(cause)),
+        }
+    })?;
+    let root_domains = system
+        .rooted_domains(ctx)
+        .map_err(|cause| GuidedSuiteStop::Replay {
+            ordinal: range.start,
+            cause: Box::new(ModelSampleError::from(NotSimulated::from(cause))),
+        })?;
+    let roots: Vec<_> = root_domains
+        .iter()
+        .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
+        .collect();
     let mut best_drawn = None::<DrawnCandidate<'s, 'a>>;
     let verify_candidates = verification.requires_candidate_replay();
     // The ordinary route ranks the native draw's concrete transition facts
@@ -415,7 +432,7 @@ fn select_window<'s, 'a>(
     for ordinal in range {
         let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;
-        let (view, trace) = draw_model_sample_with_memo(
+        let (view, trace) = draw_model_sample_with_roots_and_memo(
             system,
             request.coverage.position_limit,
             request.sampler,
@@ -423,6 +440,7 @@ fn select_window<'s, 'a>(
             request.walk_horizon,
             None,
             Some(memo),
+            &roots,
             ctx,
         )
         .map_err(|cause| GuidedSuiteStop::Replay {

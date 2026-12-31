@@ -8481,6 +8481,33 @@ pub(super) fn draw_model_sample_with_memo<'s, 'a>(
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
+    draw_model_sample_with_roots_and_memo(
+        system,
+        position_limit,
+        sampler,
+        (seed, trace),
+        max_steps,
+        omitted_clause,
+        memo,
+        &roots,
+        ctx,
+    )
+}
+
+/// Draw a walk with request-local rooted domains already prepared by the caller.
+/// Guided suites share the same root state across every candidate, so rebuilding
+/// those domains for each candidate adds repeated model evaluation to selection.
+pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    position_limit: u64,
+    sampler: &DefinitionRef,
+    (seed, trace): (u64, u64),
+    max_steps: usize,
+    omitted_clause: Option<NodeKey>,
+    memo: Option<&WalkMemo>,
+    roots: &[(NodeKey, Vec<u32>, &ValueType)],
+    ctx: &mut EvalContext<'_>,
+) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     let mut view = ModelRunView::new(system, omitted_clause);
     if system.initial_domain {
         if !crate::simulation::sample::is_pinned_sampler(sampler) {
@@ -8505,7 +8532,7 @@ pub(super) fn draw_model_sample_with_memo<'s, 'a>(
         );
     }
     let request = SampleRequest {
-        domains: &roots,
+        domains: roots,
         types: system.types,
         position_limit,
         sampler,
