@@ -275,11 +275,12 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
     "FR-1070-AC-1",
     "FR-1070-AC-13",
     "FR-1097-AC-9",
+    "FSpec-FR-322-AC-112",
     "FSpec-FR-804-AC-7"
 )]
 fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
     let float64 = "ix://filament/native/Float64";
-    let mut model = Model {
+    let model = Model {
         package: "test/lowered-binary64",
         object: "Cell",
         population: "cells",
@@ -314,24 +315,22 @@ fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
             "unused": {"absent": {}},
         }),
     };
-    let build_fixture = |model: &Model| {
-        World::with_population(model, &[], |document| {
-            let object = &mut document["types"][0];
-            object["fields"][0]["multiplicity"] =
-                json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
-            object["fields"][1]["presence"] = json!("optional");
-            let pick = object["operations"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|operation| operation["name"] == "pick")
-                .unwrap();
-            pick["returns"] = json!({
-                "typeRef": float64, "nullable": false,
-                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
-            });
-        })
-    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let object = &mut document["types"][0];
+        object["fields"][0]["multiplicity"] =
+            json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+        object["fields"][1]["presence"] = json!("optional");
+        let pick = object["operations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|operation| operation["name"] == "pick")
+            .unwrap();
+        pick["returns"] = json!({
+            "typeRef": float64, "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+        });
+    });
 
     #[derive(Default)]
     struct FloatSink {
@@ -397,7 +396,7 @@ fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
         }
     }
 
-    let check = |system: ModelSystem<'_>, expect_copy: bool| {
+    let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
@@ -445,29 +444,12 @@ fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
                 .unwrap();
             assert!(summary.enabled);
             assert!(!summary.finding);
-            if expect_copy {
-                assert_eq!(sink.copies, [vec![0x3ff0_0000_0000_0000]]);
-            } else {
-                assert!(sink.copies.is_empty());
-            }
+            assert_eq!(sink.copies, [vec![0x3ff0_0000_0000_0000]]);
             assert_eq!(sink.results, [0x8000_0000_0000_0000]);
         });
     };
-    check(build_fixture(&model).system(), true);
-    // Strict package admission currently refuses the structural-equality
-    // leaf table for the Float64 sequence. Keep that source control above;
-    // exercise the same packed nested and inactive fields with an admitted
-    // scalar result predicate in the strict package.
-    model
-        .operations
-        .retain(|operation| operation.name != "refresh");
-    model.body = model
-        .body
-        .lines()
-        .filter(|line| !line.starts_with("post Copy "))
-        .collect::<Vec<_>>()
-        .join("\n");
-    build_fixture(&model).with_package_system(|system| check(system, false));
+    check(fixture.system());
+    fixture.with_package_system(check);
 }
 
 #[test]
