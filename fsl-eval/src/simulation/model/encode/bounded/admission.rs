@@ -13,6 +13,13 @@ impl Scope<'_> {
     ) -> Result<T, ModelKeyError> {
         let native_allocation =
             self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
+        let latched_allocation = matches!(
+            self.refused.borrow().as_ref(),
+            Some(ModelKeyError::Encoding(EncodingRefusal::Allocation { .. }))
+        );
+        if latched_allocation {
+            return Err(self.refused.borrow_mut().take().expect("latched allocation"));
+        }
         if native_allocation {
             return result.map_err(|error| match error {
                 Error::Allocation { .. } => {
