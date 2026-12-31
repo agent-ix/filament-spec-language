@@ -13,6 +13,17 @@ impl Scope<'_> {
     ) -> Result<T, ModelKeyError> {
         let native_allocation =
             self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
+        if native_allocation {
+            return result.map_err(|error| match error {
+                Error::Allocation { .. } => {
+                    ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
+                }
+                Error::Limit(_) => {
+                    ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
+                }
+                _ => ModelKeyError::Unsupported("canonical value"),
+            });
+        }
         let result = result.map_err(|error| match error {
             Error::Limit(_) | Error::Allocation { .. } => {
                 ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))

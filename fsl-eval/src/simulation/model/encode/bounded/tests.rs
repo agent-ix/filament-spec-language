@@ -483,6 +483,28 @@ fn native_writer_semantic_failure_keeps_original_cancellation_precedence() {
     assert_eq!(result, Err(cancelled(CancelCause::Deadline)));
 }
 
+#[trace("FR-120-AC-42")]
+#[test]
+fn native_writer_allocation_refusal_precedes_later_cancellation() {
+    let cancel = Cancel::new();
+    let bounds = test_route::bounds(cancel.clone());
+    let ctx = test_route::context(&bounds, 1 << 30);
+    let scope = Scope::admitted(IdentityLimits::default(), &ctx);
+    let result = scope.canonical(|writer| {
+        let refusal = scope.refuse(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested: 17,
+        }));
+        cancel.cancel(CancelCause::Deadline);
+        Err(refusal)
+    });
+    assert_eq!(
+        result,
+        Err(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested: 17,
+        }))
+    );
+}
+
 /// Adverse component input reaches the SAME write_arena Unsupported arm;
 /// no native error record or model state is manufactured.
 #[trace("FR-120-AC-42")]

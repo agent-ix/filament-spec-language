@@ -1,0 +1,30 @@
+language "ix:native" edition "1-draft";
+domain "example/qsl-5114/paxos-commit";
+
+object PaxosCommit {
+  rm: Int[0, 3];
+  mbal: Int[0, 1];
+  bal: Int[-1, 1];
+  val: Int[0, 2];
+  p1a1: Boolean;
+  p1b1_m1_none: Boolean;
+  p1b1_m1_prepared: Boolean;
+  p1b1_m1_aborted: Boolean;
+  p1b1_0_none: Boolean;
+  p1b1_0_prepared: Boolean;
+  p1b1_0_aborted: Boolean;
+  p1b1_1_none: Boolean;
+  p1b1_1_prepared: Boolean;
+  p1b1_1_aborted: Boolean;
+  p2a0_prepared: Boolean;
+  p2a0_aborted: Boolean;
+  p2a1_prepared: Boolean;
+  p2a1_aborted: Boolean;
+  p2b0_prepared: Boolean;
+  p2b0_aborted: Boolean;
+  p2b1_prepared: Boolean;
+  p2b1_aborted: Boolean;
+  commitMsg: Boolean;
+  abortMsg: Boolean;
+}
+population states: PaxosCommit;

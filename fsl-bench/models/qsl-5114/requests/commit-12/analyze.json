@@ -13,7 +13,7 @@
     "models": [{
       "format": "native-model-unit/1",
       "source": {
-        "file": "../../PaxosCommit.native",
+        "file": "model.fsl",
         "authority": "example",
         "identity": "qsl-5114:commit-12:domain",
         "document": "PaxosCommit",

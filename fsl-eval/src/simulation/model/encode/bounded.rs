@@ -119,7 +119,24 @@ impl<'a> Scope<'a> {
         ordered: bool,
         encode: impl FnOnce(&mut Writer<'_, S>) -> Result<(), Error>,
     ) -> Result<(), ModelKeyError> {
-        let mut writer = Writer::new(output, Limits::new(self.identity.input_bytes));
+        struct Unmetered;
+        impl filament_canonical::Reservation for Unmetered {
+            fn reserve(
+                &mut self,
+                _bytes: usize,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
+                Ok(())
+            }
+        }
+        let mut writer = if ordered {
+            Writer::in_order_with_reservation(
+                output,
+                Limits::new(self.identity.input_bytes),
+                &mut Unmetered,
+            )
+        } else {
+            Writer::new(output, Limits::new(self.identity.input_bytes))
+        };
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
         self.encoding_result(result, ordered)
     }
