@@ -402,7 +402,7 @@ impl Digit {
             (Self::At(at), ParameterDomain::Values(values)) => Ok(values
                 .get(*at)
                 .ok_or_else(|| Halt::Fault(misplaced()))?
-                .checked_copy(bounds, storage)?),
+                .checked_copy(bounds)?),
             (Self::Union { case, payload }, ParameterDomain::Union(cases)) => {
                 let (member, domains) = cases.get(*case).ok_or_else(|| Halt::Fault(misplaced()))?;
                 let values = Self::values(payload, domains.iter(), bounds, storage)?;
