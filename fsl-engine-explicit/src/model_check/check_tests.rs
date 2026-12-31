@@ -364,9 +364,10 @@ mod worker_determinism_tests {
     fn checked_subject<'a>(
         subject: &fsl_eval::model_subject::ModelSubject<'a>,
     ) -> Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>> {
+        // This counter fixture has no temporal proof bounds.
         fsl_replay_certificate_check::certificate::subject::checked_subject(
             &subject.simulation,
-            subject.proof_bounds.clone(),
+            Vec::new(),
         )
     }
 
