@@ -1188,6 +1188,17 @@ impl EngineBounds {
         self.get(Setting::AnalysisPackingWorkspaceBytes)
     }
 
+    /// The published native execution defaults at the analysis boundary.
+    ///
+    /// An explicit override requires a search that enforces these capacities.
+    #[must_use]
+    #[implements("FR-255-AC-83")]
+    pub fn native_execution_limits(
+        &self,
+    ) -> fsl_foundation::native_execution_limits::NativeExecutionLimitsV1 {
+        fsl_foundation::native_execution_limits::NativeExecutionLimitsV1::default()
+    }
+
     /// The caller's admitted solver bounds over the existing FR-315 defaults.
     #[implements("FR-315-AC-42")]
     pub(crate) fn smt_run_limits(&self) -> fsl_replay::SmtRunLimits {

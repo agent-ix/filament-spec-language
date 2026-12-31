@@ -1869,6 +1869,59 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_omitted_at_routed_monitor_request_boundary() {
+        use super::*;
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionLimit, NativeExecutionLimitsV1,
+        };
+
+        let mut request = serde_json::from_value(json!({
+            "models": [],
+            "program": {"source": {
+                "file": "unit.native",
+                "authority": "test",
+                "identity": "test:unit",
+                "document": "Unit",
+                "formal_revision": 1
+            }},
+            "items": [{"claim": "Safe"}]
+        }))
+        .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let mut intake = super::super::intake(directory.path(), FileCounts::default()).unwrap();
+        let caller = CommandLimits::monitor(MonitorPreparationLimits {
+            work: 16_777_216,
+            storage: 268_435_456,
+        });
+        let routed = read_routed(
+            &mut intake,
+            &mut request,
+            &caller,
+            false,
+            false,
+            fsl_foundation::evidence::EvidenceMode::default(),
+        )
+        .expect("routed monitor item request builds")
+        .expect("the request includes a routed item");
+        let engines = routed.limits.engines;
+        assert!(NativeExecutionLimit::SETTINGS
+            .iter()
+            .all(|setting| engines.get(*setting).is_none()));
+        assert_eq!(
+            engines.native_execution_limits(),
+            NativeExecutionLimitsV1 {
+                candidate_tile_rows: 4096,
+                candidate_tile_bytes: 268435456,
+                staged_output_slots: 1024,
+                staged_output_bytes: 268435456,
+                merge_workspace_bytes: 67108864,
+                parent_task_descriptors: 512,
+            },
+        );
+    }
+
+    #[test]
     #[trace("FR-644-AC-37")]
     fn batch_records_each_inherit_the_full_finite_window() {
         use super::*;

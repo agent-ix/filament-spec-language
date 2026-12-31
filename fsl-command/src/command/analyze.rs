@@ -2788,6 +2788,34 @@ mod engine_selection_tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_omitted_at_analyze_request_boundary() {
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionLimit, NativeExecutionLimitsV1,
+        };
+
+        let request = serde_json::from_value(serde_json::json!({
+            "items": [{"claim": "Safe"}]
+        }))
+        .unwrap();
+        let limits = request_limits(&request, &CommandLimits::analyze());
+        assert!(NativeExecutionLimit::SETTINGS
+            .iter()
+            .all(|setting| limits.engines.get(*setting).is_none()));
+        assert_eq!(
+            limits.engines.native_execution_limits(),
+            NativeExecutionLimitsV1 {
+                candidate_tile_rows: 4096,
+                candidate_tile_bytes: 268435456,
+                staged_output_slots: 1024,
+                staged_output_bytes: 268435456,
+                merge_workspace_bytes: 67108864,
+                parent_task_descriptors: 512,
+            },
+        );
+    }
+
+    #[test]
     #[trace("FR-964-AC-5", "FSpec-FR-520-AC-21")]
     fn the_request_selector_preserves_provider_limits_and_absent_caller_selection() {
         for starting in [EngineSet::Empty, EngineSet::Linked] {

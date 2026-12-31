@@ -202,6 +202,12 @@ settings! {
     ModelCheckMaxTransitions => "model_check.max_transitions", "EN-1 model checker", EdgeCount, Some(100_000_000);
     ModelCheckNativePrepareWorkUnits => "model_check.native_prepare_work_units", "EN-1 native model preparation", StepBudget, Some(16_777_216);
     ModelCheckNativePrepareCodeBytes => "model_check.native_prepare_code_bytes", "EN-1 native model preparation", LogicalStorage, Some(67_108_864);
+    ModelCheckNativeExecutionCandidateTileRows => "model_check.native_execution_candidate_tile_rows", "EN-1 native candidate tile", NodeCount, Some(4_096);
+    ModelCheckNativeExecutionCandidateTileBytes => "model_check.native_execution_candidate_tile_bytes", "EN-1 native candidate tile", LogicalStorage, Some(268_435_456);
+    ModelCheckNativeExecutionStagedOutputSlots => "model_check.native_execution_staged_output_slots", "EN-1 native staged output", NodeCount, Some(1_024);
+    ModelCheckNativeExecutionStagedOutputBytes => "model_check.native_execution_staged_output_bytes", "EN-1 native staged output", LogicalStorage, Some(268_435_456);
+    ModelCheckNativeExecutionMergeWorkspaceBytes => "model_check.native_execution_merge_workspace_bytes", "EN-1 native ordered merge", LogicalStorage, Some(67_108_864);
+    ModelCheckNativeExecutionParentTaskDescriptors => "model_check.native_execution_parent_task_descriptors", "EN-1 native parent and task descriptors", NodeCount, Some(512);
     ModelCheckMaxAutomatonStates => "model_check.max_automaton_states", "EN-1 model checker", NodeCount, Some(1_048_576);
     ModelCheckWitnessSamples => "model_check.witness_samples", "EN-1 phase 0", NodeCount, Some(64);
     ModelCheckMaxWalkSteps => "model_check.max_walk_steps", "EN-1 phase 0", EdgeCount, Some(4096);
@@ -319,7 +325,7 @@ impl Setting {
     }
 
     /// Whether the settings operation requires a positive count for this
-    /// setting. Zero is an explicit choice for optional packing capacity.
+    /// setting. Zero is valid for packing capacity and native resident bounds.
     #[must_use]
     #[implements("FR-255-AC-12")]
     #[implements("FR-255-AC-82")]
@@ -328,7 +334,13 @@ impl Setting {
             Self::ModelCheckWitnessSamples
             | Self::ExactProbMaxWitnessPaths
             | Self::ExactProbMaxStateEdgeVisits
-            | Self::AnalysisPackingWorkspaceBytes => false,
+            | Self::AnalysisPackingWorkspaceBytes
+            | Self::ModelCheckNativeExecutionCandidateTileRows
+            | Self::ModelCheckNativeExecutionCandidateTileBytes
+            | Self::ModelCheckNativeExecutionStagedOutputSlots
+            | Self::ModelCheckNativeExecutionStagedOutputBytes
+            | Self::ModelCheckNativeExecutionMergeWorkspaceBytes
+            | Self::ModelCheckNativeExecutionParentTaskDescriptors => false,
             Self::ModelCheckMaxStates
             | Self::ModelCheckMaxTransitions
             | Self::ModelCheckMaxAutomatonStates
@@ -382,6 +394,12 @@ impl Setting {
                 | Self::AnalysisPackingWorkspaceBytes
                 | Self::ModelCheckNativePrepareWorkUnits
                 | Self::ModelCheckNativePrepareCodeBytes
+                | Self::ModelCheckNativeExecutionCandidateTileRows
+                | Self::ModelCheckNativeExecutionCandidateTileBytes
+                | Self::ModelCheckNativeExecutionStagedOutputSlots
+                | Self::ModelCheckNativeExecutionStagedOutputBytes
+                | Self::ModelCheckNativeExecutionMergeWorkspaceBytes
+                | Self::ModelCheckNativeExecutionParentTaskDescriptors
                 | Self::CertificateCheckMaxCertificateEdges
                 | Self::CertificateCheckMaxCertificateBytes
                 | Self::CertificateCheckMaxWorkingBytes
@@ -734,6 +752,30 @@ mod tests {
             ("model_check.max_transitions", Some(100000000)),
             ("model_check.native_prepare_work_units", Some(16777216)),
             ("model_check.native_prepare_code_bytes", Some(67108864)),
+            (
+                "model_check.native_execution_candidate_tile_rows",
+                Some(4096),
+            ),
+            (
+                "model_check.native_execution_candidate_tile_bytes",
+                Some(268435456),
+            ),
+            (
+                "model_check.native_execution_staged_output_slots",
+                Some(1024),
+            ),
+            (
+                "model_check.native_execution_staged_output_bytes",
+                Some(268435456),
+            ),
+            (
+                "model_check.native_execution_merge_workspace_bytes",
+                Some(67108864),
+            ),
+            (
+                "model_check.native_execution_parent_task_descriptors",
+                Some(512),
+            ),
             ("model_check.max_automaton_states", Some(1048576)),
             ("model_check.witness_samples", Some(64)),
             ("model_check.max_walk_steps", Some(4096)),

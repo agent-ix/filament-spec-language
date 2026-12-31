@@ -18,6 +18,7 @@ use fsl_analyze::monitor::{
     DEFAULT_RETAINED_POSITIONS,
 };
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
+use fsl_foundation::native_execution_limits::NativeExecutionLimit;
 use fsl_foundation::{value_limit_field, Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::CallerLimits;
@@ -396,6 +397,7 @@ impl CommandLimits {
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
     #[implements("FR-255-AC-49")]
     #[implements("FR-255-AC-82")]
+    #[implements("FR-255-AC-83")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
         // These counters belong to the removed work-budget interface. Keep
         // them out even when an underlying engine or emission catalog still
@@ -635,6 +637,7 @@ impl CommandLimits {
     /// The replay request's `stage_limits` and value limits with each set
     /// setting replacing the request's entry for it.
     #[implements("FR-255-AC-82")]
+    #[implements("FR-255-AC-83")]
     pub(super) fn apply_to_replay(
         &self,
         stage_limits: &mut BTreeMap<String, u64>,
@@ -648,7 +651,8 @@ impl CommandLimits {
                 Setting::ReplayInputBytes
                     | Setting::EvaluationDeadlineMs
                     | Setting::AnalysisPackingWorkspaceBytes
-            ) {
+            ) && !NativeExecutionLimit::SETTINGS.contains(setting)
+            {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
         }
@@ -891,6 +895,136 @@ mod tests {
     fn monitor_accepts_the_shared_progress_position_bound() {
         let mut limits = monitor();
         assert!(limits.set_bound(Setting::ProgressCoveredPositions, 2));
+    }
+
+    #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_settings_are_unavailable_to_current_commands() {
+        use crate::command::{accepted_settings, RunRoute};
+
+        for (route, caller) in [
+            (RunRoute::Analyze, CommandLimits::analyze()),
+            (RunRoute::Monitor, monitor()),
+            (RunRoute::Replay, CommandLimits::replay()),
+        ] {
+            let listed = accepted_settings(route);
+            for setting in NativeExecutionLimit::SETTINGS {
+                let mut caller = caller.clone();
+                assert!(!listed.contains(&setting));
+                let unavailable = caller.set(setting, 0).unwrap_err();
+                assert_eq!(unavailable.operation, caller.operation);
+                assert_eq!(unavailable.setting, setting);
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_are_unavailable_to_direct_analysis_bounds_callers() {
+        use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
+
+        let published = AnalyzeLimits::published(DeadlineSupply::Unbounded).engines;
+        let mut bounds = published;
+        for setting in NativeExecutionLimit::SETTINGS {
+            assert!(!bounds.set(setting, 0), "{setting}");
+            assert!(!bounds.set_bound(setting, 1), "{setting}");
+            assert_eq!(bounds.get(setting), None);
+        }
+        assert_eq!(bounds, published);
+    }
+
+    #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_settings_are_unavailable_in_replay() {
+        use fsl_replay_base::limits::spine_limits::StageLimitsExt;
+
+        for setting in NativeExecutionLimit::SETTINGS {
+            let rejected = <fsl_replay::StageLimits as StageLimitsExt>::decode(
+                BTreeMap::from([(setting.name().to_owned(), 0)]),
+                false,
+            )
+            .unwrap_err();
+            assert_eq!(rejected.name, setting.name());
+        }
+    }
+
+    #[trace("FR-255-AC-83")]
+    #[test]
+    fn native_execution_limits_settings_are_independent_and_replay_never_applies_them() {
+        use fsl_foundation::native_execution_limits::NativeExecutionLimitsV1;
+        use fsl_replay::ReplayLimits;
+        use fsl_replay_base::limits::CallerLimitsExt;
+
+        let defaults = CallerLimits::from_operands([]).unwrap();
+        let published = NativeExecutionLimitsV1 {
+            candidate_tile_rows: 4096,
+            candidate_tile_bytes: 268435456,
+            staged_output_slots: 1024,
+            staged_output_bytes: 268435456,
+            merge_workspace_bytes: 67108864,
+            parent_task_descriptors: 512,
+        };
+        assert_eq!(defaults.engines.native_execution, published);
+        for (setting, overridden) in [
+            (
+                Setting::ModelCheckNativeExecutionCandidateTileRows,
+                NativeExecutionLimitsV1 {
+                    candidate_tile_rows: 0,
+                    ..published
+                },
+            ),
+            (
+                Setting::ModelCheckNativeExecutionCandidateTileBytes,
+                NativeExecutionLimitsV1 {
+                    candidate_tile_bytes: 0,
+                    ..published
+                },
+            ),
+            (
+                Setting::ModelCheckNativeExecutionStagedOutputSlots,
+                NativeExecutionLimitsV1 {
+                    staged_output_slots: 0,
+                    ..published
+                },
+            ),
+            (
+                Setting::ModelCheckNativeExecutionStagedOutputBytes,
+                NativeExecutionLimitsV1 {
+                    staged_output_bytes: 0,
+                    ..published
+                },
+            ),
+            (
+                Setting::ModelCheckNativeExecutionMergeWorkspaceBytes,
+                NativeExecutionLimitsV1 {
+                    merge_workspace_bytes: 0,
+                    ..published
+                },
+            ),
+            (
+                Setting::ModelCheckNativeExecutionParentTaskDescriptors,
+                NativeExecutionLimitsV1 {
+                    parent_task_descriptors: 0,
+                    ..published
+                },
+            ),
+        ] {
+            let operand = format!("{}=0", setting.name());
+            let resolved = CallerLimits::from_operands([operand.as_str()]).unwrap();
+            let mut expected = defaults;
+            expected.engines.native_execution = overridden;
+            assert_eq!(resolved, expected, "{setting}");
+            assert!(fsl_replay::StageLimits::default()
+                .with_named(setting.name(), 0)
+                .is_err());
+            let raw_stages = [(setting, 0)].into_iter().collect();
+            let replay = CallerLimits::for_request(
+                &raw_stages,
+                fsl_foundation::default_value_limits(),
+                ReplayLimits::default(),
+            );
+            assert_eq!(replay.engines.native_execution, published);
+        }
     }
 
     #[test]
