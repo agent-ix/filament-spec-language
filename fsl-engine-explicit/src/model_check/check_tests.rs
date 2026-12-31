@@ -106,13 +106,30 @@ mod worker_determinism_tests {
     #[ignore = "integrated EN-1 resident measurement at 524,289 retained states"]
     #[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-126-AC-35")]
     fn integrated_en1_store_resident_measurement() {
-        // Each of ten bounded counters has values 0 through 3, so the
-        // production request can reach 4^10 distinct product states.
-        const KEYS: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-        let document = counter::document(false);
+        // One counter gives a 524,290-state chain. The configured state limit
+        // stops the real ProductSearch after retaining its first 524,289 keys.
+        const MAX: u64 = 524_289;
+        const KEYS: [&str; 1] = ["a"];
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&counter::document(false)).expect("the counter document parses");
+        let level = document["types"]
+            .as_array_mut()
+            .expect("counter types are an array")
+            .iter_mut()
+            .find(|ty| ty["identity"] == counter::key("Level").node)
+            .expect("the counter level declaration exists");
+        let maximum = level["constraints"]
+            .as_array_mut()
+            .expect("level constraints are an array")
+            .iter_mut()
+            .find(|constraint| constraint["keyword"] == "max")
+            .expect("the level maximum exists");
+        maximum["operands"]["value"] = serde_json::Value::String(MAX.to_string());
+        let document = serde_json::to_vec(&document).expect("the widened counter document encodes");
         let source = format!(
-            "{}invariant Nonnegative using v on M::Counter at current {{ self.value >= 0 }}\n",
-            counter::CONTRACT
+            "pre CanInc using v on M::Counter::inc {{ self.value < {MAX} }}\n\
+             post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
+             invariant Nonnegative using v on M::Counter at current {{ self.value >= 0 }}\n"
         );
         let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
         let invariant = package
