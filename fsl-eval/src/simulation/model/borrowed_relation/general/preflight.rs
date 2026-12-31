@@ -608,10 +608,11 @@ mod tests {
                     modifies: Vec::new(),
                 },
             ],
-            body: "invariant Live using v on M::Node at current { self.x = self.x }\n\
-                post Z using v on M::Node::step { self.x = 0 or (2 div (self.x - 1)) = 2 }\n\
-                post A using v on M::Node::step { self.x = 0 or (3 div (self.x - 1)) = 3 }\n\
-                pre BeforeShortCircuit using v on M::Node::probe { (2 div self.x) = 2 }\n\
+            body: "function quotient using v(divisor: Integer): Integer pure { 2 div divisor }\n\
+                invariant Live using v on M::Node at current { self.x = self.x }\n\
+                post Z using v on M::Node::step { self.x = 0 or quotient(self.x - 1) = 2 }\n\
+                post A using v on M::Node::step { self.x = 0 or quotient(self.x - 1) > 0 }\n\
+                pre BeforeShortCircuit using v on M::Node::probe { quotient(self.x) = 2 }\n\
                 pre Unreached using v on M::Node::probe { false }"
                 .to_owned(),
             initial: json!({"x": {"integer": "0"}, "marker": {"integer": "123"}}),
