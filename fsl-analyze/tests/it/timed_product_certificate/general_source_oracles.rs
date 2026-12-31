@@ -187,6 +187,40 @@ fn general_each_initial_and_later_activation_certify_original_history() {
     }
 }
 
+#[trace("FR-196-AC-16", "FR-201-AC-53", "FR-204-AC-46")]
+#[test]
+fn ordinary_general_each_settles_active_and_vacuous_roots_without_certificate_bytes() {
+    for (activation, expected) in [
+        ("on each (q: M::Call)", Some(ratio(1, 3))),
+        ("on each (q: M::Call) when (false)", None),
+    ] {
+        let world = each_cycle(activation, ">= rational(1, 3)", false);
+        let mut request = request(&world, "Each");
+        request.limits.document.bytes = 1;
+        let record = settle_in_mode(request, EvidenceMode::Off);
+        let terminal = record.terminal().expect("the conditional fraction settles");
+        let TerminalValue::Proved {
+            basis,
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary conditional fraction: {terminal:?}");
+        };
+        match (basis, expected) {
+            (ProofBasis::Exhaustive, None) => {}
+            (ProofBasis::ExactValue { value, entries, .. }, Some(expected)) => {
+                assert_eq!(value.value(), &expected);
+                let [entry] = entries.as_slice() else {
+                    panic!("one activating root");
+                };
+                assert!(entry.binding.is_some() && entry.instance.is_some());
+            }
+            _ => panic!("unexpected conditional basis: {basis:?}"),
+        }
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+}
+
 #[trace("FR-196-AC-16", "FR-201-AC-54", "FSpec-FR-725-AC-15", "FR-921-AC-33")]
 #[test]
 fn general_each_never_activating_retry_cannot_supply_a_zero_conditional_minimum() {

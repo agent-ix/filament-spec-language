@@ -65,6 +65,103 @@ struct ConditionalPart {
     resettable: Vec<bool>,
 }
 
+enum Prepared {
+    Native(fsl_replay::ProofBasis),
+    Candidate(Vec<ConditionalPart>, Box<GeneralLongRunDocument>),
+    Stopped(Box<EngineReport>),
+}
+
+/// A root that is already active has the established continuation value.
+/// A root that cannot activate has no numeric entry.
+#[implements("FR-196-AC-16", "FR-201-AC-53", "FR-204-AC-46")]
+fn ordinary_initial_values(
+    parts: &[ConditionalPart],
+    bound: &Bound,
+    route: &ItemExec<'_>,
+) -> Step<Option<fsl_replay::ProofBasis>> {
+    let Some(first) = parts.first() else {
+        return Ok(None);
+    };
+    let initials = first.source.product.initial.len();
+    let mut entries = Vec::new();
+    let mut worst = None;
+    for part in parts {
+        let product = &part.source.product;
+        if product.initial.len() != initials || part.can_activate.len() != product.states.len() {
+            return stop(broken());
+        }
+        for (index, (ordinal, binding, root)) in product.initial.iter().enumerate() {
+            if usize::try_from(*ordinal).ok() != Some(index)
+                || binding.is_some() != part.reference.is_some()
+                || product
+                    .states
+                    .get(root.index())
+                    .is_none_or(|key| key.binding != *binding)
+            {
+                return stop(broken());
+            }
+            if !part.can_activate[root.index()] {
+                continue;
+            }
+            if !part.source.active(*root) {
+                return Ok(None);
+            }
+            let Some(mapped) = part.mapped.get(root.index()).copied().flatten() else {
+                return stop(broken());
+            };
+            let Some(ExtRational::Finite(value)) = part
+                .solution
+                .as_ref()
+                .and_then(|solution| solution.values.get(mapped))
+            else {
+                return stop(broken());
+            };
+            if !ordinary::holds(bound, value, route)? {
+                return Ok(None);
+            }
+            let replace = match worst {
+                Some(previous) => {
+                    let ordering = ordinary::compare(route, value, previous)?;
+                    match bound {
+                        Bound::AtLeast(_) => ordering.is_lt(),
+                        Bound::AtMost(_) => ordering.is_gt(),
+                    }
+                }
+                None => true,
+            };
+            if replace {
+                worst = Some(value);
+            }
+            if entries.try_reserve(1).is_err() {
+                return stop(EngineReport::Exact(Box::new(
+                    ExactReport::ResourceExhausted,
+                )));
+            }
+            entries.push(fsl_replay::ExactEntry {
+                initial: *ordinal,
+                binding: part.reference.clone(),
+                instance: Some(part.activation.clone()),
+                value: fsl_replay::ExactOrBounds::Exact {
+                    value: ordinary::rational(value, route)?,
+                },
+                extremum: None,
+            });
+        }
+    }
+    let basis = match worst {
+        None => fsl_replay::ProofBasis::Exhaustive,
+        Some(value) => {
+            entries.sort_by_key(|entry| entry.initial);
+            fsl_replay::ProofBasis::ExactValue {
+                value: ordinary::rational(value, route)?,
+                entries,
+                reductions: Vec::new(),
+            }
+        }
+    };
+    Ok(Some(basis))
+}
+
 #[implements("FR-204-AC-45")]
 fn scalar_buffer<'item: 'exec, 'exec, T>(
     count: usize,
@@ -487,7 +584,7 @@ fn prepare<'item: 'exec, 'exec>(
     candidate: &mut CandidateBudget<'item, 'exec>,
     route: &'item ItemExec<'exec>,
     accounting: &mut accounting::Capture,
-) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
+) -> Result<Prepared, Failure> {
     let Some(value_type) = claim.activation().value_type() else {
         return Err(Failure::Unavailable);
     };
@@ -615,7 +712,8 @@ fn prepare<'item: 'exec, 'exec>(
             candidate,
             route,
             accounting,
-        );
+        )
+        .map(|(parts, document)| Prepared::Candidate(parts, Box::new(document)));
     }
     let mut parts = Vec::new();
     for (mut source, reference, activation) in originals {
@@ -766,6 +864,16 @@ fn prepare<'item: 'exec, 'exec>(
             resettable,
         });
     }
+    if !route.evidence_mode().is_checked() && claim.fairness().is_empty() {
+        let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
+            return Err(Failure::Unavailable);
+        };
+        match ordinary_initial_values(&parts, bound, route) {
+            Ok(Some(basis)) => return Ok(Prepared::Native(basis)),
+            Ok(None) => {}
+            Err(report) => return Ok(Prepared::Stopped(report)),
+        }
+    }
     let fairness = fairness_records::fair_records(system, claim, document_limits, route)?;
     let mut included = Vec::new();
     for (part, data) in parts.iter().enumerate() {
@@ -838,7 +946,7 @@ fn prepare<'item: 'exec, 'exec>(
     sort(&mut outer.certificate.predicate_states, |key| key, route)?;
     if parts.iter().all(|part| part.solution.is_none()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
-        return Ok((parts, outer));
+        return Ok(Prepared::Candidate(parts, Box::new(outer)));
     }
     let mut reset_document = document::document(
         document::Subject {
@@ -938,7 +1046,7 @@ fn prepare<'item: 'exec, 'exec>(
         post: post_bytes,
         reset: reset_bytes,
     });
-    Ok((parts, outer))
+    Ok(Prepared::Candidate(parts, Box::new(outer)))
 }
 
 #[implements("FR-204-AC-46", "FR-196-AC-16", "FR-920-AC-11", "FSpec-FR-725-AC-15")]
@@ -1006,7 +1114,9 @@ pub(super) fn run<'item: 'exec, 'exec>(
         accounting,
     );
     let (parts, mut document) = match prepared {
-        Ok(prepared) => prepared,
+        Ok(Prepared::Native(basis)) => return ordinary::proof(basis, &system, route),
+        Ok(Prepared::Candidate(parts, document)) => (parts, *document),
+        Ok(Prepared::Stopped(report)) => return *report,
         Err(error)
             if matches!(
                 &error,
