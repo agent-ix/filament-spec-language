@@ -243,7 +243,7 @@ fn require_unit_rows(
     }
 }
 
-fn integer(text: &str, bounds: &Bounds, storage: &StorageBudget) -> Result<Option<Integer>, Stop> {
+fn integer(text: &str, bounds: &Bounds, _storage: &StorageBudget) -> Result<Option<Integer>, Stop> {
     match Integer::parse_canonical(text, bounds) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),

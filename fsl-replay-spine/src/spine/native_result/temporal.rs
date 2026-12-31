@@ -1826,8 +1826,13 @@ pub(super) fn validate_temporal(
         } => {
             let (reason, detail) = undefined(None)?;
             if read_undefined_cause(reason, detail).is_none() {
+                let member = if detail.is_some() {
+                    "disposition.outcome.detail"
+                } else {
+                    "disposition.outcome.reason"
+                };
                 return Err(invalid(
-                    "disposition.outcome",
+                    member,
                     "unknown undefined reason or invalid detail",
                 ));
             }

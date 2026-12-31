@@ -419,10 +419,11 @@ fn incomplete_and_violated_rows_refuse_temporal_category_mismatches() {
         TemporalVerdict::Pending,
     )));
     incomplete["disposition"] = json!({
-        "stage": "evaluate", "category": "pending", "temporal": {"kind": "incomplete"},
+        "stage": "evaluate", "category": "incomplete", "temporal": {"kind": "incomplete"},
         "outcome": {"kind": "incomplete", "limit": "node count"},
     });
     incomplete["basis"] = json!("unavailable");
+    incomplete["disposition"]["category"] = json!("pending");
     refuses_at(&incomplete, "disposition.category");
 
     let mut violated = document(&report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1])));

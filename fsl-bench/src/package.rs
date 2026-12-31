@@ -40,6 +40,23 @@ pub fn emit_limits(count: usize) -> fsl_package::EmitLimits {
 /// Compile one timed-model workload and prepare its read input.
 #[implements("NFR-141-AC-1")]
 pub fn fixture(count: usize) -> Result<Fixture, String> {
+    fixture_from_source(count, source(count))
+}
+
+/// Compile the matched timed-package input with the deep sum and let controls.
+#[implements("NFR-160-AC-1")]
+pub fn fixture_with_workload(
+    count: usize,
+    sum_additions: usize,
+    let_bindings: usize,
+) -> Result<Fixture, String> {
+    fixture_from_source(
+        count,
+        source_with_workload(count, sum_additions, let_bindings),
+    )
+}
+
+fn fixture_from_source(count: usize, unit: String) -> Result<Fixture, String> {
     let models = models(count);
     let documents: Vec<Vec<u8>> = models.iter().map(Model::document).collect();
     let bounds = crate::route::bounds(crate::world::AMPLE);
@@ -47,7 +64,6 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let input =
         fsl_model_intake::package_input(documents.iter().map(Vec::as_slice), &bounds, &storage)
             .map_err(|error| format!("model package admission: {error:?}"))?;
-    let unit = source(count);
     let identity = fsl_foundation::SourceIdentity::new("bench", "package");
     let cancel = filament_exact::Cancel::new();
     let mut limits = fsl_replay::spine::SpineLimits::default();
@@ -210,6 +226,32 @@ pub fn source(count: usize) -> String {
         ));
     }
     source.push_str("function replay_probe using q(x: Integer): Boolean pure { x >= 0 }\n");
+    source
+}
+
+/// Add one deep sum and one nested-let chain to the matched timed source.
+pub fn source_with_workload(count: usize, sum_additions: usize, let_bindings: usize) -> String {
+    let mut source = source(count);
+    let replay_probe = source
+        .rfind("function replay_probe ")
+        .expect("base package source has its replay probe");
+    source.truncate(replay_probe);
+    let sum = std::iter::repeat_n("x", sum_additions.saturating_add(1))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    source.push_str(&format!(
+        "function deep_sum using q(x: Integer): Integer pure {{ {sum} }}\n"
+    ));
+    let mut body = String::new();
+    let mut value = "x".to_owned();
+    for index in 0..let_bindings {
+        let name = format!("v{index}");
+        body.push_str(&format!("let {name}: Integer = {value} in "));
+        value = name;
+    }
+    source.push_str(&format!(
+        "function replay_probe using q(x: Integer): Boolean pure {{ deep_sum({body}{value}) >= 0 }}\n"
+    ));
     source
 }
 
@@ -658,8 +700,36 @@ impl ReplayProbeRow {
 
 #[cfg(test)]
 mod tests {
-    use super::{models, source, ReplayProbeRow, MODEL_COUNTS};
+    use super::{models, source, source_with_workload, ReplayProbeRow, MODEL_COUNTS};
     use ix_trace_rs::trace;
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn overlap_source_builds_exact_sum_and_let_controls() {
+        let source = source_with_workload(1, 7, 5);
+        fixture_with_workload(1, 7, 5).expect("small overlap fixture compiles");
+        let sum = source
+            .split("function deep_sum ")
+            .nth(1)
+            .expect("deep sum function exists")
+            .split("function replay_probe ")
+            .next()
+            .expect("sum function has a boundary");
+        let expression = sum
+            .split_once('{')
+            .expect("sum function body starts")
+            .1
+            .split_once('}')
+            .expect("sum function body ends")
+            .0;
+        assert_eq!(expression.matches(" + ").count(), 7);
+        let replay = source
+            .split("function replay_probe ")
+            .nth(1)
+            .expect("replay function exists");
+        assert_eq!(replay.matches("let ").count(), 5);
+        assert!(replay.contains("deep_sum("));
+    }
 
     #[trace("NFR-141-AC-4", "NFR-141-AC-5")]
     #[test]

@@ -151,5 +151,120 @@ fn package_axes(criterion: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, package_axes);
+#[implements("NFR-160-AC-1")]
+fn overlap_axes(criterion: &mut Criterion) {
+    let selection = criterion_filter::BenchmarkSelection::from_args(std::env::args().skip(1));
+    for (count, additions, bindings) in [
+        (10, 2_500, 2_500),
+        (100, 5_000, 2_500),
+        (250, 5_000, 5_000),
+        (500, 10_000, 5_000),
+    ] {
+        let label = format!("{count}-sum{additions}-let{bindings}");
+        let emit_name = format!("package/overlap/emit/{label}");
+        let read_name = format!("package/overlap/read/{label}");
+        let replay_name = format!("package/overlap/replay/{label}");
+        if !selection.includes(&emit_name)
+            && !selection.includes(&read_name)
+            && !selection.includes(&replay_name)
+        {
+            continue;
+        }
+        let fixture = package::fixture_with_workload(count, additions, bindings)
+            .expect("matched overlap fixture compiles");
+        if selection.includes(&emit_name) {
+            let mut group = criterion.benchmark_group("package/overlap/emit");
+            group.sample_size(10);
+            group.measurement_time(Duration::from_secs(4));
+            group.bench_function(BenchmarkId::from_parameter(&label), |b| {
+                b.iter(|| {
+                    let checked_package = fixture.checked.package();
+                    let limits = package::emit_limits(count);
+                    let cancel = filament_exact::Cancel::new();
+                    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+                    let emitted =
+                        fsl_package::source_emission_operation(checked_package, &mut owner)
+                            .and_then(|mut operation| {
+                                operation.emit(&fsl_package::EmitRequest::new(limits).regions(
+                                    &|location| checked_package.checker_record().region(location),
+                                ))
+                            })
+                            .expect("matched package emission succeeds");
+                    black_box(emitted)
+                });
+            });
+            group.finish();
+        }
+        if selection.includes(&read_name) {
+            let identity = LibraryName::new("package").expect("benchmark library identity");
+            let mut group = criterion.benchmark_group("package/overlap/read");
+            group.sample_size(10);
+            group.measurement_time(Duration::from_secs(4));
+            group.bench_function(BenchmarkId::from_parameter(&label), |b| {
+                b.iter(|| {
+                    let result = read_evaluation_emission_under(
+                        fixture.checked.package(),
+                        &fixture.emission,
+                        identity.clone(),
+                        &fixture.packages,
+                        package::read_limits(),
+                        EmitLimits::new(1 << 32),
+                        SourceWitnessSupplier::new(&fixture.emission),
+                        &filament_exact::Cancel::new(),
+                    );
+                    assert!(result.is_ok(), "matched package strict read succeeds");
+                    black_box(result)
+                });
+            });
+            group.finish();
+        }
+
+        if selection.includes(&replay_name) {
+            let unit = package::source_with_workload(count, additions, bindings);
+            let invocation = package::invocation_reference();
+            let request = package::timed_replay_request(&fixture, &unit, &invocation)
+                .expect("matched replay request builds");
+            let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
+            let mut group = criterion.benchmark_group("package/overlap/replay");
+            group.sample_size(10);
+            group.measurement_time(Duration::from_secs(4));
+            group.bench_function(BenchmarkId::from_parameter(&label), |b| {
+                b.iter_batched(
+                    || request.clone(),
+                    |request| {
+                        let decoded = fsl_replay::decode_replay_request(request, limits);
+                        let value_limits = decoded
+                            .as_ref()
+                            .map(|request| request.value_limits())
+                            .unwrap_or(fsl_bench::world::AMPLE);
+                        let bounds = fsl_bench::route::bounds(value_limits);
+                        let mut context = fsl_bench::route::root(&bounds);
+                        let storage = fsl_bench::route::builder();
+                        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                            fsl_foundation::budget::OutputAdmissionLimits {
+                                projected_nodes:
+                                    fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+                            },
+                        );
+                        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+                            decoded,
+                            &fixture.packages,
+                            limits,
+                            &mut context,
+                            &mut output_owner,
+                            &storage,
+                        ))
+                        .expect("matched replay succeeds");
+                        assert!(package::replay_completed(&result), "{result:?}");
+                        black_box(result)
+                    },
+                    BatchSize::SmallInput,
+                );
+            });
+            group.finish();
+        }
+    }
+}
+
+criterion_group!(benches, package_axes, overlap_axes);
 criterion_main!(benches);

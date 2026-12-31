@@ -5,7 +5,9 @@ use super::*;
 use crate::bare_timed::probability::TimedReadContext;
 use crate::input_preparation::{InputPreparation, InputPreparationStop};
 use crate::{BarePackage, ProbabilityReadFailure};
-use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{
+    CheckedNativeTraversalBudget, NativeJoinLocus, NativeJoinLocusSource,
+};
 use filament_exact::{CancelCause, Integer, Rational, Stop};
 use ix_trace_rs::trace;
 use std::sync::Arc;
@@ -461,6 +463,38 @@ fn package() -> Arc<CheckedPackageV2> {
         .join(fixture);
     let value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     crate::read::tests::admitted_fixture(fixture, &value)
+}
+
+#[test]
+#[trace("FR-940-AC-67")]
+fn real_timed_package_wire_projection_reports_peak_and_wall() {
+    let package = package();
+    let graph = package.resolved_graph();
+    let (bounds, storage) = resources();
+    let mut budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+    let mut projected = None;
+    let started = std::time::Instant::now();
+    let measured = allocation_counter::measure(|| {
+        projected = Some(fsl_package_base::wire_id::WireGraph::try_with_operand_rows(
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            &mut budget,
+        ));
+    });
+    let elapsed = started.elapsed();
+    let projected = projected
+        .expect("the real timed package projection ran")
+        .expect("the real timed package admits");
+    assert_eq!(projected.keys().len(), graph.nodes.len());
+    println!(
+        "real timed package with_rows: nodes={}, allocations={}, peak_allocations={}, bytes={}, peak_bytes={}, wall_us={}",
+        graph.nodes.len(),
+        measured.count_total,
+        measured.count_max,
+        measured.bytes_total,
+        measured.bytes_max,
+        elapsed.as_micros()
+    );
 }
 
 fn locus() -> NativeJoinLocus {

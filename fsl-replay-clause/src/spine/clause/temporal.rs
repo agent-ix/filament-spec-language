@@ -6026,6 +6026,8 @@ mod package_admission_tests {
                 .map(|position| position.identity.as_str())
                 .collect::<Vec<_>>(),
             [r#"{"level":1}"#, r#"{"level":2}"#]
+                .map(|sample| { fsl_replay_spine::spine::sample_position(sample).identity })
+                .map(|identity| identity.as_str().to_owned())
         );
     }
 }

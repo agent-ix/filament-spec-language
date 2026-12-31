@@ -113,6 +113,30 @@ storage, 2^30 native join units, 2^20 nodes and 2^22 edges and
 occurrences. Replay allows 2^20 source nodes and tokens and 128 MiB emission.
 These are fixture limits. Record refusals under product defaults separately.
 
+### Artifact-owner overlap (TC-3321)
+
+`make bench-package` also exposes `package/overlap/emit`,
+`package/overlap/read` and `package/overlap/replay`. Their matched
+timed-package inputs use model counts
+10, 100, 250 and 500, with deep-sum additions 2,500, 5,000, 5,000 and 10,000
+and nested-let bindings 2,500, 2,500, 5,000 and 5,000 respectively. The sum
+and let chains are part of each selected source unit; replay invokes both.
+Each selected row builds and validates the same input before its timed samples.
+The filter labels are `package/overlap/<phase>/<models>-sum<additions>-let<bindings>`,
+where phase is `emit`, `read` or `replay`, for example:
+
+```sh
+make bench-package BENCH_ARGS='package/overlap/read/500-sum10000-let5000'
+make bench-package BENCH_ARGS='package/overlap/replay/500-sum10000-let5000'
+make bench-package BENCH_ARGS='package/overlap/emit/500-sum10000-let5000'
+```
+
+Use the same filter, host and held inputs on both revisions and record the
+live five-round A/B observations, load and process RSS alongside the existing
+package report. These rows add the TC-3321 deep-expression workload to the
+package and replay axes; they do not replace the separate owner-lifetime,
+refusal, independent-evidence or broad-control checks in TC-3321.
+
 ### End-to-end performance cases
 
 `make bench-performance_cases` runs named FSL commands from an explicitly

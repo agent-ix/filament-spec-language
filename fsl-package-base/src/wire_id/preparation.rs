@@ -97,7 +97,7 @@ pub fn visit_node_references_with<'term>(
     storage: &filament_exact::StorageBudget,
     visitor: &mut impl FnMut(&'term CheckedNodeId) -> Result<(), Stop>,
 ) -> Result<(), filament_contract_model::CheckedReferenceTraversalError<Stop>> {
-    term.visit_reference_targets_bounded(bounds, storage, |id| visitor(id))
+    term.visit_reference_targets_bounded(bounds, storage, visitor)
 }
 
 /// Original graph-conversion and storage failures under an explicit caller.
@@ -519,6 +519,15 @@ fn indices<P: KeyWork>(id: &CheckedNodeId, provision: &mut P) -> Result<Vec<u64>
 
 struct CallerKey<'a> {
     ledger: NativeLedger<'a>,
+    #[cfg(test)]
+    room_growth: RoomGrowth,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum RoomGrowth {
+    Geometric,
+    ParentPerEntry,
 }
 
 impl<'a> CallerKey<'a> {
@@ -527,6 +536,18 @@ impl<'a> CallerKey<'a> {
     ) -> Result<Self, WireGraphPreparationError> {
         Ok(Self {
             ledger: NativeLedger::of(budget)?,
+            #[cfg(test)]
+            room_growth: RoomGrowth::ParentPerEntry,
+        })
+    }
+
+    #[cfg(test)]
+    fn with_geometric_room_growth<B: CheckedTraversalBudget + ?Sized>(
+        budget: &'a B,
+    ) -> Result<Self, WireGraphPreparationError> {
+        Ok(Self {
+            ledger: NativeLedger::of(budget)?,
+            room_growth: RoomGrowth::Geometric,
         })
     }
 }
@@ -565,20 +586,26 @@ impl KeyProvision for CallerKey<'_> {
     #[implements("FR-226-AC-13")]
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         self.work()?;
-        if list.len() < list.capacity() {
+        #[cfg(test)]
+        if matches!(self.room_growth, RoomGrowth::Geometric) {
+            if list.len() < list.capacity() {
+                return Ok(());
+            }
+            let required = list.len().checked_add(1).ok_or(Self::Error::SizeOverflow)?;
+            let grown = list.capacity().checked_mul(2).unwrap_or(required);
+            let capacity = grown.max(required);
+            let added = capacity
+                .checked_sub(list.capacity())
+                .ok_or(Self::Error::SizeOverflow)?;
+            let bytes = added
+                .checked_mul(std::mem::size_of::<T>())
+                .ok_or(Self::Error::SizeOverflow)?;
+            self.storage(bytes)?;
+            list.try_reserve_exact(capacity - list.len())?;
             return Ok(());
         }
-        let required = list.len().checked_add(1).ok_or(Self::Error::SizeOverflow)?;
-        let grown = list.capacity().checked_mul(2).unwrap_or(required);
-        let capacity = grown.max(required);
-        let added = capacity
-            .checked_sub(list.capacity())
-            .ok_or(Self::Error::SizeOverflow)?;
-        let bytes = added
-            .checked_mul(std::mem::size_of::<T>())
-            .ok_or(Self::Error::SizeOverflow)?;
-        self.storage(bytes)?;
-        list.try_reserve_exact(capacity - list.len())?;
+        self.storage(std::mem::size_of::<T>())?;
+        list.try_reserve_exact(1)?;
         Ok(())
     }
     #[implements("FR-226-AC-13")]
@@ -1077,75 +1104,125 @@ mod tests {
     #[test]
     fn caller_room_growth_bounds_spare_capacity_for_projection_vectors() {
         for count in [500, 1_000, 4_000, 12_500, 25_000] {
-            let (bounds, _) = limits();
-            let storage = filament_exact::StorageBudget::new(
-                filament_exact::StorageClass::Workspace,
-                1 << 34,
-            );
-            let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
-            let mut provision = CallerKey::of(&budget).expect("caller storage owner admits");
             let base = id("projection", Vec::new());
             let key = node("projection", Vec::new());
-            let mut borrowed = Vec::new();
-            let mut resolved = Vec::new();
-            let mut rows = Vec::new();
-            let mut keys = Vec::new();
-            let mut capacities = [0; 4];
-            let measured = allocation_counter::measure(|| {
-                for _ in 0..count {
-                    provision.room(&mut borrowed).expect("borrowed room admits");
-                    borrowed.push(&base);
-                    provision.room(&mut resolved).expect("resolved room admits");
-                    resolved.push(base.clone());
-                    provision.room(&mut rows).expect("row room admits");
-                    rows.push(Vec::<CheckedOperandEntry>::new());
-                    provision.room(&mut keys).expect("key room admits");
-                    keys.push(Some(key.clone()));
-                }
-                capacities = [
-                    borrowed.capacity(),
-                    resolved.capacity(),
-                    rows.capacity(),
-                    keys.capacity(),
-                ];
-            });
-
-            println!(
-                "projection vectors: rows={count}, capacities={capacities:?}, allocations={}, bytes={}",
-                measured.count_total, measured.bytes_total
-            );
-            assert!(capacities.iter().all(|capacity| *capacity >= count));
-            assert!(capacities.iter().all(|capacity| *capacity < count * 2));
-            drop(provision);
-
             let ids: Vec<_> = (0..count)
                 .map(|index| id(&format!("projection-{index}"), Vec::new()))
                 .collect();
             let rows: Vec<Vec<CheckedOperandEntry>> =
                 std::iter::repeat_with(Vec::new).take(count).collect();
-            let (bounds, storage) = limits();
-            let mut budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
-            let mut graph = None;
-            let started = std::time::Instant::now();
-            let measured = allocation_counter::measure(|| {
-                graph = Some(
-                    WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
-                        .expect("measured projection rows admit"),
+            for (label, geometric_room) in [("parent", false), ("geometric", true)] {
+                let (bounds, _) = limits();
+                let storage = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Workspace,
+                    1 << 34,
                 );
-            });
-            let elapsed = started.elapsed();
-            assert_eq!(
-                graph.as_ref().expect("measured graph exists").keys().len(),
-                count
-            );
-            println!(
-                "with_rows: rows={count}, allocations={}, peak_allocations={}, bytes={}, peak_bytes={}, wall_us={}",
-                measured.count_total,
-                measured.count_max,
-                measured.bytes_total,
-                measured.bytes_max,
-                elapsed.as_micros()
-            );
+                let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+                let mut provision = if geometric_room {
+                    CallerKey::with_geometric_room_growth(&budget)
+                        .expect("geometric caller storage owner admits")
+                } else {
+                    CallerKey::of(&budget).expect("caller storage owner admits")
+                };
+                let mut borrowed = Vec::new();
+                let mut resolved = Vec::new();
+                let mut projected_rows = Vec::new();
+                let mut keys = Vec::new();
+                let mut reallocation_request_bytes = [0_u128; 4];
+                let mut copied_bytes = [0_u128; 4];
+                let vector_profile = allocation_counter::measure(|| {
+                    for _ in 0..count {
+                        let previous = borrowed.capacity();
+                        provision.room(&mut borrowed).expect("borrowed room admits");
+                        if borrowed.capacity() > previous {
+                            reallocation_request_bytes[0] += (borrowed.capacity()
+                                * std::mem::size_of::<&CheckedNodeId>())
+                                as u128;
+                            copied_bytes[0] +=
+                                (previous * std::mem::size_of::<&CheckedNodeId>()) as u128;
+                        }
+                        borrowed.push(&base);
+                        let previous = resolved.capacity();
+                        provision.room(&mut resolved).expect("resolved room admits");
+                        if resolved.capacity() > previous {
+                            reallocation_request_bytes[1] += (resolved.capacity()
+                                * std::mem::size_of::<CheckedNodeId>())
+                                as u128;
+                            copied_bytes[1] +=
+                                (previous * std::mem::size_of::<CheckedNodeId>()) as u128;
+                        }
+                        resolved.push(base.clone());
+                        let previous = projected_rows.capacity();
+                        provision
+                            .room(&mut projected_rows)
+                            .expect("row room admits");
+                        if projected_rows.capacity() > previous {
+                            reallocation_request_bytes[2] += (projected_rows.capacity()
+                                * std::mem::size_of::<Vec<CheckedOperandEntry>>())
+                                as u128;
+                            copied_bytes[2] += (previous
+                                * std::mem::size_of::<Vec<CheckedOperandEntry>>())
+                                as u128;
+                        }
+                        projected_rows.push(Vec::<CheckedOperandEntry>::new());
+                        let previous = keys.capacity();
+                        provision.room(&mut keys).expect("key room admits");
+                        if keys.capacity() > previous {
+                            reallocation_request_bytes[3] +=
+                                (keys.capacity() * std::mem::size_of::<Option<NodeKey>>()) as u128;
+                            copied_bytes[3] +=
+                                (previous * std::mem::size_of::<Option<NodeKey>>()) as u128;
+                        }
+                        keys.push(Some(key.clone()));
+                    }
+                });
+                let capacities = [
+                    borrowed.capacity(),
+                    resolved.capacity(),
+                    projected_rows.capacity(),
+                    keys.capacity(),
+                ];
+                assert!(capacities.iter().all(|capacity| *capacity >= count));
+                if geometric_room {
+                    assert!(capacities.iter().all(|capacity| *capacity < count * 2));
+                }
+                println!(
+                    "{label} projection vectors: rows={count}, capacities={capacities:?}, peak_bytes={}, allocation_requests_bytes={}, reallocation_request_bytes={reallocation_request_bytes:?}, copied_bytes={copied_bytes:?}",
+                    vector_profile.bytes_max, vector_profile.bytes_total
+                );
+                drop(provision);
+                drop((borrowed, resolved, projected_rows, keys));
+
+                let (bounds, storage) = limits();
+                let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+                let mut provision = if geometric_room {
+                    CallerKey::with_geometric_room_growth(&budget)
+                        .expect("geometric with_rows owner admits")
+                } else {
+                    CallerKey::of(&budget).expect("with_rows owner admits")
+                };
+                let mut graph = None;
+                let started = std::time::Instant::now();
+                let measured = allocation_counter::measure(|| {
+                    graph = Some(
+                        with_rows(ids.iter(), &rows, &mut provision)
+                            .expect("measured projection rows admit"),
+                    );
+                });
+                let elapsed = started.elapsed();
+                assert_eq!(
+                    graph.as_ref().expect("measured graph exists").keys().len(),
+                    count
+                );
+                println!(
+                    "{label} with_rows: rows={count}, allocations={}, peak_allocations={}, bytes={}, peak_bytes={}, wall_us={}",
+                    measured.count_total,
+                    measured.count_max,
+                    measured.bytes_total,
+                    measured.bytes_max,
+                    elapsed.as_micros()
+                );
+            }
         }
     }
 

@@ -16,6 +16,17 @@ pub(crate) fn construct(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<Rational>, Stop> {
+    bounds.poll()?;
+    if denominator.is_zero() {
+        return Ok(None);
+    }
+    let workspace_bytes = numerator
+        .copy_footprint()
+        .bytes
+        .saturating_add(denominator.copy_footprint().bytes);
+    let _reservation = (workspace_bytes != 0)
+        .then(|| storage.reserve(u64::try_from(workspace_bytes).unwrap_or(u64::MAX)))
+        .transpose()?;
     crate::exact::ratio(numerator, denominator, bounds)
 }
 
