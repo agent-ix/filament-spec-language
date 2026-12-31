@@ -458,10 +458,13 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
         let (binding, parent, visit, row) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        let index = choice
+            .occurrence
+            .index_in(binding, parent)
+            .ok_or_else(|| stop(BROKEN))?;
         if binding != self.binding
             || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || !choice.occurrence.issued_for(visit)
-            || choice.occurrence.index_in(binding, parent).is_none()
             || !std::ptr::eq(row.bytes(), choice.parent.bytes())
         {
             return Err(stop(BROKEN).into());
@@ -478,6 +481,16 @@ impl BorrowedRelation<'_, '_> {
                 enabled: true,
                 finding: false,
             });
+        }
+        if self.has_lowered_actions() {
+            return self.execute_lowered_choice(
+                row,
+                context,
+                eval,
+                &mut scratch.successor,
+                sink,
+                index,
+            );
         }
         let optimized = self.optimized.as_ref().ok_or_else(|| stop(BROKEN))?;
         optimized.visit(

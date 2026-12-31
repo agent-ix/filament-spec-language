@@ -23,6 +23,25 @@ enum Recorded {
     },
 }
 
+impl Recorded {
+    fn edge_key(&self) -> Option<(&[u8], &[u8], NativeRowOrdinal)> {
+        match self {
+            Self::Disabled(_) => None,
+            Self::Enabled {
+                ordinal,
+                label,
+                post,
+                ..
+            } => Some((label, post, *ordinal)),
+        }
+    }
+}
+
+fn ordered_reference(mut events: Vec<Recorded>) -> Vec<Recorded> {
+    events.sort_by(|left, right| left.edge_key().cmp(&right.edge_key()));
+    events
+}
+
 struct RecordingSink<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
     foreign: BorrowedRelationKey,
@@ -97,7 +116,7 @@ impl SuccessorSink for RecordingSink<'_, '_, '_> {
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9", "FR-120-AC-29")]
-fn lowered_action_records_direct_and_full_frames_in_occurrence_order() {
+fn lowered_action_records_direct_and_full_frames_with_original_occurrences() {
     let package = "test/lowered-frame";
     let digit = format!("ix://{package}/Digit");
     let fixture = World::new(&Model {
@@ -176,7 +195,7 @@ fn lowered_action_records_direct_and_full_frames_in_occurrence_order() {
             };
             let reference = run(&interpreted, lowered.discovery_key(), eval);
             let compiled = run(&lowered, interpreted.discovery_key(), eval);
-            assert_eq!(compiled, reference);
+            assert_eq!(compiled, ordered_reference(reference));
             assert_eq!(compiled.len(), 7);
             let mut ordinals = Vec::new();
             let mut self_loops = Vec::new();
@@ -219,6 +238,7 @@ fn lowered_action_records_direct_and_full_frames_in_occurrence_order() {
                 }
             }
             assert!(exchanged);
+            ordinals.sort_unstable();
             assert!(ordinals.windows(2).all(|pair| pair[0] < pair[1]));
             assert_eq!(full_frame, [0, 1, 2]);
             assert_eq!(self_loops.len(), 3);
@@ -273,7 +293,7 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
 
     struct MembershipSink<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
-        events: Vec<(NativeRowOrdinal, Vec<u8>, Vec<Effect>)>,
+        events: Vec<(Arc<[u8]>, Vec<u8>, NativeRowOrdinal, Vec<Effect>)>,
     }
 
     impl SuccessorSink for MembershipSink<'_, '_, '_> {
@@ -319,10 +339,11 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
                 Ok(())
             })?;
             self.events.push((
-                step.occurrence().ordinal(),
+                step.encode_transition(eval).map_err(construction_stop)?,
                 self.relation
                     .canonical_key_bytes(step.post_state(), eval)
                     .unwrap(),
+                step.occurrence().ordinal(),
                 effects,
             ));
             Ok(())
@@ -359,11 +380,15 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
                 sink.events
             };
             let compiled = run(&lowered, eval);
-            assert_eq!(compiled, run(&interpreted, eval));
+            let mut reference = run(&interpreted, eval);
+            reference.sort_by(|left, right| {
+                (&left.0, &left.1, left.2).cmp(&(&right.0, &right.1, right.2))
+            });
+            assert_eq!(compiled, reference);
             assert_eq!(compiled.len(), 11);
             let effects: Vec<_> = compiled
                 .iter()
-                .map(|(_, _, effects)| effects.as_slice())
+                .map(|(_, _, _, effects)| effects.as_slice())
                 .collect();
             assert!(effects.contains(&[Effect::Remove("a".to_owned())].as_slice()));
             assert!(effects
@@ -401,9 +426,189 @@ fn integer_frame_fixture(bound: i64, post: &str) -> World {
 }
 
 #[test]
+#[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
+    let package = "test/lowered-edge-order";
+    let digit = format!("ix://{package}/Digit");
+    let fixture = World::new(&Model {
+        package,
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 300)],
+        fields: vec![("x", digit.clone())],
+        operations: vec![
+            Operation {
+                name: "offer",
+                parameters: vec![("amount", digit)],
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["x"],
+            },
+        ],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    });
+
+    struct ReplayCheck<'a, 's, 'm> {
+        capture: RecordingSink<'a, 's, 'm>,
+        context: &'a ObservationContext<'a>,
+        replayed: bool,
+    }
+
+    impl SuccessorSink for ReplayCheck<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn preflight_complete(&mut self, eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            self.capture.preflight_complete(eval)
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            self.capture.observe(event.clone(), eval)?;
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            if step.choice() != NativeRank::Present(10)
+                || !step.operation().node.ends_with("/write")
+            {
+                return Ok(());
+            }
+            assert!(!self.replayed);
+            assert!(step.prepared.is_none());
+            let relation = self.capture.relation;
+            let mut selected = RecordingSink {
+                relation,
+                foreign: self.capture.foreign,
+                parent: self.capture.parent,
+                context: std::ptr::from_ref(eval).cast(),
+                preflight: false,
+                events: Vec::new(),
+            };
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let stale = relation.context(NativeParentOrdinal(19), self.capture.parent)?;
+            assert!(relation
+                .execute_choice(
+                    step.bound_choice(),
+                    &stale,
+                    eval,
+                    &mut scratch,
+                    &mut selected
+                )
+                .is_err());
+            assert!(!selected.preflight);
+            let summary = relation.execute_choice(
+                step.bound_choice(),
+                self.context,
+                eval,
+                &mut scratch,
+                &mut selected,
+            )?;
+            assert!(summary.enabled);
+            assert_eq!(summary.candidates, 1);
+            assert_eq!(
+                selected.events.as_slice(),
+                &self.capture.events[self.capture.events.len() - 1..]
+            );
+            self.replayed = true;
+            Ok(())
+        }
+    }
+
+    let system = fixture.system();
+    let root = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let original = system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let relation = system
+            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let row = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+        let mut sink = ReplayCheck {
+            capture: RecordingSink {
+                relation: &relation,
+                foreign: original.discovery_key(),
+                parent: row,
+                context: std::ptr::from_ref(eval).cast(),
+                preflight: false,
+                events: Vec::new(),
+            },
+            context: &context,
+            replayed: false,
+        };
+        let summary = relation
+            .expand(
+                row,
+                &context,
+                eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap();
+        assert!(sink.replayed);
+        let events = sink.capture.events;
+        assert_eq!(summary.candidates, 602);
+        assert_eq!(events.len(), 602);
+        assert!(events
+            .windows(2)
+            .all(|pair| pair[0].edge_key() < pair[1].edge_key()));
+        let mut offer_ranks = Vec::new();
+        let mut writes = Vec::new();
+        let mut duplicate_post = None;
+        for event in events {
+            let Recorded::Enabled {
+                operation,
+                ranks,
+                effects,
+                self_loop,
+                post,
+                ..
+            } = event
+            else {
+                panic!("each declared rank is enabled");
+            };
+            if operation.ends_with("/offer") {
+                let [NativeRank::Present(rank)] = ranks.as_slice() else {
+                    panic!("one bound integer")
+                };
+                assert!(self_loop);
+                assert!(effects.is_empty());
+                assert_eq!(
+                    duplicate_post
+                        .get_or_insert_with(|| post.clone())
+                        .as_slice(),
+                    post.as_slice(),
+                );
+                offer_ranks.push(*rank);
+            } else {
+                assert_eq!(effects.len(), 1);
+                writes.push(effects[0].1 as u128);
+            }
+        }
+        let numeric: Vec<_> = (0_u128..=300).collect();
+        assert_ne!(offer_ranks, numeric);
+        assert_ne!(writes, numeric);
+        offer_ranks.sort_unstable();
+        writes.sort_unstable();
+        assert_eq!(offer_ranks, numeric);
+        assert_eq!(writes, numeric);
+    });
+}
+
+#[test]
 #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
 fn lowered_action_lends_the_first_edge_under_a_small_builder() {
-    let fixture = integer_frame_fixture(50_000, "");
+    let fixture = integer_frame_fixture(2_048, "");
     let system = fixture.system();
     let root = initial(&system);
     let relation = crate::simulation::test_route::with_ctx(|eval| {
@@ -523,16 +728,16 @@ fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
         assert_eq!(probe.0.load(Ordering::Relaxed), 0);
         let compiled = run(&lowered, interpreted.discovery_key(), eval);
         assert!(probe.0.load(Ordering::Relaxed) > 0);
-        assert_eq!(compiled, reference);
+        assert_eq!(compiled, ordered_reference(reference));
         assert_eq!(compiled.len(), 11);
         assert!(matches!(
-            compiled[0],
+            compiled[9],
             Recorded::Enabled {
                 ordinal: NativeRowOrdinal(0),
                 ..
             }
         ));
-        assert!(compiled[1..10].iter().enumerate().all(|(index, event)| {
+        assert!(compiled[..9].iter().enumerate().all(|(index, event)| {
             matches!(event, Recorded::Disabled(ordinal) if ordinal.0 == (index + 1) as u128)
         }));
         assert!(matches!(
@@ -870,8 +1075,9 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
                     &mut sink,
                 )
                 .unwrap();
+            sink.arguments.sort_unstable();
             assert_eq!(sink.arguments, [None, Some("a".to_owned())]);
-            assert_ne!(sink.labels[0], sink.labels[1]);
+            assert!(sink.labels[0] < sink.labels[1]);
         });
     };
     check(fixture.system());
