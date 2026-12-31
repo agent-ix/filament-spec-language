@@ -270,14 +270,7 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
 }
 
 #[test]
-#[trace(
-    "FR-056-AC-60",
-    "FR-1070-AC-1",
-    "FR-1070-AC-13",
-    "FR-1097-AC-9",
-    "FSpec-FR-322-AC-112",
-    "FSpec-FR-804-AC-7"
-)]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9", "FSpec-FR-322-AC-112")]
 fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
     let float64 = "ix://filament/native/Float64";
     let model = Model {
