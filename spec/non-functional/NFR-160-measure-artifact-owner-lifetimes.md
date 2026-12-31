@@ -45,3 +45,9 @@ including failures, and report medians and the session noise. Use the
 matching uninstrumented runs for elapsed time. Keep the suite's prior breadth,
 deep Debug, comparison and descriptor controls. The result of one phase
 cannot establish the result of a later phase.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| NFR-160-AC-1 | The overlap benchmark measures package emission, strict read, and independent replay for the TC-3321 matrix: 10 models with 2,500 sum additions and 2,500 nested lets; 100 with 5,000 and 2,500; 250 with 5,000 and 5,000; and 500 with 10,000 and 5,000. Each side uses the same validated fixture, limits, build profile, and five-round live A/B method. | The benchmark report contains all 12 phase and size cells with five paired observations on both sides. |
