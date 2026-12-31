@@ -185,7 +185,7 @@ use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
-use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
+use super::graph::{CandidateAdmission, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
 use super::native_prepare::{
     self, NativePreparationError, NativePreparationLimits, NativePreparationRoute, PreparationMeter,
@@ -1701,92 +1701,72 @@ fn check_safety<'a>(
                 .map_err(native_preparation_refusal)?,
             NativePreparationRoute::Native
         );
-        if request.workers == 1
-            && request.spill_memory_ceiling_bytes.is_none()
-            && request.fingerprint.is_none()
-            && (!evidence.is_checked()
-                || (native && !system.input().independent_evidence_requested()))
-        {
-            if let (Item::Invariant { name }, Some(claim)) =
-                (&item, ModelCheckRequest::check_item(&request.item, None))
-            {
-                if let Some((outcome, bound)) = ordered_discovery::decide(
-                    &system,
-                    claim,
-                    name,
-                    limits,
-                    request.max_depth,
-                    execution_class,
-                    ctx,
-                )? {
-                    binding = Some(bound);
-                    return Ok(match outcome {
-                        ModelCheckOutcome::HoldsUnchecked { stats } if evidence.is_checked() => {
-                            ModelCheckOutcome::HoldsReduced {
-                                reductions: Vec::new(),
-                                stats,
-                            }
-                        }
-                        outcome => outcome,
-                    });
-                }
-            }
-        }
-        let mut run = Run {
-            accounting,
-            evidence,
-            system: &system,
-            native_expander: native.then_some(ModelSystem::materialize_native_expansion),
-            independent_evidence: system.input().independent_evidence_requested(),
-            #[cfg(feature = "test-support")]
-            initial_counts: None,
-            fairness: item.fairness(),
-            reducer: Some(&system),
-            item: &item,
-            workers: request.workers,
+        let (outcome, selected_binding) = ordered_discovery::decide_safety(
+            request,
+            &system,
+            &item,
+            &instances,
             limits,
-            max_depth: request.max_depth,
-            fingerprint: request.fingerprint,
-            spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-            product_store: new_product_store(
-                limits.limits.max_states,
-                request.spill_memory_ceiling_bytes,
-            ),
-            fingerprint_key_inputs: 0,
-            max_candidates,
-            #[cfg(feature = "engine-probe")]
-            probe,
-            resident: Resident::capacity_owner(retained.held_bound(fsl_foundation::held_setting!(
-                Setting::AnalysisRetainedBytes
-            ))),
-            nodes: Vec::new(),
-            reconstructions: Vec::new(),
-            canonical: Vec::new(),
-            uncounted_edges: Vec::new(),
-            enabled: BTreeMap::new(),
-            edges: 0,
-            stutter_edges: 0,
-            horizon_cut: false,
-            first_bad: None,
-            deferred_local: BTreeMap::new(),
-            shared_names: BTreeSet::new(),
-            monitor,
-            lanes: LaneStore::default(),
-            lane_limit: max_automaton_states,
-            group: SymmetryGroup::default(),
-            constraint: None,
-            boundary: 0,
-            chooser: None,
-            reduction_applied: false,
-            memory_bound: None,
-            bound_limited: BTreeSet::new(),
-            message_bound: None,
-            message_bound_limited: BTreeSet::new(),
-            instance_bound: None,
-            instance_limited: BTreeSet::new(),
-        };
-        record_execution_class(execution_class, ExecutedRouteClass::General);
-        run.decide(&instances, ctx)
+            evidence,
+            native,
+            execution_class,
+            ctx,
+            || Run {
+                accounting,
+                evidence,
+                system: &system,
+                native_expander: native.then_some(ModelSystem::materialize_native_expansion),
+                independent_evidence: system.input().independent_evidence_requested(),
+                #[cfg(feature = "test-support")]
+                initial_counts: None,
+                fairness: item.fairness(),
+                reducer: Some(&system),
+                item: &item,
+                workers: request.workers,
+                limits,
+                max_depth: request.max_depth,
+                fingerprint: request.fingerprint,
+                spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                product_store: new_product_store(
+                    limits.limits.max_states,
+                    request.spill_memory_ceiling_bytes,
+                ),
+                fingerprint_key_inputs: 0,
+                max_candidates,
+                #[cfg(feature = "engine-probe")]
+                probe,
+                resident: Resident::capacity_owner(retained.held_bound(fsl_foundation::held_setting!(
+                    Setting::AnalysisRetainedBytes
+                ))),
+                nodes: Vec::new(),
+                reconstructions: Vec::new(),
+                canonical: Vec::new(),
+                uncounted_edges: Vec::new(),
+                enabled: BTreeMap::new(),
+                edges: 0,
+                stutter_edges: 0,
+                horizon_cut: false,
+                first_bad: None,
+                deferred_local: BTreeMap::new(),
+                shared_names: BTreeSet::new(),
+                monitor,
+                lanes: LaneStore::default(),
+                lane_limit: max_automaton_states,
+                group: SymmetryGroup::default(),
+                constraint: None,
+                boundary: 0,
+                chooser: None,
+                reduction_applied: false,
+                memory_bound: None,
+                bound_limited: BTreeSet::new(),
+                message_bound: None,
+                message_bound_limited: BTreeSet::new(),
+                instance_bound: None,
+                instance_limited: BTreeSet::new(),
+            },
+        )?;
+        binding = selected_binding;
+        Ok(outcome)
     })();
     outcome.map(|outcome| ModelCheckRun {
         outcome,
@@ -3467,7 +3447,7 @@ impl ProtocolRun<'_> {
                 stats: run.stats(),
             });
         }
-        let outcome = match run.decide(self.instances, ctx) {
+        let outcome = match ordered_discovery::settle_materialized(&mut run, self.instances, ctx) {
             Err(ModelCheckRefusal::Protocol(refusal)) => {
                 construction_refusal(refusal, ctx, self.max_candidates)
             }
@@ -3834,7 +3814,7 @@ fn check_reduced<'a>(
             };
             run.capture_search_entry();
             record_execution_class(execution_class, ExecutedRouteClass::General);
-            let explored = run.explore(ctx);
+            let explored = ordered_discovery::explore_materialized(&mut run, ctx);
             total = sum(total, run.stats());
             let halt = match explored {
                 Err(halt) => halt,
@@ -5669,20 +5649,6 @@ where
         }
     }
 
-    /// An unreduced run's outcome: explore, then settle what it found. Under
-    /// the trivial group the path to a violation is already concrete, so no
-    /// expansion runs that could stop.
-    #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-225-AC-4")]
-    fn decide(
-        &mut self,
-        instances: &[Instance],
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
-        self.capture_search_entry();
-        let outcome = self.decide_inner(instances, ctx);
-        self.finish_search(outcome)
-    }
-
     #[implements("FR-126-AC-35")]
     fn finish_search<T>(
         &mut self,
@@ -5702,12 +5668,12 @@ where
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7")]
-    fn decide_inner(
+    fn settle_explored(
         &mut self,
+        explored: Step<()>,
         instances: &[Instance],
         ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
-        let explored = self.explore(ctx);
         if explored.is_ok() {
             if self.reachability_is_exhaustive() {
                 if let Some(shape) = self.deferred_local_shape()? {
@@ -6027,13 +5993,6 @@ where
             self.create(key, node, &before, None, ctx)?;
         }
         Ok(())
-    }
-
-    /// The breadth-first first phase.
-    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
-    fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
-        self.seed_frontier(ctx)?;
-        drive_fifo(|| self.advance_frontier(ctx))
     }
 
     /// Expand and publish the next materialized batch in FIFO order.
