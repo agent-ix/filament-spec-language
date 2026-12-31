@@ -279,6 +279,8 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 result: None,
                 exact_result: None,
                 effects: updates.as_slice(),
+                parent_origins: None,
+                origins: None,
                 history: &[],
                 clocks: &[],
                 label: self.retained_label(id, occurrence)?,

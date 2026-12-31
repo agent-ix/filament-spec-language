@@ -3,8 +3,11 @@
 
 use super::super::{ModelFinding, ModelKeyError, RowKeyExpansionError};
 use super::{BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState, RowRef};
-use crate::simulation::runtime_contract::{BorrowedRelationKey, RowLayout};
+use crate::simulation::runtime_contract::{
+    BorrowedRelationKey, RetainedObservation, RowLayout, RowLayoutError,
+};
 use fsl_eval_kernel::row_view::RowBuffer;
+use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 
 type FindingSink<'a> = dyn FnMut(ModelFinding) -> Result<(), ExpansionFailure> + 'a;
@@ -17,6 +20,7 @@ type RootFindings<'a> =
 pub struct AdmittedRoot<'loan> {
     owner: BorrowedRelationKey,
     row: RowRef<'loan>,
+    origins: Option<&'loan ReferenceOriginIndices>,
     findings: &'loan mut RootFindings<'loan>,
     context: *const (),
 }
@@ -30,6 +34,15 @@ impl<'loan> AdmittedRoot<'loan> {
     /// Borrow the complete canonical row, including its payload directory.
     pub fn row(&self) -> RowRef<'loan> {
         self.row
+    }
+
+    /// Retain the original root row, including its exact reference origin custody.
+    pub fn retain_observation(&self) -> Result<RetainedObservation, RowLayoutError> {
+        Ok(RetainedObservation {
+            relation: self.owner,
+            row: self.row.retain().map_err(RowLayoutError::from)?,
+            origins: self.origins.cloned(),
+        })
     }
 
     /// Consume the finding loan once, in the producer's original order.
@@ -114,14 +127,20 @@ impl BorrowedRelation<'_, '_> {
             );
         }
         self.validate_canonical_key(row, ctx)?;
+        let origins = if self.layout.has_reference_fields() {
+            super::origins::root_origins(self.system, initial, ctx)?
+        } else {
+            None
+        };
         let mut findings = |ctx: &mut EvalContext<'_>, emit: &mut FindingSink<'_>| {
-            self.visit_findings(row, anchor, ctx, emit)
+            self.visit_findings_with_origins(row, anchor, origins.as_ref(), ctx, emit)
         };
         let context = std::ptr::from_ref(ctx).cast();
         Ok(publish(
             AdmittedRoot {
                 owner: self.discovery_key(),
                 row,
+                origins: origins.as_ref(),
                 findings: &mut findings,
                 context,
             },

@@ -9,6 +9,7 @@ mod conditions;
 mod general;
 mod membership;
 mod observation;
+mod origins;
 mod results;
 mod root_loan;
 pub use root_loan::AdmittedRoot;
@@ -26,8 +27,8 @@ use super::{
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, BoundChoice, ExpansionEvent, ExpansionScratch,
-    ExpansionSummary, ObservationContext, RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink,
-    TransitionLabel,
+    ExpansionSummary, ObservationContext, RetainedObservation, RowLayoutErrorCode, RowUpdate,
+    StepRef, SuccessorSink, TransitionLabel,
 };
 use bind::Evaluation;
 use fsl_eval_kernel::row_view::{RowRef, ValueRef};
@@ -58,6 +59,7 @@ fn issue_context<'a>(
         relation: Some((binding, parent, visit, row)),
         step: None,
         predicate: None,
+        parent_origins: None,
         observations: &[],
         history: &[],
         clocks: &[],
@@ -76,6 +78,7 @@ pub struct BorrowedRelation<'s, 'm> {
     predicates: conditions::CurrentPredicates,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
+    root_origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     root_source: super::sim_state::StateVersion,
     root_limits: filament_exact::ValueLimits,
     binding: u64,
@@ -134,6 +137,11 @@ impl<'m> ModelSystem<'m> {
             return Ok(None);
         };
         let root_source = root.version();
+        let root_origins = if layout.has_reference_fields() {
+            origins::root_origins(self, root, ctx).map_err(NativeIrExportError::Model)?
+        } else {
+            None
+        };
         let root = match layout.pack_borrowed_root(root, ctx.bounds()) {
             Ok(root) => root,
             Err(error) if error.code == RowLayoutErrorCode::UnsupportedDomain => return Ok(None),
@@ -190,6 +198,7 @@ impl<'m> ModelSystem<'m> {
             general,
             predicates,
             root_anchor,
+            root_origins,
             root_source,
             root_limits: *ctx.bounds().limits(),
             root,
@@ -306,13 +315,40 @@ impl BorrowedRelation<'_, '_> {
         if !self.admits_row(row) {
             return Err(stop(BROKEN));
         }
-        issue_context(
+        let mut context = issue_context(
             &self.system.observation_owner,
             self.binding,
             parent,
             row,
             self.system.native_candidate_meter().limit(),
-        )
+        )?;
+        if self.root_origins.is_some()
+            && self
+                .root
+                .row_view()
+                .is_ok_and(|root| std::ptr::eq(root.bytes(), row.bytes()))
+        {
+            context.parent_origins = self.root_origins.as_ref();
+        }
+        Ok(context)
+    }
+
+    /// Open this relation's own retained row and original origin custody for a
+    /// new discovery occurrence.
+    pub fn retained_context<'a>(
+        &'a self,
+        parent: NativeParentOrdinal,
+        observation: &'a RetainedObservation,
+    ) -> Result<ObservationContext<'a>, ExpansionFailure> {
+        if observation.relation != self.discovery_key() {
+            return Err(stop(BROKEN));
+        }
+        let mut context = self.context(
+            parent,
+            observation.row().map_err(observation::read_failure)?,
+        )?;
+        context.parent_origins = observation.origins.as_ref();
+        Ok(context)
     }
 }
 
@@ -645,6 +681,8 @@ impl OptimizedRelation<'_, '_> {
                         out.try_row(parent.schema()).map_err(|_| stop(BROKEN))?
                     }
                 };
+                let origin_indices =
+                    origins::successor_origins(self.system, context.parent_origins, effects, eval)?;
                 let label = Label {
                     relation: self,
                     index,
@@ -687,6 +725,8 @@ impl OptimizedRelation<'_, '_> {
                     result,
                     exact_result: None,
                     effects,
+                    parent_origins: context.parent_origins,
+                    origins: origin_indices.as_ref(),
                     history: context.history,
                     clocks: context.clocks,
                     label: &label,

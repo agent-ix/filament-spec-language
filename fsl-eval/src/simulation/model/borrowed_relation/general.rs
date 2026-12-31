@@ -529,6 +529,22 @@ impl BorrowedRelation<'_, '_> {
         self.general.is_some()
     }
 
+    #[cfg(test)]
+    pub(in crate::simulation::model) fn prepare_general_for_test(
+        &mut self,
+        invariant: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        if self.general.is_none() {
+            self.general = Some(
+                PreparedActions::prepare(self.system, &self.layout, &self.root, invariant, ctx)?
+                    .ok_or_else(|| stop(BROKEN))?,
+            );
+        }
+        self.optimized = None;
+        Ok(())
+    }
+
     pub(super) fn visit_general_choices<'a>(
         &self,
         context: &ObservationContext<'a>,
@@ -584,6 +600,7 @@ impl BorrowedRelation<'_, '_> {
         let mut traversal = Traversal {
             relation: self,
             parent,
+            parent_origins: context.parent_origins,
             parent_id,
             visit,
             selected,
@@ -716,6 +733,7 @@ impl Invocation<'_> {
 struct Traversal<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
     parent: RowRef<'a>,
+    parent_origins: Option<&'a fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     parent_id: NativeParentOrdinal,
     visit: u64,
     selected: Option<usize>,
@@ -846,10 +864,17 @@ impl Traversal<'_, '_, '_> {
                     if !surviving_references_are_live(system, layout, post, eval)? {
                         continue;
                     }
+                    let origins = super::origins::successor_origins(
+                        system,
+                        self.parent_origins,
+                        &effects,
+                        eval,
+                    )?;
                     let observations = invocation.observations.with_post(
                         system,
                         post,
                         removed.is_empty() && created.is_empty(),
+                        origins,
                         eval,
                     )?;
                     self.complete(
@@ -944,6 +969,7 @@ impl Traversal<'_, '_, '_> {
                 unchanged,
                 selected_result,
                 effects,
+                observations.origins.as_ref(),
                 eval,
             )?;
             self.preflight

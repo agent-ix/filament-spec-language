@@ -338,6 +338,19 @@ impl BorrowedRelation<'_, '_> {
         self.visit_observed_findings(row, &context, anchor, eval, emit)
     }
 
+    pub(in super::super) fn visit_findings_with_origins(
+        &self,
+        row: RowRef<'_>,
+        anchor: &SelectedAnchor,
+        origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        eval: &mut EvalContext<'_>,
+        emit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let mut context = self.context(NativeParentOrdinal(0), row)?;
+        context.parent_origins = origins;
+        self.visit_observed_findings(row, &context, anchor, eval, emit)
+    }
+
     fn visit_observed_findings(
         &self,
         row: RowRef<'_>,

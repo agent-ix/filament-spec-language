@@ -14,10 +14,12 @@ use filament_exact::{FieldValue, ObjectReference, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
-    FieldId, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema, RowVariant,
+    FieldId, RetainedRow, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema,
+    RowVariant,
 };
 pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
+use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
@@ -254,6 +256,7 @@ pub struct ObservationContext<'a> {
     pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
+    pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -338,6 +341,7 @@ impl<'a> ObservationContext<'a> {
             relation: Some((issued_relation, parent, visit, step.parent)),
             step: Some(step),
             predicate: None,
+            parent_origins: step.parent_origins,
             observations: &[],
             history: step.history,
             clocks: step.clocks,
@@ -595,11 +599,42 @@ impl BoundChoice<'_> {
     }
 }
 
-/// A retained reference-free row with its original typed occurrence.
+/// A retained row and its original typed occurrence and origin custody.
 #[derive(Clone, Debug)]
 pub struct RetainedStep {
     row: ModelRowId,
     occurrence: ActionOccurrence,
+    origins: Option<ReferenceOriginIndices>,
+}
+
+impl RetainedStep {
+    /// Original candidate origin indices with the actual explicit writes applied.
+    pub fn reference_origins(&self) -> Option<&ReferenceOriginIndices> {
+        self.origins.as_ref()
+    }
+}
+
+/// The complete original row and its origin custody, retained together.
+pub struct RetainedObservation {
+    pub(super) relation: BorrowedRelationKey,
+    pub(super) row: RetainedRow,
+    pub(super) origins: Option<ReferenceOriginIndices>,
+}
+
+impl RetainedObservation {
+    /// Copy the retained row while sharing the original origin indices.
+    pub fn try_clone(&self) -> Result<Self, RowLayoutError> {
+        Ok(Self {
+            relation: self.relation,
+            row: self.row.try_clone().map_err(RowLayoutError::from)?,
+            origins: self.origins.clone(),
+        })
+    }
+
+    /// Borrow the producer's exact retained C1 row.
+    pub fn row(&self) -> Result<RowRef<'_>, RowLayoutError> {
+        self.row.row().map_err(RowLayoutError::from)
+    }
 }
 
 impl RetainedStep {
@@ -629,6 +664,8 @@ pub struct StepRef<'a> {
     pub(super) result: Option<ValueRef<'a>>,
     pub(super) exact_result: Option<&'a Value>,
     pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
+    pub(super) origins: Option<&'a ReferenceOriginIndices>,
     pub(super) history: &'a [Observation<'a>],
     pub(super) clocks: &'a [ClockObservation<'a>],
     pub(super) label: &'a dyn TransitionLabel,
@@ -669,8 +706,8 @@ impl<'a> StepRef<'a> {
         }
     }
 
-    /// The current interpreted fragment is reference-free. Native pages with
-    /// origin custody continue to use their checked adopt_successor operation.
+    /// Intern the candidate row while keeping its original occurrence and
+    /// origin custody distinct even when the arena shares an equal row ID.
     #[implements("FR-1097-AC-9")]
     pub fn retain(self, owner: &mut impl SchemaRows) -> Result<RetainedStep, ModelRowError> {
         if owner.schema() != self.post_state.schema() {
@@ -679,6 +716,25 @@ impl<'a> StepRef<'a> {
         Ok(RetainedStep {
             row: owner.intern_row(self.post_state)?,
             occurrence: self.occurrence,
+            origins: self.origins.cloned(),
+        })
+    }
+
+    /// Retain this exact candidate for a later parent visit.
+    #[implements("FR-1097-AC-9")]
+    pub fn retain_observation(self) -> Result<RetainedObservation, RowLayoutError> {
+        let OccurrenceSource::General {
+            relation,
+            enabled: true,
+            ..
+        } = self.occurrence.0
+        else {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        };
+        Ok(RetainedObservation {
+            relation: BorrowedRelationKey(relation),
+            row: self.post_state.retain().map_err(RowLayoutError::from)?,
+            origins: self.origins.cloned(),
         })
     }
 

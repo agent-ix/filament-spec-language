@@ -6,6 +6,7 @@ use filament_checked::model::observation::Observation as Instant;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use fsl_semantics::model::observation::{
     AdmittedObservations, Observation, OperationContractObservations, SelfKind,
 };
@@ -26,6 +27,7 @@ pub(super) struct RowObservations<'a> {
     post: Option<RowRef<'a>>,
     pre_metadata: Observation,
     post_metadata: Option<Observation>,
+    pub(super) origins: Option<ReferenceOriginIndices>,
     pub(super) history: &'a [PredicateObservation<'a>],
     pub(super) clocks: &'a [ClockObservation<'a>],
 }
@@ -135,9 +137,16 @@ impl<'a> RowObservations<'a> {
         post: Option<RowRef<'a>>,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
-        let pre_metadata = metadata(system, layout, parent, ctx)?;
+        let pre_metadata = install_origins(
+            metadata(system, layout, parent, ctx)?,
+            context.parent_origins,
+        );
+        let origins = context.step.and_then(|step| step.origins);
         let post_metadata = post
-            .map(|row| metadata(system, layout, row, ctx))
+            .map(|row| {
+                metadata(system, layout, row, ctx)
+                    .map(|observation| install_origins(observation, origins))
+            })
             .transpose()?;
         Ok(Self {
             layout,
@@ -145,6 +154,7 @@ impl<'a> RowObservations<'a> {
             post,
             pre_metadata,
             post_metadata,
+            origins: origins.cloned(),
             history: context.history,
             clocks: context.clocks,
         })
@@ -155,6 +165,7 @@ impl<'a> RowObservations<'a> {
         system: &ModelSystem<'_>,
         post: RowRef<'post>,
         same_membership: bool,
+        origins: Option<ReferenceOriginIndices>,
         ctx: &EvalContext<'_>,
     ) -> Result<RowObservations<'post>, ExpansionFailure> {
         Ok(RowObservations {
@@ -162,11 +173,17 @@ impl<'a> RowObservations<'a> {
             parent: self.parent,
             post: Some(post),
             pre_metadata: self.pre_metadata.clone(),
-            post_metadata: if same_membership {
-                None
+            post_metadata: if !same_membership {
+                Some(install_origins(
+                    metadata(system, self.layout, post, ctx)?,
+                    origins.as_ref(),
+                ))
             } else {
-                Some(metadata(system, self.layout, post, ctx)?)
+                origins
+                    .as_ref()
+                    .map(|origins| install_origins(self.pre_metadata.clone(), Some(origins)))
             },
+            origins,
             history: self.history,
             clocks: self.clocks,
         })
@@ -268,7 +285,12 @@ impl<'a> RowObservations<'a> {
             receiver_pre: None,
             receiver_post: None,
             parameters: copy_arguments(args, ctx)?,
-            value_origins: Default::default(),
+            value_origins: super::origins::value_origins(
+                &self.pre_metadata,
+                self.post_metadata(),
+                args,
+                result,
+            ),
             result: copy_result(result, ctx)?,
             created: Vec::new(),
             deleted: Vec::new(),
@@ -364,7 +386,12 @@ impl<'a> RowObservations<'a> {
             self_population: self.self_population(receiver, true),
             parameters: copy_arguments(args, ctx)?,
             result: copy_result(result, ctx)?,
-            value_origins: Default::default(),
+            value_origins: super::origins::value_origins(
+                &self.pre_metadata,
+                self.post_metadata(),
+                args,
+                result,
+            ),
         };
         let requires =
             clause.kind() == filament_semantic_value::location::OperationClauseKind::Requires;
@@ -381,6 +408,16 @@ impl<'a> RowObservations<'a> {
             .evaluate_with_rows(&observations, Some(&row_field), ctx)
             .map_err(|_| stop(BROKEN))
     }
+}
+
+fn install_origins(
+    mut observation: Observation,
+    origins: Option<&ReferenceOriginIndices>,
+) -> Observation {
+    if let Some(origins) = origins {
+        observation.environment = origins.clone().install(observation.environment);
+    }
+    observation
 }
 
 fn copy_arguments(

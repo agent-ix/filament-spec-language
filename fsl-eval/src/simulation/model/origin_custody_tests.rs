@@ -548,7 +548,9 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
             parameters: Vec::new(),
             modifies: vec!["peer"],
         }],
-        body: "post Keep using v on M::Cell::touch { true }".to_owned(),
+        body: "invariant Live using v on M::Cell at current { true }\n\
+               post Keep using v on M::Cell::touch { true }"
+            .to_owned(),
         initial: serde_json::json!({"peer":{"reference":{"population":"ix://test/origin-copy/cells","key":"a"}}}),
     });
     let request = world.request_input(ModelCheckInput::source(&world.package), 100);
@@ -602,6 +604,122 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
     bare_request.input = input.input();
     let package = ModelSystem::new(bare_request, &mut ctx).expect("actual strict Bare setup");
     run(source, package);
+}
+
+#[trace("FR-226-AC-9", "FR-1097-AC-9")]
+#[test]
+fn borrowed_equal_reference_write_retains_its_origin_shadow() {
+    use crate::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, RetainedObservation, SuccessorSink,
+    };
+    use crate::simulation::NativeParentOrdinal;
+
+    #[derive(Default)]
+    struct Capture(Option<RetainedObservation>);
+    impl SuccessorSink for Capture {
+        type Error = super::RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::EnabledSelfLoop(step) = event else {
+                panic!("expected the explicit equal write: {event:?}");
+            };
+            assert!(self.0.is_none());
+            self.0 = Some(step.retain_observation()?);
+            Ok(())
+        }
+    }
+
+    reference_operation_fixture(|source, package| {
+        for system in [&source, &package] {
+            let root = &system.initial_base[0];
+            let bounds = test_route::bounds();
+            let mut ctx = test_route::root(&bounds);
+            let population = root
+                .state()
+                .populations
+                .keys()
+                .next()
+                .expect("fixture population");
+            let object = &root.state().populations[population]["a"];
+            let fields = system
+                .reference_model()
+                .fields_shared(&object.type_identity, ctx.bounds(), ctx.builder())
+                .expect("field declarations")
+                .expect("live object");
+            let peer = fields
+                .iter()
+                .find(|field| field.name == "peer")
+                .expect("peer field");
+            let field = system
+                .reference_model()
+                .field_identity(peer)
+                .expect("peer identity");
+            let (indices, _) = root.origin_custody().expect("initial reader custody");
+            let node = indices
+                .population_node_with_work(population, &mut |_| {
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .expect("population read")
+                .expect("checked population");
+            let has_origin =
+                |indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices| {
+                    indices
+                        .field_reference_origins(node, "a", &field)
+                        .expect("known field origin or shadow")
+                        .population()
+                        .is_some()
+                };
+            assert!(has_origin(indices));
+            for force_general in [false, true] {
+                let mut relation = system
+                    .borrowed_relation(root, "Live", &mut ctx)
+                    .expect("preparation")
+                    .expect("admitted rows");
+                if force_general {
+                    relation
+                        .prepare_general_for_test("Live", &ctx)
+                        .expect("general reference producer");
+                }
+                let initial = relation
+                    .with_admitted_root(root, &mut ctx, |loan, _| Ok(loan.retain_observation()?))
+                    .expect("retain the exact root");
+                let before = relation
+                    .retained_context(NativeParentOrdinal(0), &initial)
+                    .expect("root custody");
+                let mut capture = Capture::default();
+                let row = initial.row().expect("retained root");
+                relation
+                    .expand(
+                        row,
+                        &before,
+                        &mut ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut capture,
+                    )
+                    .expect("one equal write");
+                let reached = capture.0.expect("retained successor");
+                assert_eq!(
+                    relation.canonical_key_bytes(row, &ctx).expect("before key"),
+                    relation
+                        .canonical_key_bytes(reached.row().expect("reached row"), &ctx)
+                        .expect("after key"),
+                );
+                let after = relation
+                    .retained_context(NativeParentOrdinal(1), &reached)
+                    .expect("candidate custody");
+                assert!(!has_origin(
+                    after.parent_origins.expect("post origin custody")
+                ));
+                assert!(has_origin(
+                    before.parent_origins.expect("pre origin custody")
+                ));
+            }
+        }
+    });
 }
 
 #[trace("FR-226-AC-9", "FR-120-AC-3")]

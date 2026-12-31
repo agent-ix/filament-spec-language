@@ -99,6 +99,7 @@ pub(super) struct StagedStep {
     post: Option<RetainedRow>,
     unchanged: bool,
     effects: Vec<Effect>,
+    origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     _lease: StorageLease,
 }
 
@@ -163,6 +164,7 @@ impl StagedStep {
         unchanged: bool,
         result: Option<Value>,
         effects: &[RowUpdate<'_>],
+        origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let retain = !std::ptr::eq(parent.bytes(), post.bytes());
@@ -214,6 +216,7 @@ impl StagedStep {
             post,
             unchanged,
             effects,
+            origins: origins.cloned(),
             _lease,
         })
     }
@@ -271,6 +274,8 @@ impl StagedStep {
             result: result.as_ref().map(ValueLoan::view),
             exact_result: self.result.as_ref(),
             effects: &effects,
+            parent_origins: context.parent_origins,
+            origins: self.origins.as_ref(),
             history: context.history,
             clocks: context.clocks,
             label: &label,
