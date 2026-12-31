@@ -332,21 +332,50 @@ fn explorer_handoff_preserves_the_spilled_counterexample() {
     );
 }
 
-#[trace("FR-126-AC-26", "FR-127-AC-22")]
+#[trace("FR-1097-AC-9", "FR-126-AC-26", "FR-127-AC-22")]
 #[test]
 fn explorer_handoff_preserves_the_partial_order_counterexample() {
+    let reduced = fsl_route::reductions::Reductions {
+        partial_order: true,
+        ..Default::default()
+    };
     check_ordered_with_options(
         &[("root", 0)],
         2,
         None,
         Default::default(),
         None,
-        fsl_route::reductions::Reductions {
-            partial_order: true,
-            ..Default::default()
-        },
+        reduced.clone(),
         None,
         assert_materialized_witness,
+    );
+    check_ordered_with_options(
+        &[("first-is-bad", 3), ("second-is-good", 0)],
+        2,
+        None,
+        Default::default(),
+        None,
+        reduced,
+        None,
+        |bound, _| {
+            let (_, _, _, outcome) = bound.into_parts();
+            let (witness, stats) = match outcome {
+                RuntimeOutcome::Exploration(
+                    ModelCheckOutcome::ViolatedUnchecked {
+                        counterexample,
+                        stats,
+                    }
+                    | ModelCheckOutcome::Violated {
+                        counterexample,
+                        stats,
+                    },
+                ) => (counterexample, stats),
+                other => panic!("expected the first root's violation: {other:?}"),
+            };
+            assert_witness(&witness, 0, &[]);
+            assert_eq!(stats.product_states, 2);
+            assert_eq!(stats.product_edges, 0);
+        },
     );
 }
 
