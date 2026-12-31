@@ -176,8 +176,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
-#[cfg(feature = "engine-probe")]
-mod borrowed_checkpoint;
 mod lanes;
 mod ordered_discovery;
 mod ordered_frontier;
