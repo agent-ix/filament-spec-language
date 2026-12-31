@@ -369,7 +369,9 @@ impl<'s> PreparedApplication<'s> {
                         || (ty == receiver_type && effect.receiver_modifies.contains(&field.key));
                     if binding_count != 0
                         && changed
-                        && !(kernel.narrow && frames::can_solve_without_domain(field))
+                        && !(decline.is_none()
+                            && kernel.narrow
+                            && frames::can_solve_without_domain(field))
                         && system.field_domain(ty, field, references, ctx)?.is_none()
                     {
                         return decline_action(decline);
