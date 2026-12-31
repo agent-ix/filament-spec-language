@@ -133,7 +133,7 @@ impl<'layout> ProductDiscoveryStore<'layout> {
                 .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
             let row_id = self.rows.intern_row(row).map_err(row_store_error)?;
             retained = Some(row_id);
-            Ok(key)
+            Ok(key.clone())
         })?;
         if let Insertion::New(id) = result {
             self.record_row(id, retained)?;
@@ -186,7 +186,7 @@ impl<'layout> ProductDiscoveryStore<'layout> {
                     .intern_row(candidate_row)
                     .map_err(row_store_error)?;
                 retained = Some(row_id);
-                Ok(candidate_key)
+                Ok(candidate_key.clone())
             },
         )?;
         if let Insertion::New(id) = result {
