@@ -23,6 +23,11 @@ pub struct CanonicalKeyProjection {
 }
 
 impl CanonicalKeyProjection {
+    /// Visit canonical bytes in order without joining the projection chunks.
+    pub fn bytes(&self) -> impl Iterator<Item = u8> + '_ {
+        self.chunks.iter().flatten().copied()
+    }
+
     /// Whether this projection was written by the named prepared relation.
     pub fn belongs_to(
         &self,
