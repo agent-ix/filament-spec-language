@@ -28,6 +28,74 @@ pub struct Fixture {
     pub temporal_selections: Vec<fsl_package_base::TemporalClockSelection>,
 }
 
+/// Admit the original fixture emission without constructing its evaluation view.
+#[implements("NFR-160-AC-4")]
+pub fn strict_read(fixture: &Fixture) -> Result<fsl_package::AdmittedPackageRead<'_>, String> {
+    fsl_package::read_evaluation_emission_under(
+        fixture.checked.package(),
+        &fixture.emission,
+        fsl_semantics::library::LibraryName::new("package").expect("benchmark library identity"),
+        &fixture.packages,
+        read_limits(),
+        fsl_package::EmitLimits::new(1 << 32),
+        fsl_package::SourceWitnessSupplier::new(&fixture.emission),
+        &filament_exact::Cancel::new(),
+    )
+    .map_err(|error| format!("strict package read: {error:?}"))
+}
+
+/// Execute positional observed replay after request decoding.
+#[implements("NFR-160-AC-4")]
+pub fn execute_observed_replay(
+    decoded: fsl_replay::ReplayRequest,
+    fixture: &Fixture,
+    limits: fsl_replay::ReplayLimits,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let bounds = crate::route::bounds(decoded.value_limits());
+    let mut context = crate::route::root(&bounds);
+    let storage = crate::route::builder();
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        },
+    );
+    fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::Source {
+            temporal_selections,
+        },
+        ..fsl_replay::ReplayJob::new(
+            Ok(decoded),
+            &fixture.packages,
+            limits,
+            &mut context,
+            &mut output_owner,
+            &storage,
+        )
+    })
+}
+
+/// Measure the private worker envelope over the function replay fixture.
+/// The shipped checked-package bytes remain independently identifiable.
+#[implements("NFR-160-AC-4")]
+pub fn worker_transport_round_trip(
+    path: &Path,
+    request: &fsl_replay::ReplayRequestWire,
+) -> Result<(fsl_replay::ReplayRequestWire, u64), String> {
+    write_replay_probe_artifact(path, request)?;
+    let rebuilt = read_replay_probe_artifact(path)?;
+    if rebuilt.package.bytes() != request.package.bytes()
+        || rebuilt.documents != request.documents
+        || rebuilt.observation != request.observation
+    {
+        return Err("worker transport changed replay evidence".to_owned());
+    }
+    let envelope_bytes = std::fs::metadata(path)
+        .map_err(|err| format!("worker envelope size: {err}"))?
+        .len();
+    Ok((rebuilt, envelope_bytes))
+}
+
 /// Build generous caller limits for the checked package emission fixture.
 /// The consuming-use allowance grows with M so large scaling points remain
 /// admitted without changing production defaults.
@@ -580,7 +648,7 @@ pub fn replay_request(
     .map_err(|error| format!("replay call site: {error:?}"))?;
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
     let package =
-        fsl_replay::ReplayPackage::read(fixture.emission.package().bytes(), limits.input_bytes)
+        fsl_replay::ReplayPackage::read_emitted(fixture.emission.package(), limits.input_bytes)
             .map_err(|error| format!("replay package: {error:?}"))?;
     Ok(fsl_replay::ReplayRequestWire {
         package,
@@ -652,7 +720,7 @@ pub fn write_replay_probe_artifact(
         .first()
         .ok_or_else(|| "prepared replay request has no source document".to_owned())?;
     let artifact = ReplayProbeArtifact {
-        package_bytes: request.package.bytes().to_vec(),
+        package_bytes: request.package.bytes(),
         function: function
             .segments()
             .iter()
@@ -677,8 +745,8 @@ pub fn write_replay_probe_artifact(
             .map_err(|stop| format!("copy replay parameter node: {stop:?}"))?,
         authority: authority.clone(),
         identity: identity.clone(),
-        source_document: source_document.clone(),
-        documents: request.documents.clone(),
+        source_document: source_document.as_slice(),
+        documents: request.documents.as_slice(),
         observation: request
             .observation
             .as_ref()
@@ -687,31 +755,47 @@ pub fn write_replay_probe_artifact(
             "prepared replay request has no selected invocation reference".to_owned()
         })?),
     };
-    let bytes = serde_json::to_vec(&artifact)
-        .map_err(|error| format!("serialize replay probe artifact: {error}"))?;
-    std::fs::write(path, bytes).map_err(|error| format!("write replay probe artifact: {error}"))
+    use std::io::Write as _;
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut staging = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|error| format!("create replay probe artifact: {error}"))?;
+    {
+        let mut output = std::io::BufWriter::new(staging.as_file_mut());
+        serde_json::to_writer(&mut output, &artifact)
+            .map_err(|error| format!("serialize replay probe artifact: {error}"))?;
+        output
+            .flush()
+            .map_err(|error| format!("write replay probe artifact: {error}"))?;
+    }
+    staging
+        .persist(path)
+        .map(|_| ())
+        .map_err(|error| format!("publish replay probe artifact: {error}"))
 }
 
 /// Read a prepared replay request without rebuilding its checked fixture.
 pub fn read_replay_probe_artifact(path: &Path) -> Result<fsl_replay::ReplayRequestWire, String> {
-    let bytes =
-        std::fs::read(path).map_err(|error| format!("read replay probe artifact: {error}"))?;
-    let artifact: ReplayProbeArtifact = serde_json::from_slice(&bytes)
+    let input = std::fs::File::open(path)
+        .map_err(|error| format!("read replay probe artifact: {error}"))?;
+    let artifact: ReplayProbeArtifact = serde_json::from_reader(std::io::BufReader::new(input))
         .map_err(|error| format!("decode replay probe artifact: {error}"))?;
     artifact.into_request()
 }
 
 #[derive(Serialize, Deserialize)]
-struct ReplayProbeArtifact {
-    package_bytes: Vec<u8>,
+struct ReplayProbeArtifact<Bytes = Vec<u8>, Documents = Vec<Vec<u8>>> {
+    package_bytes: Bytes,
     function: Vec<String>,
     occurrence: OccurrenceParts,
     obligation: ObligationParts,
     parameter: NodeKeyParts,
     authority: String,
     identity: String,
-    source_document: Vec<u8>,
-    documents: Vec<Vec<u8>>,
+    source_document: Bytes,
+    documents: Documents,
     invocation: InvocationParts,
     observation: Option<(String, String)>,
 }
@@ -1071,6 +1155,101 @@ mod tests {
         }
     }
 
+    #[trace("NFR-160-AC-2", "NFR-160-AC-3")]
+    #[test]
+    fn clause_root_reuse_observes_owner_occurrence_and_cancellation() {
+        let fixture = super::fixture(2).expect("temporal package builds");
+        let read = super::strict_read(&fixture).expect("first read succeeds");
+        let second = super::strict_read(&fixture).expect("independent read succeeds");
+        assert_eq!(read.source_map(), second.source_map());
+        let clauses = fixture.checked.package().checked().temporal_clauses();
+        let occurrence = |index: usize| {
+            let clause = &clauses[index];
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                clause.identity().clone(),
+                clause.claim().clone(),
+            )
+        };
+        let first = occurrence(0);
+        let other = occurrence(1);
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let root = read
+            .root_lookup()
+            .clause_root(&first, &bounds)
+            .unwrap()
+            .unwrap();
+        let mut small_limits = crate::world::AMPLE;
+        small_limits.text_input_bytes = 0;
+        let small = crate::route::bounds(small_limits);
+        assert_eq!(
+            read.root_lookup()
+                .clause_root(&first, &small)
+                .unwrap()
+                .unwrap(),
+            root
+        );
+        assert!(second.root_lookup().clause_root(&first, &small).is_err());
+        assert!(read.root_lookup().clause_root(&other, &small).is_err());
+        let builder = crate::route::builder();
+        let wrong_role =
+            filament_exact::Role::construct("expression".to_owned(), &bounds, &builder).unwrap();
+        for origin in [
+            filament_exact::Origin::construct(wrong_role, first.origin().ordinal()),
+            filament_exact::Origin::construct(
+                first.origin().role().clone(),
+                first.origin().ordinal() + 1,
+            ),
+        ] {
+            let altered = filament_semantic_value::provenance::OccurrenceKey::new(
+                first.node().clone(),
+                origin,
+            );
+            let refused = read
+                .root_lookup()
+                .clause_root(&altered, &bounds)
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(refused.root, altered);
+        }
+        assert_eq!(
+            second
+                .root_lookup()
+                .clause_root(&first, &bounds)
+                .unwrap()
+                .unwrap(),
+            root
+        );
+        let other_root = read
+            .root_lookup()
+            .clause_root(&other, &bounds)
+            .unwrap()
+            .unwrap();
+        assert_eq!(other_root.occurrence(), &other);
+        let first_source = read.source_map().regions(root.occurrence()).unwrap()[0].source();
+        let other_source = read.source_map().regions(other_root.occurrence()).unwrap()[0].source();
+        assert!(std::ptr::eq(
+            first_source.authority(),
+            other_source.authority()
+        ));
+
+        let cancel = filament_exact::Cancel::new();
+        let cancelled = filament_exact::Bounds::new(crate::world::AMPLE, cancel.clone());
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            read.root_lookup().clause_root(&first, &cancelled),
+            Err(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            })
+        ));
+        assert_eq!(
+            read.root_lookup()
+                .clause_root(&first, &small)
+                .unwrap()
+                .unwrap(),
+            root
+        );
+    }
+
     #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
     fn function_replay_refuses_without_source_observation() {
@@ -1177,7 +1356,7 @@ mod tests {
         }
     }
 
-    #[trace("NFR-141-AC-3", "NFR-141-AC-4", "FSpec-FR-207-AC-14")]
+    #[trace("NFR-141-AC-3", "NFR-141-AC-4", "FSpec-FR-207-AC-14", "NFR-160-AC-4")]
     #[test]
     fn timed_replay_round_trip_accepts_independent_pre_state() {
         let fixture = super::fixture(1).expect("fixture compiles");
@@ -1186,8 +1365,9 @@ mod tests {
                 .expect("timed request builds");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("request.json");
-        super::write_replay_probe_artifact(&path, &request).unwrap();
-        let rebuilt = super::read_replay_probe_artifact(&path).unwrap();
+        let (rebuilt, envelope_bytes) =
+            super::worker_transport_round_trip(&path, &request).unwrap();
+        assert!(envelope_bytes > u64::try_from(request.package.bytes().len()).unwrap());
         assert!(request.observation.is_some());
         assert_eq!(rebuilt.observation, request.observation);
         assert_eq!(rebuilt.documents, request.documents);
@@ -1212,7 +1392,7 @@ mod tests {
         assert!(super::replay_completed(&result), "{result:?}");
     }
 
-    #[trace("NFR-160-AC-1")]
+    #[trace("NFR-160-AC-1", "NFR-160-AC-2")]
     #[test]
     fn overlap_replay_selects_positional_observed_temporal_route() {
         let (fixture, unit) = super::observed_temporal_control_fixture(10, 2_500, 2_500)
@@ -1238,6 +1418,10 @@ mod tests {
         let (request, temporal_selections) =
             super::observed_temporal_replay_request(&fixture, &unit)
                 .expect("the observed temporal request builds");
+        assert!(std::ptr::eq(
+            request.package.bytes(),
+            fixture.emission.package().bytes(),
+        ));
         assert!(matches!(
             request.source.as_ref(),
             fsl_replay::ReplaySource::ObservedTemporal(_)

@@ -287,16 +287,14 @@ the contractual accounting fields unchanged and measure actual live bytes,
 allocation requests and RSS separately. If an actual allocation fails after
 admission, return the existing typed allocator stop at that allocation.
 
-A clause-root metadata hit is subject to the same deterministic checks as
-a cold lookup, including the storage checks for resolving the root and its
-ordered capture parameters. The lookup applies those checks under the
-current caller's allowance and polls its cancellation at the original check
-points before returning the metadata. A denied hit leaves the existing
-entry intact. Cache publication happens only after complete validation under
-the current bounds. A refusal or cancellation releases unfinished scratch
-and leaves no new entry visible to a consumer. Drop backing allocations
-and associated leases at the last authorized use. Sharing is confined to
-one owner and request. There is no cross-request interner.
+A clause-root metadata hit returns the validated metadata for the same
+admitted owner and exact occurrence after polling the caller's cancellation.
+It incurs no replayed charges or stops from cold lookup. Cold lookup and
+cache growth reserve real live storage under the admitted read's storage
+owner. Publish the entry after complete validation and allocation. A refusal
+or cancellation releases unfinished scratch and leaves no new entry. Drop
+backing allocations and associated leases at the last authorized use.
+Sharing is confined to one owner and request.
 
 **Transport.** Canonical package and public replay formats are unchanged.
 Measure the private benchmark worker's request file, decode and replay

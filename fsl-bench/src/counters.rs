@@ -70,8 +70,26 @@ pub fn replay_with_all_parse_calls(
     u64,
     u64,
 ) {
+    replay_with_decoded_parse_calls(
+        fsl_replay::decode_replay_request(request, limits),
+        packages,
+        limits,
+        output_owner,
+    )
+}
+
+/// Count parses in replay execution after the request decode phase.
+pub fn replay_with_decoded_parse_calls(
+    request: Result<fsl_replay::ReplayRequest, fsl_replay::ReplayRequestRefusal>,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: fsl_replay::ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> (
+    Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
+    u64,
+    u64,
+) {
     let mut counts = fsl_replay::ParseCounts::default();
-    let request = fsl_replay::decode_replay_request(request, limits);
     let value_limits = request
         .as_ref()
         .map(|request| request.value_limits())

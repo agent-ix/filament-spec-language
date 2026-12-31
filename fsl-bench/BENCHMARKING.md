@@ -144,7 +144,7 @@ wall time each round. Record live-owner bytes, peak bytes and process RSS once
 per phase and endpoint. Preserve
 the owner-lifetime, refusal and replay-parity controls at both endpoints.
 
-Build the candidate bench and heap probe, start one result session, then run
+Build the candidate bench and owner probe, start one result session, then run
 the complete endpoint matrix:
 
 ```sh
@@ -153,7 +153,7 @@ ix-build run --ticket QSL-5081 --class block -- \
   build-bench target/package-candidate-bench
 ix-build run --ticket QSL-5081 --class block -- \
   cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
-  build-probe target/package-candidate-probe
+  build-owner-probe target/package-candidate-probe
 ix-build run --ticket QSL-5081 --class block -- \
   cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
 ix-build run --ticket QSL-5081 --class block -- \
@@ -165,8 +165,12 @@ ix-build run --ticket QSL-5081 --class block -- \
 The candidate runner uses Criterion quick mode for each independent timing
 round. A long cell may execute only once within a round. Use the median across
 rounds for the wall-time observation.
-The probe's live-byte fields are net allocator changes from the start of the
-phase. Replay can report a negative change when it releases prepared input.
+The candidate owner probe reports total live tracked bytes and the live bytes
+at the co-resident peak in allocation-owner order. Process RSS also includes
+untracked memory. Separate stage samples report evaluation-view construction,
+request decoding, replay execution and worker envelope construction and
+reconstruction. The worker envelope uses the timed function fixture, while
+the observed-temporal request supplies the replay stages.
 
 The candidate report requires three wall-time observations and one memory
 observation for each of the six cells in one live session. It prints each Criterion estimate,

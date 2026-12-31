@@ -29,7 +29,7 @@ use fsl_package_base::{
     TemporalClockSelection,
 };
 use fsl_package_base::{EmissionGraph, EmissionIdentity};
-use fsl_package_read::source_read::{resolve_clause_root, AdmittedPackageRead};
+use fsl_package_read::source_read::{resolve_clause_root, AdmittedPackageRead, ClauseRootRead};
 use fsl_package_read::{
     resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, ClauseRootUnresolved,
     ImportViewRefusal,
@@ -122,10 +122,8 @@ impl ClauseIdentity {
         .flatten()
         .ok_or_else(undeclared)?;
         let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)?;
-        let triple = OccurrenceKey::new(
-            key,
-            filament_exact::Origin::construct(role, row.occurrence),
-        );
+        let triple =
+            OccurrenceKey::new(key, filament_exact::Origin::construct(role, row.occurrence));
         let root = resolve_clause_root(package, &triple, bounds, storage)??;
         Ok(Self {
             occurrence: root.occurrence().clone(),
@@ -195,7 +193,12 @@ impl ClauseIdentity {
         storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, &[], bounds, storage, || {
-            Ok(IdentityRead::Held(read.admitted()))
+            if !std::ptr::eq(read.source(), package) {
+                return Err(ClauseRootRefusal::Package(
+                    "the strict read belongs to a different source package".to_owned(),
+                ));
+            }
+            Ok(IdentityRead::Held(read.root_lookup()))
         })
     }
 
@@ -295,9 +298,13 @@ impl ClauseIdentity {
                         .collect(),
                 })
             }
-            RootLookup::Admitted(package) => {
-                resolve_clause_root(package, &triple, bounds, storage)??
-            }
+            RootLookup::Admitted {
+                owner: Some(read), ..
+            } => read.clause_root(&triple, bounds)??,
+            RootLookup::Admitted {
+                package,
+                owner: None,
+            } => resolve_clause_root(package, &triple, bounds, storage)??,
         };
         Ok(Self {
             occurrence: root.occurrence().clone(),
@@ -310,7 +317,7 @@ impl ClauseIdentity {
 /// The strict read a root lookup runs on.
 enum IdentityRead<'a> {
     /// One the caller holds.
-    Held(&'a CheckedPackageV2),
+    Held(ClauseRootRead<'a>),
     /// This lookup's own read-back, with the library name it is recorded under.
     Own(AdmittedPackages, LibraryName),
     /// Final emitted declaration identity only, never an admitted view.
@@ -318,7 +325,10 @@ enum IdentityRead<'a> {
 }
 
 enum RootLookup<'a> {
-    Admitted(&'a CheckedPackageV2),
+    Admitted {
+        package: &'a CheckedPackageV2,
+        owner: Option<ClauseRootRead<'a>>,
+    },
     Retained(&'a EmissionIdentity),
 }
 
@@ -330,10 +340,16 @@ impl IdentityRead<'_> {
         occurrence: &OccurrenceKey,
     ) -> Result<RootLookup<'_>, ClauseRootRefusal> {
         match self {
-            Self::Held(package) => Ok(RootLookup::Admitted(package)),
+            Self::Held(read) => Ok(RootLookup::Admitted {
+                package: read.admitted(),
+                owner: Some(*read),
+            }),
             Self::Own(admitted, library) => admitted
                 .package(library)
-                .map(RootLookup::Admitted)
+                .map(|package| RootLookup::Admitted {
+                    package,
+                    owner: None,
+                })
                 .ok_or_else(|| {
                     ClauseRootRefusal::Package("the read recorded no package".to_owned())
                 }),
@@ -363,7 +379,7 @@ fn read_for_run<'a>(
     storage: &StorageBudget,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     let held = simulation.input.source_read.and_then(|read| {
-        read.admitted_for(
+        read.read_for(
             package,
             simulation.packages,
             temporal_clock_selections,
@@ -521,7 +537,7 @@ impl StateGraphIdentity {
         storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(claim, bounds, storage, || {
-            Ok(IdentityRead::Held(read.admitted()))
+            Ok(IdentityRead::Held(read.root_lookup()))
         })
     }
 
@@ -572,7 +588,7 @@ impl StateGraphIdentity {
                     over: identity.over().cloned(),
                 })
             }
-            RootLookup::Admitted(package) => {
+            RootLookup::Admitted { package, .. } => {
                 resolve_state_graph_root(package, triple, bounds, storage)?
                     .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??
             }
@@ -642,7 +658,7 @@ impl ClauseHyperIdentity {
         storage: &StorageBudget,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, bounds, storage, || {
-            Ok(IdentityRead::Held(read.admitted()))
+            Ok(IdentityRead::Held(read.root_lookup()))
         })
     }
 
@@ -682,7 +698,7 @@ impl ClauseHyperIdentity {
         let read = read()?;
         let root = match read.lookup(EmissionIdentityKind::Hyper, &occurrence)? {
             RootLookup::Retained(_) => return Ok(Self { occurrence }),
-            RootLookup::Admitted(package) => {
+            RootLookup::Admitted { package, .. } => {
                 resolve_hyper_root(package, &occurrence, bounds, storage)?
                     .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?
             }
@@ -748,18 +764,14 @@ fn temporal_clause_has_reference_literal(
         let aggregate_has_literal = if body_has_literal {
             false
         } else if let Some(conditions) = node
-                .aggregates()
-                .get(&atom.index())
-                .map(|aggregate| aggregate.read())
+            .aggregates()
+            .get(&atom.index())
+            .map(|aggregate| aggregate.read())
         {
-            let conditions = [
-                conditions.value,
-                conditions.filter,
-                conditions.predicate,
-            ]
-            .into_iter()
-            .flatten()
-            .chain([conditions.threshold]);
+            let conditions = [conditions.value, conditions.filter, conditions.predicate]
+                .into_iter()
+                .flatten()
+                .chain([conditions.threshold]);
             let mut found = false;
             for (root, _) in conditions {
                 bounds.poll()?;

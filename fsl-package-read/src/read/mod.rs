@@ -392,7 +392,7 @@ pub fn read_v2(
             } = staged.into_value();
             Read::Verified {
                 package,
-                source_map,
+                source_map: Arc::unwrap_or_clone(source_map),
                 effective_limits,
                 admitted,
                 timed_models,
@@ -440,9 +440,10 @@ pub(crate) fn source_region(region: &CheckedSourceRegion) -> Result<SourceRegion
     )?)
 }
 
-fn occurrence(
+fn occurrence<'a>(
     graph: &WireGraph,
-    entry: &CheckedSourceMapEntry,
+    entry: &'a CheckedSourceMapEntry,
+    labels: &mut fsl_package_base::internal::source::SourceTextIndex<'a>,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Result<(OccurrenceKey, Vec<SourceRegion>), SourceMapDefect>, filament_exact::Stop> {
@@ -456,7 +457,10 @@ fn occurrence(
     Ok(entry
         .regions
         .iter()
-        .map(source_region)
+        .map(|region| {
+            let reference = labels.reference(&region.source)?;
+            Ok(SourceRegion::new(reference, region.start, region.end)?)
+        })
         .collect::<Result<_, _>>()
         .map(|regions| (OccurrenceKey::new(node, origin), regions)))
 }
@@ -535,8 +539,9 @@ fn package_source_map(
     storage: &filament_exact::StorageBudget,
 ) -> Result<Result<PackageSourceMap, SourceMapDefect>, filament_exact::Stop> {
     let mut occurrences = Vec::new();
+    let mut labels = fsl_package_base::internal::source::SourceTextIndex::default();
     for entry in entries {
-        match occurrence(graph, entry, bounds, storage)? {
+        match occurrence(graph, entry, &mut labels, bounds, storage)? {
             Ok(occurrence) => occurrences.push(occurrence),
             Err(defect) => return Ok(Err(defect)),
         }
@@ -614,7 +619,7 @@ pub struct V2Read {
     /// The package source map (ADR-013 O-12), read from the wire's
     /// `source_map`.
     #[doc(hidden)]
-    pub source_map: PackageSourceMap,
+    pub source_map: Arc<PackageSourceMap>,
     /// The ceilings this read enforced: the caller's [`V2ReadLimits`] as
     /// given.
     #[doc(hidden)]
@@ -796,7 +801,7 @@ pub fn read_checked_package_v2_at(
                 }
                 Ok(view) => Ok(Staged::new(V2Read {
                     package: view,
-                    source_map,
+                    source_map: Arc::new(source_map),
                     effective_limits: limits,
                     admitted: Arc::from(package),
                     timed_models,

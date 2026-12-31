@@ -265,8 +265,40 @@ fn visit_original_pair<E>(
     visit(LiteralKind::Text, node)
 }
 
-/// A node body as the final encode holds it.
-pub(super) enum StreamingBody<'a> {
+/// A typed node body borrowed until the canonical encoder reaches its row.
+pub(super) struct StreamingBody<'a> {
+    pub(super) term: &'a CheckedTerm,
+    pub(super) view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
+    pub(super) type_kinds: &'a std::collections::BTreeMap<CheckedNodeId, LiteralKind>,
+    pub(super) admission: Admission<'a>,
+    pub(super) refusal: &'a std::cell::OnceCell<EmitRefusal>,
+}
+
+impl Encode for StreamingBody<'_> {
+    #[implements("FSpec-FR-322-AC-553", "NFR-141-AC-29")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        let body = prepare_body(self.term, self.view, self.type_kinds, self.admission).map_err(
+            |refusal| {
+                let _ = self.refusal.set(refusal);
+                filament_canonical::Error::Internal {
+                    invariant: "typed node body preparation failed",
+                }
+            },
+        )?;
+        let result = body.encode_into(writer);
+        if let PreparedBody::Correspondence { stop, .. } = body {
+            if let Some(stop) = stop.into_inner() {
+                let _ = self.refusal.set(stop.into());
+            }
+        }
+        result
+    }
+}
+
+enum PreparedBody<'a> {
     /// The canonical bytes of a typed term. The bytes are a small part of
     /// the typed term's heap, and the encoder splices them without opening
     /// an object per nested term.
@@ -284,32 +316,32 @@ pub(super) enum StreamingBody<'a> {
 }
 
 #[implements("FSpec-FR-322-AC-553", "NFR-141-AC-29")]
-pub(super) fn streaming_body<'a>(
-    mut term: CheckedTerm,
+fn prepare_body<'a>(
+    term: &CheckedTerm,
     view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
     type_kinds: &std::collections::BTreeMap<CheckedNodeId, LiteralKind>,
     admission: Admission<'_>,
-) -> Result<StreamingBody<'a>, EmitRefusal> {
+) -> Result<PreparedBody<'a>, EmitRefusal> {
     let Some(view) = view else {
         return if matches!(term, CheckedTerm::ModelCorrespondence { .. }) {
             Err(fsl_package_base::EmitRefusal::SourceMapInvariant)
         } else {
-            canonical_term(term).map(StreamingBody::Encoded)
+            canonical_term(term).map(PreparedBody::Encoded)
         };
     };
-    let CheckedTerm::ModelCorrespondence { literal_types, .. } = &mut term else {
+    let CheckedTerm::ModelCorrespondence { literal_types, .. } = term else {
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     };
-    let mut types = std::mem::take(literal_types)
-        .into_iter()
+    let mut types = literal_types
+        .iter()
         .map(|id| {
             let kind = type_kinds
-                .get(&id)
+                .get(id)
                 .copied()
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             let encoded =
-                filament_canonical::to_vec(&id, filament_canonical::Limits::new(u64::MAX))?;
-            Ok((encoded, id, kind))
+                filament_canonical::to_vec(id, filament_canonical::Limits::new(u64::MAX))?;
+            Ok((encoded, id.clone(), kind))
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
     types.sort_by(|left, right| left.0.cmp(&right.0));
@@ -321,7 +353,7 @@ pub(super) fn streaming_body<'a>(
         ordered_ids.push(id);
         type_refs.push((kind, type_ref));
     }
-    Ok(StreamingBody::Correspondence {
+    Ok(PreparedBody::Correspondence {
         literal_types: ordered_ids,
         type_refs,
         view,
@@ -331,26 +363,15 @@ pub(super) fn streaming_body<'a>(
     })
 }
 
-/// `term`'s canonical bytes, releasing the term. The package ceiling is the
-/// final encode's, which counts these bytes where it splices them.
+/// `term`'s canonical bytes. The final encoder applies the package ceiling
+/// when it splices the bytes.
 #[implements("NFR-141-AC-29")]
-fn canonical_term(term: CheckedTerm) -> Result<CanonicalValue, EmitRefusal> {
-    let bytes = filament_canonical::to_vec(&term, filament_canonical::Limits::new(u64::MAX))?;
-    drop(term);
+fn canonical_term(term: &CheckedTerm) -> Result<CanonicalValue, EmitRefusal> {
+    let bytes = filament_canonical::to_vec(term, filament_canonical::Limits::new(u64::MAX))?;
     CanonicalValue::new(&bytes, u64::MAX).map_err(encoding)
 }
 
-impl StreamingBody<'_> {
-    /// The kernel stop that ended an encode of this body, if one did.
-    pub(super) fn stopped(&self) -> Option<&Stop> {
-        match self {
-            Self::Encoded(_) => None,
-            Self::Correspondence { stop, .. } => stop.get(),
-        }
-    }
-}
-
-impl Encode for StreamingBody<'_> {
+impl Encode for PreparedBody<'_> {
     #[implements("FSpec-FR-322-AC-553")]
     fn encode_into<S: Sink + ?Sized>(
         &self,

@@ -619,7 +619,7 @@ fn a_source_enum_and_member_carry_structural_ids_path_and_source_owner() {
 /// the typed nodes spell exactly what the emitted bytes record, for a package
 /// with a declared function and clause functions (ids that hold operand
 /// slots), so a replay compares one id form on both sides.
-#[trace("FR-098-AC-34", "TC-1784")]
+#[trace("FR-098-AC-34", "TC-1784", "NFR-160-AC-5")]
 #[test]
 fn function_check_modes_spell_the_ids_the_emitted_bytes_record() {
     let emission = emit(&acme_dispatch_package("Order/count"));

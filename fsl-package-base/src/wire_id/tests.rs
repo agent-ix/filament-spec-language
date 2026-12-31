@@ -3,6 +3,26 @@ use super::*;
 use filament_exact::{RankedNode, RankedSegment};
 use ix_trace_rs::trace;
 
+#[trace("NFR-160-AC-2")]
+#[test]
+fn dense_operand_ranges_preserve_empty_rows_and_adjacent_holders() {
+    let table = OperandRows::try_from_rows(&[
+        Vec::new(),
+        vec![CheckedOperandEntry::Node(0), CheckedOperandEntry::Node(2)],
+        Vec::new(),
+        vec![CheckedOperandEntry::Node(1)],
+    ])
+    .expect("operand ranges fit");
+    assert_eq!(table.get(0), Some([].as_slice()));
+    assert_eq!(
+        table.get(1),
+        Some([CheckedOperandEntry::Node(0), CheckedOperandEntry::Node(2)].as_slice())
+    );
+    assert_eq!(table.get(2), Some([].as_slice()));
+    assert_eq!(table.get(3), Some([CheckedOperandEntry::Node(1)].as_slice()));
+    assert_eq!(table.get(4), None);
+}
+
 fn limits_cell() -> &'static (filament_exact::Bounds, filament_exact::StorageBudget) {
     static LIMITS: std::sync::OnceLock<(filament_exact::Bounds, filament_exact::StorageBudget)> =
         std::sync::OnceLock::new();

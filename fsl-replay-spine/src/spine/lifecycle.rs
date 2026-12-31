@@ -74,8 +74,8 @@ use ix_trace_rs::implements;
 
 use super::subject::StaticSubjectInput;
 use super::{
-    region, CompileRefusal, DependencyInput, ImportRefusal, NestedRefusal, SpineLimits,
-    SuppliedLibrary, UnitListRefusal,
+    region, CompileRefusal, DependencyInput, ImportRefusal, LibraryUnit, NestedRefusal, SpineLimits,
+    UnitListRefusal,
 };
 use super::{BuildProvenance, CheckRefusals, StaticSubject, SubjectUnavailable};
 
@@ -4054,7 +4054,7 @@ enum Selected<'a> {
     /// A library compiled earlier in this closure, reused.
     Reused(LibraryName, Arc<ResolvedLibrary>),
     /// The supplied library to compile.
-    Compile(LibraryName, &'a [Arc<SuppliedLibrary>]),
+    Compile(LibraryName, &'a [LibraryUnit]),
 }
 
 /// The frame the walk is in: the innermost library, or the unit itself when
@@ -4142,7 +4142,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
     /// compile's extension catalog (FR-354 steps 1 and 2); none without one.
     fn library_extensions(
         &mut self,
-        supplied: &SuppliedLibrary,
+        supplied: &LibraryUnit,
     ) -> Result<HeldExtensions, Box<CompileRefusal>> {
         let Some(catalog) = self.extension_catalog else {
             return Ok(HeldExtensions::default());
@@ -4165,7 +4165,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
     fn begin_library(
         &mut self,
         identity: LibraryName,
-        supplied: &[Arc<SuppliedLibrary>],
+        supplied: &[LibraryUnit],
     ) -> Result<Library, Box<CompileRefusal>> {
         let (limits, cancel, packages) = (self.limits, self.cancel, self.packages);
         if supplied.is_empty() {

@@ -3,7 +3,36 @@
 
 use crate::Emission;
 use alloc::{string::String, vec::Vec};
+use filament_contract_model::CheckedSourceRef;
 use filament_exact::NodeKey;
+use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
+use ix_trace_rs::implements;
+use std::collections::btree_map::{BTreeMap, Entry};
+
+/// The text backing built while a single package's source rows are visited.
+/// Each source reference shares the validated label offsets and allocation.
+#[derive(Default)]
+pub struct SourceTextIndex<'a>(BTreeMap<&'a CheckedSourceRef, RawSourceRef>);
+
+impl<'a> SourceTextIndex<'a> {
+    /// Share the validated labels for this source in the current package map.
+    ///
+    /// # Errors
+    /// Returns the first empty source label if either label is empty.
+    #[implements("NFR-160-AC-2")]
+    pub fn reference(
+        &mut self,
+        source: &'a CheckedSourceRef,
+    ) -> Result<RawSourceRef, InvalidProvenance> {
+        let entry = match self.0.entry(source) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                entry.insert(RawSourceRef::new(&*source.authority, &*source.identity)?)
+            }
+        };
+        Ok(entry.clone())
+    }
+}
 
 /// A protocol's result from checked-package emission (FR-383).
 #[derive(Debug)]

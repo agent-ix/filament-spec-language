@@ -212,7 +212,7 @@ pub(super) trait GraphProvision: KeyWork {
     ) -> Result<(), Self::Error>;
 }
 
-pub(super) trait RowProvision: GraphProvision {
+pub(super) trait RowProvision: GraphProvision<Error: From<TryReserveError> + From<Stop>> {
     fn compare_ids(
         &mut self,
         left: &CheckedNodeId,
@@ -250,30 +250,28 @@ pub(super) trait RowProvision: GraphProvision {
         })
     }
 
+    fn admit_row_slot<T>(&mut self) -> Result<(), Self::Error>;
+
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn copy_row(
-        &mut self,
-        row: &[CheckedOperandEntry],
-    ) -> Result<Vec<CheckedOperandEntry>, Self::Error> {
-        let mut result = Vec::new();
+    fn admit_row(&mut self, row: &[CheckedOperandEntry]) -> Result<(), Self::Error> {
         for entry in row {
             self.work()?;
-            self.room(&mut result)?;
-            result.push(match entry {
-                CheckedOperandEntry::Node(index) => CheckedOperandEntry::Node(*index),
-                CheckedOperandEntry::Dependency(CheckedDependencyOperand { package, node }) => {
-                    CheckedOperandEntry::Dependency(CheckedDependencyOperand {
-                        package: self.shared_text(package)?,
-                        node: *node,
-                    })
-                }
-            });
+            self.admit_row_slot::<CheckedOperandEntry>()?;
+            if let CheckedOperandEntry::Dependency(dependency) = entry {
+                self.shared_text(&dependency.package)?;
+            }
         }
-        Ok(result)
+        // Keep the original logical charge for every node's row descriptor.
+        self.admit_row_slot::<Vec<CheckedOperandEntry>>()
     }
 }
 
 impl RowProvision for CallerKey<'_> {
+    fn admit_row_slot<T>(&mut self) -> Result<(), Self::Error> {
+        self.work()?;
+        self.storage(std::mem::size_of::<T>())
+    }
+
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn compare_ids(
         &mut self,
@@ -421,7 +419,7 @@ fn build_with_indices<'a, P: GraphProvision>(
         index,
         ordered_index,
         slots: SlotIndex::default(),
-        rows: Vec::new(),
+        rows: super::OperandRows::default(),
     })
 }
 
@@ -893,10 +891,9 @@ pub(super) fn with_rows<'a, P: RowProvision>(
     }
     let mut graph = build(resolved.iter(), provision)?;
     for row in rows {
-        let row = provision.copy_row(row)?;
-        provision.room(&mut graph.rows)?;
-        graph.rows.push(row);
+        provision.admit_row(row)?;
     }
+    graph.rows = super::OperandRows::try_from_rows(rows)?;
     graph.slots = SlotIndex::Caller(Vec::new());
     for (position, id) in borrowed.into_iter().enumerate() {
         let mut holds_slot = false;

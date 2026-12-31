@@ -364,7 +364,7 @@ fn region(source: &RawSourceRef, span: Span) -> Option<SourceRegion> {
 /// FR-307): its identity and its source unit. A library is identified by
 /// its [`fsl_semantics::library::LibraryName`].
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SuppliedLibrary {
+pub struct SuppliedLibrary<Bytes = Vec<u8>> {
     /// The library identity, a non-empty string (ADR-015 D-3).
     pub identity: String,
     /// The source's four FR-001 labels.
@@ -372,18 +372,31 @@ pub struct SuppliedLibrary {
     /// The source's display path; only displayed, never opened.
     pub path: String,
     /// The source bytes.
-    pub bytes: Vec<u8>,
+    pub bytes: Bytes,
+}
+
+type LibraryUnit = Arc<SuppliedLibrary<Arc<Vec<u8>>>>;
+
+impl SuppliedLibrary {
+    fn into_shared(self) -> SuppliedLibrary<Arc<Vec<u8>>> {
+        SuppliedLibrary {
+            identity: self.identity,
+            source: self.source,
+            path: self.path,
+            bytes: Arc::new(self.bytes),
+        }
+    }
 }
 
 /// The dependency input of one compile (ADR-015 D-1): at most one supplied
 /// library per library identity, each source with its own owner.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DependencyInput {
-    libraries: BTreeMap<LibraryName, Arc<SuppliedLibrary>>,
+    libraries: BTreeMap<LibraryName, LibraryUnit>,
     /// Every source unit of each supplied library, in canonical owner order.
     /// Single-source entries also appear here so library compilation has one
     /// source of truth for its unit list.
-    library_units: BTreeMap<LibraryName, Vec<Arc<SuppliedLibrary>>>,
+    library_units: BTreeMap<LibraryName, Vec<LibraryUnit>>,
     /// FR-147/FR-099: each supplied library's own unchecked internal-list
     /// value, keyed by the library identity that owns it.
     refinement_internals: BTreeMap<LibraryName, serde_json::Value>,
@@ -398,8 +411,15 @@ impl DependencyInput {
     pub fn new(
         libraries: impl IntoIterator<Item = SuppliedLibrary>,
     ) -> Result<Self, DependencyInputRefusal> {
-        let mut held: BTreeMap<LibraryName, Arc<SuppliedLibrary>> = BTreeMap::new();
-        let mut library_units: BTreeMap<LibraryName, Vec<Arc<SuppliedLibrary>>> = BTreeMap::new();
+        Self::new_shared(libraries.into_iter().map(SuppliedLibrary::into_shared))
+    }
+
+    /// Admit library inputs whose source bytes already have immutable owners.
+    pub fn new_shared(
+        libraries: impl IntoIterator<Item = SuppliedLibrary<Arc<Vec<u8>>>>,
+    ) -> Result<Self, DependencyInputRefusal> {
+        let mut held: BTreeMap<LibraryName, LibraryUnit> = BTreeMap::new();
+        let mut library_units: BTreeMap<LibraryName, Vec<LibraryUnit>> = BTreeMap::new();
         for library in libraries {
             let Ok(identity) = LibraryName::new(library.identity.as_str()) else {
                 return Err(DependencyInputRefusal::EmptyIdentity {
@@ -440,9 +460,21 @@ impl DependencyInput {
     /// list. Every unit must name `identity`; units are sorted in canonical
     /// authority and identity order before the package is checked.
     pub fn with_library_units(
+        self,
+        identity: &str,
+        units: Vec<SuppliedLibrary>,
+    ) -> Result<Self, DependencyInputRefusal> {
+        self.with_shared_library_units(
+            identity,
+            units.into_iter().map(SuppliedLibrary::into_shared).collect(),
+        )
+    }
+
+    /// Admit the complete source list without copying its immutable bytes.
+    pub fn with_shared_library_units(
         mut self,
         identity: &str,
-        mut units: Vec<SuppliedLibrary>,
+        mut units: Vec<SuppliedLibrary<Arc<Vec<u8>>>>,
     ) -> Result<Self, DependencyInputRefusal> {
         if units.is_empty() {
             return Err(DependencyInputRefusal::EmptyLibraryUnits {
@@ -514,7 +546,7 @@ impl DependencyInput {
     }
 
     /// All supplied source units for `identity`, in canonical owner order.
-    pub(crate) fn source_units(&self, identity: &LibraryName) -> Option<&[Arc<SuppliedLibrary>]> {
+    pub(crate) fn source_units(&self, identity: &LibraryName) -> Option<&[LibraryUnit]> {
         self.library_units.get(identity).map(Vec::as_slice)
     }
 

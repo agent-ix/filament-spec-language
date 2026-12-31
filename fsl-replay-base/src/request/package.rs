@@ -75,21 +75,42 @@ impl ReplayPackage {
     /// Read one complete raw JSON document under the caller's byte ceiling.
     /// This checks JSON syntax only, not the checked-package contract.
     pub fn read(bytes: &[u8], max_input_bytes: u64) -> Result<Self, ReadError> {
+        Self::read_with_owner(bytes, max_input_bytes, |bytes| {
+            let mut retained = Vec::new();
+            retained
+                .try_reserve(bytes.len())
+                .map_err(|_| ReadError::Allocation {
+                    requested: bytes.len(),
+                })?;
+            retained.extend_from_slice(bytes);
+            Ok(Arc::new(retained))
+        })
+    }
+
+    /// Read emitted JSON independently and retain its original byte allocation.
+    #[implements("NFR-160-AC-2")]
+    pub fn read_emitted(
+        package: &fsl_package_base::EmittedPackage,
+        max_input_bytes: u64,
+    ) -> Result<Self, ReadError> {
+        Self::read_with_owner(package.bytes(), max_input_bytes, |_| {
+            Ok(package.shared_bytes())
+        })
+    }
+
+    fn read_with_owner(
+        bytes: &[u8],
+        max_input_bytes: u64,
+        retain: impl FnOnce(&[u8]) -> Result<Arc<Vec<u8>>, ReadError>,
+    ) -> Result<Self, ReadError> {
         let full = filament_canonical::read(bytes, max_input_bytes)?;
         let functions = Self::function_records(&full);
         let document = retained_members(&full, bytes.len())?;
         drop(full);
-        let mut retained = Vec::new();
-        retained
-            .try_reserve(bytes.len())
-            .map_err(|_| ReadError::Allocation {
-                requested: bytes.len(),
-            })?;
-        retained.extend_from_slice(bytes);
         Ok(Self {
             document: Arc::new(document),
             functions: Arc::new(functions),
-            bytes: Arc::new(retained),
+            bytes: retain(bytes)?,
         })
     }
 

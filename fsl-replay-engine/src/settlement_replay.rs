@@ -357,7 +357,7 @@ impl<'a> TraceReplayData<'a> {
                     }
                 };
                 (
-                    ReplayPackage::read(emission.package().bytes(), self.limits.input_bytes)
+                    ReplayPackage::read_emitted(emission.package(), self.limits.input_bytes)
                         .map_err(ReplayRefusal::PackageWireRead)?,
                     dependencies,
                     bytes,

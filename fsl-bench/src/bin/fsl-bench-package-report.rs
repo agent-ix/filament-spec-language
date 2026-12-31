@@ -328,7 +328,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             .map_err(io::Error::other)?;
             Ok(())
         }
-        command @ ("build-bench" | "build-probe") => {
+        command @ ("build-bench" | "build-probe" | "build-owner-probe") => {
             let target = required_path(&mut arguments, "artifact target directory")?;
             let (cargo_args, name, kind, filename) = if command == "build-bench" {
                 (
@@ -336,6 +336,16 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
                     "package",
                     TargetKind::Bench,
                     "package-bench-executable",
+                )
+            } else if command == "build-owner-probe" {
+                (
+                    &[
+                        "--release", "-p", "fsl-bench", "--features", "writer-owner-profile,counters",
+                        "--bin", "writer-owner-profile",
+                    ][..],
+                    "writer-owner-profile",
+                    TargetKind::Bin,
+                    "package-owner-probe-executable",
                 )
             } else {
                 (
@@ -501,7 +511,7 @@ fn run_candidate(
         return Err("refusing to overwrite the existing candidate result file".to_owned());
     }
     let bench = recorded_artifact(bench_target, "package-bench-executable")?;
-    let probe = recorded_artifact(probe_target, "package-probe-executable")?;
+    let probe = recorded_artifact(probe_target, "package-owner-probe-executable")?;
     let criterion_home = result_path.with_extension("criterion");
     if let Some(parent) = criterion_home.parent() {
         fs::create_dir_all(parent)
@@ -625,9 +635,51 @@ fn report_candidate(results: &CandidateResults) -> Result<(), String> {
             if let Some(temporal) = temporal {
                 println!("candidate temporal-clause-observation models={models} host={} profile={} output={temporal}", results.host, results.build_profile);
             }
+            for stage in candidate_stages(axis) {
+                let samples = results
+                    .rounds
+                    .iter()
+                    .map(|round| stage_wall_time(&round.axes[&axis][&size], stage, size))
+                    .collect::<Result<Vec<_>, _>>()?;
+                println!("candidate stage={stage} models={models} wall_observations_ms={samples:?} median_ms={:.6}", median(&samples));
+            }
+            for line in output.lines().filter(|line| {
+                line.starts_with("candidate-stage-owner ")
+                    || line.starts_with("worker-transport-size ")
+                    || line.starts_with("owner_order=")
+                    || line.starts_with("owner-at-peak ")
+                    || line.starts_with("clause-root-reuse ")
+            }) {
+                println!("{line}");
+            }
         }
     }
     Ok(())
+}
+
+fn candidate_stages(axis: Axis) -> &'static [&'static str] {
+    match axis {
+        Axis::OverlapRead => &["evaluation-view", "private-transport"],
+        Axis::OverlapReplay => &["request-decode", "replay-execution"],
+        _ => &[],
+    }
+}
+
+fn stage_wall_time(
+    measurement: &Measurement<CriterionEstimate>,
+    stage: &str,
+    size: usize,
+) -> Result<f64, String> {
+    let prefix = format!("candidate-stage phase={stage} M={size} wall_ms=");
+    measurement
+        .output
+        .as_deref()
+        .into_iter()
+        .flat_map(str::lines)
+        .find_map(|line| line.strip_prefix(&prefix))
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or_else(|| format!("missing {stage} M={size} candidate timing"))
 }
 
 fn validate_candidate_round(round: &RoundResult) -> Result<(), String> {
@@ -640,13 +692,68 @@ fn validate_candidate_round(round: &RoundResult) -> Result<(), String> {
         for size in OVERLAP_SIZES {
             candidate_measurement(&round.axes, axis, size, "timing")
                 .map_err(|error| format!("round {}: {error}", round.number))?;
+            for stage in candidate_stages(axis) {
+                stage_wall_time(&round.axes[&axis][&size], stage, size)?;
+            }
             if round.number != 1 {
                 continue;
             }
             let output =
                 candidate_measurement(&round.overlap_probe_output, axis, size, "owner probe")?;
-            candidate_probe_lines(output, axis, size)?;
+            let (phase, temporal) = candidate_probe_lines(output, axis, size)?;
+            validate_owner_peak(output, phase, "phase_peak_bytes")?;
+            if let Some(temporal) = temporal {
+                validate_owner_peak(output, temporal, "temporal_phase_peak_bytes")?;
+            }
+            for stage in candidate_stages(axis) {
+                let prefix = format!("candidate-stage-owner phase={stage} M={size} ");
+                let line = output
+                    .lines()
+                    .find(|line| line.starts_with(&prefix))
+                    .ok_or_else(|| format!("missing {stage} M={size} owner observation"))?;
+                validate_probe_line(line, "phase_live_bytes", "phase_peak_bytes")?;
+                validate_owner_peak(output, line, "phase_peak_bytes")?;
+            }
+            if axis == Axis::OverlapRead {
+                let prefix = format!("clause-root-reuse M={size} ");
+                let reuse = output
+                    .lines()
+                    .find(|line| line.starts_with(&prefix))
+                    .ok_or_else(|| format!("missing M={size} clause-root reuse observation"))?;
+                if output_metric(reuse, "cold_graph_builds")? < 1.0
+                    || output_metric(reuse, "warm_graph_builds")? != 0.0
+                    || output_metric(reuse, "hits")? < 1.0
+                {
+                    return Err(format!(
+                        "M={size} clause-root reuse did not avoid graph reconstruction"
+                    ));
+                }
+            }
         }
+    }
+    Ok(())
+}
+
+fn validate_owner_peak(probe: &str, phase: &str, peak_metric: &str) -> Result<(), String> {
+    let (label, _) = phase
+        .split_once(" wall_ms=")
+        .ok_or_else(|| format!("missing owner phase label: {phase}"))?;
+    let prefix = format!("owner-at-peak {label} live_at_peak=");
+    let vector = probe
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix))
+        .ok_or_else(|| format!("missing owner split for {label}"))?;
+    let owner_bytes: Vec<u64> = serde_json::from_str(vector)
+        .map_err(|error| format!("invalid owner split for {label}: {error}"))?;
+    let sum = owner_bytes
+        .iter()
+        .try_fold(0_u64, |total, bytes| total.checked_add(*bytes));
+    if owner_bytes.is_empty()
+        || sum.map(|bytes| bytes as f64) != Some(output_metric(phase, peak_metric)?)
+    {
+        return Err(format!(
+            "owner split does not account for the co-resident peak for {label}"
+        ));
     }
     Ok(())
 }
@@ -1346,13 +1453,19 @@ fn run_side_round(
                 .env("CRITERION_HOME", criterion_home);
             if candidate_timing {
                 eprintln!("candidate round={number} timing {axis} M={size}");
-                command.args(["--quick", "--noplot"]);
+                command
+                    .args(["--quick", "--noplot"])
+                    .env("FSL_PACKAGE_CANDIDATE_STAGES", "1");
             }
             let output = command.output();
             let result = match output {
                 Ok(output) if output.status.success() => {
                     criterion_estimate(criterion_home, axis, size, &baseline)
-                        .map(Measurement::success)
+                        .map(|estimate| Measurement {
+                            output: candidate_timing
+                                .then(|| String::from_utf8_lossy(&output.stdout).into_owned()),
+                            ..Measurement::success(estimate)
+                        })
                         .unwrap_or_else(|error| {
                             Measurement::failure(error, String::from_utf8_lossy(&output.stdout))
                         })
@@ -1441,7 +1554,11 @@ fn run_side_round(
                 );
                 continue;
             };
-            let output = Command::new(probe)
+            let mut command = Command::new(probe);
+            if candidate_timing {
+                command.env("FSL_PACKAGE_CANDIDATE_STAGES", "1");
+            }
+            let output = command
                 .arg("package")
                 .arg("overlap")
                 .arg(probe_axis)
@@ -2289,7 +2406,7 @@ mod tests {
         );
     }
 
-    #[trace("NFR-160-AC-1")]
+    #[trace("NFR-160-AC-1", "NFR-160-AC-4")]
     #[test]
     fn candidate_report_requires_all_endpoint_phase_observations() {
         let mut side = synthetic_side(Side::B, 1.0);
@@ -2325,6 +2442,18 @@ mod tests {
         assert!(super::report_candidate(&mismatched)
             .expect_err("a mislabelled observation is rejected")
             .contains("M=500 phase observation"));
+
+        let mut missing_stage = candidate.clone();
+        let read = missing_stage.rounds[1]
+            .axes
+            .get_mut(&Axis::OverlapRead)
+            .unwrap()
+            .get_mut(&10)
+            .unwrap();
+        read.output = None;
+        assert!(super::report_candidate(&missing_stage)
+            .expect_err("a phase timing must be present in all three rounds")
+            .contains("missing evaluation-view M=10 candidate timing"));
 
         let mut incomplete = candidate;
         incomplete.rounds.pop();
@@ -2907,13 +3036,19 @@ mod tests {
                             .map(|size| {
                                 let milliseconds =
                                     size as f64 * axis_factor * round_factor * multiplier;
+                                let stage_lines = super::candidate_stages(axis).iter().map(|stage| {
+                                    format!("candidate-stage phase={stage} M={size} wall_ms={milliseconds}\n")
+                                }).collect::<String>();
                                 (
                                     size,
-                                    Measurement::success(CriterionEstimate {
-                                        milliseconds,
-                                        ci_lower_milliseconds: milliseconds * 0.99,
-                                        ci_upper_milliseconds: milliseconds * 1.01,
-                                    }),
+                                    Measurement {
+                                        output: Some(stage_lines),
+                                        ..Measurement::success(CriterionEstimate {
+                                            milliseconds,
+                                            ci_lower_milliseconds: milliseconds * 0.99,
+                                            ci_upper_milliseconds: milliseconds * 1.01,
+                                        })
+                                    },
                                 )
                             })
                             .collect::<BTreeMap<_, _>>();
@@ -2950,16 +3085,25 @@ mod tests {
                             let heap = (size as f64 * 100.0 * round_factor * multiplier) as u64;
                             let rss = (40_000.0 * round_factor * multiplier) as u64;
                             let temporal = if matches!(axis, Axis::OverlapReplay) {
+                                let label = "temporal-clause-phase route=ClauseRunRequest::SampledTemporal trace=Timestamped";
                                 format!(
-                                    "\ntemporal-clause-phase route=ClauseRunRequest::SampledTemporal trace=Timestamped wall_ms={heap} peak_rss_kib={rss} temporal_phase_live_bytes={heap} temporal_phase_peak_bytes={heap} succeeded=true"
+                                    "\n{label} wall_ms={heap} peak_rss_kib={rss} temporal_phase_live_bytes={heap} temporal_phase_peak_bytes={heap} succeeded=true\nowner-at-peak {label} live_at_peak=[{heap}]"
                                 )
                             } else {
                                 String::new()
                             };
+                            let stages = super::candidate_stages(axis).iter().map(|stage| {
+                                let label = format!("candidate-stage-owner phase={stage} M={size}");
+                                format!("\n{label} wall_ms={heap} peak_rss_kib={rss} phase_live_bytes={heap} phase_peak_bytes={heap} succeeded=true\nowner-at-peak {label} live_at_peak=[{heap}]")
+                            }).collect::<String>();
+                            let label = format!("axis={axis} M={size} sum_additions={additions} let_bindings={bindings}");
+                            let reuse = if axis == Axis::OverlapRead {
+                                format!("\nclause-root-reuse M={size} cold_graph_builds=3 warm_graph_builds=0 hits=1")
+                            } else { String::new() };
                             (
                                 size,
                                 Measurement::success(format!(
-                                    "axis={axis} M={size} sum_additions={additions} let_bindings={bindings} phase_live_bytes={heap} phase_peak_bytes={heap} temporal_phase_peak_bytes={heap} peak_rss_kib={rss} wall_ms={heap} succeeded=true{temporal}"
+                                    "{label} wall_ms={heap} phase_live_bytes={heap} phase_peak_bytes={heap} temporal_phase_peak_bytes={heap} peak_rss_kib={rss} succeeded=true\nowner-at-peak {label} live_at_peak=[{heap}]{temporal}{stages}{reuse}"
                                 )),
                             )
                         })

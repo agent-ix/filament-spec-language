@@ -185,6 +185,11 @@ impl EmittedPackage {
         self.bytes.as_slice()
     }
 
+    /// Share the exact encoded allocation with a consumer that retains the bytes.
+    pub fn shared_bytes(&self) -> Arc<Vec<u8>> {
+        Arc::clone(&self.bytes)
+    }
+
     /// The package name these bytes declare.
     pub fn name(&self) -> &str {
         &self.identity.name

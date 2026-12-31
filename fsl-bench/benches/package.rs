@@ -7,7 +7,7 @@ use fsl_package::{read_evaluation_emission_under, EmitLimits, SourceWitnessSuppl
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::hint::black_box;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[path = "../src/criterion_filter.rs"]
 mod criterion_filter;
@@ -158,6 +158,7 @@ fn package_axes(criterion: &mut Criterion) {
 #[implements("NFR-160-AC-1")]
 fn overlap_axes(criterion: &mut Criterion) {
     let selection = criterion_filter::BenchmarkSelection::from_args(std::env::args().skip(1));
+    let stages = std::env::var_os("FSL_PACKAGE_CANDIDATE_STAGES").is_some();
     for (count, additions, bindings) in package::OVERLAP_WORKLOADS {
         let label = format!("{count}-sum{additions}-let{bindings}");
         let emit_name = format!("package/overlap/emit/{label}");
@@ -215,6 +216,9 @@ fn overlap_axes(criterion: &mut Criterion) {
                     });
                 });
                 group.finish();
+                if stages {
+                    read_stage_timings(&fixture, count, additions, bindings);
+                }
             }
         }
         if selection.includes(&replay_name) {
@@ -223,6 +227,7 @@ fn overlap_axes(criterion: &mut Criterion) {
                     .expect("separate observed replay control package builds");
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let mut group = criterion.benchmark_group("package/overlap/replay");
+            let mut phase_times = None;
             group.sample_size(10);
             group.measurement_time(Duration::from_secs(4));
             group.bench_function(BenchmarkId::from_parameter(&label), |b| {
@@ -232,34 +237,21 @@ fn overlap_axes(criterion: &mut Criterion) {
                             .expect("matched observed temporal replay request builds")
                     },
                     |(request, temporal_selections)| {
-                        let decoded = fsl_replay::decode_replay_request(request, limits);
-                        let value_limits = decoded
-                            .as_ref()
-                            .map(|request| request.value_limits())
-                            .unwrap_or(fsl_bench::world::AMPLE);
-                        let bounds = fsl_bench::route::bounds(value_limits);
-                        let mut context = fsl_bench::route::root(&bounds);
-                        let storage = fsl_bench::route::builder();
-                        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                projected_nodes:
-                                    fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                            },
-                        );
-                        let result = fsl_replay::replay(fsl_replay::ReplayJob {
-                            route: fsl_replay::ReplayRoute::Source {
-                                temporal_selections: &temporal_selections,
-                            },
-                            ..fsl_replay::ReplayJob::new(
-                                decoded,
-                                &replay_fixture.packages,
-                                limits,
-                                &mut context,
-                                &mut output_owner,
-                                &storage,
-                            )
-                        })
+                        let sample = (stages && phase_times.is_none()).then(Instant::now);
+                        let decoded = fsl_replay::decode_replay_request(request, limits)
+                            .expect("matched observed replay request decodes");
+                        let execution = sample.map(|_| Instant::now());
+                        let result = package::execute_observed_replay(
+                            decoded,
+                            &replay_fixture,
+                            limits,
+                            &temporal_selections,
+                        )
                         .expect("matched observed temporal replay succeeds");
+                        if let Some((decode, execution)) = sample.zip(execution) {
+                            phase_times =
+                                Some((execution.duration_since(decode), execution.elapsed()));
+                        }
                         assert!(
                             package::observed_temporal_replay_completed(&result),
                             "{result:?}"
@@ -270,8 +262,47 @@ fn overlap_axes(criterion: &mut Criterion) {
                 );
             });
             group.finish();
+            if let Some((decode, execution)) = phase_times {
+                phase_timing("request-decode", count, decode);
+                phase_timing("replay-execution", count, execution);
+            }
         }
     }
+}
+
+#[implements("NFR-160-AC-4")]
+fn read_stage_timings(fixture: &package::Fixture, count: usize, additions: usize, bindings: usize) {
+    let read = package::strict_read(fixture).expect("matched package strict read succeeds");
+    let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+    let storage = fsl_bench::route::builder();
+    let started = Instant::now();
+    let view = read
+        .evaluation_view(&bounds, &storage)
+        .expect("evaluation view builds");
+    phase_timing("evaluation-view", count, started.elapsed());
+    drop(view);
+    drop(read);
+
+    let unit = package::source_with_workload(count, additions, bindings);
+    let request = package::timed_replay_request(fixture, &unit, &package::invocation_reference())
+        .expect("worker transport request builds");
+    let directory = tempfile::tempdir().expect("worker transport directory");
+    let path = directory.path().join("request.json");
+    let started = Instant::now();
+    let (rebuilt, bytes) = package::worker_transport_round_trip(&path, &request)
+        .expect("worker transport preserves original evidence");
+    phase_timing("private-transport", count, started.elapsed());
+    println!(
+        "worker-transport-size M={count} fixture=TC-3321/function-replay package_bytes={} worker_envelope_bytes={bytes}",
+        rebuilt.package.bytes().len()
+    );
+}
+
+fn phase_timing(phase: &str, count: usize, elapsed: Duration) {
+    println!(
+        "candidate-stage phase={phase} M={count} wall_ms={:.6}",
+        elapsed.as_secs_f64() * 1e3
+    );
 }
 
 criterion_group!(benches, package_axes, overlap_axes);

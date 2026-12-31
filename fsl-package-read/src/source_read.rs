@@ -94,14 +94,20 @@ pub(crate) fn compound_unit_with_native(
     exact: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
     construct: impl FnOnce(
         Vec<(filament_exact::NodeKey, filament_exact::Integer)>,
-    ) -> Result<filament_exact::UnitId, crate::reader_protocol_projection::TypeError>,
+    ) -> Result<
+        filament_exact::UnitId,
+        crate::reader_protocol_projection::TypeError,
+    >,
 ) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
     use crate::reader_protocol_projection::TypeError;
     use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, CheckedTerm};
     // The plain route builds under the walk's own bounds and storage owner.
     let plain = || {
         exact.ok_or_else(|| {
-            TypeError::Fault(InternalFault::new("FR-390", "reader-type-reader-has-bounds"))
+            TypeError::Fault(InternalFault::new(
+                "FR-390",
+                "reader-type-reader-has-bounds",
+            ))
         })
     };
     let work = |units| -> Result<(), TypeError> {
@@ -313,36 +319,36 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 WitnessSupplyFailure::Fault
             }
         };
-        let rows =
-            crate::source_read::identity_rows::identity_rows(
-                &self.emission,
-                admitted,
-                bounds,
-                storage,
-            )
+        let rows = crate::source_read::identity_rows::identity_rows(
+            &self.emission,
+            admitted,
+            bounds,
+            storage,
+        )
+        .map_err(|refusal| match refusal {
+            crate::IdentityFileRefusal::Native(native) => exhausted(*native),
+            crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
+            _ => WitnessSupplyFailure::Fault,
+        })?;
+        let identities =
+            rows.selected(admitted, bounds, storage)
                 .map_err(|refusal| match refusal {
-                    crate::IdentityFileRefusal::Native(native) => exhausted(*native),
-                    crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
-                    _ => WitnessSupplyFailure::Fault,
+                    crate::IdentityJoinFailure::Witness(_) => WitnessSupplyFailure::Fault,
+                    crate::IdentityJoinFailure::Rows(denial) => WitnessSupplyFailure::Rows(denial),
                 })?;
-        let identities = rows
-            .selected(admitted, bounds, storage)
-            .map_err(|refusal| match refusal {
-                crate::IdentityJoinFailure::Witness(_) => WitnessSupplyFailure::Fault,
-                crate::IdentityJoinFailure::Rows(denial) => WitnessSupplyFailure::Rows(denial),
-            })?;
         // Identity rows already carry source tuples. Complete the selection
         // with model tuples, source units and source collection types, which
         // IR's whole-witness validation requires. Source enum rows use the
         // same identity-file join as the bytes route.
-        let join_failure = |error: filament_contract_model::ExactTypeProjectionBoundedError| match error {
-            filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) => {
-                WitnessSupplyFailure::Fault
-            }
-            filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) => {
-                WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop))
-            }
-        };
+        let join_failure =
+            |error: filament_contract_model::ExactTypeProjectionBoundedError| match error {
+                filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) => {
+                    WitnessSupplyFailure::Fault
+                }
+                filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) => {
+                    WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop))
+                }
+            };
         let identities = identities
             .with_admitted_type_rows_bounded(
                 admitted,
@@ -413,8 +419,8 @@ pub fn read_evaluation_emission<'package>(
     let mut closure = reader.admitted;
     emissions.retain(|name, _| closure.contains_key(name));
     closure.insert(identity.clone(), Arc::clone(&read.admitted));
-    let reader_nodes = reader_node_keys(&read.admitted, &bounds, &storage)
-        .map_err(|error| ImportViewRefusal::Read {
+    let reader_nodes = reader_node_keys(&read.admitted, &bounds, &storage).map_err(|error| {
+        ImportViewRefusal::Read {
             package: identity,
             refusal: Box::new(match error {
                 WireIdError::Stopped(stop) => crate::read::stopped_stage_failure(stop),
@@ -423,7 +429,8 @@ pub fn read_evaluation_emission<'package>(
                     "admitted-reader-graph-has-structural-keys",
                 )),
             }),
-        })?;
+        }
+    })?;
     let admitted_identity = LibraryName::of_package(&read.admitted);
     Ok(AdmittedPackageRead {
         source: package,
@@ -434,6 +441,7 @@ pub fn read_evaluation_emission<'package>(
         dependency_emissions: emissions,
         reader_nodes,
         identity: admitted_identity,
+        clause_roots: std::sync::Mutex::new(clause_root::ClauseRootCache::new(storage)),
     })
 }
 
@@ -445,7 +453,7 @@ pub fn read_evaluation_emission<'package>(
 #[derive(Clone, Copy)]
 pub struct SourceRead<'a> {
     source: &'a CheckedPackage,
-    admitted: &'a CheckedPackageV2,
+    roots: ClauseRootRead<'a>,
     emitted_bytes: usize,
     domain_packages: &'a ModelPackageInput,
     selections: &'a [TemporalClockSelection],
@@ -469,7 +477,7 @@ impl<'a> SourceRead<'a> {
     ) -> Self {
         Self {
             source: read.source(),
-            admitted: read.admitted(),
+            roots: read.root_lookup(),
             emitted_bytes: read.canonical_bytes().len(),
             domain_packages,
             selections,
@@ -479,7 +487,7 @@ impl<'a> SourceRead<'a> {
 
     /// The admitted package.
     pub fn admitted(&self) -> &'a CheckedPackageV2 {
-        self.admitted
+        self.roots.admitted()
     }
 
     /// The admitted package, when emitting `package` under `selections` and
@@ -489,25 +497,57 @@ impl<'a> SourceRead<'a> {
     /// limits. The native-join storage ceiling is not compared,
     /// since a node lookup performs no native join. `None` otherwise, and the
     /// caller reads its own, so each of its limits still applies.
-    pub fn admitted_for(
+    pub fn read_for(
         &self,
         package: &CheckedPackage,
         domain_packages: &ModelPackageInput,
         selections: &[TemporalClockSelection],
         emit: EmitLimits,
-    ) -> Option<&'a CheckedPackageV2> {
+    ) -> Option<ClauseRootRead<'a>> {
         let asked = fsl_package_base::internal::read_limits_with_storage(
             emit.read_limits(),
             fsl_package_base::internal::read_limit_values(&self.limits).1,
         );
         let fits = u64::try_from(self.emitted_bytes)
             .is_ok_and(|bytes| bytes <= fsl_package_base::internal::emit_limit_values(&emit).0);
-        (std::ptr::eq(self.source, package)
+        (self.has_source_owner(package)
             && std::ptr::eq(self.domain_packages, domain_packages)
             && self.selections == selections
             && self.limits == asked
             && fits)
-            .then_some(self.admitted)
+            .then_some(self.roots)
+    }
+}
+
+/// A borrowed admitted graph and the clause-root metadata scoped to it.
+#[derive(Clone, Copy)]
+pub struct ClauseRootRead<'a> {
+    admitted: &'a CheckedPackageV2,
+    cache: &'a std::sync::Mutex<clause_root::ClauseRootCache>,
+}
+
+impl<'a> ClauseRootRead<'a> {
+    /// The graph belonging to this read's cache.
+    pub fn admitted(self) -> &'a CheckedPackageV2 {
+        self.admitted
+    }
+
+    /// Resolve a temporal occurrence under this read's own storage owner.
+    ///
+    /// # Errors
+    /// Returns an unresolved occurrence (inner) or a cancellation or real
+    /// allocation stop (outer).
+    #[implements("NFR-160-AC-3")]
+    pub fn clause_root(
+        self,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<Result<ClauseRoot, ClauseRootUnresolved>, filament_exact::Stop> {
+        bounds.poll()?;
+        self.cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .resolve(self.admitted, occurrence, bounds)
     }
 }
 
@@ -527,6 +567,7 @@ pub struct AdmittedPackageRead<'package> {
     /// witness against that same admitted package on its native budget.
     dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
     reader_nodes: std::collections::HashSet<NodeKey>,
+    clause_roots: std::sync::Mutex<clause_root::ClauseRootCache>,
     /// The admitted package's identity, read from its `name()` and never
     /// from the source package (FR-940 `identity`).
     identity: LibraryName,
@@ -549,6 +590,14 @@ impl AdmittedPackageRead<'_> {
     /// callers cannot pair this read with a separately supplied byte slice.
     pub fn canonical_bytes(&self) -> &[u8] {
         self.emission.package().bytes()
+    }
+
+    /// Borrow this admitted graph and its owner-local lookup.
+    pub fn root_lookup(&self) -> ClauseRootRead<'_> {
+        ClauseRootRead {
+            admitted: self.admitted(),
+            cache: &self.clause_roots,
+        }
     }
 
     /// Borrow the original artifact and its admitted graph as one authority.
@@ -936,7 +985,7 @@ impl ClosureReader<'_> {
                 })?;
         }
         self.supply(package, &mut evidence)?;
-        read_checked_package_v2_at(
+        let mut read = read_checked_package_v2_at(
             emission.package().bytes(),
             identity.clone(),
             package.checker_record().source().clone(),
@@ -949,7 +998,14 @@ impl ClosureReader<'_> {
         .map_err(|refusal| ImportViewRefusal::Read {
             package: identity,
             refusal: Box::new(refusal),
-        })
+        })?;
+        // The strict reader has validated the complete source correspondence
+        // from the canonical bytes. Share the producer's allocation only
+        // when it represents that exact admitted correspondence.
+        if read.source_map.as_ref() == emission.source_map() {
+            read.source_map = emission.source_map_shared();
+        }
+        Ok(read)
     }
 
     /// Supply `evidence` with the admitted package of every direct selection

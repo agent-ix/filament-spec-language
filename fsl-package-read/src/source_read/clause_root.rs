@@ -24,7 +24,9 @@ use filament_contract_model::{
 
 use crate::read::unless_stopped;
 use crate::wire_id::WireGraph;
-use filament_exact::{Bounds, NodeKey, StorageBudget};
+use filament_exact::{
+    Bounds, Needed, NodeKey, PhysicalStop, Stop, StorageBox, StorageBudget, StorageLease,
+};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 
@@ -34,8 +36,27 @@ use filament_semantic_value::provenance::OccurrenceKey;
 pub struct ClauseRoot {
     occurrence: OccurrenceKey,
     over: Option<NodeKey>,
-    captures: Vec<Option<NodeKey>>,
+    captures: Option<StorageBox<RetainedCaptures>>,
 }
+
+struct RetainedCaptures {
+    keys: Vec<Option<NodeKey>>,
+    _storage: StorageLease,
+}
+
+impl std::fmt::Debug for RetainedCaptures {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.keys.fmt(formatter)
+    }
+}
+
+impl PartialEq for RetainedCaptures {
+    fn eq(&self, other: &Self) -> bool {
+        self.keys == other.keys
+    }
+}
+
+impl Eq for RetainedCaptures {}
 
 impl ClauseRoot {
     /// The identity triple `[node, "claim", ordinal]`.
@@ -53,8 +74,80 @@ impl ClauseRoot {
     /// Capture parameter identities in declaration order. An unread parameter
     /// absent from the clause's reachable graph has no identity here.
     pub fn captures(&self) -> &[Option<NodeKey>] {
-        &self.captures
+        self.captures
+            .as_ref()
+            .map_or(&[], |captures| captures.keys.as_slice())
     }
+}
+
+pub(super) struct ClauseRootCache {
+    storage: StorageBudget,
+    roots: Vec<ClauseRoot>,
+    entries_storage: Option<StorageLease>,
+}
+
+impl ClauseRootCache {
+    pub(super) fn new(storage: StorageBudget) -> Self {
+        Self {
+            storage,
+            roots: Vec::new(),
+            entries_storage: None,
+        }
+    }
+
+    pub(super) fn resolve(
+        &mut self,
+        package: &CheckedPackageV2,
+        occurrence: &OccurrenceKey,
+        bounds: &Bounds,
+    ) -> Stopped<Result<ClauseRoot, ClauseRootUnresolved>> {
+        bounds.poll()?;
+        let index = match self
+            .roots
+            .binary_search_by(|root| root.occurrence().cmp(occurrence))
+        {
+            Ok(index) => return Ok(Ok(self.roots[index].clone())),
+            Err(index) => index,
+        };
+        let root = match resolve_clause_root(package, occurrence, bounds, &self.storage)? {
+            Ok(root) => root,
+            Err(unresolved) => return Ok(Err(unresolved)),
+        };
+        if self.roots.len() == self.roots.capacity() {
+            let capacity = self
+                .roots
+                .capacity()
+                .max(2)
+                .checked_mul(2)
+                .ok_or_else(capacity_stop)?;
+            let (mut roots, lease) = admitted_vec(capacity, &self.storage)?;
+            roots.append(&mut self.roots);
+            self.roots = roots;
+            self.entries_storage = Some(lease);
+        }
+        self.roots.insert(index, root.clone());
+        Ok(Ok(root))
+    }
+}
+
+fn capacity_stop() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    })
+}
+
+fn admitted_vec<T>(capacity: usize, storage: &StorageBudget) -> Stopped<(Vec<T>, StorageLease)> {
+    let bytes = std::alloc::Layout::array::<T>(capacity)
+        .map_err(|_| capacity_stop())?
+        .size();
+    let lease = storage.reserve(u64::try_from(bytes).map_err(|_| capacity_stop())?)?;
+    let mut values = Vec::new();
+    values.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: bytes,
+        })
+    })?;
+    Ok((values, lease))
 }
 
 /// Resolve capture binders through the admitted temporal and predicate views.
@@ -65,18 +158,24 @@ fn capture_parameters(
     declaration: &filament_contract_model::CheckedNodeId,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Stopped<Result<Vec<Option<NodeKey>>, InternalFault>> {
+) -> Stopped<Result<Option<StorageBox<RetainedCaptures>>, InternalFault>> {
     use crate::checked_views::temporal_subject;
     let Ok(subject) = temporal_subject(package, declaration, bounds, storage)? else {
         return Ok(Err(NODE_ID_FAULT));
     };
-    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+    let parameters = subject.capture_parameters();
+    if parameters.is_empty() {
+        return Ok(Ok(None));
+    }
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || {
+        NODE_ID_FAULT
+    })? {
         Ok(graph) => graph,
         Err(fault) => return Ok(Err(fault)),
     };
-    let mut captures = Vec::new();
-    for parameter in subject.capture_parameters() {
-        captures.push(match parameter {
+    let (mut keys, lease) = admitted_vec(parameters.len(), storage)?;
+    for parameter in parameters {
+        keys.push(match parameter {
             Some(parameter) => {
                 match unless_stopped(graph.key(parameter, bounds, storage), || NODE_ID_FAULT)? {
                     Ok(key) => Some(key),
@@ -86,7 +185,14 @@ fn capture_parameters(
             None => None,
         });
     }
-    Ok(Ok(captures))
+    Ok(Ok(Some(StorageBox::admitted(
+        RetainedCaptures {
+            keys,
+            _storage: lease,
+        },
+        bounds,
+        storage,
+    )?)))
 }
 
 /// A lookup's stop is the caller's (outer); its result is inner.
@@ -211,11 +317,12 @@ pub fn validate_temporal_clock_selection(
 ) -> Stopped<Result<(), ClauseRootUnresolved>> {
     let stopped = std::cell::Cell::new(None);
     let checked = clock_selection(package, node, occurrence, selections, &|unit, timestamp| {
-        fsl_semantics::check::is_clock_unit_node(unit, timestamp, bounds, storage)
-            .unwrap_or_else(|stop| {
+        fsl_semantics::check::is_clock_unit_node(unit, timestamp, bounds, storage).unwrap_or_else(
+            |stop| {
                 stopped.set(Some(stop));
                 false
-            })
+            },
+        )
     });
     match stopped.into_inner() {
         Some(stop) => Err(stop),
@@ -293,7 +400,7 @@ fn root(
     node: NodeKey,
     occurrence: &CheckedOccurrence,
     over: Option<NodeKey>,
-    captures: Vec<Option<NodeKey>>,
+    captures: Option<StorageBox<RetainedCaptures>>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Stopped<ClauseRoot> {
@@ -328,7 +435,9 @@ pub fn clause_roots(
     // A hyper clause's body wrapper is a `temporal_clause` node that is no
     // clause root of its own (FR-488 "Outputs").
     let wrappers = super::hyper_wrappers(package);
-    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || {
+        NODE_ID_FAULT
+    })? {
         Ok(graph) => graph,
         Err(fault) => return Ok(Err(fault)),
     };
@@ -393,7 +502,7 @@ pub(crate) fn resolve_clause_root_base(
         triple.node().clone(),
         occurrence,
         over,
-        Vec::new(),
+        None,
         bounds,
         storage,
     )?))
