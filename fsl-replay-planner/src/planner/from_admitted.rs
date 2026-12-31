@@ -287,7 +287,7 @@ impl Work<'_> {
         let role = self.text("claim")?;
         let (bounds, storage) = (self.bounds, self.storage);
         Role::construct(role, bounds, storage)
-            .and_then(|role| Origin::construct(role, 0, bounds, storage))
+            .map(|role| Origin::construct(role, 0))
             .map_err(|stop| self.stopped(stop))
     }
     fn text_equal(&mut self, left: &str, right: &str) -> Result<bool, PackageCompositionRefusal> {

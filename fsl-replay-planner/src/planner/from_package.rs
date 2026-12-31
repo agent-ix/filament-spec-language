@@ -93,7 +93,7 @@ pub enum DeclarationRefusal {
 fn claim_origin(ordinal: u64) -> Result<Origin, DeclarationRefusal> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     Role::construct("claim".to_owned(), bounds, storage)
-        .and_then(|role| Origin::construct(role, ordinal, bounds, storage))
+        .map(|role| Origin::construct(role, ordinal))
         .map_err(DeclarationRefusal::Stopped)
 }
 

@@ -214,7 +214,7 @@ fn copy_object_reference(
     let object_type = object_type.expect("an effective id has at least one owner-chain entry");
     let (object, _object_storage) = copy_text(value.object().as_str(), exec)?;
     let object = ObjectId::construct(object, bounds, storage)?;
-    ObjectReference::construct(universe, object_type, object, bounds, storage)
+    Ok(ObjectReference::construct(universe, object_type, object))
 }
 
 /// What one checked body evaluated to.
@@ -1460,8 +1460,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         let Ok(index) = i64::try_from(index) else {
             return Ok(None);
         };
-        let member = EnumMember::construct(variant.clone(), rank, exec.bounds(), exec.builder())
-            .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+        let member = EnumMember::construct(variant.clone(), rank);
         let mut step_slots = Vec::new();
         self.reserve(&mut step_slots, 8, exec)?;
         step_slots.push(FieldValue::Present(Value::Integer(Integer::from(index))));
@@ -1697,7 +1696,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     /// A copy of `value` admitted against the route's bounds and builder.
     fn copy_value(&self, value: &Value, exec: &EvalContext<'_>) -> Result<Value, RuleStop> {
         value
-            .checked_copy(exec.bounds(), exec.builder())
+            .checked_copy(exec.bounds())
             .map_err(|stop| RuleStop::from_stop(exec, stop))
     }
 
@@ -2348,7 +2347,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     self.conforms(reference.object_type(), target, exec)?
                 }
                 _ => declared
-                    .admits(value, exec.bounds(), exec.builder())
+                    .admits(value, exec.bounds())
                     .map_err(|stop| RuleStop::from_stop(exec, stop))?,
             };
             if !admitted {

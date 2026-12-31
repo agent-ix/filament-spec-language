@@ -394,12 +394,9 @@ fn read_occurrence(value: &Value, pointer: &str) -> Result<Origin, Fault> {
         &child(pointer, "ordinal"),
     )?;
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    Role::construct(role.to_owned(), bounds, storage)
-        .map_err(|stop| wire_fault(stop, &role_pointer))
-        .and_then(|role| {
-            Origin::construct(role, ordinal, bounds, storage)
-                .map_err(|stop| wire_fault(stop, pointer))
-        })
+    let role = Role::construct(role.to_owned(), bounds, storage)
+        .map_err(|stop| wire_fault(stop, &role_pointer))?;
+    Ok(Origin::construct(role, ordinal))
 }
 
 fn read_fairness_entry(value: &Value, pointer: &str) -> Result<FairnessKey, Fault> {
