@@ -35,7 +35,7 @@ impl SeenSet {
     #[implements("FR-126-AC-34", "FR-126-AC-35")]
     pub fn reset_root_index(&mut self) -> Result<()> {
         if let (Some(keys), Some(handles), Some(index)) = (
-            &mut self.key_segment,
+            &mut self.key_segment_writer,
             &mut self.handle_segment,
             &mut self.index_segment,
         ) {
@@ -93,7 +93,7 @@ impl SeenSet {
         if roots.is_empty() || (roots.len() == 1 && journal.is_none()) {
             return Ok(());
         }
-        let (Some(keys), Some(index)) = (&mut self.key_segment, &mut self.index_segment) else {
+        let (Some(keys), Some(index)) = (&self.key_segment_writer, &mut self.index_segment) else {
             return Err(invalid_segment("seen-set", "verify"));
         };
         let segment = self.next_index_segment - 1;
