@@ -15,7 +15,7 @@ use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
-use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
+use crate::simulation::order::{expand, sorted_initial, Expanded, InitialState, OrderedSuccessor};
 use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
 use crate::simulation::{ExpansionFailure, StateFindings};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -260,6 +260,53 @@ type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, NotSimulated>;
 fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>>(
     system: &S,
     plan: SamplePlan,
+    end: impl FnMut(&S::State, &StateKey) -> bool,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    observer: impl FnMut(
+        &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
+    ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
+) -> SampleResult<S::TransitionId, S::Finding> {
+    let initial = sorted_initial(system, plan.identity.clone(), ctx)?;
+    sample_from_sorted_initial(system, plan, initial, end, expansion, observer, ctx)
+}
+
+fn sample_with_prepared_initial<
+    S: TransitionSystem,
+    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
+>(
+    system: &S,
+    plan: SamplePlan,
+    initial: &[InitialState<S::State>],
+    end: impl FnMut(&S::State, &StateKey) -> bool,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    observer: impl FnMut(
+        &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
+    ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
+) -> SampleResult<S::TransitionId, S::Finding>
+where
+    S::State: Clone,
+{
+    let initial = initial
+        .iter()
+        .map(|entry| InitialState {
+            state: entry.state.clone(),
+            key: entry.key.clone(),
+        })
+        .collect();
+    sample_from_sorted_initial(system, plan, initial, end, expansion, observer, ctx)
+}
+
+fn sample_from_sorted_initial<
+    S: TransitionSystem,
+    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
+>(
+    system: &S,
+    plan: SamplePlan,
+    mut initial: Vec<InitialState<S::State>>,
     mut end: impl FnMut(&S::State, &StateKey) -> bool,
     mut expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     mut observer: impl FnMut(
@@ -269,14 +316,13 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
     ctx: &mut EvalContext<'_>,
 ) -> SampleResult<S::TransitionId, S::Finding> {
     let SamplePlan {
-        sampler,
+        sampler: _,
         seed,
         trace_index,
         max_steps,
-        identity,
+        identity: _,
         initial: selection,
     } = plan;
-    let mut initial = sorted_initial(system, identity, ctx)?;
     if initial.is_empty() {
         return Ok(None);
     }
@@ -687,6 +733,47 @@ pub(crate) fn sample_request_prevalidated_using<
         |_, _| ObserverDecision::Continue,
         ctx,
     )
+}
+
+/// Prevalidated guided sampling with canonical initial states retained by the
+/// request. Reuses the exact FR-101 order and deduplication from `sorted_initial`.
+#[implements("FR-1074-AC-4")]
+pub(crate) fn sample_request_prevalidated_with_initial_using<
+    S: TransitionSystem,
+    R: Root,
+    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
+>(
+    system: &S,
+    request: SampleRequest<'_, R>,
+    initial: &[InitialState<S::State>],
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated>
+where
+    S::State: Clone,
+{
+    if !is_pinned_sampler(request.sampler) {
+        return Err(NotSimulated::GeneratorMismatch {
+            supplied: request.sampler.clone(),
+        });
+    }
+    sample_with_prepared_initial(
+        system,
+        SamplePlan {
+            sampler: request.sampler.clone(),
+            seed: request.seed,
+            trace_index: request.trace,
+            max_steps: request.max_steps,
+            identity: request.identity,
+            initial: InitialSelection::Cyclic,
+        },
+        initial,
+        |_, _| false,
+        expansion,
+        |_, _| ObserverDecision::Continue,
+        ctx,
+    )?
+    .ok_or(NotSimulated::EmptyInitial)
 }
 
 /// Initial-domain form of [`sample_request_prevalidated_using`].

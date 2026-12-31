@@ -279,7 +279,7 @@ use crate::simulation::explore::{
 };
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand, sorted_initial, Expanded};
+use crate::simulation::order::{expand, sorted_initial, Expanded, InitialState};
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
@@ -287,8 +287,9 @@ use crate::simulation::reduction::{
 use crate::simulation::sample::{
     sample_request, sample_request_from_initial_domain_prevalidated_using,
     sample_request_from_initial_domain_using, sample_request_observed_using,
-    sample_request_prevalidated_using, sample_request_until, sample_request_using,
-    ObservedSample, ObserverDecision, SampleObservation, SampleRequest,
+    sample_request_prevalidated_using, sample_request_prevalidated_with_initial_using,
+    sample_request_until, sample_request_using, ObservedSample, ObserverDecision,
+    SampleObservation, SampleRequest,
 };
 use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
@@ -8491,8 +8492,17 @@ pub(super) fn draw_model_sample_with_memo<'s, 'a>(
         omitted_clause,
         memo,
         &roots,
+        None,
         ctx,
     )
+}
+
+pub(super) fn prepare_model_initial_states(
+    system: &ModelSystem<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Vec<InitialState<ModelSimState>>, ModelSampleError> {
+    let view = ModelRunView::new(system, None);
+    sorted_initial(&view, identity_limits(), ctx).map_err(ModelSampleError::from)
 }
 
 /// Draw a walk with request-local rooted domains already prepared by the caller.
@@ -8507,6 +8517,7 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
     omitted_clause: Option<NodeKey>,
     memo: Option<&WalkMemo>,
     roots: &[(NodeKey, Vec<u32>, &ValueType)],
+    prepared_initial: Option<&[InitialState<ModelSimState>]>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     let mut view = ModelRunView::new(system, omitted_clause);
@@ -8542,24 +8553,31 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
         max_steps,
         identity: identity_limits(),
     };
-    let trace = match (system.initial_domain, memo) {
-        (true, Some(memo)) => sample_request_from_initial_domain_prevalidated_using(
+    let trace = match (system.initial_domain, memo, prepared_initial) {
+        (true, Some(memo), _) => sample_request_from_initial_domain_prevalidated_using(
             &view,
             request,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
             &mut *ctx,
         ),
-        (true, None) => {
+        (true, None, _) => {
             crate::simulation::sample::sample_request_from_initial_domain(&view, request, &mut *ctx)
         }
-        (false, Some(memo)) => sample_request_prevalidated_using(
+        (false, Some(memo), Some(initial)) => sample_request_prevalidated_with_initial_using(
+            &view,
+            request,
+            initial,
+            |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
+            &mut *ctx,
+        ),
+        (false, Some(memo), None) => sample_request_prevalidated_using(
             &view,
             request,
             |_, _| false,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
             &mut *ctx,
         ),
-        (false, None) => sample_request(
+        (false, None, _) => sample_request(
             &view,
             &roots,
             system.types,

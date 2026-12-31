@@ -20,8 +20,9 @@ pub use super::super::super::prepared_walk::guided::{
 };
 use super::super::super::{
     check_model_bounds, draw_model_sample_with_roots_and_memo, finish_drawn_model_sample_timed,
-    ModelFinding, ModelRunView, ModelSampleError, ModelTrace, ModelTransition, NodeKey,
-    NotSimulated, SampledRuns, ValueType, WalkMemo,
+    prepare_model_initial_states, InitialState, ModelFinding, ModelRunView, ModelSampleError,
+    ModelSimState, ModelTrace, ModelTransition, NodeKey, NotSimulated, SampledRuns, ValueType,
+    WalkMemo,
 };
 use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
@@ -341,6 +342,23 @@ fn run_guided(
     } else {
         None
     };
+    let prepared_initial = if root_domains.is_some()
+        && !system.initial_domain
+        && request.candidate_cases > 0
+    {
+        match prepare_model_initial_states(system, ctx) {
+            Ok(initial) => Some(initial),
+            Err(cause) => {
+                suite.stopped = Some(GuidedSuiteStop::Replay {
+                    ordinal: 0,
+                    cause: Box::new(cause),
+                });
+                None
+            }
+        }
+    } else {
+        None
+    };
     let roots = root_domains
         .as_ref()
         .map(|root_domains| {
@@ -373,6 +391,7 @@ fn run_guided(
             system,
             &request,
             &roots,
+            prepared_initial.as_deref(),
             range,
             count,
             &suite.coverage,
@@ -424,6 +443,7 @@ fn select_window<'s, 'a>(
     system: &'s ModelSystem<'a>,
     request: &GuidedSuiteRequest<'_>,
     roots: &[(NodeKey, Vec<u32>, &ValueType)],
+    prepared_initial: Option<&[InitialState<ModelSimState>]>,
     range: Range<u64>,
     count: u64,
     snapshot: &BoundedCoverageReport,
@@ -452,6 +472,7 @@ fn select_window<'s, 'a>(
             None,
             Some(memo),
             roots,
+            prepared_initial,
             ctx,
         )
         .map_err(|cause| GuidedSuiteStop::Replay {
