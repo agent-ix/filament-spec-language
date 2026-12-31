@@ -5040,15 +5040,14 @@ impl PackedLayout {
     fn validate_active_object(
         &self,
         row: RowRef<'_>,
-        descriptor: &PackedObjectDescriptor,
+        object_bit_offset: usize,
         object: &PackedObject,
         variant_index: usize,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
         let variant = object.variants.get(variant_index).ok_or_else(invalid)?;
-        let mut field_offset = descriptor
-            .bit_offset
+        let mut field_offset = object_bit_offset
             .checked_add(1)
             .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
@@ -5657,7 +5656,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if selected_variant != descriptor.variant {
             return Err(fail(RowLayoutErrorCode::UnknownTarget));
         }
-        self.validate_active_object(row, descriptor, object, selected_variant)?;
+        self.validate_active_object(row, descriptor.object_bit_offset, object, selected_variant)?;
         let payload_start = variant_offset
             .checked_add(usize::from(object.type_bits))
             .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
