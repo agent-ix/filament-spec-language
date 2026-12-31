@@ -3903,7 +3903,7 @@ mod tests {
                 state: row.state.clone(),
                 value: row
                     .value
-                    .checked_copy(meter.bounds(), meter.storage())
+                    .checked_copy(meter.bounds())
                     .unwrap(),
             })
             .collect();

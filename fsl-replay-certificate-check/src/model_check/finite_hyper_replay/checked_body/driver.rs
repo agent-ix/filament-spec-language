@@ -423,7 +423,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             NodeKind::Literal(literal) => {
                 let value = literal
                     .0
-                    .checked_copy(self.exec.bounds(), self.exec.builder())?;
+                    .checked_copy(self.exec.bounds())?;
                 self.push(value);
                 return Ok(());
             }
@@ -433,7 +433,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                     .frame()?
                     .read(*slot)
                     .map_err(Halt::from)?
-                    .checked_copy(exec.bounds(), exec.builder())?;
+                    .checked_copy(exec.bounds())?;
                 let absent = self.frame()?.is_absent(*slot).map_err(Halt::from)?;
                 self.push_forwarded(value, absent);
                 return Ok(());
@@ -859,7 +859,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                     } => {
                         let total = collections::iteration_accumulator(&state)
                             .ok_or_else(|| fault("fold-accumulator-missing"))?
-                            .checked_copy(self.exec.bounds(), self.exec.builder())?;
+                            .checked_copy(self.exec.bounds())?;
                         self.frame()?
                             .bind(*accumulator, total)
                             .map_err(Halt::from)?;
@@ -1149,7 +1149,7 @@ fn sum_admits(value_type: &ValueType, value: &Value, exec: &Exec<'_>) -> Result<
         (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => Ok(quantity.unit()
             == carried.unit()
             && carried_sum::carrier_admits(carried, quantity.magnitude(), exec)?),
-        _ => value_type.admits(value, exec.bounds(), exec.builder()),
+        _ => value_type.admits(value, exec.bounds()),
     }
 }
 

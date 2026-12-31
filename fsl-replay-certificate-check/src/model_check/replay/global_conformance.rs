@@ -81,8 +81,7 @@ impl GlobalConformanceRequest<'_, '_> {
         let role =
             filament_exact::Role::construct("declaration".to_owned(), ctx.bounds(), ctx.builder())
                 .map_err(|stop| stop_refusal(ctx, stop))?;
-        let origin = filament_exact::Origin::construct(role, 0, ctx.bounds(), ctx.builder())
-            .map_err(|stop| stop_refusal(ctx, stop))?;
+        let origin = filament_exact::Origin::construct(role, 0);
         let expected = OccurrenceKey::new(node.clone(), origin);
         if self.claim != &expected {
             return Err(refused(ModelTraceRefusal::ItemIdentity {

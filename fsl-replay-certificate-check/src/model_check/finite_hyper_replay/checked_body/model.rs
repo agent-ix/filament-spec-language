@@ -186,7 +186,7 @@ impl<'a> Model<'a, '_> {
                         field: field.clone(),
                     })))
                 })?;
-                Ok(held.checked_copy(self.exec.bounds(), self.exec.builder())?)
+                Ok(held.checked_copy(self.exec.bounds())?)
             }
             NodeKind::PlacePresence { field, case, .. } => {
                 let Value::Reference(reference) = self.pop()? else {

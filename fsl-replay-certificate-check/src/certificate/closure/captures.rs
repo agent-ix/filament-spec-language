@@ -34,7 +34,7 @@ impl Lane {
         let mut values = Vec::new();
         growth(&mut values, self.values.len(), route)?;
         for value in &self.values {
-            values.push(value.checked_copy(route.bounds(), route.storage())?);
+            values.push(value.checked_copy(route.bounds())?);
         }
         Ok(Self {
             monitor: self.monitor,

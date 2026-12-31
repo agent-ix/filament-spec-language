@@ -280,7 +280,7 @@ pub(in crate::probability_certificate) fn copy_step(
             let mut copied = Vec::new();
             meter.kernel(exact_ops::growth(&mut copied, values.len(), meter))?;
             for value in values {
-                copied.push(meter.kernel(value.checked_copy(bounds, storage))?);
+                copied.push(meter.kernel(value.checked_copy(bounds))?);
             }
             Some(copied)
         }

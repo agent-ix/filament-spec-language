@@ -317,10 +317,7 @@ impl<'a> CheckedPlanReader<'a> {
                         operation: operation.name().to_owned(),
                         result_type: fsl_semantics::model::spelling::fsl_spelling(
                             &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(
-                                exact_ops::boxed(
-                                    result.checked_copy(exec.bounds(), exec.builder())?,
-                                    &*exec,
-                                )?,
+                                exact_ops::boxed(result.checked_copy(exec.bounds())?, &*exec)?,
                             ),
                             &Default::default(),
                             None,
@@ -1284,8 +1281,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         let Ok(index) = i64::try_from(index) else {
             return Ok(None);
         };
-        let member = EnumMember::construct(variant.clone(), rank, exec.bounds(), exec.builder())
-            .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+        let member = EnumMember::construct(variant.clone(), rank);
         let mut step_slots = Vec::new();
         self.reserve(&mut step_slots, 8, exec)?;
         step_slots.push(FieldValue::Present(Value::Integer(Integer::from(index))));
@@ -1521,7 +1517,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     /// A copy of `value` admitted against the route's bounds and builder.
     fn copy_value(&self, value: &Value, exec: &EvalContext<'_>) -> Result<Value, RuleStop> {
         value
-            .checked_copy(exec.bounds(), exec.builder())
+            .checked_copy(exec.bounds())
             .map_err(|stop| RuleStop::from_stop(exec, stop))
     }
 
@@ -2162,9 +2158,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         let exact = match value {
             Value::Integer(value) => exact_ops::whole(value, exec),
             Value::Rational(value) => exact_ops::copy_rational(value, exec),
-            Value::Decimal(value) => value
-                .representation()
-                .to_rational(exec.bounds()),
+            Value::Decimal(value) => value.representation().to_rational(exec.bounds()),
             Value::Quantity(value) => exact_ops::copy_rational(value.magnitude(), exec),
             Value::Float(value) if !value.is_nan() => {
                 exact_ops::whole(&Integer::from(value.total_order_key()), exec)
@@ -2197,7 +2191,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     self.conforms(reference.object_type(), target, exec)?
                 }
                 _ => declared
-                    .admits(value, exec.bounds(), exec.builder())
+                    .admits(value, exec.bounds())
                     .map_err(|stop| RuleStop::from_stop(exec, stop))?,
             };
             if !admitted {
