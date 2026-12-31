@@ -170,8 +170,8 @@ fn spilled_seen_membership_reads_identity_chunks_larger_than_the_io_buffer() {
     let key = (0..1_335).map(|index| (index % 251) as u8).collect::<Vec<_>>();
     for ceiling in [None, Some(0)] {
         let mut backend = SeenSetBackend::<Vec<u8>>::new(ceiling);
-        backend.insert(key.clone(), 17).unwrap();
-        assert_eq!(backend.lookup(key.as_slice()).unwrap(), Some(17));
+        backend.insert(key.clone(), 0).unwrap();
+        assert_eq!(backend.lookup(key.as_slice()).unwrap(), Some(0));
         backend.close().unwrap();
     }
 }

@@ -45,8 +45,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
-static INJECT_CERTIFICATE_KEY_READ_FAILURE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+const CERTIFICATE_KEY_READ_FAILURE_SEED: u64 = 0x5117_0000_0000_0001;
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
@@ -505,8 +508,15 @@ impl<'a> Run<'_, 'a, '_> {
                                     .expect("certificate indices name retained states");
                                 let state = product.state_at(id, ctx)?;
                                 #[cfg(test)]
-                                if INJECT_CERTIFICATE_KEY_READ_FAILURE
-                                    .swap(false, std::sync::atomic::Ordering::Relaxed)
+                                if self.seed == CERTIFICATE_KEY_READ_FAILURE_SEED
+                                    && INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED
+                                        .compare_exchange(
+                                            CERTIFICATE_KEY_READ_FAILURE_SEED,
+                                            0,
+                                            std::sync::atomic::Ordering::Relaxed,
+                                            std::sync::atomic::Ordering::Relaxed,
+                                        )
+                                        .is_ok()
                                 {
                                     fsl_replay_base::model_check::spill::inject_failure_once(
                                         "seen-set",
@@ -2168,6 +2178,15 @@ mod certificate_spill_tests {
     #[test]
     #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35", "FR-181-AC-8")]
     fn checked_single_witness_preserves_certificate_spill_read_failure() {
+        struct FailureScope;
+
+        impl Drop for FailureScope {
+            fn drop(&mut self) {
+                INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+
         let document = crate::counter::document(false);
         let body = concat!(
             "hyper H using t0 over behaviours (v: M::Counter) ",
@@ -2191,8 +2210,9 @@ mod certificate_spill_tests {
                 .expect("the checked hyper letters are admitted");
             let mut limits = ModelCheckLimits::default();
             limits.witness_samples = 0;
-            INJECT_CERTIFICATE_KEY_READ_FAILURE
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED
+                .store(CERTIFICATE_KEY_READ_FAILURE_SEED, std::sync::atomic::Ordering::Relaxed);
+            let _failure_scope = FailureScope;
             check_single_existential(
                 SingleExistentialRequest {
                     clause,
@@ -2205,7 +2225,7 @@ mod certificate_spill_tests {
                         fsl_replay_base::model_check::spill::Resident::minimum(),
                     ),
                     max_depth: None,
-                    seed: None,
+                    seed: Some(CERTIFICATE_KEY_READ_FAILURE_SEED),
                 },
                 ctx,
             )
@@ -2219,6 +2239,9 @@ mod certificate_spill_tests {
         assert_eq!(error.category, "other");
         assert_eq!(error.segment, Some(1), "the fault reaches the product spill segment");
         assert_eq!(error.requested_bytes, None);
-        assert!(!INJECT_CERTIFICATE_KEY_READ_FAILURE.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(
+            INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
     }
 }
