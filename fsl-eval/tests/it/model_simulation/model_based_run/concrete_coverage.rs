@@ -280,6 +280,76 @@ fn guided_windows_keep_the_same_selected_native_pairs() {
     .unwrap();
     assert_eq!(serial.coverage, independently_replayed);
     assert_eq!(run().selected, serial.selected);
+    assert_uncached_window_ranking(&system, &profile, &serial, window.get());
+}
+
+fn assert_uncached_window_ranking(
+    system: &ModelSystem<'_>,
+    profile: &filament_semantic_value::selection::DefinitionRef,
+    serial: &fsl_eval::simulation::model::GuidedModelSuite,
+    window: usize,
+) {
+    use std::collections::BTreeSet;
+
+    // Score every candidate from an uncached native draw and replay, with
+    // coverage frozen until all candidates in the window have been scored.
+    let mut observed_edges = BTreeSet::new();
+    let mut observed_pairs = BTreeSet::new();
+    let mut expected_ordinals = Vec::new();
+    for first in (0..12).step_by(window) {
+        let mut winner = None;
+        let mut best_gain = (0, 0);
+        for ordinal in first..(first + window as u64).min(12) {
+            let bounds = route::bounds();
+            let ctx = &mut route::root(&bounds);
+            let trace = sample_model_walk(
+                system,
+                0,
+                10_000,
+                profile,
+                7,
+                ordinal,
+                2,
+                None,
+                |_| false,
+                ctx,
+            )
+            .unwrap();
+            let report = assess_bounded_model_coverage(
+                system,
+                &[CoverageReplayPath {
+                    initial: &trace.initial,
+                    steps: &trace.steps,
+                }],
+                limits(),
+                ctx,
+            )
+            .unwrap();
+            let gain = (
+                report.observed_pairs.difference(&observed_pairs).count(),
+                report.observed_edges.difference(&observed_edges).count(),
+            );
+            if gain > best_gain {
+                best_gain = gain;
+                winner = Some((ordinal, report));
+            }
+        }
+        if let Some((ordinal, report)) = winner {
+            expected_ordinals.push(ordinal);
+            observed_edges.extend(report.observed_edges);
+            observed_pairs.extend(report.observed_pairs);
+        }
+    }
+    assert_eq!(
+        serial
+            .selected
+            .iter()
+            .map(|case| case.ordinal)
+            .collect::<Vec<_>>(),
+        expected_ordinals,
+    );
+    assert_eq!(serial.coverage.observed_edges, observed_edges);
+    assert_eq!(serial.coverage.observed_pairs, observed_pairs);
 }
 
 #[trace("FR-1074-AC-2", "FR-1074-AC-5")]
@@ -461,7 +531,6 @@ fn guided_candidate_keeps_its_full_walk_but_credits_the_closed_prefix() {
         .feasible_edges
         .contains(selected.steps.last().unwrap()));
 }
-
 
 #[trace("FR-1074-AC-2", "FR-1074-AC-3")]
 #[test]

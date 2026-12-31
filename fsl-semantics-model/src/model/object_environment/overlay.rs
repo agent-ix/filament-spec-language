@@ -364,26 +364,6 @@ mod tests {
         }])
     }
 
-    #[trace("FR-1074-AC-2")]
-    #[test]
-    fn scalar_memo_equivalence_requires_the_same_explicit_empty_assignments() {
-        let holder = node("holder");
-        let base = ObjectEnvironment::default().into_reference_origin_indices();
-        let row = |name, origins| (holder.clone(), "owner".into(), field(name), origins);
-        let empty = || row("field", ReferenceOrigins::default());
-        let left = base.with_delta(vec![empty()]);
-        let right = base.with_delta(vec![empty()]);
-        assert!(!left.shares_storage_with(&right));
-        assert!(left.same_empty_origin_assignments(&right));
-        assert!(!left.same_empty_origin_assignments(&base));
-        assert!(!left.same_empty_origin_assignments(
-            &base.with_delta(vec![row("another-field", ReferenceOrigins::default())])
-        ));
-        assert!(!left.same_empty_origin_assignments(
-            &base.with_delta(vec![row("field", origin(&node("target")))])
-        ));
-    }
-
     /// Supplied native owner metadata qualifies the index operation. Genuine
     /// post-state/field choice authority belongs to the caller's admission.
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
