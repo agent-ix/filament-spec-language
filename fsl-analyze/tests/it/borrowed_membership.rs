@@ -312,7 +312,6 @@ fn successor_predicate_context_carries_the_requested_history() {
     struct HistorySink<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
         parent: NativeParentOrdinal,
-        expected: &'a [fsl_eval::simulation::runtime_contract::Observation<'a>],
         reads: usize,
     }
 
@@ -330,9 +329,7 @@ fn successor_predicate_context_carries_the_requested_history() {
                     step,
                     eval,
                     |context, observation, _| {
-                        assert!(context
-                            .historical(&self.expected[0].occurrence(), 0)
-                            .is_some());
+                        assert!(context.historical(&observation.occurrence(), 0).is_some());
                         assert_eq!(
                             context.binding().map(|bound| bound.occurrence()),
                             Some(step.occurrence())
@@ -357,35 +354,29 @@ fn successor_predicate_context_carries_the_requested_history() {
         .borrowed_relation(initial, "Live", &mut ctx)
         .unwrap()
         .unwrap();
-    let mut prior = None;
-    relation
-        .root()
-        .with_row_view(|row| {
-            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
-            relation.visit_predicates(row, &context, &mut ctx, |_, observation, _| {
-                prior = Some(observation.as_historical());
-                Ok(())
-            })
-        })
-        .unwrap()
-        .unwrap();
-    let history = [prior.expect("root predicate observation")];
+    let mut check = root.exec();
     let mut sink = HistorySink {
         relation: &relation,
         parent: NativeParentOrdinal(0),
-        expected: &history,
         reads: 0,
     };
     relation
         .root()
         .with_row_view(|row| {
-            let context = relation
-                .context(NativeParentOrdinal(0), row)
-                .unwrap()
-                .with_history(&history)
-                .unwrap();
-            let mut scratch = ExpansionScratch::new(&mut []);
-            relation.expand(row, &context, &mut ctx, &mut scratch, &mut sink)
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            relation.visit_predicates(row, &context, &mut ctx, |_, observation, _| {
+                let history = [observation.as_historical()];
+                let context = relation
+                    .context(NativeParentOrdinal(0), row)
+                    .unwrap()
+                    .with_history(&history)
+                    .unwrap();
+                let mut scratch = ExpansionScratch::new(&mut []);
+                relation
+                    .expand(row, &context, &mut check, &mut scratch, &mut sink)
+                    .expect("history-context expansion");
+                Ok(())
+            })
         })
         .unwrap()
         .unwrap();

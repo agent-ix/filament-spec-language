@@ -227,14 +227,14 @@ impl BorrowedRelation<'_, '_> {
     /// Visit every applicable current-state predicate in clause and receiver
     /// order, lending its complete observation and typed reading.
     #[implements("FR-1097-AC-10")]
-    pub fn visit_predicates(
-        &self,
-        row: RowRef<'_>,
-        context: &ObservationContext<'_>,
+    pub fn visit_predicates<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        context: &ObservationContext<'a>,
         eval: &mut EvalContext<'_>,
         visit: impl FnMut(
-            &ObservationContext<'_>,
-            Observation<'_>,
+            &ObservationContext<'a>,
+            Observation<'a>,
             PredicateReading,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -244,14 +244,14 @@ impl BorrowedRelation<'_, '_> {
     /// Visit the current-state predicates of an issued successor. The
     /// predecessor, operation binding and selected result stay with the step.
     #[implements("FR-1097-AC-10")]
-    pub fn visit_step_predicates(
-        &self,
+    pub fn visit_step_predicates<'a>(
+        &'a self,
         parent: NativeParentOrdinal,
-        step: StepRef<'_>,
+        step: StepRef<'a>,
         eval: &mut EvalContext<'_>,
         visit: impl FnMut(
-            &ObservationContext<'_>,
-            Observation<'_>,
+            &ObservationContext<'a>,
+            Observation<'a>,
             PredicateReading,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -259,14 +259,14 @@ impl BorrowedRelation<'_, '_> {
         self.visit_predicate_readings(step.post_state(), &context, eval, visit)
     }
 
-    fn visit_predicate_readings(
-        &self,
-        row: RowRef<'_>,
-        context: &ObservationContext<'_>,
+    fn visit_predicate_readings<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        context: &ObservationContext<'a>,
         eval: &mut EvalContext<'_>,
         mut visit: impl FnMut(
-            &ObservationContext<'_>,
-            Observation<'_>,
+            &ObservationContext<'a>,
+            Observation<'a>,
             PredicateReading,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -393,15 +393,15 @@ impl BorrowedRelation<'_, '_> {
     }
 
     #[implements("FR-1097-AC-10")]
-    fn visit_current(
-        &self,
-        row: RowRef<'_>,
-        context: &ObservationContext<'_>,
+    fn visit_current<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        context: &ObservationContext<'a>,
         selected: Option<usize>,
         eval: &mut EvalContext<'_>,
         mut visit: impl FnMut(
             &ClauseInfo,
-            Observation<'_>,
+            Observation<'a>,
             &ObjectReference,
             ClauseEvaluationVerdict,
             Option<ExpressionLocation>,
