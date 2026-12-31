@@ -6025,9 +6025,16 @@ mod package_admission_tests {
                 .covered()
                 .map(|position| position.identity.as_str())
                 .collect::<Vec<_>>(),
-            [r#"{"level":1}"#, r#"{"level":2}"#]
-                .map(|sample| { fsl_replay_spine::spine::sample_position(sample).identity })
-                .map(|identity| identity.as_str().to_owned())
+            [r#"{"level":1}"#, r#"{"level":2}"#].map(|sample| {
+                let authority = fsl_replay_spine::spine::SAMPLE_AUTHORITY;
+                format!(
+                    "{}:{}{}:{}",
+                    authority.len(),
+                    authority,
+                    sample.len(),
+                    sample
+                )
+            })
         );
     }
 }

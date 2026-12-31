@@ -700,7 +700,9 @@ impl ReplayProbeRow {
 
 #[cfg(test)]
 mod tests {
-    use super::{models, source, source_with_workload, ReplayProbeRow, MODEL_COUNTS};
+    use super::{
+        fixture_with_workload, models, source, source_with_workload, ReplayProbeRow, MODEL_COUNTS,
+    };
     use ix_trace_rs::trace;
 
     #[trace("NFR-160-AC-1")]
