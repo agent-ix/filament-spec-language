@@ -5,7 +5,8 @@
 use crate::graph_world::counter_kernel_world;
 use crate::route::TestRoot;
 use fsl_eval::simulation::model::{guard_stop, GuardStop, ModelSystem};
-use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::runtime_contract::{ActionKernel, ExpansionScratch};
+use fsl_eval::simulation::{NativeParentOrdinal, TransitionSystem};
 use ix_trace_rs::trace;
 
 #[test]
@@ -39,11 +40,44 @@ fn narrowing_a_pure_result_must_not_turn_a_refused_guard_into_a_successor() {
     ));
     assert!(refused.successors.is_empty());
 
-    // The current borrowed predicate language admits total operators only.
-    // It must decline the complete relation at the root, before publishing
-    // the valid prefix or interpreting narrow(3) as the integer 3.
-    assert!(system
+    // The frame can be prepared independently of the partial guard. Both
+    // C3 routes must keep the refusal and emit no successor at this parent.
+    let interpreted = system
+        .interpreted_borrowed_relation(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let prepared = system
         .borrowed_relation(initial, "Safe", &mut ctx)
         .unwrap()
-        .is_none());
+        .unwrap();
+    let packed = system.pack_state(&state, &ctx).unwrap().unwrap();
+    let parent = NativeParentOrdinal(2);
+    for relation in [&interpreted, &prepared] {
+        let mut captured = super::Capture {
+            relation,
+            parent,
+            edges: Vec::new(),
+            parent_findings: Vec::new(),
+        };
+        let summary = packed
+            .with_row_view(|row| {
+                let context = relation.context(parent, row).unwrap();
+                relation.expand(
+                    row,
+                    &context,
+                    &mut ctx,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut captured,
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(summary.finding);
+        assert!(!summary.enabled);
+        assert!(captured.edges.is_empty());
+        assert!(matches!(
+            guard_stop(&captured.parent_findings),
+            Some(GuardStop::Refused)
+        ));
+    }
 }
