@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Ordered C2 discovery over the general checked borrowed-row evaluator.
+//! Ordered C2 discovery over checked borrowed-row evaluators.
 
 use std::cell::Cell;
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::model_check::graph::drive_fifo;
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CheckedStepDiscovery, Insertion, RootOrdinal, StateStore, StoreError, StoreErrorCode,
-    StoreProductStateId,
+    CheckedStepDiscovery, ExecutedRouteClass, Insertion, RootOrdinal, StateStore, StoreError,
+    StoreErrorCode, StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::{
     ExactKeyAccessError, ExactStateStore, ExactStoreError,
 };
 use fsl_eval::simulation::model::{
     AdmittedRoot, BorrowedRelation, ClauseOutcome, ModelFinding, ModelKeyError,
-    ModelKeyExpansionError, ModelSimState, ModelSystem, RowExpansionFailure, RowKeyExpansionError,
+    ModelKeyExpansionError, ModelSimState, ModelSystem, NativeExecutionProbe, NativeScalarRelation,
+    RowExpansionFailure, RowKeyExpansionError,
 };
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, RetainedObservation, SuccessorSink,
@@ -37,9 +38,10 @@ use super::super::{ModelDiscoveryHistory, ModelWitnessError};
 use super::ordered_frontier::{OrderedFrontier, PendingState};
 use super::ordered_witness::{self, OrderedWitnessError};
 use super::{
-    fault, model_expansion_outcome, model_initial_refusal, product_store_error, widen, EvalContext,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelCheckRefusal, RunSettlementBinding,
-    RunStats, UndecidedCause,
+    fault, initial_admission_stats, model_expansion_outcome, model_initial_refusal,
+    product_store_error, record_execution_class, widen, EvalContext, ModelCheckLimit,
+    ModelCheckLimits, ModelCheckOutcome, ModelCheckRefusal, RunSettlementBinding, RunStats,
+    UndecidedCause,
 };
 
 fn retain_key(key: &[u8]) -> Result<Vec<u8>, StoreError> {
@@ -53,6 +55,8 @@ fn retain_key(key: &[u8]) -> Result<Vec<u8>, StoreError> {
 
 struct Successors<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
+    scalar: Option<&'a NativeScalarRelation<'s>>,
+    scalar_probe: Option<&'a dyn NativeExecutionProbe>,
     invariant: &'a str,
     store: &'a mut ExactStateStore<Vec<u8>>,
     parent: PendingState,
@@ -66,6 +70,7 @@ struct Successors<'a, 's, 'm> {
     horizon: Option<usize>,
     horizon_cut: &'a mut bool,
     preflight_done: bool,
+    observed_operation: bool,
 }
 
 struct PendingFinding {
@@ -146,13 +151,13 @@ fn disposition(finding: &ModelFinding) -> Result<FindingDisposition, ModelCheckR
     })
 }
 
-enum DiscoveryExit {
+enum DiscoveryExit<'s> {
     NoRoots,
     Exhausted,
     Horizon(usize),
     Stopped(StopRecord),
     Failed(DiscoveryFailure),
-    Finding(SelectedDiscovery),
+    Finding(SelectedDiscovery<'s>),
 }
 
 #[derive(Debug)]
@@ -212,7 +217,7 @@ impl<'s> SearchRoots<'s> {
     /// Publish the root used for preparation, then continue the same admitted
     /// stream. C1 receives the full row and the original evaluation context.
     fn publish(
-        self,
+        &mut self,
         relation: &BorrowedRelation<'_, '_>,
         ctx: &mut EvalContext<'_>,
         mut publish: impl for<'loan> FnMut(
@@ -220,29 +225,28 @@ impl<'s> SearchRoots<'s> {
             &mut EvalContext<'_>,
         ) -> Result<usize, DiscoveryFailure>,
     ) -> Result<(), DiscoveryFailure> {
-        let Self {
-            first,
-            mut remaining,
-            discovered,
-        } = self;
-        let mut next = Some(Ok(first));
-        while let Some(initial) = next {
+        let mut admit = |initial: &ModelSimState, ctx: &mut EvalContext<'_>| {
             // Keep publisher failures separate from failures issuing the C3 loan.
             let distinct = relation
-                .with_admitted_root(&initial?, ctx, |root, ctx| Ok(publish(root, ctx)))??;
-            discovered.set(distinct);
-            next = remaining.next_with(ctx);
+                .with_admitted_root(initial, ctx, |root, ctx| Ok(publish(root, ctx)))??;
+            self.discovered.set(distinct);
+            Ok::<_, DiscoveryFailure>(())
+        };
+        admit(&self.first, ctx)?;
+        while let Some(initial) = self.remaining.next_with(ctx) {
+            admit(&initial?, ctx)?;
         }
         Ok(())
     }
 }
 
-struct SelectedDiscovery {
+struct SelectedDiscovery<'s> {
     selection: PendingFinding,
     history: ExactStateStore<Vec<u8>>,
+    scalar: Option<NativeScalarRelation<'s>>,
 }
 
-impl SelectedDiscovery {
+impl SelectedDiscovery<'_> {
     /// Transfer the exact reached-state store to settlement. Edge and ending
     /// projections are lent by the semantic owner of the original relation.
     fn into_history<'a>(
@@ -267,9 +271,15 @@ impl SelectedDiscovery {
             .map_err(ModelWitnessError::Allocation)?;
         for (parent, occurrence, child) in edges {
             poll_witness(ctx.bounds())?;
-            let transition = relation
-                .retained_label(occurrence, NativeParentOrdinal(parent.index() as u128), ctx)?
-                .transition;
+            let parent = NativeParentOrdinal(parent.index() as u128);
+            let transition = match &self.scalar {
+                Some(scalar) => scalar
+                    .retained_label(parent, occurrence)
+                    .map_err(ModelKeyExpansionError::from)?
+                    .transition
+                    .clone(),
+                None => relation.retained_label(occurrence, parent, ctx)?.transition,
+            };
             let mut key = Vec::new();
             read_key(&store, child, &mut key)?;
             steps.push(ModelStep {
@@ -357,12 +367,12 @@ fn witness_error(error: OrderedWitnessError<ModelWitnessError>) -> ModelWitnessE
     }
 }
 
-struct DiscoveryRun {
-    exit: DiscoveryExit,
+struct DiscoveryRun<'s> {
+    exit: DiscoveryExit<'s>,
     stats: RunStats,
 }
 
-impl DiscoveryRun {
+impl DiscoveryRun<'_> {
     /// Bind the established outcome to the original checked claim. A selected
     /// witness and its endpoint come from the same retained discovery store.
     fn bind<'a>(
@@ -545,7 +555,10 @@ impl SuccessorSink for Successors<'_, '_, '_> {
             return Err(discovery_fault("discovery-event-outside-its-parent-phase").into());
         }
         let step = match event {
-            ExpansionEvent::Disabled { .. } => return Ok(()),
+            ExpansionEvent::Disabled { .. } => {
+                self.observed_operation = true;
+                return Ok(());
+            }
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
             ExpansionEvent::Finding { finding, .. } => {
                 if self.selected.as_ref().is_none_or(|pending| {
@@ -571,6 +584,7 @@ impl SuccessorSink for Successors<'_, '_, '_> {
                 return Err(discovery_fault("borrowed-discovery-missing-parent-finding").into());
             }
         };
+        self.observed_operation = true;
         // Complete the producer visit while keeping the first pending
         // position in the FIFO. Earlier parents can still report findings.
         if self.selected.is_some() {
@@ -607,6 +621,9 @@ impl SuccessorSink for Successors<'_, '_, '_> {
         let relation = self.relation;
         let invariant = self.invariant;
         let parent_ordinal = self.parent_ordinal;
+        if let Some(probe) = self.scalar_probe {
+            probe.scalar_probes(1);
+        }
         let insertion = self.store.discover_checked_step(
             self.parent.id,
             self.parent_key,
@@ -620,7 +637,11 @@ impl SuccessorSink for Successors<'_, '_, '_> {
             |_, _| {
                 let retained = (|| -> Result<_, DiscoveryFailure> {
                     let mut finding = None;
-                    if !relation.step_holds(parent_ordinal, step, eval)? {
+                    let holds = match self.scalar {
+                        Some(scalar) => scalar.step_holds(parent_ordinal, step)?,
+                        None => relation.step_holds(parent_ordinal, step, eval)?,
+                    };
+                    if !holds {
                         relation.visit_step_findings(parent_ordinal, step, eval, |candidate| {
                             if finding.is_none() && is_selected_invariant(&candidate, invariant) {
                                 finding = Some(candidate);
@@ -676,14 +697,16 @@ impl SuccessorSink for Successors<'_, '_, '_> {
     }
 }
 
-fn search(
-    relation: &BorrowedRelation<'_, '_>,
-    roots: SearchRoots<'_>,
+fn search<'s>(
+    system: &'s ModelSystem<'_>,
+    relation: &BorrowedRelation<'s, '_>,
+    mut roots: SearchRoots<'s>,
     invariant: &str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
-) -> Result<DiscoveryRun, ModelCheckRefusal> {
+) -> Result<DiscoveryRun<'s>, ModelCheckRefusal> {
     let mut store =
         ExactStateStore::<Vec<u8>>::for_relation(limits.max_states, relation.discovery_key());
     let mut custody = Vec::new();
@@ -693,14 +716,19 @@ fn search(
         selected: None,
         custody: &mut custody,
     };
+    let native_probe = system.input().native_probe();
+    let mut root_lookups = 0_u64;
     let admission = roots.publish(relation, ctx, |root, ctx| {
         publisher.observe(root, invariant, ctx)?;
+        if native_probe.is_some() {
+            root_lookups += 1;
+        }
         Ok(publisher.store.backend_len())
     });
     let mut selected = publisher.selected;
     let mut stats = RunStats {
         product_states: widen(store.backend_len()),
-        ..RunStats::default()
+        ..initial_admission_stats(system)
     };
     if let Err(error) = admission {
         return Ok(DiscoveryRun {
@@ -713,6 +741,24 @@ fn search(
             exit: DiscoveryExit::NoRoots,
             stats,
         });
+    }
+    let scalar = if selected.is_none() {
+        match relation.prepare_scalar_expansion(&roots.first, invariant, ctx) {
+            Ok(scalar) => scalar,
+            Err(error) => {
+                return Ok(DiscoveryRun {
+                    exit: DiscoveryExit::Failed(DiscoveryFailure::Projection(error.into())),
+                    stats,
+                });
+            }
+        }
+    } else {
+        None
+    };
+    drop(roots);
+    let scalar_probe = native_probe.filter(|_| scalar.is_some());
+    if let Some(probe) = scalar_probe {
+        probe.scalar_probes(root_lookups);
     }
     let mut frontier = OrderedFrontier::after_roots(store.backend_len());
     let mut parent_key = Vec::new();
@@ -754,6 +800,8 @@ fn search(
             .map_err(ModelCheckRefusal::StateUnobservable)?;
         let mut successors = Successors {
             relation,
+            scalar: scalar.as_ref(),
+            scalar_probe,
             invariant,
             store: &mut store,
             parent,
@@ -767,8 +815,21 @@ fn search(
             horizon: max_depth,
             horizon_cut: &mut horizon_cut,
             preflight_done: false,
+            observed_operation: false,
         };
-        match relation.expand(row, &context, ctx, &mut scratch, &mut successors) {
+        let expansion = match &scalar {
+            Some(scalar) => scalar.expand(row, &context, ctx, &mut scratch, &mut successors),
+            None => relation.expand(row, &context, ctx, &mut scratch, &mut successors),
+        };
+        if successors.observed_operation {
+            let class = if scalar.is_some() {
+                ExecutedRouteClass::Compiled
+            } else {
+                ExecutedRouteClass::General
+            };
+            record_execution_class(execution_class, class);
+        }
+        match expansion {
             Ok(_summary) => {
                 #[cfg(feature = "engine-probe")]
                 if let Some(count) = positions.as_mut() {
@@ -809,6 +870,7 @@ fn search(
                 Ok(()) => DiscoveryExit::Finding(SelectedDiscovery {
                     selection,
                     history: store,
+                    scalar,
                 }),
                 Err(error) => match ExpansionFailure::from_stop(error) {
                     ExpansionFailure::Stopped(stop) => DiscoveryExit::Stopped(stop),
@@ -838,6 +900,7 @@ pub(super) fn decide<'a>(
     invariant: &str,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
+    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(ModelCheckOutcome, RunSettlementBinding<'a>)>, ModelCheckRefusal> {
     let discovered = Cell::new(0);
@@ -847,7 +910,7 @@ pub(super) fn decide<'a>(
             return Ok(Some((
                 ModelCheckOutcome::Undecided {
                     cause: UndecidedCause::NoInitialState,
-                    stats: RunStats::default(),
+                    stats: initial_admission_stats(system),
                 },
                 RunSettlementBinding {
                     subject: None,
@@ -858,7 +921,12 @@ pub(super) fn decide<'a>(
         }
         Err(error) => {
             return Ok(Some((
-                model_initial_refusal(error, ctx, system.max_candidates(), RunStats::default())?,
+                model_initial_refusal(
+                    error,
+                    ctx,
+                    system.max_candidates(),
+                    initial_admission_stats(system),
+                )?,
                 RunSettlementBinding {
                     subject: None,
                     claim,
@@ -875,7 +943,12 @@ pub(super) fn decide<'a>(
         ) => return Ok(None),
         Err(NativeIrExportError::Model(error) | NativeIrExportError::Meter(error)) => {
             return Ok(Some((
-                model_expansion_outcome(error, ctx, system.max_candidates(), RunStats::default())?,
+                model_expansion_outcome(
+                    error,
+                    ctx,
+                    system.max_candidates(),
+                    initial_admission_stats(system),
+                )?,
                 RunSettlementBinding {
                     subject: None,
                     claim,
@@ -887,17 +960,26 @@ pub(super) fn decide<'a>(
             return Err(ModelCheckRefusal::Admission(Box::new(error)))
         }
     };
-    search(&relation, roots, invariant, limits.limits, max_depth, ctx)?
-        .bind(claim, system, ctx, &relation)
-        .map(Some)
-        .map_err(|error| match error {
-            ModelWitnessError::Store(error) => product_store_error(error),
-            ModelWitnessError::Reconstruction(error) => error,
-            ModelWitnessError::Stopped(error) => ModelCheckRefusal::StateUnobservable(error.into()),
-            ModelWitnessError::Allocation(_)
-            | ModelWitnessError::CorruptHistory
-            | ModelWitnessError::ForeignSelection => fault("discovery-witness"),
-        })
+    search(
+        system,
+        &relation,
+        roots,
+        invariant,
+        limits.limits,
+        max_depth,
+        execution_class,
+        ctx,
+    )?
+    .bind(claim, system, ctx, &relation)
+    .map(Some)
+    .map_err(|error| match error {
+        ModelWitnessError::Store(error) => product_store_error(error),
+        ModelWitnessError::Reconstruction(error) => error,
+        ModelWitnessError::Stopped(error) => ModelCheckRefusal::StateUnobservable(error.into()),
+        ModelWitnessError::Allocation(_)
+        | ModelWitnessError::CorruptHistory
+        | ModelWitnessError::ForeignSelection => fault("discovery-witness"),
+    })
 }
 
 fn read_key(

@@ -1765,10 +1765,15 @@ fn check_safety<'a>(
             if let (Item::Invariant { name }, Some(claim)) =
                 (&item, ModelCheckRequest::check_item(&request.item, None))
             {
-                if let Some((outcome, bound)) =
-                    ordered_discovery::decide(&system, claim, name, limits, request.max_depth, ctx)?
-                {
-                    record_execution_class(execution_class, ExecutedRouteClass::General);
+                if let Some((outcome, bound)) = ordered_discovery::decide(
+                    &system,
+                    claim,
+                    name,
+                    limits,
+                    request.max_depth,
+                    execution_class,
+                    ctx,
+                )? {
                     binding = Some(bound);
                     return Ok(outcome);
                 }
