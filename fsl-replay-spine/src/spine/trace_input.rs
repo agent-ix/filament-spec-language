@@ -8,6 +8,7 @@ use filament_exact::Rational;
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::{ClockCover, TemporalTrace};
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 
 use super::evidence_ledger::{EvidenceLedgerFile, RunRelation};
 use super::progress::{ObservedPosition, ProgressAssertion, ProgressLowerBoundary};
@@ -552,7 +553,7 @@ impl<'a> TimestampedReadView<'a> {
     }
 
     /// Original listing position represented by a compact read position.
-    #[ix_trace_rs::implements("FR-643-AC-29")]
+    #[implements("FR-643-AC-29")]
     pub fn source_index(&self, index: usize) -> Option<usize> {
         match self.source_indices {
             Some(indices) => indices.get(index).copied(),
@@ -562,7 +563,7 @@ impl<'a> TimestampedReadView<'a> {
     }
 
     /// Borrow the observation at a compact read position.
-    #[ix_trace_rs::implements("FR-643-AC-29")]
+    #[implements("FR-643-AC-29")]
     pub fn get(&self, index: usize) -> Option<TimestampedObservationRef<'a>> {
         self.source.get(self.source_index(index)?)
     }
@@ -580,6 +581,17 @@ impl<'a> TimestampedReadView<'a> {
                 .copied()
                 .flatten(),
         }
+    }
+
+    /// Effective arrival watermark for an original listing position.
+    #[implements("FR-643-AC-29")]
+    pub fn arrival_for_source_index(&self, source_index: usize) -> Option<u64> {
+        let read_index = match self.source_indices {
+            Some(indices) => indices.binary_search(&source_index).ok()?,
+            None if source_index < self.source.len() => source_index,
+            None => return None,
+        };
+        self.arrival_at(read_index)
     }
 
     /// Whether the view contains no observations.

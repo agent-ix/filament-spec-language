@@ -4270,7 +4270,11 @@ fn run_finite_window_core<E>(
     let mut lateness = screened.map_or_else(Default::default, |screened| screened.lateness.clone());
     lateness.arrivals = ordered
         .iter()
-        .map(|(index, _)| late.arrivals.get(*index).copied().flatten())
+        .map(|(index, _)| {
+            input
+                .timestamped
+                .and_then(|view| view.arrival_for_source_index(*index))
+        })
         .collect();
     let trace = trace.with_lateness(lateness);
     // The valuation lists name positions by listing index; the evaluator reads

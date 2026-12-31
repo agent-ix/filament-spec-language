@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 
 use filament_checked::model::temporal::Activation;
 use fsl_eval::temporal::{LateObservation, Lateness};
+use ix_trace_rs::implements;
 
 use super::temporal::{native_allocation_disposition, refused, AdmittedLate, LateEntry};
 use super::ClauseDisposition;
@@ -48,7 +49,7 @@ pub(super) struct Screened {
 /// Classify a borrowed timestamped view without materializing its window.
 /// The retained listing positions become the source map of a compact read
 /// view, while window metadata continues to use the original positions.
-#[ix_trace_rs::implements("FR-643-AC-29")]
+#[implements("FR-643-AC-29")]
 pub(super) fn screen_view(
     view: &TimestampedReadView<'_>,
 ) -> Result<Option<Screened>, Box<ClauseDisposition>> {
@@ -340,6 +341,7 @@ pub(super) fn screen(
     progress: ProgressAssertion,
     window: &TimestampedWindow,
 ) -> Result<Option<Screened>, Box<ClauseDisposition>> {
+    admit_intervals(observations, &window.late)?;
     let late_inputs = &window.late;
     let Some(cutoff) = late_inputs.cutoff else {
         if late_inputs.admit_late.is_empty() {
@@ -502,4 +504,127 @@ pub(super) fn anchors(
         })
         .filter_map(|(position, _)| u64::try_from(position).ok())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_eval::temporal::{LateCutoff, StampInterval};
+    use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
+    use fsl_replay_spine::spine::trace_input::{LateInputs, TimestampedObservationSourceRef};
+    use ix_trace_rs::trace;
+
+    fn progress(watermark: u64) -> ProgressAssertion {
+        ProgressAssertion {
+            watermark,
+            completeness: ProgressCompleteness::Complete {
+                through: watermark,
+            },
+            scope: ProgressClosure::Open,
+            execution: ProgressClosure::Open,
+        }
+    }
+
+    #[trace("FR-966-AC-1")]
+    #[test]
+    fn owned_screening_admits_intervals_before_cutoff_selection() {
+        let observations = [TimestampedObservation {
+            document: fsl_replay_spine::spine::sample_position("{\"value\":7}"),
+            stamp: 7,
+            order_key: None,
+        }];
+        let window = TimestampedWindow {
+            binding: None,
+            authoritative_origin: false,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: LateInputs {
+                intervals: vec![Some(StampInterval {
+                    earliest: 4,
+                    latest: 6,
+                    earliest_open: false,
+                    latest_open: false,
+                })],
+                ..LateInputs::default()
+            },
+        };
+
+        let error = screen(&observations, progress(0), &window)
+            .expect_err("owned screening refuses an interval that excludes its nominal stamp");
+        let ClauseDisposition::Admit(
+            super::super::AdmissionFailure::Refused(ref refusal),
+        ) = *error
+        else {
+            panic!("the invalid interval is an admission refusal");
+        };
+        assert_eq!(
+            refusal.fields.get("member").map(String::as_str),
+            Some("interval")
+        );
+        assert_eq!(
+            refusal.fields.get("position").map(String::as_str),
+            Some("0")
+        );
+    }
+
+    #[trace("FR-643-AC-29", "FR-966-AC-4")]
+    #[test]
+    fn borrowed_and_owned_cutoff_screening_keep_inherited_arrivals_aligned() {
+        let observations = [
+            TimestampedObservation {
+                document: fsl_replay_spine::spine::sample_position("{\"value\":1}"),
+                stamp: 1,
+                order_key: None,
+            },
+            TimestampedObservation {
+                document: fsl_replay_spine::spine::sample_position("{\"value\":2}"),
+                stamp: 5,
+                order_key: None,
+            },
+        ];
+        let progress = progress(0);
+        let window = TimestampedWindow {
+            binding: None,
+            authoritative_origin: false,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: LateInputs {
+                arrivals: vec![Some(4)],
+                cutoff: Some(LateCutoff::FixedInstant { cutoff: 2 }),
+                ..LateInputs::default()
+            },
+        };
+        let view = TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(&observations),
+            progress,
+            validated_prefix: 0,
+            window: &window,
+            source_indices: None,
+            effective_arrivals: None,
+        };
+
+        let owned = screen(&observations, progress, &window)
+            .expect("owned screening succeeds")
+            .expect("the cutoff screens the trace");
+        let borrowed = screen_view(&view)
+            .expect("borrowed screening succeeds")
+            .expect("the cutoff screens the trace");
+        assert_eq!(owned.kept, [1]);
+        assert_eq!(owned.arrivals, [Some(4)]);
+        assert_eq!(borrowed.kept, owned.kept);
+        assert_eq!(borrowed.arrivals, owned.arrivals);
+        assert_eq!(borrowed.late, owned.late);
+        assert_eq!(borrowed.lateness, owned.lateness);
+        let retained = TimestampedReadView {
+            source: view.source,
+            progress,
+            validated_prefix: 0,
+            window: &window,
+            source_indices: Some(&borrowed.kept),
+            effective_arrivals: Some(&borrowed.arrivals),
+        };
+        assert_eq!(retained.get(0).map(|observation| observation.stamp), Some(5));
+        assert_eq!(retained.arrival_at(0), Some(4));
+        assert_eq!(retained.arrival_for_source_index(1), Some(4));
+    }
 }

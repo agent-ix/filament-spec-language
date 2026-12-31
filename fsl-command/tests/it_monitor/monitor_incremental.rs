@@ -1031,6 +1031,47 @@ fn timestamped_adjacent_inversions_keep_carried_work_flat() {
     assert!(late <= early.max(1) * 2, "per-step work grows: {work:?}");
 }
 
+/// FR-643-AC-29: exercise and measure a timestamped native-monitor request
+/// through its borrowed observation view.
+#[test]
+#[trace("FR-643-AC-29")]
+fn timestamped_native_monitor_reports_work_and_request_time() {
+    let world = world();
+    let mut session = world
+        .open(
+            &["T"],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .expect("opens");
+    let cancel = Cancel::new();
+    let mut work = 0_u64;
+    let started = std::time::Instant::now();
+    for (stamp, level) in [(0_u64, 0), (1, 0), (2, 1), (3, 0), (4, 0), (5, 0)] {
+        let sample = text(level);
+        let step = session
+            .step(&stamped(&sample, stamp), &cancel)
+            .expect("the timestamped native-monitor step succeeds");
+        work = work.saturating_add(
+            step.statuses
+                .iter()
+                .filter_map(|(_, status)| status.record().usage())
+                .map(|usage| usage.step.temporal_visits.saturating_add(usage.step.trace_positions))
+                .sum::<u64>(),
+        );
+    }
+    let result = session.finish(&cancel).expect("the request finishes");
+    let request_wall = started.elapsed();
+    assert_eq!(result.records.len(), 1);
+    assert_eq!(result.records[0].category.exit_code(), 0);
+    eprintln!(
+        "timestamped native monitor: work={work} result={} request_wall_us={}",
+        result.records[0].category.as_str(),
+        request_wall.as_micros()
+    );
+}
+
 #[test]
 #[trace("FSpec-FR-094-AC-14", "FR-643-AC-22")]
 fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie() {
