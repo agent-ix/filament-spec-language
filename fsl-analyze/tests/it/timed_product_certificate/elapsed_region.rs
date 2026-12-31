@@ -5,11 +5,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::AnalyzeRecord;
-use fsl_foundation::Code;
+use fsl_foundation::{evidence::EvidenceMode, Code};
 use fsl_replay::{
-    ExactProbabilityCertificateCheck, IncompleteCause, InconclusiveCause, ModelCheckLimit,
-    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityCertificateRule,
-    ProbabilityDocumentError, ProbabilityDocumentLimits, ProductAction, TerminalValue,
+    Certification, ExactProbabilityCertificateCheck, IncompleteCause, InconclusiveCause,
+    ModelCheckLimit, ProbabilisticCounterexample, ProbabilisticSchedulerChoice,
+    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits, ProductAction,
+    TerminalValue,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
@@ -647,11 +648,21 @@ fn skip_go(fair: bool, pulse: bool, claims: &str) -> World {
     ), claims)
 }
 
-#[trace("FR-877-AC-11")]
+#[trace("FR-877-AC-11", "FR-203-AC-42")]
 #[test]
 fn elapsed_region_zero_upper_bound_is_proved_when_only_inactive_choices_are_tight() {
     let world = skip_go(false, false, &quantile("Inactive", "0.5", ">= 1.5 ms"));
     proof(&world, "Inactive", ratio(0, 1), "upper");
+    let mut request = super::request(&world, "Inactive");
+    request.limits.document.bytes = 1;
+    let record = super::settle_in_mode(request, EvidenceMode::Off);
+    assert_eq!(proved_value(&record), ratio(0, 1));
+    let terminal = record.terminal().expect("the ordinary bound settles");
+    assert!(matches!(
+        terminal.value().native_value(),
+        TerminalValue::Proved { certification: Certification::Uncertified, .. }
+    ));
+    assert!(terminal.exact_certificate_document().is_none());
 }
 
 #[trace("FR-877-AC-13")]

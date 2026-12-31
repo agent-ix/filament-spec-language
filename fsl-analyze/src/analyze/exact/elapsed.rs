@@ -266,6 +266,7 @@ fn refute_symbolic(
 }
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-42", "FR-877-AC-11")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-877-AC-6", "FR-940-AC-39")]
 #[implements(
@@ -540,6 +541,7 @@ pub(super) fn run<'i>(
         Ok(solution) => solution,
         Err(refusal) => return build_refusal(refusal, subject, exec),
     };
+    let strict_zero_covered = solved.strict_zero_covered;
     let values = solved.values.clone();
     let start_values = starts
         .iter()
@@ -591,7 +593,7 @@ pub(super) fn run<'i>(
     }
     // Tight activation is root-specific. A zero-valued inactive initial
     // cannot decide equality for another initial's activating strategy.
-    if at_least && violating.is_none() {
+    if at_least && violating.is_none() && !strict_zero_covered {
         for (candidate, value) in &start_values {
             let order = match super::arithmetic::compare(exec, value, &zero) {
                 Ok(order) => order,
@@ -621,9 +623,7 @@ pub(super) fn run<'i>(
         }
     }
     let misses_bound = violating.is_some();
-    // The strict zero case also needs the checker's tight-action coverage
-    // convention over the full initial set.
-    if native && !misses_bound && (!at_least || !worst_value.is_zero()) {
+    if native && !misses_bound && (!at_least || !worst_value.is_zero() || strict_zero_covered) {
         let binding = match claim_binding(&system, claim, exec) {
             Ok(binding) => binding,
             Err(error) => {
