@@ -239,14 +239,41 @@ fn colliding_fingerprints_keep_the_first_canonical_root() {
         assert_eq!(roots, [2, 1, 4]);
         for (position, key) in [1, 2, 4].into_iter().enumerate() {
             let handle = seeds.keys.handle(position).unwrap();
-            assert_eq!(seeds.keys.take_key(handle, 8).unwrap(), [key]);
+            assert_eq!(seeds.keys.read_key(handle, 8).unwrap(), [key]);
         }
-        assert_eq!(seeds.known.get(&[1; 8]).unwrap(), Some(0));
-        assert_eq!(seeds.known.get(&[0; 8]).unwrap(), Some(1));
+        assert_eq!(seeds.known.get(&[1; 8]).unwrap(), None);
+        assert_eq!(seeds.known.get(&[0; 8]).unwrap(), None);
         seeds
             .finish(Ok(Some(Outcome::Exhaustive(stats(3)))))
             .unwrap();
     }
+}
+
+#[test]
+#[trace("FR-126-AC-26", "FR-126-AC-34")]
+fn spilled_root_lookup_keeps_nonordinal_journal_handles_across_resize() {
+    let mut seeds = Seeds::new(Some(Resident::minimum()));
+    let mut roots = Vec::new();
+    let keys = (0_u64..96)
+        .map(u64::to_le_bytes)
+        .map(Vec::from)
+        .collect::<Vec<_>>();
+    for (index, key) in keys.iter().enumerate() {
+        seeds
+            .stage(&mut roots, index, key.clone(), None)
+            .expect("root stages");
+    }
+
+    let before_duplicate = roots.len();
+    seeds
+        .stage(&mut roots, 96, keys[95].clone(), None)
+        .expect("the repeated root is found by its nonordinal handle");
+    assert_eq!(roots.len(), before_duplicate);
+    assert_eq!(seeds.known.get(&keys[95]).unwrap(), Some(95 * 16));
+    assert!(matches!(
+        seeds.finish(Ok(None)).unwrap(),
+        Seeded::Done(_, _)
+    ));
 }
 
 #[cfg(feature = "test-support")]
@@ -359,7 +386,7 @@ fn distinct_root_offsets_stay_on_disk_at_zero_partial_and_full_admission() {
                         || bytes.clone(),
                         |fp| fsl_replay_base::model_check::fingerprint::fingerprint(fp, bytes),
                     );
-                    assert_eq!(run.graph.identity(id), Some(identity.as_slice()));
+                    assert_eq!(run.graph.identity(id).unwrap(), Some(identity));
                 }
                 if max == 512 {
                     assert_eq!(run.outcome, Outcome::Exhaustive(stats(max)));

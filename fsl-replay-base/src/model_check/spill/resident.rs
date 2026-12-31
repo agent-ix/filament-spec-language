@@ -4,9 +4,10 @@ use super::{Frontier, Scratch, SeenSet, StateKeyStore};
 use ix_trace_rs::implements;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Index probes, rehashes, range comparisons, journal I/O and FIFO transfers
-/// are serialized by the owner. The largest operation uses two 32-byte halves.
-const TRANSFER: usize = 64;
+/// Small-window hashing and FIFO transfer share the bounded baseline area.
+const SMALL_TRANSFER: usize = 64;
+/// An optimized range lookup holds two 4 KiB buffers at the same time.
+const LARGE_TRANSFER: usize = 2 * super::SEEN_KEY_LARGE_IO_BYTES;
 
 /// A search's fixed store workspace and any additional live reservations.
 #[derive(Debug)]
@@ -43,11 +44,31 @@ impl Resident {
             + super::DIRECTORY_BYTES) as u64
     }
 
-    /// Fixed resident bytes of a bounded store pair, including its resize file,
-    /// state-key spool, file cursors, and the largest pair of live scratch paths.
-    /// Both container capacities remain zero for the entire bounded run.
+    /// Fixed resident bytes of the bounded small-window store pair. This is
+    /// the minimum used by existing low-ceiling callers.
     #[implements("FR-126-AC-35")]
     pub fn minimum() -> u64 {
+        Self::minimum_with_transfer(SMALL_TRANSFER)
+    }
+
+    /// Fixed resident bytes when the two 4 KiB range windows are admitted.
+    #[implements("FR-126-AC-35")]
+    pub fn optimized_minimum() -> u64 {
+        Self::minimum_with_transfer(LARGE_TRANSFER)
+    }
+
+    /// Minimum matching a supplied spill ceiling. A high-window workspace is
+    /// selected only when the full optimized reservation fits.
+    #[implements("FR-126-AC-35")]
+    pub fn minimum_for(ceiling: Option<u64>) -> u64 {
+        match ceiling {
+            None => 0,
+            Some(limit) if limit >= Self::optimized_minimum() => Self::optimized_minimum(),
+            Some(_) => Self::minimum(),
+        }
+    }
+
+    fn minimum_with_transfer(transfer: usize) -> u64 {
         const FIXED: usize = size_of::<Resident>()
             + size_of::<Frontier>()
             + size_of::<SeenSet>()
@@ -56,15 +77,14 @@ impl Resident {
             + size_of::<std::fs::File>() * 2
             + size_of::<usize>() * 2
             + size_of::<std::path::PathBuf>()
-            + size_of::<[u64; 8]>()
-            + TRANSFER;
+            + size_of::<[u64; 8]>();
         let base = std::env::temp_dir().capacity();
-        (FIXED + 2 * (base + super::DIRECTORY_BYTES) + super::SEGMENT_BYTES) as u64
+        (FIXED + transfer + 2 * (base + super::DIRECTORY_BYTES) + super::SEGMENT_BYTES) as u64
     }
 
     /// A search without a ceiling makes no store reservation or scratch files.
     pub fn new(ceiling: Option<u64>) -> Self {
-        let minimum = ceiling.map_or(0, |_| Self::minimum());
+        let minimum = Self::minimum_for(ceiling);
         let peak = if ceiling.is_some_and(|limit| limit < minimum) {
             0
         } else {

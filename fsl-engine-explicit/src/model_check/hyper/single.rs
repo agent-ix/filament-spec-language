@@ -44,6 +44,13 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[cfg(test)]
+static INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+const CERTIFICATE_KEY_READ_FAILURE_SEED: u64 = 0x5117_0000_0000_0001;
+
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Stop};
@@ -466,84 +473,113 @@ impl<'a> Run<'_, 'a, '_> {
         let mut instances = Vec::with_capacity(bindings.len());
         for (binding, sampled) in bindings.iter().zip(sampled) {
             let mut mine = Totals::default();
-            let explored = self.explore(binding, &mut totals, &mut mine, ctx)?;
-            let outcome = match &explored {
-                Explored::Halted(end) => {
-                    Self::undecided(&sampled.witnesses, retained_end(end)?, ctx)?
-                }
-                Explored::Product(product, end) => Decision {
-                    run: self,
-                    product,
-                    end,
-                    open: Self::open_states(product, ctx)?,
-                    initials: &initials,
-                }
-                .decide(&sampled.witnesses, ctx)?,
-            };
-            // An inexact product still needs closure confirmation before
-            // its lassos can establish a well-defined positive result.
-            let confirm = self.evidence_mode.is_checked() || self.request.fingerprint.is_some();
-            let certificate = if confirm && matches!(outcome, ExistentialOutcome::Witnessed { .. })
-            {
-                let Explored::Product(product, _) = &explored else {
-                    return Err(fault("a-witnessed-instance-has-a-product"));
+            let mut explored = self.explore(binding, &mut totals, &mut mine, ctx)?;
+            let evaluated = (|| {
+                let outcome = match &explored {
+                    Explored::Halted(end) => {
+                        Self::undecided(&sampled.witnesses, retained_end(end)?, ctx)?
+                    }
+                    Explored::Product(product, end) => Decision {
+                        run: self,
+                        product,
+                        end,
+                        open: Self::open_states(product, ctx)?,
+                        initials: &initials,
+                    }
+                    .decide(&sampled.witnesses, ctx)?,
                 };
-                let members = product
-                    .graph
-                    .states()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, member)| {
-                        let id = product
-                            .graph
-                            .id_at(index)
-                            .expect("certificate indices name retained states");
-                        let state = product.state_at(id, ctx)?;
-                        let key = match &member.key {
-                            Some(bytes) => {
-                                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes.clone())
-                            }
-                            None => product
-                                .product
-                                .encoded_state_key(&state, IdentityLimits::default(), ctx)
-                                .map_err(key_refusal)?,
+                // An inexact product still needs closure confirmation before
+                // its lassos can establish a well-defined positive result.
+                let confirm = self.evidence_mode.is_checked() || self.request.fingerprint.is_some();
+                let certificate =
+                    if confirm && matches!(outcome, ExistentialOutcome::Witnessed { .. }) {
+                        let Explored::Product(product, _) = &explored else {
+                            return Err(fault("a-witnessed-instance-has-a-product"));
                         };
-                        let key = ProductStateKey(key);
-                        Ok((key, state.property, member.findings.clone()))
-                    })
-                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
-                let edges = product
-                    .graph
-                    .edges()
-                    .iter()
-                    .map(|edge| {
-                        Ok::<_, ModelCheckRefusal>((
-                            edge.source.index(),
-                            edge.target.index(),
+                        let members = product
+                            .graph
+                            .states()
+                            .iter()
+                            .enumerate()
+                            .map(|(index, member)| {
+                                let id = product
+                                    .graph
+                                    .id_at(index)
+                                    .expect("certificate indices name retained states");
+                                let state = product.state_at(id, ctx)?;
+                                #[cfg(test)]
+                                if self.seed == CERTIFICATE_KEY_READ_FAILURE_SEED
+                                    && INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED
+                                        .compare_exchange(
+                                            CERTIFICATE_KEY_READ_FAILURE_SEED,
+                                            0,
+                                            std::sync::atomic::Ordering::Relaxed,
+                                            std::sync::atomic::Ordering::Relaxed,
+                                        )
+                                        .is_ok()
+                                {
+                                    fsl_replay_base::model_check::spill::inject_failure_once(
+                                        "seen-set",
+                                        "read",
+                                    );
+                                }
+                                let canonical = product
+                                    .graph
+                                    .canonical_key(id)
+                                    .map_err(super::super::check::product_store_error)?;
+                                let key = match canonical {
+                                    Some(bytes) => {
+                                        fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
+                                    }
+                                    None => product
+                                        .product
+                                        .encoded_state_key(&state, IdentityLimits::default(), ctx)
+                                        .map_err(key_refusal)?,
+                                };
+                                let key = ProductStateKey(key);
+                                Ok((key, state.property, member.findings.clone()))
+                            })
+                            .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
+                        let edges =
                             product
                                 .graph
-                                .transition(edge)
-                                .cloned()
-                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Some(
-                    super::certificate::product_certificate(ProductEvidence {
-                        clause: self.request.clause,
-                        systems: &[&self.system],
-                        instance: binding,
-                        members: &members,
-                        edges: &edges,
-                        automaton: &product.product.automaton(),
-                        reduction: None,
-                        cancel: self.cancel,
-                    })
-                    .map_err(|_| fault("HP-5-certificate"))?,
-                )
-            } else {
-                None
-            };
+                                .edges()
+                                .iter()
+                                .map(|edge| {
+                                    Ok::<_, ModelCheckRefusal>((
+                                        edge.source.index(),
+                                        edge.target.index(),
+                                        product.graph.transition(edge).cloned().ok_or_else(
+                                            || fault("a-retained-edge-has-a-transition"),
+                                        )?,
+                                    ))
+                                })
+                                .collect::<Result<Vec<_>, _>>()?;
+                        Some(
+                            super::certificate::product_certificate(ProductEvidence {
+                                clause: self.request.clause,
+                                systems: &[&self.system],
+                                instance: binding,
+                                members: &members,
+                                edges: &edges,
+                                automaton: &product.product.automaton(),
+                                reduction: None,
+                                cancel: self.cancel,
+                            })
+                            .map_err(|_| fault("HP-5-certificate"))?,
+                        )
+                    } else {
+                        None
+                    };
+                Ok::<_, ModelCheckRefusal>((outcome, certificate))
+            })();
+            if let Explored::Product(product, _) = &mut explored {
+                product
+                    .graph
+                    .close_storage()
+                    .map_err(super::super::check::product_store_error)?;
+            }
+            let (outcome, certificate) = evaluated?;
             instances.push(ExistentialInstanceOutcome {
                 certificate,
                 instance: named(binding),
@@ -983,7 +1019,7 @@ impl<'a> Run<'_, 'a, '_> {
                 ))
             }
         };
-        let exploration = retain_with_fingerprint(
+        let mut exploration = retain_with_fingerprint(
             &product,
             super::RetainConfig {
                 limits: shared.remaining(spent),
@@ -1024,30 +1060,41 @@ impl<'a> Run<'_, 'a, '_> {
             automaton,
             exploration.fingerprint_key_inputs,
         );
-        let (end, horizon_cut) = match &exploration.outcome {
-            Outcome::Exhaustive(_) => (RunEnd::Completed, false),
-            Outcome::BoundReached { .. } => (RunEnd::Completed, true),
-            Outcome::Bounded { limit, .. } => {
-                let (limit, value) = match limit {
-                    Limit::States(_) => (ModelCheckLimit::MaxStates, widen(spent.max_states)),
-                    Limit::Transitions(_) => (
-                        ModelCheckLimit::MaxTransitions,
-                        widen(spent.max_transitions),
-                    ),
-                };
-                (RunEnd::Stopped(limit.stop_record(value, None)), false)
+        let end_result = (|| {
+            let (end, horizon_cut) = match &exploration.outcome {
+                Outcome::Exhaustive(_) => (RunEnd::Completed, false),
+                Outcome::BoundReached { .. } => (RunEnd::Completed, true),
+                Outcome::Bounded { limit, .. } => {
+                    let (limit, value) = match limit {
+                        Limit::States(_) => (ModelCheckLimit::MaxStates, widen(spent.max_states)),
+                        Limit::Transitions(_) => (
+                            ModelCheckLimit::MaxTransitions,
+                            widen(spent.max_transitions),
+                        ),
+                    };
+                    (RunEnd::Stopped(limit.stop_record(value, None)), false)
+                }
+                Outcome::Cancelled { .. } => (self.cancelled_end(None, ctx)?, false),
+                Outcome::Stopped { .. } => (self.halt_end(&product, ctx)?, false),
+            };
+            let end = end.try_into_shared(ctx.bounds(), ctx.builder()).map_err(
+                |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                    original: Box::new(original),
+                    failure,
+                },
+            )?;
+            Ok::<_, ModelCheckRefusal>((end, horizon_cut))
+        })();
+        let (end, horizon_cut) = match end_result {
+            Ok(end) => end,
+            Err(error) => {
+                exploration
+                    .graph
+                    .close_storage()
+                    .map_err(super::super::check::product_store_error)?;
+                return Err(error);
             }
-            Outcome::Cancelled { .. } => (self.cancelled_end(None, ctx)?, false),
-            Outcome::Stopped { .. } => (self.halt_end(&product, ctx)?, false),
         };
-        let end =
-            end.try_into_shared(ctx.bounds(), ctx.builder())
-                .map_err(
-                    |(original, failure)| ModelCheckRefusal::GraphStopRetention {
-                        original: Box::new(original),
-                        failure,
-                    },
-                )?;
         Ok(Explored::Product(
             Box::new(Product {
                 product,
@@ -2117,4 +2164,84 @@ fn decide_closed(
         instances: outcomes,
         seed,
     })
+}
+
+#[cfg(test)]
+mod certificate_spill_tests {
+    use super::*;
+    use crate::counter::CounterStarts as _;
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::hyper::CheckedHyperLetters;
+    use fsl_eval::simulation::model::ModelSystem;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35", "FR-181-AC-8")]
+    fn checked_single_witness_preserves_certificate_spill_read_failure() {
+        struct FailureScope;
+
+        impl Drop for FailureScope {
+            fn drop(&mut self) {
+                INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+
+        let document = crate::counter::document(false);
+        let body = concat!(
+            "hyper H using t0 over behaviours (v: M::Counter) ",
+            "exists trace a of M { always holds((v.value >= 0) @ a) }\n"
+        );
+        let package = crate::counter::package_with_mode(&document, body, CheckMode::Linked);
+        let [clause] = package.checked().hyper_clauses() else {
+            panic!("the checked fixture has one single-existential clause");
+        };
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let letters_initial = vec![documents.start("letters", &[("a", 0)])];
+        let run_initial = vec![documents.start("run", &[("a", 0)])];
+        let letters_subject =
+            crate::counter::subject(&package, &documents, letters_initial, &["a"]);
+        let subject = crate::counter::subject(&package, &documents, run_initial, &["a"]);
+
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let system = ModelSystem::new(letters_subject.simulation, ctx)
+                .expect("the hyper letter system is admitted");
+            let letters = CheckedHyperLetters::new(&package, clause, vec![&system], ctx)
+                .expect("the checked hyper letters are admitted");
+            let mut limits = ModelCheckLimits::default();
+            limits.witness_samples = 0;
+            INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED
+                .store(CERTIFICATE_KEY_READ_FAILURE_SEED, std::sync::atomic::Ordering::Relaxed);
+            let _failure_scope = FailureScope;
+            check_single_existential(
+                SingleExistentialRequest {
+                    clause,
+                    evaluator_clause: clause,
+                    subject,
+                    letters: &letters,
+                    limits,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(
+                        fsl_replay_base::model_check::spill::Resident::minimum(),
+                    ),
+                    max_depth: None,
+                    seed: Some(CERTIFICATE_KEY_READ_FAILURE_SEED),
+                },
+                ctx,
+            )
+        });
+
+        let Err(ModelCheckRefusal::SpillStorage(error)) = result else {
+            panic!("certificate key read failure prevents checked witness publication: {result:?}");
+        };
+        assert_eq!(error.store, "seen-set");
+        assert_eq!(error.operation, "read");
+        assert_eq!(error.category, "other");
+        assert_eq!(error.segment, Some(1), "the fault reaches the product spill segment");
+        assert_eq!(error.requested_bytes, None);
+        assert_eq!(
+            INJECT_CERTIFICATE_KEY_READ_FAILURE_SEED.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+    }
 }

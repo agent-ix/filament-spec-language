@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared exact discovery and row-product interfaces (FR-1097-AC-8, -11).
 
-use std::borrow::Borrow;
+use super::store::{ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView};
 use std::hash::Hash;
-
-use super::store::ExactKeyFingerprint;
 
 use fsl_eval::simulation::model::native_ir::NativeRank;
 use fsl_eval::simulation::model::{ModelRowId, NativeCandidateOriginDelta};
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, StepRef};
 use fsl_eval::simulation::Permutation;
+use fsl_eval_kernel::exact_key_index::ExactKeyStorageFailure;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
@@ -80,10 +79,18 @@ pub(super) enum PredecessorRecord {
     },
     Step {
         parent: usize,
+        /// Index into the producer's typed action sidecar. The exact action
+        /// remains owned by the consumer; C2 retains its first-action link.
+        action: Option<usize>,
+    },
+    RetainedStep {
+        parent: usize,
+        occurrence: usize,
+        choice: Option<u128>,
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct PredecessorDetails {
     pub occurrence: ActionOccurrence,
     pub choice: NativeRank,
@@ -109,11 +116,36 @@ pub struct PredecessorView<'a> {
 }
 
 impl PredecessorView<'_> {
+    /// Parent state in this same store for a non-root state.
+    pub fn parent(&self) -> Option<StoreProductStateId> {
+        match self.record {
+            PredecessorRecord::Root(_) => None,
+            PredecessorRecord::GeneralStep { parent, .. }
+            | PredecessorRecord::Step { parent, .. }
+            | PredecessorRecord::RetainedStep { parent, .. } => {
+                Some(StoreProductStateId::new(self.owner, *parent))
+            }
+        }
+    }
+
     /// Root stream position when this state was an initial state.
     pub fn root_ordinal(&self) -> Option<RootOrdinal> {
         match self.record {
             PredecessorRecord::Root(ordinal) => Some(*ordinal),
-            PredecessorRecord::GeneralStep { .. } | PredecessorRecord::Step { .. } => None,
+            PredecessorRecord::GeneralStep { .. }
+            | PredecessorRecord::Step { .. }
+            | PredecessorRecord::RetainedStep { .. } => None,
+        }
+    }
+
+    /// Index of the consumer-owned typed action sidecar for the first
+    /// discovering step, when that producer retains an action identity.
+    pub fn action_index(&self) -> Option<usize> {
+        match self.record {
+            PredecessorRecord::Step { action, .. } => *action,
+            PredecessorRecord::Root(_)
+            | PredecessorRecord::GeneralStep { .. }
+            | PredecessorRecord::RetainedStep { .. } => None,
         }
     }
 
@@ -125,10 +157,11 @@ impl PredecessorView<'_> {
             PredecessorRecord::GeneralStep { parent, occurrence } => {
                 (*parent, occurrence.occurrence(), NativeRank::Absent, None)
             }
-            PredecessorRecord::Step { parent } => {
+            PredecessorRecord::Step { parent, .. } => {
                 let details = self.details?;
                 (*parent, details.occurrence, details.choice, Some(details))
             }
+            PredecessorRecord::RetainedStep { .. } => return None,
         };
         Some(PredecessorStep {
             parent: StoreProductStateId::new(self.owner, parent),
@@ -138,6 +171,35 @@ impl PredecessorView<'_> {
             permutation: details.and_then(|details| details.permutation.as_ref()),
         })
     }
+
+    /// Generic retained-graph first predecessor, keyed to one ordered
+    /// expansion occurrence and its optional selected choice.
+    pub fn retained_step(&self) -> Option<RetainedPredecessorStep> {
+        let PredecessorRecord::RetainedStep {
+            parent,
+            occurrence,
+            choice,
+        } = self.record
+        else {
+            return None;
+        };
+        Some(RetainedPredecessorStep {
+            parent: StoreProductStateId::new(self.owner, *parent),
+            occurrence: *occurrence,
+            choice: *choice,
+        })
+    }
+}
+
+/// Compact generic retained-graph first-predecessor data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RetainedPredecessorStep {
+    /// Already-published parent in the same store.
+    pub parent: StoreProductStateId,
+    /// Exact position in the producer's ordered expansion.
+    pub occurrence: usize,
+    /// Explicitly absent unless the producer selected a choice.
+    pub choice: Option<u128>,
 }
 
 /// Borrowed description of a state’s first-discovery edge.
@@ -164,6 +226,15 @@ pub enum Insertion {
     Existing(StoreProductStateId),
 }
 
+/// Result of checked discovery from one producer-issued successful step.
+#[derive(Debug)]
+pub enum CheckedStepDiscovery<T> {
+    /// The exact projected successor was already published by this store.
+    Existing(StoreProductStateId),
+    /// The exact projected successor and its first predecessor were published.
+    New(StoreProductStateId, T),
+}
+
 /// Stable code for one discovery-store failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoreErrorCode {
@@ -175,6 +246,8 @@ pub enum StoreErrorCode {
     IdOverflow,
     /// A spill-backed read failed.
     Read,
+    /// A spill-backed retained-key write failed.
+    Write,
     /// A lazy key builder returned a key different from its borrowed probe.
     KeyMismatch,
     /// The requested product state identifier does not exist.
@@ -189,6 +262,8 @@ pub struct StoreError {
     pub code: StoreErrorCode,
     /// Minimum additional bytes requested when allocation failed, if known.
     pub requested_bytes: Option<usize>,
+    /// Original spill store and operation when the backend returned a structured failure.
+    pub storage: Option<ExactKeyStorageFailure>,
 }
 
 impl StoreError {
@@ -198,6 +273,7 @@ impl StoreError {
         Self {
             code,
             requested_bytes: None,
+            storage: None,
         }
     }
 
@@ -207,6 +283,30 @@ impl StoreError {
         Self {
             code: StoreErrorCode::Allocation,
             requested_bytes: Some(requested_bytes),
+            storage: None,
+        }
+    }
+
+    /// Preserve one exact backend storage cause through the C2 boundary.
+    #[must_use]
+    pub fn storage(failure: ExactKeyStorageFailure) -> Self {
+        let code = if matches!(failure.operation, "write" | "flush" | "close") {
+            StoreErrorCode::Write
+        } else if failure.category == "allocation" {
+            StoreErrorCode::Allocation
+        } else {
+            StoreErrorCode::Read
+        };
+        Self {
+            code,
+            requested_bytes: if failure.category == "allocation" {
+                failure
+                    .requested_bytes
+                    .map(|bytes| usize::try_from(bytes).unwrap_or(usize::MAX))
+            } else {
+                None
+            },
+            storage: Some(failure),
         }
     }
 }
@@ -222,20 +322,19 @@ pub trait StateStore<K> {
     #[implements("FR-1097-AC-8")]
     fn lookup<Q>(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
     where
-        K: Borrow<Q>,
-        Q: Eq + Hash + ExactKeyFingerprint + ?Sized;
+        Q: ExactKeyFingerprint + ExactKeyView + ?Sized;
 
     /// Publish a new state and first predecessor, or retain the existing one.
     #[implements("FR-1097-AC-8")]
     fn insert(&mut self, key: K, predecessor: Predecessor) -> Result<Insertion, StoreError>;
 
-    /// Borrow a retained key for one visitor, including spill storage.
+    /// Visit retained key bytes through bounded backend loans, including spill storage.
     #[implements("FR-1097-AC-8")]
-    fn with_key<R>(
+    fn visit_key(
         &self,
         id: StoreProductStateId,
-        visit: impl FnOnce(&K) -> R,
-    ) -> Result<R, StoreError>;
+        visit: impl FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    ) -> Result<(), StoreError>;
 
     /// Borrow the immutable first predecessor for one visitor.
     #[implements("FR-1097-AC-8")]
@@ -245,17 +344,19 @@ pub trait StateStore<K> {
         visit: impl FnOnce(&PredecessorView<'_>) -> R,
     ) -> Result<R, StoreError>;
 
-    /// Visit keys and predecessors in stable discovery order.
+    /// Visit first predecessors in stable discovery order.
     #[implements("FR-1097-AC-8")]
     fn visit(
         &self,
-        visit: impl FnMut(StoreProductStateId, &K, &PredecessorView<'_>) -> Result<(), StoreError>,
+        visit: impl FnMut(StoreProductStateId, &PredecessorView<'_>) -> Result<(), StoreError>,
     ) -> Result<(), StoreError>;
 }
 
 /// Exact discovery from a borrowed candidate. Retention runs once on a miss,
 /// under the same store owner as lookup and publication.
-pub trait CandidateDiscovery<K, Q: ?Sized>: StateStore<K> {
+pub trait CandidateDiscovery<K, Q: ExactKeyFingerprint + ExactKeyView + ?Sized>:
+    StateStore<K>
+{
     /// Reject a foreign parent or an inconsistent retained key before publication.
     #[implements("FR-1097-AC-8")]
     fn discover(
@@ -268,6 +369,31 @@ pub trait CandidateDiscovery<K, Q: ?Sized>: StateStore<K> {
     /// store may use NativeKeyProjection directly. Products include their residual.
     #[implements("FR-1097-AC-8")]
     fn lookup_projection(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>;
+
+    /// Discover one producer-issued successful step against a streamed exact store.
+    /// The parent and candidate projection checks run before retention; duplicates
+    /// preserve the original first predecessor.
+    #[implements("FR-1097-AC-8")]
+    fn discover_checked_step<ParentKey, T>(
+        &mut self,
+        parent: StoreProductStateId,
+        parent_key: &ParentKey,
+        candidate: &Q,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: StepRef<'_>,
+        parent_names_row: impl FnOnce(
+            &ParentKey,
+            fsl_eval_kernel::row_view::RowRef<'_>,
+        ) -> Result<bool, StoreError>,
+        candidate_names_row: impl FnOnce(
+            &Q,
+            fsl_eval_kernel::row_view::RowRef<'_>,
+        ) -> Result<bool, StoreError>,
+        retain: impl FnOnce(&Self, StoreProductStateId) -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, StoreError>
+    where
+        K: ExactKeyFingerprint + ExactKeyView,
+        ParentKey: ExactKeyView + ?Sized;
 }
 
 /// Ordered edge retention is optional for products that only need discovery.
@@ -376,8 +502,7 @@ mod compile_controls {
     impl<K> StateStore<K> for Store<K> {
         fn lookup<Q>(&self, _key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
         where
-            K: Borrow<Q>,
-            Q: Eq + Hash + ExactKeyFingerprint + ?Sized,
+            Q: ExactKeyFingerprint + ExactKeyView + ?Sized,
         {
             Ok(None)
         }
@@ -386,11 +511,11 @@ mod compile_controls {
             Err(StoreError::new(StoreErrorCode::Bound))
         }
 
-        fn with_key<R>(
+        fn visit_key(
             &self,
             _id: StoreProductStateId,
-            _visit: impl FnOnce(&K) -> R,
-        ) -> Result<R, StoreError> {
+            _visit: impl FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+        ) -> Result<(), StoreError> {
             Err(StoreError::new(StoreErrorCode::UnknownId))
         }
 
@@ -404,7 +529,7 @@ mod compile_controls {
 
         fn visit(
             &self,
-            _visit: impl FnMut(StoreProductStateId, &K, &PredecessorView<'_>) -> Result<(), StoreError>,
+            _visit: impl FnMut(StoreProductStateId, &PredecessorView<'_>) -> Result<(), StoreError>,
         ) -> Result<(), StoreError> {
             Ok(())
         }

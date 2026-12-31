@@ -12,7 +12,7 @@ thread_local! {
 
 pub(super) enum Seeded {
     Done(SeenSet, Option<Scratch>),
-    Stopped(Outcome),
+    Stopped(Outcome, SeenSet, Option<Scratch>),
 }
 
 enum Keys {
@@ -34,9 +34,13 @@ pub(super) struct Seeds {
 
 impl Seeds {
     pub(super) fn new(ceiling: Option<u64>) -> Self {
+        Self::with_seen_set(ceiling, SeenSet::new())
+    }
+
+    pub(super) fn with_seen_set(ceiling: Option<u64>, known: SeenSet) -> Self {
         Self {
             ceiling,
-            known: SeenSet::new(),
+            known,
             scratch: None,
             keys: if ceiling.is_some() {
                 Keys::Disk {
@@ -186,6 +190,9 @@ impl Seeds {
             #[cfg(all(test, feature = "test-support"))]
             self.keys.assert_disk_offsets(roots.len());
         }
+        // Root traversal publishes the selected identity for each admitted
+        // state. Neither staged keys nor temporary fingerprints are retained.
+        self.known.reset_root_index()?;
         Ok(())
     }
 
@@ -222,7 +229,7 @@ impl Seeds {
                         stats: graph.stats(0),
                         frontier: Vec::new(),
                         cause,
-                    }))
+                    }));
                 }
             };
             let bytes = key(&state)?;
@@ -263,19 +270,17 @@ impl Seeds {
                 }
                 Err(ReconstructionError::Encoding(error)) => return Err(error.into()),
             };
-            let (exact, digest) = if width == 0 {
-                let bytes = self.keys.take_key(handle, width)?;
+            if width == 0 {
+                let bytes = self.keys.read_key(handle, width)?;
                 self.known
                     .insert(&bytes, graph.initial.len(), self.ceiling, &mut self.scratch)?;
-                (Some(bytes), None)
             } else {
                 let mut buffer = [0; 16];
-                (
-                    None,
-                    Some(self.keys.digest(handle, &mut buffer[..width])?.to_vec()),
-                )
-            };
-            let id = graph.insert(state, reconstruction, exact, digest, 0, None);
+                let digest = self.keys.digest(handle, &mut buffer[..width])?;
+                self.known
+                    .insert(digest, graph.initial.len(), self.ceiling, &mut self.scratch)?;
+            }
+            let id = graph.insert(state, reconstruction, 0);
             graph.initial.push(id);
             #[cfg(all(test, feature = "test-support"))]
             self.measure(width.max(size_of::<u64>()));
@@ -301,18 +306,25 @@ impl Seeds {
             } => file.close(),
             _ => Ok(()),
         };
-        if matches!(result, Ok(None)) && close.is_ok() {
-            return Ok(Seeded::Done(self.known, self.scratch));
+        match (result, close) {
+            (Ok(None), Ok(())) => Ok(Seeded::Done(self.known, self.scratch)),
+            (Ok(Some(outcome)), Ok(())) => Ok(Seeded::Stopped(outcome, self.known, self.scratch)),
+            (Err(error), close) => {
+                let preserve_spill_failure = matches!(&error, RetainError::SpillStorage(_));
+                let cleanup = close
+                    .and(self.known.close())
+                    .and(self.scratch.as_mut().map_or(Ok(()), Scratch::remove));
+                if !preserve_spill_failure {
+                    cleanup?;
+                }
+                Err(error)
+            }
+            (Ok(_), Err(error)) => {
+                self.known.close()?;
+                self.scratch.as_mut().map_or(Ok(()), Scratch::remove)?;
+                Err(error.into())
+            }
         }
-        let cleanup = close
-            .and(self.known.close())
-            .and(self.scratch.as_mut().map_or(Ok(()), Scratch::remove));
-        if !matches!(result, Err(RetainError::SpillStorage(_))) {
-            cleanup?;
-        }
-        Ok(Seeded::Stopped(
-            result?.expect("successful search transferred its stores"),
-        ))
     }
 }
 
@@ -393,18 +405,37 @@ impl Keys {
         }
     }
 
-    /// Materialize only final evidence, never an intermediate key buffer.
+    /// Read one ordered seed key while the discovery store retains its own copy.
     #[implements("FR-126-AC-34")]
-    fn take_key(&mut self, handle: usize, width: usize) -> Result<Vec<u8>, SpillStorageError> {
+    fn read_key(&mut self, handle: usize, width: usize) -> Result<Vec<u8>, SpillStorageError> {
         let len = self.length(handle, width)?;
         match self {
-            Self::Memory(keys) => Ok(std::mem::take(&mut keys[handle].0)),
+            Self::Memory(keys) => {
+                let mut bytes = Vec::new();
+                bytes.try_reserve(len).map_err(|_| SpillStorageError {
+                    store: "roots",
+                    operation: "reserve",
+                    category: "allocation",
+                    segment: None,
+                    requested_bytes: u64::try_from(len).ok(),
+                })?;
+                bytes.extend_from_slice(&keys[handle].0);
+                Ok(bytes)
+            }
             Self::Disk { file, .. } => {
                 let journal = file.as_ref().ok_or_else(Journal::invalid)?;
                 let start = (handle as u64)
                     .checked_add(8 + width as u64)
                     .ok_or_else(Journal::invalid)?;
-                let mut bytes = vec![0; len];
+                let mut bytes = Vec::new();
+                bytes.try_reserve(len).map_err(|_| SpillStorageError {
+                    store: "roots",
+                    operation: "reserve",
+                    category: "allocation",
+                    segment: Some(0),
+                    requested_bytes: u64::try_from(len).ok(),
+                })?;
+                bytes.resize(len, 0);
                 journal.read_at(start, &mut bytes)?;
                 Ok(bytes)
             }
@@ -420,14 +451,7 @@ impl Keys {
     ) -> Result<Vec<StateKey>, SpillStorageError> {
         (0..count)
             .map(|i| {
-                let key = if width == 0 && i < graph.initial.len() {
-                    graph
-                        .identity(graph.initial[i])
-                        .expect("retained exact key")
-                        .to_vec()
-                } else {
-                    self.take_key(self.handle(i)?, width)?
-                };
+                let key = self.read_key(self.handle(i)?, width)?;
                 Ok(StateKey::from_canonical_bytes(key))
             })
             .collect()

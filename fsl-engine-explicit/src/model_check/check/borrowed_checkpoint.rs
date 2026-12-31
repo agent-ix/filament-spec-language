@@ -7,7 +7,9 @@ use std::hash::{Hash, Hasher};
 use fsl_engine_kernel::model_check::runtime_contract::{
     Insertion, StateStore, StoreError, StoreErrorCode,
 };
-use fsl_engine_kernel::model_check::store::ExactKeyFingerprint;
+use fsl_engine_kernel::model_check::store::{
+    ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView,
+};
 use fsl_eval::simulation::model::BorrowedRelation;
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, RetainedObservation, SuccessorSink,
@@ -25,7 +27,7 @@ use super::{
     ModelCheckOutcome, ModelCheckRefusal, ModelSystem, NativePreparationLimits, RunStats,
 };
 
-trait RetainedKey: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint {
+trait RetainedKey: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint + ExactKeyView {
     fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure>
     where
         Self: Sized;
@@ -63,7 +65,20 @@ impl<const N: usize> Borrow<[u8]> for InlineKey<N> {
 
 impl<const N: usize> ExactKeyFingerprint for InlineKey<N> {
     fn exact_key_fingerprint(&self) -> u64 {
-        self.0.as_slice().exact_key_fingerprint()
+        ExactKeyFingerprint::exact_key_fingerprint(self.0.as_slice())
+    }
+}
+
+impl<const N: usize> ExactKeyView for InlineKey<N> {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        visitor(&self.0)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        u64::try_from(N).map_err(|_| ExactKeyAccessError::Read)
     }
 }
 

@@ -6,12 +6,85 @@ mod worker_determinism_tests {
     use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
     use fsl_eval::simulation::test_route::with_ctx;
+    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+    use fsl_replay_base::model_check::item::InvariantClause;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+    use std::sync::{Mutex, OnceLock};
+
+    thread_local! {
+        static REMOVED_SCRATCH_DIRECTORIES: std::cell::RefCell<Vec<&'static str>> = const {
+            std::cell::RefCell::new(Vec::new())
+        };
+    }
+
+    fn observe_scratch_removal(store: &'static str, path: &std::path::Path) {
+        assert!(!path.exists(), "Scratch::remove has removed its private directory");
+        REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.borrow_mut().push(store));
+    }
+
+    struct ScratchRemovalObserver;
+
+    impl ScratchRemovalObserver {
+        fn start() -> Self {
+            REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.borrow_mut().clear());
+            fsl_replay_base::model_check::spill::observe_scratch_removals_for_test(Some(
+                observe_scratch_removal,
+            ));
+            Self
+        }
+    }
+
+    impl Drop for ScratchRemovalObserver {
+        fn drop(&mut self) {
+            fsl_replay_base::model_check::spill::observe_scratch_removals_for_test(None);
+        }
+    }
+
+    static EN1_RESIDENT_CHECKPOINTS: OnceLock<
+        Mutex<Vec<(usize, usize, usize, usize, usize, Option<u64>, Option<u64>)>>,
+    > = OnceLock::new();
+
+    fn read_rss_kib(field: &str) -> Option<u64> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        status.lines().find_map(|line| {
+            let rest = line.strip_prefix(field)?;
+            rest.split_whitespace().next()?.parse().ok()
+        })
+    }
+
+    fn observe_en1_resident_checkpoint(
+        states: usize,
+        index_capacity: usize,
+        store_bytes: usize,
+        predecessor_record_bytes: usize,
+        nodes_capacity: usize,
+    ) {
+        if !matches!(states, 32_768 | 65_536 | 100_000 | 524_288 | 524_289) {
+            return;
+        }
+        let rss_kib = read_rss_kib("VmRSS:");
+        let peak_rss_kib = read_rss_kib("VmHWM:");
+        eprintln!(
+            "QSL-5117 EN1 resident states={states} index_capacity={index_capacity} store_bytes={store_bytes} predecessor_record_bytes={predecessor_record_bytes} nodes_capacity={nodes_capacity} rss_kib={rss_kib:?} peak_rss_kib={peak_rss_kib:?}"
+        );
+        EN1_RESIDENT_CHECKPOINTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((
+                states,
+                index_capacity,
+                store_bytes,
+                predecessor_record_bytes,
+                nodes_capacity,
+                rss_kib,
+                peak_rss_kib,
+            ));
+    }
 
     fn cancellation_stop() -> StopRecord {
         StopRecord {
@@ -33,32 +106,269 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
-        let subject = counter::subject(
-            &package,
-            &documents,
-            initial,
-            &["a", "b", "c", "d"],
-        );
+        let subject = counter::subject(&package, &documents, initial, &["a", "b", "c", "d"]);
 
-        let refusal = with_ctx(|ctx| check_model(
+        let refusal = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(0),
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        })
+        .expect_err("zero cannot start an EN-1 run");
+
+        assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
+    }
+
+    #[test]
+    #[ignore = "integrated EN-1 resident measurement at 524,289 retained states"]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-126-AC-35")]
+    fn integrated_en1_store_resident_measurement() {
+        // One counter gives a 524,290-state chain. The configured state limit
+        // stops the real ProductSearch after retaining its first 524,289 keys.
+        const MAX: u64 = 524_289;
+        const KEYS: [&str; 1] = ["a"];
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&counter::document(false)).expect("the counter document parses");
+        let level = document["types"]
+            .as_array_mut()
+            .expect("counter types are an array")
+            .iter_mut()
+            .find(|ty| ty["identity"] == counter::key("Level").node)
+            .expect("the counter level declaration exists");
+        let maximum = level["constraints"]
+            .as_array_mut()
+            .expect("level constraints are an array")
+            .iter_mut()
+            .find(|constraint| constraint["keyword"] == "max")
+            .expect("the level maximum exists");
+        maximum["operands"]["value"] = serde_json::Value::String(MAX.to_string());
+        let document = serde_json::to_vec(&document).expect("the widened counter document encodes");
+        let source = format!(
+            "pre CanInc using v on M::Counter::inc {{ self.value < {MAX} }}\n\
+             post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
+             invariant Nonnegative using v on M::Counter at current {{ self.value >= 0 }}\n"
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let invariant = package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name() == "Nonnegative")
+            .expect("the measurement request has a nonrefuting invariant");
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let objects = KEYS.iter().map(|key| (*key, 0)).collect::<Vec<_>>();
+        let initial = vec![documents.start("initial", &objects)];
+        let subject = counter::subject(&package, &documents, initial, &KEYS);
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 524_289;
+        limits.limits.max_transitions = 10_000_000;
+        EN1_RESIDENT_CHECKPOINTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        observe_store_measurements_for_test(Some((524_289, observe_en1_resident_checkpoint)));
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            filament_exact::Cancel::new(),
+        );
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes: 1 << 30,
+            },
+            fsl_eval::context::ROUTE_STORAGE_SETTINGS,
+        );
+        let outcome = check_model(
             ModelCheckRequest {
                 subject,
                 workers: 1,
                 temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
+                item: ModelCheckItem::Invariant {
+                    clause: InvariantClause::of(invariant),
+                },
                 max_depth: None,
-                limits: ModelCheckLimits::default(),
+                limits,
                 fingerprint: None,
-                spill_memory_ceiling_bytes: Some(0),
+                spill_memory_ceiling_bytes: None,
                 reductions: Reductions::default(),
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            ctx,
-        ))
-        .expect_err("zero cannot start an EN-1 run");
+            &mut ctx,
+        );
+        observe_store_measurements_for_test(None);
+        let outcome = outcome.expect("the integrated EN-1 request reaches the state bound");
+        let ModelCheckOutcome::Stopped { stop, .. } = outcome else {
+            panic!("the ordinary ProductSearch route must stop at its state bound: {outcome:?}");
+        };
+        assert_eq!(stop.setting, Some("model_check.max_states"));
+        assert_eq!(stop.bound, Some(524_289));
+        assert_eq!(stop.needed, None);
+        let checkpoints = EN1_RESIDENT_CHECKPOINTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for expected in [32_768, 65_536, 100_000, 524_288, 524_289] {
+            assert!(
+                checkpoints
+                    .iter()
+                    .any(|checkpoint| checkpoint.0 == expected),
+                "the request must retain checkpoint {expected}: {checkpoints:?}"
+            );
+        }
+        for checkpoint in checkpoints.iter() {
+            assert!(checkpoint.1 > 0, "the exact key index is live");
+            assert!(checkpoint.2 > 0, "the exact store arrays are live");
+            assert!(checkpoint.3 > 0, "predecessor records are live");
+            assert!(checkpoint.4 >= checkpoint.0, "EN-1 nodes remain retained");
+        }
+    }
 
-        assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
+    fn checked_large_spill_proof_reads_back_certificate_and_cleans_store() {
+        const MAX: u64 = 4_095;
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&counter::document(false)).expect("the counter document parses");
+        let level = document["types"]
+            .as_array_mut()
+            .expect("counter types are an array")
+            .iter_mut()
+            .find(|ty| ty["identity"] == counter::key("Level").node)
+            .expect("the counter level declaration exists");
+        let maximum = level["constraints"]
+            .as_array_mut()
+            .expect("level constraints are an array")
+            .iter_mut()
+            .find(|constraint| constraint["keyword"] == "max")
+            .expect("the level maximum exists");
+        maximum["operands"]["value"] = serde_json::Value::String(MAX.to_string());
+        let document = serde_json::to_vec(&document).expect("the widened counter document encodes");
+        let source = format!(
+            "pre CanInc using v on M::Counter::inc {{ self.value < {MAX} }}\n\
+             post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
+             invariant Nonnegative using v on M::Counter at current {{ self.value >= 0 }}\n"
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let invariant = package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name() == "Nonnegative")
+            .expect("the checked request has a nonrefuting invariant");
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        let item = ModelCheckItem::Invariant {
+            clause: InvariantClause::of(invariant),
+        };
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 4_097;
+        limits.limits.max_transitions = 10_000;
+        let certificate_request = ModelCheckRequest::certificate_request_over(
+            checked_subject,
+            &subject,
+            &[],
+            &item,
+            None,
+            Default::default(),
+        )
+        .expect("the ordinary invariant request has a certificate form");
+        let cleanup_observer = ScratchRemovalObserver::start();
+
+        // The separate SeenSet control exercises 4,096 retained 1 KiB keys;
+        // this control drives the same file-backed range store through EN-1's
+        // checked certificate producer and the independent replay checker.
+        let (stats, checked) = with_ctx(|ctx| {
+            let outcome = check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item,
+                    max_depth: None,
+                    limits: limits.clone(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(1_048_576),
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+            .expect("the checked spill-backed product and certificate are admitted");
+            let (certificate, stats) = match outcome {
+                ModelCheckOutcome::Holds {
+                    certificate,
+                    stats,
+                } => (certificate, stats),
+                other => panic!(
+                    "the checked counter chain must prove; got outcome {:?}",
+                    std::mem::discriminant(&other)
+                ),
+            };
+            let fsl_replay_base::proof_result::proof_certificate::ProofCertificate::Closure(
+                closure,
+            ) = certificate
+            else {
+                panic!("the invariant proof carries a closure certificate");
+            };
+            assert_eq!(closure.states.len(), 4_096);
+            let checked = fsl_replay_certificate_check::certificate::closure::check_closure(
+                &certificate_request,
+                &closure,
+                &limits,
+                ctx,
+            )
+            .expect("the independent checker reads back the spilled proof");
+            (stats, checked)
+        });
+        drop(cleanup_observer);
+        assert_eq!(stats.product_states, 4_096);
+        REMOVED_SCRATCH_DIRECTORIES.with(|removed| {
+            let removed = removed.borrow();
+            assert!(
+                removed.iter().filter(|store| **store == "seen-set").count() >= 2,
+                "check_model removes both the root index and product seen-set scratch stores"
+            );
+        });
+        assert!(matches!(
+            checked,
+            fsl_replay_base::certificate::closure::vocabulary::TemporalCertificateCheck::Accepted
+        ));
+    }
+
+    fn checked_subject<'a>(
+        subject: &fsl_eval::model_subject::ModelSubject<'a>,
+    ) -> Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>> {
+        // This counter fixture has no temporal proof bounds.
+        fsl_replay_certificate_check::certificate::subject::checked_subject(
+            &subject.simulation,
+            Vec::new(),
+        )
     }
 
     #[test]
@@ -75,20 +385,18 @@ mod worker_determinism_tests {
         );
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let request = || {
-            ModelCheckRequest {
-                subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
-                workers: 1,
-                temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
-                reductions: Reductions::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-            }
+        let request = || ModelCheckRequest {
+            subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::DeadlockFreedom,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
         };
         let ordinary = with_ctx(|ctx| {
             let retained = published_budget(ctx);
@@ -127,10 +435,7 @@ mod worker_determinism_tests {
             (result, execution_class)
         });
         let routed = routed.expect("route-observed general exploration completes");
-        assert_eq!(
-            format!("{:?}", routed.outcome),
-            format!("{ordinary:?}")
-        );
+        assert_eq!(format!("{:?}", routed.outcome), format!("{ordinary:?}"));
         assert_eq!(
             execution_class,
             Some(fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General)
@@ -146,42 +451,48 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let run = |evidence| with_ctx(|ctx| {
-            let retained = published_budget(ctx);
-            check_model_with_probe(
-                ModelCheckRequest {
-                    subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
-                    workers: 1,
-                    temporal_clock_selections: &[],
-                    item: ModelCheckItem::DeadlockFreedom,
-                    max_depth: None,
-                    limits: ModelCheckLimits::default(),
-                    fingerprint: None,
-                    spill_memory_ceiling_bytes: None,
-                    reductions: Reductions::default(),
-                    smt_encoding: Default::default(),
-                    smt_run: Default::default(),
-                },
-                false,
-                evidence,
-                &retained,
-                None,
-                super::NativePreparationLimits::default(),
-                #[cfg(feature = "engine-probe")]
-                None,
-                None,
-                &mut None,
-                ctx,
-            )
-            .unwrap()
-            .outcome
-        });
+        let run = |evidence| {
+            with_ctx(|ctx| {
+                let retained = published_budget(ctx);
+                check_model_with_probe(
+                    ModelCheckRequest {
+                        subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
+                        workers: 1,
+                        temporal_clock_selections: &[],
+                        item: ModelCheckItem::DeadlockFreedom,
+                        max_depth: None,
+                        limits: ModelCheckLimits::default(),
+                        fingerprint: None,
+                        spill_memory_ceiling_bytes: None,
+                        reductions: Reductions::default(),
+                        smt_encoding: Default::default(),
+                        smt_run: Default::default(),
+                    },
+                    false,
+                    evidence,
+                    &retained,
+                    None,
+                    super::NativePreparationLimits::default(),
+                    #[cfg(feature = "engine-probe")]
+                    None,
+                    None,
+                    &mut None,
+                    ctx,
+                )
+                .unwrap()
+                .outcome
+            })
+        };
         let checked = run(EvidenceMode::Checked);
         let unchecked = run(EvidenceMode::Off);
         let ModelCheckOutcome::Violated { counterexample, .. } = checked else {
             panic!("the checked run finds a deadlock");
         };
-        let ModelCheckOutcome::ViolatedUnchecked { counterexample: finding, .. } = unchecked else {
+        let ModelCheckOutcome::ViolatedUnchecked {
+            counterexample: finding,
+            ..
+        } = unchecked
+        else {
             panic!("the unchecked run returns its concrete native counterexample");
         };
         assert_eq!(finding.kind, CounterexampleKind::Deadlock);
@@ -195,19 +506,15 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let system = || with_ctx(|ctx| {
-            ModelSystem::new(
-                counter::subject(
-                    &package,
-                    &documents,
-                    initial.clone(),
-                    &["a"],
+        let system = || {
+            with_ctx(|ctx| {
+                ModelSystem::new(
+                    counter::subject(&package, &documents, initial.clone(), &["a"]).simulation,
+                    ctx,
                 )
-                .simulation,
-                ctx,
-            )
-            .expect("actual admitted runtime")
-        });
+                .expect("actual admitted runtime")
+            })
+        };
         for cancelled in [false, true] {
             let earlier = system();
             let kept = system();
@@ -268,22 +575,24 @@ mod worker_determinism_tests {
                 .expect("a valid fixed seed"),
         };
 
-        let outcome = with_ctx(|ctx| check_model(
-            ModelCheckRequest {
-                subject,
-                workers: 1,
-                temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                fingerprint: Some(fingerprint),
-                spill_memory_ceiling_bytes: None,
-                reductions: Reductions::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-            },
-            ctx,
-        ))
+        let outcome = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: Some(fingerprint),
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        })
         .expect("the bounded counter model admits");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("the value-3 terminal state must be reported as a deadlock: {outcome:?}");
@@ -291,6 +600,44 @@ mod worker_determinism_tests {
         assert_eq!(counterexample.prefix.len(), 3);
         assert!(!counterexample.prefix[0].post_state.as_bytes().is_empty());
         assert!(!counterexample.prefix[2].post_state.as_bytes().is_empty());
+    }
+
+    #[test]
+    #[trace("FR-126-AC-33", "FR-126-AC-35", "FR-1097-AC-8")]
+    fn spill_product_store_reconstructs_first_predecessor_witness() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+
+        let outcome = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(1_048_576),
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        })
+        .expect("the spill-backed exact product store admits the counter model");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the terminal state remains a reported deadlock: {outcome:?}");
+        };
+        assert_eq!(counterexample.prefix.len(), 3);
+        assert!(counterexample
+            .prefix
+            .iter()
+            .all(|step| !step.post_state.as_bytes().is_empty()));
     }
 
     /// FR-126-AC-27: a search of the earlier instances that stops on a limit
@@ -314,7 +661,7 @@ mod worker_determinism_tests {
             stopped(ModelCheckLimit::MaxStates.stop_record(2, None)),
             kept(),
         )
-            .expect("combined");
+        .expect("combined");
         let ModelCheckOutcome::BoundReached {
             depth: 7,
             stats: total,
@@ -323,7 +670,8 @@ mod worker_determinism_tests {
             panic!("the kept outcome, got {limited:?}");
         };
         assert_eq!(total.product_states, 3);
-        let cancelled = combine_with_earlier(stopped(cancellation_stop()), kept()).expect("combined");
+        let cancelled =
+            combine_with_earlier(stopped(cancellation_stop()), kept()).expect("combined");
         let ModelCheckOutcome::Stopped {
             stop: found,
             stats: total,
@@ -375,12 +723,7 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
-        let mut subject = counter::subject(
-            &package,
-            &documents,
-            initial,
-            &["a", "b", "c", "d"],
-        );
+        let mut subject = counter::subject(&package, &documents, initial, &["a", "b", "c", "d"]);
         subject.simulation.limits.expansion.max_candidates = max_candidates;
         let outcome = with_ctx(|ctx| {
             if cancel_before_search {
@@ -408,12 +751,11 @@ mod worker_determinism_tests {
         outcome
     }
 
-    fn stopped(outcome: &ModelCheckOutcome) -> (&fsl_foundation::stop_record::StopRecord, RunStats) {
+    fn stopped(
+        outcome: &ModelCheckOutcome,
+    ) -> (&fsl_foundation::stop_record::StopRecord, RunStats) {
         match outcome {
-            ModelCheckOutcome::Stopped {
-                stop,
-                stats,
-            } => (stop, *stats),
+            ModelCheckOutcome::Stopped { stop, stats } => (stop, *stats),
             other => panic!("expected a stopped run, got {other:?}"),
         }
     }
