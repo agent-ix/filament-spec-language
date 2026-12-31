@@ -155,9 +155,21 @@ semantic findings and canonical result order remain governed by FR-101;
 local refusal position and any partially admitted prefix are not compared
 with another route.
 
-The default values for these six caller limits remain
-`TBD(measurement; draft-only)` until pre-shipping calibration establishes
-finite values and caller configuration. No draft default admits a route.
+The published defaults are `candidate_tile_rows=4096`,
+`candidate_tile_bytes=268435456`, `staged_output_slots=1024`,
+`staged_output_bytes=268435456`, `merge_workspace_bytes=67108864`, and
+`parent_task_descriptors=512` (FR-255). These capacities are conservative
+roundings above the largest measured field-diversity extents: 4,048 warehouse
+objects, 433 dispatch states and 864 transitions, and 2,016 trace records.
+The ordinary product's maximum observed RSS was 251,396,096 bytes; the 256 MiB
+candidate and staged-output byte ceilings round above that observation, while
+the 64 MiB merge workspace keeps merge scratch independently bounded. Counts
+are rounded above their corresponding observed extents, with staged slots and
+parent/task descriptors allowing multiple in-flight items per observed state.
+These are published admission defaults, not a claim that general-route object,
+state, transition, or trace counts directly measure native-route allocations.
+Each native resource remains independently charged at its owning retention
+point and can stop at its configured ceiling.
 
 ## Prepared plan isolation
 
