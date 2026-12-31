@@ -44,6 +44,13 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[cfg(test)]
+thread_local! {
+    static INJECT_CERTIFICATE_KEY_READ_FAILURE: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+}
+
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Stop};
@@ -500,6 +507,15 @@ impl<'a> Run<'_, 'a, '_> {
                                     .id_at(index)
                                     .expect("certificate indices name retained states");
                                 let state = product.state_at(id, ctx)?;
+                                #[cfg(test)]
+                                if INJECT_CERTIFICATE_KEY_READ_FAILURE
+                                    .with(|armed| armed.replace(false))
+                                {
+                                    fsl_replay_base::model_check::spill::inject_failure_once(
+                                        "seen-set",
+                                        "read",
+                                    );
+                                }
                                 let canonical = product
                                     .graph
                                     .canonical_key(id)
@@ -2141,4 +2157,66 @@ fn decide_closed(
         instances: outcomes,
         seed,
     })
+}
+
+#[cfg(test)]
+mod certificate_spill_tests {
+    use super::*;
+    use crate::counter::CounterStarts as _;
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::hyper::CheckedHyperLetters;
+    use fsl_eval::simulation::model::ModelSystem;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35", "FR-181-AC-8")]
+    fn checked_single_witness_preserves_certificate_spill_read_failure() {
+        let document = crate::counter::document(false);
+        let body = concat!(
+            "hyper H using t0 over behaviours (v: M::Counter) ",
+            "exists trace a of M { always holds((v.value >= 0) @ a) }\n"
+        );
+        let package = crate::counter::package_with_mode(&document, body, CheckMode::Linked);
+        let [clause] = package.checked().hyper_clauses() else {
+            panic!("the checked fixture has one single-existential clause");
+        };
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let letters_initial = vec![documents.start("letters", &[("a", 0)])];
+        let run_initial = vec![documents.start("run", &[("a", 0)])];
+        let letters_subject =
+            crate::counter::subject(&package, &documents, letters_initial, &["a"]);
+        let subject = crate::counter::subject(&package, &documents, run_initial, &["a"]);
+
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let system = ModelSystem::new(letters_subject.simulation, ctx)
+                .expect("the hyper letter system is admitted");
+            let letters = CheckedHyperLetters::new(&package, clause, vec![&system], ctx)
+                .expect("the checked hyper letters are admitted");
+            INJECT_CERTIFICATE_KEY_READ_FAILURE.with(|armed| armed.set(true));
+            check_single_existential(
+                SingleExistentialRequest {
+                    clause,
+                    evaluator_clause: clause,
+                    subject,
+                    letters: &letters,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(1),
+                    max_depth: None,
+                    seed: None,
+                },
+                ctx,
+            )
+        });
+
+        let Err(ModelCheckRefusal::SpillStorage(error)) = result else {
+            panic!("certificate key read failure prevents checked witness publication: {result:?}");
+        };
+        assert_eq!(error.store, "seen-set");
+        assert_eq!(error.operation, "read");
+        assert_eq!(error.category, "other");
+        assert!(error.segment.is_some(), "the backend segment is retained");
+        assert_eq!(error.requested_bytes, None);
+        assert!(!INJECT_CERTIFICATE_KEY_READ_FAILURE.with(std::cell::Cell::get));
+    }
 }

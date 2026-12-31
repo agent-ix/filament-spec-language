@@ -219,6 +219,72 @@ mod worker_determinism_tests {
     }
 
     #[test]
+    #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
+    fn checked_large_spill_proof_reads_back_certificate_and_cleans_store() {
+        const MAX: u64 = 4_095;
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&counter::document(false)).expect("the counter document parses");
+        let level = document["types"]
+            .as_array_mut()
+            .expect("counter types are an array")
+            .iter_mut()
+            .find(|ty| ty["identity"] == counter::key("Level").node)
+            .expect("the counter level declaration exists");
+        let maximum = level["constraints"]
+            .as_array_mut()
+            .expect("level constraints are an array")
+            .iter_mut()
+            .find(|constraint| constraint["keyword"] == "max")
+            .expect("the level maximum exists");
+        maximum["operands"]["value"] = serde_json::Value::String(MAX.to_string());
+        let document = serde_json::to_vec(&document).expect("the widened counter document encodes");
+        let source = format!(
+            "pre CanInc using v on M::Counter::inc {{ self.value < {MAX} }}\n\
+             post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
+             invariant Nonnegative using v on M::Counter at current {{ self.value >= 0 }}\n"
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let invariant = package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name() == "Nonnegative")
+            .expect("the checked request has a nonrefuting invariant");
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 4_097;
+        limits.limits.max_transitions = 10_000;
+
+        let outcome = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::Invariant {
+                        clause: InvariantClause::of(invariant),
+                    },
+                    max_depth: None,
+                    limits,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(1),
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        })
+        .expect("the checked spill-backed product and certificate are admitted");
+        let ModelCheckOutcome::Holds { stats, .. } = outcome else {
+            panic!("the checked counter chain proves its invariant: {outcome:?}");
+        };
+        assert_eq!(stats.product_states, 4_096);
+    }
+
+    #[test]
     #[trace("FR-127-AC-23")]
     fn general_route_class_matches_the_ordinary_completed_search() {
         let document = counter::document(false);
