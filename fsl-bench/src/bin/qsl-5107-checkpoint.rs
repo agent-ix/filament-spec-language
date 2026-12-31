@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public Analyze command path for the ordered explorer checkpoint.
+//! The request selects an empty registry and registers plain EN-1.
 
 use std::path::Path;
 
 use filament_exact::{Bounds, Cancel, Stop, StorageBudget};
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
-use fsl_command::command::{analyze_with_limits, CommandLimits, RunLimits};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engine};
+use fsl_analyze::provider::{EngineSet, ProviderOptions};
+use fsl_command::command::{analyze_with_providers_and_limits, CommandLimits, RunLimits};
 use fsl_foundation::Setting;
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 
-struct Linked;
+struct ExplicitOnly;
 
-impl Negotiate for Linked {
+impl Negotiate for ExplicitOnly {
     fn negotiate(
         &mut self,
         _item: &ClaimItem,
@@ -39,12 +41,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let request = args.next().ok_or("expected the native analyze request")?;
     let mut limits = CommandLimits::analyze();
     limits.set(Setting::EvaluationDeadlineMs, 600_000)?;
+    let options = ProviderOptions {
+        engine_set: EngineSet::Empty,
+        ..ProviderOptions::default()
+    };
+    let en1 = Engine::model_check()?;
     let run = || {
-        analyze_with_limits(
+        analyze_with_providers_and_limits(
             Path::new(&request),
             RunLimits::default(),
             &limits,
-            &mut Linked,
+            &mut ExplicitOnly,
+            vec![en1],
+            &options,
             &Cancel::new(),
         )
     };
@@ -56,7 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "engine-probe")]
     if let Some(counts) = counts {
         eprintln!(
-            "ordered-discovery states={} positions={} transitions={}",
+            "ordered-discovery scalar=off induction=off workers=1 states={} positions={} transitions={}",
             counts.states, counts.positions, counts.transitions,
         );
     }
