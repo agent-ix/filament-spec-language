@@ -236,10 +236,7 @@ fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
             Origin::construct(
                 selected_occurrence.origin().role().clone(),
                 u64::MAX,
-                context.bounds(),
-                context.storage(),
-            )
-            .expect("the missing ordinal is admissible"),
+            ),
         ),
     ];
     for occurrence in absent {

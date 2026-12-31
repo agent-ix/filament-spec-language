@@ -61,13 +61,23 @@ pub(super) fn cardinality(domain: &NativeValueDomain) -> Option<u128> {
         }
         NativeValueDomain::Enumeration { variants, .. } => variants.len() as u128,
         NativeValueDomain::Reference { identities, .. } => identities.len() as u128,
-        NativeValueDomain::Optional { inner, .. } => cardinality(inner)?.checked_add(1)?,
+        NativeValueDomain::Optional { inner, .. } => cardinality(inner)?.checked_add(2)?,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Odometer;
+    use super::{cardinality, Odometer};
+    use fsl_eval::simulation::NativeValueDomain;
+
+    #[test]
+    fn option_dimension_counts_null_none_and_each_some_value() {
+        let option = NativeValueDomain::Optional {
+            inner: Box::new(NativeValueDomain::Boolean),
+            depth: 1,
+        };
+        assert_eq!(cardinality(&option), Some(4));
+    }
 
     #[test]
     fn last_finite_dimension_varies_fastest_in_reference_order() {

@@ -362,7 +362,7 @@ mod tests {
         let (bounds, storage) = crate::test_support::context();
         let role = filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
             .expect("a fixture role is admitted");
-        let origin = Origin::construct(role, 7, &bounds, &storage).expect("a fixture origin");
+        let origin = Origin::construct(role, 7);
         let source = RawSourceRef::new("authority", "source.native").unwrap();
         let region = SourceRegionRef::new(&source, 3, 19).unwrap();
         let role_bytes = origin.role().as_str().len() as u64;

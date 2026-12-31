@@ -256,7 +256,7 @@ pub fn settle_finite_hyper(
             {
                 match slot {
                     FieldValue::Present(value) => {
-                        match value.checked_copy(exec.bounds(), exec.builder()) {
+                        match value.checked_copy(exec.bounds()) {
                             Ok(value) => values.push(value),
                             Err(stop) => return Err(FiniteHyperRefusal::Expansion(stop.into())),
                         }
@@ -353,7 +353,7 @@ pub fn settle_finite_hyper(
                     break;
                 };
                 for value in &record.values {
-                    match value.checked_copy(exec.bounds(), exec.builder()) {
+                    match value.checked_copy(exec.bounds()) {
                         Ok(value) => arguments.push(value),
                         Err(stop) => {
                             stop_cause = Some(stop_cause_from_kernel(exec, stop));

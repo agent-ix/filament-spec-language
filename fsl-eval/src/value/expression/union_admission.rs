@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use super::*;
-use filament_exact::{compare_keys, Integer, StorageBudget, StorageClass};
+use filament_exact::{compare_keys_bounded, Integer, StorageBudget, StorageClass};
 use fsl_semantics::check::union_fixture as fixture;
 use ix_trace_rs::trace;
 
@@ -152,13 +152,13 @@ fn a_ten_thousand_level_supplied_tree_is_admitted() {
     // The tree and its copy are held at once, past the shared fixture owner.
     let storage = StorageBudget::new(StorageClass::Builder, 1 << 26);
     assert_eq!(
-        crate::test_support::built(tree.occ(&bounds, &storage)).to_u64(),
+        crate::test_support::built(tree.occ(&bounds)).to_u64(),
         Some(29_999)
     );
     assert!(admit(fixture::union_type("Tree"), &tree, &objects).is_ok());
-    let copy = crate::test_support::built(tree.checked_copy(&bounds, &storage));
+    let copy = crate::test_support::built(tree.checked_copy(&bounds));
     assert_eq!(
-        crate::test_support::built(compare_keys(&tree, &copy, &bounds, &storage)),
+        crate::test_support::built(compare_keys_bounded(&tree, &copy, &bounds)),
         Some(Ordering::Equal)
     );
 }

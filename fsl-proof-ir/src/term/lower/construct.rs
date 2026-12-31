@@ -98,7 +98,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         for (operand, field) in operands.iter().zip(arm.payload()) {
             let domain = self.builder.shape_domains[field.shape().ordinal() as usize]
                 .ok_or_else(|| self.missing())?;
-            if !domain.try_eq_bounded(operand.domain, self.bounds, self.storage)? {
+            if !domain.try_eq_bounded(operand.domain, self.bounds)? {
                 return Err(self.invalid());
             }
         }

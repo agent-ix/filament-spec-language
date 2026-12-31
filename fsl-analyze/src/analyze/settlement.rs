@@ -207,10 +207,7 @@ mod tests {
             filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
                 .expect("the claim role"),
             0,
-            exec.bounds(),
-            exec.builder(),
-        )
-        .expect("the claim origin");
+        );
         let settle_one = |outcome| {
             let report = ValueReport::Found(
                 outcome,

@@ -753,11 +753,8 @@ impl<L: NativeResultLeafAuthorities>
         )
         .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
         let ordinal = result_count(ordinal)?;
-        let occurrence =
-            filament_exact::Origin::construct(role, ordinal, limits.bounds, limits.storage)
-                .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
-        filament_exact::Location::construct(node, occurrence, limits.bounds, limits.storage)
-            .map_err(filament_eval::result_wire::ResultWireError::Stopped)
+        let occurrence = filament_exact::Origin::construct(role, ordinal);
+        Ok(filament_exact::Location::construct(node, occurrence))
     }
 }
 
@@ -1048,10 +1045,8 @@ fn resolve_stop_location(
         .ordinal
         .parse::<u64>()
         .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
-    let origin = filament_exact::Origin::construct(role, ordinal, limits.bounds, limits.storage)
-        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
-    filament_exact::Location::construct(node, origin, limits.bounds, limits.storage)
-        .map_err(filament_eval::result_wire::ResultWireError::Stopped)
+    let origin = filament_exact::Origin::construct(role, ordinal);
+    Ok(filament_exact::Location::construct(node, origin))
 }
 
 impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultLeaf<filament_exact::Value>

@@ -2412,7 +2412,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
             .iter()
             .map(|value| {
                 value
-                    .checked_copy(fixture_bounds(), fixture_storage())
+                    .checked_copy(fixture_bounds())
                     .unwrap_or_else(|stop| std::panic::panic_any(stop))
             })
             .collect();

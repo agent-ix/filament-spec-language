@@ -29,7 +29,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 /// Whether two step sequences are equal, typed map keys compared by the
-/// exact key relation under `bounds` and `storage`.
+/// exact key relation under `bounds`.
 fn steps_match(
     left: &[ValuePathStep],
     right: &[ValuePathStep],
@@ -46,7 +46,7 @@ fn steps_match(
             (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                filament_exact::compare_keys(left, right, bounds, storage)? == Some(Ordering::Equal)
+                filament_exact::compare_keys_bounded(left, right, bounds)? == Some(Ordering::Equal)
             }
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
             _ => false,
@@ -66,12 +66,12 @@ pub(crate) fn allocation_stop<T>(count: usize) -> Stop {
 }
 
 /// A copy of `steps` with room for `extra` more, each typed map key copied
-/// under `bounds` and `storage`.
+/// under `bounds`.
 fn copy_steps(
     steps: &[ValuePathStep],
     extra: usize,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<Vec<ValuePathStep>, Stop> {
     let wanted = steps.len().saturating_add(extra);
     let mut copied = Vec::new();
@@ -84,7 +84,7 @@ fn copy_steps(
             ValuePathStep::OptionValue => ValuePathStep::OptionValue,
             ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
             ValuePathStep::Index(index) => ValuePathStep::Index(*index),
-            ValuePathStep::MapKey(key) => ValuePathStep::MapKey(key.checked_copy(bounds, storage)?),
+            ValuePathStep::MapKey(key) => ValuePathStep::MapKey(key.checked_copy(bounds)?),
             ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
         });
     }

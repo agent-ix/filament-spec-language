@@ -853,12 +853,7 @@ fn location_from(joins: &Joins<'_>, json: &Json) -> Result<Location, Bad> {
         joins.bounds,
         joins.storage,
     )?;
-    Ok(Location::construct(
-        joins.held(parts[0])?.1,
-        origin,
-        joins.bounds,
-        joins.storage,
-    )?)
+    Ok(Location::construct(joins.held(parts[0])?.1, origin))
 }
 
 fn effective(value: &EffectiveId) -> Json {

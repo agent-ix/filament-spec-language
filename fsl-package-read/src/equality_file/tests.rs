@@ -56,7 +56,7 @@ impl<'b> Kit<'b> {
     }
 
     fn location(&self, node: NodeKey, origin: Origin) -> Location {
-        Location::construct(node, origin, self.bounds, self.storage).unwrap()
+        Location::construct(node, origin)
     }
 
     fn integer_interval(&self, lower: i64, upper: i64) -> IntegerInterval {

@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use filament_checked::node::Visit;
 use filament_eval::Exec;
 use filament_exact::{
-    compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
+    compare_keys_bounded, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
     form, form_grouped, member_equal, CollectionKind, CollectionType, CollectionValue, Decimal,
     DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, Rational, RationalArithmetic,
     Refusal, SemanticStop, Stop, Undefined, Value, ValueArc, ValueType,
@@ -61,7 +61,7 @@ pub(super) fn contains(
     collection: &CollectionValue,
     exec: &Exec<'_>,
 ) -> Result<Value, Stop> {
-    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let bounds = exec.bounds();
     let bag = collection.collection_type().kind() == CollectionKind::Bag;
     let mut found = false;
     let mut previous: Option<&Value> = None;
@@ -69,7 +69,7 @@ pub(super) fn contains(
         bounds.poll()?;
         let repeated = match previous {
             Some(previous) if bag => {
-                compare_keys(previous, member, bounds, storage)? == Some(Ordering::Equal)
+                compare_keys_bounded(previous, member, bounds)? == Some(Ordering::Equal)
             }
             Some(_) | None => false,
         };
@@ -77,7 +77,7 @@ pub(super) fn contains(
         if repeated {
             continue;
         }
-        if into_stop(member_equal(item, member, bounds, storage))? {
+        if into_stop(member_equal(item, member, bounds))? {
             found = true;
             break;
         }
@@ -93,7 +93,7 @@ pub(super) fn copy_values(values: &[Value], exec: &Exec<'_>) -> Result<Vec<Value
     )?;
     values
         .iter()
-        .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
+        .map(|value| value.checked_copy(exec.bounds()))
         .collect()
 }
 
@@ -123,7 +123,7 @@ pub(super) fn flatten(
         total = total.saturating_add(u64::try_from(inner.elements().len()).unwrap_or(u64::MAX));
         admit_occurrences(exec.bounds(), total)?;
         for element in inner.elements() {
-            produced.push(element.checked_copy(exec.bounds(), exec.builder())?);
+            produced.push(element.checked_copy(exec.bounds())?);
         }
     }
     Ok(into_stop(form(
@@ -156,14 +156,14 @@ pub(super) fn convert(
     for element in source.elements() {
         let repeated = match produced.last() {
             Some(previous) if distinct => {
-                compare_keys(previous, element, bounds, storage)? == Some(Ordering::Equal)
+                compare_keys_bounded(previous, element, bounds)? == Some(Ordering::Equal)
             }
             Some(_) | None => false,
         };
         if repeated {
             continue;
         }
-        produced.push(element.checked_copy(bounds, storage)?);
+        produced.push(element.checked_copy(bounds)?);
     }
     // Only a traced run reads the kept elements again.
     let kept = if keep {
@@ -242,7 +242,7 @@ pub(super) fn sum_exact(
     let (bounds, storage) = (exec.bounds(), exec.builder());
     let out_of_domain = || ValueCollectionHalt::Stop(undefined(Undefined::SumOutOfDomain));
     let Some(total) = total else {
-        return Some(match value_type.admits(&summand, bounds, storage) {
+        return Some(match value_type.admits(&summand, bounds) {
             Ok(true) => Ok((summand, None)),
             Ok(false) => Err(ValueCollectionHalt::SumSeedOutOfDomain),
             Err(stop) => Err(stop.into()),
@@ -337,7 +337,7 @@ pub(super) fn iteration_start(
         let Some(first) = iteration.source.elements().first() else {
             return Err(undefined(Undefined::EmptyReduction).into());
         };
-        let first = first.checked_copy(exec.bounds(), exec.builder())?;
+        let first = first.checked_copy(exec.bounds())?;
         iteration.accumulator = Some(first);
         iteration.next = 1;
     }
@@ -424,7 +424,7 @@ pub(super) fn iteration_next(
         return Ok(None);
     };
     exec.bounds().poll()?;
-    let element = element.checked_copy(exec.bounds(), exec.builder())?;
+    let element = element.checked_copy(exec.bounds())?;
     state.next = state.next.saturating_add(1);
     state.awaiting = true;
     Ok(Some(element))
@@ -447,7 +447,7 @@ fn kept_elements(state: &Iteration, exec: &Exec<'_>) -> Result<Vec<Value>, Value
                 .ok_or(ValueCollectionHalt::Fault(
                     "iteration-source-position-invalid",
                 ))?
-                .checked_copy(exec.bounds(), exec.builder())
+                .checked_copy(exec.bounds())
                 .map_err(ValueCollectionHalt::from)
         })
         .collect()
@@ -506,7 +506,7 @@ pub(super) fn iteration_finish(
                     None => {
                         let zero = exact_zero(spec.value_type, exec)?
                             .ok_or(ValueCollectionHalt::Fault("sum-family-invalid"))?;
-                        if !spec.value_type.admits(&zero, bounds, storage)? {
+                        if !spec.value_type.admits(&zero, bounds)? {
                             return Err(undefined(Undefined::SumOutOfDomain).into());
                         }
                         zero
@@ -526,7 +526,7 @@ pub(super) fn iteration_finish(
                 let count =
                     Value::Integer(Integer::from(state.count).checked_copy(bounds)?);
                 if let ValueType::Int(domain) = spec.value_type {
-                    if !spec.value_type.admits(&count, bounds, storage)? {
+                    if !spec.value_type.admits(&count, bounds)? {
                         return Err(refused(Refusal::IntegerOutOfDomain {
                             target: filament_exact::StorageBox::admitted(
                                 domain.checked_copy(bounds, storage)?,

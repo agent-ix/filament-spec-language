@@ -1500,10 +1500,7 @@ mod candidate_override_tests {
                 .expect("a fixture universe"),
             EffectiveId::construct(None, original, bounds, storage).expect("a fixture identity"),
             ObjectId::construct("cell".to_owned(), bounds, storage).expect("a fixture object"),
-            bounds,
-            storage,
         )
-        .expect("a fixture reference")
     }
 
     /// FR-120-AC-29: a candidate field override reads its post value while

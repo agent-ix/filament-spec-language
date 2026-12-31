@@ -5346,8 +5346,7 @@ mod request_storage_tests {
         let role =
             filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
                 .expect("a bounded claim role");
-        let origin = filament_exact::Origin::construct(role, 0, exec.bounds(), exec.builder())
-            .expect("a bounded claim origin");
+        let origin = filament_exact::Origin::construct(role, 0);
         (0..100)
             .map(|index| {
                 RequirementItem::from_parts(

@@ -67,7 +67,7 @@ use filament_exact::{
     IeeeFlags, IeeeOperation, IeeeValue,
 };
 use filament_exact::{
-    compare_keys, form, form_grouped, ClockPlaceReference, CollectionValue, CompositeValue,
+    compare_keys_bounded, form, form_grouped, ClockPlaceReference, CollectionValue, CompositeValue,
     FieldValue, ObjectReference, OptionValue, Quantity, UnionValue, Value, ValueArc, ValueType,
 };
 use filament_exact::{
@@ -199,7 +199,7 @@ pub fn convert_exact_scalar<'a>(
 ) -> Result<OperandValue<'a>, ScalarConversionStop> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     if matches!(target_type, ValueType::Integer)
-        && source_type.admits(value, bounds, storage)?
+        && source_type.admits(value, bounds)?
         && matches!(value, Value::Rational(value) if !value.is_integer())
     {
         return Err(ScalarConversionStop::Nonintegral(NonintegralNarrowing));
@@ -535,7 +535,7 @@ fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
 /// The canonical key order of two values under the evaluation's bounds;
 /// `None` when the keys are not comparable.
 fn key_order(ctx: &EvalContext<'_>, left: &Value, right: &Value) -> Result<Option<Ordering>, Stop> {
-    compare_keys(left, right, ctx.bounds(), ctx.builder())
+    compare_keys_bounded(left, right, ctx.bounds())
 }
 
 /// FSpec FR-207 "Computed collections": the source position of each
@@ -869,7 +869,7 @@ type PoppedValues = (Vec<Value>, Vec<ReferenceOrigins>);
 fn frame_occurrences(ctx: &EvalContext<'_>, arguments: &[Value]) -> Result<Integer, Stop> {
     let mut sum = Integer::one();
     for argument in arguments {
-        let occurrences = argument.occ(ctx.bounds(), ctx.builder())?;
+        let occurrences = argument.occ(ctx.bounds())?;
         sum = into_stop(evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&sum, &occurrences),
             None,
@@ -1866,7 +1866,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// An owned copy of `value` under the evaluation's bounds and builder.
     fn copy_value(&self, value: &Value) -> Result<Value, Halt> {
         value
-            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .checked_copy(self.ctx.bounds())
             .map_err(Halt::Stop)
     }
 
@@ -2775,7 +2775,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.values.last(),
                     located.location(),
                 ) {
-                    match value.checked_copy(self.ctx.bounds(), self.ctx.builder()) {
+                    match value.checked_copy(self.ctx.bounds()) {
                         Ok(copy) => observed.push((location.clone(), copy)),
                         Err(stop) => {
                             let evaluation =
@@ -2969,7 +2969,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 })
                 .and_then(|matched| {
                     matched
-                        .then(|| element.checked_copy(self.ctx.bounds(), self.ctx.builder()))
+                        .then(|| element.checked_copy(self.ctx.bounds()))
                         .transpose()
                 });
         let element = match matched {
@@ -3731,7 +3731,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         .ok_or_else(|| invariant("evaluation-call-result-missing"))?;
                     if let Some(location) = node.location() {
                         let copy = value
-                            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+                            .checked_copy(self.ctx.bounds())
                             .map_err(Halt::Stop)?;
                         observed.push((location.clone(), copy));
                     }
@@ -3842,7 +3842,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             .and_then(Option::as_ref)
             .ok_or_else(|| invariant("evaluation-local-value-unbound"))?;
         let value = original
-            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .checked_copy(self.ctx.bounds())
             .map_err(Halt::Stop)?;
         let provenance = self.slot_has_guard_provenance(slot)?;
         let origins = self
@@ -5174,11 +5174,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 // this: any other operand outside its type still faults.
                 let outside_declared_range = |id, value: &Value| -> Result<bool, Stop> {
                     Ok(matches!(value, Value::Integer(_))
-                        && !node.at(id).value_type().admits(
-                            value,
-                            self.ctx.bounds(),
-                            self.ctx.builder(),
-                        )?
+                        && !node
+                            .at(id)
+                            .value_type()
+                            .admits(value, self.ctx.bounds())?
                         && self.reads_witnessed(node.at(id)))
                 };
                 let result = match (&left, &right) {

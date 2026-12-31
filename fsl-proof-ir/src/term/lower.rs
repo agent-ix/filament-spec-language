@@ -366,7 +366,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     Placement::Inferred => None,
                 };
                 if let Some(domain) = required {
-                    if !domain.try_eq_bounded(operand.domain, self.bounds, self.storage)? {
+                    if !domain.try_eq_bounded(operand.domain, self.bounds)? {
                         return Err(self.invalid());
                     }
                 }
@@ -619,7 +619,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         target: Target<'a>,
         synthesis: Option<&'a CheckedApplicationOperation>,
     ) -> Result<(), ProofRefusal<'a>> {
-        if !target.2.admits(&value, self.bounds, self.storage)? {
+        if !target.2.admits(&value, self.bounds)? {
             return Err(self.invalid());
         }
         memory::reserve(&mut self.builder.constants, 1, self.retained, self.storage)?;
@@ -660,7 +660,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         if let Some(target) = expected {
             if !projected
                 .value_type()
-                .try_eq_bounded(target.2, self.bounds, self.storage)?
+                .try_eq_bounded(target.2, self.bounds)?
             {
                 return Err(self.invalid());
             }
@@ -669,7 +669,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let projected = projected.value_type();
         let original = self.original.occurrence();
         let domain =
-            if projected.try_eq_bounded(self.original.domain(), self.bounds, self.storage)? {
+            if projected.try_eq_bounded(self.original.domain(), self.bounds)? {
                 self.original.domain()
             } else if let Some(domain) = canonical_scalar_domain(projected) {
                 domain
@@ -679,7 +679,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     .inferred_type(original.package(), subject)
                     .or_else(|| self.declarations.inferred_type(original.package(), type_id))
                     .ok_or_else(|| self.missing())?;
-                if !domain.try_eq_bounded(projected, self.bounds, self.storage)? {
+                if !domain.try_eq_bounded(projected, self.bounds)? {
                     return Err(self.invalid());
                 }
                 domain

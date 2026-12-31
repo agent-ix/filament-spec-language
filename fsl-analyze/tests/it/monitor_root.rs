@@ -505,10 +505,7 @@ fn the_returned_plan_is_the_one_the_root_carries() {
         Origin::construct(
             original.origin().role().clone(),
             original.origin().ordinal() + 1,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .unwrap(),
+        ),
     );
     assert!(root.timing_members(&sibling).is_none());
 }

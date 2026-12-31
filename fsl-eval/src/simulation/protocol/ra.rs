@@ -2125,7 +2125,7 @@ fn retained_thread_path_bytes(path: &ThreadPath) -> usize {
 }
 
 /// The bytes a retained memory value holds, measured under `bounds` and
-/// `storage`; a value shared with the model state is counted again, which
+/// A value shared with the model state is counted again, which
 /// keeps the estimate conservative.
 ///
 /// # Errors
@@ -2133,11 +2133,10 @@ fn retained_thread_path_bytes(path: &ThreadPath) -> usize {
 pub(super) fn retained_value_bytes(
     value: Option<&StorageBox<Value>>,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<usize, Stop> {
     value.map_or(Ok(0), |value| {
         Ok(std::mem::size_of::<StorageBox<Value>>()
-            .saturating_add(value.checked_retained_bytes(bounds, storage)?))
+            .saturating_add(value.checked_retained_bytes(bounds)?))
     })
 }
 
@@ -2183,7 +2182,7 @@ impl MemoryModel for Ra {
         &self,
         component: &RaComponent,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<usize, Stop> {
         let encoded = filament_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
             .map_or(0, |bytes| bytes.len());
@@ -2207,7 +2206,6 @@ impl MemoryModel for Ra {
                     .saturating_add(retained_value_bytes(
                         message.value.as_ref(),
                         bounds,
-                        storage,
                     )?)
                     .saturating_add(retained_view_bytes(&message.view));
             }

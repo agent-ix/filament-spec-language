@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use filament_exact::{compare_keys, Value};
+use filament_exact::{compare_keys_bounded, Value};
 use fsl_foundation::identity_text::WireLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -909,7 +909,7 @@ pub fn same_element(
     right: &Value,
     w: &WireLimits<'_>,
 ) -> Result<bool, filament_exact::Stop> {
-    match compare_keys(left, right, w.bounds, w.storage)? {
+    match compare_keys_bounded(left, right, w.bounds)? {
         Some(order) => Ok(order == std::cmp::Ordering::Equal),
         None => cause_codec::same_encoding(left, right, w),
     }

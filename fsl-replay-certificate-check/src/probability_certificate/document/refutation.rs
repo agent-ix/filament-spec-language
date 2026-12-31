@@ -115,7 +115,7 @@ pub(super) fn copy_draw(
         meter,
     ))?;
     for value in values {
-        copies.push(meter.kernel(value.checked_copy(meter.bounds(), meter.storage()))?);
+        copies.push(meter.kernel(value.checked_copy(meter.bounds()))?);
     }
     Ok(copies)
 }
@@ -1837,5 +1837,4 @@ mod tests {
             }
         }
     }
-
 }

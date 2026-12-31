@@ -658,8 +658,9 @@ pub enum NativeFiniteCode {
         /// Valid identities in canonical order.
         identities: Vec<NativeReferenceIdentity>,
     },
-    /// `None = 0`; `Some(value) = 1 + inner_code(value)`.
-    OptionalNoneThenPayloadPlusOne {
+    /// Two-bit tag: `Null = 0`, `None = 1`, `Some = 2`, `3` invalid; Some is
+    /// followed by the recursively encoded payload.
+    OptionalNullNoneSome {
         /// Injective payload code.
         /// This is a triomphe Arc so the fallible projector can report
         /// allocation failure rather than abort while building nested code.
@@ -818,7 +819,7 @@ fn native_finite_code(
                 identities,
             }
         }
-        PackedValueCode::Option { payload } => NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
+        PackedValueCode::Option { payload } => NativeFiniteCode::OptionalNullNoneSome {
             inner: try_shared(native_finite_code(payload, references)?)?,
         },
     })
@@ -1218,11 +1219,9 @@ fn try_finite_code(
             target: target.clone(),
             identities: try_copy_vec(identities)?,
         },
-        NativeValueDomain::Optional { inner, .. } => {
-            NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
-                inner: try_shared(try_finite_code(inner)?)?,
-            }
-        }
+        NativeValueDomain::Optional { inner, .. } => NativeFiniteCode::OptionalNullNoneSome {
+            inner: try_shared(try_finite_code(inner)?)?,
+        },
     })
 }
 
@@ -1369,6 +1368,8 @@ pub enum NativeLiteral {
     EnumMember(u32),
     /// Fixed object identity ordinal.
     ObjectIdentity(u32),
+    /// Explicit null for a nullable option slot.
+    Null,
     /// Absent optional value.
     None,
     /// Present optional payload.
@@ -2743,7 +2744,9 @@ pub enum NativeFiniteValue {
 /// One optional layer with presence represented independently of its payload.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeOptionalValue {
-    /// No payload is present at this nesting level.
+    /// Explicit null, distinct from a present option with no payload.
+    Null,
+    /// An option value is present with no inner payload.
     Absent,
     /// The payload is present and retains its own typed value and rank.
     Present(Box<NativeCandidateValue>),
@@ -2763,7 +2766,7 @@ pub struct NativeCandidateValue {
 pub struct NativeCandidateValueError;
 
 impl NativeCandidateValue {
-    /// Construct a finite value while enforcing outer optional rank/presence
+    /// Construct a finite value while enforcing optional rank/presence
     /// agreement. A nested optional payload carries its own independent rank.
     pub fn new(
         rank: NativeRank,
@@ -2777,6 +2780,9 @@ impl NativeCandidateValue {
 
     fn rank_presence_matches(rank: NativeRank, value: &NativeFiniteValue) -> bool {
         match value {
+            NativeFiniteValue::Optional(NativeOptionalValue::Null) => {
+                matches!(rank, NativeRank::Present(0))
+            }
             NativeFiniteValue::Optional(NativeOptionalValue::Absent) => {
                 matches!(rank, NativeRank::Absent)
             }
@@ -3811,9 +3817,7 @@ mod packed_view_tests {
             ordered: false,
         };
         let export = |id, rank| {
-            let value = Value::Enum(
-                filament_exact::EnumMember::construct(id, rank, &bounds, &storage).unwrap(),
-            );
+            let value = Value::Enum(filament_exact::EnumMember::construct(id, rank));
             native_literal::<()>(
                 &value,
                 &domain,
@@ -4071,7 +4075,7 @@ mod packed_view_tests {
         assert!(view_field.optional);
         assert_eq!(
             view_field.finite_code,
-            NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
+            NativeFiniteCode::OptionalNullNoneSome {
                 inner: triomphe::Arc::new(NativeFiniteCode::BooleanZeroOne),
             }
         );
@@ -4258,6 +4262,17 @@ mod packed_view_tests {
 
     #[test]
     fn candidate_values_keep_nested_presence_and_binary64_bits_exact() {
+        let null = NativeCandidateValue::new(
+            NativeRank::Present(0),
+            NativeFiniteValue::Optional(NativeOptionalValue::Null),
+        )
+        .expect("Null has a typed zero-rank optional tag");
+        assert_eq!(null.rank(), NativeRank::Present(0));
+        assert!(matches!(
+            null.value(),
+            NativeFiniteValue::Optional(NativeOptionalValue::Null)
+        ));
+
         let nested_none = NativeCandidateValue::new(
             NativeRank::Absent,
             NativeFiniteValue::Optional(NativeOptionalValue::Absent),

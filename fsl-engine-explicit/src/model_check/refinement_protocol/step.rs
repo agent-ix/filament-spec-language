@@ -1407,7 +1407,7 @@ fn evaluate_node_arguments(
             let mut bindings = Vec::with_capacity(resolved.arguments.len().saturating_add(1));
             bindings.push(Value::Reference(resolved.receiver.clone()));
             for argument in &resolved.arguments {
-                bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder()).map_err(
+                bindings.push(argument.checked_copy(ctx.bounds()).map_err(
                     |stop| stop_verdict(concrete_system, ExpansionFailure::from_stop(stop)),
                 )?);
             }

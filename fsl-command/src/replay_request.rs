@@ -946,10 +946,7 @@ fn decode_target_wire<E>(
             let origin = fsl_replay::Origin::construct(
                 role,
                 unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
-                read.bounds,
-                read.storage,
-            )
-            .map_err(ReplayRequestReadError::Stopped)?;
+            );
             Ok(fsl_replay::OccurrenceKey::new(
                 node(
                     &value["node_id"],

@@ -283,10 +283,10 @@ pub fn project(
 ) -> Result<Value, CompositeHalt> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     match (slot, optional, value_type) {
-        (FieldValue::Present(value), false, _) => Ok(value.checked_copy(bounds, storage)?),
+        (FieldValue::Present(value), false, _) => Ok(value.checked_copy(bounds)?),
         (FieldValue::Present(value), true, ValueType::Option(payload)) if witnessed => {
             let payload_type = payload.checked_copy(bounds, storage)?;
-            let value = value.checked_copy(bounds, storage)?;
+            let value = value.checked_copy(bounds)?;
             Ok(into_stop(OptionValue::construct_admitted(
                 payload_type,
                 Some(value),
@@ -303,7 +303,7 @@ pub fn project(
             match types.admits(payload, value, bounds, storage) {
                 Ok(true) => {
                     let payload_type = payload.checked_copy(bounds, storage)?;
-                    let value = value.checked_copy(bounds, storage)?;
+                    let value = value.checked_copy(bounds)?;
                     Ok(into_stop(OptionValue::construct_admitted(
                         payload_type,
                         Some(value),

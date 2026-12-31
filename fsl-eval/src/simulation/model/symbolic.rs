@@ -455,7 +455,7 @@ impl<'a> ModelSystem<'a> {
                 for field in &object.fields {
                     values.push(
                         held.and_then(|held| held.fields.get(&field.key))
-                            .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                            .map(|value| value.checked_copy(ctx.bounds()))
                             .transpose()?,
                     );
                 }
@@ -538,7 +538,7 @@ impl<'a> ModelSystem<'a> {
                             let mut values = Vec::new();
                             reserve(&mut values, support.items.len())?;
                             for item in &support.items {
-                                values.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
+                                values.push(item.value.checked_copy(ctx.bounds())?);
                             }
                             ParameterValues::Values(values)
                         }

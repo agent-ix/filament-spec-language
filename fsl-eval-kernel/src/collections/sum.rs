@@ -124,11 +124,7 @@ pub(super) fn zero(value_type: &ValueType, ctx: &impl Scope) -> Result<Value, Va
                 .ok_or(ValueCollectionHalt::Fault("sum-family-invalid"))
         }
     };
-    let magnitude = Rational::from_parts(
-        &Integer::zero(),
-        &Integer::one(),
-        ctx.bounds(),
-    )?;
+    let magnitude = Rational::from_parts(&Integer::zero(), &Integer::one(), ctx.bounds())?;
     Ok(Value::Quantity(Quantity::new(magnitude, unit.clone())))
 }
 
@@ -141,6 +137,6 @@ pub(super) fn admits(
         (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => Ok(quantity.unit()
             == carried.unit()
             && carried::carrier_admits(carried, quantity.magnitude(), ctx)?),
-        _ => value_type.admits(value, ctx.bounds(), ctx.builder()),
+        _ => value_type.admits(value, ctx.bounds()),
     }
 }

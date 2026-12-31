@@ -148,7 +148,7 @@ pub(super) fn protocol_storage<'s, M: MemoryModel>(
                 .saturating_add(
                     state
                         .over()
-                        .checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+                        .checked_retained_bytes(ctx.bounds())?,
                 ))
         },
         denied: ProtocolStop::Kernel,

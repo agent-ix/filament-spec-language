@@ -1583,7 +1583,7 @@ impl SourceEvaluator<'_, '_> {
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let candidate = candidate
-            .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+            .checked_copy(self.ctx.borrow().bounds())
             .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?;
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
@@ -1803,7 +1803,7 @@ impl PackageEvaluator<'_, '_> {
             .collect::<Vec<_>>();
         frame[slot] = Some(
             candidate
-                .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+                .checked_copy(self.ctx.borrow().bounds())
                 .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?,
         );
         let evaluation = {

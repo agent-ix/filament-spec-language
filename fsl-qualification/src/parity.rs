@@ -9,7 +9,7 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
 };
 use filament_exact::{
-    planned_equality, Bounds, Cancel, Decimal, Integer, Outcome, Stop, StorageBudget, StorageClass,
+    planned_equality, Bounds, Cancel, Decimal, Integer, Outcome, Stop, StorageBudget,
     Value, ValueLimits,
 };
 use filament_semantic_value::catalog::Category;
@@ -917,7 +917,7 @@ fn record_unprepared_unit(
                     unit.finding_unit(),
                     FindingCall {
                         entry: function.name.clone(),
-                        arguments: copy_values(source_arguments, bounds, storage)
+                        arguments: copy_values(source_arguments, bounds)
                             .map_err(ParityRefusal::Stopped)?,
                         reference: reference.map(|fault| Err(CallFailure::Fault(fault.clone()))),
                         ..FindingCall::default()
@@ -940,7 +940,7 @@ fn record_unprepared_unit(
                     unit.finding_unit(),
                     FindingCall {
                         entry: clause.name.clone(),
-                        arguments: copy_values(&source_arguments, bounds, storage)
+                        arguments: copy_values(&source_arguments, bounds)
                             .map_err(ParityRefusal::Stopped)?,
                         reference: reference.map(|fault| Err(CallFailure::Fault(fault.clone()))),
                         ..FindingCall::default()
@@ -1100,11 +1100,7 @@ fn compare_unit(
                 let first = unit.functions.first();
                 let first_clause = unit.clauses.first();
                 let arguments = match first.and_then(|function| function.arguments.first()) {
-                    Some(arguments) => copy_values(
-                        arguments.as_slice(),
-                        coverage_ctx.bounds(),
-                        coverage_ctx.builder(),
-                    )
+                    Some(arguments) => copy_values(arguments.as_slice(), coverage_ctx.bounds())
                     .map_err(ParityRefusal::Stopped)?,
                     None => match first_clause {
                         Some(clause) => clause_arguments(
@@ -1283,11 +1279,7 @@ fn compare_unit(
                         unit.finding_unit(),
                         FindingCall {
                             entry: clause.name.clone(),
-                            arguments: copy_values(
-                                &clause_arguments,
-                                coverage_ctx.bounds(),
-                                coverage_ctx.builder(),
-                            )
+                            arguments: copy_values(&clause_arguments, coverage_ctx.bounds())
                             .map_err(ParityRefusal::Stopped)?,
                             reference: Some(first),
                             result: Some(second),
@@ -1423,7 +1415,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                     unit.finding_unit(),
                     FindingCall {
                         entry: function.name.clone(),
-                        arguments: copy_values(fault_arguments, bounds, storage)
+                        arguments: copy_values(fault_arguments, bounds)
                             .map_err(ParityRefusal::Stopped)?,
                         reference: Some(Err(CallFailure::Fault(fault.clone()))),
                         ..FindingCall::default()
@@ -1486,7 +1478,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                         unit.finding_unit(),
                         FindingCall {
                             entry: function.name.clone(),
-                            arguments: copy_values(arguments, bounds, storage)
+                            arguments: copy_values(arguments, bounds)
                                 .map_err(ParityRefusal::Stopped)?,
                             reference: Some(first),
                             result: Some(second),
@@ -1506,7 +1498,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                         unit.finding_unit(),
                         FindingCall {
                             entry: function.name.clone(),
-                            arguments: copy_values(arguments, bounds, storage)
+                            arguments: copy_values(arguments, bounds)
                                 .map_err(ParityRefusal::Stopped)?,
                             reference: Some(expected),
                             result: Some(first),
@@ -1577,18 +1569,14 @@ fn evaluate_clause(
     )
 }
 
-fn copy_values(
-    values: &[Value],
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Vec<Value>, Stop> {
+fn copy_values(values: &[Value], bounds: &Bounds) -> Result<Vec<Value>, Stop> {
     let requested_bytes = values.len().saturating_mul(std::mem::size_of::<Value>());
     let mut copied = Vec::new();
     copied.try_reserve_exact(values.len()).map_err(|_| {
         Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes })
     })?;
     for value in values {
-        copied.push(value.checked_copy(bounds, storage)?);
+        copied.push(value.checked_copy(bounds)?);
     }
     Ok(copied)
 }
@@ -1620,14 +1608,14 @@ fn clause_arguments(
         bounds,
         storage,
     )?;
-    arguments.push(Value::Reference(
-        filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)?,
-    ));
+    arguments.push(Value::Reference(filament_exact::ObjectReference::construct(
+        universe, object_type, object,
+    )));
     for (_, value) in &observations.parameters {
-        arguments.push(value.checked_copy(bounds, storage)?);
+        arguments.push(value.checked_copy(bounds)?);
     }
     if let Some(result) = &observations.result {
-        arguments.push(result.checked_copy(bounds, storage)?);
+        arguments.push(result.checked_copy(bounds)?);
     }
     Ok(arguments)
 }
@@ -1734,11 +1722,7 @@ fn completed_values_equal(
 ) -> Result<bool, ParityRefusal> {
     check_cancel(cancel)?;
     let bounds = Bounds::new(value_limits, cancel.clone());
-    let storage = StorageBudget::new(
-        StorageClass::Builder,
-        fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
-    );
-    let outcome = planned_equality(left, right, &bounds, &storage);
+    let outcome = planned_equality(left, right, &bounds);
     match outcome {
         Outcome::Completed(equal) => Ok(equal),
         Outcome::Stopped(stop) => Err(ParityRefusal::Stopped(stop)),
@@ -2367,10 +2351,7 @@ fn generated_sequence_observations(
             .checked_copy(bounds, storage)
             .expect("generated clause object type is admitted"),
         object,
-        bounds,
-        storage,
-    )
-    .expect("generated object reference is admitted");
+    );
     let closure_reference = ObjectReference::construct(
         UniverseId::construct(
             fsl_foundation::node_wire::node_key_from_view(
@@ -2389,10 +2370,7 @@ fn generated_sequence_observations(
             .expect("generated closure object type is admitted"),
         ObjectId::construct(reference.object().as_str().to_owned(), bounds, storage)
             .expect("generated closure identity is admitted"),
-        bounds,
-        storage,
-    )
-    .expect("generated closure reference is admitted");
+    );
     let objects = ObjectClosure::new(
         package.checker_record().scope().types(),
         [(

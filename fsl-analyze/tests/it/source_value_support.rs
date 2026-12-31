@@ -30,7 +30,5 @@ pub(crate) fn source_color(package: &CheckedPackage, case: &str) -> Value {
     Value::Enum(filament_exact::EnumMember::construct(
         variant,
         u32::try_from(rank).expect("the enum has a small finite domain"),
-        fixture.bounds(),
-        fixture.storage(),
-    ).expect("the declared enum member fits fixture bounds"))
+    ))
 }

@@ -802,11 +802,10 @@ fn composite_key(world: &World, name: &str) -> filament_exact::NodeKey {
 fn same_value(left: &FieldValue, right: &FieldValue) -> bool {
     match (left, right) {
         (FieldValue::Present(left), FieldValue::Present(right)) => {
-            crate::kernel::built(filament_exact::compare_keys(
+            crate::kernel::built(filament_exact::compare_keys_bounded(
                 left,
                 right,
                 &crate::kernel::bounds(),
-                &crate::kernel::storage(),
             )) == Some(std::cmp::Ordering::Equal)
         }
         _ => false,
@@ -980,7 +979,7 @@ fn k2_string_and_uuid_members_map_to_distinct_value_leaves() {
 fn copy_slot(slot: &FieldValue) -> FieldValue {
     match slot {
         FieldValue::Present(value) => FieldValue::Present(crate::kernel::built(
-            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            value.checked_copy(&crate::kernel::bounds()),
         )),
         FieldValue::Absent => FieldValue::Absent,
         FieldValue::Null => FieldValue::Null,

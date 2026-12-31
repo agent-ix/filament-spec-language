@@ -436,7 +436,7 @@ pub(super) trait KeyPolicy {
         value: &filament_exact::Value,
     ) -> Result<filament_exact::Value, crate::simulation::ExpansionFailure> {
         value
-            .checked_copy(self.bounds(), self.storage())
+            .checked_copy(self.bounds())
             .map_err(|stop| self.fail(ModelKeyError::from(stop)))
     }
     fn compare(

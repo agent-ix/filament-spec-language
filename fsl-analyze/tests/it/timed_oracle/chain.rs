@@ -1552,10 +1552,7 @@ fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCoun
                     universe,
                     object_type,
                     object,
-                    bounds,
-                    storage,
                 )
-                .expect("fixture binding fits")
             };
             let scheduler = witness
                 .scheduler

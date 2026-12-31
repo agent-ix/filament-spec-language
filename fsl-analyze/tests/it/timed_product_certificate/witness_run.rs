@@ -80,7 +80,7 @@ pub(super) fn copy_step(
             draw.iter()
                 .map(|value| {
                     value
-                        .checked_copy(bounds, storage)
+                        .checked_copy(bounds)
                         .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 })
                 .collect()

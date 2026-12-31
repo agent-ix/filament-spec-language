@@ -417,7 +417,7 @@ impl JitClauseObserver<'_> {
     }
 
     fn copy(value: &Value, exec: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
-        value.checked_copy(exec.bounds(), exec.builder())
+        value.checked_copy(exec.bounds())
     }
 
     fn reserve_event<T>(
@@ -503,7 +503,7 @@ fn copy_runtime_path(
             ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
             ValuePathStep::Index(index) => ValuePathStep::Index(*index),
             ValuePathStep::MapKey(key) => {
-                ValuePathStep::MapKey(key.checked_copy(exec.bounds(), exec.builder())?)
+                ValuePathStep::MapKey(key.checked_copy(exec.bounds())?)
             }
             ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
         });

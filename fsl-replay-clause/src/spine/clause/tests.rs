@@ -4159,10 +4159,7 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
                     "o".to_owned(), fixture.bounds(), fixture.storage(),
                 )
                 .expect("fixture object identity is bounded"),
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture object reference is bounded"),
+            ),
         ),
     ));
     assert_eq!(

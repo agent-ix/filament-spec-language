@@ -148,6 +148,13 @@ impl ModelSimState {
             .is_some_and(|source| Arc::ptr_eq(source, owner))
     }
 
+    /// A restored state can lack admission metadata. An existing admission
+    /// belongs exclusively to the model that issued it.
+    #[ix_trace_rs::implements("FR-1097-AC-7")]
+    pub(super) fn admitted_elsewhere(&self, owner: &Arc<()>) -> bool {
+        self.admission.is_some() && !self.admitted_by(owner)
+    }
+
     /// The original admission is the only source of initial custody. No
     /// arbitrary ModelState constructor can attach indices by equal contents.
     #[implements("FR-226-AC-9")]

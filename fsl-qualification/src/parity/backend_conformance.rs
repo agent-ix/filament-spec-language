@@ -478,10 +478,7 @@ fn model_input(
         universe,
         clause.context().checked_copy(ctx.bounds(), storage).expect("object type"),
         object,
-        ctx.bounds(),
-        storage,
-    )
-    .expect("object reference");
+    );
     let closure_universe = UniverseId::construct(
         fsl_foundation::node_wire::node_key_from_view(
             reference.universe().root_type().view(),
@@ -505,10 +502,7 @@ fn model_input(
             storage,
         )
         .expect("closure object identity"),
-        ctx.bounds(),
-        storage,
-    )
-    .expect("closure reference");
+    );
     let objects = ObjectClosure::new(
         package.checker_record().scope().types(),
         [(

@@ -637,9 +637,9 @@ impl RootAdmission for NativeAdmission {
         value_type: &ValueType,
         value: &Value,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<bool, Stop> {
-        value_type.admits(value, bounds, storage)
+        value_type.admits(value, bounds)
     }
 
     fn value(
@@ -647,9 +647,9 @@ impl RootAdmission for NativeAdmission {
         value_type: &ValueType,
         value: &Value,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<bool, Stop> {
-        value_type.admits(value, bounds, storage)
+        value_type.admits(value, bounds)
     }
 }
 
@@ -1606,7 +1606,7 @@ fn package_input(node: &NodeKey, failure: super::PendingPackageForm) -> ModelBas
 fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
     values
         .iter()
-        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+        .map(|value| value.checked_copy(ctx.bounds()))
         .collect()
 }
 
@@ -2803,7 +2803,7 @@ fn run_model_based_value_function(
             })?)
         };
         if let Some(value) = &partition_value {
-            assignment[*parameter_index] = value.checked_copy(ctx.bounds(), ctx.builder())?;
+            assignment[*parameter_index] = value.checked_copy(ctx.bounds())?;
         }
         counts.generated = counts.generated.saturating_add(1);
         provenance.push(ModelBasedCaseProvenance {

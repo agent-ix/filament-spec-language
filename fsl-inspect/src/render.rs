@@ -977,8 +977,7 @@ fn witness_operand_names(
     ) {
         (Some(role), Some(ordinal)) => {
             let role = filament_exact::Role::construct(role.to_owned(), wire.bounds, wire.storage)?;
-            let origin =
-                filament_exact::Origin::construct(role, ordinal, wire.bounds, wire.storage)?;
+            let origin = filament_exact::Origin::construct(role, ordinal);
             let occurrence_node = fsl_foundation::node_wire::node_key_from_view(
                 comparison.view(),
                 wire.bounds,

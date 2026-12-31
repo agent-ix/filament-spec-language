@@ -312,7 +312,7 @@ pub(crate) fn parameter_ranges(
 fn argument_vectors(
     operation: &SymbolicOperation<'_>,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<Vec<Vec<ApplicationArgument>>, Stop> {
     let mut vectors: Vec<Vec<ApplicationArgument>> = vec![Vec::new()];
     for domain in &operation.domains {
@@ -321,7 +321,7 @@ fn argument_vectors(
                 .iter()
                 .map(|value| {
                     value
-                        .checked_copy(bounds, storage)
+                        .checked_copy(bounds)
                         .map(ApplicationArgument::Value)
                 })
                 .collect::<Result<_, _>>()?,
@@ -338,14 +338,14 @@ fn argument_vectors(
                 for held in prefix {
                     vector.push(match held {
                         ApplicationArgument::Value(value) => {
-                            ApplicationArgument::Value(value.checked_copy(bounds, storage)?)
+                            ApplicationArgument::Value(value.checked_copy(bounds)?)
                         }
                         ApplicationArgument::Symbol(index) => ApplicationArgument::Symbol(*index),
                     });
                 }
                 vector.push(match value {
                     ApplicationArgument::Value(value) => {
-                        ApplicationArgument::Value(value.checked_copy(bounds, storage)?)
+                        ApplicationArgument::Value(value.checked_copy(bounds)?)
                     }
                     ApplicationArgument::Symbol(index) => ApplicationArgument::Symbol(*index),
                 });
@@ -750,7 +750,7 @@ impl Application<'_, '_> {
             .iter()
             .map(|argument| match argument {
                 ApplicationArgument::Value(value) => {
-                    value.checked_copy(route.0, route.1).map_err(Into::into)
+                    value.checked_copy(route.0).map_err(Into::into)
                 }
                 ApplicationArgument::Symbol(_) => Err(SmtEncodingRefusal::fault(
                     "a concrete transition label has no symbolic arguments",
@@ -784,7 +784,7 @@ impl Application<'_, '_> {
             .arguments
             .iter()
             .map(|argument| match argument {
-                ApplicationArgument::Value(value) => value.checked_copy(bounds, storage),
+                ApplicationArgument::Value(value) => value.checked_copy(bounds),
                 ApplicationArgument::Symbol(index) => Ok(Value::Integer(
                     filament_exact::Integer::from(i64::try_from(*index).unwrap_or(i64::MAX)),
                 )),
@@ -1353,12 +1353,12 @@ pub(crate) fn writes(
 /// The stop of a copy.
 pub(crate) fn result_values(
     operation: &SymbolicOperation<'_>,
-    (bounds, storage): (&Bounds, &StorageBudget),
+    (bounds, _): (&Bounds, &StorageBudget),
 ) -> Result<Vec<Option<Value>>, Stop> {
     match &operation.result {
         ResultValues::Declared(ParameterValues::Values(values)) => values
             .iter()
-            .map(|value| value.checked_copy(bounds, storage).map(Some))
+            .map(|value| value.checked_copy(bounds).map(Some))
             .collect(),
         _ => Ok(vec![None]),
     }

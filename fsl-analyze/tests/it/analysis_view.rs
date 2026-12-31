@@ -259,7 +259,7 @@ fn value_record_views_and_observed_applications_equal_the_source() {
         (
             "Ready",
             vec![enums[0]
-                .checked_copy(fixture_bounds(), fixture_storage())
+                .checked_copy(fixture_bounds())
                 .expect("the enum fixture value copies within its bounds")],
         ),
     ] {
@@ -275,7 +275,7 @@ fn value_record_views_and_observed_applications_equal_the_source() {
                 .iter()
                 .map(|value| {
                     value
-                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .checked_copy(fixture_bounds())
                         .expect("the fixture argument copies within its bounds")
                 })
                 .collect(),

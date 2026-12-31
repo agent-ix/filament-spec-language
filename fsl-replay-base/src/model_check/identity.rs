@@ -124,7 +124,7 @@ impl ClauseIdentity {
         let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)?;
         let triple = OccurrenceKey::new(
             key,
-            filament_exact::Origin::construct(role, row.occurrence, bounds, storage)?,
+            filament_exact::Origin::construct(role, row.occurrence),
         );
         let root = resolve_clause_root(package, &triple, bounds, storage)??;
         Ok(Self {

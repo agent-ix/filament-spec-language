@@ -29,10 +29,7 @@ fn not_markov() -> NotMarkov {
                 run_context().storage(),
             )
             .expect("a key"),
-            run_context().bounds(),
-            run_context().storage(),
-        )
-        .expect("a receiver reference"),
+        ),
         arguments: Vec::new(),
     };
     let drawn_transition = filament_semantic_value::model_transition::ModelTransition::new(

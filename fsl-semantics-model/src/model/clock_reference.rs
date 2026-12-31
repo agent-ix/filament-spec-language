@@ -412,9 +412,7 @@ pub fn encode_identity(
         owner.universe().clone(),
         clock_reference_target(bounds, storage)?,
         object,
-        bounds,
-        storage,
-    )?)
+    ))
 }
 
 /// Encode the place text for the actual owner with cancellation polled and

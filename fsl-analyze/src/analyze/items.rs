@@ -589,6 +589,7 @@ fn settle_model_item_inner(
     // requests were bound independently before selecting this engine.
     engine.bind_model_request(&mut request);
     let retained = engines.item_budget(cancel);
+    let packing_workspace_bytes = engines.packing_workspace_bytes();
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
     let limits = request.limits;
@@ -635,7 +636,7 @@ fn settle_model_item_inner(
             stutter_closure,
             evidence_mode,
             &retained,
-            engines.packing_workspace_bytes(),
+            packing_workspace_bytes,
             &mut accounting,
             &mut execution_class,
             &mut exec,
@@ -646,7 +647,7 @@ fn settle_model_item_inner(
             stutter_closure,
             evidence_mode,
             &retained,
-            engines.packing_workspace_bytes(),
+            packing_workspace_bytes,
             &mut accounting,
             &mut execution_class,
             &mut exec,

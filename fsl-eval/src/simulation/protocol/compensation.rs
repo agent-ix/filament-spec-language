@@ -391,7 +391,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         };
         for (key, mut registration) in waiting {
             // `[trigger, protocol captures, registration captures, over]`.
-            let mut frame = vec![Some(trigger.checked_copy(ctx.bounds(), ctx.builder())?)];
+            let mut frame = vec![Some(trigger.checked_copy(ctx.bounds())?)];
             frame.extend(super::copy_frame(&protocol, ctx)?);
             frame.extend(Self::captured(&registration, count, ctx)?);
             frame.push(super::frame_value(Some(&instance_over), ctx)?);
@@ -404,7 +404,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 // `[trigger, over, protocol captures, registration captures,
                 // earlier activation captures]`.
                 let mut frame = vec![
-                    Some(trigger.checked_copy(ctx.bounds(), ctx.builder())?),
+                    Some(trigger.checked_copy(ctx.bounds())?),
                     super::frame_value(Some(&instance_over), ctx)?,
                 ];
                 frame.extend(super::copy_frame(&protocol, ctx)?);
@@ -698,7 +698,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             if retry {
                 let mut frame = vec![
                     super::frame_value(earlier.as_ref(), ctx)?,
-                    Some(value.checked_copy(ctx.bounds(), ctx.builder())?),
+                    Some(value.checked_copy(ctx.bounds())?),
                 ];
                 frame.extend(Self::protocol_values(instance, ctx)?);
                 frame.extend(Self::captured(registration, usize::MAX, ctx)?);

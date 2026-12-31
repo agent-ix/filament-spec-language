@@ -948,10 +948,7 @@ impl World {
             effective,
             ObjectId::construct(key.to_owned(), fixture_bounds(), fixture_storage())
                 .expect("an id"),
-            fixture_bounds(),
-            fixture_storage(),
         )
-        .expect("the reference fits")
     }
 
     /// The checked claim `name`.

@@ -209,7 +209,7 @@ pub fn replay_finite_hyper_refutation(
                     .map_err(|_| fault("finite-arguments-reserve"))?;
                 for value in record {
                     let copied = value
-                        .checked_copy(ctx.bounds(), ctx.builder())
+                        .checked_copy(ctx.bounds())
                         .map_err(|stop| stop_refusal(ctx, stop))?;
                     arguments.push(copied);
                 }
@@ -445,8 +445,7 @@ fn project_value(
                         return Ok(None);
                     };
                     // The canonical spelling is the only one admitted.
-                    let Some(integer) = conforms(Integer::parse_canonical(text, bounds))?
-                    else {
+                    let Some(integer) = conforms(Integer::parse_canonical(text, bounds))? else {
                         return Ok(None);
                     };
                     if let ValueType::Int(range) = ty {

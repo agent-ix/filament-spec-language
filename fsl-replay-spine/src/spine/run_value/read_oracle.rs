@@ -122,7 +122,6 @@ impl Forms<'_> {
                 filament_exact::Timestamp::from_canonical_text(
                     string_member(object, "nanoseconds", path)?,
                     self.exec.bounds(),
-                    self.exec.storage().budget(),
                 )
                 .map(Value::Timestamp)
                 .map_err(|stop| self.read_stop(stop, path))

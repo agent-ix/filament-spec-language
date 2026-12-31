@@ -5,7 +5,7 @@ use super::{invariant, Halt, Machine, NodeKind, NodeSource, Task, Undefined};
 use crate::context::EvalContext;
 use crate::value::stop::{admit_occurrences, undefined};
 use filament_eval::FamilyResult;
-use filament_exact::{compare_keys, Integer, NodeKey, Value, ValueType};
+use filament_exact::{compare_keys_bounded, Integer, NodeKey, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_semantics::model::object_environment::ClockSizeShape;
 use ix_trace_rs::implements;
@@ -77,7 +77,7 @@ fn compare_scalar_keys(left: &Value, right: &Value, ctx: &EvalContext<'_>) -> Re
             left.width() == right.width() && left.total_order_key() == right.total_order_key()
         );
     }
-    let order = compare_keys(left, right, ctx.bounds(), ctx.builder())?;
+    let order = compare_keys_bounded(left, right, ctx.bounds())?;
     Ok(order.is_some_and(Ordering::is_eq))
 }
 

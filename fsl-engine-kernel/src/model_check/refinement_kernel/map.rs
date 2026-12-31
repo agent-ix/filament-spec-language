@@ -702,7 +702,7 @@ fn lift_nested_inner<'a>(
     }
 
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let copy = |held: &Value| held.checked_copy(bounds, storage);
+    let copy = |held: &Value| held.checked_copy(bounds);
     let mut tasks = Vec::new();
     reserve(&mut tasks, 1)?;
     tasks.push(Task::Lift(value, declared));
@@ -994,7 +994,7 @@ fn unwrap_optional(
     match value {
         Value::Option(option) if field.optional => option
             .payload()
-            .map(|payload| payload.checked_copy(ctx.bounds(), ctx.builder()))
+            .map(|payload| payload.checked_copy(ctx.bounds()))
             .transpose(),
         other => Ok(Some(other)),
     }

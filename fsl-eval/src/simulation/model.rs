@@ -125,18 +125,16 @@ pub use operation_coverage::{
 };
 use packed::CanonicalModelSnapshot;
 pub use packed::{
-    PackedBitOrder, PackedByteOrder, PackedFieldView, PackedLayout, PackedLayoutView,
-    PackedModelSnapshot, PackedModelState, PackedObjectView, PackedPadding, PackedValueCode,
-    PackedVariantView, PackedWordOrder,
+    PackedBitOrder, PackedByteOrder, PackedFieldView, PackedLayout, PackedLayoutEncodeError,
+    PackedLayoutView, PackedModelSnapshot, PackedModelState, PackedObjectView, PackedPadding,
+    PackedValueCode, PackedVariantView, PackedWordOrder,
 };
 #[cfg(feature = "test-support")]
 pub use product_packed::test_support::{
-    begin_product_observation, observe_first_backed_product_decline, observe_product_boundaries,
-    observe_product_charges, observe_product_packing, product_packing_events,
-    record_native_product_state, record_product_boundary, record_product_charge,
-    ProductObservation, ProductPackingEvents, ProductRouteBoundary, ProductRouteCharge,
+    begin_product_observation, observe_product_boundaries, record_product_boundary,
+    ProductObservation, ProductRouteBoundary,
 };
-pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
+pub use product_packed::PackedProductDirectory;
 mod model_based_test;
 pub use model_based_test::{
     assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_timings,
@@ -1737,6 +1735,9 @@ struct TransitionKeys {
 /// retains the Bare factory's observation authority with its admitted model.
 enum AdmittedModel {
     Source(StateModel),
+    // The admitted standalone copy has no source graph authority. A layout
+    // can retain its declarations without making another copy of the types.
+    Standalone(Arc<StateModel>),
     Package(fsl_package_read::PreparedProtocolModel),
 }
 
@@ -1747,6 +1748,7 @@ impl std::ops::Deref for AdmittedModel {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Source(model) => model,
+            Self::Standalone(model) => model,
             Self::Package(prepared) => prepared.model(),
         }
     }
@@ -3904,13 +3906,13 @@ impl<'a> ModelSystem<'a> {
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(
+                _ => AdmittedModel::Standalone(Arc::new(
                     fsl_package_read::bare::state_model_with_population_domains(
                         selections,
                         types.checked_copy(bounds, storage)?,
                         normalized_models,
                     )?,
-                ),
+                )),
             },
         };
         let populations = model.populations();
@@ -4475,6 +4477,7 @@ impl<'a> ModelSystem<'a> {
             }
         }
         let layout = PackedLayout::new(
+            Some(self),
             &self.populations,
             &self.universes,
             &self.fields,
@@ -4489,7 +4492,9 @@ impl<'a> ModelSystem<'a> {
                 match triomphe::Arc::try_new(layout) {
                     Ok(layout) => Some(layout),
                     Err(_) if strict => {
-                        return Err(ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()));
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<
+                            PackedLayout,
+                        >()));
                     }
                     Err(_) => return Ok(None),
                 }
@@ -4650,6 +4655,7 @@ impl<'a> ModelSystem<'a> {
         references.sort();
         references.dedup();
         let layout = packed::PackedLayout::new_metered(
+            self,
             &self.populations,
             &self.universes,
             &self.fields,
@@ -5048,15 +5054,11 @@ impl<'a> ModelSystem<'a> {
                 scope.storage(),
             )
             .map_err(|stop| scope.fail(ModelKeyError::from(stop)))?;
-            ObjectReference::construct(
+            Ok(Some(ObjectReference::construct(
                 universe.clone(),
                 actual.clone(),
                 object,
-                scope.bounds(),
-                scope.storage(),
-            )
-            .map(Some)
-            .map_err(|stop| scope.fail(ModelKeyError::from(stop)))
+            )))
         })();
         scope.finish_key(result)
     }

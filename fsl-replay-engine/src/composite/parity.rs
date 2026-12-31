@@ -496,7 +496,7 @@ fn admit(
             return stopped(index, failure);
         }
         if let Operand::Literal { value: literal, .. } = operand {
-            match planned_equality(&value, literal, ctx.bounds(), ctx.builder()) {
+            match planned_equality(&value, literal, ctx.bounds()) {
                 Outcome::Completed(true) => {}
                 Outcome::Completed(false) | Outcome::Stopped(Stop::Semantic(_)) => {
                     return Ok(Admission::Refused(index))
@@ -549,7 +549,7 @@ fn exact_equality(
     ctx: &EvalContext<'_>,
 ) -> Result<Exact, ReplayRefusal> {
     let bounds = Bounds::new(limits, ctx.bounds().cancel().clone());
-    let verdict = match planned_equality(left, right, &bounds, ctx.builder()) {
+    let verdict = match planned_equality(left, right, &bounds) {
         Outcome::Completed(verdict) => verdict,
         Outcome::Stopped(Stop::Semantic(_)) => return Err(fault("admitted-operands-compare")),
         Outcome::Stopped(stop) => {

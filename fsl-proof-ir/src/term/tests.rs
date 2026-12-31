@@ -1106,16 +1106,13 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     };
     let effective = exact_fixture::effective(None, exact_fixture::original("population", "Item"));
     let universe = UniverseId::construct(node("universe"), &bounds, &storage).unwrap();
-    let key = PopulationId::construct(node("items"), &bounds, &storage).unwrap();
+    let key = PopulationId::construct(node("items"));
     let reference = |name: &str| {
         ObjectReference::construct(
             universe.clone(),
             effective.clone(),
             ObjectId::construct(name.into(), &bounds, &storage).unwrap(),
-            &bounds,
-            &storage,
         )
-        .unwrap()
     };
     let members = [reference("first"), reference("second")];
     let original_types = [(effective.clone(), universe.clone())];

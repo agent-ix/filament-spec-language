@@ -130,11 +130,7 @@ pub(crate) fn node_key(
 
 /// The population value of `node`, built under [`kit`].
 pub(crate) fn population(node: filament_exact::NodeKey) -> filament_exact::Value {
-    let (bounds, storage) = kit();
-    filament_exact::Value::Population(
-        filament_exact::PopulationId::construct(node, &bounds, &storage)
-            .expect("a fixture population fits the fixture bounds"),
-    )
+    filament_exact::Value::Population(filament_exact::PopulationId::construct(node))
 }
 
 /// The type `Option<payload>`, built under [`kit`].

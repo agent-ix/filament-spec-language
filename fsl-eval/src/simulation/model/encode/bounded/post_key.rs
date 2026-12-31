@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One bounded writer for contiguous and segmented canonical successor keys.
 
-use super::{
-    write_arena_using, Bounded, Error, Limits, ModelKeyError, Provision, Scope, Sink, Writer,
-};
+use super::{write_arena_using, Bounded, Error, ModelKeyError, Scope, Sink};
 use crate::simulation::model::NativeCandidateId;
 use crate::simulation::StateKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -150,15 +148,9 @@ impl Bounded<'_, '_> {
             parts: Vec::new(),
             len: 0,
         };
-        let mut reservation = Provision(self.scope);
-        let mut writer = Writer::in_order_with_reservation(
-            &mut fragments,
-            Limits::new(self.scope.identity.input_bytes),
-            &mut reservation,
-        );
-        let result = write_arena_using(self.scope, &self.nodes, root, &mut writer, true)
-            .and_then(|()| writer.finish().map(|_| ()));
-        self.scope.encoding_result(result, true)?;
+        self.scope.canonical_to(&mut fragments, true, |writer| {
+            write_arena_using(self.scope, &self.nodes, root, writer, true)
+        })?;
         if fragments.parts.is_empty() {
             return Err(ModelKeyError::Unsupported("empty canonical key"));
         }

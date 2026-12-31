@@ -391,7 +391,7 @@ fn copy_outcome(
 ) -> Result<ScalarOutcome, Stop> {
     Ok(match outcome {
         ScalarOutcome::Value(value) => {
-            ScalarOutcome::Value(Box::new(value.checked_copy(bounds, storage)?))
+            ScalarOutcome::Value(Box::new(value.checked_copy(bounds)?))
         }
         ScalarOutcome::OutOfRange => ScalarOutcome::OutOfRange,
         ScalarOutcome::Undefined => ScalarOutcome::Undefined,

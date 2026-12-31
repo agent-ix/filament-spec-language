@@ -7053,7 +7053,7 @@ fn copy_values(
 ) -> Result<Vec<filament_exact::Value>, Fail> {
     values
         .iter()
-        .map(|value| exec.kernel(value.checked_copy(exec.bounds(), exec.storage())))
+        .map(|value| exec.kernel(value.checked_copy(exec.bounds())))
         .collect()
 }
 
@@ -7681,7 +7681,7 @@ fn copy_witness_values(
     let mut copied = Vec::with_capacity(values.len());
     for value in values {
         exec.poll().map_err(Fail::Stopped)?;
-        copied.push(exec.kernel(value.checked_copy(exec.bounds(), exec.storage()))?);
+        copied.push(exec.kernel(value.checked_copy(exec.bounds()))?);
     }
     Ok(copied)
 }

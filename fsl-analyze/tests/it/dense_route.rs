@@ -36,10 +36,7 @@ fn bounded_occurrence(
             )
             .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             node.claim().ordinal(),
-            bounds,
-            storage,
-        )
-        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        ),
     )
 }
 

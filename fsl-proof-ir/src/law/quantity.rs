@@ -88,7 +88,7 @@ impl<'a> QuantityApplication<'a> {
             bounds,
             storage,
         )? {
-            OperandValue::Borrowed(value) => value.checked_copy(bounds, storage)?,
+            OperandValue::Borrowed(value) => value.checked_copy(bounds)?,
             OperandValue::Owned(value) => value,
         };
         Ok(Some(ScalarEvaluation::Value(value, None)))

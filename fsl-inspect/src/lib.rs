@@ -882,10 +882,7 @@ pub(crate) mod tests {
                 Role::construct("missing-role".into(), fixture.bounds(), fixture.storage())
                     .expect("fixture role is bounded"),
                 0,
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture origin is bounded"),
+            ),
         );
         let refusal = inspect_node(
             &package,
@@ -933,10 +930,7 @@ pub(crate) mod tests {
                 Role::construct("primary".into(), fixture.bounds(), fixture.storage())
                     .expect("fixture role is bounded"),
                 0,
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture origin is bounded"),
+            ),
         );
         let second = filament_semantic_value::provenance::OccurrenceKey::new(
             node_key.clone(),
@@ -944,10 +938,7 @@ pub(crate) mod tests {
                 Role::construct("secondary".into(), fixture.bounds(), fixture.storage())
                     .expect("fixture role is bounded"),
                 1,
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture origin is bounded"),
+            ),
         );
         let expected_regions = [repeated.clone(), repeated.clone()];
         let second_regions = [region(6, 10)];
@@ -998,10 +989,7 @@ pub(crate) mod tests {
                     Role::construct("missing-role".into(), fixture.bounds(), fixture.storage())
                         .expect("fixture role is bounded"),
                     0,
-                    fixture.bounds(),
-                    fixture.storage(),
-                )
-                .expect("fixture origin is bounded"),
+                ),
             ),
             filament_semantic_value::provenance::OccurrenceKey::new(
                 node_key.clone(),
@@ -1009,10 +997,7 @@ pub(crate) mod tests {
                     Role::construct("primary".into(), fixture.bounds(), fixture.storage())
                         .expect("fixture role is bounded"),
                     u64::MAX,
-                    fixture.bounds(),
-                    fixture.storage(),
-                )
-                .expect("fixture origin is bounded"),
+                ),
             ),
         ] {
             let mut budget = EntryBudget::new(InspectLimits::default());
@@ -1055,10 +1040,7 @@ pub(crate) mod tests {
         let location = Location::construct(
             node.key(),
             key.origin().clone(),
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("fixture location is bounded");
+        );
         let locus = fsl_foundation::diagnostic::Locus::Occurrence(location);
         let diagnostic = fsl_replay::OutcomeDiagnostic::new(
             None,

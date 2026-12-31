@@ -5343,7 +5343,6 @@ fn channel_premise_obligations(
                             key,
                             &value,
                             ctx.bounds(),
-                            ctx.builder(),
                         ) {
                             Outcome::Completed(true) => {
                                 group = Some(index);
@@ -6078,7 +6077,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                         )
                         .map_err(Some)?;
                     if !value_type
-                        .admits(value, self.bounds, self.storage)
+                        .admits(value, self.bounds)
                         .map_err(Self::stopped)?
                     {
                         return Err(None);

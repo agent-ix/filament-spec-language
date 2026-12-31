@@ -37,52 +37,37 @@ pub(in crate::simulation::model::encode) fn project_packed_state<
             for declared in system.populations() {
                 let population = &declared.key;
                 sink.visit()?;
-                entry(
-                    sink,
-                    |sink| sink.scalar(Scalar::PopulationName { population, names }),
-                    |sink| {
-                        map(sink, ArrayOrder::MapKeys, |sink| {
-                            for object in layout
-                                .objects
-                                .iter()
-                                .filter(|row| &row.identity.population == population)
-                            {
-                                sink.visit()?;
-                                if read_packed_bits(bytes, object.presence_bit, 1).ok_or(INVALID)?
-                                    == 0
-                                {
-                                    continue;
-                                }
-                                let index = read_packed_bits(
-                                    bytes,
-                                    object.variant_bit,
-                                    usize::from(object.variant_width),
-                                )
-                                .and_then(|value| usize::try_from(value).ok())
-                                .ok_or(INVALID)?;
-                                let variant = object.variants.get(index).ok_or(INVALID)?;
-                                let key = std::str::from_utf8(&object.identity.key)
-                                    .map_err(|_| INVALID)?;
-                                entry(
-                                    sink,
-                                    |sink| {
-                                        sink.scalar(Scalar::ModelReference {
-                                            model: &system.model,
-                                            object_type: &variant.declaration,
-                                            object: key,
-                                            names,
-                                        })
-                                    },
-                                    |sink| {
-                                        sink.select_object(population, key);
-                                        project_record(sink, variant, bytes, typing, ctx)
-                                    },
-                                )?;
-                            }
-                            Ok(())
-                        })
-                    },
-                )?;
+                project_state_population(sink, population, names, |sink| {
+                    for object in layout
+                        .objects
+                        .iter()
+                        .filter(|row| &row.identity.population == population)
+                    {
+                        sink.visit()?;
+                        if read_packed_bits(bytes, object.presence_bit, 1).ok_or(INVALID)? == 0 {
+                            continue;
+                        }
+                        let index = read_packed_bits(
+                            bytes,
+                            object.variant_bit,
+                            usize::from(object.variant_width),
+                        )
+                        .and_then(|value| usize::try_from(value).ok())
+                        .ok_or(INVALID)?;
+                        let variant = object.variants.get(index).ok_or(INVALID)?;
+                        let key = std::str::from_utf8(&object.identity.key).map_err(|_| INVALID)?;
+                        project_state_object(
+                            sink,
+                            &system.model,
+                            population,
+                            &variant.declaration,
+                            key,
+                            names,
+                            |sink| project_record(sink, variant, bytes, typing, ctx),
+                        )?;
+                    }
+                    Ok(())
+                })?;
             }
             Ok(())
         })
@@ -102,24 +87,17 @@ fn project_record<S: ValueSink<Error = ModelKeyError>>(
     if fields.len() != variant.fields.len() {
         return Err(INVALID);
     }
-    tagged(sink, "record", |sink| {
-        sink.name("name")?;
-        sink.scalar(Scalar::DeclarationKey(&variant.declaration))?;
-        sink.name("fields")?;
-        sink.begin_array(ArrayOrder::Retained)?;
+    project_state_record(sink, &variant.declaration, |sink| {
         for (field, slot) in fields.iter().zip(&variant.fields) {
             sink.visit()?;
             if field.key != slot.declaration || field.optional != slot.optional {
                 return Err(INVALID);
             }
-            sink.begin_object()?;
-            sink.name("name")?;
-            sink.text(&field.name)?;
-            sink.name("value")?;
-            project_field(sink, slot, bytes, typing, ctx)?;
-            sink.end_object()?;
+            project_state_field(sink, &field.name, |sink| {
+                project_field(sink, slot, bytes, typing, ctx)
+            })?;
         }
-        sink.end_array()
+        Ok(())
     })
 }
 
@@ -155,14 +133,18 @@ fn project_code<S: ValueSink<Error = ModelKeyError>>(
     use NativeValueDomain as Domain;
     let scalar = match domain {
         Domain::Optional { inner, .. } => {
-            return tagged(sink, "option", |sink| {
-                sink.name("value")?;
-                match bits {
-                    0 => sink.scalar(Scalar::Null),
-                    n if n & 1 == 1 => project_code(sink, inner, n >> 1, typing, ctx),
-                    _ => Err(INVALID),
-                }
-            })
+            let (tag, payload) = option_parts(bits)?;
+            return match tag {
+                OptionTag::Null => sink.scalar(Scalar::Null),
+                OptionTag::None => tagged(sink, "option", |sink| {
+                    sink.name("value")?;
+                    sink.scalar(Scalar::Null)
+                }),
+                OptionTag::Some => tagged(sink, "option", |sink| {
+                    sink.name("value")?;
+                    project_code(sink, inner, payload, typing, ctx)
+                }),
+            };
         }
         Domain::Reference { identities, .. } => {
             let index = usize::try_from(bits).map_err(|_| INVALID)?;
@@ -195,4 +177,60 @@ fn project_code<S: ValueSink<Error = ModelKeyError>>(
         _ => return Err(INVALID),
     };
     project_value(sink, &scalar, typing, None, false)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OptionTag {
+    Null,
+    None,
+    Some,
+}
+
+fn option_parts(bits: u128) -> Result<(OptionTag, u128), ModelKeyError> {
+    let payload = bits >> 2;
+    let tag = match bits & 0b11 {
+        0 if payload == 0 => OptionTag::Null,
+        1 if payload == 0 => OptionTag::None,
+        2 => OptionTag::Some,
+        _ => return Err(INVALID),
+    };
+    Ok((tag, payload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-120-AC-4", "FR-1097-AC-9")]
+    #[test]
+    fn packed_option_projection_matches_authored_values() {
+        let (bounds, storage) = crate::test_support::context();
+        let ctx = EvalContext::route_root_with_owner(&bounds, storage);
+        let domain = NativeValueDomain::Optional {
+            inner: Box::new(NativeValueDomain::Boolean),
+            depth: 1,
+        };
+        for (bits, payload) in [(1, None), (2, Some(false)), (6, Some(true))] {
+            let value = crate::test_support::option(
+                filament_exact::ValueType::Boolean,
+                payload.map(Value::Boolean),
+            );
+            let packed = retained(|sink| project_code(sink, &domain, bits, Typing::none(), &ctx));
+            let authored =
+                retained(|sink| project_value(sink, &value, Typing::none(), None, false));
+            assert_eq!(packed, authored);
+        }
+    }
+
+    #[test]
+    fn packed_option_projection_distinguishes_null_none_and_some_tags() {
+        assert_eq!(option_parts(0), Ok((OptionTag::Null, 0)));
+        assert_eq!(option_parts(1), Ok((OptionTag::None, 0)));
+        assert_eq!(option_parts(2), Ok((OptionTag::Some, 0)));
+        assert_eq!(option_parts(3), Err(super::INVALID));
+        assert_eq!(option_parts(6), Ok((OptionTag::Some, 1)));
+        assert_eq!(option_parts(4), Err(super::INVALID), "Null has no payload");
+        assert_eq!(option_parts(5), Err(super::INVALID), "None has no payload");
+    }
 }

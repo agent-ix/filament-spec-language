@@ -93,7 +93,7 @@ pub fn declaration_occurrence(
     let role = Role::construct("declaration".to_owned(), bounds, storage)?;
     Ok(OccurrenceKey::new(
         function,
-        Origin::construct(role, 0, bounds, storage)?,
+        Origin::construct(role, 0),
     ))
 }
 

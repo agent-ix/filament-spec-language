@@ -23,7 +23,6 @@ fn same_member(left: Option<&Value>, right: Option<&Value>) -> bool {
                 left,
                 right,
                 &super::values::tests::roomy_bounds(filament_exact::Cancel::new()),
-                &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
             ),
             filament_exact::Outcome::Completed(true)
         ),

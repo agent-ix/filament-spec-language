@@ -45,7 +45,7 @@ pub enum NativeAdoptionError {
 }
 
 fn validate_inactive_bits(
-    layout: &super::NativeStateLayout,
+    layout: &super::super::native_ir::NativeStateLayout,
     row: &[u8],
 ) -> Result<(), NativeAdoptionError> {
     use super::super::native_expansion::read_packed_bits;
@@ -200,7 +200,7 @@ impl NativeStoredParentSessionPage {
         key: &super::super::NativeKeyProjection,
         origins: Option<&NativeCandidateOriginDeltaPage>,
         next: NativeParentOrdinal,
-        arena: &ModelRowArena,
+        arena: &mut ModelRowArena,
     ) -> Result<NativeStoredParentRow, NativeAdoptionError> {
         let bytes = self.successor_bytes(candidate)?;
         if key.candidate() != self.candidate_id(candidate) {
@@ -248,9 +248,19 @@ impl NativeStoredParentSessionPage {
         self.shape
             .validate_padded_row(&padded)
             .map_err(NativeAdoptionError::Packed)?;
-        let row = arena
-            .intern_owned(padded)
-            .map_err(NativeAdoptionError::Row)?;
+        let schema = arena
+            .row(self.source_row)
+            .map_err(NativeAdoptionError::Row)?
+            .schema();
+        let layout = self
+            .packed_layout
+            .as_ref()
+            .filter(|layout| layout.row_schema() == schema)
+            .ok_or(NativeAdoptionError::Binding)?;
+        let row = layout
+            .checked_fixed_row(&padded)
+            .map_err(|_| NativeAdoptionError::Binding)?;
+        let row = arena.intern(row).map_err(NativeAdoptionError::Row)?;
         let origin_custody = custody
             .map(|(indices, writes)| {
                 triomphe::Arc::try_new(NativeStoredParentOriginCustody {

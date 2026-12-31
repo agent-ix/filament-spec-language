@@ -97,8 +97,7 @@ fn reference(package: &CheckedPackage, clause: &str, name: &str, key: &str) -> O
     .expect("the clause universe fits fixture bounds");
     let object = ObjectId::construct(key.to_owned(), bounds, storage)
         .expect("the object identifier fits fixture bounds");
-    ObjectReference::construct(universe, owner(package, name), object, bounds, storage)
-        .expect("the object reference fits fixture bounds")
+    ObjectReference::construct(universe, owner(package, name), object)
 }
 
 fn observations(

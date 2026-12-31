@@ -165,7 +165,7 @@ impl<'a> HistoryUpdate<'a> {
                     )
                 })?;
                 for binding in bindings {
-                    owned.push(binding.checked_copy(ctx.bounds(), ctx.builder())?);
+                    owned.push(binding.checked_copy(ctx.bounds())?);
                 }
                 system.read_history_update(update.expression(), states, owned, ctx)
             }

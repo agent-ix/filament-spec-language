@@ -119,7 +119,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
         (Value::Decimal(_), Value::Decimal(_))
     ));
     assert_eq!(
-        filament_exact::compare_keys(&value, expected, &bounds, ordinary_ctx.builder())
+        filament_exact::compare_keys_bounded(&value, expected, &bounds)
             .expect("the finite fixture comparison admits"),
         Some(std::cmp::Ordering::Equal)
     );

@@ -94,7 +94,7 @@ fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
     };
     assert_eq!(omitted_name, explicit_name);
     assert!(matches!(
-        filament_exact::member_equal(omitted_value, explicit_value, bounds(), storage()),
+        filament_exact::member_equal(omitted_value, explicit_value, bounds()),
         filament_exact::Outcome::Completed(true)
     ));
     assert!(matches!(

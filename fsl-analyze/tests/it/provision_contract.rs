@@ -861,8 +861,7 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
         filament_exact::Role::construct("claim".to_owned(), fixture.bounds(), fixture.storage())
             .expect("the fixture role fits");
     let wrong_origin =
-        filament_exact::Origin::construct(wrong_role, 99, fixture.bounds(), fixture.storage())
-            .expect("the fixture origin fits");
+        filament_exact::Origin::construct(wrong_role, 99);
     let wrong = OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(
             clause.identity().view(),

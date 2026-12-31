@@ -103,7 +103,6 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         max_candidates: systems.abstract_system.max_candidates(),
         retained: published_item_budget(ctx.bounds().cancel()),
         nodes: Vec::new(),
-        packing: None,
         known: SeenSet::new(),
         resident,
         fingerprint: None,

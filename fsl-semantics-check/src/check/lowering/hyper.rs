@@ -825,7 +825,7 @@ impl Lowering<'_> {
         invariant: &'static str,
     ) -> Result<Identifier, SemanticCheckRefusal> {
         let exact = self.exact();
-        if !filament_exact::is_identifier(text, exact.bounds(), exact.storage())
+        if !filament_exact::is_identifier(text, exact.bounds())
             .map_err(super::stopped(location))?
         {
             return Err(stage_fault(location, invariant));

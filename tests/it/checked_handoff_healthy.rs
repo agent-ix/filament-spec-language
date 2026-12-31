@@ -162,10 +162,7 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         UniverseId::construct(node, bounds, storage).expect("a universe"),
         workflow,
         ObjectId::construct("w1".to_owned(), bounds, storage).expect("an object id"),
-        bounds,
-        storage,
-    )
-    .expect("a fixture reference");
+    );
     let whole = |value: i64| Value::Integer(fixture_integer_value(i128::from(value)));
     let amount = Value::Quantity(filament_exact::Quantity::new(
         fixture_rational(total, 1),

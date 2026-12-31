@@ -630,7 +630,7 @@ impl ModelFacts {
             .map(|population| {
                 let node =
                     crate::model::key::population_node_key(&population.key, bounds, storage)?;
-                let population_id = PopulationId::construct(node, bounds, storage)?;
+                let population_id = PopulationId::construct(node);
                 Ok(crate::model::object_environment::PopulationProvenance::new(
                     population.key.clone(),
                     population_id,

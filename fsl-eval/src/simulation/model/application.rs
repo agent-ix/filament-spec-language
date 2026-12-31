@@ -905,13 +905,13 @@ impl Held {
     fn of(
         value: Option<&Value>,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<Option<Self>, filament_exact::Stop> {
         Ok(Some(match value {
             None => Self::Absent,
             Some(Value::Boolean(held)) => Self::Boolean(*held),
             Some(held @ (Value::Integer(_) | Value::String(_))) => {
-                Self::Scalar(Scalar(held.checked_copy(bounds, storage)?))
+                Self::Scalar(Scalar(held.checked_copy(bounds)?))
             }
             Some(Value::Reference(held)) => Self::Reference(held.clone()),
             Some(_) => return Ok(None),

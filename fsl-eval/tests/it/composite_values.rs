@@ -76,7 +76,7 @@ fn sequence_of(element: ValueType, minimum: u64, maximum: u64) -> ValueType {
 }
 
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 fn copy_type(value_type: &ValueType) -> ValueType {
@@ -88,7 +88,7 @@ fn option_of(payload: ValueType) -> ValueType {
 }
 
 fn admits(value_type: &ValueType, value: &Value) -> bool {
-    built(value_type.admits(value, &bounds(), &storage()))
+    built(value_type.admits(value, &bounds()))
 }
 
 /// The environment over `composites` and `objects`.
@@ -604,7 +604,7 @@ fn r10_record_construction_holds_its_bytes_on_the_callers_owner() {
         panic!("the record completes");
     };
     assert_eq!(
-        built(value.occ(&bounds(), &storage())),
+        built(value.occ(&bounds())),
         Integer::from(2_i64)
     );
     let held = roomy.live();

@@ -2184,7 +2184,6 @@ fn admit_native(
             filament_exact::Timestamp::from_canonical_text(
                 payload_text(native, "nanoseconds"),
                 bounds,
-                storage,
             )
             .map(Value::Timestamp)
             .map_err(|stop| match stop {
@@ -2304,7 +2303,7 @@ fn admit_native(
         (NativeKind::Quantity, filament_exact::ValueType::Quantity(unit)) => quantity_in(unit),
         (NativeKind::Quantity, filament_exact::ValueType::BoundedQuantity(declared)) => {
             let value = quantity_in(declared.unit())?;
-            if value_type.admits(&value, bounds, storage)? {
+            if value_type.admits(&value, bounds)? {
                 Ok(value)
             } else {
                 Err(admission_record(Code::InvalidRuntimeInput, "invalid-value")
@@ -2489,9 +2488,7 @@ fn admit_variant(
     Ok(Value::Enum(filament_exact::EnumMember::construct(
         declared_case.variant(),
         rank,
-        bounds,
-        storage,
-    )?))
+    )))
 }
 
 /// A `variant` form admitted as a value of the union type `handle` (FR-360
@@ -2772,7 +2769,7 @@ fn admit_value<'a: 'w, 'w>(
                 let original = if positional_capture {
                     let mut copies = Vec::with_capacity(elements.len());
                     for element in &elements {
-                        copies.push(element.checked_copy(bounds, storage)?);
+                        copies.push(element.checked_copy(bounds)?);
                     }
                     Some(copies)
                 } else {
@@ -3431,7 +3428,7 @@ fn rational_in_domain(
 ) -> Result<filament_exact::Rational, RecordFailure> {
     let declared = ValueType::Rational(domain.checked_copy(bounds, storage)?);
     let value = Value::Rational(value);
-    if declared.admits(&value, bounds, storage)? {
+    if declared.admits(&value, bounds)? {
         let Value::Rational(value) = value else {
             unreachable!("the value was built as a Rational above");
         };
@@ -3476,7 +3473,7 @@ fn decimal_in_domain(
         bounds,
     )?);
     let declared = ValueType::Decimal(domain.checked_copy(bounds, storage)?);
-    if declared.admits(&value, bounds, storage)? {
+    if declared.admits(&value, bounds)? {
         let Value::Decimal(value) = value else {
             unreachable!("the value was built as a Decimal above");
         };
@@ -3732,7 +3729,6 @@ fn duplicate_member_indices(
                 &elements[later],
                 &elements[earlier],
                 bounds,
-                storage,
             )) {
                 Ok(true) => return Ok(Some(Duplicate::At { earlier, later })),
                 Ok(false) => {}
@@ -4144,8 +4140,7 @@ impl<'t> PopulationValues<'t> {
             bounds,
             storage,
         )?;
-        let reference =
-            ObjectReference::construct(universe, context.effective, object, bounds, storage)?;
+        let reference = ObjectReference::construct(universe, context.effective, object);
         self.context_origins.extend(
             context
                 .field_origins
@@ -5979,7 +5974,7 @@ fn widen_value(
                     visits.push(Widening::Leave(node));
                     visits.extend(map.entries().iter().rev().map(|(_, v)| Widening::Enter(v)));
                 }
-                other => done.push(other.checked_copy(bounds, storage)?),
+                other => done.push(other.checked_copy(bounds)?),
             },
             Widening::Leave(node) => {
                 let widened = match node {
@@ -6012,7 +6007,7 @@ fn widen_value(
                         let values = take_last(&mut done, map.entries().len())?;
                         let mut entries = Vec::with_capacity(values.len());
                         for ((key, _), value) in map.entries().iter().zip(values) {
-                            entries.push((key.checked_copy(bounds, storage)?, value));
+                            entries.push((key.checked_copy(bounds)?, value));
                         }
                         filament_exact::from_admitted_map(
                             widened_map_type(declared, bounds, storage)?,
@@ -6220,7 +6215,7 @@ fn copy_fields(
     let mut copies = Vec::with_capacity(fields.len());
     for (name, slot) in fields {
         let slot = match slot {
-            FieldValue::Present(value) => FieldValue::Present(value.checked_copy(bounds, storage)?),
+            FieldValue::Present(value) => FieldValue::Present(value.checked_copy(bounds)?),
             FieldValue::Absent => FieldValue::Absent,
             FieldValue::Null => FieldValue::Null,
         };

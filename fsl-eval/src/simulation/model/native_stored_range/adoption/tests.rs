@@ -20,11 +20,11 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let ctx = test_route::root(&bounds);
         super::super::tests::stage_equal_reference(&mut system);
         let generated = system.generated_initial().pull(&ctx).unwrap().unwrap();
-        let arena = ModelRowArena::new();
+        let mut arena = ModelRowArena::new();
         let mut meter = || Ok::<_, std::convert::Infallible>(());
         let source = NativeStoredParentRow::from_model_state(
             NativeParentOrdinal(7),
-            &arena,
+            &mut arena,
             &system,
             &generated,
             &ctx,
@@ -76,6 +76,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let make_page = |session_id| NativeStoredParentSessionPage {
             session_id,
             source_row: source.row.clone(),
+            packed_layout: system.packed_layout(&ctx).unwrap(),
             model: Some(model.clone()),
             owner: system.observation_owner.clone(),
             shape,
@@ -99,6 +100,29 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             .candidate_origin_deltas(&system, &ctx, &mut meter)
             .unwrap()
             .unwrap();
+        let mut no_write_candidate = candidate.clone();
+        no_write_candidate.writes.clear();
+        let no_write_page = NativeStoredParentSessionPage {
+            session_id: 43,
+            source_row: source.row.clone(),
+            packed_layout: system.packed_layout(&ctx).unwrap(),
+            model: Some(model.clone()),
+            owner: system.observation_owner.clone(),
+            shape,
+            page: single_successor_page(no_write_candidate),
+            global_base: candidate.global_ordinal,
+            origin_custody: source.origin_custody.clone(),
+        };
+        let mut denied_export = || Err::<(), _>("no-write pages must not export origins");
+        let no_write_deltas = no_write_page
+            .candidate_origin_deltas(&system, &ctx, &mut denied_export)
+            .expect("no-write page skips origin export");
+        assert!(
+            no_write_deltas
+                .as_ref()
+                .is_some_and(|page| page.deltas().is_empty()),
+            "the authenticated empty page keeps adoption's page binding"
+        );
         let key = |outcome| match outcome {
             NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
             error => panic!("{error:?}"),
@@ -109,8 +133,8 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             .state_key(&generated, system.identity_limits(), &ctx)
             .unwrap();
         assert!(valid.bytes().eq(concrete));
-        let adopt = |key, origins| {
-            page.adopt_successor(row, key, Some(origins), NativeParentOrdinal(8), &arena)
+        let mut adopt = |key, origins| {
+            page.adopt_successor(row, key, Some(origins), NativeParentOrdinal(8), &mut arena)
         };
         assert!(matches!(
             adopt(&foreign, &deltas),

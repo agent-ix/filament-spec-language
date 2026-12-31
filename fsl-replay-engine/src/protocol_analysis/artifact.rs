@@ -180,9 +180,7 @@ pub fn read_assessed_root(
         universe,
         object_type,
         object_identity,
-        bounds,
-        storage,
-    )?;
+    );
     Ok(Ok(AssessedRootDraft {
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: authority.to_owned(),

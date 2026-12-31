@@ -57,10 +57,10 @@ impl Frame {
         exec: &Exec<'_>,
         live: &mut LiveContext,
     ) -> Outcome<Self> {
-        let (bounds, storage) = (exec.bounds(), exec.builder());
+        let bounds = exec.bounds();
         let mut occurrences = Integer::one();
         for value in &arguments {
-            let held = match value.occ(bounds, storage) {
+            let held = match value.occ(bounds) {
                 Ok(held) => held,
                 Err(stop) => return Outcome::Stopped(stop),
             };

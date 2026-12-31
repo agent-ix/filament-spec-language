@@ -66,7 +66,7 @@ use crate::support::route;
 
 /// A copy of `value` under the roomy fixture limits.
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 /// A copy of `value_type` under the roomy fixture limits.
@@ -1599,7 +1599,7 @@ fn e21_duplicated_and_shared_lists_compare_equal_and_stop_on_their_bounds() {
     let list = ValueType::Composite(key("List"));
     let checked = check(&env, &list, &list).unwrap();
     for (left, right) in e21_operands(&env) {
-        assert_eq!(built(left.occ(&bounds(), &storage())), integer(16));
+        assert_eq!(built(left.occ(&bounds())), integer(16));
         assert_eq!(
             evaluate(&checked, &env, &left, &right),
             Outcome::Completed(true)
@@ -1762,18 +1762,17 @@ fn native_uuid(text: &str) -> Value {
 
 fn native_timestamp(text: &str) -> Value {
     Value::Timestamp(
-        filament_exact::Timestamp::from_canonical_text(text, &bounds(), &storage())
+        filament_exact::Timestamp::from_canonical_text(text, &bounds())
             .expect("a canonical Timestamp"),
     )
 }
 
 /// The key relation of two values under the roomy fixture limits.
 fn keys(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
-    built(filament_exact::compare_keys(
+    built(filament_exact::compare_keys_bounded(
         left,
         right,
         &bounds(),
-        &storage(),
     ))
 }
 
@@ -1909,7 +1908,7 @@ fn e31_uuid_and_timestamp_never_compare_with_another_kind() {
         (native_timestamp("0"), native_uuid(NATIVE_UUID)),
     ] {
         assert_eq!(
-            filament_exact::planned_equality(&left, &right, &bounds(), &storage()),
+            filament_exact::planned_equality(&left, &right, &bounds()),
             Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(invariant.clone())))
         );
     }

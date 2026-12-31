@@ -59,7 +59,7 @@ pub(super) fn environment(
             .map_err(|failure| MapError::admission(failure, BROKEN_INVARIANT))?;
         environment.insert(
             (reference, field.clone()),
-            value.checked_copy(ctx.bounds(), ctx.builder())?,
+            value.checked_copy(ctx.bounds())?,
         );
     }
     Ok(environment)
@@ -110,7 +110,7 @@ fn carried(
                 let value = kept
                     .get(&at, row.field())
                     .unwrap_or_else(|| row.initial())
-                    .checked_copy(ctx.bounds(), ctx.builder())?;
+                    .checked_copy(ctx.bounds())?;
                 entries.insert((at.clone(), row.field().to_owned()), value);
             }
         }
@@ -194,7 +194,7 @@ pub(super) fn advance(
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));
     for argument in &resolved.arguments {
-        bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder())?);
+        bindings.push(argument.checked_copy(ctx.bounds())?);
     }
 
     // Every update reads the values the step started from; the writes land
@@ -218,7 +218,7 @@ pub(super) fn advance(
         let reading = update.read(system, (&observed_pre, &observed_post), &bindings, ctx)?;
         match reading {
             RowReading::Value(value) => {
-                if row.declared().admits(&value, ctx.bounds(), ctx.builder())? {
+                if row.declared().admits(&value, ctx.bounds())? {
                     reserve(&mut written, 1)?;
                     written.push((row.field().to_owned(), value));
                 } else {

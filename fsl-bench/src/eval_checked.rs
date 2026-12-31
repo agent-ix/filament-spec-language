@@ -172,7 +172,7 @@ pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, EvalCheckedError> {
                 parameter: argument.parameter.clone(),
                 value: argument
                     .value
-                    .checked_copy(&bounds, &storage)
+                    .checked_copy(&bounds)
                     .map_err(EvalCheckedError::Stop)?,
             })
         })

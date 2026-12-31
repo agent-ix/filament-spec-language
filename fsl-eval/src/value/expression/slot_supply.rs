@@ -384,10 +384,7 @@ fn admit_slot_supply_with(
                                     reference.universe().clone(),
                                     target,
                                     object,
-                                    bounds,
-                                    storage,
-                                )
-                                .map_err(stopped)?,
+                                ),
                                 node.clone(),
                                 path,
                             ));
@@ -647,7 +644,7 @@ fn admit_slot_supply_with(
                 }
                 frame[index] = Some(
                     value
-                        .checked_copy(host.bounds(), host.storage())
+                        .checked_copy(host.bounds())
                         .map_err(|stop| bare::call_stop(index, stop))?,
                 );
             }

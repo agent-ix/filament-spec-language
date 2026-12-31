@@ -145,7 +145,7 @@ pub trait CallRequirementsExt: Sized {
 
 impl CallRequirementsExt for CallRequirements {
     fn new(call: &Call, members: Vec<CallRequirement>, exec: &Exec) -> Result<Self, Stop> {
-        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let bounds = exec.bounds();
         let mut arguments = Vec::new();
         arguments
             .try_reserve_exact(call.arguments.len())
@@ -160,7 +160,7 @@ impl CallRequirementsExt for CallRequirements {
         for argument in &call.arguments {
             arguments.push(CallArgument {
                 parameter: argument.parameter.clone(),
-                value: argument.value.checked_copy(bounds, storage)?,
+                value: argument.value.checked_copy(bounds)?,
             });
         }
         Ok(Self {
@@ -187,7 +187,7 @@ impl CallRequirementsExt for CallRequirements {
 fn same_value(left: &Value, right: &Value, exec: &Exec) -> Result<bool, Stop> {
     match (left, right) {
         (Value::Population(left), Value::Population(right)) => Ok(left == right),
-        _ => match planned_equality(left, right, exec.bounds(), exec.storage().budget()) {
+        _ => match planned_equality(left, right, exec.bounds()) {
             Outcome::Completed(equal) => Ok(equal),
             Outcome::Stopped(stop) => Err(stop),
         },
@@ -462,10 +462,7 @@ mod tests {
         let population = |fill| {
             let id = PopulationId::construct(
                 crate::fixture_node(fill),
-                exec.bounds(),
-                exec.storage().budget(),
-            )
-            .expect("a fixture population id is well formed");
+            );
             Value::Population(id)
         };
         assert!(same_value(&population(1), &population(1), &exec).unwrap());

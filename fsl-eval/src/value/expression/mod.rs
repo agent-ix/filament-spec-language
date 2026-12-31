@@ -1742,15 +1742,15 @@ fn holds_bindings(
     captures: &[Value],
     ctx: &EvalContext<'_>,
 ) -> Result<Vec<Value>, Stop> {
-    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let bounds = ctx.bounds();
     let trigger = match clause.clause().trigger() {
-        Some(_) => Some(over.checked_copy(bounds, storage)?),
+        Some(_) => Some(over.checked_copy(bounds)?),
         None => None,
     };
     let mut bindings = vec![over];
     bindings.extend(trigger);
     for capture in captures {
-        bindings.push(capture.checked_copy(bounds, storage)?);
+        bindings.push(capture.checked_copy(bounds)?);
     }
     Ok(bindings)
 }
@@ -1762,7 +1762,7 @@ fn holds_bindings(
 ///
 /// The kernel stop of the bounded copy of `over`.
 fn guard_bindings(over: Value, ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
-    let copy = over.checked_copy(ctx.bounds(), ctx.builder())?;
+    let copy = over.checked_copy(ctx.bounds())?;
     Ok(vec![over, copy])
 }
 
@@ -3561,7 +3561,7 @@ pub(super) struct ClauseBinding<'a> {
 /// of the copy is the stop of admitting that slot's argument.
 fn copy_binding(value: &Value, slot: usize, ctx: &EvalContext<'_>) -> Result<Value, CallFailure> {
     value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map_err(|stop| bare::call_stop(slot, stop))
 }
 

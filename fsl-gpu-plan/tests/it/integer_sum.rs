@@ -160,7 +160,7 @@ fn checked_scalar_sum_matches_native_on_cuda() {
         else {
             panic!("the checked argument admits");
         };
-        let native_input = input.checked_copy(ctx.bounds(), ctx.builder()).unwrap();
+        let native_input = input.checked_copy(ctx.bounds()).unwrap();
         let evaluation = world
             .package
             .call(&name, vec![native_input], &objects, &mut ctx)

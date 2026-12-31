@@ -715,7 +715,7 @@ fn lift_nested_inner<'a>(
     }
 
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let copy = |held: &Value| held.checked_copy(bounds, storage);
+    let copy = |held: &Value| held.checked_copy(bounds);
     let mut tasks = Vec::new();
     reserve(&mut tasks, 1)?;
     tasks.push(Task::Lift(value, declared));
@@ -1012,7 +1012,7 @@ fn unwrap_optional(
     match value {
         Value::Option(option) if field.optional => option
             .payload()
-            .map(|payload| payload.checked_copy(ctx.bounds(), ctx.builder()))
+            .map(|payload| payload.checked_copy(ctx.bounds()))
             .transpose(),
         other => Ok(Some(other)),
     }
@@ -1496,10 +1496,7 @@ mod tests {
             filament_exact::UniverseId::construct(root, bounds, storage).expect("a universe"),
             effective(type_name),
             filament_exact::ObjectId::construct(key.to_owned(), bounds, storage).expect("a key"),
-            bounds,
-            storage,
         )
-        .expect("an admitted reference")
     }
     /// Lifts `Ring` references to `Queue` references with the same key; a
     /// `Sub` reference is unmapped.

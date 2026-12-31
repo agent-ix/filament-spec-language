@@ -123,7 +123,7 @@ fn derive_action(
         route,
     )?;
     for (position, value) in arguments.iter().enumerate() {
-        let copy = value.checked_copy(route.bounds(), route.storage())?;
+        let copy = value.checked_copy(route.bounds())?;
         if positions.binary_search(&position).is_ok() {
             let Some(mass) =
                 system.random_value_probability(transition.operation(), position, value)

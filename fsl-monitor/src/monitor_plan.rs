@@ -957,7 +957,7 @@ mod tests {
         let storage = fixture_storage();
         assert!(
             root_literal(dispatched_body(&base))
-                .equals(root_literal(dispatched_body(&repeated)), &bounds, &storage)
+                .equals(root_literal(dispatched_body(&repeated)), &bounds)
                 .expect("compare equal candidate body literals"),
             "equal candidate body literals, equal closure"
         );
@@ -970,7 +970,6 @@ mod tests {
                 .equals(
                     precondition_literal(dispatched_precondition(&repeated)),
                     &bounds,
-                    &storage,
                 )
                 .expect("compare equal candidate precondition literals"),
             "equal candidate precondition literals, equal closure"
@@ -982,7 +981,7 @@ mod tests {
         );
         assert!(
             !root_literal(dispatched_body(&body))
-                .equals(root_literal(dispatched_body(&base)), &bounds, &storage)
+                .equals(root_literal(dispatched_body(&base)), &bounds)
                 .expect("compare changed candidate body literals"),
             "a changed candidate body changes the closure"
         );
@@ -992,7 +991,6 @@ mod tests {
                 .equals(
                     precondition_literal(dispatched_precondition(&base)),
                     &bounds,
-                    &storage,
                 )
                 .expect("compare changed candidate precondition literals"),
             "a changed candidate precondition changes the closure"

@@ -801,25 +801,58 @@ fn lower_field_write(
         return Ok(());
     };
     let options = field_option_depth(field);
+    let outer_optional = usize::from(field.optional);
     let mut rank = value;
     let zero = wide_constant(builder, 0);
     let mut ancestor_present = builder.ins().iconst(types::I8, 1);
-    for layer in 0..options {
-        let has_rank = builder.ins().icmp(IntCC::NotEqual, rank, zero);
-        ancestor_present = builder.ins().band(ancestor_present, has_rank);
-        let tag = builder.ins().uextend(types::I64, ancestor_present);
-        write_bits_if(builder, output, field.bit_offset + layer, 1, tag, guard)?;
+    let mut nested_offset = field.bit_offset;
+    if field.optional {
+        let present = builder.ins().icmp(IntCC::NotEqual, rank, zero);
+        let tag = builder.ins().uextend(types::I64, present);
+        write_bits_if(builder, output, nested_offset, 1, tag, guard)?;
         let one = wide_constant(builder, 1);
-        let payload = builder.ins().isub(rank, one);
-        rank = builder.ins().select(ancestor_present, payload, zero);
+        let present_rank = builder.ins().isub(rank, one);
+        rank = builder.ins().select(present, present_rank, zero);
+        ancestor_present = present;
+        nested_offset = nested_offset
+            .checked_add(1)
+            .ok_or(CompileError::MalformedIr)?;
+    }
+    for layer in 0..options {
+        let is_none = builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, rank, OPTION_NONE_TAG as i64);
+        let is_some = builder.ins().icmp_imm_u(
+            IntCC::UnsignedGreaterThanOrEqual,
+            rank,
+            OPTION_SOME_TAG as i64,
+        );
+        let active = is_some;
+        let ancestor_is_active = builder.ins().icmp_imm(IntCC::NotEqual, ancestor_present, 0);
+        let none = builder.ins().iconst(types::I64, OPTION_NONE_TAG as i64);
+        let some = builder.ins().iconst(types::I64, OPTION_SOME_TAG as i64);
+        let null = builder.ins().iconst(types::I64, OPTION_NULL_TAG as i64);
+        let selected = builder.ins().select(is_none, none, null);
+        let selected = builder.ins().select(is_some, some, selected);
+        let tag = builder.ins().select(ancestor_is_active, selected, null);
+        let tag_offset = nested_offset
+            .checked_add(layer.checked_mul(2).ok_or(CompileError::MalformedIr)?)
+            .ok_or(CompileError::MalformedIr)?;
+        write_bits_if(builder, output, tag_offset, 2, tag, guard)?;
+        let two = wide_constant(builder, u128::from(OPTION_SOME_TAG));
+        let payload = builder.ins().isub(rank, two);
+        rank = builder.ins().select(active, payload, zero);
+        ancestor_present = builder.ins().band(ancestor_present, active);
     }
     let payload = builder.ins().ireduce(types::I64, rank);
     write_bits_if(
         builder,
         output,
-        field.bit_offset + options,
+        nested_offset
+            .checked_add(options.checked_mul(2).ok_or(CompileError::MalformedIr)?)
+            .ok_or(CompileError::MalformedIr)?,
         usize::from(field.bit_width)
-            .checked_sub(options)
+            .checked_sub(outer_optional + options * 2)
             .ok_or(CompileError::MalformedIr)?,
         payload,
         guard,
@@ -827,7 +860,9 @@ fn lower_field_write(
 }
 
 fn field_option_depth(field: &fsl_eval::simulation::NativeFieldLayout) -> usize {
-    let mut depth = usize::from(field.optional);
+    // The field-presence bit is encoded separately from the Option value.
+    // This depth counts only Option tags inside the declared value domain.
+    let mut depth = 0;
     let mut domain = &field.domain;
     while let NativeValueDomain::Optional { inner, .. } = domain {
         depth += 1;
@@ -1007,10 +1042,12 @@ fn lower_expression(
         NativeExpression::Literal(literal) => literal_value(builder, literal, domain, ir)?,
         NativeExpression::Present(value) => {
             let value = prior_value(*value)?;
-            let present =
-                builder
-                    .ins()
-                    .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, value, 0);
+            let some = wide_constant(builder, u128::from(OPTION_SOME_TAG));
+            let present = builder.ins().icmp(
+                cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThanOrEqual,
+                value,
+                some,
+            );
             builder.ins().uextend(types::I128, present)
         }
         NativeExpression::Unwrap(_) => return Err(CompileError::MalformedIr),
@@ -1057,7 +1094,9 @@ fn lower_expression(
             let value = builder.ins().iadd_imm(rank, *origin as i64);
             let modulus = builder.ins().iconst(types::I64, *divisor as i64);
             let quotient = builder.ins().udiv(value, modulus);
-            let base = builder.ins().iconst(types::I64, (*origin / *divisor) as i64);
+            let base = builder
+                .ins()
+                .iconst(types::I64, (*origin / *divisor) as i64);
             let result = builder.ins().isub(quotient, base);
             builder.ins().uextend(types::I128, result)
         }
@@ -1073,7 +1112,8 @@ fn lower_expression(
         }
         NativeExpression::Some(value) => {
             let value = prior_value(*value)?;
-            builder.ins().iadd_imm(value, 1)
+            let some = wide_constant(builder, u128::from(OPTION_SOME_TAG));
+            builder.ins().iadd(value, some)
         }
         NativeExpression::Local(slot) => load_local(builder, *locals, *slot)?,
         NativeExpression::Coerce {
@@ -1311,6 +1351,19 @@ fn wide_constant(builder: &mut FunctionBuilder<'_>, value: u128) -> Value {
     builder.ins().iconcat(low, high)
 }
 
+const OPTION_NULL_TAG: u64 = 0;
+const OPTION_NONE_TAG: u64 = 1;
+const OPTION_SOME_TAG: u64 = 2;
+
+fn option_payload_rank(payload: Option<u128>) -> Result<u128, CompileError> {
+    match payload {
+        None => Ok(OPTION_NONE_TAG as u128),
+        Some(rank) => rank
+            .checked_add(OPTION_SOME_TAG as u128)
+            .ok_or(CompileError::MalformedIr),
+    }
+}
+
 fn literal_value(
     builder: &mut FunctionBuilder<'_>,
     literal: &fsl_eval::simulation::NativeLiteral,
@@ -1348,11 +1401,10 @@ fn literal_ordinal(
                 .ok_or(CompileError::MalformedIr)?;
             rank as u128
         }
-        (L::None, NativeValueDomain::Optional { .. }) => 0,
+        (L::Null, NativeValueDomain::Optional { .. }) => OPTION_NULL_TAG as u128,
+        (L::None, NativeValueDomain::Optional { .. }) => option_payload_rank(None)?,
         (L::Some(value), NativeValueDomain::Optional { inner, .. }) => {
-            literal_ordinal(value, inner, ir)?
-                .checked_add(1)
-                .ok_or(CompileError::MalformedIr)?
+            option_payload_rank(Some(literal_ordinal(value, inner, ir)?))?
         }
         _ => return Err(CompileError::MalformedIr),
     })
@@ -1563,19 +1615,45 @@ fn lower_field(
             let active = builder.ins().band(present, active_variant);
             let active = builder.ins().band(active, same);
             let options = field_option_depth(field);
+            let outer_optional = usize::from(field.optional);
+            let nested_bits = options.checked_mul(2).ok_or(CompileError::MalformedIr)?;
             let start = field
                 .bit_offset
-                .checked_add(options)
+                .checked_add(outer_optional)
+                .and_then(|offset| offset.checked_add(nested_bits))
                 .ok_or(CompileError::MalformedIr)?;
             let width = usize::from(field.bit_width)
-                .checked_sub(options)
+                .checked_sub(outer_optional + nested_bits)
                 .ok_or(CompileError::MalformedIr)?;
             let raw = read_bits(builder, state, start, width)?;
             let mut encoded = builder.ins().uextend(types::I128, raw);
             let zero = wide_constant(builder, 0);
             let one = wide_constant(builder, 1);
+            let invalid = wide_constant(builder, i128::MAX as u128);
             for layer in (0..options).rev() {
-                let tag = read_bits(builder, state, field.bit_offset + layer, 1)?;
+                let tag_offset = field
+                    .bit_offset
+                    .checked_add(outer_optional)
+                    .and_then(|offset| offset.checked_add(layer.checked_mul(2)?))
+                    .ok_or(CompileError::MalformedIr)?;
+                let tag = read_bits(builder, state, tag_offset, 2)?;
+                let is_null = builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, tag, OPTION_NULL_TAG as i64);
+                let is_none = builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, tag, OPTION_NONE_TAG as i64);
+                let is_some = builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, tag, OPTION_SOME_TAG as i64);
+                let two = wide_constant(builder, u128::from(OPTION_SOME_TAG));
+                let payload = builder.ins().iadd(encoded, two);
+                let some_or_invalid = builder.ins().select(is_some, payload, invalid);
+                let none_or_more = builder.ins().select(is_none, one, some_or_invalid);
+                encoded = builder.ins().select(is_null, zero, none_or_more);
+            }
+            if field.optional {
+                let tag = read_bits(builder, state, field.bit_offset, 1)?;
                 let present = builder.ins().icmp_imm_u(IntCC::NotEqual, tag, 0);
                 let payload = builder.ins().iadd(encoded, one);
                 encoded = builder.ins().select(present, payload, zero);
@@ -1613,4 +1691,274 @@ fn read_bits(
         result = builder.ins().bor(result, positioned);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod option_tag_tests {
+    use super::{CompiledFrames, OPTION_NONE_TAG, OPTION_NULL_TAG, OPTION_SOME_TAG};
+    use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
+    use fsl_eval::simulation::{
+        NativeClause, NativeExpression, NativeExpressionNode, NativeFieldLayout, NativeFrameAction,
+        NativeFrameObject, NativeInitialStates, NativeKernelPreparationMeter,
+        NativeKernelPreparationStopped, NativeLiteral, NativeModelIr, NativeObjectIdentity,
+        NativeObjectLayout, NativeObservation, NativeOperation, NativeSourceLocus,
+        NativeStateLayout, NativeValueDomain, NativeVariantLayout,
+    };
+    use fsl_foundation::setting::default_value_limits;
+
+    #[derive(Default)]
+    struct Meter;
+
+    impl NativeKernelPreparationMeter for Meter {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Ok(())
+        }
+
+        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            Ok(())
+        }
+    }
+
+    fn declaration(node: &str) -> filament_checked::key::DeclarationKey {
+        filament_checked::key::DeclarationKey {
+            package: "test/native-option-tags".to_owned(),
+            node: format!("ix://test/native-option-tags/{node}"),
+        }
+    }
+
+    fn node_key(node: &str) -> NodeKey {
+        let bounds = Bounds::new(default_value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 16);
+        NodeKey::construct(
+            "test/native-option-tags".to_owned(),
+            vec![PathSegment::Text(node.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("test node key is admitted")
+    }
+
+    fn option_frame(field_optional: bool) -> (NativeModelIr, CompiledFrames) {
+        let object = declaration("Object");
+        let operation = declaration("Object/write");
+        let field = NativeFieldLayout {
+            index: 0,
+            owner: None,
+            declaration: declaration("Object/value"),
+            name: "value".to_owned(),
+            domain: NativeValueDomain::Optional {
+                inner: Box::new(NativeValueDomain::Boolean),
+                depth: 1,
+            },
+            optional: field_optional,
+            bit_offset: 2,
+            bit_width: if field_optional { 4 } else { 3 },
+        };
+        let ir = NativeModelIr {
+            layout: NativeStateLayout {
+                objects: vec![NativeObjectLayout {
+                    identity: NativeObjectIdentity {
+                        population: declaration("Population"),
+                        key: b"member".to_vec(),
+                        universe: None,
+                    },
+                    variants: vec![NativeVariantLayout {
+                        declaration: object.clone(),
+                        effective: None,
+                        conforms_to: vec![object.clone()],
+                        fields: vec![field],
+                    }],
+                    presence_bit: 0,
+                    variant_bit: 1,
+                    variant_width: 1,
+                }],
+                references: Vec::new(),
+                bit_len: if field_optional { 6 } else { 5 },
+            },
+            initial: NativeInitialStates::ReferenceGenerator,
+            operations: vec![NativeOperation {
+                declaration: operation.clone(),
+                operation_text: "Object::write".to_owned(),
+                receiver_variant: object,
+                parameters: Vec::new(),
+                preconditions: Vec::new(),
+                postconditions: Vec::new(),
+                frame: vec![NativeFrameAction::WriteField {
+                    object: NativeFrameObject::Fixed(0),
+                    field: 0,
+                    value_slot: 0,
+                }],
+                candidate_order: Vec::new(),
+                locus: NativeSourceLocus {
+                    declaration: operation.clone(),
+                    node: fsl_eval::simulation::NativeIrNodeIdentity::Declaration(operation),
+                    artifact_id: None,
+                    coordinates: None,
+                },
+            }],
+            invariants: Vec::new(),
+        };
+        let frames = CompiledFrames::compile(&ir, &mut Meter).expect("native frame compiles");
+        (ir, frames)
+    }
+
+    fn write_rank(frames: &CompiledFrames, rank: u128) -> Vec<u8> {
+        let predecessor = [1_u8];
+        frames
+            .apply(0, &predecessor, &[rank], 0)
+            .expect("compiled write executes")
+            .expect("active object accepts the write")
+    }
+
+    fn read_rank(ir: &NativeModelIr, row: &[u8]) -> u128 {
+        let operation = &ir.operations[0];
+        let clause = NativeClause {
+            name: "read option field".to_owned(),
+            identity: node_key("read"),
+            locus: operation.locus.clone(),
+            parameters: Vec::new(),
+            nodes: vec![NativeExpressionNode {
+                expression: NativeExpression::Field {
+                    object: None,
+                    field: 0,
+                    observation: NativeObservation::Pre,
+                },
+                domain: ir.layout.objects[0].variants[0].fields[0].domain.clone(),
+                locus: operation.locus.clone(),
+            }],
+            root: 0,
+        };
+        let mut meter = Meter;
+        let compiled = super::CompiledClauses::predicates(ir, &mut meter, vec![&clause])
+            .expect("native field reader compiles");
+        let mut output = [0_u128];
+        compiled
+            .ranks(0, row, &[], 0, &mut output)
+            .expect("compiled field read executes");
+        output[0]
+    }
+
+    #[test]
+    fn compiled_option_field_keeps_null_none_some_and_outer_absence_distinct() {
+        let (ir, frames) = option_frame(true);
+        let absent = write_rank(&frames, 0);
+        let null = write_rank(&frames, 1);
+        let none = write_rank(&frames, 2);
+        let some = write_rank(&frames, 3);
+        let some_true = write_rank(&frames, 4);
+
+        let value_domain = &ir.layout.objects[0].variants[0].fields[0].domain;
+        assert_eq!(
+            super::literal_ordinal(&NativeLiteral::Null, value_domain, &ir).unwrap(),
+            OPTION_NULL_TAG as u128,
+        );
+        assert_eq!(
+            super::literal_ordinal(&NativeLiteral::None, value_domain, &ir).unwrap(),
+            OPTION_NONE_TAG as u128,
+        );
+        assert_eq!(
+            super::literal_ordinal(
+                &NativeLiteral::Some(Box::new(NativeLiteral::Boolean(false))),
+                value_domain,
+                &ir,
+            )
+            .unwrap(),
+            OPTION_SOME_TAG as u128,
+        );
+
+        let field_tag = |row: &[u8]| (row[0] >> 2) & 1;
+        let option_tag = |row: &[u8]| (row[0] >> 3) & 0b11;
+        assert_eq!(field_tag(&absent), 0, "outer field absence stays separate");
+        assert_eq!(field_tag(&null), 1);
+        assert_eq!(field_tag(&none), 1);
+        assert_eq!(field_tag(&some), 1);
+        assert_eq!(field_tag(&some_true), 1);
+        assert_eq!(option_tag(&null), OPTION_NULL_TAG as u8);
+        assert_eq!(option_tag(&none), OPTION_NONE_TAG as u8);
+        assert_eq!(option_tag(&some), OPTION_SOME_TAG as u8);
+        assert_eq!(option_tag(&some_true), OPTION_SOME_TAG as u8);
+        assert_ne!(null, none, "Null differs from Present(None)");
+        assert_eq!(read_rank(&ir, &absent), 0, "outer absence is distinct");
+        assert_eq!(read_rank(&ir, &null), 1, "compiled read returns Null");
+        assert_eq!(read_rank(&ir, &none), 2, "compiled read returns None");
+        assert_eq!(
+            read_rank(&ir, &some),
+            3,
+            "compiled read returns Some(false)"
+        );
+        assert_eq!(
+            read_rank(&ir, &some_true),
+            4,
+            "compiled read returns Some(true)"
+        );
+    }
+
+    #[test]
+    fn native_some_and_present_use_null_none_some_rank_order() {
+        let (ir, _) = option_frame(false);
+        let locus = ir.operations[0].locus.clone();
+        let bool_domain = NativeValueDomain::Boolean;
+        let option_domain = NativeValueDomain::Optional {
+            inner: Box::new(bool_domain.clone()),
+            depth: 1,
+        };
+        let clause = |source_domain: NativeValueDomain, expression, result_domain| NativeClause {
+            name: "option rank operation".to_owned(),
+            identity: node_key("option-rank-operation"),
+            locus: locus.clone(),
+            parameters: vec![fsl_eval::simulation::NativeParameter {
+                name: Some("value".to_owned()),
+                declaration: None,
+                slot: 0,
+                domain: source_domain.clone(),
+            }],
+            nodes: vec![
+                NativeExpressionNode {
+                    expression: NativeExpression::Local(0),
+                    domain: source_domain,
+                    locus: locus.clone(),
+                },
+                NativeExpressionNode {
+                    expression,
+                    domain: result_domain,
+                    locus: locus.clone(),
+                },
+            ],
+            root: 1,
+        };
+        let some_clause = clause(
+            bool_domain,
+            NativeExpression::Some(0),
+            option_domain.clone(),
+        );
+        let present_clause = clause(
+            option_domain,
+            NativeExpression::Present(0),
+            NativeValueDomain::Boolean,
+        );
+        let mut meter = Meter;
+        let compiled = super::CompiledClauses::predicates(
+            &ir,
+            &mut meter,
+            vec![&some_clause, &present_clause],
+        )
+        .expect("option rank expressions compile");
+        let mut output = [0_u128];
+        compiled
+            .ranks(0, &[1], &[0], 0, &mut output)
+            .expect("Some(false) evaluates");
+        assert_eq!(output[0], OPTION_SOME_TAG as u128);
+        compiled
+            .ranks(0, &[1], &[1], 0, &mut output)
+            .expect("Some(true) evaluates");
+        assert_eq!(output[0], OPTION_SOME_TAG as u128 + 1);
+
+        for (rank, expected) in [(0, 0), (1, 0), (2, 1), (3, 1)] {
+            compiled
+                .ranks(1, &[1], &[rank], 0, &mut output)
+                .expect("Present evaluates");
+            assert_eq!(output[0], expected, "Present rank {rank}");
+        }
+    }
 }

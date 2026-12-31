@@ -172,7 +172,7 @@ impl BareWalker<'_> {
             value = option_value(inner, Some(value), caller)?;
         }
         let admitted = declared
-            .admits(&value, caller.bounds(), caller.storage_budget())
+            .admits(&value, caller.bounds())
             .map_err(|stop| stopped(stop, caller))?;
         if !admitted {
             return Err(malformed());

@@ -169,7 +169,7 @@ fn copy_value_path(
             ValuePathStep::OptionValue => ValuePathStep::OptionValue,
             ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
             ValuePathStep::Index(index) => ValuePathStep::Index(*index),
-            ValuePathStep::MapKey(key) => ValuePathStep::MapKey(key.checked_copy(bounds, storage)?),
+            ValuePathStep::MapKey(key) => ValuePathStep::MapKey(key.checked_copy(bounds)?),
             ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
         });
     }
@@ -191,8 +191,8 @@ pub fn copy_witness(
 ) -> Result<SeparatingWitnessRecord, filament_exact::Stop> {
     let operands = match &record.operands {
         Some([left, right]) => Some([
-            left.checked_copy(bounds, storage)?,
-            right.checked_copy(bounds, storage)?,
+            left.checked_copy(bounds)?,
+            right.checked_copy(bounds)?,
         ]),
         None => None,
     };
@@ -203,7 +203,7 @@ pub fn copy_witness(
         decision_path: record.decision_path.clone(),
         deciding_element: match &record.deciding_element {
             DecidingElement::Value(value) => {
-                DecidingElement::Value(value.checked_copy(bounds, storage)?)
+                DecidingElement::Value(value.checked_copy(bounds)?)
             }
             DecidingElement::Protocol(text) => DecidingElement::Protocol(text.clone()),
         },

@@ -1418,17 +1418,13 @@ fn typed_product_analysis_accepts_packing_capacity_without_recording_it() {
 #[test]
 #[cfg(feature = "test-support")]
 #[trace("TC-1417", "FR-101-AC-22")]
-fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
-    use fsl_eval::simulation::model::{
-        observe_first_backed_product_decline, observe_product_charges, observe_product_packing,
-        Packing, ProductPackingEvents, ProductRouteBoundary, ProductRouteCharge,
-    };
+fn typed_products_preserve_checked_routes_across_packing_capacities() {
+    use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
     use fsl_foundation::Setting::{
         AnalysisPackingWorkspaceBytes, ModelCheckMaxTransitions, ModelCheckSpillMemoryCeilingBytes,
     };
 
-    // The root has two distinct still-queued successors. The first can
-    // restore through the second's native directory before either is retired.
+    // Exercise queued siblings and cancellation after root expansion.
     let branching = SOURCE
         .replace("self.value < 2", "self.value < 3")
         .replace(
@@ -1448,9 +1444,8 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
         // The next concrete attempt is refused at total 2 by the bound of 1.
         (refinement.as_path(), "CounterIdentity", 1, &[0, 2][..]),
     ] {
-        let (ordinary, events) = observe_product_packing(Packing::Auto, || analyze(path));
+        let ordinary = analyze(path);
         let expected = ordinary.expect("analyze", "success", 0);
-        assert_eq!(events, ProductPackingEvents::default(), "{claim}");
         assert_eq!(item_named(expected, claim)["record"]["result"], "proved");
         assert_eq!(
             item_named(expected, claim)["record"]["certification"],
@@ -1459,70 +1454,38 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
 
         // Absent, zero and insufficient space all use the same native
         // representation and settle the same evidence document.
-        for capacity in [0, 1] {
-            let (native, events) = observe_product_packing(Packing::Auto, || {
-                analyze_with_limit(path, AnalysisPackingWorkspaceBytes, capacity)
-            });
-            assert_eq!(events, ProductPackingEvents::default(), "{claim}");
+        for capacity in [0, 1, 4096] {
+            let native = analyze_with_limit(path, AnalysisPackingWorkspaceBytes, capacity);
             assert_eq!(native.expect("analyze", "success", 0), expected);
         }
 
-        let (native, events) = observe_product_packing(Packing::Off, || {
-            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
-        });
-        assert_eq!(events, ProductPackingEvents::default(), "{claim}");
-        assert_eq!(native.expect("analyze", "success", 0), expected);
-        let (packed, events) = observe_product_packing(Packing::Auto, || {
-            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
-        });
-        assert!(events.retained > 0, "{claim}: {events:?}");
-        assert!(events.restored > 0, "{claim}: {events:?}");
-        assert_eq!(packed.expect("analyze", "success", 0), expected);
-
-        let (reused, events) = observe_first_backed_product_decline(|| {
-            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
-        });
-        assert_eq!(events.declined_after_backing, 1, "{claim}: {events:?}");
-        assert!(events.declined_row_native_uses > 0, "{claim}: {events:?}");
-        assert!(
-            events.retained > 0 && events.restored > 0,
-            "{claim}: {events:?}"
-        );
-        assert_eq!(reused.expect("analyze", "success", 0), expected);
-
-        let spill = |packing| {
-            observe_product_packing(packing, || {
-                analyze_with_limits(
-                    path,
-                    &[
-                        (ModelCheckSpillMemoryCeilingBytes, 1 << 20),
-                        (AnalysisPackingWorkspaceBytes, 4096),
-                    ],
-                )
-            })
+        let spill = |capacity| {
+            analyze_with_limits(
+                path,
+                &[
+                    (ModelCheckSpillMemoryCeilingBytes, 1 << 20),
+                    (AnalysisPackingWorkspaceBytes, capacity),
+                ],
+            )
         };
-        let (spilled_off, off_events) = spill(Packing::Off);
-        let (spilled_auto, auto_events) = spill(Packing::Auto);
-        assert_eq!(off_events, ProductPackingEvents::default(), "{claim}");
-        assert_eq!(auto_events, ProductPackingEvents::default(), "{claim}");
+        let spilled_off = spill(0);
+        let spilled_auto = spill(4096);
         assert_eq!(
             spilled_auto.expect("analyze", "success", 0),
             spilled_off.expect("analyze", "success", 0),
         );
 
-        let (_, auto_polls) = typed_product_polls(path, Packing::Auto, None);
-        let (_, native_polls) = typed_product_polls(path, Packing::Off, None);
+        let (_, auto_polls) = typed_product_polls(path, 4096, None);
+        let (_, native_polls) = typed_product_polls(path, 0, None);
         assert_same_product_polls(claim, &auto_polls, &native_polls);
-        let first_restored = auto_polls
-            .first_restored
-            .expect("a restored row was evaluated");
-        let (cancelled_auto, auto_polls) =
-            typed_product_polls(path, Packing::Auto, Some(first_restored));
-        let (cancelled_native, native_polls) =
-            typed_product_polls(path, Packing::Off, Some(first_restored));
+        let first_successor = auto_polls
+            .first_successor
+            .expect("a successor was expanded");
+        let (cancelled_auto, auto_polls) = typed_product_polls(path, 4096, Some(first_successor));
+        let (cancelled_native, native_polls) = typed_product_polls(path, 0, Some(first_successor));
         assert_eq!(
             auto_polls.cancelled_at,
-            Some(ProductRouteBoundary::BeforeExpansion(first_restored))
+            Some(ProductRouteBoundary::BeforeExpansion(first_successor))
         );
         assert_eq!(auto_polls.cancelled_at, native_polls.cancelled_at);
         assert_same_product_polls(claim, &auto_polls, &native_polls);
@@ -1531,34 +1494,33 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
             cancelled_native.expect("analyze", "incomplete", 22),
         );
 
-        let tight = |packing| {
-            observe_product_charges(|| {
-                observe_product_packing(packing, || {
+        let tight = |capacity| {
+            let attempts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let observed = attempts.clone();
+            let result = observe_product_boundaries(
+                move |boundary| {
+                    if let ProductRouteBoundary::BeforeTransition(total) = boundary {
+                        observed.borrow_mut().push(total);
+                    }
+                },
+                || {
                     analyze_with_limits(
                         path,
                         &[
                             (ModelCheckMaxTransitions, max_transitions),
-                            (AnalysisPackingWorkspaceBytes, 4096),
+                            (AnalysisPackingWorkspaceBytes, capacity),
                         ],
                     )
-                })
-            })
+                },
+            );
+            (
+                result,
+                std::rc::Rc::try_unwrap(attempts).unwrap().into_inner(),
+            )
         };
-        let ((native_tight, native_events), native_charges) = tight(Packing::Off);
-        let ((packed_tight, events), packed_charges) = tight(Packing::Auto);
-        assert_eq!(native_events, ProductPackingEvents::default(), "{claim}");
-        assert!(events.restored > 0, "{claim}: {events:?}");
-        assert_eq!(
-            packed_charges, native_charges,
-            "{claim}: ordered route charges"
-        );
-        let charged_totals: Vec<_> = packed_charges
-            .iter()
-            .filter_map(|charge| match charge {
-                ProductRouteCharge::Transition(total) => Some(*total),
-                ProductRouteCharge::RetainedBytes(_) => None,
-            })
-            .collect();
+        let (native_tight, native_attempts) = tight(0);
+        let (packed_tight, charged_totals) = tight(4096);
+        assert_eq!(native_attempts, charged_totals);
         assert_eq!(
             charged_totals, attempted_transitions,
             "{claim}: attempts through the denial"
@@ -1573,50 +1535,19 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
 
 #[cfg(feature = "test-support")]
 fn typed_product_retained_byte_stop(path: &std::path::Path) {
-    use fsl_eval::simulation::model::{
-        observe_product_charges, observe_product_packing, Packing, ProductPackingEvents,
-        ProductRouteCharge,
-    };
     use fsl_foundation::Setting::{AnalysisPackingWorkspaceBytes, AnalysisRetainedBytes};
-
-    let run = |packing, retained_bytes| {
-        let mut settings = vec![(AnalysisPackingWorkspaceBytes, 4096)];
-        if let Some(bytes) = retained_bytes {
-            settings.push((AnalysisRetainedBytes, bytes));
-        }
-        observe_product_charges(|| {
-            observe_product_packing(packing, || analyze_with_limits(path, &settings))
-        })
+    let bound = 1;
+    let run = |capacity| {
+        analyze_with_limits(
+            path,
+            &[
+                (AnalysisPackingWorkspaceBytes, capacity),
+                (AnalysisRetainedBytes, bound),
+            ],
+        )
     };
-    let ((ordinary, events), charges) = run(Packing::Auto, None);
-    ordinary.expect("analyze", "success", 0);
-    let restored = events
-        .charges_before_first_restore
-        .expect("an actual restore");
-    let denied_at = charges
-        .iter()
-        .enumerate()
-        .skip(restored)
-        .find_map(|(at, charge)| {
-            matches!(charge, ProductRouteCharge::RetainedBytes(_)).then_some(at)
-        })
-        .expect("the restored state discovers a new node");
-    let prefix = &charges[..=denied_at];
-    let needed: u64 = prefix
-        .iter()
-        .map(|charge| match charge {
-            ProductRouteCharge::RetainedBytes(bytes) => *bytes,
-            ProductRouteCharge::Transition(_) => 0,
-        })
-        .sum();
-
-    let bound = needed - 1;
-    let ((off, off_events), off_charges) = run(Packing::Off, Some(bound));
-    let ((auto, auto_events), auto_charges) = run(Packing::Auto, Some(bound));
-    assert_eq!(off_events, ProductPackingEvents::default());
-    assert_eq!(auto_events.charges_before_first_restore, Some(restored));
-    assert_eq!(auto_charges, prefix);
-    assert_eq!(off_charges, prefix);
+    let off = run(0);
+    let auto = run(4096);
     let auto = auto.expect("analyze", "incomplete", 22);
     assert_eq!(auto, off.expect("analyze", "incomplete", 22));
     assert_eq!(
@@ -1634,7 +1565,7 @@ fn typed_product_retained_byte_stop(path: &std::path::Path) {
 #[derive(Debug, Default)]
 struct ProductPollTrace {
     boundaries: Vec<(fsl_eval::simulation::model::ProductRouteBoundary, usize)>,
-    first_restored: Option<usize>,
+    first_successor: Option<usize>,
     cancelled_at: Option<fsl_eval::simulation::model::ProductRouteBoundary>,
     total: usize,
 }
@@ -1670,13 +1601,10 @@ fn assert_same_product_polls(claim: &str, auto: &ProductPollTrace, off: &Product
 #[cfg(feature = "test-support")]
 fn typed_product_polls(
     path: &std::path::Path,
-    packing: fsl_eval::simulation::model::Packing,
+    capacity: u64,
     cancel_at: Option<usize>,
 ) -> (super::Outcome, ProductPollTrace) {
-    use fsl_eval::simulation::model::{
-        observe_product_boundaries, observe_product_packing, product_packing_events,
-        ProductRouteBoundary,
-    };
+    use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
     use fsl_foundation::Setting::AnalysisPackingWorkspaceBytes;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -1699,8 +1627,8 @@ fn typed_product_polls(
             let mut trace = trace.borrow_mut();
             trace.boundaries.push((boundary, polls.load(Relaxed)));
             if let ProductRouteBoundary::BeforeExpansion(node) = boundary {
-                if product_packing_events().is_some_and(|events| events.restored > 0) {
-                    trace.first_restored.get_or_insert(node);
+                if node != 0 {
+                    trace.first_successor.get_or_insert(node);
                 }
                 if cancel_at == Some(node) {
                     trace.cancelled_at = Some(boundary);
@@ -1709,10 +1637,8 @@ fn typed_product_polls(
             }
         }
     };
-    let (outcome, _) = observe_product_packing(packing, || {
-        observe_product_boundaries(observe, || {
-            analyze_with_limits_and_cancel(path, &[(AnalysisPackingWorkspaceBytes, 4096)], &cancel)
-        })
+    let outcome = observe_product_boundaries(observe, || {
+        analyze_with_limits_and_cancel(path, &[(AnalysisPackingWorkspaceBytes, capacity)], &cancel)
     });
     let mut trace = Rc::try_unwrap(trace)
         .expect("the observer scope ended")
@@ -1725,7 +1651,6 @@ fn typed_product_polls(
 #[cfg(feature = "test-support")]
 #[trace("TC-1417", "FR-101-AC-22")]
 fn typed_product_witnesses_replay_through_the_ordinary_consumers() {
-    use fsl_eval::simulation::model::{observe_product_packing, Packing, ProductPackingEvents};
     use fsl_foundation::Setting::AnalysisPackingWorkspaceBytes;
 
     let branching = SOURCE
@@ -1757,18 +1682,9 @@ fn typed_product_witnesses_replay_through_the_ordinary_consumers() {
             json!("reproduced-with-evaluated-witness"),
         ),
     ] {
-        let (off, off_events) = observe_product_packing(Packing::Off, || {
-            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
-        });
-        assert_eq!(off_events, ProductPackingEvents::default(), "{claim}");
+        let off = analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 0);
         let expected = off.expect("analyze", "violation", 10);
-        let (auto, events) = observe_product_packing(Packing::Auto, || {
-            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
-        });
-        assert!(
-            events.retained > 0 && events.restored > 0,
-            "{claim}: {events:?}"
-        );
+        let auto = analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096);
         let actual = auto.expect("analyze", "violation", 10);
         assert_eq!(actual, expected);
         for producer in [actual, expected] {
@@ -2052,7 +1968,7 @@ mod persisted_analyze {
                                     .iter()
                                     .map(|value| {
                                         value
-                                            .checked_copy(exec.bounds(), exec.builder())
+                                            .checked_copy(exec.bounds())
                                             .expect("the fixture assignment fits its bounds")
                                     })
                                     .collect(),

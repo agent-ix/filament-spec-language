@@ -77,7 +77,7 @@ pub(super) fn binding(
     )
     .unwrap();
     let role = Role::construct("result".into(), wire.bounds, wire.storage).unwrap();
-    let origin = Origin::construct(role, u64::MAX, wire.bounds, wire.storage).unwrap();
+    let origin = Origin::construct(role, u64::MAX);
     Binding::new(package, plan, &OccurrenceKey::new(node, origin), wire).unwrap()
 }
 

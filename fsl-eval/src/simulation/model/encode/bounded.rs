@@ -120,23 +120,34 @@ impl<'a> Scope<'a> {
             scope: self,
             bytes: Vec::new(),
         };
+        self.canonical_to(&mut output, ordered, encode)?;
+        Ok(output.bytes)
+    }
+
+    /// Finish the canonical document in a caller-owned sink under this scope.
+    #[implements("FR-120-AC-42", "FR-226-AC-13")]
+    fn canonical_to<S: Sink + ?Sized>(
+        &self,
+        output: &mut S,
+        ordered: bool,
+        encode: impl FnOnce(&mut Writer<'_, S>) -> Result<(), Error>,
+    ) -> Result<(), ModelKeyError> {
         let mut reservation = Provision(self);
         let mut writer = if ordered {
             Writer::in_order_with_reservation(
-                &mut output,
+                output,
                 Limits::new(self.identity.input_bytes),
                 &mut reservation,
             )
         } else {
             Writer::with_reservation(
-                &mut output,
+                output,
                 Limits::new(self.identity.input_bytes),
                 &mut reservation,
             )
         };
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
-        self.encoding_result(result, ordered)?;
-        Ok(output.bytes)
+        self.encoding_result(result, ordered)
     }
 
     /// The canonical decimal spelling of `value`, which must leave room for

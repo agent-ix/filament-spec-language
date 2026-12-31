@@ -184,7 +184,7 @@ fn copy_word(state: &Executor<'_, '_>, kind: Rep, word: i64) -> Result<Returned,
         Rep::Int { .. } => Ok(None),
         Rep::Handle => state
             .value(word)
-            .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
+            .map(|value| value.checked_copy(exec.bounds()))
             .transpose(),
     });
     match result {

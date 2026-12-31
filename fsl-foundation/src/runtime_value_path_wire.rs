@@ -41,7 +41,7 @@ impl OccurrenceWire {
     /// Read the retained structural occurrence identity.
     pub fn read(self, w: &WireLimits<'_>) -> Result<OccurrenceKey, ValueWireError> {
         let role = Role::construct(self.role, w.bounds, w.storage)?;
-        let origin = Origin::construct(role, self.ordinal, w.bounds, w.storage)?;
+        let origin = Origin::construct(role, self.ordinal);
         Ok(OccurrenceKey::new(
             spelled(
                 crate::identity_text::node_from_text(&self.node_id, w),
@@ -1199,7 +1199,7 @@ pub fn path_output_work(
             ValuePathStep::OptionValue | ValuePathStep::Index(_) => {}
             ValuePathStep::MapKey(value) => {
                 units = units
-                    .checked_add(value.checked_retained_bytes(w.bounds, w.storage)?)
+                    .checked_add(value.checked_retained_bytes(w.bounds)?)
                     .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
             }
             ValuePathStep::Reference(object) => {

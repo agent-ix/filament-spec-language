@@ -364,10 +364,7 @@ fn the_i2_lookup_resolves_the_triple_and_each_lookup_takes_only_its_own_form() {
             Origin::construct(
                 Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
                 ordinal,
-                &bounds,
-                &storage,
-            )
-            .unwrap(),
+            ),
         )
     };
     let ordinal = triple.origin().ordinal();

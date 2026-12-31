@@ -988,7 +988,7 @@ fn weight(
 pub(super) fn literal(node: CheckedNode<'_>, exact: Exact<'_>) -> Result<Option<CheckedLiteral>, Stop> {
     Ok(match node.kind() {
         NodeKind::Literal(CheckedLiteral(value)) => Some(CheckedLiteral(
-            value.checked_copy(exact.bounds(), exact.storage())?,
+            value.checked_copy(exact.bounds())?,
         )),
         NodeKind::Coerce(operand, interval) => match node.at(*operand).kind() {
             NodeKind::Literal(CheckedLiteral(Value::Integer(value)))
@@ -1204,7 +1204,7 @@ impl<'i> Pass<'i, '_> {
             };
             let mut repeated = false;
             for earlier in &seen {
-                if earlier.equals(&value, exact.bounds(), exact.storage())? {
+                if earlier.equals(&value, exact.bounds())? {
                     repeated = true;
                     break;
                 }
@@ -1218,7 +1218,7 @@ impl<'i> Pass<'i, '_> {
                 }));
             }
             seen.push(CheckedLiteral(
-                value.0.checked_copy(exact.bounds(), exact.storage())?,
+                value.0.checked_copy(exact.bounds())?,
             ));
             match weight {
                 Ok(weight) => support.push((value, weight)),

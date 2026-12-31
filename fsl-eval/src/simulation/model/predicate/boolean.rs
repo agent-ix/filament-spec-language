@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::simulation::runtime_contract::RowLayoutErrorCode;
+use fsl_eval_kernel::row_view::RowField;
 use filament_checked::node::{CheckedLiteral, CheckedNode, Connective};
 use filament_exact::Value;
 use filament_semantic_value::declaration::EqualityOperator;
@@ -45,7 +46,7 @@ struct Read<F> {
 
 pub(super) struct BooleanReads {
     start: Target,
-    reads: Vec<Read<FieldId>>,
+    reads: Vec<Read<RowField>>,
 }
 
 enum Pending<'a> {
@@ -67,7 +68,7 @@ impl BooleanReads {
     #[implements("FR-1097-AC-10")]
     pub(super) fn bind(
         mut node: CheckedNode<'_>,
-        mut resolve: impl FnMut(&FieldRef) -> Result<FieldId, RowLayoutError>,
+        mut resolve: impl FnMut(&FieldRef) -> Result<RowField, RowLayoutError>,
     ) -> Result<Option<Self>, RowLayoutError> {
         let mut unbound = Vec::new();
         let mut pending = Vec::new();
@@ -222,12 +223,13 @@ impl BooleanReads {
                 .map_err(|record| ExpansionFailure::Stopped(*record))?;
             let read = &self.reads[index];
             let value = layout
-                .read(observation.row, read.field)
+                .read(observation.row, &read.field)
                 .map_err(|_| stop(BROKEN))?;
             let truth = match (read.presence, value) {
                 (false, ValueRef::Bool(value)) => value,
-                (true, ValueRef::Absent) => false,
-                (true, ValueRef::Optional(_)) => true,
+                // Present on an optional attribute observes the outer slot, as in
+                // composite::project. A present payload may itself be Option::None.
+                (true, slot) => !matches!(slot, ValueRef::Absent | ValueRef::Null),
                 _ => return Err(stop(BROKEN)),
             };
             target = read.branch.select(truth);

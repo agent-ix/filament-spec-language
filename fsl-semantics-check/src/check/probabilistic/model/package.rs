@@ -775,7 +775,7 @@ fn value_of(
         return Ok(None);
     };
     Ok(ty
-        .admits(&value, exact.bounds(), exact.storage())?
+        .admits(&value, exact.bounds())?
         .then_some(value))
 }
 
@@ -823,11 +823,8 @@ fn unchecked_value_of(
                 return Ok(None);
             };
             Some(Value::Enum(filament_exact::EnumMember::construct(
-                variant.clone(),
-                rank,
-                bounds,
-                storage,
-            )?))
+                variant.clone(), rank,
+            )))
         }
         _ => None,
     })

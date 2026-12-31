@@ -2,43 +2,93 @@
 //! C4 reads the owner's typed value, without unpacking a model state.
 
 use super::*;
-use crate::simulation::runtime_contract::{row_field, RowLayoutErrorCode};
+use crate::simulation::runtime_contract::RowLayoutErrorCode;
 use crate::simulation::sampled::world::BOOLEAN;
 use fsl_eval_kernel::row_view::{
-    RowBuffer, RowField, RowRef, RowSchema, RowSchemaId, ValueChild, ValueSelector,
+    FieldId, RowBuffer, RowField, RowObject, RowObjectId, RowRef, RowSchema, ValueChild,
+    ValueSelector,
 };
 
-#[derive(Default)]
-struct Flags(std::sync::atomic::AtomicUsize);
+struct Flags {
+    reads: std::sync::atomic::AtomicUsize,
+    schema: RowSchema,
+    issuer: fsl_eval_kernel::row_view::PayloadIssuer,
+}
+
+impl Default for Flags {
+    fn default() -> Self {
+        let (schema, issuer) =
+            fsl_eval_kernel::row_view::PayloadIssuer::try_new(1, 2).expect("test row schema");
+        Self {
+            reads: std::sync::atomic::AtomicUsize::default(),
+            schema,
+            issuer,
+        }
+    }
+}
 
 impl RowLayout for Flags {
-    type State = [bool; 2];
-    type Input = ();
+    type State<'a>
+        = [bool; 2]
+    where
+        Self: 'a;
+    type Input<'a>
+        = ()
+    where
+        Self: 'a;
 
-    fn try_new(_: &()) -> Result<Self, RowLayoutError> {
+    fn try_new(_: &(), _: &filament_exact::Bounds) -> Result<Self, RowLayoutError> {
         Ok(Self::default())
     }
     fn schema(&self) -> RowSchema {
-        RowSchema::new(RowSchemaId(11), 1, 2)
+        self.schema
     }
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
+        if field.schema_id() != self.schema().id() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
         if field.ordinal() >= 2 {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         }
-        Ok(row_field(self.schema().id, field, 0, 1))
+        self.issuer.field(field, 0, 1).map_err(Into::into)
     }
-    fn encode_fields(&self, state: &[bool; 2], out: &mut RowBuffer) -> Result<(), RowLayoutError> {
+    fn object(&self, object: RowObjectId) -> Result<RowObject, RowLayoutError> {
+        self.issuer.object(object).map_err(Into::into)
+    }
+    fn contains(&self, _row: RowRef<'_>, _object: &RowObject) -> Result<bool, RowLayoutError> {
+        Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+    }
+    fn variant<'a>(
+        &'a self,
+        _row: RowRef<'_>,
+        _object: &RowObject,
+    ) -> Result<Option<fsl_eval_kernel::row_view::RowVariant<'a>>, RowLayoutError> {
+        Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+    }
+    fn encode_fields(
+        &self,
+        state: &[bool; 2],
+        out: &mut RowBuffer,
+        _: &filament_exact::Bounds,
+    ) -> Result<(), RowLayoutError> {
         Ok(out.try_extend_from_slice(&[u8::from(state[0]) | (u8::from(state[1]) << 1)])?)
     }
-    fn read<'a>(&'a self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError> {
-        row.read_field(&self.field(field)?)?;
-        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(ValueRef::Bool(row.bytes()[0] & (1 << field.ordinal()) != 0))
+    fn read<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        field: &RowField,
+    ) -> Result<ValueRef<'a>, RowLayoutError> {
+        row.read_field(field)?;
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(ValueRef::Bool(
+            row.bytes()[0] & (1 << field.id().ordinal()) != 0,
+        ))
     }
     fn visit_children<'a>(
         &'a self,
         row: RowRef<'a>,
-        field: FieldId,
+        field: &RowField,
         path: &[ValueSelector],
         _: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
     ) -> Result<(), RowLayoutError> {
@@ -72,20 +122,22 @@ fn direct_checked_field_reads_only_the_bound_observation() {
     with_ctx(|ctx| {
         let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
         let receiver = &rows[0].reference;
+        let bounds = crate::simulation::test_route::bounds();
         let layout = Flags::default();
+        let field_id = layout.schema().field_id(0);
         let prepared = DirectRowPredicate::prepare(
             &system,
             &layout,
             &occurrence,
             receiver,
             ObservationPhase::Parent,
-            |_, _| Ok(FieldId::new(0)),
+            |_, _| Ok(field_id),
         )
         .unwrap()
         .expect("direct Boolean field");
         let mut bytes = RowBuffer::new();
         for ready in [false, true] {
-            layout.encode(&[ready, false], &mut bytes).unwrap();
+            layout.encode(&[ready, false], &mut bytes, &bounds).unwrap();
             let observation = Observation {
                 owner: &system.observation_owner,
                 row: layout.validate(bytes.as_slice()).unwrap(),
@@ -185,6 +237,7 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
     let system = world.system();
     let state = initial(&system);
     let layout = Flags::default();
+    let bounds = crate::simulation::test_route::bounds();
     with_ctx(|ctx| {
         let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
         let receiver = &rows[0].reference;
@@ -199,18 +252,19 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                 receiver,
                 ObservationPhase::Parent,
                 |_, field| {
-                    Ok(FieldId::new(match field.name.as_str() {
+                    let ordinal = match field.name.as_str() {
                         "ready" => 0,
                         "done" => 1,
                         other => panic!("unexpected field {other}"),
-                    }))
+                    };
+                    Ok(layout.schema().field_id(ordinal))
                 },
             )
             .unwrap()
             .expect("checked direct connective");
             let mut bytes = RowBuffer::new();
             for [ready, done] in [[false, false], [false, true], [true, false], [true, true]] {
-                layout.encode(&[ready, done], &mut bytes).unwrap();
+                layout.encode(&[ready, done], &mut bytes, &bounds).unwrap();
                 let observation = Observation {
                     owner: &system.observation_owner,
                     row: layout.validate(bytes.as_slice()).unwrap(),
@@ -236,13 +290,13 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                     "Choice" => (ready != done, 2),
                     other => panic!("unexpected invariant {other}"),
                 };
-                layout.0.store(0, Ordering::Relaxed);
+                layout.reads.store(0, Ordering::Relaxed);
                 let reading = prepared.evaluate(observation, ctx, &context).unwrap();
                 assert!(matches!(
                     (expected, reading),
                     (true, PredicateReading::True) | (false, PredicateReading::False)
                 ));
-                assert_eq!(layout.0.load(Ordering::Relaxed), reads);
+                assert_eq!(layout.reads.load(Ordering::Relaxed), reads);
             }
         }
     });

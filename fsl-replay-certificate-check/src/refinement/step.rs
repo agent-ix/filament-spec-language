@@ -1723,9 +1723,7 @@ impl Soft {
 /// value; a broken invariant is a fault.
 pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVerdict {
     match stop {
-        ExpansionFailure::Stopped(record)
-            if record.setting == Some("expansion.max_candidates") =>
-        {
+        ExpansionFailure::Stopped(record) if record.setting == Some("expansion.max_candidates") => {
             StepVerdict::Stopped(record)
         }
         ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. } => {
@@ -1798,7 +1796,7 @@ fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, 
     let mut copied = Vec::new();
     reserve(&mut copied, values.len())?;
     for value in values {
-        copied.push(value.checked_copy(ctx.bounds(), ctx.builder())?);
+        copied.push(value.checked_copy(ctx.bounds())?);
     }
     Ok(copied)
 }
@@ -1813,7 +1811,7 @@ fn step_bindings(
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));
     for argument in &resolved.arguments {
-        bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder())?);
+        bindings.push(argument.checked_copy(ctx.bounds())?);
     }
     Ok(bindings)
 }
@@ -2439,7 +2437,7 @@ fn row_bindings(
 ) -> Result<(DeclarationKey, Vec<Value>), StepVerdict> {
     let copy = |value: &Value| {
         value
-            .checked_copy(ctx.bounds(), ctx.builder())
+            .checked_copy(ctx.bounds())
             .map_err(|stop| kernel_verdict(system, stop))
     };
     if let Some(CheckedStepClass::Operation(key)) = row.class() {
@@ -2954,7 +2952,7 @@ fn evaluate_arguments(
     let result = match resolved.and_then(|step| step.result.as_ref()) {
         Some(result) if binds_result => Some(
             result
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(|stop| kernel_verdict(concrete_system, stop))?,
         ),
         _ => None,

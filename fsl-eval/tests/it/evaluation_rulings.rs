@@ -256,7 +256,7 @@ fn a_retained_result_completes_at_its_storage_bound_and_stops_one_byte_below() {
     };
     assert!(
         matches!(
-            filament_exact::member_equal(at_bound, full, &kernel::bounds(), &kernel::storage()),
+            filament_exact::member_equal(at_bound, full, &kernel::bounds()),
             Outcome::Completed(true)
         ),
         "the run at the bound returns the same collection"

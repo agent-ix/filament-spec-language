@@ -76,9 +76,7 @@ pub(in crate::simulation::model) fn value(
     value: &Value,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<Value, ExpansionFailure> {
-    bounded(policy, |bounds, storage| {
-        value.checked_copy(bounds, storage)
-    })
+    bounded(policy, |bounds, _| value.checked_copy(bounds))
 }
 
 /// A copy of `value` reserved under the policy.

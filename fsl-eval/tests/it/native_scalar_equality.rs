@@ -108,7 +108,7 @@ fn string(text: &str) -> Value {
 }
 
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 fn uuid(text: &str) -> Value {
@@ -117,7 +117,7 @@ fn uuid(text: &str) -> Value {
 
 fn timestamp(text: &str) -> Value {
     Value::Timestamp(
-        Timestamp::from_canonical_text(text, &bounds(), &storage()).expect("canonical Timestamp"),
+        Timestamp::from_canonical_text(text, &bounds()).expect("canonical Timestamp"),
     )
 }
 

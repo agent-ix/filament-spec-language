@@ -120,7 +120,7 @@ fn string(text: &str) -> Value {
 
 /// A copy of `value` under the roomy fixture limits.
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 /// Copies of `values` under the roomy fixture limits.

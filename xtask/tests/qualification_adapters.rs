@@ -122,8 +122,7 @@ fn fixture_origin(
     let storage = exec.storage().budget();
     let role = fsl_replay::Role::construct(role.to_owned(), bounds, storage)
         .expect("the fixture role is valid");
-    fsl_replay::Origin::construct(role, ordinal, bounds, storage)
-        .expect("the fixture occurrence is admissible")
+    fsl_replay::Origin::construct(role, ordinal)
 }
 
 fn fixture_call_site(

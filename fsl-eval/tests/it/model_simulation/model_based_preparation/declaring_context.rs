@@ -71,12 +71,7 @@ fn occurrence(
     ));
     OccurrenceKey::new(
         key,
-        built(Origin::construct(
-            role,
-            function.declaration.ordinal,
-            &bounds,
-            &storage,
-        )),
+        Origin::construct(role, function.declaration.ordinal),
     )
 }
 

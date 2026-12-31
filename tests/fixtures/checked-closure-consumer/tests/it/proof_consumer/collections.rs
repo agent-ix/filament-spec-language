@@ -265,7 +265,7 @@ function allPositive using v(items: Sequence<Integer>[0, 4]): Boolean pure {
                 panic!("fixture collection must admit")
             };
             let result = goal
-                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds).unwrap(), ()))
                 .unwrap();
             match expected {
                 Some(expected) => assert!(
@@ -398,7 +398,7 @@ fn generated_collection_size_matches_native_members_in_each_collection_kind() {
             assert_eq!(expected, filament_exact::Integer::from(cardinality));
             let argument = Value::Collection(collection);
             let result = goal
-                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds).unwrap(), ()))
                 .unwrap();
             assert!(
                 matches!(result, Eval::Val(GoalValue::Defined(Value::Integer(value)), ()) if value == expected)
@@ -449,7 +449,7 @@ function hasTrue using v(items: Bag<Boolean>[0, 3]): Boolean pure { contains(ite
             );
             let argument = Value::Collection(collection);
             let evaluated = goal
-                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds).unwrap(), ()))
                 .unwrap();
             assert!(
                 matches!(evaluated, Eval::Val(GoalValue::Defined(Value::Boolean(result)), ()) if result == present)
@@ -549,7 +549,7 @@ function collectUnique using v(items: Sequence<Boolean>[0, 3]): OrderedSet<Boole
         };
         let argument = Value::Collection(collection);
         let Eval::Val(GoalValue::Defined(Value::Collection(result)), ()) = goal
-            .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+            .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds).unwrap(), ()))
             .unwrap()
         else {
             panic!("the checked conversion must complete with its collection value");
@@ -617,7 +617,7 @@ function joinItems using v(items: Sequence<Sequence<Boolean>[0, 3]>[0, 3]): Sequ
             panic!("native flatten must retain a collection");
         };
         let Eval::Val(GoalValue::Defined(Value::Collection(result)), ()) = goal
-            .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+            .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds).unwrap(), ()))
             .unwrap()
         else {
             panic!("the checked flatten must complete with its collection value");

@@ -300,7 +300,7 @@ fn holds(package: &CheckedPackage, expression: &Expression) -> bool {
 
 /// A copy of `value` under the roomy fixture limits.
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 /// A copy of `value_type` under the roomy fixture limits.

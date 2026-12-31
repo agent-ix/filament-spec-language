@@ -29,14 +29,13 @@ pub(crate) fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> N
 pub(crate) fn origin(role: &str, ordinal: u64) -> Origin {
     let (bounds, storage) = context();
     let role = Role::construct(role.to_owned(), &bounds, &storage).expect("a role");
-    Origin::construct(role, ordinal, &bounds, &storage).expect("an origin")
+    Origin::construct(role, ordinal)
 }
 
 /// `origin` with its ordinal moved one on.
 pub(crate) fn next_origin(origin: &Origin) -> Origin {
     let (bounds, storage) = context();
-    Origin::construct(origin.role().clone(), origin.ordinal() + 1, &bounds, &storage)
-        .expect("an origin")
+    Origin::construct(origin.role().clone(), origin.ordinal() + 1)
 }
 
 /// The declaration identity of `name` in `package`, owned by nothing.

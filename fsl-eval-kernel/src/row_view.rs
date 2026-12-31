@@ -3,53 +3,475 @@
 
 use ix_trace_rs::implements;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Stable identity of one immutable row schema.
+static NEXT_ROW_OWNER: AtomicU64 = AtomicU64::new(1);
+static NEXT_ROW_SCHEMA: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn try_next_owner() -> Option<u64> {
+    NEXT_ROW_OWNER
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            next.checked_add(1)
+        })
+        .ok()
+}
+
+/// Stable, layout-issued identity of one immutable row schema.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct RowSchemaId(pub u128);
+pub struct RowSchemaId(u64);
 
 /// Owner-local identity of immutable variable-sized value storage.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct SegmentId(pub u64);
+pub struct SegmentId {
+    owner: u64,
+    index: u64,
+}
+
+impl SegmentId {
+    /// Construct an owner-scoped segment identity.
+    #[must_use]
+    pub(crate) const fn new(owner: u64, index: u64) -> Self {
+        Self { owner, index }
+    }
+
+    /// Return the segment owner identity.
+    #[must_use]
+    pub const fn owner(self) -> u64 {
+        self.owner
+    }
+
+    /// Return the segment's owner-local index.
+    #[must_use]
+    pub const fn index(self) -> u64 {
+        self.index
+    }
+}
 
 /// Stable reference to bytes in an owner-held immutable value segment.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SegmentSlice {
     /// Owner-local segment identity.
-    pub segment: SegmentId,
+    pub(crate) segment: SegmentId,
     /// Checked byte offset within the segment.
-    pub offset: u64,
+    pub(crate) offset: u64,
     /// Checked byte length.
-    pub length: u64,
+    pub(crate) length: u64,
+}
+
+impl SegmentSlice {
+    /// Identity of the segment that owns this range.
+    #[must_use]
+    pub const fn segment(self) -> SegmentId {
+        self.segment
+    }
+
+    /// Byte offset issued by the segment owner.
+    #[must_use]
+    pub const fn offset(self) -> u64 {
+        self.offset
+    }
+
+    /// Number of bytes in this complete value.
+    #[must_use]
+    pub const fn length(self) -> u64 {
+        self.length
+    }
+
+    pub(crate) fn resolve(self, owner: u64, segments: &[Vec<u8>]) -> Result<&[u8], RowReadError> {
+        if self.segment.owner != owner {
+            return Err(RowReadError::InvalidSchema);
+        }
+        let segment = usize::try_from(self.segment.index)
+            .ok()
+            .and_then(|index| segments.get(index))
+            .ok_or(RowReadError::InvalidSchema)?;
+        let start = usize::try_from(self.offset).map_err(|_| RowReadError::InvalidSchema)?;
+        let end = self
+            .offset
+            .checked_add(self.length)
+            .and_then(|end| usize::try_from(end).ok())
+            .ok_or(RowReadError::InvalidSchema)?;
+        segment.get(start..end).ok_or(RowReadError::InvalidSchema)
+    }
+}
+
+/// Storage view of a complete layout-issued payload. Equality here means the
+/// same encoding under the same schema. Only the layout can interpret that
+/// encoding in its containing object, variant and field.
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedSegment<'a> {
+    schema: RowSchemaId,
+    location: SegmentSlice,
+    bytes: &'a [u8],
+}
+
+impl PartialEq for ResolvedSegment<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema == other.schema && self.bytes == other.bytes
+    }
+}
+
+impl Eq for ResolvedSegment<'_> {}
+
+impl<'a> ResolvedSegment<'a> {
+    /// Schema that defines the payload encoding.
+    #[must_use]
+    pub const fn schema(self) -> RowSchemaId {
+        self.schema
+    }
+
+    /// Exact source location, valid only in its issuing owner.
+    #[must_use]
+    pub const fn location(self) -> SegmentSlice {
+        self.location
+    }
+
+    /// Complete canonical payload, including its layout-owned type information.
+    #[must_use]
+    pub const fn bytes(self) -> &'a [u8] {
+        self.bytes
+    }
 }
 
 /// Canonical row shape used to reject wrong lengths and non-zero padding.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RowSchema {
     /// Stable schema identity.
-    pub id: RowSchemaId,
+    id: RowSchemaId,
     /// Exact encoded row length in bytes.
-    pub byte_len: usize,
+    byte_len: usize,
     /// Logical bits before the unused high bits and any trailing word padding.
-    pub bit_len: usize,
+    bit_len: usize,
+    components: u32,
+    requires_issuer: bool,
+}
+
+/// Schema-bound identity of a layout-level payload outside the field directory.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowComponentId {
+    schema: RowSchemaId,
+    ordinal: u32,
+}
+
+/// Schema-bound identity of one declared object slot in a packed row.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowObjectId {
+    schema: RowSchemaId,
+    ordinal: u32,
+}
+
+impl RowObjectId {
+    /// Schema identity that issued this object slot.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+
+    /// Object slot ordinal in the issuing layout.
+    #[must_use]
+    pub const fn ordinal(self) -> u32 {
+        self.ordinal
+    }
+}
+
+/// Prepared, schema-bound object-presence descriptor.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowObject {
+    schema: RowSchemaId,
+    id: RowObjectId,
+}
+
+/// Active variant selected for a present object in one issuing schema.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowVariant<'a> {
+    schema: RowSchemaId,
+    object: RowObjectId,
+    declaration: &'a filament_checked::key::DeclarationKey,
+    ordinal: u32,
+}
+
+impl<'a> RowVariant<'a> {
+    /// Object whose variant is selected by this handle.
+    #[must_use]
+    pub const fn object(self) -> RowObjectId {
+        self.object
+    }
+
+    /// Variant ordinal in the issuing object's checked declaration order.
+    #[must_use]
+    pub const fn ordinal(self) -> u32 {
+        self.ordinal
+    }
+
+    /// Checked declaration identity selected by this object in the row.
+    #[must_use]
+    pub const fn declaration(self) -> &'a filament_checked::key::DeclarationKey {
+        self.declaration
+    }
+
+    /// Schema identity that issued this active variant handle.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+}
+
+impl RowObject {
+    /// Object identity selected by this descriptor.
+    #[must_use]
+    pub const fn id(self) -> RowObjectId {
+        self.id
+    }
+
+    /// Schema identity that issued this descriptor.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+}
+
+/// Publication capability held privately by the layout that prepared a schema.
+/// Knowing the public schema alone never confers authority to publish payloads.
+#[derive(Debug)]
+pub struct PayloadIssuer(RowSchema);
+
+impl PayloadIssuer {
+    /// Require layout validation even for a packed row without segments.
+    #[implements("FR-1097-AC-7")]
+    pub fn try_packed(
+        byte_len: usize,
+        bit_len: usize,
+    ) -> Result<(RowSchema, Self), RowSchemaError> {
+        let mut schema = RowSchema::try_new(byte_len, bit_len)?;
+        schema.requires_issuer = true;
+        Ok((schema, Self(schema)))
+    }
+
+    /// Publish fixed bytes after the owning layout has checked every active field.
+    #[implements("FR-1097-AC-7")]
+    pub fn checked_fixed<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowReadError> {
+        let mut row = RowRef::try_from_bytes(bytes, self.0)?;
+        row.issued = true;
+        Ok(row)
+    }
+
+    /// Attach the checked universe of each clock at its payload-relative value offset.
+    #[implements("FR-1097-AC-7")]
+    pub fn push_checked_payload(
+        &self,
+        buffer: &mut RowBuffer,
+        bytes: &[u8],
+        clocks: &[(usize, filament_exact::UniverseId)],
+    ) -> Result<SegmentSlice, RowBufferError> {
+        let mut retained = Vec::new();
+        retained
+            .try_reserve_exact(clocks.len())
+            .map_err(|_| RowBufferError::Allocation)?;
+        retained.extend_from_slice(clocks);
+        let location = buffer.try_push_payload(bytes)?;
+        let entry = buffer
+            .payload_locations
+            .last_mut()
+            .ok_or(RowBufferError::InvalidOrder)?;
+        entry.clocks = retained;
+        entry.schema = Some(self.0.id());
+        Ok(location)
+    }
+
+    /// Prepare a fresh schema and its unique payload issuer together.
+    pub fn try_new(byte_len: usize, bit_len: usize) -> Result<(RowSchema, Self), RowSchemaError> {
+        Self::try_with_components(byte_len, bit_len, 0)
+    }
+
+    /// Prepare a schema with a fixed ordered suffix of row-level payloads.
+    pub fn try_with_components(
+        byte_len: usize,
+        bit_len: usize,
+        count: u32,
+    ) -> Result<(RowSchema, Self), RowSchemaError> {
+        let mut schema = RowSchema::try_new(byte_len, bit_len)?;
+        schema.components = count;
+        Ok((schema, Self(schema)))
+    }
+
+    /// Resolve a component once during layout preparation.
+    pub fn component(&self, ordinal: u32) -> Result<RowComponentId, RowReadError> {
+        if ordinal >= self.0.components {
+            return Err(RowReadError::OutOfBounds);
+        }
+        Ok(RowComponentId {
+            schema: self.0.id(),
+            ordinal,
+        })
+    }
+
+    /// Issue a prepared field descriptor for this exact schema.
+    ///
+    /// Field descriptors are created during layout preparation and then reused
+    /// for every row read. The schema owner validates both the field identity
+    /// and its byte range before the descriptor can be used.
+    pub fn field(&self, id: FieldId, start: usize, end: usize) -> Result<RowField, RowReadError> {
+        if id.schema_id() != self.0.id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        if start > end || end > self.0.byte_len() {
+            return Err(RowReadError::OutOfBounds);
+        }
+        Ok(RowField::new(self.0.id(), id, start, end))
+    }
+
+    /// Resolve an object identity against this exact schema.
+    pub fn object(&self, id: RowObjectId) -> Result<RowObject, RowReadError> {
+        if id.schema_id() != self.0.id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        Ok(RowObject {
+            schema: self.0.id(),
+            id,
+        })
+    }
+
+    /// Issue an active-variant handle for an object in this exact schema.
+    pub fn variant<'a>(
+        &self,
+        object: RowObjectId,
+        declaration: &'a filament_checked::key::DeclarationKey,
+        ordinal: u32,
+    ) -> Result<RowVariant<'a>, RowReadError> {
+        if object.schema_id() != self.0.id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        Ok(RowVariant {
+            schema: self.0.id(),
+            object,
+            declaration,
+            ordinal,
+        })
+    }
+
+    /// Issue a borrowed reference after the layout validates its canonical payload.
+    pub fn reference<'a>(
+        &self,
+        object: &'a str,
+        object_type: &'a filament_exact::EffectiveId,
+        universe: RowReferenceUniverse<'a>,
+        identity: &'a [u8],
+    ) -> RowReference<'a> {
+        RowReference {
+            schema: self.0.id(),
+            object,
+            object_type,
+            universe,
+            identity,
+        }
+    }
+
+    /// Append the next semantically validated component after all field payloads.
+    /// Even an empty component occupies its declared slot.
+    pub fn push_component(
+        &self,
+        buffer: &mut RowBuffer,
+        id: RowComponentId,
+        bytes: &[u8],
+    ) -> Result<(), RowBufferError> {
+        if id.schema != self.0.id()
+            || buffer
+                .last_component
+                .is_some_and(|last| last.schema != id.schema)
+            || buffer.issued_for.is_some_and(|schema| schema != id.schema)
+        {
+            return Err(RowBufferError::WrongSchema);
+        }
+        if id.ordinal != buffer.last_component.map_or(0, |last| last.ordinal + 1) {
+            return Err(RowBufferError::InvalidOrder);
+        }
+        buffer.append_payload(bytes)?;
+        buffer.last_component = Some(id);
+        Ok(())
+    }
+
+    /// Mark a completed, semantically validated encoding for publication.
+    /// Any subsequent buffer mutation invalidates this assertion.
+    pub fn finish(&self, buffer: &mut RowBuffer) -> Result<(), RowReadError> {
+        if buffer
+            .issued_for
+            .is_some_and(|schema| schema != self.0.id())
+            || buffer
+                .last_component
+                .is_some_and(|id| id.schema != self.0.id())
+        {
+            return Err(RowReadError::WrongSchema);
+        }
+        if buffer.last_component.map_or(0, |id| id.ordinal + 1) != self.0.components {
+            return Err(RowReadError::InvalidSchema);
+        }
+        if buffer
+            .payload_locations
+            .iter()
+            .any(|entry| entry.schema.is_some_and(|schema| schema != self.0.id()))
+        {
+            return Err(RowReadError::WrongSchema);
+        }
+        self.0.validate(&buffer.bytes)?;
+        buffer.issued_for = Some(self.0.id());
+        Ok(())
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct PayloadEntry {
+    pub(crate) location: SegmentSlice,
+    pub(crate) schema: Option<RowSchemaId>,
+    pub(crate) clocks: Vec<(usize, filament_exact::UniverseId)>,
+}
+
+impl PayloadEntry {
+    pub(crate) fn clock_capacity_bytes(&self) -> usize {
+        self.clocks
+            .capacity()
+            .saturating_mul(size_of::<(usize, filament_exact::UniverseId)>())
+    }
 }
 
 /// Caller-owned row encoding buffer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct RowBuffer {
+    issued_for: Option<RowSchemaId>,
+    last_component: Option<RowComponentId>,
+    owner: Option<u64>,
     bytes: Vec<u8>,
+    payloads: Vec<Vec<u8>>,
+    payload_locations: Vec<PayloadEntry>,
+}
+
+impl Default for RowBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RowBuffer {
     /// Create an empty row buffer.
     #[must_use]
-    pub const fn new() -> Self {
-        Self { bytes: Vec::new() }
+    pub fn new() -> Self {
+        Self {
+            issued_for: None,
+            last_component: None,
+            owner: try_next_owner(),
+            bytes: Vec::new(),
+            payloads: Vec::new(),
+            payload_locations: Vec::new(),
+        }
     }
 
     /// Clear bytes from a prior encoding before reuse.
     pub fn clear(&mut self) {
+        self.issued_for = None;
+        self.last_component = None;
+        self.owner = try_next_owner();
         self.bytes.clear();
+        self.payloads.clear();
+        self.payload_locations.clear();
     }
 
     /// Reserve and append encoded bytes without panicking on allocation failure.
@@ -57,8 +479,72 @@ impl RowBuffer {
         self.bytes
             .try_reserve(bytes.len())
             .map_err(|_| RowBufferError::Allocation)?;
+        self.issued_for = None;
         self.bytes.extend_from_slice(bytes);
         Ok(())
+    }
+
+    /// Retain one ordered variable payload and return its pending row-local
+    /// locator. The arena remaps this locator atomically when the row is interned.
+    pub fn try_push_payload(&mut self, payload: &[u8]) -> Result<SegmentSlice, RowBufferError> {
+        if self.last_component.is_some() {
+            return Err(RowBufferError::InvalidOrder);
+        }
+        self.append_payload(payload)
+    }
+
+    fn append_payload(&mut self, payload: &[u8]) -> Result<SegmentSlice, RowBufferError> {
+        let owner = self.owner.ok_or(RowBufferError::Allocation)?;
+        let ordinal = u64::try_from(self.payloads.len()).map_err(|_| RowBufferError::Allocation)?;
+        let length = u64::try_from(payload.len()).map_err(|_| RowBufferError::Allocation)?;
+        self.payloads
+            .try_reserve(1)
+            .map_err(|_| RowBufferError::Allocation)?;
+        self.payload_locations
+            .try_reserve(1)
+            .map_err(|_| RowBufferError::Allocation)?;
+        let mut retained = Vec::new();
+        retained
+            .try_reserve_exact(payload.len())
+            .map_err(|_| RowBufferError::Allocation)?;
+        retained.extend_from_slice(payload);
+        let location = SegmentSlice {
+            segment: SegmentId::new(owner, ordinal),
+            offset: 0,
+            length,
+        };
+        self.issued_for = None;
+        self.payloads.push(retained);
+        self.payload_locations.push(PayloadEntry {
+            location,
+            schema: None,
+            clocks: Vec::new(),
+        });
+        Ok(location)
+    }
+
+    /// Validate the pending row schema and payload locators, then lend it
+    /// without copying any bytes. The returned view expires with this buffer borrow.
+    pub fn try_row(&self, schema: RowSchema) -> Result<RowRef<'_>, RowReadError> {
+        if self.issued_for.is_some_and(|issued| issued != schema.id()) {
+            return Err(RowReadError::WrongSchema);
+        }
+        match self.owner {
+            Some(owner) => RowRef::try_from_parts(
+                &self.bytes,
+                schema,
+                owner,
+                &self.payloads,
+                &self.payload_locations,
+                self.issued_for == Some(schema.id()),
+            ),
+            None if self.payload_locations.is_empty() => {
+                let mut row = RowRef::try_from_bytes(&self.bytes, schema)?;
+                row.issued = self.issued_for == Some(schema.id());
+                Ok(row)
+            }
+            None => Err(RowReadError::InvalidSchema),
+        }
     }
 
     /// Borrow the currently encoded bytes.
@@ -66,23 +552,79 @@ impl RowBuffer {
     pub fn as_slice(&self) -> &[u8] {
         &self.bytes
     }
+
+    /// Take the fixed header bytes after validation or handoff is complete.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
 }
 
-/// A row-buffer growth failure.
+/// A row-buffer allocation or component binding failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RowBufferError {
     /// The requested row bytes could not be reserved.
     Allocation,
+    /// Component and buffer must belong to the preparing layout.
+    WrongSchema,
+    /// Append field payloads first, followed by each component in order.
+    InvalidOrder,
 }
 
 impl RowSchema {
-    /// Construct a row schema descriptor.
-    #[must_use]
-    pub const fn new(id: RowSchemaId, byte_len: usize, bit_len: usize) -> Self {
-        Self {
+    /// Issue one immutable row schema identity for a checked byte shape.
+    pub fn try_new(byte_len: usize, bit_len: usize) -> Result<Self, RowSchemaError> {
+        if bit_len.div_ceil(8) > byte_len {
+            return Err(RowSchemaError::InvalidShape);
+        }
+        let id = NEXT_ROW_SCHEMA
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                next.checked_add(1)
+            })
+            .map(RowSchemaId)
+            .map_err(|_| RowSchemaError::IdentityExhausted)?;
+        Ok(Self {
             id,
             byte_len,
             bit_len,
+            components: 0,
+            requires_issuer: false,
+        })
+    }
+
+    /// Stable identity issued for this checked shape.
+    #[must_use]
+    pub const fn id(self) -> RowSchemaId {
+        self.id
+    }
+
+    /// Exact encoded row length in bytes.
+    #[must_use]
+    pub const fn byte_len(self) -> usize {
+        self.byte_len
+    }
+
+    /// Number of logical bits before canonical padding.
+    #[must_use]
+    pub const fn bit_len(self) -> usize {
+        self.bit_len
+    }
+
+    /// Bind a field ordinal to this exact layout identity.
+    #[must_use]
+    pub const fn field_id(self, ordinal: u32) -> FieldId {
+        FieldId {
+            schema: self.id,
+            ordinal,
+        }
+    }
+
+    /// Bind an object slot ordinal to this exact layout identity.
+    #[must_use]
+    pub const fn object_id(self, ordinal: u32) -> RowObjectId {
+        RowObjectId {
+            schema: self.id,
+            ordinal,
         }
     }
 
@@ -105,21 +647,33 @@ impl RowSchema {
     }
 }
 
+/// Failure while issuing a checked row schema.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowSchemaError {
+    /// Logical bits do not fit in the declared row bytes.
+    InvalidShape,
+    /// The process exhausted unique row schema identities.
+    IdentityExhausted,
+}
+
 /// A checked identity for a field in a row layout.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct FieldId(u32);
+pub struct FieldId {
+    schema: RowSchemaId,
+    ordinal: u32,
+}
 
 impl FieldId {
-    /// Construct a field identity from its checked layout ordinal.
-    #[must_use]
-    pub const fn new(ordinal: u32) -> Self {
-        Self(ordinal)
-    }
-
     /// Return the field ordinal.
     #[must_use]
     pub const fn ordinal(self) -> u32 {
-        self.0
+        self.ordinal
+    }
+
+    /// Return the schema identity that issued this field handle.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
     }
 }
 
@@ -132,9 +686,9 @@ pub struct RowField {
 }
 
 impl RowField {
-    /// Create a field view from a layout identity and its checked byte range.
+    /// Create a field view inside the row-view implementation.
     #[must_use]
-    pub const fn new(schema: RowSchemaId, id: FieldId, start: usize, end: usize) -> Self {
+    pub(crate) const fn new(schema: RowSchemaId, id: FieldId, start: usize, end: usize) -> Self {
         Self {
             schema,
             id,
@@ -147,13 +701,23 @@ impl RowField {
     pub const fn id(&self) -> FieldId {
         self.id
     }
+
+    /// Return the schema identity that issued this prepared descriptor.
+    #[must_use]
+    pub const fn schema_id(&self) -> RowSchemaId {
+        self.schema
+    }
 }
 
 /// A read-only view of canonical row bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RowRef<'a> {
+    issued: bool,
     bytes: &'a [u8],
     schema: RowSchema,
+    owner: Option<u64>,
+    segments: &'a [Vec<u8>],
+    payloads: &'a [PayloadEntry],
 }
 
 impl<'a> RowRef<'a> {
@@ -161,7 +725,37 @@ impl<'a> RowRef<'a> {
     #[implements("FR-1097-AC-7")]
     pub fn try_from_bytes(bytes: &'a [u8], schema: RowSchema) -> Result<Self, RowReadError> {
         schema.validate(bytes)?;
-        Ok(Self { bytes, schema })
+        Ok(Self {
+            bytes,
+            schema,
+            issued: false,
+            owner: None,
+            segments: &[],
+            payloads: &[],
+        })
+    }
+
+    /// Validate a row header and its owner-local payload directory.
+    pub(crate) fn try_from_parts(
+        bytes: &'a [u8],
+        schema: RowSchema,
+        owner: u64,
+        segments: &'a [Vec<u8>],
+        payloads: &'a [PayloadEntry],
+        issued: bool,
+    ) -> Result<Self, RowReadError> {
+        schema.validate(bytes)?;
+        for payload in payloads {
+            payload.location.resolve(owner, segments)?;
+        }
+        Ok(Self {
+            bytes,
+            schema,
+            issued,
+            owner: Some(owner),
+            segments,
+            payloads,
+        })
     }
 
     /// Read a checked byte range without copying the row.
@@ -176,10 +770,133 @@ impl<'a> RowRef<'a> {
     /// Read a field selected by a validated layout.
     #[implements("FR-1097-AC-7")]
     pub fn read_field(self, field: &RowField) -> Result<ValueRef<'a>, RowReadError> {
-        if field.schema != self.schema.id {
+        if field.schema != self.schema.id || field.id.schema != self.schema.id {
             return Err(RowReadError::WrongSchema);
         }
         self.read(field.range.clone())
+    }
+
+    /// Resolve one row-local payload locator against the owner-held immutable
+    /// payload segments. The requested range must stay within the selected payload.
+    pub fn payload(self, location: SegmentSlice) -> Result<&'a [u8], RowReadError> {
+        if self.owner != Some(location.segment.owner) {
+            return Err(RowReadError::InvalidSchema);
+        }
+        let requested_end = location
+            .offset
+            .checked_add(location.length)
+            .ok_or(RowReadError::InvalidSchema)?;
+        self.payloads
+            .iter()
+            .find(|payload| {
+                payload.location.segment == location.segment
+                    && location.offset >= payload.location.offset
+                    && requested_end
+                        <= payload
+                            .location
+                            .offset
+                            .saturating_add(payload.location.length)
+            })
+            .ok_or(RowReadError::InvalidSchema)?;
+        location.resolve(
+            self.owner.ok_or(RowReadError::InvalidSchema)?,
+            self.segments,
+        )
+    }
+
+    /// True only when the owning layout finished the complete encoding.
+    #[must_use]
+    pub const fn issued_by_layout(self) -> bool {
+        self.issued
+    }
+
+    /// Raw pending buffers may be inspected for validation. Only a completed
+    /// layout encoding or a retained row can publish variable payloads.
+    pub fn check_publication(self) -> Result<(), RowReadError> {
+        if self.issued
+            || (!self.schema.requires_issuer
+                && self.payloads.is_empty()
+                && self.schema.components == 0)
+        {
+            Ok(())
+        } else {
+            Err(RowReadError::InvalidSchema)
+        }
+    }
+
+    /// Resolve a prepared row component without consulting a field offset.
+    pub fn component(self, id: RowComponentId) -> Result<ResolvedSegment<'a>, RowReadError> {
+        if id.schema != self.schema_id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        let from_end = self
+            .schema
+            .components
+            .checked_sub(id.ordinal)
+            .and_then(|distance| usize::try_from(distance).ok())
+            .ok_or(RowReadError::InvalidSchema)?;
+        let index = self
+            .payload_count()
+            .checked_sub(from_end)
+            .ok_or(RowReadError::InvalidSchema)?;
+        self.resolved_segment(index)
+    }
+
+    /// Borrow a complete value for retention through CanonicalSegments.
+    pub fn payload_value(self, ordinal: usize) -> Result<ValueRef<'a>, RowReadError> {
+        self.resolved_segment(ordinal).map(ValueRef::Variable)
+    }
+
+    fn resolved_segment(self, ordinal: usize) -> Result<ResolvedSegment<'a>, RowReadError> {
+        self.check_publication()?;
+        let location = self.payload_locator(ordinal)?;
+        Ok(ResolvedSegment {
+            schema: self.schema_id(),
+            location,
+            bytes: self.payload_at(ordinal)?,
+        })
+    }
+
+    /// Number of ordered variable payloads retained with this row.
+    #[must_use]
+    pub const fn payload_count(self) -> usize {
+        self.payloads.len()
+    }
+
+    /// Checked clock occurrences belonging to this payload, including pending updates.
+    #[implements("FR-1097-AC-7")]
+    pub fn payload_clocks(
+        self,
+        ordinal: usize,
+    ) -> Result<&'a [(usize, filament_exact::UniverseId)], RowReadError> {
+        let entry = self
+            .payloads
+            .get(ordinal)
+            .ok_or(RowReadError::InvalidSchema)?;
+        if entry.schema.is_some_and(|id| id != self.schema.id()) {
+            return Err(RowReadError::WrongSchema);
+        }
+        Ok(&entry.clocks)
+    }
+
+    /// Borrow one ordered payload by its row-local ordinal.
+    pub fn payload_at(self, ordinal: usize) -> Result<&'a [u8], RowReadError> {
+        let payload = self
+            .payloads
+            .get(ordinal)
+            .ok_or(RowReadError::InvalidSchema)?;
+        payload.location.resolve(
+            self.owner.ok_or(RowReadError::InvalidSchema)?,
+            self.segments,
+        )
+    }
+
+    /// Return the owner-scoped locator for one ordered payload.
+    pub fn payload_locator(self, ordinal: usize) -> Result<SegmentSlice, RowReadError> {
+        self.payloads
+            .get(ordinal)
+            .map(|entry| entry.location)
+            .ok_or(RowReadError::InvalidSchema)
     }
 
     /// Borrow all canonical row bytes.
@@ -201,6 +918,68 @@ impl<'a> RowRef<'a> {
     }
 }
 
+/// A checked reference universe borrowed from the prepared layout.
+#[derive(Clone, Copy, Debug)]
+pub enum RowReferenceUniverse<'a> {
+    /// The structural universe node of an admitted reference.
+    Node(&'a filament_exact::NodeKey),
+    /// The structural node of a checked model's normalized universe.
+    Model(fsl_foundation::node_wire::TextNodeIdentity<'a, 3>),
+}
+
+/// Complete reference identity resolved by the row's checker.
+#[derive(Clone, Copy, Debug)]
+pub struct RowReference<'a> {
+    schema: RowSchemaId,
+    object: &'a str,
+    object_type: &'a filament_exact::EffectiveId,
+    universe: RowReferenceUniverse<'a>,
+    identity: &'a [u8],
+}
+
+impl<'a> RowReference<'a> {
+    /// The schema whose checked reference descriptor issued this view.
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+
+    /// The authored UTF-8 object identity.
+    pub const fn object(self) -> &'a str {
+        self.object
+    }
+
+    /// The checked effective type of the referenced object.
+    pub const fn object_type(self) -> &'a filament_exact::EffectiveId {
+        self.object_type
+    }
+
+    /// Emit the admitted universe through the shared structural node projection.
+    pub fn project_universe<S: fsl_foundation::node_wire::NodeIdentitySink>(
+        self,
+        sink: &mut S,
+    ) -> Result<(), S::Error> {
+        match self.universe {
+            RowReferenceUniverse::Node(node) => {
+                fsl_foundation::node_wire::project_node_key(node, sink)
+            }
+            RowReferenceUniverse::Model(node) => node.project(sink),
+        }
+    }
+
+    /// The validated canonical row identity of the complete reference.
+    pub const fn identity_bytes(self) -> &'a [u8] {
+        self.identity
+    }
+}
+
+impl PartialEq for RowReference<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+}
+
+impl Eq for RowReference<'_> {}
+
 /// A value borrowed from a row, or a compact inline value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueRef<'a> {
@@ -208,20 +987,63 @@ pub enum ValueRef<'a> {
     Bool(bool),
     /// A canonical signed integer value.
     Integer(&'a [u8]),
+    /// Signed bounded integer decoded from a packed rank without allocating.
+    BoundedInteger {
+        /// Checked lower endpoint retained by the prepared layout.
+        lower: &'a filament_exact::Integer,
+        /// Unsigned rank above `lower`, decoded from the row.
+        offset: u64,
+    },
     /// An unsigned bounded integer value.
     Unsigned(u128),
     /// Exact IEEE-754 binary32 bits.
     Binary32Bits(u32),
     /// Exact IEEE-754 binary64 bits.
     Binary64Bits(u64),
-    /// A canonical rational encoding.
-    Rational(&'a [u8]),
+    /// An exact rational value with separately borrowed canonical integer parts.
+    Rational {
+        /// Signed numerator in canonical integer bytes.
+        numerator: &'a [u8],
+        /// Positive denominator in canonical integer bytes.
+        denominator: &'a [u8],
+    },
+    /// Exact decimal coefficient and scale, retaining Exact key semantics.
+    Decimal {
+        /// Signed coefficient in canonical integer bytes.
+        coefficient: &'a [u8],
+        /// Nonnegative scale of the exact Decimal representation.
+        scale: u32,
+    },
+    /// Exact rational magnitude together with its checked unit identity.
+    Quantity {
+        /// Signed rational numerator in canonical integer bytes.
+        numerator: &'a [u8],
+        /// Positive rational denominator in canonical integer bytes.
+        denominator: &'a [u8],
+        /// Canonical checked unit identity.
+        unit_identity: &'a filament_exact::UnitId,
+    },
+    /// A reference to a checked model clock, including its owning universe.
+    ClockReference {
+        /// Canonical identity of the clock universe.
+        universe: &'a filament_exact::UniverseId,
+        /// Clock's retained text identity.
+        text: &'a str,
+    },
+    /// A UUID in canonical network byte order.
+    Uuid(&'a [u8; 16]),
+    /// Exact signed nanoseconds from the epoch.
+    Timestamp(i128),
     /// A fixed multiword scalar in canonical byte order.
     FixedWords(&'a [u8]),
     /// A validated UTF-8 text value.
     Text(&'a str),
+    /// A validated UTF-8 string value, distinct from Exact Text.
+    String(&'a str),
     /// An arbitrary byte string.
     Bytes(&'a [u8]),
+    /// Canonical JSON object text retained by Exact.
+    JsonObject(&'a [u8]),
     /// An enum family identity and declaration-order member ordinal.
     Enumeration {
         /// Canonical family identity.
@@ -229,41 +1051,72 @@ pub enum ValueRef<'a> {
         /// Member ordinal in that family.
         ordinal: u128,
     },
-    /// A canonical object or reference identity.
-    Reference(&'a [u8]),
+    /// A checked reference with its full typed, borrowed identity.
+    Reference(RowReference<'a>),
     /// A concrete object identity.
     Object(&'a [u8]),
     /// Retained origin or history identity.
     Origin(&'a [u8]),
     /// A value whose optional field is absent.
     Absent,
-    /// A present optional value encoded as a borrowed nested value.
-    Optional(&'a [u8]),
-    /// A canonical record value.
-    Record(&'a [u8]),
-    /// A canonical tuple value.
-    Tuple(&'a [u8]),
-    /// A canonical set value.
-    Set(&'a [u8]),
-    /// A canonical sequence value.
-    Sequence(&'a [u8]),
-    /// A canonical bag value.
-    Bag(&'a [u8]),
-    /// A canonical map value.
-    Map(&'a [u8]),
-    /// A value retained in an immutable owner-held segment.
-    Variable {
-        /// Checked location within the immutable owner.
-        location: SegmentSlice,
-        /// Resolved bytes borrowed for this visit only.
-        payload: &'a [u8],
+    /// A present field slot containing explicit null.
+    Null,
+    /// A present optional value's checked presence state.
+    Optional {
+        /// Whether a nested value is present.
+        has_value: bool,
     },
+    /// A fixed-width optional value's checked presence state.
+    FixedOptional {
+        /// Whether a nested fixed value is present.
+        has_value: bool,
+    },
+    /// A canonical record value with its owning declaration identity.
+    Record {
+        /// Canonical checked declaration identity.
+        declaration: &'a [u8],
+    },
+    /// A canonical tuple value with its owning declaration identity.
+    Tuple {
+        /// Canonical checked declaration identity.
+        declaration: &'a [u8],
+    },
+    /// A canonical collection's checked kind and retained member count.
+    Collection {
+        /// Exact declared collection kind.
+        kind: filament_exact::CollectionKind,
+        /// Number of active members.
+        length: u64,
+    },
+    /// A canonical map's retained entry count.
+    Map {
+        /// Number of retained key/value pairs.
+        length: u64,
+    },
+    /// A fixed-width collection's checked kind and retained member count.
+    FixedCollection {
+        /// Exact declared collection kind.
+        kind: filament_exact::CollectionKind,
+        /// Number of active members in the row.
+        length: u64,
+    },
+    /// A fixed-width map's retained entry count.
+    FixedMap { length: u64 },
+    /// A value retained in an immutable owner-held segment.
+    Variable(ResolvedSegment<'a>),
     /// A selected variant and its canonical payload.
     Variant {
         /// Checked variant ordinal.
         ordinal: u128,
         /// Canonical variant payload.
         value: &'a [u8],
+    },
+    /// A checked union declaration, selected member, and ordered payload.
+    Union {
+        /// Canonical checked declaration identity.
+        declaration: &'a [u8],
+        /// Selected member ordinal in declaration order.
+        member: u128,
     },
     /// A dynamic value with an explicit type identity and payload.
     Dynamic {
@@ -298,6 +1151,9 @@ pub struct ValueChild<'a> {
     pub selector: ValueSelector,
     /// Checked value at the selected position.
     pub value: ValueRef<'a>,
+    /// Original checked record field declaration for a `Field` selector.
+    /// This is present for required, absent, and null field values.
+    pub member: Option<&'a filament_semantic_value::declaration::FieldDeclaration>,
     /// Positive count for a bag member, absent for every other member.
     pub multiplicity: Option<std::num::NonZeroU64>,
 }
@@ -325,12 +1181,16 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn row_view_checks_full_word_padding_and_field_schema() {
-        let schema = RowSchema::new(RowSchemaId(1), 16, 74);
+        let schema = RowSchema::try_new(16, 74).unwrap();
+        assert_ne!(schema.id(), RowSchema::try_new(16, 74).unwrap().id());
         let mut data = [0; 16];
         data[9] = 3;
         let row = RowRef::try_from_bytes(&data, schema).unwrap();
-        let foreign = RowField::new(RowSchemaId(2), FieldId::new(0), 0, 1);
+        let foreign_schema = RowSchema::try_new(16, 74).unwrap();
+        let foreign = RowField::new(foreign_schema.id(), foreign_schema.field_id(0), 0, 1);
         assert_eq!(row.read_field(&foreign), Err(RowReadError::WrongSchema));
+        let relabeled = RowField::new(schema.id(), foreign_schema.field_id(0), 0, 1);
+        assert_eq!(row.read_field(&relabeled), Err(RowReadError::WrongSchema));
         assert_eq!(row.read(15..17), Err(RowReadError::OutOfBounds));
         for (index, bit) in [(9, 4), (10, 1), (15, 128)] {
             let mut invalid = data;
@@ -343,6 +1203,52 @@ mod tests {
         assert_eq!(
             RowRef::try_from_bytes(&data[..10], schema),
             Err(RowReadError::InvalidLength)
+        );
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn pending_payloads_are_borrowed_and_owner_scoped() {
+        let schema = RowSchema::try_new(1, 8).unwrap();
+        let mut first = RowBuffer::new();
+        let mut second = RowBuffer::new();
+        first.try_extend_from_slice(&[7]).unwrap();
+        second.try_extend_from_slice(&[7]).unwrap();
+        let first_location = first.try_push_payload(b"payload").unwrap();
+        let second_location = second.try_push_payload(b"payload").unwrap();
+        assert_eq!(
+            first_location.segment.index(),
+            second_location.segment.index()
+        );
+        assert_ne!(
+            first_location.segment.owner(),
+            second_location.segment.owner()
+        );
+        let first_row = first.try_row(schema).unwrap();
+        let second_row = second.try_row(schema).unwrap();
+        assert_eq!(first_row.payload(first_location).unwrap(), b"payload");
+        assert_eq!(
+            first_row.payload(second_location),
+            Err(RowReadError::InvalidSchema)
+        );
+        assert_eq!(second_row.payload(second_location).unwrap(), b"payload");
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn cleared_buffer_invalidates_prior_payload_locators() {
+        let schema = RowSchema::try_new(1, 8).unwrap();
+        let mut buffer = RowBuffer::new();
+        buffer.try_extend_from_slice(&[1]).unwrap();
+        let stale = buffer.try_push_payload(b"old").unwrap();
+        buffer.clear();
+        buffer.try_extend_from_slice(&[1]).unwrap();
+        let current = buffer.try_push_payload(b"new").unwrap();
+        assert_eq!(current.segment.index(), stale.segment.index());
+        assert_ne!(current.segment.owner(), stale.segment.owner());
+        assert_eq!(
+            buffer.try_row(schema).unwrap().payload(stale),
+            Err(RowReadError::InvalidSchema)
         );
     }
 }

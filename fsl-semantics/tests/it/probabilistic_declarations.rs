@@ -116,7 +116,7 @@ impl RewardEvaluator for NegativeRewardEvaluator {
         storage: &StorageBudget,
     ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::StopRecord> {
         let value = arguments[0]
-            .checked_copy(bounds, storage)
+            .checked_copy(bounds)
             .expect("the recorded argument is copied");
         self.0.borrow_mut().push((reward.name().to_owned(), value));
         Ok(Ok(KernelValue::Integer(match self.0.borrow().len() {
@@ -572,7 +572,7 @@ fn copy_rational(value: &Rational) -> Rational {
 }
 
 fn same_literal(left: &CheckedLiteral, right: &CheckedLiteral) -> bool {
-    crate::kernel::built(left.equals(right, &crate::kernel::bounds(), &crate::kernel::storage()))
+    crate::kernel::built(left.equals(right, &crate::kernel::bounds()))
 }
 
 fn same_support(left: &[SupportValue], right: &[SupportValue]) -> bool {

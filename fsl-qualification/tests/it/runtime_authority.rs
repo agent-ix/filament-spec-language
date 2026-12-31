@@ -140,9 +140,7 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
                 original.role().clone()
             },
             original.ordinal() + u64::from(control == 2),
-            &bounds,
-            &storage,
-        ).expect("fixture origin");
+        );
         let node = if control == 0 {
             fixture.model_node.clone()
         } else {

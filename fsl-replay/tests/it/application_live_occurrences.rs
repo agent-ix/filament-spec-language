@@ -41,7 +41,7 @@ impl BodyFactory for RequestFactory {
                 .iter()
                 .map(|argument| {
                     argument
-                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .checked_copy(fixture_bounds())
                         .expect("a request argument copies")
                 })
                 .collect(),

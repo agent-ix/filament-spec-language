@@ -745,7 +745,7 @@ fn materialize_inner<'exec>(
                             .iter()
                             .map(|value| {
                                 value
-                                    .checked_copy(exec.bounds(), exec.storage())
+                                    .checked_copy(exec.bounds())
                                     .map_err(|stop| match exec.fail(stop) {
                                         crate::exact_probabilistic::Fail::Stopped(record) => {
                                             ProbabilityWitnessError::Stopped(record)

@@ -145,7 +145,7 @@ impl Exact {
 
     /// A copy of `value`.
     pub(crate) fn copy_value(&self, value: &Value) -> Result<Value, ReferenceRefusal> {
-        value.checked_copy(&self.bounds, &self.storage).map_err(stopped)
+        value.checked_copy(&self.bounds).map_err(stopped)
     }
 
     /// `left + right`.

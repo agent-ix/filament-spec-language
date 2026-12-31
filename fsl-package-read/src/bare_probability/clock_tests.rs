@@ -98,9 +98,7 @@ fn occurrence(
     let preparation = context.preparation.borrow();
     let (bounds, storage) = (preparation.bounds(), preparation.storage_owner());
     let role = filament_exact::Role::construct("claim".into(), bounds, storage).unwrap();
-    let origin =
-        filament_exact::Origin::construct(role, selected.occurrence.ordinal, bounds, storage)
-            .unwrap();
+    let origin = filament_exact::Origin::construct(role, selected.occurrence.ordinal);
     OccurrenceKey::new(node, origin)
 }
 

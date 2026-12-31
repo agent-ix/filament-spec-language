@@ -137,11 +137,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             };
             let domain = self.builder.shape_domains[field.shape().ordinal() as usize]
                 .ok_or_else(|| self.missing())?;
-            if !self.project_type(target)?.value_type().try_eq_bounded(
-                domain,
-                self.bounds,
-                self.storage,
-            )? {
+            if !self
+                .project_type(target)?
+                .value_type()
+                .try_eq_bounded(domain, self.bounds)?
+            {
                 return Err(self.invalid());
             }
             payload.push((target, field.shape(), domain));

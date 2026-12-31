@@ -986,7 +986,7 @@ impl ClauseLetters<'_, '_> {
             further.push(Value::Reference(self.key_reference(instance, ctx)?));
         }
         for capture in captures {
-            further.push(capture.checked_copy(ctx.bounds(), ctx.builder())?);
+            further.push(capture.checked_copy(ctx.bounds())?);
         }
         let bound = self.bound(&observed.rows, instance, ctx)?;
         let evaluation = if let Some(package) = self.preparation.system.source_package() {
@@ -1098,7 +1098,7 @@ impl ClauseLetters<'_, '_> {
                         arguments.push(Value::Reference(object.clone()));
                     }
                     for value in &values {
-                        arguments.push(value.checked_copy(ctx.bounds(), ctx.builder())?);
+                        arguments.push(value.checked_copy(ctx.bounds())?);
                     }
                     let absent = bound
                         .is_none()

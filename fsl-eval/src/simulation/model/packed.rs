@@ -1,45 +1,331 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-101 typed packed model-state representation.
 
+mod row_projection;
+
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
     CollectionType, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop,
-    StorageBox, StorageBudget, Value, ValueType,
+    IntegerArithmetic, MapType, ObjectReference, OptionValue, OriginalDeclarationKey, Outcome,
+    PhysicalStop, Stop, StorageBox, StorageBudget, Value, ValueType,
 };
-use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, RowTiles};
-use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowRef, RowSchema, RowSchemaId};
+use filament_semantic_value::declaration::CompositeShape as PackedCompositeShape;
+use filament_semantic_value::relationship_extent::TypeEnvironmentOwner;
+#[cfg(test)]
+use fsl_eval_kernel::model_rows::ModelRowArena;
+use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
+use fsl_eval_kernel::row_view::{
+    FieldId, PayloadIssuer, RowBuffer, RowRef, RowReference, RowReferenceUniverse, RowSchema,
+};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
 
 use super::sim_state::PackedStateMetadata;
-use super::{ModelSimState, ModelStateProvenance};
+use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 
-static NEXT_PACKED_SCHEMA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// Typed refusal from encoding a checked state into its canonical row.
+pub type PackedLayoutEncodeError = super::super::runtime_contract::RowLayoutError;
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
 /// Populations whose key universe is not finite, types with values this layout
 /// cannot encode, and states containing relationship extents use canonical
 /// key bytes as their fallback representation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PackedLayout {
     schema: SharedArc<PackedSchema>,
-    rows: ModelRowArena,
     pub(super) probe: Option<std::sync::Weak<dyn super::NativeExecutionProbe>>,
 }
 
-#[derive(Clone, Debug)]
+struct ClearRowBufferOnDrop<'a> {
+    buffer: &'a mut RowBuffer,
+    committed: bool,
+}
+
+impl Drop for ClearRowBufferOnDrop<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.buffer.clear();
+        }
+    }
+}
+
+#[derive(Debug)]
 struct PackedSchema {
     populations: Vec<PackedPopulation>,
     population_references: BTreeMap<DeclarationKey, Vec<ObjectReference>>,
+    object_slots: HashMap<PackedObjectIdentity, PackedObjectSlot>,
+    object_descriptors: Vec<PackedObjectDescriptor>,
+    field_descriptors: Vec<PackedFieldDescriptor>,
+    field_lookup: HashMap<(PackedObjectIdentity, DeclarationKey), u32>,
+    composites: CompositeDescriptors,
+    composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
+    enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
+    reference_universes: Vec<PreparedReferenceUniverse>,
+    composite_record_bases: HashMap<filament_exact::NodeKey, u32>,
     row: RowSchema,
+    payload_issuer: PayloadIssuer,
+    bit_len: usize,
+    has_reference_fields: bool,
+    model_owner: Arc<()>,
+}
+
+#[derive(Default)]
+struct EncodedPayload {
+    bytes: Vec<u8>,
+    clocks: Vec<(usize, filament_exact::UniverseId)>,
+}
+
+impl EncodedPayload {
+    #[implements("FR-1097-AC-7")]
+    fn append_child(
+        &mut self,
+        child: Self,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let allocation = |_| RowLayoutError::new(RowLayoutErrorCode::Allocation);
+        let length = u64::try_from(child.bytes.len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        self.bytes
+            .try_reserve(child.bytes.len().saturating_add(8))
+            .map_err(allocation)?;
+        self.clocks
+            .try_reserve(child.clocks.len())
+            .map_err(allocation)?;
+        self.bytes.extend_from_slice(&length.to_le_bytes());
+        let start = self.bytes.len();
+        self.bytes.extend_from_slice(&child.bytes);
+        self.clocks.extend(
+            child
+                .clocks
+                .into_iter()
+                .map(|(offset, id)| (start + offset, id)),
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ClockLoans<'a> {
+    root: &'a [u8],
+    clocks: &'a [(usize, filament_exact::UniverseId)],
+}
+
+impl<'a> ClockLoans<'a> {
+    #[implements("FR-1097-AC-7")]
+    fn resolve(self, payload: &[u8], identity: &[u8]) -> Option<&'a filament_exact::UniverseId> {
+        let offset = payload
+            .as_ptr()
+            .addr()
+            .checked_sub(self.root.as_ptr().addr())?;
+        let index = self
+            .clocks
+            .binary_search_by_key(&offset, |(offset, _)| *offset)
+            .ok()?;
+        let universe = &self.clocks[index].1;
+        let mut comparison = row_projection::CanonicalKeyMatch::new(std::iter::once(identity));
+        let mut writer = filament_canonical::Writer::new(
+            &mut comparison,
+            filament_canonical::Limits::new(identity.len().try_into().ok()?),
+        );
+        fsl_foundation::node_wire::encode_node_key(universe.root_type(), &mut writer).ok()?;
+        writer.finish().ok()?;
+        comparison.finish().then_some(universe)
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct PreparedReferenceUniverse {
+    declared: EffectiveId,
+    target: EffectiveId,
+    root: ReferenceUniverseRoot,
+    bytes: Vec<u8>,
+}
+
+impl PreparedReferenceUniverse {
+    fn from_admitted(
+        reference: &ObjectReference,
+        bounds: &Bounds,
+    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
+        let root = reference.universe().root_type();
+        Ok(Self {
+            declared: reference.object_type().clone(),
+            target: reference.object_type().clone(),
+            root: ReferenceUniverseRoot::Admitted(root.clone()),
+            bytes: PackedLayout::node_identity_bytes(root, bounds)?,
+        })
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum ReferenceUniverseRoot {
+    Admitted(filament_exact::NodeKey),
+    Model(OriginalDeclarationKey),
+}
+
+impl ReferenceUniverseRoot {
+    fn borrow(&self) -> Option<RowReferenceUniverse<'_>> {
+        match self {
+            Self::Admitted(node) => Some(RowReferenceUniverse::Node(node)),
+            Self::Model(root) => fsl_foundation::node_wire::TextNodeIdentity::new(
+                root.package(),
+                ["model", "object_type", root.node()],
+                0,
+            )
+            .ok()
+            .map(RowReferenceUniverse::Model),
+        }
+    }
+}
+
+/// Keep the original checked declarations alive. No copies of member types,
+/// union positions or nested descriptors are needed to borrow a child.
+#[derive(Debug, Default)]
+enum CompositeDescriptors {
+    #[default]
+    Empty,
+    Shared(Arc<dyn TypeEnvironmentOwner>),
+    Standalone(Arc<fsl_semantics::model::state::StateModel>),
+}
+
+impl CompositeDescriptors {
+    fn for_system(system: &ModelSystem<'_>) -> Option<Self> {
+        if let super::AdmittedModel::Standalone(model) = &system.model {
+            return Some(Self::Standalone(Arc::clone(model)));
+        }
+        let owner = system.reference_model().retained_type_environment_owner()?;
+        std::ptr::eq(owner.type_environment(), system.types)
+            .then(|| Self::Shared(Arc::clone(owner)))
+    }
+
+    fn environment(&self) -> Option<&filament_semantic_value::declaration::TypeEnvironment> {
+        match self {
+            Self::Empty => None,
+            Self::Shared(owner) => Some(owner.type_environment()),
+            Self::Standalone(model) => Some(model.type_environment()),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (filament_exact::NodeKey, &PackedCompositeShape)> {
+        self.environment().into_iter().flat_map(|environment| {
+            environment
+                .composites()
+                .map(|declaration| (declaration.key(), declaration.shape()))
+        })
+    }
+}
+
+// Preserve the original layout comparison. Record names and the provenance
+// of a union member binding do not change the shape of its encoded slots.
+impl PartialEq for CompositeDescriptors {
+    fn eq(&self, other: &Self) -> bool {
+        use PackedCompositeShape::{Record, Tuple, Union};
+
+        let mut right = other.iter();
+        self.iter().all(|(key, shape)| {
+            let Some((other_key, other_shape)) = right.next() else {
+                return false;
+            };
+            key == other_key
+                && match (shape, other_shape) {
+                    (Record(left), Record(right)) => left
+                        .iter()
+                        .map(|field| (field.presence(), field.value_type()))
+                        .eq(right
+                            .iter()
+                            .map(|field| (field.presence(), field.value_type()))),
+                    (Tuple(left), Tuple(right)) => left == right,
+                    (Union(left), Union(right)) => left
+                        .iter()
+                        .map(|member| (member.identifier(), member.positions()))
+                        .eq(right
+                            .iter()
+                            .map(|member| (member.identifier(), member.positions()))),
+                    _ => false,
+                }
+        }) && right.next().is_none()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PackedObjectSlot {
+    population: usize,
+    object: usize,
+    ordinal: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PackedObjectDescriptor {
+    population: usize,
+    object: usize,
+    bit_offset: usize,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct PackedObjectIdentity {
+    population: DeclarationKey,
+    object: String,
+    object_type: EffectiveId,
+    universe_package: String,
+    universe_root: String,
+}
+
+impl PackedObjectIdentity {
+    fn of(population: &DeclarationKey, reference: &ObjectReference) -> Option<Self> {
+        let universe = reference.universe().root_type().view();
+        let mut path = universe.path();
+        let [filament_exact::PathSegmentView::Text(model), filament_exact::PathSegmentView::Text(object_type), filament_exact::PathSegmentView::Text(root)] =
+            [path.next()?, path.next()?, path.next()?]
+        else {
+            return None;
+        };
+        if path.next().is_some()
+            || universe.ordinal() != 0
+            || model != "model"
+            || object_type != "object_type"
+        {
+            return None;
+        }
+        Some(Self {
+            population: population.clone(),
+            object: reference.object().as_str().to_owned(),
+            object_type: reference.object_type().clone(),
+            universe_package: universe.package().to_owned(),
+            universe_root: root.to_owned(),
+        })
+    }
+
+    fn from_domain(
+        population: &DeclarationKey,
+        object: &str,
+        object_type: &EffectiveId,
+        root_package: &str,
+        root_node: &str,
+    ) -> Self {
+        Self {
+            population: population.clone(),
+            object: object.to_owned(),
+            object_type: object_type.clone(),
+            universe_package: root_package.to_owned(),
+            universe_root: root_node.to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PackedFieldDescriptor {
+    population: usize,
+    object: usize,
+    variant: usize,
+    field: usize,
+    object_bit_offset: usize,
+    bit_offset: usize,
     bit_len: usize,
 }
 
@@ -47,9 +333,19 @@ impl PartialEq for PackedSchema {
     fn eq(&self, other: &Self) -> bool {
         self.populations == other.populations
             && self.population_references == other.population_references
-            && self.row.byte_len == other.row.byte_len
-            && self.row.bit_len == other.row.bit_len
+            && self.object_slots == other.object_slots
+            && self.object_descriptors == other.object_descriptors
+            && self.field_descriptors == other.field_descriptors
+            && self.field_lookup == other.field_lookup
+            && self.composites == other.composites
+            && self.composite_node_bytes == other.composite_node_bytes
+            && self.enum_family_bytes == other.enum_family_bytes
+            && self.reference_universes == other.reference_universes
+            && self.composite_record_bases == other.composite_record_bases
+            && self.row.byte_len() == other.row.byte_len()
+            && self.row.bit_len() == other.row.bit_len()
             && self.bit_len == other.bit_len
+            && self.has_reference_fields == other.has_reference_fields
     }
 }
 
@@ -58,6 +354,7 @@ impl Eq for PackedSchema {}
 impl PartialEq for PackedLayout {
     fn eq(&self, other: &Self) -> bool {
         self.schema == other.schema
+            && Arc::ptr_eq(&self.schema.model_owner, &other.schema.model_owner)
     }
 }
 
@@ -66,8 +363,7 @@ impl Eq for PackedLayout {}
 /// A model state stored as a canonical little-endian packed row.
 #[derive(Clone, Debug)]
 pub struct PackedModelState {
-    _rows: ModelRowArena,
-    id: ModelRowId,
+    _bytes: Vec<u8>,
     schema: SharedArc<PackedSchema>,
 }
 
@@ -75,7 +371,17 @@ impl PackedModelState {
     /// Borrow the exact encoded row while its owner and lease remain live.
     #[implements("FR-101-AC-21")]
     pub fn with_row_bytes<R>(&self, use_row: impl FnOnce(&[u8]) -> R) -> Result<R, ModelRowError> {
-        self._rows.with_row(&self.id, use_row)
+        Ok(use_row(&self._bytes))
+    }
+
+    /// Borrow the validated row view owned by this packed state.
+    pub(crate) fn row_view(&self) -> Result<RowRef<'_>, fsl_eval_kernel::row_view::RowReadError> {
+        self.schema.payload_issuer.checked_fixed(&self._bytes)
+    }
+
+    /// Whether the retained row schema includes reference-bearing fields.
+    pub(crate) fn has_reference_fields(&self) -> bool {
+        self.schema.has_reference_fields
     }
 
     /// Borrow this state through its schema-checked row view for one call.
@@ -83,25 +389,16 @@ impl PackedModelState {
         &self,
         visit: impl FnOnce(RowRef<'_>) -> R,
     ) -> Result<R, ModelRowError> {
-        self._rows.with_row(&self.id, |bytes| {
-            let row =
-                RowRef::try_from_bytes(bytes, self.schema.row).map_err(|error| match error {
-                    fsl_eval_kernel::row_view::RowReadError::InvalidSchema => {
-                        ModelRowError::InvalidSchema
-                    }
-                    fsl_eval_kernel::row_view::RowReadError::InvalidLength
-                    | fsl_eval_kernel::row_view::RowReadError::OutOfBounds => {
-                        ModelRowError::InvalidLength
-                    }
-                    fsl_eval_kernel::row_view::RowReadError::NonCanonicalPadding => {
-                        ModelRowError::NonCanonicalPadding
-                    }
-                    fsl_eval_kernel::row_view::RowReadError::WrongSchema => {
-                        ModelRowError::WrongSchema
-                    }
-                })?;
-            Ok(visit(row))
-        })?
+        let row = self.row_view().map_err(|error| match error {
+            fsl_eval_kernel::row_view::RowReadError::InvalidSchema => ModelRowError::InvalidSchema,
+            fsl_eval_kernel::row_view::RowReadError::InvalidLength
+            | fsl_eval_kernel::row_view::RowReadError::OutOfBounds => ModelRowError::InvalidLength,
+            fsl_eval_kernel::row_view::RowReadError::NonCanonicalPadding => {
+                ModelRowError::NonCanonicalPadding
+            }
+            fsl_eval_kernel::row_view::RowReadError::WrongSchema => ModelRowError::WrongSchema,
+        })?;
+        Ok(visit(row))
     }
 
     /// Borrow the packed row as bounded, contiguous, no-copy tiles.
@@ -111,17 +408,14 @@ impl PackedModelState {
         tile_bytes: usize,
         use_tiles: impl FnOnce(RowTiles<'_>) -> R,
     ) -> Result<R, ModelRowError> {
-        self._rows.with_row_tiles(&self.id, tile_bytes, use_tiles)
+        let tiles = RowTiles::new(&self._bytes, tile_bytes)?;
+        Ok(use_tiles(tiles))
     }
 }
 
 impl PartialEq for PackedModelState {
     fn eq(&self, other: &Self) -> bool {
-        self.schema == other.schema
-            && self
-                ._rows
-                .structurally_eq(&self.id, &other._rows, &other.id)
-                .unwrap_or(false)
+        self.schema == other.schema && self._bytes == other._bytes
     }
 }
 
@@ -451,10 +745,14 @@ impl PackedField {
 enum PackedValueType {
     Boolean,
     Binary64,
+    /// A typed value retained in a RowBuffer payload when it has no finite
+    /// native bit representation. The same row schema owns this payload slot.
+    Dynamic(StorageBox<ValueType>),
     Integer {
         lower: StorageBox<Integer>,
         upper: StorageBox<Integer>,
         bits: u8,
+        maximum_offset: u64,
     },
     Enum {
         declaration: filament_exact::NodeKey,
@@ -465,6 +763,7 @@ enum PackedValueType {
     Reference {
         target: EffectiveId,
         references: Vec<ObjectReference>,
+        identity_bytes: Vec<Vec<u8>>,
         bits: u8,
     },
     Option {
@@ -489,61 +788,2551 @@ enum PackedValueType {
     },
 }
 
+impl PackedValueType {
+    fn collect_enum_declarations(&self, out: &mut Vec<filament_exact::NodeKey>) {
+        match self {
+            Self::Enum { declaration, .. } => out.push(declaration.clone()),
+            Self::Option { payload, .. }
+            | Self::Collection {
+                element: payload, ..
+            } => {
+                payload.collect_enum_declarations(out);
+            }
+            Self::Map { key, value, .. } => {
+                key.collect_enum_declarations(out);
+                value.collect_enum_declarations(out);
+            }
+            Self::Boolean
+            | Self::Binary64
+            | Self::Dynamic(_)
+            | Self::Integer { .. }
+            | Self::Reference { .. } => {}
+        }
+    }
+
+    fn dynamic<E>(
+        value_type: &StorageBox<ValueType>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, PackedLayoutBuildError<E>> {
+        meter().map_err(PackedLayoutBuildError::Meter)?;
+        // A dynamic descriptor retains the admitted field type owner. Copying
+        // it here duplicates a variable-size type tree and makes layout
+        // construction depend on the caller's per-run storage budget.
+        Ok(Self::Dynamic(value_type.clone()))
+    }
+
+    fn requires_payload(&self) -> bool {
+        match self {
+            Self::Dynamic(_) => true,
+            Self::Option { payload, .. } => payload.requires_payload(),
+            Self::Collection { element, .. } => element.requires_payload(),
+            Self::Map { key, value, .. } => key.requires_payload() || value.requires_payload(),
+            _ => false,
+        }
+    }
+
+    fn has_reference_fields(&self) -> bool {
+        match self {
+            Self::Reference { .. } => true,
+            // The dynamic codec can contain references at any nested depth;
+            // conservatively advertise capability unless checked descriptors
+            // prove otherwise.
+            Self::Dynamic(_) => true,
+            Self::Option { payload, .. } => payload.has_reference_fields(),
+            Self::Collection { element, .. } => element.has_reference_fields(),
+            Self::Map { key, value, .. } => {
+                key.has_reference_fields() || value.has_reference_fields()
+            }
+            _ => false,
+        }
+    }
+
+    fn pack_no_storage(
+        &self,
+        value: &Value,
+        writer: &mut BitWriter,
+        bounds: &Bounds,
+    ) -> Result<Option<()>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain);
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        match (self, value) {
+            (Self::Dynamic(_), _) => return Ok(None),
+            (Self::Boolean, Value::Boolean(value)) => writer.write_bit(*value),
+            (Self::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
+                writer.write(value.bits(), 64);
+            }
+            (
+                Self::Integer {
+                    lower, upper, bits, ..
+                },
+                Value::Integer(value),
+            ) => {
+                if value < &**lower || value > &**upper {
+                    return Ok(None);
+                }
+                let offset = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Subtract(value, lower),
+                    None,
+                    bounds,
+                ))
+                .map_err(|stop| match stop {
+                    Stop::Physical(PhysicalStop::Allocation { .. }) => {
+                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                    }
+                    stop => RowLayoutError::stopped(stop),
+                })?;
+                let Some(offset) = offset.to_u64() else {
+                    return Ok(None);
+                };
+                writer.write(offset, *bits);
+            }
+            (Self::Enum { variants, bits, .. }, Value::Enum(value)) => {
+                let Some(rank) = variants
+                    .iter()
+                    .position(|variant| *variant == *value.variant())
+                    .filter(|rank| u32::try_from(*rank).ok() == Some(value.rank()))
+                else {
+                    return Ok(None);
+                };
+                writer.write(rank as u64, *bits);
+            }
+            (
+                Self::Reference {
+                    references, bits, ..
+                },
+                Value::Reference(value),
+            ) => {
+                let Some(rank) = references.iter().position(|reference| reference == value) else {
+                    return Ok(None);
+                };
+                writer.write(rank as u64, *bits);
+            }
+            (
+                Self::Option {
+                    payload,
+                    payload_type,
+                },
+                Value::Option(value),
+            ) if value.payload_type() == &**payload_type => match value.payload() {
+                Some(value) => {
+                    writer.write(2, 2);
+                    return payload.pack_no_storage(value, writer, bounds);
+                }
+                None => {
+                    writer.write(1, 2);
+                    let Some(width) = payload.bit_len() else {
+                        return Ok(None);
+                    };
+                    writer.write_zeroes(width);
+                }
+            },
+            (
+                Self::Collection {
+                    kind,
+                    minimum,
+                    maximum,
+                    length_bits,
+                    element,
+                    collection_type,
+                },
+                Value::Collection(value),
+            ) if value.collection_type() == &**collection_type
+                && value.collection_type().kind() == *kind =>
+            {
+                let count = u64::try_from(value.elements().len()).unwrap_or(u64::MAX);
+                if count < *minimum || count > *maximum {
+                    return Ok(None);
+                }
+                writer.write(count, *length_bits);
+                for item in value.elements() {
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
+                    if element.pack_no_storage(item, writer, bounds)?.is_none() {
+                        return Ok(None);
+                    }
+                }
+                let Some(padding) = usize::try_from(*maximum)
+                    .ok()
+                    .and_then(|maximum| maximum.checked_sub(value.elements().len()))
+                    .and_then(|unused| unused.checked_mul(element.bit_len()?))
+                else {
+                    return Ok(None);
+                };
+                writer.write_zeroes(padding);
+            }
+            (
+                Self::Map {
+                    minimum,
+                    maximum,
+                    length_bits,
+                    key,
+                    value: item_type,
+                    map_type,
+                },
+                Value::Map(value),
+            ) if value.map_type() == &**map_type => {
+                let entries = value.entries();
+                let count = u64::try_from(entries.len()).unwrap_or(u64::MAX);
+                if count < *minimum || count > *maximum {
+                    return Ok(None);
+                }
+                let mut order = Vec::<usize>::new();
+                order
+                    .try_reserve_exact(entries.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                for index in 0..entries.len() {
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
+                    let mut insert_at = order.len();
+                    for (candidate_position, candidate) in order.iter().copied().enumerate() {
+                        let ordering = filament_exact::compare_keys_bounded(
+                            &entries[index].0,
+                            &entries[candidate].0,
+                            bounds,
+                        )
+                        .map_err(|stop| match stop {
+                            Stop::Physical(PhysicalStop::Allocation { .. }) => {
+                                RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                            }
+                            stop => RowLayoutError::stopped(stop),
+                        })?
+                        .ok_or_else(invalid)?;
+                        if ordering == Ordering::Equal {
+                            return Ok(None);
+                        }
+                        if ordering == Ordering::Less {
+                            insert_at = candidate_position;
+                            break;
+                        }
+                    }
+                    order.insert(insert_at, index);
+                }
+                writer.write(count, *length_bits);
+                for index in order {
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
+                    if key
+                        .pack_no_storage(&entries[index].0, writer, bounds)?
+                        .is_none()
+                        || item_type
+                            .pack_no_storage(&entries[index].1, writer, bounds)?
+                            .is_none()
+                    {
+                        return Ok(None);
+                    }
+                }
+                let Some(padding) = usize::try_from(*maximum)
+                    .ok()
+                    .and_then(|maximum| maximum.checked_sub(entries.len()))
+                    .and_then(|unused| {
+                        key.bit_len()?
+                            .checked_add(item_type.bit_len()?)?
+                            .checked_mul(unused)
+                    })
+                else {
+                    return Ok(None);
+                };
+                writer.write_zeroes(padding);
+            }
+            _ => return Ok(None),
+        }
+        Ok((!writer.failed).then_some(()))
+    }
+}
+
+fn checked_type_has_references(
+    value_type: &ValueType,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    bounds: &Bounds,
+) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+    use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+    use filament_semantic_value::declaration::CompositeShape;
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    pending
+        .try_reserve(1)
+        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+    pending.push(value_type);
+    while let Some(current) = pending.pop() {
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        match current {
+            ValueType::Reference(_) => return Ok(true),
+            ValueType::Option(inner) => {
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(inner.payload());
+            }
+            ValueType::Collection(collection) => {
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(collection.element());
+            }
+            ValueType::Map(map) => {
+                pending
+                    .try_reserve(2)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(map.key());
+                pending.push(map.values());
+            }
+            ValueType::Composite(key) => {
+                if visited.contains(key) {
+                    continue;
+                }
+                let Some(declaration) = types
+                    .composites()
+                    .find(|declaration| declaration.key() == *key)
+                else {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                };
+                let count = match declaration.shape() {
+                    CompositeShape::Record(fields) => fields.len(),
+                    CompositeShape::Tuple(fields) => fields.len(),
+                    CompositeShape::Union(members) => members
+                        .iter()
+                        .try_fold(0usize, |count, member| {
+                            count.checked_add(member.positions().len())
+                        })
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?,
+                };
+                pending
+                    .try_reserve(count)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                visited
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                visited.push(key.clone());
+                match declaration.shape() {
+                    CompositeShape::Record(fields) => {
+                        pending.extend(fields.iter().map(|field| field.value_type()));
+                    }
+                    CompositeShape::Tuple(fields) => pending.extend(fields.iter()),
+                    CompositeShape::Union(members) => {
+                        for member in members {
+                            pending.extend(member.positions());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+fn checked_type_owner_facts(
+    value_type: &ValueType,
+    system: &ModelSystem<'_>,
+    bounds: &Bounds,
+    declarations: &mut Vec<filament_exact::NodeKey>,
+    references: &mut Vec<PreparedReferenceUniverse>,
+) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+    use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+    use filament_semantic_value::declaration::CompositeShape;
+
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    pending
+        .try_reserve(1)
+        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+    pending.push(value_type);
+    while let Some(current) = pending.pop() {
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        match current {
+            ValueType::Enum(shape) => {
+                let mut variants = shape.variants();
+                let Some(first) = variants.next() else {
+                    continue;
+                };
+                let owner = first.owner();
+                if variants.any(|variant| variant.owner() != owner) {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if !declarations.iter().any(|known| known == owner) {
+                    declarations
+                        .try_reserve(1)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    declarations.push(owner.clone());
+                }
+            }
+            ValueType::Option(inner) => {
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(inner.payload());
+            }
+            ValueType::Collection(collection) => {
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(collection.element());
+            }
+            ValueType::Map(map) => {
+                pending
+                    .try_reserve(2)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                pending.push(map.key());
+                pending.push(map.values());
+            }
+            ValueType::Reference(target) => {
+                let key = system
+                    .declaration_key_of_type(target)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let (effective, universe) = system
+                    .model
+                    .reference_components(&key)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if effective != target {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let root = universe
+                    .root_types
+                    .first()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if let Some(existing) = references.iter().find(|known| &known.declared == target) {
+                    if !matches!(&existing.root, ReferenceUniverseRoot::Model(known) if known == root.original())
+                    {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                } else {
+                    let identity = universe
+                        .identity_view()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let bytes = PackedLayout::model_universe_identity_bytes(
+                        identity,
+                        root.original(),
+                        bounds,
+                    )?;
+                    references
+                        .try_reserve(1)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    references.push(PreparedReferenceUniverse {
+                        declared: target.clone(),
+                        target: target.clone(),
+                        root: ReferenceUniverseRoot::Model(root.original().clone()),
+                        bytes,
+                    });
+                    for candidate in system.types.object_types() {
+                        let actual = candidate.key_ref();
+                        if actual == target
+                            || !system
+                                .types
+                                .conforms_bounded(actual, target, bounds)
+                                .map_err(RowLayoutError::stopped)?
+                        {
+                            continue;
+                        }
+                        let Some(key) = system.declaration_key_of_type(actual) else {
+                            continue;
+                        };
+                        let Some((effective, actual_universe)) =
+                            system.model.reference_components(&key)
+                        else {
+                            continue;
+                        };
+                        if effective != actual || actual_universe != universe {
+                            continue;
+                        }
+                        references
+                            .try_reserve(1)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                        references.push(PreparedReferenceUniverse {
+                            declared: target.clone(),
+                            target: actual.clone(),
+                            root: ReferenceUniverseRoot::Model(root.original().clone()),
+                            bytes: PackedLayout::model_universe_identity_bytes(
+                                universe.identity_view().map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?,
+                                root.original(),
+                                bounds,
+                            )?,
+                        });
+                    }
+                }
+            }
+            ValueType::Composite(key) if !visited.contains(key) => {
+                let declaration = system
+                    .types
+                    .composites()
+                    .find(|declaration| declaration.key() == *key)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let count = match declaration.shape() {
+                    CompositeShape::Record(fields) => fields.len(),
+                    CompositeShape::Tuple(fields) => fields.len(),
+                    CompositeShape::Union(members) => members
+                        .iter()
+                        .try_fold(0usize, |count, member| {
+                            count.checked_add(member.positions().len())
+                        })
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?,
+                };
+                pending
+                    .try_reserve(count)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                visited
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                visited.push(key.clone());
+                match declaration.shape() {
+                    CompositeShape::Record(fields) => {
+                        pending.extend(fields.iter().map(|field| field.value_type()));
+                    }
+                    CompositeShape::Tuple(fields) => pending.extend(fields.iter()),
+                    CompositeShape::Union(members) => {
+                        for member in members {
+                            pending.extend(member.positions());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 impl PackedLayout {
+    fn from_model_system(
+        system: &ModelSystem<'_>,
+        bounds: &Bounds,
+    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let stopped = || RowLayoutError::new(RowLayoutErrorCode::Stopped);
+        let allocation = || RowLayoutError::new(RowLayoutErrorCode::Allocation);
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+
+        let mut populations = Vec::new();
+        populations
+            .try_reserve_exact(system.populations.len())
+            .map_err(|_| allocation())?;
+        let mut bit_len = 0usize;
+        let mut has_reference_fields = false;
+        for population in &system.populations {
+            bounds.poll().map_err(|_| stopped())?;
+            let objects = system.universes.get(&population.key).ok_or_else(invalid)?;
+            let mut packed_objects = Vec::new();
+            packed_objects
+                .try_reserve_exact(objects.len())
+                .map_err(|_| allocation())?;
+            for object_name in objects {
+                bounds.poll().map_err(|_| stopped())?;
+                let mut variants = Vec::new();
+                variants
+                    .try_reserve_exact(population.member_types.len())
+                    .map_err(|_| allocation())?;
+                for type_key in &population.member_types {
+                    bounds.poll().map_err(|_| stopped())?;
+                    let declared = system.fields.get(type_key).ok_or_else(invalid)?;
+                    let mut fields = Vec::new();
+                    fields
+                        .try_reserve_exact(declared.len())
+                        .map_err(|_| allocation())?;
+                    let mut variant_bits = 0usize;
+                    for field in declared.iter() {
+                        bounds.poll().map_err(|_| stopped())?;
+                        has_reference_fields |=
+                            checked_type_has_references(&field.value_type, system.types, bounds)?;
+                        let value = match &*field.value_type {
+                            ValueType::Boolean => PackedValueType::Boolean,
+                            ValueType::Float(float) if float.width() == IeeeWidth::Binary64 => {
+                                PackedValueType::Binary64
+                            }
+                            _ => PackedValueType::Dynamic(field.value_type.clone()),
+                        };
+                        let packed = PackedField {
+                            key: field.key.clone(),
+                            optional: field.optional,
+                            value,
+                        };
+                        variant_bits = variant_bits
+                            .checked_add(packed.bit_len().ok_or_else(invalid)?)
+                            .ok_or_else(invalid)?;
+                        fields.push(packed);
+                    }
+                    variants.push(PackedObjectType {
+                        identity: type_key.clone(),
+                        fields,
+                        bit_len: variant_bits,
+                    });
+                }
+                let type_bits = bits_for_count(variants.len()).unwrap_or(0);
+                let payload_bits = variants
+                    .iter()
+                    .map(|variant| variant.bit_len)
+                    .max()
+                    .unwrap_or(0);
+                bit_len = bit_len
+                    .checked_add(1)
+                    .and_then(|value| value.checked_add(usize::from(type_bits)))
+                    .and_then(|value| value.checked_add(payload_bits))
+                    .ok_or_else(invalid)?;
+                packed_objects.push(PackedObject {
+                    key: object_name.clone(),
+                    variants,
+                    type_bits,
+                    payload_bits,
+                });
+            }
+            populations.push(PackedPopulation {
+                key: population.key.clone(),
+                objects: packed_objects,
+            });
+        }
+
+        let mut object_count = 0usize;
+        let mut field_count = 0usize;
+        for population in &populations {
+            for object in &population.objects {
+                for variant in &object.variants {
+                    let domain = system
+                        .model
+                        .reference_components(&variant.identity)
+                        .ok_or_else(invalid)?;
+                    let Some(root) = domain.1.root_types.first() else {
+                        return Err(invalid());
+                    };
+                    object_count = object_count.checked_add(1).ok_or_else(invalid)?;
+                    field_count = field_count
+                        .checked_add(variant.fields.len())
+                        .ok_or_else(invalid)?;
+                    let _ = root;
+                }
+            }
+        }
+        let mut object_slots = HashMap::new();
+        object_slots
+            .try_reserve(object_count)
+            .map_err(|_| allocation())?;
+        let mut field_descriptors = Vec::new();
+        field_descriptors
+            .try_reserve_exact(field_count)
+            .map_err(|_| allocation())?;
+        let mut field_lookup = HashMap::new();
+        field_lookup
+            .try_reserve(field_count)
+            .map_err(|_| allocation())?;
+        let object_descriptor_count = populations
+            .iter()
+            .try_fold(0usize, |count, population| {
+                count.checked_add(population.objects.len())
+            })
+            .ok_or_else(invalid)?;
+        let mut object_descriptors = Vec::new();
+        object_descriptors
+            .try_reserve_exact(object_descriptor_count)
+            .map_err(|_| allocation())?;
+        let mut object_bit_offset = 0usize;
+        for (population_index, population) in populations.iter().enumerate() {
+            for (object_index, object) in population.objects.iter().enumerate() {
+                let object_ordinal =
+                    u32::try_from(object_descriptors.len()).map_err(|_| invalid())?;
+                object_descriptors.push(PackedObjectDescriptor {
+                    population: population_index,
+                    object: object_index,
+                    bit_offset: object_bit_offset,
+                });
+                for (variant_index, variant) in object.variants.iter().enumerate() {
+                    let (effective, universe) = system
+                        .model
+                        .reference_components(&variant.identity)
+                        .ok_or_else(invalid)?;
+                    let root = universe.root_types.first().ok_or_else(invalid)?;
+                    let original = root.original();
+                    let object_identity = PackedObjectIdentity::from_domain(
+                        &population.key,
+                        &object.key,
+                        effective,
+                        original.package(),
+                        original.node(),
+                    );
+                    if object_slots
+                        .insert(
+                            object_identity.clone(),
+                            PackedObjectSlot {
+                                population: population_index,
+                                object: object_index,
+                                ordinal: object_ordinal,
+                            },
+                        )
+                        .is_some()
+                    {
+                        return Err(invalid());
+                    }
+                    let mut field_bit_offset = object_bit_offset
+                        .checked_add(1)
+                        .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                        .ok_or_else(invalid)?;
+                    for (field_index, field) in variant.fields.iter().enumerate() {
+                        let ordinal =
+                            u32::try_from(field_descriptors.len()).map_err(|_| invalid())?;
+                        let bit_len = field.bit_len().ok_or_else(invalid)?;
+                        if field_lookup
+                            .insert((object_identity.clone(), field.key.clone()), ordinal)
+                            .is_some()
+                        {
+                            return Err(invalid());
+                        }
+                        field_descriptors.push(PackedFieldDescriptor {
+                            population: population_index,
+                            object: object_index,
+                            variant: variant_index,
+                            field: field_index,
+                            object_bit_offset,
+                            bit_offset: field_bit_offset,
+                            bit_len,
+                        });
+                        field_bit_offset =
+                            field_bit_offset.checked_add(bit_len).ok_or_else(invalid)?;
+                    }
+                }
+                object_bit_offset = object_bit_offset
+                    .checked_add(1)
+                    .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                    .and_then(|offset| offset.checked_add(object.payload_bits))
+                    .ok_or_else(invalid)?;
+            }
+        }
+        let row_bytes = packed_word_count(bit_len)
+            .and_then(|words| words.checked_mul(8))
+            .ok_or_else(invalid)?;
+        let (row, payload_issuer) = PayloadIssuer::try_packed(row_bytes, bit_len)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        let count = system.types.composites().count();
+        let composites = if count == 0 {
+            CompositeDescriptors::default()
+        } else {
+            CompositeDescriptors::for_system(system).ok_or_else(invalid)?
+        };
+        let mut composite_record_bases = HashMap::new();
+        composite_record_bases
+            .try_reserve(count)
+            .map_err(|_| allocation())?;
+        let mut composite_node_bytes = Vec::new();
+        composite_node_bytes
+            .try_reserve_exact(count)
+            .map_err(|_| allocation())?;
+        let mut next_composite_field =
+            u32::try_from(field_descriptors.len()).map_err(|_| invalid())?;
+        for (declaration, shape) in composites.iter() {
+            bounds.poll().map_err(|_| stopped())?;
+            if let PackedCompositeShape::Record(fields) = shape {
+                composite_record_bases.insert(declaration.clone(), next_composite_field);
+                next_composite_field = next_composite_field
+                    .checked_add(u32::try_from(fields.len()).map_err(|_| invalid())?)
+                    .ok_or_else(invalid)?;
+            }
+            let bytes = Self::node_identity_bytes(&declaration, bounds)?;
+            composite_node_bytes.push((declaration, bytes));
+        }
+        let mut enum_declarations = Vec::new();
+        let mut reference_universes = Vec::new();
+        for declared_fields in system.fields.values() {
+            for field in declared_fields.iter() {
+                checked_type_owner_facts(
+                    &field.value_type,
+                    system,
+                    bounds,
+                    &mut enum_declarations,
+                    &mut reference_universes,
+                )?;
+            }
+        }
+        let mut enum_family_bytes = Vec::new();
+        enum_family_bytes
+            .try_reserve_exact(enum_declarations.len())
+            .map_err(|_| allocation())?;
+        for declaration in enum_declarations {
+            enum_family_bytes.push((
+                declaration.clone(),
+                Self::node_identity_bytes(&declaration, bounds)?,
+            ));
+        }
+        let schema = SharedArc::try_new(PackedSchema {
+            populations,
+            population_references: BTreeMap::new(),
+            object_slots,
+            object_descriptors,
+            field_descriptors,
+            field_lookup,
+            composites,
+            composite_node_bytes,
+            enum_family_bytes,
+            reference_universes,
+            composite_record_bases,
+            row,
+            payload_issuer,
+            bit_len,
+            has_reference_fields,
+            model_owner: Arc::clone(&system.observation_owner),
+        })
+        .map_err(|_| allocation())?;
+        Ok(Self {
+            schema,
+            probe: None,
+        })
+    }
+
+    fn row_error(
+        error: fsl_eval_kernel::row_view::RowReadError,
+    ) -> super::super::runtime_contract::RowLayoutError {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::RowReadError;
+        let code = match error {
+            RowReadError::InvalidSchema => RowLayoutErrorCode::InvalidSchema,
+            RowReadError::InvalidLength | RowReadError::OutOfBounds => {
+                RowLayoutErrorCode::InvalidLength
+            }
+            RowReadError::NonCanonicalPadding => RowLayoutErrorCode::NonCanonicalPadding,
+            RowReadError::WrongSchema => RowLayoutErrorCode::WrongSchema,
+        };
+        RowLayoutError::new(code)
+    }
+
+    pub(super) fn node_identity_bytes(
+        key: &filament_exact::NodeKey,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let fail = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        let pending_allocation = |count: usize| {
+            count
+                .checked_mul(std::mem::size_of::<filament_exact::NodeKeyView<'_>>())
+                .map_or_else(
+                    || RowLayoutError::new(RowLayoutErrorCode::InvalidLength),
+                    Self::row_identity_allocation,
+                )
+        };
+        let mut pending = Vec::new();
+        pending.try_reserve(1).map_err(|_| pending_allocation(1))?;
+        pending.push(key.view());
+        let mut max_bytes = 0_u64;
+        while let Some(view) = pending.pop() {
+            bounds.poll().map_err(RowLayoutError::stopped)?;
+            max_bytes = max_bytes
+                .checked_add(128)
+                .and_then(|size| {
+                    size.checked_add(u64::try_from(view.package().len()).ok()?.checked_mul(6)?)
+                })
+                .ok_or_else(fail)?;
+            for segment in view.path() {
+                bounds.poll().map_err(RowLayoutError::stopped)?;
+                max_bytes = max_bytes.checked_add(8).ok_or_else(fail)?;
+                if let filament_exact::PathSegmentView::Text(text) = segment {
+                    max_bytes = max_bytes
+                        .checked_add(
+                            u64::try_from(text.len())
+                                .ok()
+                                .and_then(|size| size.checked_mul(6))
+                                .ok_or_else(fail)?,
+                        )
+                        .ok_or_else(fail)?;
+                } else if let filament_exact::PathSegmentView::Node(child) = segment {
+                    pending
+                        .try_reserve(1)
+                        .map_err(|_| pending_allocation(pending.len() + 1))?;
+                    pending.push(child);
+                }
+            }
+        }
+        let mut bytes = Vec::new();
+        let mut writer =
+            filament_canonical::Writer::new(&mut bytes, filament_canonical::Limits::new(max_bytes));
+        fsl_foundation::node_wire::encode_node_key(key, &mut writer)
+            .map_err(Self::row_identity_encoding_error)?;
+        writer.finish().map_err(Self::row_identity_encoding_error)?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        Ok(bytes)
+    }
+
+    fn row_identity_allocation(
+        requested_bytes: usize,
+    ) -> super::super::runtime_contract::RowLayoutError {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        RowLayoutError {
+            code: RowLayoutErrorCode::Allocation,
+            stop: Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes })),
+        }
+    }
+
+    fn row_identity_encoding_error(
+        error: filament_canonical::Error,
+    ) -> super::super::runtime_contract::RowLayoutError {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        match error {
+            filament_canonical::Error::Allocation { requested } => {
+                Self::row_identity_allocation(requested)
+            }
+            filament_canonical::Error::Limit(_) => {
+                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+            }
+            _ => RowLayoutError::new(RowLayoutErrorCode::InvalidSchema),
+        }
+    }
+
+    fn model_universe_identity_bytes(
+        identity: fsl_semantics::model::key::ModelNodeIdentity<'_>,
+        key: &OriginalDeclarationKey,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let max_bytes = key
+            .package()
+            .len()
+            .checked_add(key.node().len())
+            .and_then(|length| length.checked_mul(6))
+            .and_then(|length| length.checked_add(128))
+            .and_then(|length| u64::try_from(length).ok())
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        let bytes =
+            filament_canonical::to_vec(&identity, filament_canonical::Limits::new(max_bytes))
+                .map_err(Self::row_identity_encoding_error)?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        Ok(bytes)
+    }
+
+    fn reference_identity_bytes(
+        reference: &ObjectReference,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        fn append(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            bytes
+                .try_reserve(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            bytes.extend_from_slice(value);
+            Ok(())
+        }
+
+        fn sized(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            let length = u64::try_from(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            append(bytes, &length.to_le_bytes())?;
+            append(bytes, value)
+        }
+
+        let mut bytes = Vec::new();
+        sized(&mut bytes, reference.object().as_str().as_bytes())?;
+        let universe = Self::node_identity_bytes(reference.universe().root_type(), bounds)?;
+        sized(&mut bytes, &universe)?;
+        let object_type = reference.object_type();
+        let original = object_type.original();
+        sized(&mut bytes, original.package().as_bytes())?;
+        sized(&mut bytes, original.node().as_bytes())?;
+        let owner_count = u64::try_from(object_type.owner_chain().len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        append(&mut bytes, &owner_count.to_le_bytes())?;
+        for owner in object_type.owner_chain() {
+            sized(&mut bytes, owner.package().as_bytes())?;
+            sized(&mut bytes, owner.node().as_bytes())?;
+        }
+        Ok(bytes)
+    }
+
+    fn enum_family_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
+        self.schema
+            .enum_family_bytes
+            .iter()
+            .find(|(candidate, _)| candidate == key)
+            .map(|(_, bytes)| bytes.as_slice())
+    }
+
+    fn composite_node_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
+        self.schema
+            .composite_node_bytes
+            .iter()
+            .find(|(candidate, _)| candidate == key)
+            .map(|(_, bytes)| bytes.as_slice())
+    }
+
+    fn checked_composite_prefix<'a>(
+        &self,
+        body: &'a [u8],
+        key: &filament_exact::NodeKey,
+    ) -> Result<(usize, &'a [u8]), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let mut cursor = 0usize;
+        let identity = Self::read_sized(body, &mut cursor)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        if self.composite_node_bytes(key) != Some(identity) {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+        }
+        Ok((cursor, identity))
+    }
+
+    #[cfg(test)]
+    fn payload_for_value(
+        &self,
+        value: &Value,
+        field_ordinal: u32,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
+            .map(|encoded| encoded.bytes)
+    }
+
+    #[implements("FR-1097-AC-6", "FR-1097-AC-7")]
+    fn payload_for_typed_value(
+        &self,
+        value: &Value,
+        value_type: &ValueType,
+        field_ordinal: u32,
+        bounds: &Bounds,
+    ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        if !self
+            .admits_row_value(value_type, value, bounds)
+            .map_err(RowLayoutError::stopped)?
+        {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+        }
+        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
+    }
+
+    #[implements("FR-1097-AC-6", "FR-1097-AC-7")]
+    fn admits_row_value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+    ) -> Result<bool, Stop> {
+        if value_type.admits(value, bounds)? {
+            return Ok(true);
+        }
+        // Exact checks limits even when the effective type differs. Only the
+        // model's prepared conformance relation can authorize that difference.
+        Ok(match (value_type, value) {
+            (ValueType::Reference(target), Value::Reference(reference)) => {
+                self.schema.reference_universes.iter().any(|known| {
+                    &known.declared == target && &known.target == reference.object_type()
+                })
+            }
+            // Unlike options and collections, Exact recursively tests map entries
+            // for exact membership. Keep the declared shape and cardinality, then
+            // allow model conformance at each reference leaf.
+            (ValueType::Map(expected), Value::Map(map)) if &**expected == map.map_type() => {
+                let Ok(count) = u64::try_from(map.entries().len()) else {
+                    return Ok(false);
+                };
+                if expected
+                    .bound()
+                    .is_some_and(|bound| bound.violation(count).is_some())
+                {
+                    return Ok(false);
+                }
+                for (key, mapped) in map.entries() {
+                    if !self.admits_row_value(expected.key(), key, bounds)?
+                        || !self.admits_row_value(expected.values(), mapped, bounds)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            _ => false,
+        })
+    }
+
+    fn payload_for_value_in_context(
+        &self,
+        value: &Value,
+        field_ordinal: u32,
+        bounds: &Bounds,
+        normalize_decimal: bool,
+    ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+
+        fn append(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            bytes
+                .try_reserve(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            bytes.extend_from_slice(value);
+            Ok(())
+        }
+
+        fn sized(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            let length = u64::try_from(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            append(bytes, &length.to_le_bytes())?;
+            append(bytes, value)
+        }
+
+        fn byte(bytes: &mut Vec<u8>, value: u8) -> Result<(), RowLayoutError> {
+            append(bytes, &[value])
+        }
+
+        fn node_identity_bytes(
+            key: &filament_exact::NodeKey,
+            bounds: &Bounds,
+        ) -> Result<Vec<u8>, RowLayoutError> {
+            PackedLayout::node_identity_bytes(key, bounds)
+        }
+
+        fn check_text_bounds(bounds: &Bounds, text: &str) -> Result<(), RowLayoutError> {
+            let limits = bounds.limits();
+            let bytes = u64::try_from(text.len()).map_err(|_| {
+                RowLayoutError::stopped(Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::TextInputBytes,
+                    bound: limits.text_input_bytes,
+                    needed: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+            if bytes > limits.text_input_bytes {
+                return Err(RowLayoutError::stopped(Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::TextInputBytes,
+                    bound: limits.text_input_bytes,
+                    needed: filament_exact::Needed::Exact(bytes),
+                }));
+            }
+            Ok(())
+        }
+
+        fn integer(
+            bytes: &mut Vec<u8>,
+            value: &Integer,
+            bounds: &Bounds,
+        ) -> Result<(), RowLayoutError> {
+            let mut spelling = Vec::new();
+            value
+                .write_canonical_decimal(&mut spelling, bounds)
+                .map_err(|stop| match stop {
+                    Stop::Physical(PhysicalStop::Allocation { .. }) => {
+                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                    }
+                    _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
+                })?;
+            sized(bytes, &spelling)
+        }
+
+        fn node(
+            bytes: &mut Vec<u8>,
+            key: &filament_exact::NodeKey,
+            bounds: &Bounds,
+        ) -> Result<(), RowLayoutError> {
+            let identity = node_identity_bytes(key, bounds)?;
+            sized(bytes, &identity)
+        }
+
+        let mut encoded = EncodedPayload::default();
+        append(&mut encoded.bytes, &field_ordinal.to_le_bytes())?;
+        match value {
+            Value::Boolean(value) => {
+                byte(&mut encoded.bytes, 1)?;
+                byte(&mut encoded.bytes, u8::from(*value))?;
+            }
+            Value::Float(value) => {
+                byte(&mut encoded.bytes, 2)?;
+                match value.width() {
+                    IeeeWidth::Binary32 => {
+                        byte(&mut encoded.bytes, 4)?;
+                        let bits = u32::try_from(value.bits())
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                        append(&mut encoded.bytes, &bits.to_le_bytes())?;
+                    }
+                    IeeeWidth::Binary64 => {
+                        byte(&mut encoded.bytes, 8)?;
+                        append(&mut encoded.bytes, &value.bits().to_le_bytes())?;
+                    }
+                }
+            }
+            Value::Integer(value) => {
+                byte(&mut encoded.bytes, 3)?;
+                integer(&mut encoded.bytes, value, bounds)?;
+            }
+            Value::Rational(value) => {
+                byte(&mut encoded.bytes, 4)?;
+                integer(&mut encoded.bytes, value.numerator(), bounds)?;
+                integer(&mut encoded.bytes, value.denominator(), bounds)?;
+            }
+            Value::Decimal(value) => {
+                let representation = if normalize_decimal {
+                    value.normalized()
+                } else {
+                    value.representation()
+                };
+                byte(&mut encoded.bytes, 5)?;
+                integer(&mut encoded.bytes, representation.coefficient(), bounds)?;
+                append(&mut encoded.bytes, &representation.scale().to_le_bytes())?;
+            }
+            Value::Quantity(value) => {
+                byte(&mut encoded.bytes, 6)?;
+                integer(&mut encoded.bytes, value.magnitude().numerator(), bounds)?;
+                integer(&mut encoded.bytes, value.magnitude().denominator(), bounds)?;
+                // The checked dynamic descriptor owns the exact UnitId. The
+                // type admission above has already matched the value's unit;
+                // retaining it again in payload bytes would erase the typed
+                // loan at read time and duplicate the same identity.
+            }
+            Value::Text(value) => {
+                // Exact admission measures the source and normalized text separately.
+                byte(&mut encoded.bytes, 7)?;
+                sized(&mut encoded.bytes, value.retained().as_bytes())?;
+            }
+            Value::String(value) => {
+                check_text_bounds(bounds, value.as_str())?;
+                byte(&mut encoded.bytes, 8)?;
+                sized(&mut encoded.bytes, value.as_str().as_bytes())?;
+            }
+            Value::Bytes(value) => {
+                byte(&mut encoded.bytes, 18)?;
+                sized(&mut encoded.bytes, value.as_slice())?;
+            }
+            Value::JsonObject(value) => {
+                check_text_bounds(bounds, value.canonical_text())?;
+                byte(&mut encoded.bytes, 19)?;
+                sized(&mut encoded.bytes, value.canonical_text().as_bytes())?;
+            }
+            Value::ClockReference(value) => {
+                encoded
+                    .clocks
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                encoded.clocks.push((0, value.universe().clone()));
+                check_text_bounds(bounds, value.text())?;
+                byte(&mut encoded.bytes, 20)?;
+                node(&mut encoded.bytes, value.universe().root_type(), bounds)?;
+                sized(&mut encoded.bytes, value.text().as_bytes())?;
+            }
+            Value::Uuid(value) => {
+                byte(&mut encoded.bytes, 9)?;
+                append(&mut encoded.bytes, &value.octets())?;
+            }
+            Value::Timestamp(value) => {
+                byte(&mut encoded.bytes, 10)?;
+                append(&mut encoded.bytes, &value.nanoseconds().to_le_bytes())?;
+            }
+            Value::Enum(value) => {
+                byte(&mut encoded.bytes, 11)?;
+                append(&mut encoded.bytes, &value.rank().to_le_bytes())?;
+                let family = self
+                    .enum_family_bytes(value.variant().owner())
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                sized(&mut encoded.bytes, &family)?;
+                sized(&mut encoded.bytes, value.variant().case().as_bytes())?;
+            }
+            Value::Reference(value) => {
+                byte(&mut encoded.bytes, 12)?;
+                append(
+                    &mut encoded.bytes,
+                    &Self::reference_identity_bytes(value, bounds)?,
+                )?;
+            }
+            Value::Option(value) => {
+                byte(&mut encoded.bytes, 13)?;
+                match value.payload() {
+                    Some(payload) => {
+                        byte(&mut encoded.bytes, 1)?;
+                        let nested = self.payload_for_value_in_context(
+                            payload,
+                            field_ordinal,
+                            bounds,
+                            normalize_decimal,
+                        )?;
+                        encoded.append_child(nested)?;
+                    }
+                    None => byte(&mut encoded.bytes, 0)?,
+                }
+            }
+            Value::Composite(value) => {
+                let shape = self
+                    .composite_shape(value.declaration())
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                match shape {
+                    PackedCompositeShape::Record(fields) => {
+                        if fields.len() != value.slots().len() {
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                        }
+                        for (field, slot) in fields.iter().zip(value.slots()) {
+                            if field.presence() == filament_exact::Presence::Required
+                                && !matches!(slot, FieldValue::Present(_))
+                            {
+                                return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                            }
+                        }
+                        byte(&mut encoded.bytes, 14)?;
+                        node(&mut encoded.bytes, value.declaration(), bounds)?;
+                        let count = u64::try_from(value.slots().len())
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                        append(&mut encoded.bytes, &count.to_le_bytes())?;
+                        for slot in value.slots() {
+                            match slot {
+                                FieldValue::Absent => byte(&mut encoded.bytes, 0)?,
+                                FieldValue::Null => byte(&mut encoded.bytes, 1)?,
+                                FieldValue::Present(payload) => {
+                                    byte(&mut encoded.bytes, 2)?;
+                                    let nested = self.payload_for_value_in_context(
+                                        payload,
+                                        field_ordinal,
+                                        bounds,
+                                        normalize_decimal,
+                                    )?;
+                                    encoded.append_child(nested)?;
+                                }
+                            }
+                        }
+                    }
+                    PackedCompositeShape::Tuple(fields) => {
+                        if fields.len() != value.slots().len()
+                            || value
+                                .slots()
+                                .iter()
+                                .any(|slot| !matches!(slot, FieldValue::Present(_)))
+                        {
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                        }
+                        byte(&mut encoded.bytes, 17)?;
+                        node(&mut encoded.bytes, value.declaration(), bounds)?;
+                        let count = u64::try_from(value.slots().len())
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                        append(&mut encoded.bytes, &count.to_le_bytes())?;
+                        for slot in value.slots() {
+                            match slot {
+                                FieldValue::Present(payload) => {
+                                    byte(&mut encoded.bytes, 2)?;
+                                    let nested = self.payload_for_value_in_context(
+                                        payload,
+                                        field_ordinal,
+                                        bounds,
+                                        normalize_decimal,
+                                    )?;
+                                    encoded.append_child(nested)?;
+                                }
+                                FieldValue::Absent | FieldValue::Null => {
+                                    return Err(RowLayoutError::new(
+                                        RowLayoutErrorCode::InvalidSchema,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    PackedCompositeShape::Union(_) => {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                }
+            }
+            Value::Union(value) => {
+                byte(&mut encoded.bytes, 15)?;
+                node(&mut encoded.bytes, value.declaration(), bounds)?;
+                let shape = self
+                    .composite_shape(value.declaration())
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let PackedCompositeShape::Union(members) = shape else {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                };
+                let member_ordinal = members
+                    .iter()
+                    .position(|member| member.identifier() == value.member().identifier())
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if members[member_ordinal].positions().len() != value.payload().len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let member_ordinal = u64::try_from(member_ordinal)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                append(&mut encoded.bytes, &member_ordinal.to_le_bytes())?;
+                let count = u64::try_from(value.payload().len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
+                for payload in value.payload() {
+                    let nested = self.payload_for_value_in_context(
+                        payload,
+                        field_ordinal,
+                        bounds,
+                        normalize_decimal,
+                    )?;
+                    encoded.append_child(nested)?;
+                }
+            }
+            Value::Collection(value) => {
+                byte(&mut encoded.bytes, 16)?;
+                let kind = value.collection_type().kind();
+                byte(
+                    &mut encoded.bytes,
+                    match kind {
+                        CollectionKind::Sequence => 0,
+                        CollectionKind::Set => 1,
+                        CollectionKind::OrderedSet => 2,
+                        CollectionKind::Bag => 3,
+                    },
+                )?;
+                let count = u64::try_from(value.elements().len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                if let Some(bound) = value.collection_type().bound() {
+                    if count < bound.minimum() || count > bound.maximum() {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                }
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
+                // The ordinary canonical key normalizes unordered element values.
+                let normalize_elements = normalize_decimal || !kind.is_ordered();
+                for element in value.elements() {
+                    let nested = self.payload_for_value_in_context(
+                        element,
+                        field_ordinal,
+                        bounds,
+                        normalize_elements,
+                    )?;
+                    encoded.append_child(nested)?;
+                }
+            }
+            Value::Map(value) => {
+                byte(&mut encoded.bytes, 21)?;
+                let entries = value.entries();
+                if let Some(bound) = value.map_type().bound() {
+                    let count = u64::try_from(entries.len())
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    if count < bound.minimum() || count > bound.maximum() {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                }
+                let mut order: Vec<usize> = Vec::new();
+                order
+                    .try_reserve_exact(entries.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                for index in 0..entries.len() {
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    let key = &entries[index].0;
+                    let mut position = order.len();
+                    for (candidate_position, candidate) in order.iter().copied().enumerate() {
+                        let ordering =
+                            Self::compare_map_keys_exact(key, &entries[candidate].0, bounds)?;
+                        if ordering == Ordering::Equal {
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                        }
+                        if ordering == Ordering::Less {
+                            position = candidate_position;
+                            break;
+                        }
+                    }
+                    order.insert(position, index);
+                }
+                let count = u64::try_from(order.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
+                for index in order {
+                    let (key, value) = &entries[index];
+                    let key =
+                        self.payload_for_value_in_context(key, field_ordinal, bounds, true)?;
+                    let value = self.payload_for_value_in_context(
+                        value,
+                        field_ordinal,
+                        bounds,
+                        normalize_decimal,
+                    )?;
+                    encoded.append_child(key)?;
+                    encoded.append_child(value)?;
+                }
+            }
+            Value::UnavailableSequenceOccurrence => {
+                return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+            }
+            Value::Population(_) => {
+                return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+            }
+        }
+        Ok(encoded)
+    }
+
+    fn read_u64(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
+        let end = cursor.checked_add(8)?;
+        let value = u64::from_le_bytes(bytes.get(*cursor..end)?.try_into().ok()?);
+        *cursor = end;
+        Some(value)
+    }
+
+    fn read_sized<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<&'a [u8]> {
+        let length = usize::try_from(Self::read_u64(bytes, cursor)?).ok()?;
+        let end = cursor.checked_add(length)?;
+        let value = bytes.get(*cursor..end)?;
+        *cursor = end;
+        Some(value)
+    }
+
+    fn node_end(bytes: &[u8], start: usize) -> Option<usize> {
+        let mut cursor = start;
+        let identity = Self::read_sized(bytes, &mut cursor)?;
+        if identity.is_empty() {
+            return None;
+        }
+        Some(cursor)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn read_reference_payload<'a>(
+        &'a self,
+        body: &'a [u8],
+        target: &EffectiveId,
+    ) -> Option<RowReference<'a>> {
+        let mut cursor = 0usize;
+        let object = std::str::from_utf8(Self::read_sized(body, &mut cursor)?).ok()?;
+        if object.is_empty() {
+            return None;
+        }
+        let universe = Self::read_sized(body, &mut cursor)?;
+        let known = self
+            .schema
+            .reference_universes
+            .iter()
+            .filter(|known| &known.declared == target && known.bytes.as_slice() == universe)
+            .find_map(|known| {
+                let mut cursor = cursor;
+                let package = Self::read_sized(body, &mut cursor)?;
+                let node = Self::read_sized(body, &mut cursor)?;
+                let original = known.target.original();
+                if package != original.package().as_bytes() || node != original.node().as_bytes() {
+                    return None;
+                }
+                let owner_count = usize::try_from(Self::read_u64(body, &mut cursor)?).ok()?;
+                if owner_count != known.target.owner_chain().len() {
+                    return None;
+                }
+                for owner in known.target.owner_chain() {
+                    let package = Self::read_sized(body, &mut cursor)?;
+                    let node = Self::read_sized(body, &mut cursor)?;
+                    if package != owner.package().as_bytes() || node != owner.node().as_bytes() {
+                        return None;
+                    }
+                }
+                if cursor != body.len() {
+                    return None;
+                }
+                Some(known)
+            })?;
+        let universe = known.root.borrow()?;
+        Some(
+            self.schema
+                .payload_issuer
+                .reference(object, &known.target, universe, body),
+        )
+    }
+
+    fn composite_shape(&self, key: &filament_exact::NodeKey) -> Option<&PackedCompositeShape> {
+        // Keys were prepared in the immutable environment's declaration order.
+        // Use the borrowed keys here so a read never clones a declaration key.
+        let environment = self.schema.composites.environment()?;
+        self.schema
+            .composite_node_bytes
+            .iter()
+            .zip(environment.composites())
+            .find(|((candidate, _), _)| candidate == key)
+            .map(|(_, declaration)| declaration.shape())
+    }
+
+    fn compare_map_keys_exact(
+        left: &Value,
+        right: &Value,
+        bounds: &Bounds,
+    ) -> Result<Ordering, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        filament_exact::compare_keys_bounded(left, right, bounds)
+            .map_err(|stop| match stop {
+                Stop::Physical(PhysicalStop::Allocation { .. }) => {
+                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                }
+                _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
+            })?
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+    }
+
+    fn payload_value<'a>(
+        &'a self,
+        loans: ClockLoans<'a>,
+        payload: &'a [u8],
+        expected: &'a ValueType,
+    ) -> Result<
+        fsl_eval_kernel::row_view::ValueRef<'a>,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::ValueRef;
+        let fail = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        let body = payload.get(4..).ok_or_else(fail)?;
+        let (tag, body) = body.split_first().ok_or_else(fail)?;
+        match (*tag, expected) {
+            (22, ValueType::Option(_)) if body.is_empty() => Ok(ValueRef::Null),
+            (1, ValueType::Boolean) => match body.first() {
+                Some(0) if body.len() == 1 => Ok(ValueRef::Bool(false)),
+                Some(1) if body.len() == 1 => Ok(ValueRef::Bool(true)),
+                _ => Err(fail()),
+            },
+            (2, ValueType::Float(float)) if float.width() == IeeeWidth::Binary32 => {
+                let width = *body.first().ok_or_else(fail)?;
+                if width != 4 {
+                    return Err(fail());
+                }
+                let bits: [u8; 4] = body
+                    .get(1..5)
+                    .ok_or_else(fail)?
+                    .try_into()
+                    .map_err(|_| fail())?;
+                if body.len() != 5 {
+                    return Err(fail());
+                }
+                Ok(ValueRef::Binary32Bits(u32::from_le_bytes(bits)))
+            }
+            (2, ValueType::Float(float)) if float.width() == IeeeWidth::Binary64 => {
+                let width = *body.first().ok_or_else(fail)?;
+                if width != 8 {
+                    return Err(fail());
+                }
+                let bits: [u8; 8] = body
+                    .get(1..9)
+                    .ok_or_else(fail)?
+                    .try_into()
+                    .map_err(|_| fail())?;
+                if body.len() != 9 {
+                    return Err(fail());
+                }
+                Ok(ValueRef::Binary64Bits(u64::from_le_bytes(bits)))
+            }
+            (3, ValueType::Integer | ValueType::Int(_)) => {
+                let mut cursor = 0usize;
+                let integer = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                let spelling = std::str::from_utf8(integer).map_err(|_| fail())?;
+                if !canonical_integer_spelling(spelling) {
+                    return Err(fail());
+                }
+                // Exact checked the interval under the writer’s bounds before publication.
+                // Reconstructing an arbitrary-precision integer here would allocate on read.
+                Ok(ValueRef::Integer(integer))
+            }
+            (4, ValueType::Rational(_)) => {
+                let mut cursor = 0usize;
+                let numerator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let denominator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                Ok(ValueRef::Rational {
+                    numerator,
+                    denominator,
+                })
+            }
+            (5, ValueType::Decimal(_)) => {
+                let mut cursor = 0usize;
+                let coefficient = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let scale: [u8; 4] = body
+                    .get(cursor..cursor.checked_add(4).ok_or_else(fail)?)
+                    .ok_or_else(fail)?
+                    .try_into()
+                    .map_err(|_| fail())?;
+                cursor = cursor.checked_add(4).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                let scale = u32::from_le_bytes(scale);
+                Ok(ValueRef::Decimal { coefficient, scale })
+            }
+            (
+                6,
+                ValueType::Quantity(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::CarriedQuantity(_),
+            ) => {
+                let mut cursor = 0usize;
+                let numerator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let denominator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                let unit_identity = match expected {
+                    ValueType::Quantity(unit) => unit,
+                    ValueType::BoundedQuantity(quantity) => quantity.unit(),
+                    ValueType::CarriedQuantity(quantity) => quantity.unit(),
+                    _ => return Err(fail()),
+                };
+                Ok(ValueRef::Quantity {
+                    numerator,
+                    denominator,
+                    unit_identity,
+                })
+            }
+            (7, ValueType::Text(_)) | (8, ValueType::String) => {
+                let mut cursor = 0usize;
+                let text = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                let text = std::str::from_utf8(text).map_err(|_| fail())?;
+                if *tag == 7 {
+                    Ok(ValueRef::Text(text))
+                } else {
+                    Ok(ValueRef::String(text))
+                }
+            }
+            (9, ValueType::Uuid) => {
+                if body.len() != 16 {
+                    return Err(fail());
+                }
+                let uuid = body
+                    .get(..16)
+                    .ok_or_else(fail)?
+                    .try_into()
+                    .map_err(|_| fail())?;
+                Ok(ValueRef::Uuid(uuid))
+            }
+            (10, ValueType::Timestamp) => {
+                if body.len() != 16 {
+                    return Err(fail());
+                }
+                let timestamp = body
+                    .get(..16)
+                    .ok_or_else(fail)?
+                    .try_into()
+                    .map_err(|_| fail())?;
+                Ok(ValueRef::Timestamp(i128::from_le_bytes(timestamp)))
+            }
+            (11, ValueType::Enum(shape)) => {
+                let ordinal: [u8; 4] = body
+                    .get(..4)
+                    .ok_or_else(fail)?
+                    .try_into()
+                    .map_err(|_| fail())?;
+                let mut cursor = 4usize;
+                let family = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let case = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                let mut variants = shape.variants();
+                let Some(first) = variants.next() else {
+                    return Err(fail());
+                };
+                let owner = first.owner();
+                let count = u32::try_from(shape.variants().count()).map_err(|_| fail())?;
+                let ordinal_value = u32::from_le_bytes(ordinal);
+                if variants.any(|variant| variant.owner() != owner)
+                    || self.enum_family_bytes(owner) != Some(family)
+                    || ordinal_value >= count
+                    || shape
+                        .variants()
+                        .nth(ordinal_value as usize)
+                        .is_none_or(|variant| variant.case().as_bytes() != case)
+                {
+                    return Err(fail());
+                }
+                Ok(ValueRef::Enumeration {
+                    family,
+                    ordinal: u128::from(ordinal_value),
+                })
+            }
+            (12, ValueType::Reference(target)) => self
+                .read_reference_payload(body, target)
+                .map(ValueRef::Reference)
+                .ok_or_else(fail),
+            (13, ValueType::Option(_)) => match body.first() {
+                Some(0) if body.len() == 1 => Ok(ValueRef::Optional { has_value: false }),
+                Some(1) => {
+                    let length: [u8; 8] = body
+                        .get(1..9)
+                        .ok_or_else(fail)?
+                        .try_into()
+                        .map_err(|_| fail())?;
+                    let length = usize::try_from(u64::from_le_bytes(length)).map_err(|_| fail())?;
+                    body.get(9..9usize.checked_add(length).ok_or_else(fail)?)
+                        .ok_or_else(fail)?;
+                    if 9usize.checked_add(length).ok_or_else(fail)? != body.len() {
+                        return Err(fail());
+                    }
+                    Ok(ValueRef::Optional { has_value: true })
+                }
+                _ => Err(fail()),
+            },
+            (14, ValueType::Composite(key)) => {
+                let PackedCompositeShape::Record(_) = self.composite_shape(key).ok_or_else(fail)?
+                else {
+                    return Err(fail());
+                };
+                let (_, declaration) = self.checked_composite_prefix(body, key)?;
+                Ok(ValueRef::Record { declaration })
+            }
+            (15, ValueType::Composite(key)) => {
+                let PackedCompositeShape::Union(_) = self.composite_shape(key).ok_or_else(fail)?
+                else {
+                    return Err(fail());
+                };
+                let (declaration_end, declaration) = self.checked_composite_prefix(body, key)?;
+                let mut cursor = declaration_end;
+                let member = u128::from(Self::read_u64(body, &mut cursor).ok_or_else(fail)?);
+                body.get(cursor..).ok_or_else(fail)?;
+                Ok(ValueRef::Union {
+                    declaration,
+                    member,
+                })
+            }
+            (17, ValueType::Composite(key)) => {
+                let PackedCompositeShape::Tuple(_) = self.composite_shape(key).ok_or_else(fail)?
+                else {
+                    return Err(fail());
+                };
+                let (_, declaration) = self.checked_composite_prefix(body, key)?;
+                Ok(ValueRef::Tuple { declaration })
+            }
+            (16, ValueType::Collection(collection)) => {
+                let kind = *body.first().ok_or_else(fail)?;
+                let nested = body.get(1..).ok_or_else(fail)?;
+                let expected_kind = match (kind, collection.kind()) {
+                    (0, CollectionKind::Sequence) => CollectionKind::Sequence,
+                    (1, CollectionKind::Set) => CollectionKind::Set,
+                    (2, CollectionKind::OrderedSet) => CollectionKind::OrderedSet,
+                    (3, CollectionKind::Bag) => CollectionKind::Bag,
+                    _ => return Err(fail()),
+                };
+                let mut cursor = 0usize;
+                let count = Self::read_u64(nested, &mut cursor).ok_or_else(fail)?;
+                Ok(ValueRef::Collection {
+                    kind: expected_kind,
+                    length: count,
+                })
+            }
+            (18, ValueType::Bytes) => {
+                let mut cursor = 0usize;
+                let bytes = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                Ok(ValueRef::Bytes(bytes))
+            }
+            (19, ValueType::JsonObject) => {
+                let mut cursor = 0usize;
+                let json = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                Ok(ValueRef::JsonObject(json))
+            }
+            (20, ValueType::ClockReference) => {
+                let end = Self::node_end(body, 0).ok_or_else(fail)?;
+                let mut cursor = end;
+                let text = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                let text = std::str::from_utf8(text).map_err(|_| fail())?;
+                Ok(ValueRef::ClockReference {
+                    universe: loans
+                        .resolve(payload, Self::read_sized(body, &mut 0).ok_or_else(fail)?)
+                        .ok_or_else(fail)?,
+                    text,
+                })
+            }
+            (21, ValueType::Map(_)) => {
+                let count = Self::read_u64(body, &mut 0usize).ok_or_else(fail)?;
+                Ok(ValueRef::Map { length: count })
+            }
+            _ => Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain)),
+        }
+    }
+
+    fn visit_payload_children<'a>(
+        &'a self,
+        loans: ClockLoans<'a>,
+        value: fsl_eval_kernel::row_view::ValueRef<'a>,
+        encoded: &'a [u8],
+        expected: &'a ValueType,
+        path: &[fsl_eval_kernel::row_view::ValueSelector],
+        visit: &mut impl FnMut(
+            fsl_eval_kernel::row_view::ValueChild<'a>,
+        ) -> Result<(), super::super::runtime_contract::RowLayoutError>,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::{ValueChild, ValueRef, ValueSelector};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidPath);
+        if matches!(value, ValueRef::Absent | ValueRef::Null) {
+            return if path.is_empty() {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
+        let body = encoded
+            .get(4..)
+            .and_then(|tagged| tagged.get(1..))
+            .ok_or_else(invalid)?;
+        match (value, expected) {
+            (ValueRef::Absent, ValueType::Option(_)) if path.is_empty() => Ok(()),
+            (ValueRef::Absent, ValueType::Option(_)) => Err(invalid()),
+            (ValueRef::Null, _) if path.is_empty() => Ok(()),
+            (ValueRef::Null, _) => Err(invalid()),
+            (ValueRef::Optional { has_value: false }, ValueType::Option(_)) if path.is_empty() => {
+                Ok(())
+            }
+            (ValueRef::Optional { has_value: false }, ValueType::Option(_)) => Err(invalid()),
+            (ValueRef::Optional { has_value: true }, ValueType::Option(inner)) => {
+                let mut cursor = 1usize;
+                let payload = Self::read_sized(body, &mut cursor).ok_or_else(invalid)?;
+                if cursor != body.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let child = self.payload_value(loans, payload, inner.payload())?;
+                let selector = ValueSelector::Payload;
+                if path.is_empty() {
+                    self.validate_payload_tree(loans, payload, inner.payload())?;
+                    visit(ValueChild {
+                        selector,
+                        value: child,
+                        member: None,
+                        multiplicity: None,
+                    })
+                } else if path.first() == Some(&selector) {
+                    self.visit_payload_children(
+                        loans,
+                        child,
+                        payload,
+                        inner.payload(),
+                        &path[1..],
+                        visit,
+                    )
+                } else {
+                    Err(invalid())
+                }
+            }
+            (ValueRef::Record { declaration }, ValueType::Composite(key)) => {
+                let (declaration_end, actual_declaration) =
+                    self.checked_composite_prefix(body, key)?;
+                if actual_declaration != declaration {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let bytes = body.get(declaration_end..).ok_or_else(invalid)?;
+                if self.composite_node_bytes(key) != Some(declaration) {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let Some(PackedCompositeShape::Record(fields)) = self.composite_shape(key) else {
+                    return Err(invalid());
+                };
+                let mut cursor = 0usize;
+                let count =
+                    usize::try_from(Self::read_u64(bytes, &mut cursor).ok_or_else(invalid)?)
+                        .map_err(|_| invalid())?;
+                if count != fields.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let base = *self
+                    .schema
+                    .composite_record_bases
+                    .get(key)
+                    .ok_or_else(invalid)?;
+                for (index, field) in fields.iter().enumerate() {
+                    let state = *bytes.get(cursor).ok_or_else(invalid)?;
+                    cursor = cursor.checked_add(1).ok_or_else(invalid)?;
+                    let (child, child_encoded) = match state {
+                        0 if field.presence() == filament_exact::Presence::Optional => {
+                            (ValueRef::Absent, &[][..])
+                        }
+                        1 => (ValueRef::Null, &[][..]),
+                        2 => {
+                            let nested =
+                                Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
+                            self.validate_payload_tree(loans, nested, field.value_type())?;
+                            (
+                                self.payload_value(loans, nested, field.value_type())?,
+                                nested,
+                            )
+                        }
+                        _ => return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)),
+                    };
+                    let ordinal = base
+                        .checked_add(u32::try_from(index).map_err(|_| invalid())?)
+                        .ok_or_else(invalid)?;
+                    let selector = ValueSelector::Field(self.schema.row.field_id(ordinal));
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector,
+                            value: child,
+                            member: Some(field),
+                            multiplicity: None,
+                        })?;
+                    } else if path.first() == Some(&selector) {
+                        self.visit_payload_children(
+                            loans,
+                            child,
+                            child_encoded,
+                            field.value_type(),
+                            &path[1..],
+                            visit,
+                        )?;
+                    }
+                }
+                if cursor != bytes.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if !path.is_empty() {
+                    let Some(ValueSelector::Field(field)) = path.first() else {
+                        return Err(invalid());
+                    };
+                    if usize::try_from(field.ordinal().checked_sub(base).ok_or_else(invalid)?)
+                        .ok()
+                        .map_or(true, |index| index >= fields.len())
+                    {
+                        return Err(invalid());
+                    }
+                }
+                Ok(())
+            }
+            (ValueRef::Tuple { declaration }, ValueType::Composite(key)) => {
+                let (declaration_end, actual_declaration) =
+                    self.checked_composite_prefix(body, key)?;
+                if actual_declaration != declaration {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let bytes = body.get(declaration_end..).ok_or_else(invalid)?;
+                if self.composite_node_bytes(key) != Some(declaration) {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let Some(PackedCompositeShape::Tuple(fields)) = self.composite_shape(key) else {
+                    return Err(invalid());
+                };
+                let mut cursor = 0usize;
+                let count =
+                    usize::try_from(Self::read_u64(bytes, &mut cursor).ok_or_else(invalid)?)
+                        .map_err(|_| invalid())?;
+                if count != fields.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                for (index, expected) in fields.iter().enumerate() {
+                    if bytes.get(cursor) != Some(&2) {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                    cursor = cursor.checked_add(1).ok_or_else(invalid)?;
+                    let nested = Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
+                    self.validate_payload_tree(loans, nested, expected)?;
+                    let child = self.payload_value(loans, nested, expected)?;
+                    let selector =
+                        ValueSelector::Element(u64::try_from(index).map_err(|_| invalid())?);
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector,
+                            value: child,
+                            member: None,
+                            multiplicity: None,
+                        })?;
+                    } else if path.first() == Some(&selector) {
+                        self.visit_payload_children(
+                            loans,
+                            child,
+                            nested,
+                            expected,
+                            &path[1..],
+                            visit,
+                        )?;
+                    }
+                }
+                if cursor != bytes.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if !path.is_empty()
+                    && !matches!(path.first(), Some(ValueSelector::Element(index)) if usize::try_from(*index).ok().is_some_and(|index| index < count))
+                {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            (
+                ValueRef::Union {
+                    declaration,
+                    member,
+                },
+                ValueType::Composite(key),
+            ) => {
+                let (declaration_end, actual_declaration) =
+                    self.checked_composite_prefix(body, key)?;
+                if actual_declaration != declaration {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let mut member_cursor = declaration_end;
+                let stored_member =
+                    u128::from(Self::read_u64(body, &mut member_cursor).ok_or_else(invalid)?);
+                if stored_member != member {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let payload = body.get(member_cursor..).ok_or_else(invalid)?;
+                if self.composite_node_bytes(key) != Some(declaration) {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let Some(PackedCompositeShape::Union(members)) = self.composite_shape(key) else {
+                    return Err(invalid());
+                };
+                let member = usize::try_from(member).map_err(|_| invalid())?;
+                let declaration = members.get(member).ok_or_else(invalid)?;
+                let positions = declaration.positions();
+                let mut cursor = 0usize;
+                let count =
+                    usize::try_from(Self::read_u64(payload, &mut cursor).ok_or_else(invalid)?)
+                        .map_err(|_| invalid())?;
+                if count != positions.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                for (index, expected) in positions.iter().enumerate() {
+                    let nested = Self::read_sized(payload, &mut cursor).ok_or_else(invalid)?;
+                    self.validate_payload_tree(loans, nested, expected)?;
+                    let child = self.payload_value(loans, nested, expected)?;
+                    let selector =
+                        ValueSelector::Element(u64::try_from(index).map_err(|_| invalid())?);
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector,
+                            value: child,
+                            member: None,
+                            multiplicity: None,
+                        })?;
+                    } else if path.first() == Some(&selector) {
+                        self.visit_payload_children(
+                            loans,
+                            child,
+                            nested,
+                            expected,
+                            &path[1..],
+                            visit,
+                        )?;
+                    }
+                }
+                if cursor != payload.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if !path.is_empty()
+                    && !matches!(path.first(), Some(ValueSelector::Element(index)) if usize::try_from(*index).ok().is_some_and(|index| index < count))
+                {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            (ValueRef::Map { length }, ValueType::Map(map)) => {
+                let bytes = body;
+                let mut cursor = 0usize;
+                let count =
+                    usize::try_from(Self::read_u64(bytes, &mut cursor).ok_or_else(invalid)?)
+                        .map_err(|_| invalid())?;
+                if u64::try_from(count).map_err(|_| invalid())? != length {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if let Some(bound) = map.bound() {
+                    let count = u64::try_from(count).map_err(|_| invalid())?;
+                    if count < bound.minimum() || count > bound.maximum() {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                }
+                for ordinal in 0..count {
+                    let key_bytes = Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
+                    let value_bytes = Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
+                    let key = self.payload_value(loans, key_bytes, map.key())?;
+                    let value = self.payload_value(loans, value_bytes, map.values())?;
+                    self.validate_payload_tree(loans, key_bytes, map.key())?;
+                    self.validate_payload_tree(loans, value_bytes, map.values())?;
+                    let index = u64::try_from(ordinal).map_err(|_| invalid())?;
+                    let key_selector = ValueSelector::Key(index);
+                    let value_selector = ValueSelector::Mapped(index);
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector: key_selector,
+                            value: key,
+                            member: None,
+                            multiplicity: None,
+                        })?;
+                        visit(ValueChild {
+                            selector: value_selector,
+                            value,
+                            member: None,
+                            multiplicity: None,
+                        })?;
+                    } else if path.first() == Some(&key_selector) {
+                        self.visit_payload_children(
+                            loans,
+                            key,
+                            key_bytes,
+                            map.key(),
+                            &path[1..],
+                            visit,
+                        )?;
+                    } else if path.first() == Some(&value_selector) {
+                        self.visit_payload_children(
+                            loans,
+                            value,
+                            value_bytes,
+                            map.values(),
+                            &path[1..],
+                            visit,
+                        )?;
+                    }
+                }
+                if cursor != bytes.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if !path.is_empty()
+                    && !matches!(path.first(), Some(ValueSelector::Key(index) | ValueSelector::Mapped(index)) if usize::try_from(*index).ok().is_some_and(|index| index < count))
+                {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            (ValueRef::Collection { kind, length }, ValueType::Collection(collection)) => {
+                let (kind_code, bytes) = body.split_first().ok_or_else(invalid)?;
+                let stored_kind = match kind_code {
+                    0 => CollectionKind::Sequence,
+                    1 => CollectionKind::Set,
+                    2 => CollectionKind::OrderedSet,
+                    3 => CollectionKind::Bag,
+                    _ => return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)),
+                };
+                if kind != collection.kind() || kind != stored_kind {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                let count_bytes: [u8; 8] = bytes
+                    .get(..8)
+                    .ok_or_else(invalid)?
+                    .try_into()
+                    .map_err(|_| invalid())?;
+                let count =
+                    usize::try_from(u64::from_le_bytes(count_bytes)).map_err(|_| invalid())?;
+                if u64::try_from(count).map_err(|_| invalid())? != length {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if let Some(bound) = collection.bound() {
+                    let count = u64::try_from(count).map_err(|_| invalid())?;
+                    if count < bound.minimum() || count > bound.maximum() {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                    }
+                }
+                let mut cursor = 8usize;
+                let mut ordinal = 0usize;
+                let mut selected = path.is_empty();
+                while ordinal < count {
+                    let length_bytes: [u8; 8] = bytes
+                        .get(cursor..cursor.checked_add(8).ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?
+                        .try_into()
+                        .map_err(|_| invalid())?;
+                    cursor = cursor.checked_add(8).ok_or_else(invalid)?;
+                    let length =
+                        usize::try_from(u64::from_le_bytes(length_bytes)).map_err(|_| invalid())?;
+                    let end = cursor.checked_add(length).ok_or_else(invalid)?;
+                    let nested = bytes.get(cursor..end).ok_or_else(invalid)?;
+                    let child = self.payload_value(loans, nested, collection.element())?;
+                    self.validate_payload_tree(loans, nested, collection.element())?;
+                    let selector =
+                        ValueSelector::Element(u64::try_from(ordinal).map_err(|_| invalid())?);
+                    let mut multiplicity = 1u64;
+                    let mut next = end;
+                    let mut next_ordinal = ordinal + 1;
+                    if collection.kind() == CollectionKind::Bag {
+                        while next_ordinal < count {
+                            let length_bytes: [u8; 8] = bytes
+                                .get(next..next.checked_add(8).ok_or_else(invalid)?)
+                                .ok_or_else(invalid)?
+                                .try_into()
+                                .map_err(|_| invalid())?;
+                            let next_length = usize::try_from(u64::from_le_bytes(length_bytes))
+                                .map_err(|_| invalid())?;
+                            let next_start = next.checked_add(8).ok_or_else(invalid)?;
+                            let next_end =
+                                next_start.checked_add(next_length).ok_or_else(invalid)?;
+                            if bytes.get(next_start..next_end).ok_or_else(invalid)? != nested {
+                                break;
+                            }
+                            multiplicity = multiplicity.checked_add(1).ok_or_else(invalid)?;
+                            next = next_end;
+                            next_ordinal += 1;
+                        }
+                    }
+                    let child_multiplicity = if collection.kind() == CollectionKind::Bag {
+                        Some(std::num::NonZeroU64::new(multiplicity).ok_or_else(invalid)?)
+                    } else {
+                        None
+                    };
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector,
+                            value: child,
+                            member: None,
+                            multiplicity: child_multiplicity,
+                        })?;
+                    } else if path.first() == Some(&selector) {
+                        selected = true;
+                        self.visit_payload_children(
+                            loans,
+                            child,
+                            nested,
+                            collection.element(),
+                            &path[1..],
+                            visit,
+                        )?;
+                    }
+                    cursor = next;
+                    ordinal = next_ordinal;
+                }
+                if cursor != bytes.len() {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
+                if !selected {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            (_, _) if path.is_empty() => Ok(()),
+            _ => Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath)),
+        }
+    }
+
+    fn validate_payload_tree(
+        &self,
+        loans: ClockLoans<'_>,
+        encoded: &[u8],
+        expected: &ValueType,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        let value = self.payload_value(loans, encoded, expected)?;
+        self.visit_payload_children(loans, value, encoded, expected, &[], &mut |_| Ok(()))
+    }
+
     /// Return this layout's fixed canonical row schema.
     #[must_use]
     pub fn row_schema(&self) -> RowSchema {
         self.schema.row
     }
 
-    fn field_slot(
+    /// Whether this immutable checked layout contains reference-bearing
+    /// fields, including references nested under optional values.
+    #[must_use]
+    pub fn has_reference_fields(&self) -> bool {
+        self.schema.has_reference_fields
+    }
+
+    /// Return the one-word write mask for a prepared field descriptor.
+    /// Fields spanning word boundaries are declined; a zero-width field has
+    /// an empty mask.
+    pub(super) fn field_word_mask(
         &self,
+        field: &fsl_eval_kernel::row_view::RowField,
+    ) -> Option<u64> {
+        let (descriptor, _) = self.field_slot(field.id())?;
+        if field.schema_id() != self.schema.row.id() {
+            return None;
+        }
+        if descriptor.bit_len == 0 {
+            return Some(0);
+        }
+        let bit_in_word = descriptor.bit_offset % u64::BITS as usize;
+        let end = bit_in_word.checked_add(descriptor.bit_len)?;
+        if end > u64::BITS as usize {
+            return None;
+        }
+        let unshifted = if descriptor.bit_len == u64::BITS as usize {
+            u64::MAX
+        } else {
+            (1_u64.checked_shl(u32::try_from(descriptor.bit_len).ok()?)?).checked_sub(1)?
+        };
+        unshifted.checked_shl(u32::try_from(bit_in_word).ok()?)
+    }
+
+    fn field_slot<'a>(
+        &'a self,
         field: FieldId,
-    ) -> Option<(&PackedPopulation, &PackedObject, &DeclarationKey)> {
-        let wanted = usize::try_from(field.ordinal()).ok()?;
-        let mut ordinal = 0usize;
+    ) -> Option<(PackedFieldDescriptor, &'a PackedField)> {
+        if field.schema_id() != self.schema.row.id() {
+            return None;
+        }
+        let descriptor = self
+            .schema
+            .field_descriptors
+            .get(usize::try_from(field.ordinal()).ok()?)?;
+        let packed_field = self
+            .schema
+            .populations
+            .get(descriptor.population)?
+            .objects
+            .get(descriptor.object)?
+            .variants
+            .get(descriptor.variant)?
+            .fields
+            .get(descriptor.field)?;
+        Some((*descriptor, packed_field))
+    }
+
+    fn object_descriptor(
+        &self,
+        object: fsl_eval_kernel::row_view::RowObjectId,
+    ) -> Option<PackedObjectDescriptor> {
+        if object.schema_id() != self.schema.row.id() {
+            return None;
+        }
+        self.schema
+            .object_descriptors
+            .get(usize::try_from(object.ordinal()).ok()?)
+            .copied()
+    }
+
+    fn canonicalize_pending_payloads(
+        &self,
+        parent: RowRef<'_>,
+        pending: RowRef<'_>,
+        changed_payloads: &[(usize, u64)],
+        bounds: &Bounds,
+    ) -> Result<RowBuffer, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let mut fixed = Vec::new();
+        fixed
+            .try_reserve_exact(pending.bytes().len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        fixed.extend_from_slice(pending.bytes());
+        let mut canonical = RowBuffer::new();
+        let mut object_offset = 0usize;
         for population in &self.schema.populations {
             for object in &population.objects {
-                for (variant_index, variant) in object.variants.iter().enumerate() {
-                    for (field_index, packed_field) in variant.fields.iter().enumerate() {
-                        if !object.first_field_occurrence(variant_index, field_index) {
-                            continue;
+                bounds
+                    .poll()
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                if read_row_bit(&fixed, object_offset)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+                {
+                    let variant_offset = object_offset
+                        .checked_add(1)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let variant_index = usize::try_from(
+                        read_row_bits(&fixed, variant_offset, object.type_bits).ok_or_else(
+                            || RowLayoutError::new(RowLayoutErrorCode::InvalidLength),
+                        )?,
+                    )
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let variant = object
+                        .variants
+                        .get(variant_index)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    let mut field_offset = variant_offset
+                        .checked_add(usize::from(object.type_bits))
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    for field in &variant.fields {
+                        let mut value_offset = field_offset;
+                        let present = if field.optional {
+                            let present = read_row_bit(&fixed, field_offset).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                            value_offset = value_offset.checked_add(1).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                            present
+                        } else {
+                            true
+                        };
+                        if present {
+                            if let PackedValueType::Dynamic(value_type) = &field.value {
+                                let old_ordinal = usize::try_from(
+                                    read_row_bits(&fixed, value_offset, 64).ok_or_else(|| {
+                                        RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                    })?,
+                                )
+                                .map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let payload_ordinal = u64::try_from(old_ordinal).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let source = if let Some((_, pending_ordinal)) = changed_payloads
+                                    .iter()
+                                    .find(|(changed_offset, _)| *changed_offset == value_offset)
+                                {
+                                    if *pending_ordinal != payload_ordinal {
+                                        return Err(RowLayoutError::new(
+                                            RowLayoutErrorCode::InvalidSchema,
+                                        ));
+                                    }
+                                    pending
+                                } else {
+                                    parent
+                                };
+                                let payload =
+                                    source.payload_at(old_ordinal).map_err(Self::row_error)?;
+                                let clocks = source
+                                    .payload_clocks(old_ordinal)
+                                    .map_err(Self::row_error)?;
+                                self.validate_payload_tree(
+                                    ClockLoans {
+                                        root: payload,
+                                        clocks,
+                                    },
+                                    payload,
+                                    value_type,
+                                )?;
+                                let location = self
+                                    .schema
+                                    .payload_issuer
+                                    .push_checked_payload(&mut canonical, payload, clocks)
+                                    .map_err(|_| {
+                                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                    })?;
+                                set_row_bits(
+                                    &mut fixed,
+                                    value_offset,
+                                    64,
+                                    location.segment().index(),
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
                         }
-                        if ordinal == wanted {
-                            return Some((population, object, &packed_field.key));
-                        }
-                        ordinal = ordinal.checked_add(1)?;
+                        field_offset = field_offset
+                            .checked_add(field.bit_len().ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                            })?)
+                            .ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
                     }
                 }
+                object_offset = object_offset
+                    .checked_add(1)
+                    .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                    .and_then(|offset| offset.checked_add(object.payload_bits))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
             }
         }
-        None
+        canonical
+            .try_extend_from_slice(&fixed)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        canonical
+            .try_row(self.schema.row)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        Ok(canonical)
     }
 
     fn object_slot(
         &self,
         population: &DeclarationKey,
         object: &ObjectReference,
-    ) -> Option<(&PackedPopulation, &PackedObject)> {
-        if !self
-            .schema
-            .population_references
-            .get(population)
-            .is_some_and(|references| references.iter().any(|candidate| candidate == object))
-        {
-            return None;
-        }
-        let population = self
-            .schema
-            .populations
-            .iter()
-            .find(|candidate| &candidate.key == population)?;
-        let object_key = object.object().as_str();
-        let packed_object = population
-            .objects
-            .iter()
-            .find(|candidate| candidate.key == object_key)?;
-        Some((population, packed_object))
+    ) -> Option<PackedObjectSlot> {
+        let identity = PackedObjectIdentity::of(population, object)?;
+        self.schema.object_slots.get(&identity).copied()
+    }
+
+    /// Resolve a checked model identity to a layout-issued row object handle.
+    pub(super) fn object_id(
+        &self,
+        population: &DeclarationKey,
+        object: &ObjectReference,
+    ) -> Result<
+        fsl_eval_kernel::row_view::RowObjectId,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let slot = self
+            .object_slot(population, object)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+        Ok(self.schema.row.object_id(slot.ordinal))
     }
 
     /// Resolve one checked population/object/field identity to its concrete
@@ -556,53 +3345,18 @@ impl PackedLayout {
         field: &DeclarationKey,
     ) -> Result<FieldId, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let (wanted_population, wanted_object) = self
-            .object_slot(population, object)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
-        let expected_variant = {
-            let original = object.object_type().original();
-            DeclarationKey {
-                package: original.package().to_owned(),
-                node: original.node().to_owned(),
-            }
+        let Some(identity) = PackedObjectIdentity::of(population, object) else {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
         };
-        let selected_variant = wanted_object
-            .variants
-            .iter()
-            .find(|variant| variant.identity == expected_variant)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
-        if !selected_variant
-            .fields
-            .iter()
-            .any(|candidate_field| candidate_field.key == *field)
-        {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
+        if !self.schema.object_slots.contains_key(&identity) {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
         }
-        let mut ordinal = 0usize;
-        for candidate_population in &self.schema.populations {
-            for candidate_object in &candidate_population.objects {
-                for (variant_index, variant) in candidate_object.variants.iter().enumerate() {
-                    for (field_index, candidate_field) in variant.fields.iter().enumerate() {
-                        if !candidate_object.first_field_occurrence(variant_index, field_index) {
-                            continue;
-                        }
-                        if candidate_population.key == wanted_population.key
-                            && candidate_object.key == wanted_object.key
-                            && candidate_field.key == *field
-                        {
-                            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                            })?;
-                            return Ok(FieldId::new(ordinal));
-                        }
-                        ordinal = ordinal.checked_add(1).ok_or_else(|| {
-                            RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                        })?;
-                    }
-                }
-            }
-        }
-        Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField))
+        self.schema
+            .field_lookup
+            .get(&(identity, field.clone()))
+            .copied()
+            .map(|ordinal| self.schema.row.field_id(ordinal))
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))
     }
 
     /// Apply one complete ordered set of updates to a borrowed parent row.
@@ -615,7 +3369,6 @@ impl PackedLayout {
         updates: &[super::super::runtime_contract::RowUpdate<'_>],
         out: &mut RowBuffer,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -638,21 +3391,16 @@ impl PackedLayout {
             if parent.schema() != self.schema.row {
                 return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
             }
-            let target_bytes = updates
-                .len()
-                .checked_mul(std::mem::size_of::<Target>())
-                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            let _target_lease = storage
-                .reserve(u64::try_from(target_bytes).unwrap_or(u64::MAX))
-                .map_err(RowLayoutError::stopped)?;
+            // Raw fixed parents are checked in full by the update walk below.
+            if parent.payload_count() != 0 {
+                parent.check_publication().map_err(Self::row_error)?;
+            }
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(updates.len())
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
             for update in updates {
-                bounds
-                    .poll()
-                    .map_err(RowLayoutError::stopped)?;
+                bounds.poll().map_err(RowLayoutError::stopped)?;
                 let target = match update {
                     RowUpdate::Field {
                         population,
@@ -663,51 +3411,23 @@ impl PackedLayout {
                         let field_id = self
                             .field_id(population, object, field)
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
-                        let (population_slot, object_slot, key) = self
+                        let (descriptor, field_slot) = self
                             .field_slot(field_id)
                             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
                         let variant = reference_variant(object);
                         Target::Field(
-                            self.schema
-                                .populations
-                                .iter()
-                                .position(|candidate| candidate.key == population_slot.key)
-                                .ok_or_else(|| {
-                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                                })?,
-                            population_slot
-                                .objects
-                                .iter()
-                                .position(|candidate| candidate.key == object_slot.key)
-                                .ok_or_else(|| {
-                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                                })?,
-                            key.clone(),
+                            descriptor.population,
+                            descriptor.object,
+                            field_slot.key.clone(),
                             variant,
                         )
                     }
                     RowUpdate::Create { population, object }
                     | RowUpdate::Remove { population, object } => {
-                        let (population_slot, object_slot) =
-                            self.object_slot(population, object).ok_or_else(|| {
-                                RowLayoutError::new(RowLayoutErrorCode::UnknownTarget)
-                            })?;
-                        Target::Membership(
-                            self.schema
-                                .populations
-                                .iter()
-                                .position(|candidate| candidate.key == population_slot.key)
-                                .ok_or_else(|| {
-                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                                })?,
-                            population_slot
-                                .objects
-                                .iter()
-                                .position(|candidate| candidate.key == object_slot.key)
-                                .ok_or_else(|| {
-                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                                })?,
-                        )
+                        let slot = self.object_slot(population, object).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::UnknownTarget)
+                        })?;
+                        Target::Membership(slot.population, slot.object)
                     }
                 };
                 if targets.contains(&target) {
@@ -773,12 +3493,36 @@ impl PackedLayout {
                                 continue;
                             }
                         }
-                        if field
-                            .value
-                            .validate_bits(&mut parent_reader, bounds, storage)
-                            .map_err(RowLayoutError::stopped)?
-                            .is_none()
-                        {
+                        let valid = match &field.value {
+                            PackedValueType::Dynamic(value_type) => {
+                                let ordinal = parent_reader.read(64).ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                                let ordinal = usize::try_from(ordinal).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let payload =
+                                    parent.payload_at(ordinal).map_err(Self::row_error)?;
+                                let loans = ClockLoans {
+                                    root: payload,
+                                    clocks: parent
+                                        .payload_clocks(ordinal)
+                                        .map_err(Self::row_error)?,
+                                };
+                                match self.payload_value(loans, payload, value_type) {
+                                    Ok(_) => self
+                                        .validate_payload_tree(loans, payload, value_type)
+                                        .is_ok(),
+                                    Err(_) => false,
+                                }
+                            }
+                            _ => field
+                                .value
+                                .validate_bits(&mut parent_reader, bounds)
+                                .map_err(RowLayoutError::stopped)?
+                                .is_some(),
+                        };
+                        if !valid {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                         }
                     }
@@ -794,14 +3538,15 @@ impl PackedLayout {
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 }
             }
-            let _row_lease = storage
-                .reserve(u64::try_from(parent_bytes.len()).unwrap_or(u64::MAX))
-                .map_err(RowLayoutError::stopped)?;
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(parent_bytes.len())
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
             bytes.extend_from_slice(parent_bytes);
+            let mut changed_payloads = Vec::new();
+            changed_payloads
+                .try_reserve_exact(updates.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
 
             let object_start = |wanted_population: usize, wanted_object: usize| {
                 let mut offset = 0usize;
@@ -908,10 +3653,9 @@ impl PackedLayout {
                                         value: FieldValue::Null,
                                         ..
                                     })
-                                        && matches!(
-                                            &field.value,
-                                            PackedValueType::Option { .. }
-                                        )
+                                        && (matches!(&field.value, PackedValueType::Option { .. })
+                                            || matches!(&field.value, PackedValueType::Dynamic(value_type)
+                                                if matches!(&**value_type, ValueType::Option(_))))
                                         && matches!(target, Target::Field(population, object, key, variant)
                                             if *population == *population_index
                                                 && *object == *object_index
@@ -1041,51 +3785,81 @@ impl PackedLayout {
                     .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let mut selected = None;
-                for field in &variant.fields {
+                for (field_index, field) in variant.fields.iter().enumerate() {
                     let width = field
                         .bit_len()
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                     if &field.key == field_key {
-                        selected = Some((field, field_offset));
+                        selected = Some((field_index, field, field_offset));
                         break;
                     }
                     field_offset = field_offset
                         .checked_add(width)
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 }
-                let (field, field_offset) = selected
+                let (field_index, field, field_offset) = selected
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
                 let field_bits = field
                     .value
                     .bit_len()
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let encoded_bytes = packed_word_count(field_bits)
-                    .and_then(|words| words.checked_mul(8))
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let _encoded_lease = storage
-                    .reserve(u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
-                    .map_err(RowLayoutError::stopped)?;
                 let mut encoded = BitWriter::with_capacity(field_bits)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 let payload_offset = field_offset + usize::from(field.optional);
                 match value {
                     FieldValue::Present(value) => {
-                        if field
-                            .value
-                            .pack(value, &mut encoded, bounds, storage)
-                            .map_err(RowLayoutError::stopped)?
-                            .is_none()
-                            || encoded.failed
-                        {
-                            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
-                        }
                         if field.optional {
                             set_row_bits(&mut bytes, field_offset, 1, 1).ok_or_else(|| {
                                 RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
                             })?;
                         }
-                        set_row_bit_slice(&mut bytes, payload_offset, &encoded.bytes, field_bits)
-                            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                        match &field.value {
+                            PackedValueType::Dynamic(value_type) => {
+                                let ordinal = u32::try_from(field_index).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let encoded = self
+                                    .payload_for_typed_value(value, value_type, ordinal, bounds)?;
+                                let location = self
+                                    .schema
+                                    .payload_issuer
+                                    .push_checked_payload(out, &encoded.bytes, &encoded.clocks)
+                                    .map_err(|_| {
+                                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                    })?;
+                                changed_payloads.push((payload_offset, location.segment().index()));
+                                set_row_bits(
+                                    &mut bytes,
+                                    payload_offset,
+                                    64,
+                                    location.segment().index(),
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
+                            _ => {
+                                if field
+                                    .value
+                                    .pack_no_storage(value, &mut encoded, bounds)?
+                                    .is_none()
+                                    || encoded.failed
+                                {
+                                    return Err(RowLayoutError::new(
+                                        RowLayoutErrorCode::UnsupportedDomain,
+                                    ));
+                                }
+                                set_row_bit_slice(
+                                    &mut bytes,
+                                    payload_offset,
+                                    &encoded.bytes,
+                                    field_bits,
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
+                        }
                     }
                     FieldValue::Absent if field.optional => {
                         zero_row_bits(
@@ -1099,33 +3873,75 @@ impl PackedLayout {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
                     }
                     FieldValue::Null => {
-                        let PackedValueType::Option { payload, .. } = &field.value else {
-                            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
-                        };
                         if field.optional {
                             set_row_bits(&mut bytes, field_offset, 1, 1).ok_or_else(|| {
                                 RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
                             })?;
                         }
-                        set_row_bits(&mut bytes, payload_offset, 1, 0).ok_or_else(|| {
-                            RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
-                        })?;
-                        zero_row_bits(
-                            &mut bytes,
-                            payload_offset + 1,
-                            payload.bit_len().ok_or_else(|| {
-                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                            })?,
-                        )
-                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                        match &field.value {
+                            PackedValueType::Option { payload, .. } => {
+                                set_row_bits(&mut bytes, payload_offset, 2, 0).ok_or_else(
+                                    || RowLayoutError::new(RowLayoutErrorCode::InvalidLength),
+                                )?;
+                                zero_row_bits(
+                                    &mut bytes,
+                                    payload_offset + 2,
+                                    payload.bit_len().ok_or_else(|| {
+                                        RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                    })?,
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
+                            PackedValueType::Dynamic(value_type)
+                                if matches!(&**value_type, ValueType::Option(_)) =>
+                            {
+                                let ordinal = u32::try_from(field_index).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let mut payload = Vec::new();
+                                payload.try_reserve_exact(6).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                })?;
+                                payload.extend_from_slice(&ordinal.to_le_bytes());
+                                payload.push(22);
+                                let location = out.try_push_payload(&payload).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                })?;
+                                changed_payloads.push((payload_offset, location.segment().index()));
+                                set_row_bits(
+                                    &mut bytes,
+                                    payload_offset,
+                                    64,
+                                    location.segment().index(),
+                                )
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            }
+                            _ => {
+                                return Err(RowLayoutError::new(
+                                    RowLayoutErrorCode::UnsupportedDomain,
+                                ));
+                            }
+                        }
                     }
                 }
             }
 
             out.try_extend_from_slice(&bytes)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            RowRef::try_from_bytes(out.as_slice(), self.schema.row)
+            let source = out
+                .try_row(self.schema.row)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+            let canonical =
+                self.canonicalize_pending_payloads(parent, source, &changed_payloads, bounds)?;
+            *out = canonical;
+            self.schema
+                .payload_issuer
+                .finish(out)
+                .map_err(Self::row_error)?;
             Ok(())
         })();
         if result.is_err() {
@@ -1140,14 +3956,42 @@ impl PackedLayout {
         self.schema.bit_len.div_ceil(8)
     }
 
-    /// Admit canonical native-layout bytes into this layout's owner-checked
-    /// row arena. The native view omits the arena's zero-padded final words;
-    /// those bytes are restored here before ordinary `unpack` is used.
+    /// Compare two rows from independently prepared compatible layouts by
+    /// their complete fixed and resolved payload contents.
+    pub fn equivalent_rows(
+        &self,
+        left: RowRef<'_>,
+        other: &Self,
+        right: RowRef<'_>,
+    ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::WrongSchema);
+        if left.schema() != self.schema.row || right.schema() != other.schema.row {
+            return Err(invalid());
+        }
+        if self.schema != other.schema || left.bytes() != right.bytes() {
+            return Ok(false);
+        }
+        if left.payload_count() != right.payload_count() {
+            return Ok(false);
+        }
+        for ordinal in 0..left.payload_count() {
+            if left.payload_at(ordinal).map_err(Self::row_error)?
+                != right.payload_at(ordinal).map_err(Self::row_error)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Restore the padded native fixed-width representation into transient
+    /// snapshot bytes. Shared row identity is owned by the request row store.
     pub(crate) fn admit_native_bytes(
         &self,
         bytes: &[u8],
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<Option<PackedModelState>, Stop> {
         let logical_bytes = self.schema.bit_len.div_ceil(8);
         let tail_bits = self.schema.bit_len % 8;
@@ -1162,12 +4006,6 @@ impl PackedLayout {
             return Ok(None);
         };
         bounds.poll()?;
-        let lease_bytes = ModelRowArena::one_row_storage_bytes(row_bytes);
-        let lease = match storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX)) {
-            Ok(lease) => lease,
-            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-            Err(_) => return Ok(None),
-        };
         let mut row = Vec::new();
         row.try_reserve_exact(row_bytes).map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {
@@ -1176,25 +4014,11 @@ impl PackedLayout {
         })?;
         row.extend_from_slice(bytes);
         row.resize(row_bytes, 0);
-        let id = match self.rows.intern_owned_leased(row, lease) {
-            Ok(id) => id,
-            Err(ModelRowError::Allocation) => return Ok(None),
-            Err(
-                ModelRowError::OffsetOverflow
-                | ModelRowError::ReferenceOverflow
-                | ModelRowError::WrongOwner
-                | ModelRowError::UnknownRow
-                | ModelRowError::EmptyTile
-                | ModelRowError::InsufficientLease
-                | ModelRowError::InvalidSchema
-                | ModelRowError::InvalidLength
-                | ModelRowError::NonCanonicalPadding
-                | ModelRowError::WrongSchema,
-            ) => return Ok(None),
-        };
+        if self.checked_fixed_row(&row).is_err() {
+            return Ok(None);
+        }
         Ok(Some(PackedModelState {
-            _rows: self.rows.clone(),
-            id,
+            _bytes: row,
             schema: SharedArc::clone(&self.schema),
         }))
     }
@@ -1206,13 +4030,6 @@ impl PackedLayout {
     #[implements("FR-101-AC-22")]
     pub fn estimated_descriptor_bytes(&self) -> usize {
         self.schema.estimated_resident_bytes()
-    }
-
-    /// Estimate retained row-arena bytes from the actual arena capacities.
-    #[must_use]
-    #[implements("FR-101-AC-22")]
-    pub fn estimated_row_storage_bytes(&self) -> usize {
-        self.rows.estimated_resident_bytes()
     }
 
     /// Estimate one snapshot's shell and the backing retained by its handles.
@@ -1385,6 +4202,7 @@ impl PackedLayout {
     /// The kernel stop of copying a declared bound or payload type.
     #[implements("FR-101-AC-21")]
     pub(crate) fn new(
+        system: Option<&ModelSystem<'_>>,
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
@@ -1394,6 +4212,7 @@ impl PackedLayout {
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
         match Self::build(
+            system,
             populations,
             universes,
             fields,
@@ -1410,6 +4229,7 @@ impl PackedLayout {
     }
 
     fn build<E>(
+        system: Option<&ModelSystem<'_>>,
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
@@ -1422,6 +4242,25 @@ impl PackedLayout {
         for values in references.values() {
             for _ in values {
                 meter().map_err(PackedLayoutBuildError::Meter)?;
+            }
+        }
+        let mut reference_universes = Vec::<PreparedReferenceUniverse>::new();
+        if let Some(system) = system {
+            let mut declarations = Vec::new();
+            for field in fields.values().flat_map(|values| values.iter()) {
+                meter().map_err(PackedLayoutBuildError::Meter)?;
+                if let Err(error) = checked_type_owner_facts(
+                    &field.value_type,
+                    system,
+                    bounds,
+                    &mut declarations,
+                    &mut reference_universes,
+                ) {
+                    if let Some(stop) = error.stop {
+                        return Err(stop.into());
+                    }
+                    return Ok(None);
+                }
             }
         }
         let mut packed_populations = fallible_vec(populations.len())?;
@@ -1445,8 +4284,10 @@ impl PackedLayout {
                     for field in declared.iter() {
                         meter().map_err(PackedLayoutBuildError::Meter)?;
                         let Some(value) = PackedValueType::new_metered(
-                            &field.value_type,
                             references,
+                            &reference_universes,
+                            &field.value_type,
+                            &field.value_type,
                             binary64,
                             0,
                             bounds,
@@ -1509,15 +4350,27 @@ impl PackedLayout {
                     requested_bytes: usize::MAX,
                 })
             })?;
-        let schema_id = NEXT_PACKED_SCHEMA
-            .fetch_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |next| next.checked_add(1),
-            )
-            .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes: 0 }))?;
         let mut population_references = BTreeMap::new();
         for reference in references.values().flatten() {
+            let root = reference.universe().root_type();
+            if system.is_none() && !reference_universes.iter().any(|known| {
+                &known.target == reference.object_type()
+                    && matches!(&known.root, ReferenceUniverseRoot::Admitted(node) if node == root)
+            }) {
+                reference_universes.try_reserve(1).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: std::mem::size_of::<PreparedReferenceUniverse>(),
+                    })
+                })?;
+                let universe = match PreparedReferenceUniverse::from_admitted(reference, bounds) {
+                    Ok(universe) => universe,
+                    Err(error) => match error.stop {
+                        Some(stop) => return Err(stop.into()),
+                        None => return Ok(None),
+                    },
+                };
+                reference_universes.push(universe);
+            }
             let original = reference.object_type().original();
             let object_key = reference.object().as_str();
             let mut owner = None;
@@ -1543,25 +4396,286 @@ impl PackedLayout {
                 }
             }
         }
+        let reference_count = population_references
+            .values()
+            .try_fold(0usize, |total, references| {
+                total.checked_add(references.len())
+            });
+        let Some(reference_count) = reference_count else {
+            return Err(PackedLayoutBuildError::Model(Stop::Physical(
+                PhysicalStop::Allocation {
+                    requested_bytes: usize::MAX,
+                },
+            )));
+        };
+        let mut field_count = 0usize;
+        let mut field_lookup_count = 0usize;
+        for population in &packed_populations {
+            for object in &population.objects {
+                for variant in &object.variants {
+                    field_count =
+                        field_count
+                            .checked_add(variant.fields.len())
+                            .ok_or_else(|| {
+                                Stop::Physical(PhysicalStop::Allocation {
+                                    requested_bytes: usize::MAX,
+                                })
+                            })?;
+                }
+            }
+            if let Some(references) = population_references.get(&population.key) {
+                for reference in references {
+                    let Some(object) = population
+                        .objects
+                        .iter()
+                        .find(|object| object.key == reference.object().as_str())
+                    else {
+                        return Ok(None);
+                    };
+                    let original = reference.object_type().original();
+                    let Some(variant) = object.variants.iter().find(|variant| {
+                        variant.identity.package == original.package()
+                            && variant.identity.node == original.node()
+                    }) else {
+                        return Ok(None);
+                    };
+                    field_lookup_count = field_lookup_count
+                        .checked_add(variant.fields.len())
+                        .ok_or_else(|| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: usize::MAX,
+                            })
+                        })?;
+                }
+            }
+        }
+        let mut object_slots = HashMap::new();
+        object_slots.try_reserve(reference_count).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: reference_count
+                    .saturating_mul(std::mem::size_of::<(DeclarationKey, ObjectReference)>()),
+            })
+        })?;
+        let mut field_descriptors = Vec::new();
+        field_descriptors
+            .try_reserve_exact(field_count)
+            .map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: field_count
+                        .saturating_mul(std::mem::size_of::<PackedFieldDescriptor>()),
+                })
+            })?;
+        let mut field_lookup = HashMap::new();
+        field_lookup.try_reserve(field_lookup_count).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: field_lookup_count.saturating_mul(std::mem::size_of::<u32>()),
+            })
+        })?;
+        let mut object_bit_offset = 0usize;
+        let object_descriptor_count = packed_populations
+            .iter()
+            .try_fold(0usize, |count, population| {
+                count.checked_add(population.objects.len())
+            })
+            .ok_or(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: usize::MAX,
+            }))?;
+        let mut object_descriptors = Vec::new();
+        object_descriptors
+            .try_reserve_exact(object_descriptor_count)
+            .map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: object_descriptor_count
+                        .saturating_mul(std::mem::size_of::<PackedObjectDescriptor>()),
+                })
+            })?;
+        for (population_index, population) in packed_populations.iter().enumerate() {
+            let references = population_references.get(&population.key);
+            for (object_index, object) in population.objects.iter().enumerate() {
+                let object_ordinal = u32::try_from(object_descriptors.len()).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: usize::MAX,
+                    })
+                })?;
+                object_descriptors.push(PackedObjectDescriptor {
+                    population: population_index,
+                    object: object_index,
+                    bit_offset: object_bit_offset,
+                });
+                if let Some(references) = references {
+                    for reference in references
+                        .iter()
+                        .filter(|reference| reference.object().as_str() == object.key)
+                    {
+                        let original = reference.object_type().original();
+                        if !object.variants.iter().any(|variant| {
+                            variant.identity.package == original.package()
+                                && variant.identity.node == original.node()
+                        }) {
+                            return Ok(None);
+                        }
+                        let object_slot = PackedObjectSlot {
+                            population: population_index,
+                            object: object_index,
+                            ordinal: object_ordinal,
+                        };
+                        let Some(object_identity) =
+                            PackedObjectIdentity::of(&population.key, reference)
+                        else {
+                            return Ok(None);
+                        };
+                        if object_slots.insert(object_identity, object_slot).is_some() {
+                            return Ok(None);
+                        }
+                    }
+                }
+                for (variant_index, variant) in object.variants.iter().enumerate() {
+                    let mut field_bit_offset = object_bit_offset
+                        .checked_add(1)
+                        .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                        .ok_or_else(|| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: usize::MAX,
+                            })
+                        })?;
+                    for (field_index, field) in variant.fields.iter().enumerate() {
+                        let ordinal = u32::try_from(field_descriptors.len()).map_err(|_| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: field_descriptors
+                                    .len()
+                                    .saturating_mul(std::mem::size_of::<PackedFieldDescriptor>()),
+                            })
+                        })?;
+                        let bit_len = field.bit_len().ok_or_else(|| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: usize::MAX,
+                            })
+                        })?;
+                        field_descriptors.push(PackedFieldDescriptor {
+                            population: population_index,
+                            object: object_index,
+                            variant: variant_index,
+                            field: field_index,
+                            object_bit_offset,
+                            bit_offset: field_bit_offset,
+                            bit_len,
+                        });
+                        if let Some(references) = references {
+                            for reference in references.iter().filter(|reference| {
+                                if reference.object().as_str() != object.key {
+                                    return false;
+                                }
+                                let original = reference.object_type().original();
+                                variant.identity.package == original.package()
+                                    && variant.identity.node == original.node()
+                            }) {
+                                let Some(object_identity) =
+                                    PackedObjectIdentity::of(&population.key, reference)
+                                else {
+                                    return Ok(None);
+                                };
+                                if field_lookup
+                                    .insert((object_identity, field.key.clone()), ordinal)
+                                    .is_some()
+                                {
+                                    return Ok(None);
+                                }
+                            }
+                        }
+                        field_bit_offset =
+                            field_bit_offset.checked_add(bit_len).ok_or_else(|| {
+                                Stop::Physical(PhysicalStop::Allocation {
+                                    requested_bytes: usize::MAX,
+                                })
+                            })?;
+                    }
+                }
+                object_bit_offset = object_bit_offset
+                    .checked_add(1)
+                    .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                    .and_then(|offset| offset.checked_add(object.payload_bits))
+                    .ok_or_else(|| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: usize::MAX,
+                        })
+                    })?;
+            }
+        }
+        let has_reference_fields = packed_populations
+            .iter()
+            .flat_map(|population| &population.objects)
+            .flat_map(|object| &object.variants)
+            .flat_map(|variant| &variant.fields)
+            .any(|field| field.value.has_reference_fields());
+        let mut enum_declarations = Vec::new();
+        for field in packed_populations
+            .iter()
+            .flat_map(|population| &population.objects)
+            .flat_map(|object| &object.variants)
+            .flat_map(|variant| &variant.fields)
+        {
+            field
+                .value
+                .collect_enum_declarations(&mut enum_declarations);
+        }
+        enum_declarations.sort();
+        enum_declarations.dedup();
+        let mut enum_family_bytes = Vec::new();
+        enum_family_bytes
+            .try_reserve_exact(enum_declarations.len())
+            .map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: enum_declarations.len().saturating_mul(std::mem::size_of::<(
+                        filament_exact::NodeKey,
+                        Vec<u8>,
+                    )>(
+                    )),
+                })
+            })?;
+        for declaration in enum_declarations {
+            enum_family_bytes.push((
+                declaration.clone(),
+                Self::node_identity_bytes(&declaration, bounds).map_err(|error| {
+                    error
+                        .stop
+                        .unwrap_or(Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: usize::MAX,
+                        }))
+                })?,
+            ));
+        }
+        let (row, payload_issuer) =
+            PayloadIssuer::try_packed(row_bytes, bit_len).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: std::mem::size_of::<RowSchema>(),
+                })
+            })?;
         let schema = SharedArc::try_new(PackedSchema {
             populations: packed_populations,
             population_references,
-            row: RowSchema::new(RowSchemaId(u128::from(schema_id)), row_bytes, bit_len),
+            object_slots,
+            object_descriptors,
+            field_descriptors,
+            field_lookup,
+            composites: CompositeDescriptors::default(),
+            composite_node_bytes: Vec::new(),
+            enum_family_bytes,
+            reference_universes,
+            composite_record_bases: HashMap::new(),
+            row,
+            payload_issuer,
             bit_len,
+            has_reference_fields,
+            model_owner: system
+                .map_or_else(|| Arc::new(()), |model| model.observation_owner.clone()),
         })
         .map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: std::mem::size_of::<PackedSchema>(),
             })
         })?;
-        let rows = ModelRowArena::try_new().map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: ModelRowArena::one_row_storage_bytes(0),
-            })
-        })?;
         Ok(Some(Self {
             schema,
-            rows,
             probe: None,
         }))
     }
@@ -1570,6 +4684,7 @@ impl PackedLayout {
     /// population, object, variant, field, and reference occurrence before it
     /// is visited. The bounded layout constructor remains the sole packer.
     pub(crate) fn new_metered<E>(
+        system: &ModelSystem<'_>,
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
@@ -1580,6 +4695,7 @@ impl PackedLayout {
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
         Self::build(
+            Some(system),
             populations,
             universes,
             fields,
@@ -1627,54 +4743,12 @@ impl PackedLayout {
         if !state.extents.is_empty() || state.populations.len() != self.schema.populations.len() {
             return Ok(None);
         }
-        let byte_len = packed_word_count(self.schema.bit_len)
-            .and_then(|words| words.checked_mul(8))
-            .ok_or_else(|| {
-                Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: usize::MAX,
-                })
-            })?;
         bounds.poll()?;
-        let reserve_row = |bytes: usize| storage.reserve(u64::try_from(bytes).unwrap_or(u64::MAX));
-        let lease_bytes = ModelRowArena::one_row_storage_bytes(byte_len);
-        let lease = match reserve_row(lease_bytes) {
-            Ok(lease) => lease,
-            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-            Err(stop) if strict => return Err(stop),
-            Err(_) => match reserve_row(byte_len) {
-                Ok(lease) => lease,
-                Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-                Err(stop) if strict => return Err(stop),
-                Err(_) => return Ok(None),
-            },
-        };
         let Some(writer) = self.encode_row(state, bounds, storage, strict)? else {
             return Ok(None);
         };
-        let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
-            Ok(id) => id,
-            Err(ModelRowError::Allocation) if strict => {
-                return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: byte_len,
-                }))
-            }
-            Err(ModelRowError::Allocation) => return Ok(None),
-            Err(
-                ModelRowError::OffsetOverflow
-                | ModelRowError::ReferenceOverflow
-                | ModelRowError::WrongOwner
-                | ModelRowError::UnknownRow
-                | ModelRowError::EmptyTile
-                | ModelRowError::InsufficientLease
-                | ModelRowError::InvalidSchema
-                | ModelRowError::InvalidLength
-                | ModelRowError::NonCanonicalPadding
-                | ModelRowError::WrongSchema,
-            ) => return Ok(None),
-        };
         Ok(Some(PackedModelState {
-            _rows: self.rows.clone(),
-            id,
+            _bytes: writer.bytes,
             schema: SharedArc::clone(&self.schema),
         }))
     }
@@ -1755,7 +4829,7 @@ impl PackedLayout {
                     return Ok(None);
                 }
                 let start = writer.bit_len;
-                for field in &variant.fields {
+                for (field_index, field) in variant.fields.iter().enumerate() {
                     match value.fields.get(&field.key) {
                         Some(value) => {
                             if field.optional {
@@ -1824,12 +4898,7 @@ impl PackedLayout {
         if self.schema != packed.schema {
             return Ok(None);
         }
-        match packed._rows.with_row(&packed.id, |bytes| {
-            self.unpack_bytes(bytes, bounds, storage)
-        }) {
-            Ok(restored) => restored,
-            Err(_) => Ok(None),
-        }
+        self.unpack_bytes(&packed._bytes, bounds, storage)
     }
 
     pub(super) fn unpack_bytes(
@@ -1921,6 +4990,1104 @@ impl PackedLayout {
     }
 }
 
+impl PackedLayout {
+    #[implements("FR-1097-AC-7")]
+    pub(super) fn checked_fixed_row<'a>(
+        &self,
+        bytes: &'a [u8],
+    ) -> Result<RowRef<'a>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let row = RowRef::try_from_bytes(bytes, self.schema.row).map_err(Self::row_error)?;
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding);
+        let mut reader = BitReader::new(bytes, self.schema.bit_len).ok_or_else(invalid)?;
+        for object in self.schema.populations.iter().flat_map(|p| &p.objects) {
+            if !reader.read_bit().ok_or_else(invalid)? {
+                read_zero_bits(
+                    &mut reader,
+                    usize::from(object.type_bits) + object.payload_bits,
+                )
+                .ok_or_else(invalid)?;
+                continue;
+            }
+            let variant = reader
+                .read(object.type_bits)
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| object.variants.get(index))
+                .ok_or_else(invalid)?;
+            for field in &variant.fields {
+                let width = field.value.bit_len().ok_or_else(invalid)?;
+                if field.optional && !reader.read_bit().ok_or_else(invalid)? {
+                    read_zero_bits(&mut reader, width).ok_or_else(invalid)?;
+                } else {
+                    self.validate_fixed_value(row, &field.value, reader.bit_index)?;
+                    reader.skip(width).ok_or_else(invalid)?;
+                }
+            }
+            read_zero_bits(
+                &mut reader,
+                object
+                    .payload_bits
+                    .checked_sub(variant.bit_len)
+                    .ok_or_else(invalid)?,
+            )
+            .ok_or_else(invalid)?;
+        }
+        if reader.bit_index != self.schema.bit_len {
+            return Err(invalid());
+        }
+        self.schema
+            .payload_issuer
+            .checked_fixed(bytes)
+            .map_err(Self::row_error)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn checked_loan<'a>(
+        &self,
+        row: RowRef<'a>,
+    ) -> Result<RowRef<'a>, super::super::runtime_contract::RowLayoutError> {
+        if row.issued_by_layout() || row.payload_count() != 0 {
+            row.check_publication().map_err(Self::row_error)?;
+            Ok(row)
+        } else {
+            self.checked_fixed_row(row.bytes())
+        }
+    }
+
+    fn read_fixed_value<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        value_type: &'a PackedValueType,
+        offset: usize,
+    ) -> Result<
+        fsl_eval_kernel::row_view::ValueRef<'a>,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidLength);
+        let value = match value_type {
+            PackedValueType::Boolean => {
+                ValueRef::Bool(read_row_bit(row.bytes(), offset).ok_or_else(invalid)?)
+            }
+            PackedValueType::Binary64 => {
+                ValueRef::Binary64Bits(read_row_bits(row.bytes(), offset, 64).ok_or_else(invalid)?)
+            }
+            PackedValueType::Integer {
+                lower,
+                bits,
+                maximum_offset,
+                ..
+            } => {
+                let encoded = read_row_bits(row.bytes(), offset, *bits).ok_or_else(invalid)?;
+                if encoded > *maximum_offset {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                ValueRef::BoundedInteger {
+                    lower: &**lower,
+                    offset: encoded,
+                }
+            }
+            PackedValueType::Enum {
+                declaration,
+                variants,
+                bits,
+                ..
+            } => {
+                let ordinal = read_row_bits(row.bytes(), offset, *bits).ok_or_else(invalid)?;
+                if usize::try_from(ordinal)
+                    .ok()
+                    .is_none_or(|index| index >= variants.len())
+                {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                let family = self
+                    .enum_family_bytes(declaration)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                ValueRef::Enumeration {
+                    family,
+                    ordinal: u128::from(ordinal),
+                }
+            }
+            PackedValueType::Reference {
+                references,
+                identity_bytes,
+                bits,
+                ..
+            } => {
+                let ordinal =
+                    usize::try_from(read_row_bits(row.bytes(), offset, *bits).ok_or_else(invalid)?)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let reference = references
+                    .get(ordinal)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding))?;
+                let identity = identity_bytes
+                    .get(ordinal)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                ValueRef::Reference(self.schema.payload_issuer.reference(
+                    reference.object().as_str(),
+                    reference.object_type(),
+                    RowReferenceUniverse::Node(reference.universe().root_type()),
+                    identity,
+                ))
+            }
+            PackedValueType::Option { .. } => {
+                match read_row_bits(row.bytes(), offset, 2).ok_or_else(invalid)? {
+                    0 => ValueRef::Null,
+                    1 => ValueRef::FixedOptional { has_value: false },
+                    2 => ValueRef::FixedOptional { has_value: true },
+                    _ => {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                    }
+                }
+            }
+            PackedValueType::Collection {
+                kind,
+                minimum,
+                maximum,
+                length_bits,
+                ..
+            } => {
+                let length =
+                    read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if length < *minimum || length > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                ValueRef::FixedCollection {
+                    kind: *kind,
+                    length,
+                }
+            }
+            PackedValueType::Map {
+                minimum,
+                maximum,
+                length_bits,
+                ..
+            } => {
+                let length =
+                    read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if length < *minimum || length > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                ValueRef::FixedMap { length }
+            }
+            PackedValueType::Dynamic(_) => {
+                return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+            }
+        };
+        Ok(value)
+    }
+
+    fn validate_fixed_value(
+        &self,
+        row: RowRef<'_>,
+        value_type: &PackedValueType,
+        offset: usize,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidLength);
+        let _ = self.read_fixed_value(row, value_type, offset)?;
+        match value_type {
+            PackedValueType::Option { payload, .. } => {
+                let state = read_row_bits(row.bytes(), offset, 2).ok_or_else(invalid)?;
+                if state == 2 {
+                    self.validate_fixed_value(
+                        row,
+                        payload,
+                        offset.checked_add(2).ok_or_else(invalid)?,
+                    )?;
+                } else if state <= 1 {
+                    let width = payload.bit_len().ok_or_else(|| {
+                        RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain)
+                    })?;
+                    if !row_bits_are_zero(
+                        row.bytes(),
+                        offset.checked_add(2).ok_or_else(invalid)?,
+                        width,
+                    )
+                    .ok_or_else(invalid)?
+                    {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                    }
+                } else {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+            }
+            PackedValueType::Collection {
+                kind,
+                minimum,
+                maximum,
+                length_bits,
+                element,
+                ..
+            } => {
+                let count = read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if count < *minimum || count > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                let element_bits = element
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(invalid)?;
+                let count = usize::try_from(count).map_err(|_| invalid())?;
+                let maximum = usize::try_from(*maximum).map_err(|_| invalid())?;
+                for index in 0..count {
+                    let element_offset = base
+                        .checked_add(index.checked_mul(element_bits).ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?;
+                    self.validate_fixed_value(row, element, element_offset)?;
+                    if index > 0 && matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
+                        let previous_offset = element_offset
+                            .checked_sub(element_bits)
+                            .ok_or_else(invalid)?;
+                        let order = element
+                            .compare_canonical_bits(
+                                row.bytes(),
+                                previous_offset,
+                                row.bytes(),
+                                element_offset,
+                                None,
+                            )
+                            .map_err(RowLayoutError::stopped)?
+                            .ok_or_else(invalid)?;
+                        if order.is_gt() || (*kind == CollectionKind::Set && order.is_eq()) {
+                            return Err(RowLayoutError::new(
+                                RowLayoutErrorCode::NonCanonicalPadding,
+                            ));
+                        }
+                    }
+                    if index > 0 && *kind == CollectionKind::OrderedSet {
+                        let mut previous = base;
+                        for _ in 0..index {
+                            if equal_bit_ranges(row.bytes(), previous, element_offset, element_bits)
+                                .ok_or_else(invalid)?
+                            {
+                                return Err(RowLayoutError::new(
+                                    RowLayoutErrorCode::NonCanonicalPadding,
+                                ));
+                            }
+                            previous = previous.checked_add(element_bits).ok_or_else(invalid)?;
+                        }
+                    }
+                }
+                let unused_start = base
+                    .checked_add(count.checked_mul(element_bits).ok_or_else(invalid)?)
+                    .ok_or_else(invalid)?;
+                let unused = maximum
+                    .checked_sub(count)
+                    .and_then(|n| n.checked_mul(element_bits))
+                    .ok_or_else(invalid)?;
+                if !row_bits_are_zero(row.bytes(), unused_start, unused).ok_or_else(invalid)? {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+            }
+            PackedValueType::Map {
+                minimum,
+                maximum,
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let count = read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if count < *minimum || count > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                let key_bits = key
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let value_bits = value
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let slot_bits = key_bits.checked_add(value_bits).ok_or_else(invalid)?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(invalid)?;
+                let count = usize::try_from(count).map_err(|_| invalid())?;
+                let maximum = usize::try_from(*maximum).map_err(|_| invalid())?;
+                for index in 0..count {
+                    let slot = base
+                        .checked_add(index.checked_mul(slot_bits).ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?;
+                    self.validate_fixed_value(row, key, slot)?;
+                    self.validate_fixed_value(
+                        row,
+                        value,
+                        slot.checked_add(key_bits).ok_or_else(invalid)?,
+                    )?;
+                    if index > 0 {
+                        let previous = base
+                            .checked_add((index - 1).checked_mul(slot_bits).ok_or_else(invalid)?)
+                            .ok_or_else(invalid)?;
+                        let order = key
+                            .compare_canonical_bits(row.bytes(), previous, row.bytes(), slot, None)
+                            .map_err(RowLayoutError::stopped)?
+                            .ok_or_else(invalid)?;
+                        if order != Ordering::Less {
+                            return Err(RowLayoutError::new(
+                                RowLayoutErrorCode::NonCanonicalPadding,
+                            ));
+                        }
+                    }
+                }
+                let unused_start = base
+                    .checked_add(count.checked_mul(slot_bits).ok_or_else(invalid)?)
+                    .ok_or_else(invalid)?;
+                let unused = maximum
+                    .checked_sub(count)
+                    .and_then(|n| n.checked_mul(slot_bits))
+                    .ok_or_else(invalid)?;
+                if !row_bits_are_zero(row.bytes(), unused_start, unused).ok_or_else(invalid)? {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn visit_fixed_children<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        value_type: &'a PackedValueType,
+        offset: usize,
+        path: &[fsl_eval_kernel::row_view::ValueSelector],
+        visit: &mut impl FnMut(
+            fsl_eval_kernel::row_view::ValueChild<'a>,
+        ) -> Result<(), super::super::runtime_contract::RowLayoutError>,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidPath);
+
+        // Validate the complete subtree before lending its first child.
+        self.validate_fixed_value(row, value_type, offset)?;
+        match value_type {
+            PackedValueType::Option { payload, .. } => {
+                let state = read_row_bits(row.bytes(), offset, 2)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                if state != 2 {
+                    return if path.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(invalid())
+                    };
+                }
+                let child_offset = offset
+                    .checked_add(2)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let child = self.read_fixed_value(row, payload, child_offset)?;
+                if path.is_empty() {
+                    visit(ValueChild {
+                        selector: ValueSelector::Payload,
+                        value: child,
+                        member: None,
+                        multiplicity: None,
+                    })
+                } else if path.first() == Some(&ValueSelector::Payload) {
+                    self.visit_fixed_children(row, payload, child_offset, &path[1..], visit)
+                } else {
+                    Err(invalid())
+                }
+            }
+            PackedValueType::Collection {
+                kind,
+                length_bits,
+                element,
+                ..
+            } => {
+                let length = read_row_bits(row.bytes(), offset, *length_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let element_bits = element
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let length = usize::try_from(length)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let mut index = 0;
+                let mut selected = path.is_empty();
+                while index < length {
+                    let child_offset = base
+                        .checked_add(index.checked_mul(element_bits).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                        })?)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let selector = ValueSelector::Element(
+                        u64::try_from(index)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?,
+                    );
+                    let child = self.read_fixed_value(row, element, child_offset)?;
+                    let mut next_index = index
+                        .checked_add(1)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    if *kind == CollectionKind::Bag {
+                        while next_index < length {
+                            let next_offset = base
+                                .checked_add(next_index.checked_mul(element_bits).ok_or_else(
+                                    || RowLayoutError::new(RowLayoutErrorCode::InvalidLength),
+                                )?)
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                                })?;
+                            if !equal_bit_ranges(
+                                row.bytes(),
+                                child_offset,
+                                next_offset,
+                                element_bits,
+                            )
+                            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+                            {
+                                break;
+                            }
+                            next_index = next_index.checked_add(1).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                            })?;
+                        }
+                    }
+                    let multiplicity = if *kind == CollectionKind::Bag {
+                        let count = u64::try_from(next_index - index)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                        Some(std::num::NonZeroU64::new(count).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                        })?)
+                    } else {
+                        None
+                    };
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector,
+                            value: child,
+                            member: None,
+                            multiplicity,
+                        })?;
+                    } else if path.first() == Some(&selector) {
+                        selected = true;
+                        self.visit_fixed_children(row, element, child_offset, &path[1..], visit)?;
+                    }
+                    index = next_index;
+                }
+                if !selected {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            PackedValueType::Map {
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let length = read_row_bits(row.bytes(), offset, *length_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let key_bits = key
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let value_bits = value
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let slot_bits = key_bits
+                    .checked_add(value_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let length = usize::try_from(length)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                for index in 0..length {
+                    let index_u64 = u64::try_from(index)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let slot = base
+                        .checked_add(index.checked_mul(slot_bits).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                        })?)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let key_offset = slot;
+                    let value_offset = slot
+                        .checked_add(key_bits)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let key_selector = ValueSelector::Key(index_u64);
+                    let value_selector = ValueSelector::Mapped(index_u64);
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector: key_selector,
+                            value: self.read_fixed_value(row, key, key_offset)?,
+                            member: None,
+                            multiplicity: None,
+                        })?;
+                        visit(ValueChild {
+                            selector: value_selector,
+                            value: self.read_fixed_value(row, value, value_offset)?,
+                            member: None,
+                            multiplicity: None,
+                        })?;
+                    } else if path.first() == Some(&key_selector) {
+                        self.visit_fixed_children(row, key, key_offset, &path[1..], visit)?;
+                    } else if path.first() == Some(&value_selector) {
+                        self.visit_fixed_children(row, value, value_offset, &path[1..], visit)?;
+                    }
+                }
+                if !path.is_empty()
+                    && !matches!(path.first(), Some(ValueSelector::Key(index) | ValueSelector::Mapped(index))
+                        if usize::try_from(*index).ok().is_some_and(|index| index < length))
+                {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            _ if path.is_empty() => Ok(()),
+            _ => Err(invalid()),
+        }
+    }
+}
+
+impl super::super::runtime_contract::RowLayout for PackedLayout {
+    type Input<'a> = ModelSystem<'a>;
+    type State<'a> = ModelSimState;
+
+    fn try_new(
+        input: &Self::Input<'_>,
+        bounds: &Bounds,
+    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
+        Self::from_model_system(input, bounds)
+    }
+
+    fn schema(&self) -> RowSchema {
+        self.schema.row
+    }
+
+    fn validate<'a>(
+        &self,
+        bytes: &'a [u8],
+    ) -> Result<RowRef<'a>, super::super::runtime_contract::RowLayoutError> {
+        self.checked_fixed_row(bytes)
+    }
+
+    fn encode_fields(
+        &self,
+        state: &Self::State<'_>,
+        out: &mut RowBuffer,
+        bounds: &Bounds,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let fail = |code| RowLayoutError::new(code);
+        out.clear();
+        if state.admitted_elsewhere(&self.schema.model_owner) {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        let mut pending_output = ClearRowBufferOnDrop {
+            buffer: out,
+            committed: false,
+        };
+        let out = &mut *pending_output.buffer;
+        if !state.state().extents.is_empty() {
+            // Relationship extents remain on the canonical key fallback until
+            // their complete encode-and-restore shape is part of this layout.
+            return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
+        }
+        let mut writer = BitWriter::with_capacity(self.schema.bit_len)
+            .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        for key in state.state().populations.keys() {
+            bounds
+                .poll()
+                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+            if !self
+                .schema
+                .populations
+                .iter()
+                .any(|population| population.key == *key)
+            {
+                return Err(fail(RowLayoutErrorCode::UnknownTarget));
+            }
+        }
+        for population in &self.schema.populations {
+            bounds
+                .poll()
+                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+            let Some(objects) = state.state().populations.get(&population.key) else {
+                // This schema has no presence bit for the population itself.
+                // Publishing an omitted population as an empty present one
+                // would collapse two distinct semantic keys.
+                return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
+            };
+            for key in objects.keys() {
+                bounds
+                    .poll()
+                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                if !population
+                    .objects
+                    .iter()
+                    .any(|object| object.key == key.as_ref())
+                {
+                    return Err(fail(RowLayoutErrorCode::UnknownTarget));
+                }
+            }
+            for object in &population.objects {
+                bounds
+                    .poll()
+                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                let Some(value) = objects.get(object.key.as_str()) else {
+                    writer.write_bit(false);
+                    writer.write(0, object.type_bits);
+                    writer.write_zeroes(object.payload_bits);
+                    if writer.failed {
+                        return Err(fail(RowLayoutErrorCode::InvalidLength));
+                    }
+                    continue;
+                };
+                let variant_index = object
+                    .variants
+                    .iter()
+                    .position(|variant| variant.identity == value.type_identity)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::UnknownTarget))?;
+                writer.write_bit(true);
+                writer.write(
+                    u64::try_from(variant_index)
+                        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?,
+                    object.type_bits,
+                );
+                let variant = object
+                    .variants
+                    .get(variant_index)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                for key in value.fields.keys() {
+                    bounds
+                        .poll()
+                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                    if !variant.fields.iter().any(|field| field.key == *key) {
+                        return Err(fail(RowLayoutErrorCode::UnknownField));
+                    }
+                }
+                for (field_index, field) in variant.fields.iter().enumerate() {
+                    bounds
+                        .poll()
+                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                    let field_value = value.fields.get(&field.key);
+                    if field.optional {
+                        writer.write_bit(field_value.is_some());
+                    } else if field_value.is_none() {
+                        return Err(fail(RowLayoutErrorCode::InvalidPath));
+                    }
+                    let Some(field_value) = field_value else {
+                        writer.write_zeroes(
+                            field
+                                .value
+                                .bit_len()
+                                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?,
+                        );
+                        continue;
+                    };
+                    let field_value = &**field_value;
+                    match (&field.value, field_value) {
+                        (PackedValueType::Dynamic(value_type), value) => {
+                            let ordinal = u32::try_from(field_index)
+                                .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+                            let payload =
+                                self.payload_for_typed_value(value, value_type, ordinal, bounds)?;
+                            let loans = ClockLoans {
+                                root: &payload.bytes,
+                                clocks: &payload.clocks,
+                            };
+                            self.validate_payload_tree(loans, &payload.bytes, value_type)?;
+                            let location = self
+                                .schema
+                                .payload_issuer
+                                .push_checked_payload(out, &payload.bytes, &payload.clocks)
+                                .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+                            writer.write(location.segment().index(), 64);
+                        }
+                        (value_type, value) => {
+                            if value_type
+                                .pack_no_storage(value, &mut writer, bounds)?
+                                .is_none()
+                            {
+                                return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
+                            }
+                        }
+                    }
+                }
+                let used = variant.bit_len;
+                let padding = object
+                    .payload_bits
+                    .checked_sub(used)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                writer.write_zeroes(padding);
+            }
+        }
+        if writer.failed || writer.bit_len != self.schema.bit_len {
+            return Err(fail(RowLayoutErrorCode::InvalidLength));
+        }
+        out.try_extend_from_slice(&writer.bytes)
+            .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        self.schema
+            .payload_issuer
+            .finish(out)
+            .map_err(Self::row_error)?;
+        pending_output.committed = true;
+        Ok(())
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn field(
+        &self,
+        field: FieldId,
+    ) -> Result<fsl_eval_kernel::row_view::RowField, super::super::runtime_contract::RowLayoutError>
+    {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        if field.schema_id() != self.schema.row.id() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
+        let Some((descriptor, _)) = self.field_slot(field) else {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
+        };
+        let end = descriptor
+            .bit_offset
+            .checked_add(descriptor.bit_len)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        let start = descriptor.bit_offset / 8;
+        let end = end.div_ceil(8);
+        self.schema
+            .payload_issuer
+            .field(field, start, end)
+            .map_err(Self::row_error)
+    }
+
+    fn object(
+        &self,
+        object: fsl_eval_kernel::row_view::RowObjectId,
+    ) -> Result<fsl_eval_kernel::row_view::RowObject, super::super::runtime_contract::RowLayoutError>
+    {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        if self.object_descriptor(object).is_none() {
+            return Err(RowLayoutError::new(
+                if object.schema_id() != self.schema.row.id() {
+                    RowLayoutErrorCode::WrongSchema
+                } else {
+                    RowLayoutErrorCode::UnknownTarget
+                },
+            ));
+        }
+        self.schema
+            .payload_issuer
+            .object(object)
+            .map_err(Self::row_error)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn contains(
+        &self,
+        row: RowRef<'_>,
+        object: &fsl_eval_kernel::row_view::RowObject,
+    ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
+        let row = self.checked_loan(row)?;
+        let descriptor = self
+            .object_descriptor(object.id())
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+        let present = read_row_bit(row.bytes(), descriptor.bit_offset)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        Ok(present)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn variant<'a>(
+        &'a self,
+        row: RowRef<'_>,
+        object: &fsl_eval_kernel::row_view::RowObject,
+    ) -> Result<
+        Option<fsl_eval_kernel::row_view::RowVariant<'a>>,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let fail = |code| RowLayoutError::new(code);
+        if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        let descriptor = self
+            .object_descriptor(object.id())
+            .ok_or_else(|| fail(RowLayoutErrorCode::UnknownTarget))?;
+        if !self.contains(row, object)? {
+            return Ok(None);
+        }
+        let packed_object = self
+            .schema
+            .populations
+            .get(descriptor.population)
+            .and_then(|population| population.objects.get(descriptor.object))
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+        let variant_offset = descriptor
+            .bit_offset
+            .checked_add(1)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+        let ordinal = u32::try_from(
+            read_row_bits(row.bytes(), variant_offset, packed_object.type_bits)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+        )
+        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+        let variant = packed_object
+            .variants
+            .get(usize::try_from(ordinal).map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?)
+            .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
+        self.schema
+            .payload_issuer
+            .variant(object.id(), &variant.identity, ordinal)
+            .map(Some)
+            .map_err(Self::row_error)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn read<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        field: &fsl_eval_kernel::row_view::RowField,
+    ) -> Result<
+        fsl_eval_kernel::row_view::ValueRef<'a>,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::ValueRef;
+        let fail = |code| RowLayoutError::new(code);
+        if row.schema() != self.schema.row {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        let row = self.checked_loan(row)?;
+        if field.schema_id() != self.schema.row.id() {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        let Some((descriptor, packed_field)) = self.field_slot(field.id()) else {
+            return Err(fail(RowLayoutErrorCode::UnknownField));
+        };
+        let object = self
+            .schema
+            .populations
+            .get(descriptor.population)
+            .and_then(|population| population.objects.get(descriptor.object))
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+        if !read_row_bit(row.bytes(), descriptor.object_bit_offset)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
+        {
+            return Err(fail(RowLayoutErrorCode::UnknownTarget));
+        }
+        let variant_offset = descriptor
+            .object_bit_offset
+            .checked_add(1)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+        let selected_variant = usize::try_from(
+            read_row_bits(row.bytes(), variant_offset, object.type_bits)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+        )
+        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+        object
+            .variants
+            .get(selected_variant)
+            .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
+        if selected_variant != descriptor.variant {
+            return Err(fail(RowLayoutErrorCode::UnknownTarget));
+        }
+        // A prepared scalar read validates the selected object and target
+        // field only. Whole-row and sibling-field validation happens before
+        // publication, not on every field lookup.
+        let mut offset = descriptor.bit_offset;
+        if packed_field.optional {
+            let present = read_row_bit(row.bytes(), offset)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+            offset = offset
+                .checked_add(1)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+            if !present {
+                let width = packed_field
+                    .value
+                    .bit_len()
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                if !row_bits_are_zero(row.bytes(), offset, width)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
+                {
+                    return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                return Ok(ValueRef::Absent);
+            }
+        }
+        match &packed_field.value {
+            PackedValueType::Boolean => Ok(ValueRef::Bool(
+                read_row_bit(row.bytes(), offset)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+            )),
+            PackedValueType::Binary64 => Ok(ValueRef::Binary64Bits(
+                read_row_bits(row.bytes(), offset, 64)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+            )),
+            PackedValueType::Integer {
+                lower,
+                bits,
+                maximum_offset,
+                ..
+            } => {
+                let offset = read_row_bits(row.bytes(), offset, *bits)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+                if offset > *maximum_offset {
+                    return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                Ok(ValueRef::BoundedInteger {
+                    lower: &**lower,
+                    offset,
+                })
+            }
+            PackedValueType::Enum {
+                declaration,
+                variants,
+                bits,
+                ..
+            } => {
+                let ordinal = read_row_bits(row.bytes(), offset, *bits)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+                if usize::try_from(ordinal)
+                    .ok()
+                    .is_none_or(|index| index >= variants.len())
+                {
+                    return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                let family = self
+                    .enum_family_bytes(declaration)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                Ok(ValueRef::Enumeration {
+                    family,
+                    ordinal: u128::from(ordinal),
+                })
+            }
+            PackedValueType::Reference {
+                references,
+                identity_bytes,
+                bits,
+                ..
+            } => {
+                let ordinal = usize::try_from(
+                    read_row_bits(row.bytes(), offset, *bits)
+                        .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+                )
+                .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+                let reference = references
+                    .get(ordinal)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
+                let identity = identity_bytes
+                    .get(ordinal)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                Ok(ValueRef::Reference(self.schema.payload_issuer.reference(
+                    reference.object().as_str(),
+                    reference.object_type(),
+                    RowReferenceUniverse::Node(reference.universe().root_type()),
+                    identity,
+                )))
+            }
+            PackedValueType::Dynamic(value_type) => {
+                let ordinal = usize::try_from(
+                    read_row_bits(row.bytes(), offset, 64)
+                        .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+                )
+                .map_err(|_| fail(RowLayoutErrorCode::InvalidLength))?;
+                let payload = row.payload_at(ordinal).map_err(Self::row_error)?;
+                let type_identity = payload
+                    .get(..4)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                let encoded_field = u32::from_le_bytes(
+                    type_identity
+                        .try_into()
+                        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?,
+                );
+                if encoded_field
+                    != u32::try_from(descriptor.field)
+                        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?
+                {
+                    return Err(fail(RowLayoutErrorCode::InvalidSchema));
+                }
+                let loans = ClockLoans {
+                    root: payload,
+                    clocks: row.payload_clocks(ordinal).map_err(Self::row_error)?,
+                };
+                let value = self.payload_value(loans, payload, value_type)?;
+                self.validate_payload_tree(loans, payload, value_type)?;
+                Ok(value)
+            }
+            PackedValueType::Option { .. }
+            | PackedValueType::Collection { .. }
+            | PackedValueType::Map { .. } => {
+                self.validate_fixed_value(row, &packed_field.value, offset)?;
+                self.read_fixed_value(row, &packed_field.value, offset)
+            }
+        }
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn visit_children<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        field: &fsl_eval_kernel::row_view::RowField,
+        path: &[fsl_eval_kernel::row_view::ValueSelector],
+        mut visit: impl FnMut(
+            fsl_eval_kernel::row_view::ValueChild<'a>,
+        ) -> Result<(), super::super::runtime_contract::RowLayoutError>,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let value = self.read(row, field)?;
+        if path.iter().any(|selector| matches!(selector,
+            fsl_eval_kernel::row_view::ValueSelector::Field(id) if id.schema_id() != self.schema.row.id()
+        )) {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
+        if matches!(
+            value,
+            fsl_eval_kernel::row_view::ValueRef::Absent | fsl_eval_kernel::row_view::ValueRef::Null
+        ) {
+            return if path.is_empty() {
+                Ok(())
+            } else {
+                Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath))
+            };
+        }
+        let Some((descriptor, packed_field)) = self.field_slot(field.id()) else {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
+        };
+        let root_offset = descriptor
+            .bit_offset
+            .checked_add(usize::from(packed_field.optional))
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        match &packed_field.value {
+            PackedValueType::Dynamic(value_type) => {
+                let ordinal = usize::try_from(
+                    read_row_bits(row.bytes(), root_offset, 64)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?,
+                )
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let payload = row.payload_at(ordinal).map_err(Self::row_error)?;
+                self.visit_payload_children(
+                    ClockLoans {
+                        root: payload,
+                        clocks: row.payload_clocks(ordinal).map_err(Self::row_error)?,
+                    },
+                    value,
+                    payload,
+                    value_type,
+                    path,
+                    &mut visit,
+                )
+            }
+            PackedValueType::Option { .. }
+            | PackedValueType::Collection { .. }
+            | PackedValueType::Map { .. } => {
+                self.visit_fixed_children(row, &packed_field.value, root_offset, path, &mut visit)
+            }
+            _ if path.is_empty() => Ok(()),
+            _ => Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath)),
+        }
+    }
+}
+
 impl PackedSchema {
     #[implements("FR-101-AC-22")]
     fn estimated_resident_bytes(&self) -> usize {
@@ -1963,11 +6130,33 @@ impl PackedSchema {
             }
         }
         bytes
+            .saturating_add(
+                self.reference_universes
+                    .capacity()
+                    .saturating_mul(size_of::<PreparedReferenceUniverse>()),
+            )
+            .saturating_add(
+                self.reference_universes
+                    .iter()
+                    .fold(0usize, |total, entry| {
+                        total.saturating_add(entry.bytes.capacity())
+                    }),
+            )
     }
 }
 
 fn declaration_text_bytes(key: &DeclarationKey) -> usize {
     key.package.capacity().saturating_add(key.node.capacity())
+}
+
+fn canonical_integer_spelling(spelling: &str) -> bool {
+    let digits = spelling.strip_prefix('-').unwrap_or(spelling);
+    !digits.is_empty()
+        && (digits == "0"
+            || (digits.as_bytes()[0].is_ascii_digit()
+                && digits.as_bytes()[0] != b'0'
+                && digits.as_bytes().iter().all(u8::is_ascii_digit)))
+        && !(spelling.starts_with('-') && digits == "0")
 }
 
 #[implements("FR-101-AC-21")]
@@ -2037,7 +6226,227 @@ impl PackedValueType {
             Self::Collection { element, .. } => element.supports_exact_key(),
             Self::Binary64 => true,
             Self::Map { key, value, .. } => key.supports_exact_key() && value.supports_exact_key(),
+            Self::Dynamic(_) => false,
         }
+    }
+
+    /// Compare two already well-formed fixed values using the descriptor's
+    /// Exact key order. This read-side form needs no run budget: every walk
+    /// is bounded by the prepared finite bit layout.
+    fn compare_canonical_bits(
+        &self,
+        left: &[u8],
+        left_offset: usize,
+        right: &[u8],
+        right_offset: usize,
+        bounds: Option<&Bounds>,
+    ) -> Result<Option<Ordering>, Stop> {
+        let ordering = match self {
+            Self::Boolean => read_row_bit(left, left_offset)
+                .zip(read_row_bit(right, right_offset))
+                .map(|(left, right)| left.cmp(&right)),
+            Self::Binary64 => read_row_bits(left, left_offset, 64)
+                .zip(read_row_bits(right, right_offset, 64))
+                .map(|(left, right)| {
+                    IeeeValue::binary64(left)
+                        .total_order_key()
+                        .cmp(&IeeeValue::binary64(right).total_order_key())
+                }),
+            Self::Integer { bits, .. } => read_row_bits(left, left_offset, *bits)
+                .zip(read_row_bits(right, right_offset, *bits))
+                .map(|(left, right)| left.cmp(&right)),
+            Self::Enum { variants, bits, .. } => {
+                let left = read_row_bits(left, left_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                let right = read_row_bits(right, right_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                left.zip(right).and_then(|(left, right)| {
+                    variants.get(left)?;
+                    variants.get(right)?;
+                    Some(left.cmp(&right))
+                })
+            }
+            Self::Reference {
+                references, bits, ..
+            } => {
+                let left = read_row_bits(left, left_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                let right = read_row_bits(right, right_offset, *bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                left.zip(right).and_then(|(left, right)| {
+                    Some(references.get(left)?.cmp(references.get(right)?))
+                })
+            }
+            Self::Option { payload, .. } => {
+                let Some(left_state) = read_row_bits(left, left_offset, 2) else {
+                    return Ok(None);
+                };
+                let Some(right_state) = read_row_bits(right, right_offset, 2) else {
+                    return Ok(None);
+                };
+                match (left_state, right_state) {
+                    (left, right) if left <= 1 && right <= 1 => Some(left.cmp(&right)),
+                    (left, right) if left <= 1 && right == 2 => Some(Ordering::Less),
+                    (2, right) if right <= 1 => Some(Ordering::Greater),
+                    (2, 2) => {
+                        let Some(left_payload) = left_offset.checked_add(2) else {
+                            return Ok(None);
+                        };
+                        let Some(right_payload) = right_offset.checked_add(2) else {
+                            return Ok(None);
+                        };
+                        return payload.compare_canonical_bits(
+                            left,
+                            left_payload,
+                            right,
+                            right_payload,
+                            bounds,
+                        );
+                    }
+                    _ => None,
+                }
+            }
+            Self::Collection {
+                minimum,
+                maximum,
+                length_bits,
+                element,
+                ..
+            } => {
+                let Some(left_count) = read_row_bits(left, left_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                let Some(right_count) = read_row_bits(right, right_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                if left_count < *minimum
+                    || right_count < *minimum
+                    || left_count > *maximum
+                    || right_count > *maximum
+                {
+                    return Ok(None);
+                }
+                let Some(left_base) = left_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(right_base) = right_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(width) = element.bit_len() else {
+                    return Ok(None);
+                };
+                let common = left_count.min(right_count);
+                let Ok(common) = usize::try_from(common) else {
+                    return Ok(None);
+                };
+                for index in 0..common {
+                    if let Some(bounds) = bounds {
+                        bounds.poll()?;
+                    }
+                    let Some(offset) = index.checked_mul(width) else {
+                        return Ok(None);
+                    };
+                    let Some(left_offset) = left_base.checked_add(offset) else {
+                        return Ok(None);
+                    };
+                    let Some(right_offset) = right_base.checked_add(offset) else {
+                        return Ok(None);
+                    };
+                    match element.compare_canonical_bits(
+                        left,
+                        left_offset,
+                        right,
+                        right_offset,
+                        bounds,
+                    )? {
+                        Some(Ordering::Equal) => {}
+                        Some(ordering) => return Ok(Some(ordering)),
+                        None => return Ok(None),
+                    }
+                }
+                Some(left_count.cmp(&right_count))
+            }
+            Self::Map {
+                minimum,
+                maximum,
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let Some(left_count) = read_row_bits(left, left_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                let Some(right_count) = read_row_bits(right, right_offset, *length_bits) else {
+                    return Ok(None);
+                };
+                if left_count < *minimum
+                    || right_count < *minimum
+                    || left_count > *maximum
+                    || right_count > *maximum
+                {
+                    return Ok(None);
+                }
+                let Some(left_base) = left_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(right_base) = right_offset.checked_add(usize::from(*length_bits)) else {
+                    return Ok(None);
+                };
+                let Some(key_width) = key.bit_len() else {
+                    return Ok(None);
+                };
+                let Some(value_width) = value.bit_len() else {
+                    return Ok(None);
+                };
+                let Some(slot_width) = key_width.checked_add(value_width) else {
+                    return Ok(None);
+                };
+                let common = left_count.min(right_count);
+                let Ok(common) = usize::try_from(common) else {
+                    return Ok(None);
+                };
+                for index in 0..common {
+                    if let Some(bounds) = bounds {
+                        bounds.poll()?;
+                    }
+                    let Some(slot) = index.checked_mul(slot_width) else {
+                        return Ok(None);
+                    };
+                    let Some(left_key) = left_base.checked_add(slot) else {
+                        return Ok(None);
+                    };
+                    let Some(right_key) = right_base.checked_add(slot) else {
+                        return Ok(None);
+                    };
+                    let Some(left_value) = left_key.checked_add(key_width) else {
+                        return Ok(None);
+                    };
+                    let Some(right_value) = right_key.checked_add(key_width) else {
+                        return Ok(None);
+                    };
+                    match key.compare_canonical_bits(left, left_key, right, right_key, bounds)? {
+                        Some(Ordering::Equal) => {}
+                        Some(ordering) => return Ok(Some(ordering)),
+                        None => return Ok(None),
+                    }
+                    match value.compare_canonical_bits(
+                        left,
+                        left_value,
+                        right,
+                        right_value,
+                        bounds,
+                    )? {
+                        Some(Ordering::Equal) => {}
+                        Some(ordering) => return Ok(Some(ordering)),
+                        None => return Ok(None),
+                    }
+                }
+                Some(left_count.cmp(&right_count))
+            }
+            Self::Dynamic(_) => None,
+        };
+        Ok(ordering)
     }
 
     #[implements("FR-101-AC-21")]
@@ -2053,7 +6462,7 @@ impl PackedValueType {
     fn estimated_resident_bytes(&self) -> usize {
         let inline = std::mem::size_of::<Self>();
         match self {
-            Self::Boolean | Self::Binary64 => inline,
+            Self::Boolean | Self::Binary64 | Self::Dynamic(_) => inline,
             Self::Integer { .. } => {
                 inline.saturating_add(storage_box_allocation_bytes::<Integer>().saturating_mul(2))
             }
@@ -2062,11 +6471,17 @@ impl PackedValueType {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<filament_exact::VariantId>()),
             ),
-            Self::Reference { references, .. } => inline.saturating_add(
-                references
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ObjectReference>()),
-            ),
+            Self::Reference {
+                references,
+                identity_bytes,
+                ..
+            } => inline
+                .saturating_add(
+                    references
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<ObjectReference>()),
+                )
+                .saturating_add(identity_bytes.iter().map(Vec::capacity).sum::<usize>()),
             Self::Option {
                 payload,
                 payload_type,
@@ -2135,6 +6550,7 @@ impl PackedValueType {
                 target,
                 references,
                 bits,
+                ..
             } => {
                 let mut copied = fallible_vec(references.len())?;
                 for reference in references {
@@ -2160,6 +6576,7 @@ impl PackedValueType {
             Self::Collection { .. } | Self::Map { .. } => {
                 Err(unsupported_native_field(self, field)?)
             }
+            Self::Dynamic(_) => Err(unsupported_native_field(self, field)?),
         }
     }
 
@@ -2247,21 +6664,23 @@ impl PackedValueType {
             Self::Collection { .. } | Self::Map { .. } => {
                 return Err(unsupported_native_field(self, field)?);
             }
+            Self::Dynamic(_) => return Err(unsupported_native_field(self, field)?),
         })
     }
 
     #[cfg(test)]
     fn new(
-        value_type: &ValueType,
-        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        value_type: &StorageBox<ValueType>,
         binary64: bool,
         depth: usize,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
         match Self::new_metered(
+            &BTreeMap::new(),
+            &[],
             value_type,
-            references,
+            value_type,
             binary64,
             depth,
             bounds,
@@ -2275,8 +6694,10 @@ impl PackedValueType {
     }
 
     fn new_metered<E>(
-        value_type: &ValueType,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        universes: &[PreparedReferenceUniverse],
+        value_type: &ValueType,
+        dynamic_type: &StorageBox<ValueType>,
         binary64: bool,
         depth: usize,
         bounds: &Bounds,
@@ -2285,7 +6706,7 @@ impl PackedValueType {
     ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
         meter().map_err(PackedLayoutBuildError::Meter)?;
         if depth > 16 {
-            return Ok(None);
+            return Ok(Some(Self::dynamic(dynamic_type, meter)?));
         }
         Ok(match value_type {
             ValueType::Boolean => Some(Self::Boolean),
@@ -2300,12 +6721,11 @@ impl PackedValueType {
                     bounds,
                 ))
                 .map_err(PackedLayoutBuildError::Model)?;
-                let Some(bits) = distance
-                    .to_u64()
-                    .and_then(|distance| distance.checked_add(1))
-                    .and_then(bits_for_u64)
-                else {
-                    return Ok(None);
+                let Some(maximum_offset) = distance.to_u64() else {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                };
+                let Some(bits) = maximum_offset.checked_add(1).and_then(bits_for_u64) else {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Integer {
@@ -2333,6 +6753,7 @@ impl PackedValueType {
                         .map_err(PackedLayoutBuildError::Model)?
                     },
                     bits,
+                    maximum_offset,
                 })
             }
             ValueType::Enum(shape) => {
@@ -2343,34 +6764,68 @@ impl PackedValueType {
                 }
                 let ordered = shape.is_ordered();
                 let declaration = variants.first().map(|variant| variant.owner().clone());
-                bits_for_count(variants.len()).and_then(|bits| {
-                    declaration.map(|declaration| Self::Enum {
+                if let (Some(bits), Some(declaration)) =
+                    (bits_for_count(variants.len()), declaration)
+                {
+                    Some(Self::Enum {
                         bits,
                         variants,
                         ordered,
                         declaration,
                     })
-                })
+                } else {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                }
             }
             ValueType::Reference(target) => {
-                let Some(source) = references.get(target) else {
-                    return Ok(None);
+                // A finite table indexed by the declared type cannot encode
+                // conforming objects from a different effective type.
+                if universes
+                    .iter()
+                    .any(|known| &known.declared == target && &known.target != target)
+                {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                }
+                // Native finite rows need the checked rank table in population
+                // order. Keep each complete identity beside its rank.
+                let Some(source) = references.get(target).filter(|source| !source.is_empty())
+                else {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
-                let mut copied = fallible_vec(source.len())?;
+                let mut identities = fallible_vec(source.len())?;
+                let mut identity_bytes = fallible_vec(source.len())?;
                 for reference in source {
                     meter().map_err(PackedLayoutBuildError::Meter)?;
-                    copied.push(reference.clone());
+                    if reference.object_type() != target {
+                        return Ok(None);
+                    }
+                    let bytes = match PackedLayout::reference_identity_bytes(reference, bounds) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            return Err(error
+                                .stop
+                                .unwrap_or(Stop::Physical(PhysicalStop::Allocation {
+                                    requested_bytes: usize::MAX,
+                                }))
+                                .into())
+                        }
+                    };
+                    identities.push(reference.clone());
+                    identity_bytes.push(bytes);
                 }
-                bits_for_count(copied.len()).map(|bits| Self::Reference {
+                bits_for_count(identities.len()).map(|bits| Self::Reference {
                     bits,
                     target: target.clone(),
-                    references: copied,
+                    references: identities,
+                    identity_bytes,
                 })
             }
             ValueType::Option(payload) => {
                 let Some(inner) = Self::new_metered(
-                    payload,
                     references,
+                    universes,
+                    payload,
+                    dynamic_type,
                     binary64,
                     depth + 1,
                     bounds,
@@ -2378,8 +6833,11 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
+                if inner.requires_payload() {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                }
                 meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Option {
                     payload: Self::try_shared(inner)?,
@@ -2395,15 +6853,17 @@ impl PackedValueType {
             }
             ValueType::Collection(collection) => {
                 let Some(bound) = collection.bound() else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let (minimum, maximum) = (bound.minimum(), bound.maximum());
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let Some(element) = Self::new_metered(
-                    collection.element(),
                     references,
+                    universes,
+                    collection.element(),
+                    dynamic_type,
                     binary64,
                     depth + 1,
                     bounds,
@@ -2411,8 +6871,11 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
+                if element.requires_payload() {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                }
                 Some(Self::Collection {
                     kind: collection.kind(),
                     minimum,
@@ -2428,15 +6891,17 @@ impl PackedValueType {
             }
             ValueType::Map(map) => {
                 let Some(bound) = map.bound() else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let (minimum, maximum) = (bound.minimum(), bound.maximum());
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let Some(key) = Self::new_metered(
+                    references,
+                    universes,
                     map.key(),
-                    references,
+                    dynamic_type,
                     binary64,
                     depth + 1,
                     bounds,
@@ -2444,11 +6909,16 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
+                if key.requires_payload() {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                }
                 let Some(value) = Self::new_metered(
-                    map.values(),
                     references,
+                    universes,
+                    map.values(),
+                    dynamic_type,
                     binary64,
                     depth + 1,
                     bounds,
@@ -2456,8 +6926,11 @@ impl PackedValueType {
                     meter,
                 )?
                 else {
-                    return Ok(None);
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
+                if value.requires_payload() {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                }
                 Some(Self::Map {
                     minimum,
                     maximum,
@@ -2471,7 +6944,7 @@ impl PackedValueType {
                     )?,
                 })
             }
-            _ => None,
+            _ => Some(Self::dynamic(dynamic_type, meter)?),
         })
     }
 
@@ -2479,10 +6952,11 @@ impl PackedValueType {
         Some(match self {
             Self::Boolean => 1,
             Self::Binary64 => 64,
+            Self::Dynamic(_) => 64,
             Self::Integer { bits, .. } | Self::Enum { bits, .. } | Self::Reference { bits, .. } => {
                 usize::from(*bits)
             }
-            Self::Option { payload, .. } => 1usize.checked_add(payload.bit_len()?)?,
+            Self::Option { payload, .. } => 2usize.checked_add(payload.bit_len()?)?,
             Self::Collection {
                 maximum,
                 length_bits,
@@ -2509,24 +6983,24 @@ impl PackedValueType {
         &self,
         reader: &mut BitReader<'_>,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<Option<()>, Stop> {
         Ok(match self {
+            Self::Dynamic(_) => return Ok(None),
             Self::Boolean => reader.read_bit().map(|_| ()),
             Self::Binary64 => reader.read(64).map(|_| ()),
-            Self::Integer { lower, upper, bits } => {
+            Self::Integer {
+                lower, upper, bits, ..
+            } => {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
                 };
-                let distance = completed(evaluate_integer_arithmetic(
+                let maximum = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Subtract(upper, lower),
                     None,
                     bounds,
-                ))?;
-                distance
-                    .to_u64()
-                    .filter(|maximum| offset <= *maximum)
-                    .map(|_| ())
+                ))?
+                .to_u64();
+                maximum.filter(|maximum| offset <= *maximum).map(|_| ())
             }
             Self::Enum { variants, bits, .. } => reader
                 .read(*bits)
@@ -2541,14 +7015,16 @@ impl PackedValueType {
                 .filter(|ordinal| *ordinal < references.len())
                 .map(|_| ()),
             Self::Option { payload, .. } => {
-                if let Some(present) = reader.read_bit() {
-                    if present {
-                        payload.validate_bits(reader, bounds, storage)?
-                    } else {
-                        let Some(payload_bits) = payload.bit_len() else {
-                            return Ok(None);
-                        };
-                        read_zero_bits(reader, payload_bits)
+                if let Some(state) = reader.read(2) {
+                    match state {
+                        0 | 1 => {
+                            let Some(payload_bits) = payload.bit_len() else {
+                                return Ok(None);
+                            };
+                            read_zero_bits(reader, payload_bits)
+                        }
+                        2 => payload.validate_bits(reader, bounds)?,
+                        _ => None,
                     }
                 } else {
                     None
@@ -2633,7 +7109,7 @@ impl PackedValueType {
                             return Ok(None);
                         }
                     }
-                    if element.validate_bits(reader, bounds, storage)?.is_none() {
+                    if element.validate_bits(reader, bounds)?.is_none() {
                         return Ok(None);
                     }
                 }
@@ -2703,8 +7179,8 @@ impl PackedValueType {
                             return Ok(None);
                         }
                     }
-                    if key.validate_bits(reader, bounds, storage)?.is_none()
-                        || value.validate_bits(reader, bounds, storage)?.is_none()
+                    if key.validate_bits(reader, bounds)?.is_none()
+                        || value.validate_bits(reader, bounds)?.is_none()
                     {
                         return Ok(None);
                     }
@@ -2728,164 +7204,31 @@ impl PackedValueType {
     ) -> Result<Option<Ordering>, Stop> {
         let left_start = left.bit_index;
         let right_start = right.bit_index;
-        let ordering = match self {
-            Self::Boolean => left
-                .read_bit()
-                .zip(right.read_bit())
-                .map(|(left, right)| left.cmp(&right)),
-            Self::Binary64 => left.read(64).zip(right.read(64)).map(|(left, right)| {
-                IeeeValue::binary64(left)
-                    .total_order_key()
-                    .cmp(&IeeeValue::binary64(right).total_order_key())
-            }),
-            Self::Integer { bits, .. } => left
-                .read(*bits)
-                .zip(right.read(*bits))
-                .map(|(left, right)| left.cmp(&right)),
-            Self::Enum { variants, bits, .. } => {
-                let left = left.read(*bits).and_then(|rank| usize::try_from(rank).ok());
-                let right = right
-                    .read(*bits)
-                    .and_then(|rank| usize::try_from(rank).ok());
-                left.zip(right).and_then(|(left, right)| {
-                    variants.get(left)?;
-                    variants.get(right)?;
-                    // Exact orders admitted enum keys by their declared rank.
-                    Some(left.cmp(&right))
-                })
-            }
-            Self::Reference {
-                references, bits, ..
-            } => {
-                let left = left.read(*bits).and_then(|rank| usize::try_from(rank).ok());
-                let right = right
-                    .read(*bits)
-                    .and_then(|rank| usize::try_from(rank).ok());
-                left.zip(right)
-                    .and_then(|(left, right)| Some((references.get(left)?, references.get(right)?)))
-                    .map(|(left, right)| left.cmp(right))
-            }
-            Self::Option { payload, .. } => {
-                let (Some(left_present), Some(right_present)) = (left.read_bit(), right.read_bit())
-                else {
-                    return Ok(None);
-                };
-                match (left_present, right_present) {
-                    (false, false) => Some(Ordering::Equal),
-                    (false, true) => Some(Ordering::Less),
-                    (true, false) => Some(Ordering::Greater),
-                    (true, true) => payload.compare_bits(left, right, bounds)?,
-                }
-            }
-            Self::Collection {
-                minimum,
-                maximum,
-                length_bits,
-                element,
-                ..
-            } => {
-                let (Some(left_count), Some(right_count)) =
-                    (left.read(*length_bits), right.read(*length_bits))
-                else {
-                    return Ok(None);
-                };
-                if left_count < *minimum
-                    || right_count < *minimum
-                    || left_count > *maximum
-                    || right_count > *maximum
-                {
-                    return Ok(None);
-                }
-                let common = left_count.min(right_count);
-                let Ok(common) = usize::try_from(common) else {
-                    return Ok(None);
-                };
-                let mut ordering = Ordering::Equal;
-                for _ in 0..common {
-                    bounds.poll()?;
-                    match element.compare_bits(left, right, bounds)? {
-                        Some(Ordering::Equal) => {}
-                        Some(found) => {
-                            ordering = found;
-                            break;
-                        }
-                        None => return Ok(None),
-                    }
-                }
-                if ordering.is_eq() {
-                    Some(left_count.cmp(&right_count))
-                } else {
-                    Some(ordering)
-                }
-            }
-            Self::Map {
-                minimum,
-                maximum,
-                length_bits,
-                key,
-                value,
-                ..
-            } => {
-                let (Some(left_count), Some(right_count)) =
-                    (left.read(*length_bits), right.read(*length_bits))
-                else {
-                    return Ok(None);
-                };
-                if left_count < *minimum
-                    || right_count < *minimum
-                    || left_count > *maximum
-                    || right_count > *maximum
-                {
-                    return Ok(None);
-                }
-                let common = usize::try_from(left_count.min(right_count)).ok();
-                let Some(common) = common else {
-                    return Ok(None);
-                };
-                let mut ordering = Ordering::Equal;
-                for _ in 0..common {
-                    bounds.poll()?;
-                    match key.compare_bits(left, right, bounds)? {
-                        Some(Ordering::Equal) => {}
-                        Some(found) => {
-                            ordering = found;
-                            break;
-                        }
-                        None => return Ok(None),
-                    }
-                    match value.compare_bits(left, right, bounds)? {
-                        Some(Ordering::Equal) => {}
-                        Some(found) => {
-                            ordering = found;
-                            break;
-                        }
-                        None => return Ok(None),
-                    }
-                }
-                if ordering.is_eq() {
-                    Some(left_count.cmp(&right_count))
-                } else {
-                    Some(ordering)
-                }
-            }
+        let Some(ordering) = self.compare_canonical_bits(
+            left.bytes,
+            left_start,
+            right.bytes,
+            right_start,
+            Some(bounds),
+        )?
+        else {
+            return Ok(None);
         };
-        if ordering.is_some() {
-            let Some(width) = self.bit_len() else {
-                return Ok(None);
-            };
-            let Some(left_end) = left_start.checked_add(width) else {
-                return Ok(None);
-            };
-            let Some(right_end) = right_start.checked_add(width) else {
-                return Ok(None);
-            };
-            if left_end > left.bit_len || right_end > right.bit_len {
-                return Ok(None);
-            }
-            left.bit_index = left_end;
-            right.bit_index = right_end;
+        let Some(width) = self.bit_len() else {
+            return Ok(None);
+        };
+        let Some(left_end) = left_start.checked_add(width) else {
+            return Ok(None);
+        };
+        let Some(right_end) = right_start.checked_add(width) else {
+            return Ok(None);
+        };
+        if left_end > left.bit_len || right_end > right.bit_len {
+            return Ok(None);
         }
-        Ok(ordering)
+        left.bit_index = left_end;
+        right.bit_index = right_end;
+        Ok(Some(ordering))
     }
 
     /// Write `value`; `None` when it lies outside this type.
@@ -2897,11 +7240,17 @@ impl PackedValueType {
         storage: &StorageBudget,
     ) -> Result<Option<()>, Stop> {
         match (self, value) {
+            (Self::Dynamic(_), _) => return Ok(None),
             (Self::Boolean, Value::Boolean(value)) => writer.write_bit(*value),
             (Self::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
                 writer.write(value.bits(), 64);
             }
-            (Self::Integer { lower, upper, bits }, Value::Integer(value)) => {
+            (
+                Self::Integer {
+                    lower, upper, bits, ..
+                },
+                Value::Integer(value),
+            ) => {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
                 }
@@ -2944,11 +7293,11 @@ impl PackedValueType {
                 Value::Option(value),
             ) if value.payload_type() == &**payload_type => match value.payload() {
                 Some(value) => {
-                    writer.write_bit(true);
+                    writer.write(2, 2);
                     return payload.pack(value, writer, bounds, storage);
                 }
                 None => {
-                    writer.write_bit(false);
+                    writer.write(1, 2);
                     writer.write_zeroes(payload.bit_len().expect("validated option payload"));
                 }
             },
@@ -3023,7 +7372,6 @@ impl PackedValueType {
                             &value.entries()[index].0,
                             &value.entries()[prior].0,
                             bounds,
-                            storage,
                         )?
                         else {
                             return Ok(None);
@@ -3085,11 +7433,14 @@ impl PackedValueType {
         storage: &StorageBudget,
     ) -> Result<Option<Value>, Stop> {
         Ok(match self {
+            Self::Dynamic(_) => return Ok(None),
             Self::Boolean => reader.read_bit().map(Value::Boolean),
             Self::Binary64 => reader
                 .read(64)
                 .map(|bits| Value::Float(IeeeValue::binary64(bits))),
-            Self::Integer { lower, upper, bits } => {
+            Self::Integer {
+                lower, upper, bits, ..
+            } => {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
                 };
@@ -3114,12 +7465,7 @@ impl PackedValueType {
                 else {
                     return Ok(None);
                 };
-                Some(Value::Enum(EnumMember::construct(
-                    variant.clone(),
-                    rank,
-                    bounds,
-                    storage,
-                )?))
+                Some(Value::Enum(EnumMember::construct(variant.clone(), rank)))
             }
             Self::Reference {
                 references, bits, ..
@@ -3132,15 +7478,15 @@ impl PackedValueType {
                 payload,
                 payload_type,
             } => {
-                let Some(present) = reader.read_bit() else {
+                let Some(state) = reader.read(2) else {
                     return Ok(None);
                 };
-                let payload = if present {
+                let payload = if state == 2 {
                     let Some(value) = payload.unpack(reader, bounds, storage)? else {
                         return Ok(None);
                     };
                     Some(value)
-                } else {
+                } else if state == 1 {
                     if reader
                         .skip(payload.bit_len().expect("validated option payload"))
                         .is_none()
@@ -3148,6 +7494,8 @@ impl PackedValueType {
                         return Ok(None);
                     }
                     None
+                } else {
+                    return Ok(None);
                 };
                 Some(completed(OptionValue::construct(
                     payload_type.checked_copy(bounds, storage)?,
@@ -3302,12 +7650,11 @@ fn compare_packed_map_keys(
     left: &Value,
     right: &Value,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<Ordering>, Stop> {
     if let (Value::Float(left), Value::Float(right)) = (left, right) {
         return Ok(Some(left.total_order_key().cmp(&right.total_order_key())));
     }
-    filament_exact::compare_keys(left, right, bounds, storage)
+    filament_exact::compare_keys_bounded(left, right, bounds)
 }
 
 /// Count full words needed by a row whose padded bit length fits the owner.
@@ -3370,6 +7717,15 @@ fn read_row_bits(bytes: &[u8], start: usize, width: u8) -> Option<u64> {
         }
     }
     Some(value)
+}
+
+fn row_bits_are_zero(bytes: &[u8], start: usize, width: usize) -> Option<bool> {
+    for offset in 0..width {
+        if read_row_bit(bytes, start.checked_add(offset)?)? {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 fn set_row_bit(bytes: &mut [u8], bit: usize, value: bool) -> Option<()> {
@@ -3563,11 +7919,13 @@ impl<'a> BitReader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::runtime_contract::RowLayout;
     use super::super::super::runtime_contract::RowLayoutErrorCode;
     use super::super::native_ir::NativeFiniteCode;
     use super::super::RowUpdate;
     use super::*;
     use filament_exact::FloatType;
+    use fsl_eval_kernel::row_view::ValueRef;
     use ix_trace_rs::trace;
 
     /// Runs `run` under the fixture bounds and storage.
@@ -3730,12 +8088,255 @@ mod tests {
     }
 
     fn enum_value(variant: filament_exact::VariantId, rank: u32) -> Value {
-        roomy(|bounds, storage| {
-            Value::Enum(
-                EnumMember::construct(variant, rank, bounds, storage).expect("roomy bounds"),
-            )
-        })
+        Value::Enum(EnumMember::construct(variant, rank))
     }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn enum_payload_family_is_the_owner_identity_only() {
+        roomy(|bounds, storage| {
+            let family = crate::test_ids::node_key(b"enum-family");
+            let first = filament_exact::VariantId::construct(
+                family.clone(),
+                "first".to_owned(),
+                bounds,
+                storage,
+            )
+            .expect("first checked member");
+            let second =
+                filament_exact::VariantId::construct(family, "second".to_owned(), bounds, storage)
+                    .expect("second checked member");
+            let other = crate::test_ids::variant_id(b"other-enum");
+            let family = first.owner().clone();
+            let other_family = other.owner().clone();
+            let first_variant = first.clone();
+            let second_variant = second.clone();
+            let layout = semantic_dynamic_layout_with_composites(
+                Vec::new(),
+                vec![family, other_family],
+                bounds,
+            );
+            let first_value = enum_value(first, 0);
+            let second_value = enum_value(second, 1);
+            let other_type = ValueType::Enum(
+                filament_exact::EnumShape::construct(true, vec![other.clone()], bounds, storage)
+                    .unwrap(),
+            );
+            let other_value = enum_value(other, 0);
+            let enum_type = ValueType::Enum(
+                filament_exact::EnumShape::construct(
+                    true,
+                    vec![first_variant, second_variant],
+                    bounds,
+                    storage,
+                )
+                .expect("checked enum domain"),
+            );
+            let first_bytes = layout
+                .payload_for_value(&first_value, 0, bounds)
+                .expect("first enum payload");
+            let second_bytes = layout
+                .payload_for_value(&second_value, 0, bounds)
+                .expect("second enum payload");
+            let other_bytes = layout
+                .payload_for_value(&other_value, 0, bounds)
+                .expect("other enum payload");
+            let first = layout
+                .payload_value(ClockLoans::default(), &first_bytes, &enum_type)
+                .expect("first typed enum view");
+            let second = layout
+                .payload_value(ClockLoans::default(), &second_bytes, &enum_type)
+                .expect("second typed enum view");
+            assert!(layout
+                .payload_value(ClockLoans::default(), &other_bytes, &enum_type)
+                .is_err());
+            let other = layout
+                .payload_value(ClockLoans::default(), &other_bytes, &other_type)
+                .expect("other typed enum view");
+            let (
+                fsl_eval_kernel::row_view::ValueRef::Enumeration {
+                    family: first_family,
+                    ordinal: first_ordinal,
+                },
+                fsl_eval_kernel::row_view::ValueRef::Enumeration {
+                    family: second_family,
+                    ordinal: second_ordinal,
+                },
+                fsl_eval_kernel::row_view::ValueRef::Enumeration {
+                    family: other_family,
+                    ..
+                },
+            ) = (first, second, other)
+            else {
+                panic!("enum payloads retain typed enumeration references");
+            };
+            assert_eq!(first_family, second_family);
+            assert_ne!(first_ordinal, second_ordinal);
+            assert_ne!(first_family, other_family);
+
+            let mut mismatched_case = first_bytes;
+            // Skip the field ordinal and the enum tag to corrupt the variant rank.
+            mismatched_case[5..9].copy_from_slice(&1u32.to_le_bytes());
+            assert!(layout
+                .payload_value(ClockLoans::default(), &mismatched_case, &enum_type)
+                .is_err());
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn dynamic_reference_payload_rejects_wrong_type_and_truncation() {
+        super::super::origin_custody_tests::fixture(|system, _| {
+            roomy(|bounds, _storage| {
+                let (_, _, reference) = checked_parent_reference(&system);
+                let layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                    .expect("the model's reference universe prepares");
+                let payload = layout
+                    .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
+                    .expect("the admitted reference payload encodes");
+                let expected_type = ValueType::Reference(reference.object_type().clone());
+                let wrong_type = object_reference_to("other-reference-type")
+                    .object_type()
+                    .clone();
+                assert!(matches!(
+                    layout.payload_value(ClockLoans::default(), &payload, &expected_type),
+                    Ok(ValueRef::Reference(_))
+                ));
+                assert!(layout
+                    .payload_value(
+                        ClockLoans::default(),
+                        &payload,
+                        &ValueType::Reference(wrong_type)
+                    )
+                    .is_err());
+
+                let truncated = &payload[..payload.len() - 1];
+                assert!(layout
+                    .payload_value(ClockLoans::default(), truncated, &expected_type)
+                    .is_err());
+            });
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn dynamic_reference_preserves_admitted_subtype_and_rejects_foreign_universe() {
+        roomy(|bounds, storage| {
+            let declared = object_reference();
+            let actual = object_reference_to("derived");
+            let ty = ValueType::Reference(declared.object_type().clone());
+            let mut layout = layout(ty);
+            let mut subtype = PreparedReferenceUniverse::from_admitted(&actual, bounds).unwrap();
+            subtype.declared = declared.object_type().clone();
+            SharedArc::get_mut(&mut layout.schema)
+                .unwrap()
+                .reference_universes
+                .push(subtype);
+            let domains = BTreeMap::from([
+                (declared.object_type().clone(), vec![declared.clone()]),
+                (actual.object_type().clone(), vec![actual.clone()]),
+            ]);
+            let field_type = admitted(ValueType::Reference(declared.object_type().clone()));
+            let Ok(Some(descriptor)) = PackedValueType::new_metered(
+                &domains,
+                &layout.schema.reference_universes,
+                &field_type,
+                &field_type,
+                true,
+                0,
+                bounds,
+                storage,
+                &mut || Ok::<(), ()>(()),
+            ) else {
+                panic!("mixed reference descriptor must prepare")
+            };
+            assert!(matches!(descriptor, PackedValueType::Dynamic(_)));
+            SharedArc::get_mut(&mut layout.schema).unwrap().populations[0].objects[0].variants[0]
+                .fields[0]
+                .value = descriptor;
+            let mut buffer = RowBuffer::new();
+            let state = |reference| {
+                ModelSimState::new(
+                    state_with_value(Value::Reference(reference)),
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                )
+            };
+            layout
+                .encode(&state(actual.clone()), &mut buffer, bounds)
+                .unwrap();
+            let field = layout.field(layout.schema().field_id(0)).unwrap();
+            let mut arena = ModelRowArena::new();
+            let id = arena
+                .intern(buffer.try_row(layout.schema()).unwrap())
+                .unwrap();
+            let row = arena.row(id).unwrap();
+            let ValueRef::Reference(loan) = layout.read(row, &field).unwrap() else {
+                panic!("reference expected")
+            };
+            assert_eq!(loan.object_type(), actual.object_type());
+            let map_type = MapType::new(
+                ValueType::Boolean,
+                ValueType::Reference(declared.object_type().clone()),
+                None,
+            )
+            .unwrap();
+            let (_, storage) = crate::test_support::context();
+            let map = from_admitted_map(
+                map_type.checked_copy(bounds, &storage).unwrap(),
+                vec![(Value::Boolean(true), Value::Reference(actual.clone()))],
+                bounds,
+                &storage,
+            )
+            .unwrap();
+            let expected = ValueType::Map(admitted(map_type));
+            let encoded = layout
+                .payload_for_typed_value(&map, &expected, 0, bounds)
+                .unwrap();
+            layout
+                .validate_payload_tree(ClockLoans::default(), &encoded.bytes, &expected)
+                .unwrap();
+            let foreign = ObjectReference::construct(
+                row_test_reference().universe().clone(),
+                actual.object_type().clone(),
+                actual.object().clone(),
+            );
+            assert!(layout.encode(&state(foreign), &mut buffer, bounds).is_err());
+            assert!(layout
+                .encode(
+                    &state(object_reference_to("unrelated")),
+                    &mut buffer,
+                    bounds
+                )
+                .is_err());
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn reference_universe_preparation_preserves_the_callers_stop() {
+        let reference = object_reference();
+        let references = BTreeMap::from([(reference.object_type().clone(), vec![reference])]);
+        let cancel = filament_exact::Cancel::new();
+        let cause = filament_exact::CancelCause::Deadline;
+        let bounds = Bounds::new(crate::test_support::value_limits(), cancel.clone());
+        cancel.cancel(cause);
+        let (_, storage) = crate::test_support::context();
+
+        let stop = PackedLayout::new(
+            None,
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &references,
+            true,
+            &bounds,
+            &storage,
+        )
+        .expect_err("reference universe preparation observes the cancellation");
+
+        assert_eq!(stop, Stop::Cancelled { cause });
+    }
+
     fn pack(layout: &PackedLayout, state: &ModelState) -> Option<PackedModelState> {
         roomy(|bounds, storage| layout.pack(state, bounds, storage).expect("roomy bounds"))
     }
@@ -3763,8 +8364,58 @@ mod tests {
         object_reference_to("object-type")
     }
 
+    fn row_test_reference() -> ObjectReference {
+        let (bounds, storage) = crate::test_support::context();
+        let universe = filament_exact::UniverseId::construct(
+            filament_exact::NodeKey::construct(
+                "row-test-package".to_owned(),
+                vec![
+                    filament_exact::PathSegment::Text("model".to_owned()),
+                    filament_exact::PathSegment::Text("object_type".to_owned()),
+                    filament_exact::PathSegment::Text("row-test-root".to_owned()),
+                ],
+                0,
+                &bounds,
+                &storage,
+            )
+            .expect("test universe node is checked"),
+            &bounds,
+            &storage,
+        )
+        .expect("test universe identity is checked");
+        let original = filament_exact::OriginalDeclarationKey::construct(
+            "packed-test".to_owned(),
+            "object-type".to_owned(),
+            &bounds,
+            &storage,
+        )
+        .expect("test object type declaration is checked");
+        let object_type = EffectiveId::construct(None, original, &bounds, &storage)
+            .expect("test object type is effective");
+        let object = filament_exact::ObjectId::construct("member".to_owned(), &bounds, &storage)
+            .expect("test object id is checked");
+        ObjectReference::construct(universe, object_type, object)
+    }
+
     fn object_reference_to(type_name: &str) -> ObjectReference {
         object_reference_named(type_name, "member")
+    }
+
+    fn packed_test_universe(
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> filament_exact::UniverseId {
+        let root = filament_exact::NodeKey::construct(
+            "packed-test".to_owned(),
+            ["model", "object_type", "object-type"]
+                .map(|part| filament_exact::PathSegment::Text(part.to_owned()))
+                .into(),
+            0,
+            bounds,
+            storage,
+        )
+        .unwrap();
+        filament_exact::UniverseId::construct(root, bounds, storage).unwrap()
     }
 
     fn object_reference_named(type_name: &str, object_name: &str) -> ObjectReference {
@@ -3783,14 +8434,11 @@ mod tests {
             )
             .expect("checked effective identity");
             ObjectReference::construct(
-                crate::test_ids::universe_id("packed-test"),
+                packed_test_universe(bounds, storage),
                 target,
                 filament_exact::ObjectId::construct(object_name.to_owned(), bounds, storage)
                     .expect("valid object id"),
-                bounds,
-                storage,
             )
-            .expect("checked object reference")
         })
     }
 
@@ -3840,7 +8488,7 @@ mod tests {
         let mut output = RowBuffer::new();
         let updated = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -3851,7 +8499,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -3893,7 +8540,7 @@ mod tests {
             .expect("initial output grows");
         let error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -3912,7 +8559,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -3950,6 +8596,7 @@ mod tests {
         ];
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &populations,
                 &BTreeMap::from([
                     (declaration("first-population"), vec!["member".to_owned()]),
@@ -4017,6 +8664,7 @@ mod tests {
         ]);
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -4069,7 +8717,7 @@ mod tests {
         let mut output = RowBuffer::new();
         let remove_error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Remove {
@@ -4078,7 +8726,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4088,7 +8735,7 @@ mod tests {
 
         let field_error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -4099,7 +8746,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4132,7 +8778,7 @@ mod tests {
         let mut output = RowBuffer::new();
         let updated = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -4149,7 +8795,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4165,7 +8810,7 @@ mod tests {
         let mut reverse_output = RowBuffer::new();
         parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -4182,7 +8827,6 @@ mod tests {
                         ],
                         &mut reverse_output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4193,7 +8837,7 @@ mod tests {
         let created_row = RowRef::try_from_bytes(reverse_output.as_slice(), layout.row_schema())
             .expect("created row validates");
         let mut removed_output = RowBuffer::new();
-        roomy(|bounds, storage| {
+        roomy(|bounds, _storage| {
             layout.apply_updates(
                 created_row,
                 &[RowUpdate::Remove {
@@ -4202,7 +8846,6 @@ mod tests {
                 }],
                 &mut removed_output,
                 bounds,
-                storage,
             )
         })
         .expect("existing object removes");
@@ -4221,7 +8864,7 @@ mod tests {
         let mut refused = RowBuffer::new();
         let error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Create {
@@ -4230,7 +8873,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4245,12 +8887,158 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
-    fn packed_option_null_differs_from_absent_and_wrong_domain_empty_option_refuses() {
-        let payload_type = integer_type(0, 3);
-        let option_type = roomy(|bounds, storage| {
-            ValueType::option(integer_type(0, 3), bounds, storage).expect("option type admits")
+    fn dynamic_payloads_reject_wrong_nested_and_bounded_element_domains() {
+        roomy(|bounds, storage| {
+            let expected_option = ValueType::option(ValueType::String, bounds, storage)
+                .expect("Option<Text> target is checked");
+            let wrong_option_type = ValueType::option(integer_type(0, 2), bounds, storage)
+                .expect("Option<Int> source is checked");
+            let wrong_none = option_value(&wrong_option_type, None);
+            let reference = object_reference();
+            let references =
+                BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
+            let option_layout = layout_with_references(expected_option, &references);
+            let PackedValueType::Dynamic(_) =
+                &option_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+            else {
+                panic!("Option<Text> has a dynamic payload descriptor");
+            };
+            let valid_none = option_value(&ValueType::String, None);
+            let parent_payload = option_layout
+                .payload_for_value(&valid_none, 0, bounds)
+                .expect("valid Option<Text>::None payload");
+            let mut parent_buffer = RowBuffer::new();
+            let mut parent_bytes = vec![0; option_layout.row_schema().byte_len()];
+            set_row_bit(
+                &mut parent_bytes,
+                option_layout.schema.field_descriptors[0].object_bit_offset,
+                true,
+            )
+            .unwrap();
+            set_row_bits(
+                &mut parent_bytes,
+                option_layout.schema.field_descriptors[0].bit_offset,
+                64,
+                0,
+            )
+            .unwrap();
+            parent_buffer.try_extend_from_slice(&parent_bytes).unwrap();
+            parent_buffer.try_push_payload(&parent_payload).unwrap();
+            option_layout
+                .schema
+                .payload_issuer
+                .finish(&mut parent_buffer)
+                .unwrap();
+            let parent = parent_buffer
+                .try_row(option_layout.row_schema())
+                .expect("parent row has a valid payload owner");
+            let mut refused = RowBuffer::new();
+            let error = option_layout
+                .apply_updates(
+                    parent,
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(wrong_none),
+                    }],
+                    &mut refused,
+                    bounds,
+                )
+                .expect_err("Option<Int>::None cannot erase into Option<Text>");
+            assert_eq!(error.code, RowLayoutErrorCode::UnsupportedDomain);
+            assert!(
+                refused.as_slice().is_empty(),
+                "refusal precedes publication"
+            );
+
+            let target_collection =
+                CollectionType::new(CollectionKind::Sequence, integer_type(0, 2), None);
+            let target_type = ValueType::Collection(admitted(target_collection));
+            let source_collection =
+                CollectionType::new(CollectionKind::Sequence, integer_type(0, 9), None);
+            let out_of_range = completed(form_collection(
+                &source_collection,
+                vec![Value::Integer(Integer::from(5_i64))],
+                bounds,
+                storage,
+            ))
+            .expect("source collection is admitted in its wider domain");
+            let target_collection = match &target_type {
+                ValueType::Collection(collection) => collection,
+                _ => unreachable!("constructed collection type"),
+            };
+            let valid_empty = completed(form_collection(
+                target_collection,
+                Vec::new(),
+                bounds,
+                storage,
+            ))
+            .expect("empty target collection is admitted");
+            let collection_layout = layout_with_references(target_type, &references);
+            let PackedValueType::Dynamic(_) =
+                &collection_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+            else {
+                panic!("unbounded collection has a dynamic payload descriptor");
+            };
+            let parent_payload = collection_layout
+                .payload_for_value(&valid_empty, 0, bounds)
+                .expect("valid empty target collection payload");
+            let mut parent_buffer = RowBuffer::new();
+            let mut parent_bytes = vec![0; collection_layout.row_schema().byte_len()];
+            set_row_bit(
+                &mut parent_bytes,
+                collection_layout.schema.field_descriptors[0].object_bit_offset,
+                true,
+            )
+            .unwrap();
+            set_row_bits(
+                &mut parent_bytes,
+                collection_layout.schema.field_descriptors[0].bit_offset,
+                64,
+                0,
+            )
+            .unwrap();
+            parent_buffer.try_extend_from_slice(&parent_bytes).unwrap();
+            parent_buffer.try_push_payload(&parent_payload).unwrap();
+            collection_layout
+                .schema
+                .payload_issuer
+                .finish(&mut parent_buffer)
+                .unwrap();
+            let parent = parent_buffer
+                .try_row(collection_layout.row_schema())
+                .expect("parent row has a valid payload owner");
+            let mut refused = RowBuffer::new();
+            let error = collection_layout
+                .apply_updates(
+                    parent,
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(out_of_range),
+                    }],
+                    &mut refused,
+                    bounds,
+                )
+                .expect_err("out-of-range element is rejected before dynamic erasure");
+            assert_eq!(error.code, RowLayoutErrorCode::UnsupportedDomain);
+            assert!(
+                refused.as_slice().is_empty(),
+                "refusal precedes publication"
+            );
         });
-        let reference = object_reference();
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_option_null_differs_from_absent_and_wrong_domain_empty_option_refuses() {
+        let payload_type = ValueType::Boolean;
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("option type admits")
+        });
+        let reference = row_test_reference();
         let references =
             BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
         let option_layout = two_field_layout_with_references(option_type, true, &references);
@@ -4274,7 +9062,7 @@ mod tests {
         let mut updated_bytes = RowBuffer::new();
         parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     option_layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -4285,7 +9073,6 @@ mod tests {
                         }],
                         &mut updated_bytes,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4310,12 +9097,21 @@ mod tests {
             )]),
             extents: Vec::new(),
         };
-        let expected = pack(&option_layout, &present_null).expect("present null Option packs");
-        assert_eq!(
+        let expected = pack(&option_layout, &present_null).expect("present Option(None) packs");
+        assert_ne!(
             updated_bytes.as_slice(),
             expected
                 .with_row_bytes(<[u8]>::to_vec)
-                .expect("expected row remains retained")
+                .expect("expected row remains retained"),
+            "explicit Null has a distinct tag from a present Option(None)",
+        );
+        let null_row = RowRef::try_from_bytes(updated_bytes.as_slice(), option_layout.row_schema())
+            .expect("Null row has a valid fixed shape");
+        let null_field = RowLayout::field(&option_layout, option_layout.schema().field_id(0))
+            .expect("null field handle");
+        assert_eq!(
+            RowLayout::read(&option_layout, null_row, &null_field),
+            Ok(fsl_eval_kernel::row_view::ValueRef::Null),
         );
         assert_ne!(
             updated_bytes.as_slice(),
@@ -4327,7 +9123,7 @@ mod tests {
 
         let option_state = state_with_value(option_value(&payload_type, None));
         let wrong_option_type = roomy(|bounds, storage| {
-            ValueType::option(integer_type(0, 3), bounds, storage).expect("option type admits")
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("option type admits")
         });
         let wrong_option_layout = layout_with_references(wrong_option_type, &references);
         let option_parent = pack(&wrong_option_layout, &option_state).expect("Option packs");
@@ -4345,7 +9141,7 @@ mod tests {
         let mut created_null = RowBuffer::new();
         empty_option_parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     wrong_option_layout.apply_updates(
                         row,
                         &[
@@ -4362,23 +9158,40 @@ mod tests {
                         ],
                         &mut created_null,
                         bounds,
-                        storage,
                     )
                 })
             })
             .expect("empty parent row remains retained")
             .expect("Null initializes required Option field");
-        assert_eq!(
+        assert_ne!(
             created_null.as_slice(),
             option_parent
                 .with_row_bytes(<[u8]>::to_vec)
-                .expect("expected Option row remains retained")
+                .expect("expected Option row remains retained"),
+            "new-object Null is distinct from Option(None)",
         );
-        let wrong_option = option_value(&ValueType::Boolean, None);
+        let created_null_row =
+            RowRef::try_from_bytes(created_null.as_slice(), wrong_option_layout.row_schema())
+                .expect("created Null row has a valid fixed shape");
+        let field = RowLayout::field(
+            &wrong_option_layout,
+            wrong_option_layout.schema().field_id(0),
+        )
+        .expect("created Null field handle");
+        assert_eq!(
+            RowLayout::read(&wrong_option_layout, created_null_row, &field),
+            Ok(fsl_eval_kernel::row_view::ValueRef::Null),
+        );
+        let wrong_option_payload = integer_type(0, 3);
+        let wrong_option = roomy(|bounds, storage| {
+            let wrong_type = ValueType::option(wrong_option_payload, bounds, storage)
+                .expect("wrong option type admits");
+            option_value(&wrong_type, None)
+        });
         let mut refused = RowBuffer::new();
         let error = option_parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     wrong_option_layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -4389,7 +9202,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4402,7 +9214,7 @@ mod tests {
             .expect("boolean parent packs");
         let error = non_option_parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     non_option_layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -4413,7 +9225,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4426,15 +9237,14 @@ mod tests {
     #[test]
     fn packed_update_rejects_invalid_untouched_parent_bits() {
         let layout = layout(ValueType::Boolean);
-        let mut invalid_bytes = vec![0; layout.row_schema().byte_len];
+        let mut invalid_bytes = vec![0; layout.row_schema().byte_len()];
         invalid_bytes[0] = 0b10;
         let parent = RowRef::try_from_bytes(&invalid_bytes, layout.row_schema())
             .expect("outer padding remains canonical");
         let mut output = RowBuffer::new();
-        let error = roomy(|bounds, storage| {
-            layout.apply_updates(parent, &[], &mut output, bounds, storage)
-        })
-        .expect_err("invalid untouched payload is rejected");
+        let error =
+            roomy(|bounds, _storage| layout.apply_updates(parent, &[], &mut output, bounds))
+                .expect_err("invalid untouched payload is rejected");
         assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
         assert!(output.as_slice().is_empty(), "refusal clears output");
 
@@ -4450,13 +9260,12 @@ mod tests {
         let mut invalid_nested = option_parent
             .with_row_bytes(<[u8]>::to_vec)
             .expect("Option row remains retained");
-        invalid_nested[0] |= 1 << 2;
+        invalid_nested[0] |= 1 << 3;
         let parent = RowRef::try_from_bytes(&invalid_nested, option_layout.row_schema())
             .expect("outer padding remains canonical");
-        let error = roomy(|bounds, storage| {
-            option_layout.apply_updates(parent, &[], &mut output, bounds, storage)
-        })
-        .expect_err("unused nested Option payload bits are rejected");
+        let error =
+            roomy(|bounds, _storage| option_layout.apply_updates(parent, &[], &mut output, bounds))
+                .expect_err("unused nested Option payload bits are rejected");
         assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
     }
 
@@ -4475,7 +9284,7 @@ mod tests {
         let mut output = RowBuffer::new();
         parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -4492,7 +9301,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4579,7 +9387,9 @@ mod tests {
 
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
-    fn bounded_sequence_set_bag_and_map_round_trip() {
+    fn row_layout_bounded_sequence_set_bag_and_map_round_trip() {
+        use fsl_eval_kernel::row_view::ValueSelector;
+
         roomy(|bounds, storage| {
             let range = || {
                 ValueType::Int(
@@ -4686,6 +9496,45 @@ mod tests {
             .expect("same bounded map in reverse insertion order");
             let value_type = ValueType::Map(admitted(map_type));
             let map_layout = layout(value_type);
+            let retained_map = map_layout
+                .payload_for_value(&map_value, 0, bounds)
+                .expect("map payload encodes");
+            let Value::Map(retained_map_value) = &map_value else {
+                panic!("map constructor returns a Map value");
+            };
+            let retained_map_type = ValueType::Map(admitted(
+                retained_map_value
+                    .map_type()
+                    .checked_copy(bounds, storage)
+                    .expect("retained map type copies"),
+            ));
+            let map_view = map_layout
+                .payload_value(ClockLoans::default(), &retained_map, &retained_map_type)
+                .expect("map payload lends a typed view");
+            assert_eq!(map_view, ValueRef::Map { length: 2 });
+            let mut map_children = Vec::new();
+            map_layout
+                .visit_payload_children(
+                    ClockLoans::default(),
+                    map_view,
+                    &retained_map,
+                    &retained_map_type,
+                    &[],
+                    &mut |child| {
+                        map_children.push(child.selector);
+                        Ok(())
+                    },
+                )
+                .expect("map children visit without exposing encoded pairs");
+            assert_eq!(
+                map_children,
+                vec![
+                    ValueSelector::Key(0),
+                    ValueSelector::Mapped(0),
+                    ValueSelector::Key(1),
+                    ValueSelector::Mapped(1),
+                ]
+            );
             let packed = pack(&map_layout, &state_with_value(map_value)).expect("map packs");
             let reversed_state = state_with_value(reversed_value);
             let reversed = pack(&map_layout, &reversed_state).expect("reversed map packs");
@@ -4754,11 +9603,10 @@ mod tests {
                 .checked_div(64)
                 .unwrap_or(usize::MAX)
                 .saturating_mul(8);
-            let row_lease = ModelRowArena::one_row_storage_bytes(row_bytes);
             let order_lease = 2 * std::mem::size_of::<usize>();
             let bounded = StorageBudget::new(
                 filament_exact::StorageClass::Workspace,
-                u64::try_from(row_lease + order_lease - 1).expect("fixture size fits"),
+                u64::try_from(order_lease - 1).expect("fixture size fits"),
             );
             assert!(map_layout
                 .pack(&reversed_state, bounds, &bounded)
@@ -4806,10 +9654,18 @@ mod tests {
             set_row_bits(&mut reversed_set, elements + 3, 3, 1).expect("second key fits");
             let invalid_set = RowRef::try_from_bytes(&reversed_set, set_layout.row_schema())
                 .expect("outer row shape is valid");
+            let set_field = RowLayout::field(&set_layout, set_layout.row_schema().field_id(0))
+                .expect("set field handle");
+            assert_eq!(
+                RowLayout::read(&set_layout, invalid_set, &set_field)
+                    .expect_err("raw reordered Set is rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
             let mut output = RowBuffer::new();
             assert_eq!(
                 set_layout
-                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_set, &[], &mut output, bounds)
                     .expect_err("reordered set entries are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -4821,8 +9677,14 @@ mod tests {
             let invalid_set = RowRef::try_from_bytes(&duplicate_set, set_layout.row_schema())
                 .expect("outer row shape is valid");
             assert_eq!(
+                RowLayout::read(&set_layout, invalid_set, &set_field)
+                    .expect_err("raw duplicate Set is rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
+            assert_eq!(
                 set_layout
-                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_set, &[], &mut output, bounds)
                     .expect_err("duplicate set members are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -4859,9 +9721,17 @@ mod tests {
             set_row_bits(&mut reversed_map, entries + 6, 3, 1).expect("second key fits");
             let invalid_map = RowRef::try_from_bytes(&reversed_map, map_layout.row_schema())
                 .expect("outer row shape is valid");
+            let map_field = RowLayout::field(&map_layout, map_layout.row_schema().field_id(0))
+                .expect("map field handle");
+            assert_eq!(
+                RowLayout::read(&map_layout, invalid_map, &map_field)
+                    .expect_err("raw reordered Map is rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
             assert_eq!(
                 map_layout
-                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_map, &[], &mut output, bounds)
                     .expect_err("reordered map keys are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -4873,8 +9743,14 @@ mod tests {
             let invalid_map = RowRef::try_from_bytes(&duplicate_map, map_layout.row_schema())
                 .expect("outer row shape is valid");
             assert_eq!(
+                RowLayout::read(&map_layout, invalid_map, &map_field)
+                    .expect_err("raw duplicate Map keys are rejected before reading")
+                    .code,
+                RowLayoutErrorCode::NonCanonicalPadding,
+            );
+            assert_eq!(
                 map_layout
-                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_map, &[], &mut output, bounds)
                     .expect_err("duplicate map keys are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -4901,9 +9777,18 @@ mod tests {
 
         let low = object_reference_named("object-type", "a");
         let high = object_reference_named("object-type", "z");
+        let references = vec![high, low];
+        let identity_bytes = roomy(|bounds, _storage| {
+            references
+                .iter()
+                .map(|reference| PackedLayout::reference_identity_bytes(reference, bounds))
+                .collect::<Result<Vec<_>, _>>()
+                .expect("prepared reference identities encode")
+        });
         let reference_code = PackedValueType::Reference {
-            target: low.object_type().clone(),
-            references: vec![high, low],
+            target: references[1].object_type().clone(),
+            references,
+            identity_bytes,
             bits: 1,
         };
         let high_rank = 0_u64.to_le_bytes();
@@ -4985,6 +9870,32 @@ mod tests {
                 storage,
             )
             .expect("second map is admitted");
+            let reversed_map = from_admitted_map(
+                map_type
+                    .checked_copy(bounds, storage)
+                    .expect("reverse map type copy"),
+                vec![
+                    (
+                        Value::Boolean(true),
+                        option_value(&ValueType::Boolean, Some(Value::Boolean(false))),
+                    ),
+                    (
+                        Value::Boolean(false),
+                        option_value(&ValueType::Boolean, None),
+                    ),
+                ],
+                bounds,
+                storage,
+            )
+            .expect("reverse-insertion map is admitted");
+            let layout = layout(ValueType::Boolean);
+            let ordered = layout
+                .payload_for_value(&first_map, 0, bounds)
+                .expect("canonical map value encodes");
+            let reversed = layout
+                .payload_for_value(&reversed_map, 0, bounds)
+                .expect("reverse-insertion map encodes canonically");
+            assert_eq!(ordered, reversed);
             let set_type = CollectionType::new(
                 CollectionKind::Set,
                 ValueType::Map(admitted(
@@ -5001,7 +9912,7 @@ mod tests {
                 storage,
             ))
             .expect("set of maps is admitted");
-            let layout = layout(ValueType::Collection(admitted(
+            let layout = self::layout(ValueType::Collection(admitted(
                 set_type
                     .checked_copy(bounds, storage)
                     .expect("set type copy"),
@@ -5013,7 +9924,7 @@ mod tests {
             let mut output = RowBuffer::new();
             row.with_row_view(|parent| {
                 layout
-                    .apply_updates(parent, &[], &mut output, bounds, storage)
+                    .apply_updates(parent, &[], &mut output, bounds)
                     .expect("nested map keys validate under Exact ordering")
             })
             .expect("row remains retained");
@@ -5023,6 +9934,225 @@ mod tests {
 
     fn layout(value_type: ValueType) -> PackedLayout {
         layout_with_references(value_type, &BTreeMap::new())
+    }
+
+    fn semantic_dynamic_layout(bounds: &Bounds) -> PackedLayout {
+        semantic_dynamic_layout_with_composites(Vec::new(), Vec::new(), bounds)
+    }
+
+    fn semantic_dynamic_two_field_layout(bounds: &Bounds) -> PackedLayout {
+        use fsl_eval_kernel::row_view::PayloadIssuer;
+
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 1024);
+        let field = |name: &str| PackedField {
+            key: declaration(name),
+            optional: false,
+            value: PackedValueType::Dynamic(
+                StorageBox::admitted(ValueType::Boolean, bounds, &storage)
+                    .expect("test Boolean type is retained"),
+            ),
+        };
+        let reference = row_test_reference();
+        let identity = PackedObjectIdentity::of(&declaration("population"), &reference)
+            .expect("dynamic test fixture uses the actual checked reference identity");
+        let (row, payload_issuer) =
+            PayloadIssuer::try_packed(24, 129).expect("two-field dynamic schema");
+        let schema = PackedSchema {
+            populations: vec![PackedPopulation {
+                key: declaration("population"),
+                objects: vec![PackedObject {
+                    key: "member".to_owned(),
+                    variants: vec![PackedObjectType {
+                        identity: declaration("object-type"),
+                        fields: vec![field("first"), field("second")],
+                        bit_len: 128,
+                    }],
+                    type_bits: 0,
+                    payload_bits: 128,
+                }],
+            }],
+            population_references: BTreeMap::new(),
+            object_slots: HashMap::from([(
+                identity.clone(),
+                PackedObjectSlot {
+                    population: 0,
+                    object: 0,
+                    ordinal: 0,
+                },
+            )]),
+            object_descriptors: vec![PackedObjectDescriptor {
+                population: 0,
+                object: 0,
+                bit_offset: 0,
+            }],
+            field_descriptors: vec![
+                PackedFieldDescriptor {
+                    population: 0,
+                    object: 0,
+                    variant: 0,
+                    field: 0,
+                    object_bit_offset: 0,
+                    bit_offset: 1,
+                    bit_len: 64,
+                },
+                PackedFieldDescriptor {
+                    population: 0,
+                    object: 0,
+                    variant: 0,
+                    field: 1,
+                    object_bit_offset: 0,
+                    bit_offset: 65,
+                    bit_len: 64,
+                },
+            ],
+            field_lookup: HashMap::from([
+                ((identity.clone(), declaration("first")), 0),
+                ((identity, declaration("second")), 1),
+            ]),
+            composites: CompositeDescriptors::Empty,
+            composite_node_bytes: Vec::new(),
+            enum_family_bytes: Vec::new(),
+            reference_universes: Vec::new(),
+            composite_record_bases: HashMap::new(),
+            row,
+            payload_issuer,
+            bit_len: 129,
+            has_reference_fields: false,
+            model_owner: Arc::new(()),
+        };
+        PackedLayout {
+            schema: SharedArc::new(schema),
+            probe: None,
+        }
+    }
+
+    fn semantic_dynamic_layout_with_composites(
+        composites: Vec<(
+            filament_exact::NodeKey,
+            filament_semantic_value::declaration::CompositeShape,
+        )>,
+        enum_families: Vec<filament_exact::NodeKey>,
+        bounds: &Bounds,
+    ) -> PackedLayout {
+        let composite_storage =
+            StorageBudget::new(filament_exact::StorageClass::Workspace, 1024 * 1024);
+        use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
+        let environment = TypeEnvironment::bounded(
+            composites
+                .into_iter()
+                .enumerate()
+                .map(|(index, (key, shape))| {
+                    CompositeDeclaration::new(key, format!("Shape{index}"), shape)
+                }),
+            [],
+            Default::default(),
+            bounds,
+            &composite_storage,
+        )
+        .expect("fixture declarations are admitted");
+        let composites = CompositeDescriptors::Shared(Arc::new(environment));
+        let (row, payload_issuer) = PayloadIssuer::try_packed(16, 65).expect("dynamic test schema");
+        let field = PackedField {
+            key: declaration("field"),
+            optional: false,
+            value: PackedValueType::Dynamic(
+                StorageBox::admitted(
+                    ValueType::Boolean,
+                    bounds,
+                    &StorageBudget::new(filament_exact::StorageClass::Workspace, 1024),
+                )
+                .expect("test dynamic type is retained"),
+            ),
+        };
+        let object = PackedObject {
+            key: "member".to_owned(),
+            variants: vec![PackedObjectType {
+                identity: declaration("object-type"),
+                fields: vec![field],
+                bit_len: 64,
+            }],
+            type_bits: 0,
+            payload_bits: 64,
+        };
+        let mut composite_record_bases = HashMap::new();
+        let mut next_composite_field = 1u32;
+        for (key, shape) in composites.iter() {
+            if let PackedCompositeShape::Record(fields) = shape {
+                composite_record_bases.insert(key.clone(), next_composite_field);
+                next_composite_field +=
+                    u32::try_from(fields.len()).expect("test composite field count fits");
+            }
+        }
+        let composite_node_bytes = composites
+            .iter()
+            .map(|(key, _)| {
+                (
+                    key.clone(),
+                    PackedLayout::node_identity_bytes(&key, bounds)
+                        .expect("test composite identity encodes"),
+                )
+            })
+            .collect();
+        let enum_family_bytes = enum_families
+            .iter()
+            .map(|key| {
+                (
+                    key.clone(),
+                    PackedLayout::node_identity_bytes(key, bounds)
+                        .expect("test enum identity encodes"),
+                )
+            })
+            .collect();
+        let mut object_slots = HashMap::new();
+        let reference = row_test_reference();
+        let identity = PackedObjectIdentity::of(&declaration("population"), &reference)
+            .expect("fixture identity matches the actual admitted reference");
+        object_slots.insert(
+            identity.clone(),
+            PackedObjectSlot {
+                population: 0,
+                object: 0,
+                ordinal: 0,
+            },
+        );
+        let field_lookup = HashMap::from([((identity, declaration("field")), 0)]);
+        let schema = PackedSchema {
+            populations: vec![PackedPopulation {
+                key: declaration("population"),
+                objects: vec![object],
+            }],
+            population_references: BTreeMap::new(),
+            object_slots,
+            object_descriptors: vec![PackedObjectDescriptor {
+                population: 0,
+                object: 0,
+                bit_offset: 0,
+            }],
+            field_descriptors: vec![PackedFieldDescriptor {
+                population: 0,
+                object: 0,
+                variant: 0,
+                field: 0,
+                object_bit_offset: 0,
+                bit_offset: 1,
+                bit_len: 64,
+            }],
+            field_lookup,
+            composites,
+            composite_node_bytes,
+            enum_family_bytes,
+            reference_universes: Vec::new(),
+            composite_record_bases,
+            row,
+            payload_issuer,
+            bit_len: 65,
+            has_reference_fields: false,
+            model_owner: Arc::new(()),
+        };
+        PackedLayout {
+            schema: SharedArc::new(schema),
+            probe: None,
+        }
     }
 
     fn layout_with_references(
@@ -5045,6 +10175,7 @@ mod tests {
         )]);
         roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -5091,6 +10222,7 @@ mod tests {
         )]);
         roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -5167,13 +10299,8 @@ mod tests {
             writer.write_bit(true);
             writer.write(3, 2);
             writer.write_zeroes(bounded.schema.bit_len - writer.bit_len);
-            let id = bounded
-                .rows
-                .intern_owned(writer.bytes)
-                .expect("the malformed fixture row is stored");
             let malformed = PackedModelState {
-                _rows: bounded.rows.clone(),
-                id,
+                _bytes: writer.bytes,
                 schema: SharedArc::clone(&bounded.schema),
             };
             assert!(bounded
@@ -5181,6 +10308,440 @@ mod tests {
                 .expect("malformed rank declines packed restoration")
                 .is_none());
         });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_reads_fixed_integer_and_schema_bound_object_presence() {
+        let layout = layout(integer_type(-3, -1));
+        let object_id = layout.schema().object_id(0);
+        let object = RowLayout::object(&layout, object_id).expect("layout issues object handle");
+        let row_bytes = [0b0000_0101, 0, 0, 0, 0, 0, 0, 0];
+        let row = RowLayout::validate(&layout, &row_bytes).expect("fixed row validates");
+        assert!(RowLayout::contains(&layout, row, &object).expect("presence read"));
+
+        let field = RowLayout::field(&layout, layout.schema().field_id(0))
+            .expect("layout issues field handle");
+        assert!(matches!(
+            RowLayout::read(&layout, row, &field),
+            Ok(fsl_eval_kernel::row_view::ValueRef::BoundedInteger {
+                lower,
+                offset: 2
+            }) if lower == &Integer::from(-3_i64)
+        ));
+
+        let absent_bytes = [0; 8];
+        let absent = RowLayout::validate(&layout, &absent_bytes).expect("absent row validates");
+        assert!(!RowLayout::contains(&layout, absent, &object).expect("absence read"));
+
+        let noncanonical_vacancy = [0b0000_0010, 0, 0, 0, 0, 0, 0, 0];
+        let vacant = RowRef::try_from_bytes(&noncanonical_vacancy, layout.row_schema())
+            .expect("row schema remains structurally valid");
+        assert_eq!(
+            RowLayout::contains(&layout, vacant, &object)
+                .expect_err("vacant object must not retain payload bits")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding
+        );
+
+        let wrong_rank = [0b0000_0111, 0, 0, 0, 0, 0, 0, 0];
+        let malformed = RowRef::try_from_bytes(&wrong_rank, layout.row_schema()).unwrap();
+        assert_eq!(
+            RowLayout::read(&layout, malformed, &field)
+                .expect_err("rank above checked interval is rejected")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding
+        );
+
+        let sibling = self::layout(integer_type(-3, -1));
+        assert_eq!(
+            RowLayout::object(&sibling, object_id)
+                .expect_err("foreign object handle is rejected")
+                .code,
+            RowLayoutErrorCode::WrongSchema
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn raw_rows_reject_absent_field_payload_and_short_variant_tail() {
+        let option = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage).unwrap()
+        });
+        let layout = two_field_layout(option, false);
+        let sibling = layout.field(layout.schema().field_id(1)).unwrap();
+        let mut bytes = [0; 8];
+        let descriptor = layout.schema.field_descriptors[0];
+        set_row_bit(&mut bytes, descriptor.object_bit_offset, true).unwrap();
+        set_row_bits(&mut bytes, descriptor.bit_offset, 2, 3).unwrap();
+        let raw = RowRef::try_from_bytes(&bytes, layout.schema()).unwrap();
+        assert!(layout.read(raw, &sibling).is_err());
+        assert!(layout.validate(&bytes).is_err());
+        assert!(ModelRowArena::new().intern(raw).is_err());
+
+        let optional_layout = two_field_layout(integer_type(0, 7), true);
+        let parent = pack(&optional_layout, &two_field_state(None, true))
+            .expect("optional sibling row packs");
+        let mut absent_payload = parent
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("parent row remains retained");
+        let absent = optional_layout.schema.field_descriptors[0];
+        set_row_bit(&mut absent_payload, absent.bit_offset + 1, true)
+            .expect("reserved payload bit fits");
+        let malformed = RowRef::try_from_bytes(&absent_payload, optional_layout.row_schema())
+            .expect("raw shape retains valid length");
+        assert!(RowLayout::validate(&optional_layout, &absent_payload).is_err());
+        assert!(fsl_eval_kernel::model_rows::ModelRowArena::new()
+            .intern(malformed)
+            .is_err());
+        let present_sibling =
+            RowLayout::field(&optional_layout, optional_layout.row_schema().field_id(1))
+                .expect("present sibling handle");
+        assert_eq!(
+            RowLayout::read(&optional_layout, malformed, &present_sibling)
+                .expect_err("reading any field validates the full active variant")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
+        );
+
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("short-type"), declaration("long-type")],
+            symmetric: false,
+        };
+        let fields = BTreeMap::from([
+            (
+                declaration("short-type"),
+                Arc::new(vec![StateField {
+                    key: declaration("short-field"),
+                    name: "short-field".to_owned(),
+                    value_type: admitted(ValueType::Boolean),
+                    optional: false,
+                }]),
+            ),
+            (
+                declaration("long-type"),
+                Arc::new(vec![
+                    StateField {
+                        key: declaration("long-first"),
+                        name: "long-first".to_owned(),
+                        value_type: admitted(ValueType::Boolean),
+                        optional: false,
+                    },
+                    StateField {
+                        key: declaration("long-second"),
+                        name: "long-second".to_owned(),
+                        value_type: admitted(ValueType::Boolean),
+                        optional: false,
+                    },
+                ]),
+            ),
+        ]);
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                None,
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &fields,
+                &BTreeMap::new(),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("two-variant layout is admitted")
+        })
+        .expect("two-variant layout is retained");
+        let mut row_bytes = vec![0; layout.row_schema().byte_len()];
+        set_row_bit(&mut row_bytes, 0, true).unwrap();
+        set_row_bits(&mut row_bytes, 1, 1, 0).unwrap();
+        set_row_bit(&mut row_bytes, 2, true).unwrap();
+        set_row_bit(&mut row_bytes, 3, true).unwrap();
+        let malformed = RowRef::try_from_bytes(&row_bytes, layout.row_schema())
+            .expect("raw shape is long enough");
+        let short_field = RowLayout::field(&layout, layout.row_schema().field_id(0))
+            .expect("short variant field handle");
+        assert_eq!(
+            RowLayout::read(&layout, malformed, &short_field)
+                .expect_err("unused tail of short active variant is zero")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_reads_and_visits_fixed_option_collection_and_map_children() {
+        use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
+
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("option type")
+        });
+        let option_layout = layout(option_type);
+        let option_descriptor = option_layout.schema.field_descriptors[0];
+        let mut option_bytes = [0_u8; 8];
+        set_row_bit(&mut option_bytes, option_descriptor.object_bit_offset, true).unwrap();
+        set_row_bits(&mut option_bytes, option_descriptor.bit_offset, 2, 2).unwrap();
+        set_row_bit(&mut option_bytes, option_descriptor.bit_offset + 2, true).unwrap();
+        let option_row = RowLayout::validate(&option_layout, &option_bytes).unwrap();
+        let option_field =
+            RowLayout::field(&option_layout, option_layout.schema().field_id(0)).unwrap();
+        assert_eq!(
+            RowLayout::read(&option_layout, option_row, &option_field),
+            Ok(ValueRef::FixedOptional { has_value: true })
+        );
+        let mut option_children = Vec::new();
+        RowLayout::visit_children(&option_layout, option_row, &option_field, &[], |child| {
+            option_children.push((child.selector, child.value));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            option_children,
+            vec![(ValueSelector::Payload, ValueRef::Bool(true))]
+        );
+
+        let sequence_type = CollectionType::new(
+            CollectionKind::Sequence,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 2).unwrap()),
+        );
+        let sequence_layout = layout(ValueType::Collection(admitted(sequence_type)));
+        let sequence_descriptor = sequence_layout.schema.field_descriptors[0];
+        let mut sequence_bytes = [0_u8; 8];
+        set_row_bit(
+            &mut sequence_bytes,
+            sequence_descriptor.object_bit_offset,
+            true,
+        )
+        .unwrap();
+        let PackedValueType::Collection { length_bits, .. } =
+            &sequence_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+        else {
+            panic!("sequence uses fixed collection descriptor");
+        };
+        set_row_bits(
+            &mut sequence_bytes,
+            sequence_descriptor.bit_offset,
+            *length_bits,
+            2,
+        )
+        .unwrap();
+        let sequence_values = sequence_descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut sequence_bytes, sequence_values + 1, true).unwrap();
+        let sequence_row = RowLayout::validate(&sequence_layout, &sequence_bytes).unwrap();
+        let sequence_field =
+            RowLayout::field(&sequence_layout, sequence_layout.schema().field_id(0)).unwrap();
+        assert_eq!(
+            RowLayout::read(&sequence_layout, sequence_row, &sequence_field),
+            Ok(ValueRef::FixedCollection {
+                kind: CollectionKind::Sequence,
+                length: 2,
+            })
+        );
+        let mut sequence_children = Vec::new();
+        RowLayout::visit_children(
+            &sequence_layout,
+            sequence_row,
+            &sequence_field,
+            &[],
+            |child| {
+                sequence_children.push((child.selector, child.value));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            sequence_children,
+            vec![
+                (ValueSelector::Element(0), ValueRef::Bool(false)),
+                (ValueSelector::Element(1), ValueRef::Bool(true)),
+            ]
+        );
+        let mut malformed_sequence = sequence_bytes;
+        set_row_bits(
+            &mut malformed_sequence,
+            sequence_descriptor.bit_offset,
+            *length_bits,
+            3,
+        )
+        .unwrap();
+        let malformed_sequence =
+            RowRef::try_from_bytes(&malformed_sequence, sequence_layout.row_schema()).unwrap();
+        let mut callbacks = 0;
+        assert!(RowLayout::visit_children(
+            &sequence_layout,
+            malformed_sequence,
+            &sequence_field,
+            &[],
+            |_| {
+                callbacks += 1;
+                Ok(())
+            },
+        )
+        .is_err());
+        assert_eq!(callbacks, 0, "bad cardinality refuses before callbacks");
+
+        let bag_type = CollectionType::new(
+            CollectionKind::Bag,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
+        );
+        let bag_layout = layout(ValueType::Collection(admitted(bag_type)));
+        let bag_descriptor = bag_layout.schema.field_descriptors[0];
+        let PackedValueType::Collection { length_bits, .. } =
+            &bag_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+        else {
+            panic!("bag uses fixed collection descriptor");
+        };
+        let mut bag_bytes = [0_u8; 8];
+        set_row_bit(&mut bag_bytes, bag_descriptor.object_bit_offset, true).unwrap();
+        set_row_bits(&mut bag_bytes, bag_descriptor.bit_offset, *length_bits, 3).unwrap();
+        let bag_values = bag_descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut bag_bytes, bag_values + 2, true).unwrap();
+        let bag_row = RowLayout::validate(&bag_layout, &bag_bytes).unwrap();
+        let bag_field = RowLayout::field(&bag_layout, bag_layout.schema().field_id(0)).unwrap();
+        let mut bag_children = Vec::new();
+        RowLayout::visit_children(&bag_layout, bag_row, &bag_field, &[], |child| {
+            bag_children.push((child.selector, child.value, child.multiplicity));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            bag_children,
+            vec![
+                (
+                    ValueSelector::Element(0),
+                    ValueRef::Bool(false),
+                    std::num::NonZeroU64::new(2),
+                ),
+                (
+                    ValueSelector::Element(2),
+                    ValueRef::Bool(true),
+                    std::num::NonZeroU64::new(1),
+                ),
+            ]
+        );
+
+        let map_type = MapType::new(
+            ValueType::Boolean,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 2).unwrap()),
+        )
+        .unwrap();
+        let map_layout = layout(ValueType::Map(admitted(map_type)));
+        let map_descriptor = map_layout.schema.field_descriptors[0];
+        let mut map_bytes = [0_u8; 8];
+        set_row_bit(&mut map_bytes, map_descriptor.object_bit_offset, true).unwrap();
+        let PackedValueType::Map { length_bits, .. } =
+            &map_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+        else {
+            panic!("map uses fixed map descriptor");
+        };
+        set_row_bits(&mut map_bytes, map_descriptor.bit_offset, *length_bits, 2).unwrap();
+        let map_values = map_descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut map_bytes, map_values + 1, true).unwrap();
+        set_row_bit(&mut map_bytes, map_values + 2, true).unwrap();
+        let map_row = RowLayout::validate(&map_layout, &map_bytes).unwrap();
+        let map_field = RowLayout::field(&map_layout, map_layout.schema().field_id(0)).unwrap();
+        assert_eq!(
+            RowLayout::read(&map_layout, map_row, &map_field),
+            Ok(ValueRef::FixedMap { length: 2 })
+        );
+        let mut map_children = Vec::new();
+        RowLayout::visit_children(&map_layout, map_row, &map_field, &[], |child| {
+            map_children.push((child.selector, child.value));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            map_children,
+            vec![
+                (ValueSelector::Key(0), ValueRef::Bool(false)),
+                (ValueSelector::Mapped(0), ValueRef::Bool(true)),
+                (ValueSelector::Key(1), ValueRef::Bool(true)),
+                (ValueSelector::Mapped(1), ValueRef::Bool(false)),
+            ]
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_reads_fixed_enum_owner_and_ordinal() {
+        let red = crate::test_ids::variant_id("row-red");
+        let blue = crate::test_ids::variant_id("row-blue");
+        let enum_type = roomy(|bounds, storage| {
+            ValueType::Enum(
+                filament_exact::EnumShape::construct(
+                    true,
+                    vec![red.clone(), blue.clone()],
+                    bounds,
+                    storage,
+                )
+                .expect("checked enum shape"),
+            )
+        });
+        let layout = layout(enum_type);
+        let row_bytes = [0b0000_0011, 0, 0, 0, 0, 0, 0, 0];
+        let row = RowLayout::validate(&layout, &row_bytes).expect("enum row validates");
+        let field = RowLayout::field(&layout, layout.schema().field_id(0))
+            .expect("layout issues field handle");
+        let family = layout
+            .enum_family_bytes(red.owner())
+            .expect("enum owner identity is prepared");
+        assert_eq!(
+            RowLayout::read(&layout, row, &field).expect("enum field reads"),
+            fsl_eval_kernel::row_view::ValueRef::Enumeration { family, ordinal: 1 }
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_reports_presence_for_zero_field_object() {
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("object-type")],
+            symmetric: false,
+        };
+        let fields = BTreeMap::from([(
+            declaration("object-type"),
+            Arc::new(Vec::<StateField>::new()),
+        )]);
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                None,
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &fields,
+                &BTreeMap::new(),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("empty fixed object layout checks")
+        })
+        .expect("zero-field objects keep an owner-issued layout");
+        let object_id = layout.schema().object_id(0);
+        let object = RowLayout::object(&layout, object_id).expect("object handle resolves");
+        let present_bytes = [1, 0, 0, 0, 0, 0, 0, 0];
+        let present = RowLayout::validate(&layout, &present_bytes).expect("present row validates");
+        assert!(RowLayout::contains(&layout, present, &object).expect("present object reads"));
+        let active = RowLayout::variant(&layout, present, &object)
+            .expect("present object's active variant reads")
+            .expect("present object has an active variant");
+        assert_eq!(active.object(), object_id);
+        assert_eq!(active.schema_id(), layout.schema().id());
+        assert_eq!(
+            active.declaration(),
+            &layout.schema.populations[0].objects[0].variants[0].identity
+        );
+        assert_eq!(active.ordinal(), 0, "zero-field variants remain observable");
+        let absent_bytes = [0; 8];
+        let absent = RowLayout::validate(&layout, &absent_bytes).expect("absent row validates");
+        assert!(!RowLayout::contains(&layout, absent, &object).expect("absent object reads"));
+        assert_eq!(
+            RowLayout::variant(&layout, absent, &object).expect("absent variant reads"),
+            None
+        );
     }
 
     #[trace("FR-101-AC-21")]
@@ -5195,6 +10756,19 @@ mod tests {
             "equivalent layouts compare across owners"
         );
 
+        let same_left = RowLayout::validate(&left, &[0b0000_0111, 0, 0, 0, 0, 0, 0, 0])
+            .expect("fixed left row validates");
+        let same_right = RowLayout::validate(&right, &[0b0000_0111, 0, 0, 0, 0, 0, 0, 0])
+            .expect("fixed right row validates");
+        assert!(left
+            .equivalent_rows(same_left, &right, same_right)
+            .expect("fixed rows project by exact schema and bytes"));
+        let different_right = RowLayout::validate(&right, &[0b0000_0101, 0, 0, 0, 0, 0, 0, 0])
+            .expect("different fixed right row validates");
+        assert!(!left
+            .equivalent_rows(same_left, &right, different_right)
+            .expect("unequal fixed rows compare without restoration"));
+
         let unequal = layout(integer_type(10, 17));
         let unequal_row = pack(&unequal, &state(13)).expect("same rank packs");
         assert_ne!(
@@ -5205,17 +10779,20 @@ mod tests {
 
     #[trace("FR-101-AC-21")]
     #[test]
-    fn insufficient_optional_row_storage_declines_packing() {
+    fn fixed_row_encoding_uses_fallible_buffers_not_logical_storage_charges() {
         let layout = layout(ValueType::Boolean);
         let (bounds, _) = crate::test_support::context();
         let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        // Fixed row bytes are grown through fallible buffers; they are not
+        // logical retained-value charges against the caller's value budget.
         assert!(layout
             .pack(&state_with_value(Value::Boolean(true)), &bounds, &storage)
-            .expect("packing refusal is optional")
-            .is_none());
+            .expect("fixed packing has no retained-value charge")
+            .is_some());
         assert!(layout
             .pack_strict(&state_with_value(Value::Boolean(true)), &bounds, &storage)
-            .is_err());
+            .expect("strict fixed packing uses the same fallible row buffer")
+            .is_some());
     }
 
     #[trace("FR-101-AC-21")]
@@ -5332,21 +10909,1638 @@ mod tests {
         );
     }
 
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_codec_round_trips_typed_scalar_and_rejects_trailing_bytes() {
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let layout = layout(ValueType::Boolean);
+        roomy(|bounds, _storage| {
+            let encoded = layout
+                .payload_for_value(&Value::Boolean(true), 3, bounds)
+                .expect("checked Boolean payload encodes");
+            assert!(matches!(
+                layout
+                    .payload_value(ClockLoans::default(), &encoded, &ValueType::Boolean)
+                    .expect("Boolean payload decodes"),
+                ValueRef::Bool(true)
+            ));
+
+            let mut malformed = encoded;
+            malformed.push(0);
+            assert_eq!(
+                layout.payload_value(ClockLoans::default(), &malformed, &ValueType::Boolean),
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::InvalidSchema
+                ))
+            );
+        });
+    }
+
+    fn decimal_type(max_scale: u32, bounds: &Bounds) -> ValueType {
+        ValueType::Decimal(
+            filament_exact::DecimalType::from_bounds(
+                Integer::from(0_i64),
+                Integer::from(1000_i64),
+                0,
+                u64::from(max_scale),
+                filament_exact::RoundingMode::Exact,
+                bounds,
+            )
+            .expect("Decimal type construction completes")
+            .expect("Decimal type is valid"),
+        )
+    }
+
+    fn decimal_value(coefficient: i64, scale: u32, bounds: &Bounds) -> Value {
+        Value::Decimal(
+            filament_exact::Decimal::from_coefficient(Integer::from(coefficient), scale, bounds)
+                .expect("the exact Decimal representation is admitted"),
+        )
+    }
+
+    fn decimal_value_key(value: &Value) -> Vec<u8> {
+        use super::super::encode::{bounded, Typing};
+        super::super::key_purpose_tests::with_context(|ctx| {
+            bounded::value_bytes(value, Typing::none(), super::super::identity_limits(), ctx)
+                .expect("the ordinary value key encodes")
+        })
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-120-AC-16")]
+    fn decimal_rows_retain_ordinary_scale_and_use_it_for_exact_identity() {
+        super::super::origin_custody_tests::fixture(|mut system, _| {
+            let mut limits = crate::test_support::value_limits();
+            limits.scale_expansion = u64::from(u32::MAX);
+            let bounds = &Bounds::new(limits, filament_exact::Cancel::new());
+            let (_, storage) = crate::test_support::context();
+            let population = system.populations[0].key.clone();
+            let object_type = system.populations[0].member_types[0].clone();
+            let fields = system
+                .fields
+                .get_mut(&object_type)
+                .expect("the fixture type has fields");
+            let mut decimal_field = fields
+                .iter()
+                .find(|field| field.name == "versionNumber")
+                .expect("the fixture supplies the version field")
+                .clone();
+            let declared_type = decimal_type(u32::MAX, bounds);
+            decimal_field.value_type = StorageBox::admitted(
+                declared_type
+                    .checked_copy(bounds, &storage)
+                    .expect("admitted Decimal type copies"),
+                bounds,
+                &storage,
+            )
+            .expect("Decimal field type is retained");
+            let field_key = decimal_field.key.clone();
+            *fields = Arc::new(vec![decimal_field]);
+
+            let reference = system
+                .reference_model()
+                .object_reference(&object_type, "c1", bounds, &storage)
+                .expect("the fixture's checked reference resolves");
+            let layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                .expect("the generic layout prepares the declared Decimal field");
+            let field = layout
+                .field_id(&population, &reference, &field_key)
+                .and_then(|id| RowLayout::field(&layout, id))
+                .expect("the Decimal field resolves");
+            let state_for = |value| {
+                assert!(declared_type
+                    .admits(&value, bounds)
+                    .expect("Decimal membership completes"));
+                ModelSimState::new(
+                    ModelState {
+                        populations: BTreeMap::from([(
+                            population.clone(),
+                            Arc::new(BTreeMap::from([(
+                                Arc::<str>::from("c1"),
+                                Arc::new(StateObject {
+                                    type_identity: object_type.clone(),
+                                    fields: BTreeMap::from([(
+                                        field_key.clone(),
+                                        StorageBox::admitted(value, bounds, &storage)
+                                            .expect("the admitted Decimal value is retained"),
+                                    )]),
+                                }),
+                            )])),
+                        )]),
+                        extents: Vec::new(),
+                    },
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                )
+            };
+            let encode = |state: &ModelSimState| {
+                let mut row = RowBuffer::new();
+                layout
+                    .encode(state, &mut row, bounds)
+                    .expect("encode Decimal row");
+                row
+            };
+            let one = state_for(decimal_value(10, 1, bounds));
+            let two = state_for(decimal_value(100, 2, bounds));
+            super::super::key_purpose_tests::with_context(|ctx| {
+                let key = |state: &ModelSimState| {
+                    system
+                        .state_key(state, system.identity_limits(), ctx)
+                        .expect("the ordinary state key encodes")
+                        .1
+                };
+                assert_ne!(key(&one), key(&two));
+            });
+
+            let schema = layout.row_schema();
+            let mut arena = ModelRowArena::new();
+            let first = arena.intern(encode(&one).try_row(schema).unwrap()).unwrap();
+            let second = arena.intern(encode(&two).try_row(schema).unwrap()).unwrap();
+            assert_ne!(
+                first, second,
+                "differently scaled values retain distinct rows"
+            );
+            let left = arena.row(first).unwrap();
+            let right = arena.row(second).unwrap();
+            assert!(!layout.equivalent_rows(left, &layout, right).unwrap());
+            assert_eq!(
+                layout.read(left, &field).unwrap(),
+                ValueRef::Decimal {
+                    coefficient: b"10",
+                    scale: 1
+                }
+            );
+            assert_eq!(
+                layout.read(right, &field).unwrap(),
+                ValueRef::Decimal {
+                    coefficient: b"100",
+                    scale: 2
+                }
+            );
+
+            let mut updated = RowBuffer::new();
+            layout
+                .apply_updates(
+                    left,
+                    &[RowUpdate::Field {
+                        population: &population,
+                        object: &reference,
+                        field: &field_key,
+                        value: &FieldValue::Present(decimal_value(100, 2, bounds)),
+                    }],
+                    &mut updated,
+                    bounds,
+                )
+                .expect("updating the scale encodes the same representation as a fresh row");
+            assert_eq!(
+                arena.intern(updated.try_row(schema).unwrap()).unwrap(),
+                second
+            );
+
+            let high_scale = encode(&state_for(decimal_value(1, u32::MAX, bounds)));
+            assert_eq!(
+                layout
+                    .read(high_scale.try_row(schema).unwrap(), &field)
+                    .unwrap(),
+                ValueRef::Decimal {
+                    coefficient: b"1",
+                    scale: u32::MAX
+                },
+            );
+        });
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-120-AC-17")]
+    fn decimal_rows_normalize_only_collection_keys_and_unordered_descendants() {
+        roomy(|bounds, storage| {
+            let layout = layout(ValueType::Boolean);
+            let make_type = || decimal_type(2, bounds);
+            let decimal = |scale| decimal_value(if scale == 1 { 10 } else { 100 }, scale, bounds);
+            let packed = |value: &Value| layout.payload_for_value(value, 0, bounds).unwrap();
+            for (kind, equivalent) in [
+                (CollectionKind::Sequence, false),
+                (CollectionKind::OrderedSet, false),
+                (CollectionKind::Set, true),
+                (CollectionKind::Bag, true),
+            ] {
+                let element = ValueType::option(make_type(), bounds, storage).unwrap();
+                let collection_type = CollectionType::new(kind, element, None);
+                let collection = |scale| {
+                    completed(form_collection(
+                        &collection_type,
+                        vec![option_value(&make_type(), Some(decimal(scale)))],
+                        bounds,
+                        storage,
+                    ))
+                    .expect("the nested Decimal collection is admitted")
+                };
+                let first = collection(1);
+                let second = collection(2);
+                assert_eq!(
+                    decimal_value_key(&first) == decimal_value_key(&second),
+                    equivalent
+                );
+                assert_eq!(packed(&first) == packed(&second), equivalent);
+            }
+
+            let map = |key_scale, value_scale| {
+                from_admitted_map(
+                    MapType::new(make_type(), make_type(), None).unwrap(),
+                    vec![(decimal(key_scale), decimal(value_scale))],
+                    bounds,
+                    storage,
+                )
+                .expect("the Decimal map is admitted")
+            };
+            let first = map(1, 1);
+            let key_scale_changed = map(2, 1);
+            let value_scale_changed = map(1, 2);
+            assert_eq!(
+                decimal_value_key(&first),
+                decimal_value_key(&key_scale_changed)
+            );
+            assert_ne!(
+                decimal_value_key(&first),
+                decimal_value_key(&value_scale_changed)
+            );
+            assert_eq!(packed(&first), packed(&key_scale_changed));
+            assert_ne!(packed(&first), packed(&value_scale_changed));
+        });
+    }
+
+    fn checked_parent_reference<'a>(
+        system: &'a ModelSystem<'_>,
+    ) -> (super::super::Cell, &'a ModelSimState, &'a ObjectReference) {
+        let parent = super::super::origin_custody_tests::cell(system, "parent");
+        let state = &system.initial_base[0];
+        let Some(Value::Reference(reference)) = state.cell(&parent) else {
+            panic!("the initial parent is an admitted reference");
+        };
+        (parent, state, reference)
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_reads_the_complete_reference_identity() {
+        super::super::origin_custody_tests::fixture(|system, _| {
+            roomy(|bounds, storage| {
+                let (parent, state, reference) = checked_parent_reference(&system);
+                let object = &state.state().populations[&parent.population][parent.key.as_str()];
+                let receiver = system
+                    .reference_model()
+                    .object_reference(&object.type_identity, &parent.key, bounds, storage)
+                    .expect("the referencing object is admitted");
+                let layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                    .expect("the semantic row layout prepares");
+                let mut buffer = RowBuffer::new();
+                layout
+                    .encode(state, &mut buffer, bounds)
+                    .expect("reference row encodes");
+                let row = buffer
+                    .try_row(layout.row_schema())
+                    .expect("borrow reference row");
+                let field = layout
+                    .field_id(&parent.population, &receiver, &parent.field)
+                    .and_then(|id| RowLayout::field(&layout, id))
+                    .expect("the admitted parent field resolves");
+                let ValueRef::Reference(identity) =
+                    RowLayout::read(&layout, row, &field).expect("reference reads")
+                else {
+                    panic!("reference reads retain the canonical identity");
+                };
+                let expected = PackedLayout::reference_identity_bytes(reference, bounds)
+                    .expect("reference identity encodes");
+                assert_eq!(identity.identity_bytes(), expected);
+                assert_eq!(identity.schema_id(), row.schema_id());
+                assert_eq!(identity.object(), reference.object().as_str());
+                assert_eq!(identity.object_type(), reference.object_type());
+            });
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_lends_a_typed_reference_from_an_optional_child() {
+        use fsl_eval_kernel::row_view::ValueSelector;
+
+        let reference = object_reference_named("object-type", "another member");
+        let target = reference.object_type().clone();
+        let reference_type = ValueType::Reference(target.clone());
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(
+                reference_type
+                    .checked_copy(bounds, storage)
+                    .expect("the admitted reference type copies within the test bounds"),
+                bounds,
+                storage,
+            )
+            .expect("the optional reference type is admitted")
+        });
+        let layout = layout_with_references(
+            option_type,
+            &BTreeMap::from([(target, vec![reference.clone()])]),
+        );
+        roomy(|bounds, _storage| {
+            let state = ModelSimState::new(
+                state_with_value(option_value(
+                    &reference_type,
+                    Some(Value::Reference(reference.clone())),
+                )),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let mut buffer = RowBuffer::new();
+            layout
+                .encode(&state, &mut buffer, bounds)
+                .expect("optional reference encodes");
+            let row = buffer
+                .try_row(layout.row_schema())
+                .expect("borrow reference row");
+            let field = RowLayout::field(&layout, layout.schema().field_id(0))
+                .expect("the prepared field resolves");
+            let mut selected = None;
+            RowLayout::visit_children(&layout, row, &field, &[], |child| {
+                assert_eq!(child.selector, ValueSelector::Payload);
+                let ValueRef::Reference(view) = child.value else {
+                    panic!("the payload is a checked reference")
+                };
+                selected = Some(view);
+                Ok(())
+            })
+            .expect("the optional child is lent");
+            let view = selected.expect("the present option has a child");
+            assert_eq!(view.schema_id(), row.schema_id());
+            assert_eq!(view.object(), reference.object().as_str());
+            assert_eq!(view.object_type(), reference.object_type());
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_scalar_and_reference_share_the_checked_row() {
+        super::super::origin_custody_tests::fixture(|system, _| {
+            super::super::key_purpose_tests::with_context(|ctx| {
+                let (parent, state, reference) = checked_parent_reference(&system);
+                let version = super::super::origin_custody_tests::cell(&system, "versionNumber");
+                let object = &state.state().populations[&parent.population][parent.key.as_str()];
+                let receiver = system
+                    .reference_model()
+                    .object_reference(
+                        &object.type_identity,
+                        &parent.key,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .expect("the referencing object is admitted");
+                let layout = system
+                    .native_packed_layout(ctx)
+                    .expect("packed layout preparation completes")
+                    .expect("the admitted fields have a packed layout");
+                let mut buffer = RowBuffer::new();
+                layout
+                    .encode(state, &mut buffer, ctx.bounds())
+                    .expect("the mixed row encodes");
+                let row = buffer
+                    .try_row(layout.row_schema())
+                    .expect("borrow the mixed row");
+                let field = |cell: &super::super::Cell| {
+                    layout
+                        .field_id(&cell.population, &receiver, &cell.field)
+                        .and_then(|id| RowLayout::field(&*layout, id))
+                        .expect("the checked field resolves")
+                };
+                let ValueRef::BoundedInteger { lower, offset } =
+                    RowLayout::read(&*layout, row, &field(&version)).expect("the scalar reads")
+                else {
+                    panic!("the bounded version is stored inline");
+                };
+                assert_eq!(lower, &Integer::from(0_i64));
+                assert_eq!(offset, 1);
+                let ValueRef::Reference(identity) =
+                    RowLayout::read(&*layout, row, &field(&parent)).expect("the reference reads")
+                else {
+                    panic!("the mixed row lends the reference identity");
+                };
+                let expected = PackedLayout::reference_identity_bytes(reference, ctx.bounds())
+                    .expect("canonical reference identity encodes");
+                assert_eq!(identity.identity_bytes(), expected);
+                assert_eq!(identity.schema_id(), row.schema_id());
+                assert_eq!(identity.object(), reference.object().as_str());
+                assert_eq!(identity.object_type(), reference.object_type());
+                let unset = layout
+                    .field_id(&parent.population, reference, &parent.field)
+                    .and_then(|id| RowLayout::field(&*layout, id))
+                    .expect("the referenced object's parent field resolves");
+                assert_eq!(RowLayout::read(&*layout, row, &unset), Ok(ValueRef::Absent));
+            });
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_codec_preserves_option_none_and_some_distinction() {
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let layout = layout(ValueType::Boolean);
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage)
+                .expect("optional Boolean type is admitted")
+        });
+        roomy(|bounds, _storage| {
+            let absent = layout
+                .payload_for_value(&option_value(&ValueType::Boolean, None), 1, bounds)
+                .expect("none payload encodes");
+            let present = layout
+                .payload_for_value(
+                    &option_value(&ValueType::Boolean, Some(Value::Boolean(false))),
+                    1,
+                    bounds,
+                )
+                .expect("some payload encodes");
+            assert_ne!(absent, present);
+            assert!(matches!(
+                layout
+                    .payload_value(ClockLoans::default(), &absent, &option_type)
+                    .expect("none decodes"),
+                ValueRef::Optional { has_value: false }
+            ));
+            let ValueRef::Optional { has_value } = layout
+                .payload_value(ClockLoans::default(), &present, &option_type)
+                .expect("some decodes")
+            else {
+                panic!("present option has a typed optional view");
+            };
+            assert!(has_value);
+            let mut children = Vec::new();
+            layout
+                .visit_payload_children(
+                    ClockLoans::default(),
+                    ValueRef::Optional { has_value },
+                    &present,
+                    &option_type,
+                    &[],
+                    &mut |child| {
+                        children.push(child.value);
+                        Ok(())
+                    },
+                )
+                .expect("owner lends the optional child");
+            assert!(matches!(children.as_slice(), [ValueRef::Bool(false)]));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_codec_keeps_binary32_width_exact() {
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let layout = layout(ValueType::Boolean);
+        roomy(|bounds, _storage| {
+            let encoded = layout
+                .payload_for_value(&Value::Float(IeeeValue::binary32(0x7fc0_0001)), 2, bounds)
+                .expect("binary32 payload encodes");
+            assert_eq!(encoded.len(), 10, "header, tag, width, and four bits bytes");
+            assert!(matches!(
+                layout
+                    .payload_value(
+                        ClockLoans::default(),
+                        &encoded,
+                        &ValueType::Float(FloatType::exact(IeeeWidth::Binary32)),
+                    )
+                    .expect("binary32 payload decodes"),
+                ValueRef::Binary32Bits(0x7fc0_0001)
+            ));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_codec_round_trips_native_text_bytes_json_uuid_and_timestamp() {
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let layout = layout(ValueType::Boolean);
+        let (bounds, storage) = crate::test_support::context();
+        let values = [
+            (
+                Value::string("a string", &bounds, &storage).unwrap(),
+                ValueType::String,
+                8u8,
+            ),
+            (
+                Value::bytes(&[0, 1, 255], &bounds, &storage).unwrap(),
+                ValueType::Bytes,
+                18,
+            ),
+            (
+                Value::JsonObject(
+                    filament_exact::JsonObject::from_json_text("{\"a\":1}", &bounds, &storage)
+                        .expect("canonical JSON value"),
+                ),
+                ValueType::JsonObject,
+                19,
+            ),
+            (
+                Value::Uuid(
+                    filament_exact::Uuid::from_canonical_text(
+                        "123e4567-e89b-12d3-a456-426614174000",
+                    )
+                    .expect("canonical UUID"),
+                ),
+                ValueType::Uuid,
+                9,
+            ),
+            (
+                Value::Timestamp(
+                    roomy(|bounds, _| {
+                        filament_exact::Timestamp::from_canonical_text("-17", bounds)
+                    })
+                    .expect("canonical timestamp"),
+                ),
+                ValueType::Timestamp,
+                10,
+            ),
+        ];
+        roomy(|bounds, _storage| {
+            for (value, expected, tag) in values {
+                let encoded = layout
+                    .payload_for_value(&value, 0, bounds)
+                    .expect("native value payload encodes");
+                assert_eq!(encoded.get(4), Some(&tag));
+                let decoded = layout
+                    .payload_value(ClockLoans::default(), &encoded, &expected)
+                    .expect("native value payload decodes");
+                match decoded {
+                    ValueRef::String(text) => assert_eq!(text, "a string"),
+                    ValueRef::Bytes(bytes) => assert_eq!(bytes, [0, 1, 255]),
+                    ValueRef::JsonObject(json) => assert_eq!(json, b"{\"a\":1}"),
+                    ValueRef::Uuid(uuid) => assert_eq!(
+                        uuid,
+                        &[
+                            0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66,
+                            0x14, 0x17, 0x40, 0x00
+                        ]
+                    ),
+                    ValueRef::Timestamp(value) => assert_eq!(value, -17),
+                    _ => panic!("the encoded Exact value retains its typed view"),
+                }
+            }
+
+            super::super::origin_custody_tests::fixture(|system, _| {
+                let (_, _, reference) = checked_parent_reference(&system);
+                let reference_layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                    .expect("the admitted reference model prepares");
+                let reference_bytes = reference_layout
+                    .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
+                    .expect("reference payload encodes its checked identity");
+                let reference_type = ValueType::Reference(reference.object_type().clone());
+                let ValueRef::Reference(reference_bytes_view) = reference_layout
+                    .payload_value(ClockLoans::default(), &reference_bytes, &reference_type)
+                    .expect("reference payload decodes")
+                else {
+                    panic!("reference retains its typed view");
+                };
+                assert_eq!(reference_bytes_view.object(), reference.object().as_str());
+                assert_eq!(reference_bytes_view.object_type(), reference.object_type());
+            });
+
+            let clock = crate::test_clock_reference::clock_reference();
+            let Value::ClockReference(clock_value) = &clock else {
+                panic!("clock fixture is a clock reference");
+            };
+            let clock_bytes = layout
+                .payload_for_typed_value(&clock, &ValueType::ClockReference, 0, bounds)
+                .expect("clock reference payload encodes");
+            assert!(matches!(
+                layout
+                    .payload_value(ClockLoans {root:&clock_bytes.bytes,clocks:&clock_bytes.clocks}, &clock_bytes.bytes, &ValueType::ClockReference)
+                    .expect("clock reference payload decodes"),
+                ValueRef::ClockReference { text, .. } if text == clock_value.text()
+            ));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn semantic_row_read_rejects_foreign_schema_bad_tag_and_bad_payload_index_before_visit() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_layout(bounds);
+            let sibling = semantic_dynamic_layout(bounds);
+            let field = layout
+                .field(layout.schema().field_id(0))
+                .expect("prepared field descriptor");
+            let mut absent = RowBuffer::new();
+            absent
+                .try_extend_from_slice(&[0; 16])
+                .expect("fixed header reserve");
+            let absent = absent
+                .try_row(layout.schema())
+                .expect("absent row validates");
+            assert_eq!(
+                layout.read(absent, &field),
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::UnknownTarget,
+                )),
+                "a field read cannot project an absent object",
+            );
+            let mut valid = RowBuffer::new();
+            let mut header = [0; 16];
+            header[0] = 1; // object present; payload locator is row-local index zero
+            valid
+                .try_extend_from_slice(&header)
+                .expect("fixed header reserve");
+            valid
+                .try_push_payload(&[0, 0, 0, 0, 1, 1])
+                .expect("Boolean payload reserve");
+            assert!(layout
+                .read(valid.try_row(layout.schema()).unwrap(), &field)
+                .is_err());
+            layout.schema.payload_issuer.finish(&mut valid).unwrap();
+            let valid_row = valid.try_row(layout.schema()).expect("valid test row");
+            assert!(matches!(
+                layout.read(valid_row, &field).expect("valid payload reads"),
+                fsl_eval_kernel::row_view::ValueRef::Bool(true)
+            ));
+            let sibling_field = sibling
+                .field(sibling.schema().field_id(0))
+                .expect("sibling field descriptor");
+            assert_eq!(
+                sibling.read(valid_row, &sibling_field),
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::WrongSchema
+                ))
+            );
+            assert_eq!(
+                layout.read(valid_row, &sibling_field),
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::WrongSchema
+                )),
+                "a field handle cannot cross its layout owner",
+            );
+            assert_eq!(
+                layout.field(sibling.schema().field_id(0)),
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::WrongSchema
+                )),
+                "field metadata resolves only owner-issued handles",
+            );
+            let mut malformed_tag = RowBuffer::new();
+            malformed_tag
+                .try_extend_from_slice(&header)
+                .expect("fixed header reserve");
+            malformed_tag
+                .try_push_payload(&[0, 0, 0, 0, 0xff])
+                .expect("malformed payload reserve");
+            let malformed_tag = malformed_tag
+                .try_row(layout.schema())
+                .expect("tag is a typed-layout concern");
+            assert!(malformed_tag.payload_value(0).is_err());
+            assert_eq!(
+                ModelRowArena::new().intern(malformed_tag),
+                Err(ModelRowError::InvalidSchema)
+            );
+            let mut visits = 0;
+            assert!(layout
+                .visit_children(malformed_tag, &field, &[], |_| {
+                    visits += 1;
+                    Ok(())
+                })
+                .is_err());
+            assert_eq!(visits, 0, "malformed values stop before callbacks");
+
+            let mut bad_index = RowBuffer::new();
+            let mut header = [0; 16];
+            header[0] = 3; // present plus the dynamic locator value one
+            bad_index
+                .try_extend_from_slice(&header)
+                .expect("fixed header reserve");
+            bad_index
+                .try_push_payload(&[0, 0, 0, 0, 1, 0])
+                .expect("one retained payload");
+            let bad_index = bad_index
+                .try_row(layout.schema())
+                .expect("valid owner locator table");
+            let mut visits = 0;
+            assert!(layout
+                .visit_children(bad_index, &field, &[], |_| {
+                    visits += 1;
+                    Ok(())
+                })
+                .is_err());
+            assert_eq!(visits, 0, "foreign row-local indices stop before callbacks");
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn prepared_scalar_read_validates_target_without_scanning_dynamic_siblings() {
+        use fsl_eval_kernel::row_view::{RowBuffer, ValueRef};
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_two_field_layout(bounds);
+            let first_payload = layout
+                .payload_for_value(&Value::Boolean(true), 0, bounds)
+                .expect("first field payload encodes");
+            let mut bytes = vec![0; layout.row_schema().byte_len()];
+            set_row_bit(&mut bytes, 0, true).expect("object presence bit fits");
+            set_row_bits(&mut bytes, 1, 64, 0).expect("first payload index fits");
+            set_row_bits(&mut bytes, 65, 64, 99).expect("bad sibling payload index fits");
+            let mut buffer = RowBuffer::new();
+            buffer
+                .try_extend_from_slice(&bytes)
+                .expect("fixed row bytes reserve");
+            buffer
+                .try_push_payload(&first_payload)
+                .expect("first field payload reserves");
+            layout.schema.payload_issuer.finish(&mut buffer).unwrap();
+            let row = buffer
+                .try_row(layout.row_schema())
+                .expect("row shape is admitted; payload references are checked on use");
+            let first = layout
+                .field(layout.row_schema().field_id(0))
+                .expect("first field handle");
+            let second = layout
+                .field(layout.row_schema().field_id(1))
+                .expect("second field handle");
+            assert_eq!(
+                layout.read(row, &first),
+                Ok(ValueRef::Bool(true)),
+                "a scalar lookup validates only its selected payload"
+            );
+            assert_eq!(
+                layout.read(row, &second).unwrap_err().code,
+                RowLayoutErrorCode::InvalidSchema,
+                "the malformed selected payload is still refused"
+            );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn retained_quantity_lends_its_checked_unit_and_rational_parts() {
+        use filament_exact::{Quantity, Rational, UnitId};
+        roomy(|bounds, _| {
+            let unit = UnitId::Declared(crate::test_ids::node_key("metre"));
+            let magnitude =
+                Rational::from_parts(&Integer::one(), &Integer::from(3_i64), bounds).unwrap();
+            let layout = layout(ValueType::Quantity(unit.clone()));
+            let state = ModelSimState::new(
+                state_with_value(Value::Quantity(Quantity::new(magnitude, unit.clone()))),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let mut buffer = RowBuffer::new();
+            layout.encode(&state, &mut buffer, bounds).unwrap();
+            let mut arena = ModelRowArena::new();
+            let id = arena
+                .intern(buffer.try_row(layout.schema()).unwrap())
+                .unwrap();
+            let field = layout.field(layout.schema().field_id(0)).unwrap();
+            assert_eq!(
+                layout.read(arena.row(id).unwrap(), &field).unwrap(),
+                ValueRef::Quantity {
+                    numerator: b"1",
+                    denominator: b"3",
+                    unit_identity: &unit
+                }
+            );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn nested_clock_loans_follow_the_occurrence_across_owners_and_updates() {
+        use filament_exact::{ClockPlaceReference, NodeKey, PathSegment, UniverseId};
+        use fsl_eval_kernel::row_view::ValueRef;
+        roomy(|bounds, storage| {
+            let Value::ClockReference(first) = crate::test_clock_reference::clock_reference()
+            else {
+                unreachable!()
+            };
+            let key = NodeKey::construct(
+                "fixture".into(),
+                vec![PathSegment::Text("other".into())],
+                1,
+                bounds,
+                storage,
+            )
+            .unwrap();
+            let other = UniverseId::construct(key, bounds, storage).unwrap();
+            let text = first.text().to_owned();
+            let expected = [first.universe().clone(), other.clone()];
+            let second = ClockPlaceReference::new(other, &text, bounds, storage).unwrap();
+            let ty = CollectionType::new(CollectionKind::Sequence, ValueType::ClockReference, None);
+            let sequence = completed(form_collection(
+                &ty,
+                vec![Value::ClockReference(first), Value::ClockReference(second)],
+                bounds,
+                storage,
+            ))
+            .unwrap();
+            let layout = layout(ValueType::Collection(admitted(ty)));
+            let schema = layout.row_schema();
+            let field = layout.field(schema.field_id(0)).unwrap();
+            let state = ModelSimState::new(
+                state_with_value(sequence),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let mut buffer = RowBuffer::new();
+            layout.encode(&state, &mut buffer, bounds).unwrap();
+            let mut left = ModelRowArena::new();
+            let id = left.intern(buffer.try_row(schema).unwrap()).unwrap();
+            buffer.clear();
+            let row = left.row(id).unwrap();
+            layout.apply_updates(row, &[], &mut buffer, bounds).unwrap();
+            let mut right = ModelRowArena::new();
+            let copy = right.intern(buffer.try_row(schema).unwrap()).unwrap();
+            assert!(left.structurally_eq(&id, &right, &copy).unwrap());
+            for row in [row, right.row(copy).unwrap()] {
+                let mut seen = Vec::new();
+                layout
+                    .visit_children(row, &field, &[], |child| {
+                        let ValueRef::ClockReference {
+                            universe,
+                            text: place,
+                        } = child.value
+                        else {
+                            panic!("expected clock")
+                        };
+                        assert_eq!(place, text);
+                        seen.push(universe.clone());
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(seen, expected);
+                let bytes = row.payload_at(0).unwrap();
+                let mut clocks = row.payload_clocks(0).unwrap().to_vec();
+                clocks[0].1 = expected[1].clone();
+                for bad in [&[][..], &clocks[..]] {
+                    let mut corrupt = RowBuffer::new();
+                    corrupt.try_extend_from_slice(row.bytes()).unwrap();
+                    layout
+                        .schema
+                        .payload_issuer
+                        .push_checked_payload(&mut corrupt, bytes, bad)
+                        .unwrap();
+                    layout.schema.payload_issuer.finish(&mut corrupt).unwrap();
+                    assert!(layout
+                        .read(corrupt.try_row(schema).unwrap(), &field)
+                        .is_err());
+                }
+            }
+        });
+    }
+
+    #[trace("FR-1097-AC-7", "FR-1097-AC-6")]
+    #[test]
+    fn normalized_text_observes_input_and_normalized_limits_separately() {
+        use filament_exact::{admit_text, TextPayload, TextProfile, TextType};
+        roomy(|bounds, storage| {
+            let ty = TextType::new(0, 10, TextProfile::Nfc).unwrap();
+            let layout = semantic_dynamic_layout(bounds);
+            let mut limits = crate::test_support::value_limits();
+            limits.text_scalars = 1;
+            limits.normalized_scalars = 2;
+            let narrow = Bounds::new(limits, filament_exact::Cancel::new());
+            for (source, accepted) in [("\u{344}", true), ("e\u{301}", false)] {
+                let input = TextPayload::construct(source, None, bounds, storage).unwrap();
+                let value =
+                    Value::Text(completed(admit_text(&input, &ty, bounds, storage)).unwrap());
+                let result = layout.payload_for_typed_value(
+                    &value,
+                    &ValueType::Text(ty.clone()),
+                    0,
+                    &narrow,
+                );
+                assert_eq!(result.is_ok(), accepted);
+                if let Err(error) = result {
+                    assert!(matches!(
+                        error.stop,
+                        Some(Stop::ValueLimit {
+                            limit: filament_exact::LimitKind::TextScalars,
+                            ..
+                        })
+                    ));
+                }
+            }
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn semantic_row_arena_retains_payloads_and_compares_contents_across_owners() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_layout(bounds);
+            let schema = layout.schema();
+            let mut left = ModelRowArena::new();
+            let state = ModelSimState::new(
+                state_with_value(Value::Boolean(true)),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let left_id = {
+                let mut pending = RowBuffer::new();
+                layout
+                    .encode(&state, &mut pending, bounds)
+                    .expect("encode parent");
+                left.intern(pending.try_row(schema).unwrap())
+                    .expect("retain parent")
+            };
+            let mut right = ModelRowArena::new();
+            let right_id = {
+                let parent = left.row(left_id).expect("borrow retained parent");
+                let mut output = RowBuffer::new();
+                layout
+                    .apply_updates(parent, &[], &mut output, bounds)
+                    .expect("preserve untouched payloads");
+                right
+                    .intern(output.try_row(schema).unwrap())
+                    .expect("retain updated row")
+            };
+            assert_ne!(left_id, right_id, "row IDs are owner scoped");
+            assert!(left
+                .structurally_eq(&left_id, &right, &right_id)
+                .expect("cross-owner comparison resolves both segments"));
+            let row = left
+                .row(left_id)
+                .expect("payload survives pending buffer drop");
+            assert_eq!(
+                row.payload_at(0).expect("retained payload resolves"),
+                [0, 0, 0, 0, 1, 1]
+            );
+            assert!(matches!(
+                layout
+                    .read(
+                        row,
+                        &layout
+                            .field(schema.field_id(0))
+                            .expect("prepared field descriptor"),
+                    )
+                    .expect("retained payload reads"),
+                fsl_eval_kernel::row_view::ValueRef::Bool(true)
+            ));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_integer_same_value_update_interns_as_fresh_encoding() {
+        use fsl_eval_kernel::row_view::{RowBuffer, RowRef};
+
+        roomy(|bounds, _storage| {
+            let reference = object_reference();
+            let layout = layout_with_references(
+                integer_type(-8, 8),
+                &BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]),
+            );
+            let parent = pack(&layout, &state(3)).expect("parent integer is in range");
+            let fresh = pack(&layout, &state(3)).expect("fresh integer is in range");
+            let schema = layout.row_schema();
+            let parent_row = parent.row_view().expect("parent row");
+            let mut arena = ModelRowArena::new();
+            let parent_id = arena.intern(parent_row).expect("retain parent row");
+            let mut output = RowBuffer::new();
+            let parent_row = arena.row(parent_id).expect("borrow parent row");
+            layout
+                .apply_updates(
+                    parent_row,
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(Value::Integer(Integer::from(3_i64))),
+                    }],
+                    &mut output,
+                    bounds,
+                )
+                .expect("same-value write succeeds");
+            let updated_id = arena
+                .intern(output.try_row(schema).expect("updated row is canonical"))
+                .expect("retain updated row");
+            let fresh_id = arena
+                .intern(fresh.row_view().expect("fresh row"))
+                .expect("retain fresh row");
+            assert_eq!(updated_id, parent_id);
+            assert_eq!(updated_id, fresh_id);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn payload_updates_rebuild_only_live_values_in_canonical_order() {
+        use fsl_eval_kernel::row_view::{RowBuffer, RowRef};
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_layout(bounds);
+            let reference = row_test_reference();
+            let schema = layout.row_schema();
+            let encode = |value| {
+                let state = ModelSimState::new(
+                    state_with_value(Value::Boolean(value)),
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                );
+                let mut row = RowBuffer::new();
+                layout
+                    .encode(&state, &mut row, bounds)
+                    .expect("fresh semantic row encodes");
+                row
+            };
+            let mut arena = ModelRowArena::new();
+            let initial_id = arena
+                .intern(encode(true).try_row(schema).expect("initial row"))
+                .expect("retain initial row");
+
+            let apply = |parent: RowRef<'_>, updates: &[RowUpdate<'_>]| {
+                let mut output = RowBuffer::new();
+                layout
+                    .apply_updates(parent, updates, &mut output, bounds)
+                    .expect("payload row update");
+                output
+            };
+            let changed = apply(
+                arena.row(initial_id).expect("borrow initial row"),
+                &[RowUpdate::Field {
+                    population: &declaration("population"),
+                    object: &reference,
+                    field: &declaration("field"),
+                    value: &FieldValue::Present(Value::Boolean(false)),
+                }],
+            );
+            let changed_row = changed.try_row(schema).expect("changed row");
+            assert_eq!(changed_row.payload_count(), 1);
+            let changed_id = arena.intern(changed_row).expect("retain changed row");
+            let fresh_changed = arena
+                .intern(encode(false).try_row(schema).expect("fresh changed row"))
+                .expect("retain fresh changed row");
+            assert_eq!(changed_id, fresh_changed);
+
+            let reverted = apply(
+                arena.row(changed_id).expect("borrow changed row"),
+                &[RowUpdate::Field {
+                    population: &declaration("population"),
+                    object: &reference,
+                    field: &declaration("field"),
+                    value: &FieldValue::Present(Value::Boolean(true)),
+                }],
+            );
+            let reverted_row = reverted.try_row(schema).expect("reverted row");
+            assert_eq!(reverted_row.payload_count(), 1);
+            let reverted_id = arena.intern(reverted_row).expect("retain reverted row");
+            assert_eq!(reverted_id, initial_id);
+
+            let removed = apply(
+                arena.row(reverted_id).expect("borrow reverted row"),
+                &[RowUpdate::Remove {
+                    population: &declaration("population"),
+                    object: &reference,
+                }],
+            );
+            let removed_row = removed.try_row(schema).expect("removed row");
+            assert_eq!(removed_row.payload_count(), 0);
+            let removed_id = arena.intern(removed_row).expect("retain removed row");
+
+            let recreated = apply(
+                arena.row(removed_id).expect("borrow removed row"),
+                &[
+                    RowUpdate::Create {
+                        population: &declaration("population"),
+                        object: &reference,
+                    },
+                    RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(Value::Boolean(false)),
+                    },
+                ],
+            );
+            let recreated_row = recreated.try_row(schema).expect("recreated row");
+            assert_eq!(recreated_row.payload_count(), 1);
+            let recreated_id = arena.intern(recreated_row).expect("retain recreated row");
+            assert_eq!(recreated_id, changed_id);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn payload_update_order_matches_fresh_encode_and_row_interning() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_two_field_layout(bounds);
+            let reference = row_test_reference();
+            let schema = layout.row_schema();
+            let encode = |first, second| {
+                let state = ModelSimState::new(
+                    two_field_state(Some(Value::Boolean(first)), second),
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                );
+                let mut row = RowBuffer::new();
+                layout
+                    .encode(&state, &mut row, bounds)
+                    .expect("fresh semantic row encodes");
+                row
+            };
+            let mut arena = ModelRowArena::new();
+            let parent_id = arena
+                .intern(encode(false, false).try_row(schema).expect("parent row"))
+                .expect("retain parent row");
+            let mut updated = RowBuffer::new();
+            layout
+                .apply_updates(
+                    arena.row(parent_id).expect("borrow parent row"),
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("second"),
+                        value: &FieldValue::Present(Value::Boolean(true)),
+                    }],
+                    &mut updated,
+                    bounds,
+                )
+                .expect("reverse-ordered updates apply");
+            let updated_row = updated.try_row(schema).expect("updated row");
+            assert_eq!(updated_row.payload_count(), 2);
+            let fresh_buffer = encode(false, true);
+            let fresh_row = fresh_buffer.try_row(schema).expect("fresh row");
+            assert_eq!(updated_row.payload_count(), fresh_row.payload_count());
+            for index in 0..updated_row.payload_count() {
+                assert_eq!(
+                    updated_row.payload_at(index),
+                    fresh_row.payload_at(index),
+                    "payload {index} matches fresh canonical encoding"
+                );
+            }
+            let updated_id = arena.intern(updated_row).expect("retain updated row");
+            let fresh_id = arena.intern(fresh_row).expect("retain fresh row");
+            assert_eq!(updated_id, fresh_id);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn compatible_packed_layouts_compare_rows_by_semantic_contents() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let left = semantic_dynamic_layout(bounds);
+            let right = semantic_dynamic_layout(bounds);
+            let make_row = |payload_value| {
+                let mut pending = RowBuffer::new();
+                let mut header = [0; 16];
+                header[0] = 1;
+                pending
+                    .try_extend_from_slice(&header)
+                    .expect("fixed row reserve");
+                pending
+                    .try_push_payload(&[0, 0, 0, 0, 1, payload_value])
+                    .expect("payload reserve");
+                pending
+            };
+            let left_pending = make_row(1);
+            let right_pending = make_row(1);
+            let left_row = left_pending
+                .try_row(left.schema())
+                .expect("left row validates");
+            let right_row = right_pending
+                .try_row(right.schema())
+                .expect("right row validates");
+            assert!(left
+                .equivalent_rows(left_row, &right, right_row)
+                .expect("compatible rows compare"));
+
+            let different_pending = make_row(0);
+            let different_row = different_pending
+                .try_row(right.schema())
+                .expect("different row validates");
+            assert!(!left
+                .equivalent_rows(left_row, &right, different_row)
+                .expect("unequal rows compare"));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_collection_cardinality_refuses_before_child_callbacks() {
+        let layout = layout(ValueType::Boolean);
+        roomy(|bounds, storage| {
+            let collection_type = CollectionType::new(
+                CollectionKind::Sequence,
+                ValueType::Boolean,
+                Some(filament_exact::CardinalityBound::new(0, 1).expect("sequence bound")),
+            );
+            let value = completed(form_collection(
+                &collection_type,
+                vec![Value::Boolean(true)],
+                bounds,
+                storage,
+            ))
+            .expect("bounded sequence is admitted");
+            let expected = ValueType::Collection(admitted(
+                collection_type
+                    .checked_copy(bounds, storage)
+                    .expect("sequence type copy"),
+            ));
+            let mut malformed = layout
+                .payload_for_value(&value, 0, bounds)
+                .expect("sequence payload encodes");
+            // The count starts after its four-byte field binding, tag, and
+            // collection-kind tag. Keep the retained child bytes unchanged.
+            malformed[6..14].copy_from_slice(&2u64.to_le_bytes());
+            let mut visits = 0;
+            let decoded = layout
+                .payload_value(ClockLoans::default(), &malformed, &expected)
+                .expect("typed view");
+            let mut visitor = |_| {
+                visits += 1;
+                Ok(())
+            };
+            assert!(layout
+                .visit_payload_children(
+                    ClockLoans::default(),
+                    decoded,
+                    &malformed,
+                    &expected,
+                    &[],
+                    &mut visitor
+                )
+                .is_err());
+            assert_eq!(
+                visits, 0,
+                "invalid count is rejected before a child is lent"
+            );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_round_trips_sequence_set_and_bag_children() {
+        use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
+
+        let layout = layout(ValueType::Boolean);
+        roomy(|bounds, storage| {
+            for (kind, input) in [
+                (
+                    CollectionKind::Sequence,
+                    vec![Value::Boolean(true), Value::Boolean(false)],
+                ),
+                (
+                    CollectionKind::Set,
+                    vec![Value::Boolean(true), Value::Boolean(false)],
+                ),
+                (
+                    CollectionKind::Bag,
+                    vec![Value::Boolean(true), Value::Boolean(true)],
+                ),
+            ] {
+                let collection_type = CollectionType::new(
+                    kind,
+                    ValueType::Boolean,
+                    Some(filament_exact::CardinalityBound::new(0, 3).expect("collection bound")),
+                );
+                let value = completed(form_collection(&collection_type, input, bounds, storage))
+                    .expect("collection is admitted");
+                let expected = ValueType::Collection(admitted(
+                    collection_type
+                        .checked_copy(bounds, storage)
+                        .expect("collection type copy"),
+                ));
+                let encoded = layout
+                    .payload_for_value(&value, 0, bounds)
+                    .expect("collection payload encodes");
+                let decoded = layout
+                    .payload_value(ClockLoans::default(), &encoded, &expected)
+                    .expect("collection payload has the declared kind");
+                assert!(matches!(
+                    decoded,
+                    ValueRef::Collection { kind: actual, length: 2 } if actual == kind
+                ));
+                let mut children = Vec::new();
+                layout
+                    .visit_payload_children(
+                        ClockLoans::default(),
+                        decoded,
+                        &encoded,
+                        &expected,
+                        &[],
+                        &mut |child| {
+                            children.push((child.selector, child.value, child.multiplicity));
+                            Ok(())
+                        },
+                    )
+                    .expect("all checked collection children visit");
+                if kind == CollectionKind::Bag {
+                    assert_eq!(children.len(), 1);
+                    assert_eq!(children[0].0, ValueSelector::Element(0));
+                    assert_eq!(children[0].2.map(std::num::NonZeroU64::get), Some(2));
+                    assert_eq!(
+                        layout
+                            .visit_payload_children(
+                                ClockLoans::default(),
+                                decoded,
+                                &encoded,
+                                &expected,
+                                &[ValueSelector::Element(1)],
+                                &mut |_| Ok(()),
+                            )
+                            .expect_err("a compressed Bag run has no Element(1) selector")
+                            .code,
+                        RowLayoutErrorCode::InvalidPath,
+                    );
+                } else {
+                    assert_eq!(children.len(), 2);
+                    assert!(children.iter().all(|(_, value, multiplicity)| {
+                        matches!(value, ValueRef::Bool(_)) && multiplicity.is_none()
+                    }));
+                }
+            }
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn fixed_bag_selector_must_match_a_multiplicity_run() {
+        use fsl_eval_kernel::row_view::ValueSelector;
+
+        let collection_type = CollectionType::new(
+            CollectionKind::Bag,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 3).expect("Bag bound")),
+        );
+        let value = roomy(|bounds, storage| {
+            completed(form_collection(
+                &collection_type,
+                vec![Value::Boolean(true), Value::Boolean(true)],
+                bounds,
+                storage,
+            ))
+            .expect("Bag values are admitted")
+        });
+        let layout = layout(ValueType::Collection(admitted(collection_type)));
+        let row = pack(&layout, &state_with_value(value)).expect("fixed Bag row packs");
+        let field =
+            RowLayout::field(&layout, layout.row_schema().field_id(0)).expect("Bag field handle");
+        let error = row
+            .with_row_view(|view| {
+                RowLayout::visit_children(
+                    &layout,
+                    view,
+                    &field,
+                    &[ValueSelector::Element(1)],
+                    |_| Ok(()),
+                )
+            })
+            .expect("packed Bag row remains retained")
+            .expect_err("fixed Bag selector must name a run representative");
+        assert_eq!(error.code, RowLayoutErrorCode::InvalidPath);
+
+        let mut noncanonical = row
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("Bag row remains retained");
+        let descriptor = layout.schema.field_descriptors[0];
+        let PackedValueType::Collection { length_bits, .. } =
+            &layout.schema.populations[0].objects[0].variants[0].fields[0].value
+        else {
+            panic!("Bag uses the fixed collection descriptor");
+        };
+        let first_element = descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut noncanonical, first_element, true).unwrap();
+        set_row_bit(&mut noncanonical, first_element + 1, false).unwrap();
+        let noncanonical = RowRef::try_from_bytes(&noncanonical, layout.row_schema())
+            .expect("raw row shape remains valid");
+        assert_eq!(
+            RowLayout::read(&layout, noncanonical, &field)
+                .expect_err("raw Bag order follows Exact key order")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
+        );
+
+        let three_type = CollectionType::new(
+            CollectionKind::Bag,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 3).expect("Bag bound")),
+        );
+        let three_values = roomy(|bounds, storage| {
+            completed(form_collection(
+                &three_type,
+                vec![
+                    Value::Boolean(false),
+                    Value::Boolean(true),
+                    Value::Boolean(true),
+                ],
+                bounds,
+                storage,
+            ))
+            .expect("three Bag entries are admitted")
+        });
+        let canonical = pack(&layout, &state_with_value(three_values)).expect("Bag packs");
+        let mut bag_true_false_true = canonical
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("Bag bytes are retained");
+        let base = descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut bag_true_false_true, base, true).unwrap();
+        set_row_bit(&mut bag_true_false_true, base + 1, false).unwrap();
+        set_row_bit(&mut bag_true_false_true, base + 2, true).unwrap();
+        let malformed = RowRef::try_from_bytes(&bag_true_false_true, layout.row_schema())
+            .expect("raw Bag row shape remains valid");
+        assert_eq!(
+            RowLayout::read(&layout, malformed, &field)
+                .expect_err("raw Bag [true, false, true] is not in Exact order")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding,
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn standalone_descriptor_uses_the_admitted_copy_without_claiming_graph_authority() {
+        super::super::origin_custody_tests::fixture(|source, bare| {
+            let mut request = source.worker_request.clone();
+            request.input.types = bare.input().types;
+            let mixed =
+                super::super::key_purpose_tests::with_context(|ctx| ModelSystem::new(request, ctx))
+                    .unwrap();
+            let descriptors = CompositeDescriptors::for_system(&mixed).unwrap();
+            assert!(mixed
+                .reference_model()
+                .retained_type_environment_owner()
+                .is_none());
+            assert!(std::ptr::eq(
+                descriptors.environment().unwrap(),
+                mixed.reference_model().type_environment()
+            ));
+            drop(mixed);
+            assert_eq!(descriptors.environment().unwrap(), bare.input().types);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_round_trips_record_tuple_and_union_identity_and_children() {
+        use filament_exact::Presence;
+        use filament_semantic_value::declaration::{
+            CompositeShape, FieldDeclaration, UnionMemberDeclaration,
+        };
+        use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
+
+        roomy(|bounds, _storage| {
+            let record_key = crate::test_ids::node_key("row-record");
+            let record_shape = CompositeShape::Record(vec![FieldDeclaration::new(
+                "enabled",
+                ValueType::Boolean,
+                Presence::Required,
+            )]);
+            let record_value = crate::test_support::composite(
+                record_key.clone(),
+                vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
+            );
+            let tuple_key = crate::test_ids::node_key("row-tuple");
+            let tuple_shape = CompositeShape::Tuple(vec![ValueType::Boolean]);
+            let tuple_value = crate::test_support::composite(
+                tuple_key.clone(),
+                vec![FieldValue::Present(Value::Boolean(false))].into_boxed_slice(),
+            );
+            let union_key = crate::test_ids::node_key("row-union");
+            let union_member = crate::test_support::union_member(union_key.clone(), "enabled");
+            let union_shape = CompositeShape::Union(vec![UnionMemberDeclaration::from_verified(
+                union_member.clone(),
+                vec![ValueType::Boolean],
+            )]);
+            let union_value = crate::test_support::union(union_member, vec![Value::Boolean(true)]);
+
+            for (key, shape, value, shape_kind, expected_bool) in [
+                (record_key, record_shape, record_value, 0, true),
+                (tuple_key, tuple_shape, tuple_value, 1, false),
+                (union_key, union_shape, union_value, 2, true),
+            ] {
+                let expected = ValueType::Composite(key.clone());
+                let layout = semantic_dynamic_layout_with_composites(
+                    vec![(key.clone(), shape)],
+                    Vec::new(),
+                    bounds,
+                );
+                let environment = layout.schema.composites.environment().unwrap();
+                let original = environment.composites().next().unwrap();
+                assert!(std::ptr::eq(
+                    layout.composite_shape(&key).unwrap(),
+                    original.shape()
+                ));
+                let selector = match shape_kind {
+                    0 => ValueSelector::Field(layout.schema().field_id(1)),
+                    _ => ValueSelector::Element(0),
+                };
+                let encoded = layout
+                    .payload_for_value(&value, 0, bounds)
+                    .expect("composite payload encodes");
+                let decoded = layout
+                    .payload_value(ClockLoans::default(), &encoded, &expected)
+                    .expect("composite payload keeps declaration identity");
+                match shape_kind {
+                    0 => assert!(matches!(
+                        decoded,
+                        ValueRef::Record { declaration, .. }
+                            if Some(declaration) == layout.composite_node_bytes(&key)
+                    )),
+                    1 => assert!(matches!(
+                        decoded,
+                        ValueRef::Tuple { declaration, .. }
+                            if Some(declaration) == layout.composite_node_bytes(&key)
+                    )),
+                    _ => assert!(matches!(
+                        decoded,
+                        ValueRef::Union { declaration, .. }
+                            if declaration == layout.composite_node_bytes(&key).expect("union identity")
+                    )),
+                }
+                let mut children = Vec::new();
+                layout
+                    .visit_payload_children(
+                        ClockLoans::default(),
+                        decoded,
+                        &encoded,
+                        &expected,
+                        &[],
+                        &mut |child| {
+                            children.push((child.selector, child.value));
+                            Ok(())
+                        },
+                    )
+                    .expect("composite children visit");
+                assert_eq!(children.len(), 1);
+                assert_eq!(children[0].0, selector);
+                assert!(matches!(children[0].1, ValueRef::Bool(value) if value == expected_bool));
+            }
+
+            let encoded_key = crate::test_ids::node_key("record-first");
+            let expected_key = crate::test_ids::node_key("record-other");
+            let shape = || {
+                CompositeShape::Record(vec![FieldDeclaration::new(
+                    "enabled",
+                    ValueType::Boolean,
+                    Presence::Required,
+                )])
+            };
+            let layout = semantic_dynamic_layout_with_composites(
+                vec![
+                    (encoded_key.clone(), shape()),
+                    (expected_key.clone(), shape()),
+                ],
+                Vec::new(),
+                bounds,
+            );
+            let value = crate::test_support::composite(
+                encoded_key,
+                vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
+            );
+            let encoded = layout
+                .payload_for_value(&value, 0, bounds)
+                .expect("source record payload encodes");
+            assert_eq!(
+                layout.payload_value(
+                    ClockLoans::default(),
+                    &encoded,
+                    &ValueType::Composite(expected_key)
+                ),
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::InvalidSchema
+                )),
+                "a structurally similar but different checked declaration cannot read the row"
+            );
+        });
+    }
+
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
-    fn unbounded_integer_type_has_no_packed_layout() {
+    fn unbounded_integer_uses_the_dynamic_row_payload_layout() {
         assert!(roomy(|bounds, storage| {
-            PackedValueType::new(
-                &ValueType::Integer,
-                &BTreeMap::new(),
+            let value = PackedValueType::new(
+                &StorageBox::admitted(ValueType::Integer, bounds, storage)
+                    .expect("roomy test owner"),
                 true,
                 0,
                 bounds,
                 storage,
             )
-        })
-        .expect("roomy bounds")
-        .is_none());
+            .expect("roomy bounds")
+            .expect("unbounded integers use typed payload storage");
+            matches!(value, PackedValueType::Dynamic(_))
+        }));
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn dynamic_layout_descriptor_reuses_the_admitted_type_owner() {
+        roomy(|bounds, storage| {
+            let value_type =
+                StorageBox::admitted(ValueType::String, bounds, storage).expect("roomy test owner");
+            let retained_before = storage.live();
+            let descriptor = PackedValueType::new(&value_type, true, 0, bounds, storage)
+                .expect("roomy bounds")
+                .expect("string uses the dynamic payload codec");
+            assert!(matches!(descriptor, PackedValueType::Dynamic(_)));
+            assert_eq!(storage.live(), retained_before);
+        });
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
@@ -5420,10 +12614,7 @@ mod tests {
                 target.clone(),
                 filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
                     .expect("valid object id"),
-                bounds,
-                storage,
             )
-            .expect("roomy bounds")
         });
         let reference_type = ValueType::Reference(target.clone());
         let reference_layout = layout_with_references(
@@ -5439,9 +12630,9 @@ mod tests {
         assert_eq!(actual, &reference);
     }
 
-    fn assert_optional_row(packed: &PackedModelState) {
+    fn assert_optional_row(packed: &PackedModelState, first: u8) {
         packed
-            .with_row_bytes(|row| assert_eq!(row, &[0x09, 0, 0, 0, 0, 0, 0, 0]))
+            .with_row_bytes(|row| assert_eq!(row, &[first, 0, 0, 0, 0, 0, 0, 0]))
             .expect("packed row is live");
     }
 
@@ -5452,7 +12643,7 @@ mod tests {
         let packed = pack(&layout, &two_field_state(None, true)).expect("state packs");
 
         // Object-present bit, absent tag, zeroed Boolean payload, then true.
-        assert_optional_row(&packed);
+        assert_optional_row(&packed, 0x09);
         assert_eq!(layout.view().expect("native layout projects").bit_len, 4);
         assert_eq!(layout.view().expect("native layout projects").byte_len, 1);
         let unpacked = unpack(&layout, &packed).expect("state unpacks");
@@ -5476,7 +12667,7 @@ mod tests {
         let packed = pack(&layout, &two_field_state(Some(nested_none), true)).expect("state packs");
 
         // Object-present bit, nested None tag, zeroed Boolean payload, true.
-        assert_optional_row(&packed);
+        assert_optional_row(&packed, 0x13);
         assert_eq!(
             layout.view().expect("native layout projects").objects[0].variants[0].fields[0]
                 .bit_offset,
@@ -5514,7 +12705,7 @@ mod tests {
         assert_eq!(field.bit_width, 2);
         assert_eq!(field.value_bit_offset, field.bit_offset + 1);
         assert!(field.optional);
-        assert_optional_row(&packed);
+        assert_optional_row(&packed, 0x09);
         packed
             .with_row_bytes(|row| native.validate_padded_row(row))
             .expect("packed row is live")
@@ -5542,13 +12733,13 @@ mod tests {
                 .fields[0]
                 .bit_offset
         );
-        assert_eq!(nested_field.bit_width, 2);
+        assert_eq!(nested_field.bit_width, 3);
         assert!(!nested_field.optional);
         assert!(matches!(
             &nested_field.finite_code,
-            NativeFiniteCode::OptionalNoneThenPayloadPlusOne { .. }
+            NativeFiniteCode::OptionalNullNoneSome { .. }
         ));
-        assert_optional_row(&nested_packed);
+        assert_optional_row(&nested_packed, 0x13);
         nested_packed
             .with_row_bytes(|row| nested_native.validate_padded_row(row))
             .expect("packed row is live")
@@ -5571,6 +12762,7 @@ mod tests {
         }];
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(
                     declaration("population"),
@@ -5664,6 +12856,7 @@ mod tests {
         };
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &BTreeMap::from([(declaration("object-type"), Arc::new(state_fields))]),
@@ -5735,10 +12928,7 @@ mod tests {
                 target.clone(),
                 filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
                     .expect("valid object id"),
-                bounds,
-                storage,
             )
-            .expect("roomy bounds")
         });
         let reference_layout = layout_with_references(
             ValueType::Reference(target.clone()),

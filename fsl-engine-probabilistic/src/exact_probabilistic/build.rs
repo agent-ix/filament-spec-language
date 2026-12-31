@@ -249,7 +249,7 @@ pub(super) fn copy_identity(
         .try_reserve_exact(identity.arguments.len())
         .map_err(|_| crate::exact_probabilistic::product_fault("identity-arguments-allocate"))?;
     for argument in &identity.arguments {
-        arguments.push(item.kernel(argument.checked_copy(item.bounds(), item.storage()))?);
+        arguments.push(item.kernel(argument.checked_copy(item.bounds()))?);
     }
     Ok(ScheduledIdentity {
         operation: identity.operation.clone(),

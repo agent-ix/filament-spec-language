@@ -4342,8 +4342,7 @@ pub(crate) fn copy_bound_reference(reference: &Option<ObjectReference>) -> Optio
             &storage,
         )
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
-        ObjectReference::construct(universe, object_type, object, &bounds, &storage)
-            .unwrap_or_else(|stop| std::panic::panic_any(stop))
+        ObjectReference::construct(universe, object_type, object)
     })
 }
 

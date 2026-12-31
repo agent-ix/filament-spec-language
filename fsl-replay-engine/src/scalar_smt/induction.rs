@@ -162,7 +162,7 @@ impl InductionQueries {
         for (term, value) in &members.coordinates {
             ctx.bounds().poll()?;
             if matches!(term, Term::Int(literal) if literal.as_str() == spelling.as_str()) {
-                return value.checked_copy(ctx.bounds(), ctx.builder()).map(Some);
+                return value.checked_copy(ctx.bounds()).map(Some);
             }
         }
         Ok(None)
@@ -633,7 +633,7 @@ fn encode_bounded_numeric_induction_queries(
         bytes = bytes
             .saturating_add(filament_exact::length_amount(literal.as_str().len()))
             .saturating_add(filament_exact::length_amount(
-                value.checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+                value.checked_retained_bytes(ctx.bounds())?,
             ));
     }
     let exact_members = Some(Arc::new(ExactMembers {
@@ -821,7 +821,7 @@ impl Encoder<'_, '_> {
                 }
                 NodeKind::Literal(CheckedLiteral(value)) if self.structural.is_some() => {
                     values.push(Expression::Literal(
-                        value.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                        value.checked_copy(self.ctx.bounds())?,
                     ));
                     continue;
                 }
@@ -964,7 +964,6 @@ impl Encoder<'_, '_> {
                             &left,
                             &right,
                             self.ctx.bounds(),
-                            self.ctx.builder(),
                         ))? {
                             true => Term::truth(true),
                             false => Term::truth(false),

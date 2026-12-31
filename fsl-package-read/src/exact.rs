@@ -96,7 +96,7 @@ pub(crate) fn origin(
     storage: &StorageBudget,
 ) -> Result<Origin, Stop> {
     let role = Role::construct(role.to_owned(), bounds, storage)?;
-    Origin::construct(role, ordinal, bounds, storage)
+    Ok(Origin::construct(role, ordinal))
 }
 
 /// The original declaration `package`/`node`.

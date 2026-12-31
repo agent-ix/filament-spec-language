@@ -1231,7 +1231,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         ordinal: u64,
     ) -> Result<semantic_value::provenance::OccurrenceKey, GeneratePackageItemError> {
         let role = filament_exact::Role::construct(role.to_owned(), self.bounds, self.storage)?;
-        let origin = filament_exact::Origin::construct(role, ordinal, self.bounds, self.storage)?;
+        let origin = filament_exact::Origin::construct(role, ordinal);
         Ok(semantic_value::provenance::OccurrenceKey::new(node, origin))
     }
 
@@ -2477,9 +2477,7 @@ impl<'a> GenerateValueValidityRecord<'a> {
         let origin = filament_exact::Origin::construct(
             role,
             self.row.occurrence.ordinal,
-            self.bounds,
-            self.storage,
-        )?;
+        );
         Ok(Some(semantic_value::provenance::OccurrenceKey::new(
             node, origin,
         )))
@@ -2546,9 +2544,7 @@ impl<'a> GenerateValueValidityRecord<'a> {
                             let origin = filament_exact::Origin::construct(
                                 role,
                                 *ordinal,
-                                self.bounds,
-                                self.storage,
-                            )?;
+                            );
                             Ok(Some(semantic_value::provenance::OccurrenceKey::new(
                                 key, origin,
                             )))

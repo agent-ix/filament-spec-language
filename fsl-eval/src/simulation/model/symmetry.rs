@@ -15,9 +15,9 @@ use std::marker::PhantomData;
 use filament_canonical::Limits;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    compare_keys, form_collection, from_admitted_map, from_admitted_slots, Bounds, CollectionKind,
-    FieldValue, ObjectId, ObjectReference, OptionValue, Outcome, Stop, StorageBudget, UnionValue,
-    UniverseId, Value,
+    compare_keys_bounded, form_collection, from_admitted_map, from_admitted_slots, Bounds,
+    CollectionKind, FieldValue, ObjectId, ObjectReference, OptionValue, Outcome, Stop,
+    StorageBudget, UnionValue, UniverseId, Value,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::{ModelTransition, TransitionCause};
@@ -148,14 +148,11 @@ impl Renaming<'_, '_> {
             return Ok(None);
         };
         let object = ObjectId::construct(image.clone(), self.bounds, self.storage)?;
-        ObjectReference::construct(
+        Ok(Some(ObjectReference::construct(
             reference.universe().clone(),
             reference.object_type().clone(),
             object,
-            self.bounds,
-            self.storage,
-        )
-        .map(Some)
+        )))
     }
 
     /// `value` with every reference renamed; a set or bag is re-sorted into
@@ -241,7 +238,7 @@ impl Renamed<'_, '_, '_, '_> {
     /// `value` copied under the renaming's bounds and storage owner.
     fn copy(&self, value: &Value) -> Result<Value, ExpansionFailure> {
         value
-            .checked_copy(self.renaming.bounds, self.renaming.storage)
+            .checked_copy(self.renaming.bounds)
             .map_err(ExpansionFailure::from_stop)
     }
 }
@@ -342,7 +339,7 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
                         if failed.is_some() {
                             return std::cmp::Ordering::Equal;
                         }
-                        match compare_keys(left, right, bounds, storage) {
+                        match compare_keys_bounded(left, right, bounds) {
                             Ok(Some(order)) => order,
                             Ok(None) => {
                                 failed = Some(stop(BROKEN));
@@ -1236,7 +1233,8 @@ mod renaming_walk_tests {
 
     use filament_checked::key::DeclarationKey;
     use filament_exact::{
-        compare_keys, Bounds, CollectionKind, FieldValue, StorageBudget, StorageClass, Value,
+        compare_keys_bounded, Bounds, CollectionKind, FieldValue, StorageBudget, StorageClass,
+        Value,
     };
     use ix_trace_rs::trace;
 
@@ -1282,7 +1280,7 @@ mod renaming_walk_tests {
                         if failed.is_some() {
                             return std::cmp::Ordering::Equal;
                         }
-                        match compare_keys(left, right, bounds, storage) {
+                        match compare_keys_bounded(left, right, bounds) {
                             Ok(Some(order)) => order,
                             Ok(None) => {
                                 failed = Some(stop(BROKEN));

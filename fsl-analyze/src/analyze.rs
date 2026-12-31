@@ -1171,14 +1171,6 @@ impl Default for EngineBounds {
 }
 
 impl EngineBounds {
-    /// The optional capacity passed to a typed model product. The product
-    /// uses native retention when this is absent or zero.
-    #[must_use]
-    #[implements("FR-255-AC-82")]
-    pub fn packing_workspace_bytes(&self) -> Option<u64> {
-        self.get(Setting::AnalysisPackingWorkspaceBytes)
-    }
-
     fn index(setting: Setting) -> Option<usize> {
         ENGINE_SETTINGS.iter().position(|engine| *engine == setting)
     }
@@ -1187,6 +1179,13 @@ impl EngineBounds {
     #[must_use]
     pub fn get(&self, setting: Setting) -> Option<u64> {
         Self::index(setting).and_then(|index| self.values[index])
+    }
+
+    /// The caller's optional capacity for a typed model product workspace.
+    #[must_use]
+    #[implements("FR-255-AC-82")]
+    pub fn packing_workspace_bytes(&self) -> Option<u64> {
+        self.get(Setting::AnalysisPackingWorkspaceBytes)
     }
 
     /// The caller's admitted solver bounds over the existing FR-315 defaults.
@@ -4631,10 +4630,13 @@ impl EngineReport {
         }
     }
 
-    /// Transform the retained report without dropping its original accounting.
-    #[implements("FR-621-AC-37")]
+    /// Transform the retained report while preserving its route and accounting.
+    #[implements("FR-621-AC-37", "FR-127-AC-23")]
     pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
         match self {
+            Self::ExecutionClass { original, class } => {
+                original.map_report(map).with_execution_class(Some(class))
+            }
             Self::Accounted {
                 original,
                 accounting,

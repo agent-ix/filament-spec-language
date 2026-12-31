@@ -209,8 +209,7 @@ fn test_origin(role: &str, ordinal: u64) -> filament_exact::Origin {
         exec.storage().budget(),
     )
     .expect("fixture role is bounded");
-    filament_exact::Origin::construct(role, ordinal, &bounds, exec.storage().budget())
-        .expect("fixture occurrence is bounded")
+    filament_exact::Origin::construct(role, ordinal)
 }
 
 /// Admit test package documents under a bounded fixture route.
@@ -2543,14 +2542,14 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         let failure = if call {
             package.call(
                 &test_name("Count"),
-                vec![argument.checked_copy(fixture.bounds(), fixture.storage()).unwrap()],
+                vec![argument.checked_copy(fixture.bounds()).unwrap()],
                 &objects,
                 &mut ctx,
             )
         } else {
             package.evaluate(
                 &expression,
-                vec![argument.checked_copy(fixture.bounds(), fixture.storage()).unwrap()],
+                vec![argument.checked_copy(fixture.bounds()).unwrap()],
                 &objects,
                 &mut ctx,
             )
@@ -2695,8 +2694,8 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
             filament_eval::StorageLimits::default(),
         );
         let arguments = vec![
-            Value::Enum(EnumMember::construct(left.variant(), 0, &bounds, ctx.builder()).unwrap()),
-            Value::Enum(EnumMember::construct(right.variant(), 1, &bounds, ctx.builder()).unwrap()),
+            Value::Enum(EnumMember::construct(left.variant(), 0)),
+            Value::Enum(EnumMember::construct(right.variant(), 1)),
         ];
         let failure = if call {
             package.call(

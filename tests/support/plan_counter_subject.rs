@@ -264,7 +264,7 @@ pub(crate) fn one_steps(
                                     .iter()
                                     .map(|value| {
                                         value
-                                            .checked_copy(bounds, &storage)
+                                            .checked_copy(bounds)
                                             .expect("native arguments fit the route bounds")
                                     })
                                     .collect(),

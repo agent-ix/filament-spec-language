@@ -3178,9 +3178,7 @@ pub(crate) fn enum_value(
     let rank = u32::try_from(member.position())
         .expect("an admitted enum has far fewer than u32::MAX members");
     let variant = mint_variant_id(binding.declaration.key(), member.case(), bounds, storage)?;
-    Ok(Value::Enum(EnumMember::construct(
-        variant, rank, bounds, storage,
-    )?))
+    Ok(Value::Enum(EnumMember::construct(variant, rank)))
 }
 
 /// The concrete populations a refinement row's expression may name (FR-139,
@@ -5080,8 +5078,7 @@ impl<'a> Typer<'a> {
         if let Some((shape, member)) = names.variant_case_named(name) {
             let rank = u32::try_from(member.position())
                 .expect("an admitted variant type has far fewer than u32::MAX members");
-            let member = EnumMember::construct(member.variant(), rank, self.bounds(), self.storage())
-                .map_err(|stop| self.stopped(location, &stop))?;
+            let member = EnumMember::construct(member.variant(), rank);
             return Ok(node(
                 NodeKind::Literal(CheckedLiteral(Value::Enum(member))),
                 ValueType::Enum(shape),

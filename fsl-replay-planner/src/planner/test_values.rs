@@ -40,7 +40,7 @@ pub(crate) fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> N
 pub(crate) fn origin(role: &str, ordinal: u64) -> Origin {
     let (bounds, storage) = wire();
     let role = Role::construct(role.to_owned(), bounds, storage).expect("an admitted role");
-    Origin::construct(role, ordinal, bounds, storage).expect("an admitted origin")
+    Origin::construct(role, ordinal)
 }
 
 /// The effective identity of the root declaration `node` of `package`.

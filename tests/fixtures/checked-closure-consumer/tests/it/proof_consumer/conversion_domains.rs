@@ -110,7 +110,7 @@ function convert_value using v{signature_and_body}
                 let native = registry
                     .begin_call_default(
                         &selection,
-                        vec![argument.checked_copy(&bounds, &storage).unwrap()],
+                        vec![argument.checked_copy(&bounds).unwrap()],
                         &environment,
                         context.exec_mut(),
                     )
@@ -131,7 +131,7 @@ function convert_value using v{signature_and_body}
                     .evaluate_observing(
                         |_, site| {
                             assert_eq!(site.read().binding().unwrap().target(), binder);
-                            Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ())
+                            Eval::Val(argument.checked_copy(&bounds).unwrap(), ())
                         },
                         |site, observation| {
                             assert_eq!(site, instruction.id());
@@ -227,7 +227,7 @@ fn with_native_conversion_goal(
     assert!(matches!(loan.value_type(), ValueType::Rational(_)));
     assert!(loan
         .value_type()
-        .try_eq_bounded(annotated.value_type(), bounds, storage)
+        .try_eq_bounded(annotated.value_type(), bounds)
         .unwrap());
     let input = project(binding.target());
     let output = project(condition.type_subject());

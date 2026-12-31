@@ -705,7 +705,7 @@ impl<'a> Converter<'a, '_> {
     /// `value_occurrences` (FR-098): the denied amount is the count reached.
     fn check_occurrences(&self, parameter: usize, value: &Value) -> Result<(), Stopped> {
         let occurrences = value
-            .occ(self.run.bounds(), self.run.storage())
+            .occ(self.run.bounds())
             .map_err(kernel_stop)?;
         if occurrences <= Integer::from(self.run.bounds().limits().value_occurrences) {
             return Ok(());
@@ -1008,7 +1008,7 @@ impl<'a> Converter<'a, '_> {
             }
             (ValueType::Timestamp, WitnessValue::Timestamp(text)) => {
                 let bound =
-                    Timestamp::from_canonical_text(text, self.run.bounds(), self.run.storage())
+                    Timestamp::from_canonical_text(text, self.run.bounds())
                         .map_err(|stop| match stop {
                             Stop::Semantic(SemanticStop::Construction(refusal)) => {
                                 native_payload(parameter, refusal)
@@ -1065,9 +1065,8 @@ impl<'a> Converter<'a, '_> {
                 let rank = self
                     .built(parameter, rank)?
                     .ok_or_else(|| self.wrong(parameter))?;
-                let member =
-                    EnumMember::construct(variant, rank, self.run.bounds(), self.run.storage());
-                values.push(Value::Enum(self.built(parameter, member)?));
+                let member = EnumMember::construct(variant, rank);
+                values.push(Value::Enum(member));
             }
             (
                 ValueType::Reference(object_type),
@@ -1113,17 +1112,12 @@ impl<'a> Converter<'a, '_> {
                 }
                 let identity = core::str::from_utf8(identity).map_err(|_| self.wrong(parameter))?;
                 let (bounds, storage) = (self.run.bounds(), self.run.storage());
+                let object = self.built(
+                    parameter,
+                    ObjectId::construct(identity.to_owned(), bounds, storage),
+                )?;
                 let reference =
-                    ObjectId::construct(identity.to_owned(), bounds, storage).and_then(|object| {
-                        ObjectReference::construct(
-                            universe.clone(),
-                            supplied_type,
-                            object,
-                            bounds,
-                            storage,
-                        )
-                    });
-                let reference = self.built(parameter, reference)?;
+                    ObjectReference::construct(universe.clone(), supplied_type, object);
                 self.references.push((parameter, reference.clone()));
                 values.push(Value::Reference(reference));
             }

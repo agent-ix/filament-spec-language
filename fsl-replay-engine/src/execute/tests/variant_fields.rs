@@ -126,7 +126,7 @@ fn converted(
 fn same_value(left: &Value, right: &Value) -> bool {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    filament_exact::compare_keys(left, right, &bounds, exec.storage().budget())
+    filament_exact::compare_keys_bounded(left, right, &bounds)
         .is_ok_and(|order| order == Some(std::cmp::Ordering::Equal))
 }
 
@@ -145,9 +145,7 @@ fn member_of(declaration: &fsl_semantics::check::VariantTypeDeclaration, case: &
     Value::Enum(EnumMember::construct(
         declaration.cases()[rank].variant(),
         u32::try_from(rank).unwrap(),
-        &bounds,
-        exec.storage().budget(),
-    ).unwrap())
+    ))
 }
 
 /// A witness enum value naming the variant type's checked node and a declared

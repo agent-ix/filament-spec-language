@@ -240,10 +240,7 @@ mod tests {
                 )
                 .expect("a fixture role"),
                 3,
-                &bounds,
-                exec.storage().budget(),
-            )
-            .unwrap(),
+            ),
             obligation_kind: "operator_parity".to_owned(),
             arguments: Vec::new(),
         };

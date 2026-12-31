@@ -496,7 +496,7 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                 );
                 let copy_value = |value: &filament_exact::Value| {
                     value
-                        .checked_copy(ctx.bounds(), ctx.builder())
+                        .checked_copy(ctx.bounds())
                         .expect("the admitted fixture value copies within the route bounds")
                 };
                 assert!(
@@ -531,10 +531,7 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                                         ctx.builder(),
                                     )
                                     .expect("the fixture object id copies within limits"),
-                                    ctx.bounds(),
-                                    ctx.builder(),
                                 )
-                                .expect("the fixture subject copies within limits")
                             }),
                             context: execution.context.clone(),
                             abstract_arguments: execution.abstract_arguments.as_ref().map(

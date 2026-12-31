@@ -49,8 +49,7 @@ fn bounded_object_reference(
         storage,
     )
     .expect("the fixture object identity fits route bounds");
-    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
-        .expect("the fixture object reference fits route bounds")
+    filament_exact::ObjectReference::construct(universe, object_type, object)
 }
 
 use crate::prob_world::{self, World};

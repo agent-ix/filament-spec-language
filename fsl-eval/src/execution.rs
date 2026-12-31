@@ -801,7 +801,7 @@ fn copy_arguments(arguments: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Valu
     for (parameter, argument) in arguments.iter().enumerate() {
         copied.push(
             argument
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(|stop| CallFailure::Storage { parameter, stop })?,
         );
     }

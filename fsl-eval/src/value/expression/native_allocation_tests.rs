@@ -97,9 +97,7 @@ pub(crate) fn fixture_identifier(text: &str) -> filament_exact::Identifier {
 
 /// The population identity of `node`, admitted under the fixture limits.
 pub(crate) fn fixture_population_id(node: filament_exact::NodeKey) -> filament_exact::PopulationId {
-    let (bounds, storage) = crate::test_support::context();
-    filament_exact::PopulationId::construct(node, &bounds, &storage)
-        .expect("a fixture population identity is admitted")
+    filament_exact::PopulationId::construct(node)
 }
 
 /// The collection value type over a bounded copy of `collection_type`.
@@ -152,15 +150,7 @@ pub(super) fn fixture_reference(
     object_type: filament_exact::EffectiveId,
     object: &str,
 ) -> filament_exact::ObjectReference {
-    let (bounds, storage) = crate::test_support::context();
-    filament_exact::ObjectReference::construct(
-        universe,
-        object_type,
-        fixture_object_id(object),
-        &bounds,
-        &storage,
-    )
-    .expect("a fixture object reference is admitted")
+    filament_exact::ObjectReference::construct(universe, object_type, fixture_object_id(object))
 }
 
 /// A collection of `elements` formed under the fixture limits.
@@ -189,7 +179,7 @@ pub(super) fn fixture_option(payload_type: filament_exact::ValueType, payload: V
 pub(super) fn fixture_copy(value: &Value) -> Value {
     let (bounds, storage) = crate::test_support::context();
     value
-        .checked_copy(&bounds, &storage)
+        .checked_copy(&bounds)
         .expect("a fixture value copies within the fixture limits")
 }
 

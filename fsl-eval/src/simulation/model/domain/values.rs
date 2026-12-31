@@ -421,14 +421,8 @@ impl Values<'_> {
         let object = self.text(object)?;
         let object = filament_exact::ObjectId::construct(object, self.bounds, self.storage);
         let object = self.bounded(object)?;
-        let reference = filament_exact::ObjectReference::construct(
-            universe,
-            effective,
-            object,
-            self.bounds,
-            self.storage,
-        );
-        self.bounded(reference)
+        let reference = filament_exact::ObjectReference::construct(universe, effective, object);
+        Some(reference)
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -441,14 +435,9 @@ impl Values<'_> {
         let object = filament_exact::ObjectId::construct(text, self.bounds, self.storage);
         let object = self.bounded(object)?;
         self.node_copy_room(value.universe().root_type())?;
-        let reference = filament_exact::ObjectReference::construct(
-            value.universe().clone(),
-            copied,
-            object,
-            self.bounds,
-            self.storage,
-        );
-        self.bounded(reference)
+        let reference =
+            filament_exact::ObjectReference::construct(value.universe().clone(), copied, object);
+        Some(reference)
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
@@ -516,10 +505,8 @@ impl Values<'_> {
             reference.universe().clone(),
             target,
             object,
-            self.bounds,
-            self.storage,
         );
-        self.bounded(converted)
+        Some(converted)
     }
 
     pub(in crate::simulation::model) fn clock_copy(
@@ -569,9 +556,7 @@ impl Values<'_> {
         rank: u32,
     ) -> Option<filament_exact::Value> {
         self.poll()?;
-        let member =
-            filament_exact::EnumMember::construct(variant.clone(), rank, self.bounds, self.storage);
-        let member = self.bounded(member)?;
+        let member = filament_exact::EnumMember::construct(variant.clone(), rank);
         Some(filament_exact::Value::Enum(member))
     }
 
@@ -689,8 +674,7 @@ impl Values<'_> {
     ) -> Option<filament_exact::Rational> {
         self.poll()?;
         let one = Integer::one();
-        let rational =
-            filament_exact::Rational::from_parts(integer, &one, self.bounds);
+        let rational = filament_exact::Rational::from_parts(integer, &one, self.bounds);
         self.bounded(rational)
     }
 
@@ -700,7 +684,7 @@ impl Values<'_> {
         original: &filament_exact::Value,
     ) -> Option<filament_exact::Value> {
         self.poll()?;
-        let copied = original.checked_copy(self.bounds, self.storage);
+        let copied = original.checked_copy(self.bounds);
         self.bounded(copied)
     }
 
@@ -848,8 +832,7 @@ impl Values<'_> {
 
     fn arithmetic(&mut self, operation: IntegerArithmetic<'_>) -> Option<Integer> {
         self.poll()?;
-        let outcome =
-            filament_exact::evaluate_integer_arithmetic(operation, None, self.bounds);
+        let outcome = filament_exact::evaluate_integer_arithmetic(operation, None, self.bounds);
         self.completed(outcome)
     }
 

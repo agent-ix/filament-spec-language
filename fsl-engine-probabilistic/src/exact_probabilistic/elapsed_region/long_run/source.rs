@@ -1120,7 +1120,7 @@ where
         })?;
         let item = self.item();
         for value in values {
-            copied.push(item.kernel(value.checked_copy(item.bounds(), item.storage()))?);
+            copied.push(item.kernel(value.checked_copy(item.bounds()))?);
         }
         Ok(copied)
     }

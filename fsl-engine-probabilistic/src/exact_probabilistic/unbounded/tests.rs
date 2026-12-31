@@ -38,7 +38,7 @@ fn push_reward(edge: &mut ProbEdge, name: &str, value: Value) {
         rewards.push((
             held_name.clone(),
             evaluator
-                .kernel(held.checked_copy(evaluator.bounds(), evaluator.storage()))
+                .kernel(held.checked_copy(evaluator.bounds()))
                 .expect("copy a reward"),
         ));
     }

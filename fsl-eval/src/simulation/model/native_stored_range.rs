@@ -12,8 +12,7 @@ use super::native_expansion::{
 };
 use super::native_ir::{
     NativeIrExportError, NativePackedLayoutViewError, NativePackedRowError, NativePackedRowShape,
-    NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal, NativeStateLayout,
-    NativeValueDomain,
+    NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal,
 };
 use super::{ModelSimState, ModelSystem, NativeExpansionParent};
 use crate::context::EvalContext;
@@ -99,7 +98,7 @@ impl NativeStoredParentRow {
     /// with a different state's origins.
     pub fn from_model_state<E>(
         ordinal: NativeParentOrdinal,
-        arena: &ModelRowArena,
+        arena: &mut ModelRowArena,
         system: &ModelSystem<'_>,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
@@ -118,23 +117,15 @@ impl NativeStoredParentRow {
             .pack_state(state, ctx)
             .map_err(NativeStoredParentOriginError::Pack)?
             .ok_or(NativeStoredParentOriginError::UnpackableState)?;
-        let row = packed
-            .with_row_bytes(|bytes| {
-                let logical = bytes.get(..layout.logical_byte_len).ok_or(
-                    NativeStoredParentOriginError::PackedRow(NativePackedRowError::LogicalLength {
-                        expected: layout.logical_byte_len,
-                        actual: bytes.len(),
-                    }),
-                )?;
-                let padded = layout
-                    .pad_logical_row(logical)
-                    .map_err(NativeStoredParentOriginError::PackedRow)?;
-                arena
-                    .intern(&padded)
-                    .map_err(NativeStoredParentOriginError::RowStorage)
-            })
-            .map_err(NativeStoredParentOriginError::PackedRowStorage)??;
-        let origin_custody = if !layout_has_reference_fields(&checked_layout) {
+        let row = arena
+            .intern(
+                packed
+                    .row_view()
+                    .map_err(ModelRowError::from)
+                    .map_err(NativeStoredParentOriginError::RowStorage)?,
+            )
+            .map_err(NativeStoredParentOriginError::RowStorage)?;
+        let origin_custody = if !packed.has_reference_fields() {
             None
         } else if let Some((indices, writes)) = state.origin_custody() {
             let indices = indices.clone();
@@ -204,23 +195,6 @@ fn shared_allocation_bytes<T>() -> usize {
         .extend(Layout::new::<T>())
         .map(|(layout, _)| layout.pad_to_align().size())
         .unwrap_or(usize::MAX)
-}
-
-fn layout_has_reference_fields(layout: &NativeStateLayout) -> bool {
-    fn domain_has_references(domain: &NativeValueDomain) -> bool {
-        match domain {
-            NativeValueDomain::Reference { .. } => true,
-            NativeValueDomain::Optional { inner, .. } => domain_has_references(inner),
-            _ => false,
-        }
-    }
-
-    layout
-        .objects
-        .iter()
-        .flat_map(|object| &object.variants)
-        .flat_map(|variant| &variant.fields)
-        .any(|field| domain_has_references(&field.domain))
 }
 
 fn candidate_global_ordinal(
@@ -564,6 +538,7 @@ pub struct NativeStoredParentSession<'session, 'range, 'model> {
 /// per-field delta for each event. Reference-free parents carry `None`.
 #[derive(Debug)]
 pub struct NativeStoredParentSessionPage {
+    packed_layout: Option<triomphe::Arc<super::PackedLayout>>,
     model: Option<Arc<super::native_ir::NativeModelIr>>,
     source_row: ModelRowId,
     owner: Arc<()>,
@@ -651,6 +626,7 @@ impl NativeStoredParentSessionPage {
             return Ok(None);
         };
         if custody.parent != self.page.parent
+            || !Arc::ptr_eq(&custody.owner, &self.owner)
             || !Arc::ptr_eq(&self.owner, &system.observation_owner)
         {
             return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
@@ -715,6 +691,14 @@ impl NativeStoredParentSessionPage {
                     )
                 })?;
             }
+        }
+        if delta_count == 0 {
+            return Ok(Some(NativeCandidateOriginDeltaPage {
+                session_id: self.session_id,
+                page_index: self.page.page_index,
+                parent: self.page.parent,
+                deltas: Vec::new(),
+            }));
         }
         let mut deltas = Vec::new();
         deltas.try_reserve_exact(delta_count).map_err(|_| {
@@ -796,6 +780,7 @@ impl NativeStoredParentSession<'_, '_, '_> {
                 .get()
                 .map(|installed| installed.model.clone()),
             source_row: self.source_row.clone(),
+            packed_layout: self.range.system.packed_layout.get().cloned().flatten(),
             owner: self.range.system.observation_owner.clone(),
             shape: self.range.layout,
             session_id: self.session.session_id,
@@ -834,11 +819,47 @@ impl NativeStoredParentSession<'_, '_, '_> {
 mod tests {
     use super::{
         candidate_global_ordinal, ModelRowArena, NativeParentOrdinal, NativeRowOrdinal,
-        NativeStoredParentRow,
+        NativeStoredParentRange, NativeStoredParentRow, NativeStoredParentStartError,
     };
     use crate::simulation::test_route;
     use crate::simulation::NativeExpansionOrdinal;
     use fsl_semantics::model::observation::DocumentRef;
+
+    #[test]
+    fn origin_custody_rejects_a_distinct_structurally_equal_model_owner() {
+        super::super::origin_custody_tests::fixture(|first, second| {
+            let bounds = test_route::bounds();
+            let first_ctx = test_route::root(&bounds);
+            let mut second_ctx = test_route::root(&bounds);
+            let first_state = &first.initial_base[0];
+            let mut arena = ModelRowArena::default();
+            let parent = NativeStoredParentRow::from_model_state(
+                NativeParentOrdinal(3),
+                &mut arena,
+                &first,
+                first_state,
+                &first_ctx,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+            )
+            .expect("first model owns retained origin custody");
+            let rows = [parent];
+            let mut range = NativeStoredParentRange::new(
+                &second,
+                &arena,
+                &rows,
+                &second_ctx,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+                NativeRowOrdinal(0),
+            )
+            .expect("the independently admitted model has the same row layout");
+            assert!(matches!(
+                range.start_next_parent(&mut second_ctx, 0, 0),
+                Err(NativeStoredParentStartError::ModelMismatch {
+                    parent: NativeParentOrdinal(3)
+                })
+            ));
+        });
+    }
 
     #[test]
     fn candidate_global_ordinal_handles_max_base_without_saturating_local_offsets() {
@@ -873,16 +894,29 @@ mod tests {
             let bounds = test_route::bounds();
             let ctx = test_route::root(&bounds);
             let state = &system.initial_base[0];
-            let arena = ModelRowArena::default();
+            let mut arena = ModelRowArena::default();
             let parent = NativeStoredParentRow::from_model_state(
                 NativeParentOrdinal(17),
-                &arena,
+                &mut arena,
                 &system,
                 state,
                 &ctx,
                 &mut || Ok::<(), std::convert::Infallible>(()),
             )
             .expect("checked state packed and interned");
+            let reference_layout = system
+                .packed_layout(&ctx)
+                .expect("cached checked layout")
+                .expect("reference fixture has a packed layout");
+            assert!(reference_layout.has_reference_fields());
+            let cached_reference_layout = system
+                .packed_layout(&ctx)
+                .expect("same cached checked layout")
+                .expect("reference fixture remains packable");
+            assert!(std::ptr::eq(
+                reference_layout.as_ref(),
+                cached_reference_layout.as_ref()
+            ));
             let custody = parent
                 .origin_custody
                 .as_ref()
@@ -919,7 +953,7 @@ mod tests {
                 .expect("fixture generator yields a state");
             let written_parent = NativeStoredParentRow::from_model_state(
                 NativeParentOrdinal(19),
-                &arena,
+                &mut arena,
                 &system,
                 &written,
                 &ctx,
@@ -955,7 +989,7 @@ mod tests {
                 super::super::ModelSimState::new(state.state().clone(), state.provenance().clone());
             let bare_parent = NativeStoredParentRow::from_model_state(
                 NativeParentOrdinal(18),
-                &arena,
+                &mut arena,
                 &system,
                 &bare,
                 &ctx,
@@ -968,7 +1002,7 @@ mod tests {
             assert!(matches!(
                 NativeStoredParentRow::from_model_state(
                     NativeParentOrdinal(20),
-                    &arena,
+                    &mut arena,
                     &other,
                     state,
                     &ctx,

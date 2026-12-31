@@ -45,13 +45,11 @@ impl ModelBindingRead {
         storage: &filament_exact::StorageBudget,
     ) -> Result<ObjectReference, filament_exact::Stop> {
         let ReferenceTag::Reference = self.kind;
-        ObjectReference::construct(
+        Ok(ObjectReference::construct(
             self.universe.clone(),
             self.object_type.typed(bounds, storage)?,
             self.identity.clone(),
-            bounds,
-            storage,
-        )
+        ))
     }
 }
 

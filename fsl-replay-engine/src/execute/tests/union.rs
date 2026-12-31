@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{compare_keys, ValueLimits, Value, ValueType};
+use filament_exact::{compare_keys_bounded, ValueLimits, Value, ValueType};
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedFailure, SuppliedLimitKind, SuppliedPhase,
 };
@@ -77,7 +77,7 @@ fn convert(
 fn equal(left: &Value, right: &Value) -> bool {
     let context = FixtureContext::new();
     matches!(
-        compare_keys(left, right, context.bounds(), context.storage()),
+        compare_keys_bounded(left, right, context.bounds()),
         Ok(Some(Ordering::Equal))
     )
 }
@@ -168,7 +168,7 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
         assert!(equal(&kernel, &fixture::tree(10_000)));
         let context = FixtureContext::new();
         let copied = kernel
-            .checked_copy(context.bounds(), context.storage())
+            .checked_copy(context.bounds())
             .expect("the fixture value copies within bounds");
         assert!(equal(&kernel, &copied));
 

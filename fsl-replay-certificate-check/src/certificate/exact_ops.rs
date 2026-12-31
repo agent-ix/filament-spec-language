@@ -190,11 +190,7 @@ pub(crate) fn integer(
     operation: IntegerArithmetic<'_>,
     route: &(impl Route + ?Sized),
 ) -> Result<Integer, Stop> {
-    complete(evaluate_integer_arithmetic(
-        operation,
-        None,
-        route.bounds(),
-    ))
+    complete(evaluate_integer_arithmetic(operation, None, route.bounds()))
 }
 
 /// The floor quotient and remainder of `dividend / divisor`.
@@ -404,7 +400,7 @@ pub(crate) fn copy_history(
     let mut entries = std::collections::BTreeMap::new();
     for ((object, field), value) in &history.entries {
         route.bounds().poll()?;
-        let value = value.checked_copy(route.bounds(), route.storage())?;
+        let value = value.checked_copy(route.bounds())?;
         entries.insert((object.clone(), field.clone()), value);
     }
     Ok(crate::refinement::HistoryValues { entries })

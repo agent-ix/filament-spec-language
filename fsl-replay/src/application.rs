@@ -1106,10 +1106,7 @@ mod tests {
             vec![Value::Population(
                 PopulationId::construct(
                     crate::fixture_node(7),
-                    fixture_bounds(),
-                    fixture_storage(),
-                )
-                .expect("fixture population"),
+                ),
             )],
             &environment,
             ctx.exec_mut(),

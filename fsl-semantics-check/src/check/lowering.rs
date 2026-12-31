@@ -294,7 +294,7 @@ impl SemanticNode {
         term: super::node_key::CompositionTerm,
         exact: super::exact_ops::Exact<'_>,
     ) -> Result<Self, filament_exact::Stop> {
-        let declaration = if filament_exact::is_identifier(name, exact.bounds(), exact.storage())? {
+        let declaration = if filament_exact::is_identifier(name, exact.bounds())? {
             Some(vec![Identifier::construct(
                 name.to_owned(),
                 exact.bounds(),
@@ -1876,7 +1876,7 @@ fn binding_name(
     location: &Location,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<Identifier, SemanticCheckRefusal> {
-    if !filament_exact::is_identifier(name, exact.bounds(), exact.storage())
+    if !filament_exact::is_identifier(name, exact.bounds())
         .map_err(stopped(location))?
     {
         return Err(refuse(
@@ -1895,7 +1895,7 @@ fn identifier(
     location: &Location,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<Identifier, SemanticCheckRefusal> {
-    if !filament_exact::is_identifier(segment, exact.bounds(), exact.storage())
+    if !filament_exact::is_identifier(segment, exact.bounds())
         .map_err(stopped(location))?
     {
         return Err(refuse(
@@ -2093,7 +2093,7 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
             LeafVisit::Member(member) => {
                 let name = member.identifier();
                 let admitted =
-                    filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
+                    filament_exact::is_identifier(name, self.exec.bounds())
                         .map_err(stopped(self.location));
                 if !into_flow(admitted)? {
                     return ControlFlow::Break(refuse(
@@ -2118,7 +2118,7 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
             LeafVisit::Field(field) => {
                 let name = field.name();
                 let admitted =
-                    filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
+                    filament_exact::is_identifier(name, self.exec.bounds())
                         .map_err(stopped(self.location));
                 if !into_flow(admitted)? {
                     return ControlFlow::Break(refuse(

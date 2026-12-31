@@ -132,8 +132,7 @@ impl Scenario {
             .expect("the original source occurrences admit")
             .find(|(node, _, location)| *node == function && graph.region(location).is_some())
             .expect("a recorded original function occurrence");
-        let occurrence = Location::construct(node, origin, fixture_bounds(), fixture_storage())
-            .expect("the original function occurrence admits");
+        let occurrence = Location::construct(node, origin);
         Self {
             original,
             variants,

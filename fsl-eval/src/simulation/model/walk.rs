@@ -1320,7 +1320,7 @@ impl Applied {
     pub(crate) fn checked_copy(
         &self,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<Self, filament_exact::Stop> {
         Ok(Self {
             transition: self.transition.clone(),
@@ -1329,12 +1329,12 @@ impl Applied {
             arguments: self
                 .arguments
                 .iter()
-                .map(|value| value.checked_copy(bounds, storage))
+                .map(|value| value.checked_copy(bounds))
                 .collect::<Result<_, _>>()?,
             result: self
                 .result
                 .as_ref()
-                .map(|value| value.checked_copy(bounds, storage))
+                .map(|value| value.checked_copy(bounds))
                 .transpose()?,
         })
     }

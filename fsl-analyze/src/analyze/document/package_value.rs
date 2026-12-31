@@ -33,7 +33,7 @@ fn occurrence_of(
         return Ok(None);
     };
     let role = Role::construct(role.to_owned(), bounds, storage)?;
-    let origin = Origin::construct(role, ordinal, bounds, storage)?;
+    let origin = Origin::construct(role, ordinal);
     Ok(Some(OccurrenceKey::new(key, origin)))
 }
 

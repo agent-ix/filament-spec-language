@@ -302,7 +302,7 @@ impl ProtocolReading {
         let role = Role::construct("repeat".to_owned(), bounds, storage)?;
         Ok(Some(OccurrenceKey::new(
             node,
-            Origin::construct(role, ordinal, bounds, storage)?,
+            Origin::construct(role, ordinal),
         )))
     }
 }

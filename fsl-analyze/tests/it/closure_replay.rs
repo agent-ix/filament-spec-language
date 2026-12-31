@@ -48,10 +48,7 @@ fn copy_occurrence(
     let origin = filament_exact::Origin::construct(
         role,
         occurrence.origin().ordinal(),
-        bounds,
-        storage,
-    )
-    .expect("fixture claim origin copies within bounds");
+    );
     filament_semantic_value::provenance::OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(occurrence.node().view(), bounds, storage)
             .expect("fixture claim identity copies within bounds"),

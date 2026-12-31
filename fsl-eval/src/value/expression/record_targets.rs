@@ -276,7 +276,7 @@ fn scalar<'a, 'v, N: NodeSource<'a>>(
         return Ok(None);
     };
     if fits_conversions(start, value) {
-        Ok(Some(value.checked_copy(ctx.bounds(), ctx.builder())?))
+        Ok(Some(value.checked_copy(ctx.bounds())?))
     } else {
         Ok(None)
     }

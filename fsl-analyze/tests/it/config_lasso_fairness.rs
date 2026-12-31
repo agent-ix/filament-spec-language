@@ -46,10 +46,7 @@ fn replay(
     let origin = filament_exact::Origin::construct(
         role,
         node.claim().ordinal(),
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("fixture claim origin copies within bounds");
+    );
     let occurrence = OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(
             node.identity().view(),

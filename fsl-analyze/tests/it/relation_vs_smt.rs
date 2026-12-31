@@ -110,7 +110,7 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
             .expect("fixture integer fits i64");
         let argument = Value::Integer(fixture_integer_value(i128::from(integer)));
         assert!(argument_type
-            .admits(&argument, ctx.bounds(), ctx.builder())
+            .admits(&argument, ctx.bounds())
             .expect("the fixture argument fits"));
         arguments.push(argument);
         assert!(trace.variable == *variable);
@@ -187,7 +187,7 @@ fn copy_arguments(arguments: &[Value], ctx: &fsl_eval::context::EvalContext<'_>)
         .iter()
         .map(|value| {
             value
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .expect("fixture arguments fit the shared test budget")
         })
         .collect()

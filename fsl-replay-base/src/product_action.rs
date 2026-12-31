@@ -585,11 +585,11 @@ fn copy_racers<T>(
 pub fn copy_identity(
     identity: &ScheduledIdentity,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    _storage: &filament_exact::StorageBudget,
 ) -> Result<ScheduledIdentity, filament_exact::Stop> {
     let mut arguments = Vec::with_capacity(identity.arguments.len());
     for value in &identity.arguments {
-        arguments.push(value.checked_copy(bounds, storage)?);
+        arguments.push(value.checked_copy(bounds)?);
     }
     Ok(ScheduledIdentity {
         operation: identity.operation.clone(),

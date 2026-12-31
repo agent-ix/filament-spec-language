@@ -250,7 +250,7 @@ fn origin(
     storage: &StorageBudget,
 ) -> Result<filament_exact::Origin, Stop> {
     let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)?;
-    filament_exact::Origin::construct(role, ordinal, bounds, storage)
+    Ok(filament_exact::Origin::construct(role, ordinal))
 }
 
 impl super::super::PackageModelInput<'_> {

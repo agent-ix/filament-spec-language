@@ -1425,7 +1425,7 @@ impl Replay {
             .map(|value| match value {
                 FieldValue::Present(value) => FieldValue::Present(
                     value
-                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .checked_copy(&crate::kernel::bounds())
                         .expect("copied"),
                 ),
                 FieldValue::Absent => FieldValue::Absent,
@@ -1457,7 +1457,7 @@ impl Replay {
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same_value(left: &Datum, right: &Datum) -> bool {
-    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Ok(Some(std::cmp::Ordering::Equal))
+    filament_exact::compare_keys_bounded(left, right, &crate::kernel::bounds()) == Ok(Some(std::cmp::Ordering::Equal))
 }
 
 fn variant_json(type_node: &str, case_name: &str) -> serde_json::Value {
@@ -2183,7 +2183,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     let present = encoder
         .encode(&filament_exact::OptionValue::construct_admitted(
             ValueType::Enum(tier_shape),
-            Some(backup.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")),
+            Some(backup.checked_copy(&crate::kernel::bounds()).expect("copied")),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         )

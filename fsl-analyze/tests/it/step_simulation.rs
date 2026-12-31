@@ -552,8 +552,7 @@ fn selected_linked_smt_routes_four_checked_forms_in_one_batch() {
 fn copy_occurrence(key: &OccurrenceKey, bounds: &Bounds, storage: &StorageBudget) -> OccurrenceKey {
     let role = Role::construct(key.origin().role().as_str().to_owned(), bounds, storage)
         .expect("the fixture occurrence role copies within bounds");
-    let origin = Origin::construct(role, key.origin().ordinal(), bounds, storage)
-        .expect("the fixture occurrence origin copies within bounds");
+    let origin = Origin::construct(role, key.origin().ordinal());
     OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(key.node().view(), bounds, storage)
             .expect("the fixture occurrence node copies within bounds"),

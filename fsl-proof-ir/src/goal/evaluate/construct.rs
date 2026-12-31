@@ -38,7 +38,7 @@ pub(super) fn union<'source>(
             ReifiedValue::leaf(
                 program,
                 field.shape(),
-                value.checked_copy(bounds, storage)?,
+                value.checked_copy(bounds)?,
                 bounds,
                 storage,
             )

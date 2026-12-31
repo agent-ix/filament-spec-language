@@ -238,7 +238,7 @@ impl PlanStep {
         let stopped = |stop| RuleStop::from_stop(exec, stop);
         let mut occurrences: u64 = 2;
         for value in &arguments {
-            let count = value.occ(exec.bounds(), exec.builder()).map_err(stopped)?;
+            let count = value.occ(exec.bounds()).map_err(stopped)?;
             occurrences = occurrences.saturating_add(count.to_u64().unwrap_or(u64::MAX));
         }
         let bound = exec.bounds().limits().value_occurrences;
@@ -294,7 +294,7 @@ impl PlanStep {
             let value = value.ok_or_else(malformed)?;
             arguments.push(
                 value
-                    .checked_copy(exec.bounds(), exec.builder())
+                    .checked_copy(exec.bounds())
                     .map_err(stopped)?,
             );
         }

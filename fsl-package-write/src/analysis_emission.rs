@@ -102,8 +102,7 @@ pub(crate) fn from_emitted_nodes(
             reserve_metadata_slot(&mut identities, budget, locus)?;
             let role = copy_role(occurrence.role.as_wire(), budget, locus)?;
             let role = Role::construct(role, budget.bounds(), budget.storage())?;
-            let origin =
-                Origin::construct(role, occurrence.ordinal, budget.bounds(), budget.storage())?;
+            let origin = Origin::construct(role, occurrence.ordinal);
             let occurrence = OccurrenceKey::new(key.clone(), origin);
             identities.push((occurrence, identity.clone(), holder));
         }

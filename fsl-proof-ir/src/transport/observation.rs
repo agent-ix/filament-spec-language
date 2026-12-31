@@ -125,7 +125,7 @@ fn same_native(
         | (Value::Uuid(_), Value::Uuid(_))
         | (Value::Timestamp(_), Value::Timestamp(_))
         | (Value::JsonObject(_), Value::JsonObject(_)) => {
-            match planned_equality(left, right, bounds, storage) {
+            match planned_equality(left, right, bounds) {
                 Outcome::Completed(equal) => Ok(equal),
                 Outcome::Stopped(stop) => Err(stop),
             }

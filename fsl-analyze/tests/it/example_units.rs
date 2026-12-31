@@ -406,10 +406,7 @@ fn the_example_requests_give_the_same_answer_twice() {
         effective_type,
         ObjectId::construct("a".to_owned(), fixture_bounds(), fixture_storage())
             .expect("the expected bound key is valid"),
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("the fixture bound reference fits");
+    );
     let first_bytes = fsl_foundation::canonical_json::encode(
         &fsl_replay::temporal_wire(first_counterexample, Some(&bound_reference), None)
             .expect("the canonical counterexample wire form"),

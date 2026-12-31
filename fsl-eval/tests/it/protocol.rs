@@ -72,14 +72,7 @@ pub(crate) fn object_reference(
     object_type: filament_exact::EffectiveId,
     object: filament_exact::ObjectId,
 ) -> filament_exact::ObjectReference {
-    filament_exact::ObjectReference::construct(
-        universe,
-        object_type,
-        object,
-        &support::route::bounds(),
-        &support::route::builder(support::route::STORAGE_BYTES),
-    )
-    .expect("the route bounds admit a reference")
+    filament_exact::ObjectReference::construct(universe, object_type, object)
 }
 
 /// A copy of a kernel value made under the route bounds, for fixtures that
@@ -91,10 +84,7 @@ pub(crate) trait RouteCopy: Sized {
 
 impl RouteCopy for filament_exact::Value {
     fn route_copy(&self) -> Self {
-        self.checked_copy(
-            &support::route::bounds(),
-            &support::route::builder(support::route::STORAGE_BYTES),
-        )
+        self.checked_copy(&support::route::bounds())
         .expect("the route bounds admit the copy")
     }
 }

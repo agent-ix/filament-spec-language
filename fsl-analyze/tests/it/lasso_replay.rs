@@ -59,8 +59,7 @@ fn copy_origin(
 ) -> filament_exact::Origin {
     let role = filament_exact::Role::construct(origin.role().as_str().to_owned(), bounds, storage)
         .expect("fixture claim role copies within bounds");
-    filament_exact::Origin::construct(role, origin.ordinal(), bounds, storage)
-        .expect("fixture claim origin copies within bounds")
+    filament_exact::Origin::construct(role, origin.ordinal())
 }
 
 /// The identities of the fixture's one clause, as an envelope carries them.

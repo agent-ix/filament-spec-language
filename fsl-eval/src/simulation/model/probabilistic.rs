@@ -395,7 +395,7 @@ impl RandomSupport<'_> {
             .try_reserve_exact(self.items.len())
             .map_err(|_| allocation::<Value>(self.items.len()))?;
         for item in &self.items {
-            values.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
+            values.push(item.value.checked_copy(ctx.bounds())?);
         }
         Ok(values)
     }
@@ -428,7 +428,7 @@ fn copied_values(
     for value in values {
         copies.push(
             value
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(ExpansionFailure::from_stop)?,
         );
     }
@@ -1048,14 +1048,14 @@ impl ModelSystem<'_> {
                     for (_, value) in arguments {
                         copies.push(
                             value
-                                .checked_copy(ctx.bounds(), ctx.builder())
+                                .checked_copy(ctx.bounds())
                                 .map_err(ExpansionFailure::from_stop)?,
                         );
                     }
                     self.reward_value(reward, copies, &mut *ctx)?
                 }
                 None => zero
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy(ctx.bounds())
                     .map_err(ExpansionFailure::from_stop)?,
             };
             rewards.push((reward_name.clone(), value));
@@ -1089,10 +1089,7 @@ impl ModelSystem<'_> {
                 declared
                     .try_reserve(1)
                     .map_err(|_| allocation::<(Identifier, Value)>(declared.len() + 1))?;
-                declared.push((
-                    name.clone(),
-                    value.checked_copy(ctx.bounds(), ctx.builder())?,
-                ));
+                declared.push((name.clone(), value.checked_copy(ctx.bounds())?));
             }
         }
         Ok(declared)
@@ -1116,10 +1113,7 @@ impl ModelSystem<'_> {
             .try_reserve_exact(names.len())
             .map_err(|_| allocation::<(Identifier, Value)>(names.len()))?;
         for (name, zero) in names {
-            zeros.push((
-                name.clone(),
-                zero.checked_copy(ctx.bounds(), ctx.builder())?,
-            ));
+            zeros.push((name.clone(), zero.checked_copy(ctx.bounds())?));
         }
         Ok(zeros)
     }

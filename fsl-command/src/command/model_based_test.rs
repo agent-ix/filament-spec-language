@@ -1973,7 +1973,7 @@ mod tests {
             .expect("a bounded node id");
         let role =
             Role::construct("expression".to_owned(), bounds, storage).expect("a bounded role");
-        let origin = Origin::construct(role, 2, bounds, storage).expect("a bounded origin");
+        let origin = Origin::construct(role, 2);
         let written = serde_json::to_value(
             undefined_cause_record(
                 &ModelBasedUndefined {

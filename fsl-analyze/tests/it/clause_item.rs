@@ -55,8 +55,7 @@ fn occurrence(
     let role =
         filament_exact::Role::construct(node.claim().role().as_str().to_owned(), &bounds, &storage)
             .expect("fixture claim role copies within bounds");
-    let origin = filament_exact::Origin::construct(role, node.claim().ordinal(), &bounds, &storage)
-        .expect("fixture claim origin copies within bounds");
+    let origin = filament_exact::Origin::construct(role, node.claim().ordinal());
     OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(node.identity().view(), bounds, storage)
             .expect("fixture clause identity copies within bounds"),

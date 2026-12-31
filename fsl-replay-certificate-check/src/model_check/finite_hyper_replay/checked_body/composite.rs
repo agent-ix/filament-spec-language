@@ -196,9 +196,7 @@ pub(super) fn project(
 ) -> Result<Value, CheckedCompositeFault> {
     let present = |payload: &ValueType, value: Option<&Value>| {
         let payload_type = payload.checked_copy(bounds, storage)?;
-        let value = value
-            .map(|value| value.checked_copy(bounds, storage))
-            .transpose()?;
+        let value = value.map(|value| value.checked_copy(bounds)).transpose()?;
         into_stop(OptionValue::construct_admitted(
             payload_type,
             value,
@@ -208,7 +206,7 @@ pub(super) fn project(
     };
     match (slot, optional, value_type) {
         (FieldValue::Present(value), false, _) => value
-            .checked_copy(bounds, storage)
+            .checked_copy(bounds)
             .map_err(CheckedCompositeFault::Stopped),
         (FieldValue::Present(value), true, ValueType::Option(payload)) if witnessed => {
             present(payload, Some(value)).map_err(CheckedCompositeFault::Stopped)

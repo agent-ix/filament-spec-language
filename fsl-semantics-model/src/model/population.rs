@@ -1158,7 +1158,7 @@ fn admit_binding_as(
 
     let population_id =
         match crate::model::key::population_node_key(population_key, bounds, storage)
-            .and_then(|node| PopulationId::construct(node, bounds, storage))
+            .map(|node| PopulationId::construct(node))
         {
             Ok(population_id) => population_id,
             Err(stop) => {

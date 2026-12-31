@@ -446,10 +446,7 @@ mod tests {
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
             object,
-            &bounds,
-            exec.builder(),
         )
-        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     fn binding() -> ObjectReference {

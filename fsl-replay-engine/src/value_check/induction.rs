@@ -762,10 +762,10 @@ impl InductionObligation {
             let Some((_, value)) = found.next() else {
                 return Ok(None);
             };
-            if found.next().is_some() || !self.domain.admits(value, bounds, storage)? {
+            if found.next().is_some() || !self.domain.admits(value, bounds)? {
                 return Ok(None);
             }
-            assignment.push(value.checked_copy(bounds, storage)?);
+            assignment.push(value.checked_copy(bounds)?);
         }
         Ok(Some((parameters, assignment)))
     }

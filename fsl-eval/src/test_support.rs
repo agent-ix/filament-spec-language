@@ -67,8 +67,8 @@ pub(crate) fn completed(
 
 /// A bounded copy of `value`.
 pub(crate) fn copy(value: &filament_exact::Value) -> filament_exact::Value {
-    let (bounds, storage) = roomy();
-    built(value.checked_copy(&bounds, &storage))
+    let (bounds, _) = roomy();
+    built(value.checked_copy(&bounds))
 }
 
 /// A bounded copy of `value_type`.

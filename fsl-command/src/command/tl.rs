@@ -380,10 +380,7 @@ pub(super) fn lower_over_package(
     let origin = filament_exact::Origin::construct(
         role,
         row.occurrence,
-        run.context.bounds(),
-        run.context.builder(),
-    )
-    .map_err(|stop| super::ctx_stop(run.context, stop))?;
+    );
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(key, origin);
     let observed = match package_observed::observe(
         bare,

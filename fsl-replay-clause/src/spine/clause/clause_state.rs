@@ -1118,7 +1118,7 @@ fn integer_rational(
 /// A copy of `value` the state keeps, reserved under the call's bounds.
 fn copy_value(ctx: &EvalContext<'_>, value: &Value) -> Result<Value, ClauseRefusal> {
     value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map_err(|stop| refusal::stopped(ctx, stop))
 }
 
@@ -6626,7 +6626,7 @@ fn capture_of(
             };
             // A spelling that is not a timestamp's is no state form; any
             // other stop of the read is carried.
-            match filament_exact::Timestamp::from_canonical_text(text, ctx.bounds(), ctx.builder())
+            match filament_exact::Timestamp::from_canonical_text(text, ctx.bounds())
             {
                 Ok(stamp) => Ok(Some(Value::Timestamp(stamp))),
                 Err(filament_exact::Stop::Semantic(_)) => Ok(None),
@@ -7008,15 +7008,14 @@ mod tests {
             ctx.builder(),
         )
         .expect("a variant has a name");
-        let enum_member = EnumMember::construct(variant, 1, ctx.bounds(), ctx.builder())
-            .expect("the enum member is admitted");
+        let enum_member = EnumMember::construct(variant, 1);
         let decimal = Decimal::from_coefficient(Integer::from(-1250_i64), 2, ctx.bounds())
             .expect("the decimal is admitted");
         let values = [
             Value::Enum(enum_member),
             Value::Decimal(decimal),
             Value::Timestamp(
-                Timestamp::from_canonical_text("1700000000000000123", ctx.bounds(), ctx.builder())
+                Timestamp::from_canonical_text("1700000000000000123", ctx.bounds())
                     .expect("canonical"),
             ),
             Value::Boolean(true),
@@ -7031,7 +7030,7 @@ mod tests {
                 .flatten()
                 .expect("the state form reads back");
             assert_eq!(
-                filament_exact::compare_keys(&read, &value, ctx.bounds(), ctx.builder())
+                filament_exact::compare_keys_bounded(&read, &value, ctx.bounds())
                     .ok()
                     .flatten(),
                 Some(std::cmp::Ordering::Equal),

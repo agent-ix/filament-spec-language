@@ -918,7 +918,7 @@ pub(super) fn model_names(
         };
         let mut exports = BTreeMap::new();
         for (artifact, key) in model.exported_records(exact)? {
-            if filament_exact::is_identifier(artifact, bounds, storage)? {
+            if filament_exact::is_identifier(artifact, bounds)? {
                 let name = Identifier::construct(artifact.to_owned(), bounds, storage)?;
                 exports.insert(name, key.clone());
             }

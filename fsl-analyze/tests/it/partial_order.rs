@@ -1598,10 +1598,7 @@ fn a_read_free_pure_call_preserves_the_footprint_and_replayed_refutation() {
             fixture_storage(),
         )
         .expect("the receiver's object id"),
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("the fixture reference fits");
+    );
     let footprint = system
         .footprint(&spin, &TestRoot::new().exec())
         .expect("the actual spin footprint");

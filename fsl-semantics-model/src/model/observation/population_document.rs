@@ -177,7 +177,7 @@ fn retain_field_values(
         )
     })?;
     for element in elements {
-        values.push(element.checked_copy(bounds, storage)?);
+        values.push(element.checked_copy(bounds)?);
     }
     Ok(MemberFieldValues { field, values })
 }
@@ -246,7 +246,7 @@ pub(crate) fn elements_equal(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<bool, Stop> {
-    super::completed(filament_exact::member_equal(left, right, bounds, storage))
+    super::completed(filament_exact::member_equal(left, right, bounds))
 }
 
 /// Map references in the same canonical order used for population documents.
@@ -308,7 +308,7 @@ pub(super) fn map_references<T>(
                     if stopped.is_some() {
                         return Ordering::Equal;
                     }
-                    match filament_exact::compare_keys(left, right, bounds, storage) {
+                    match filament_exact::compare_keys_bounded(left, right, bounds) {
                         Ok(Some(ordering)) => ordering,
                         Ok(None) => {
                             incomparable = true;
@@ -1110,10 +1110,7 @@ mod tests {
                 universe.clone(),
                 object_type.clone(),
                 object,
-                &bounds,
-                &storage,
-            )
-            .expect("a test reference"),
+            ),
         )
     }
 

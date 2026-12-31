@@ -220,7 +220,7 @@ fn decode_scalar(
         },
         _ => return Ok(None),
     };
-    Ok(value_type.admits(&value, bounds, storage)?.then_some(value))
+    Ok(value_type.admits(&value, bounds)?.then_some(value))
 }
 
 /// The string that the RFC 8785 string literal `literal` writes.
