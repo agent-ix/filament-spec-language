@@ -1093,9 +1093,7 @@ pub(super) fn checked_type_has_references(
         .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
     pending.push(value_type);
     while let Some(current) = pending.pop() {
-        bounds
-            .poll()
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
         match current {
             ValueType::Reference(_) => return Ok(true),
             ValueType::Option(inner) => {
