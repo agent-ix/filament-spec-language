@@ -159,13 +159,13 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         first_layout
             .read(first_row, &first_field)
             .expect("owner-matched row and field read"),
-        ValueRef::BoundedInteger { offset: 0, .. }
+        ValueRef::Integer(b"0")
     ));
     assert!(matches!(
         second_layout
             .read(second_row, &second_field)
             .expect("second owner-matched row and field read"),
-        ValueRef::BoundedInteger { offset: 0, .. }
+        ValueRef::Integer(b"0")
     ));
     assert_eq!(
         second_layout
@@ -405,7 +405,7 @@ fn ordinary_enum_model_reads_the_checked_variant_ordinal() {
     else {
         panic!("the checked variant is exposed as an enumeration");
     };
-    assert_eq!(ordinal, 0, "Ready is the first declared variant");
+    assert_eq!(ordinal, 1, "the checked domain orders Busy before Ready");
 }
 
 #[test]
@@ -493,9 +493,9 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
             .map(|child| child.value)
             .collect::<Vec<_>>(),
         vec![
+            ValueRef::Bool(true),
             ValueRef::Integer(b"1"),
             ValueRef::Integer(b"0"),
-            ValueRef::Bool(true),
         ]
     );
     assert_eq!(
@@ -503,7 +503,7 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
             .iter()
             .map(|child| child.member.unwrap().name())
             .collect::<Vec<_>>(),
-        ["left", "right", "active"]
+        ["active", "left", "right"]
     );
     let ValueSelector::Field(foreign_nested_field) = first_children[0].selector else {
         panic!("record members use schema-bound field selectors");
@@ -521,9 +521,9 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
             .map(|child| child.value)
             .collect::<Vec<_>>(),
         vec![
+            ValueRef::Bool(true),
             ValueRef::Integer(b"1"),
             ValueRef::Integer(b"0"),
-            ValueRef::Bool(true),
         ]
     );
     let ValueSelector::Field(second_nested_field) = second_children[0].selector else {
@@ -841,30 +841,47 @@ fn equivalent_rows_compare_equal_and_unequal_indirect_values() {
 fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
     let exact_integer = "18446744073709551616000000000000000000001";
     let exact_increment = "18446744073709551616000000000000000000002";
-    let increment_id = operation("incrementId", &[], None, frame(&["id"], false, false));
-    let clauses =
-        "post ExactIncrement using v on M::Counter::incrementId { self.id - pre(self.id) = 1 }";
-    let mut world = build_world(vec![increment_id], clauses, true)
-        .expect("the checked action increments the exact integer");
+    let mut world = world_with_unbounded_fields(Vec::new());
     let mut object = object_json(&Obj("c1", 0, 0, None), true, false);
     object["fields"]["id"] = json!({"integer": exact_integer});
     let snapshot = store_counter_snapshot(&mut world, "row-exact-add", object);
     let system = system(&world, vec![snapshot], &["c1"]);
     let state = initial_model_state(&system);
-    let expansion = system
-        .successors(&state, &mut route::root(&route::bounds()))
-        .expect("the authored exact increment action evaluates");
-    let [(_, incremented_state)] = expansion.successors.as_slice() else {
-        panic!("the exact increment action has one checked successor");
+    // An unbounded integer has no finite successor domain. Evaluate the
+    // increment on the admitted value and publish it through the C1 update.
+    let id = field("id");
+    let Value::Integer(before) = &*state.state().populations[&counters()]["c1"].fields[&id] else {
+        panic!("integer input expected")
+    };
+    let filament_exact::Outcome::Completed(after) = filament_exact::evaluate_integer_arithmetic(
+        filament_exact::IntegerArithmetic::Add(before, &filament_exact::Integer::from(1_i64)),
+        None,
+        &route::bounds(),
+    ) else {
+        panic!("exact increment stopped")
     };
 
     let layout = prepared_layout(&system);
     let field = field_view(&layout, &world, "id");
     let mut bytes = RowBuffer::new();
     layout
-        .encode(incremented_state, &mut bytes, &route::bounds())
-        .expect("the evaluated arithmetic result row encodes");
-    let row = bytes
+        .encode(&state, &mut bytes, &route::bounds())
+        .expect("the input row encodes");
+    let mut updated = RowBuffer::new();
+    layout
+        .apply_updates(
+            bytes.try_row(layout.schema()).unwrap(),
+            &[fsl_eval::simulation::model::RowUpdate::Field {
+                population: &counters(),
+                object: &world.reference("c1"),
+                field: &id,
+                value: &filament_exact::FieldValue::Present(Value::Integer(after)),
+            }],
+            &mut updated,
+            &route::bounds(),
+        )
+        .expect("the exact increment updates the retained row");
+    let row = updated
         .try_row(layout.schema())
         .expect("the retained exact integer row keeps its payload owner");
     let ValueRef::Integer(encoded) = layout

@@ -1653,16 +1653,10 @@ fn typed_product_polls(
 fn typed_product_witnesses_replay_through_the_ordinary_consumers() {
     use fsl_foundation::Setting::AnalysisPackingWorkspaceBytes;
 
-    let branching = SOURCE
-        .replace("self.value < 2", "self.value < 3")
-        .replace(
-            "self.value - pre(self.value) = 1",
-            "self.value > pre(self.value) and (pre(self.value) > 0 or self.value <= 2)",
-        )
-        .replace("q.value < 2", "q.value < 3")
-        + "terminal Done using values on Queue any;\n";
+    // Use the ordinary two-step counter trace for replay. The route test above
+    // exercises branching and cancellation separately.
     let (_case, temporal) = counter(
-        branching.as_bytes(),
+        SOURCE.as_bytes(),
         &checked_request(json!([{"claim": "NeverFull"}])),
     );
 

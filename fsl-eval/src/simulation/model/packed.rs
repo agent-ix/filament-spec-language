@@ -4266,6 +4266,7 @@ impl PackedLayout {
                     for field in declared.iter() {
                         meter().map_err(PackedLayoutBuildError::Meter)?;
                         let Some(value) = PackedValueType::new_metered(
+                            references,
                             &field.value_type,
                             &field.value_type,
                             binary64,
@@ -6667,6 +6668,7 @@ impl PackedValueType {
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
         match Self::new_metered(
+            &BTreeMap::new(),
             value_type,
             value_type,
             binary64,
@@ -6682,6 +6684,7 @@ impl PackedValueType {
     }
 
     fn new_metered<E>(
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
         value_type: &ValueType,
         dynamic_type: &StorageBox<ValueType>,
         binary64: bool,
@@ -6763,12 +6766,44 @@ impl PackedValueType {
                     return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
             }
-            // Reference identity is read from the full canonical payload,
-            // not reduced to an object-name ordinal. The same representation
-            // then serves fixed headers and nested values.
-            ValueType::Reference(_) => Some(Self::dynamic(dynamic_type, meter)?),
+            ValueType::Reference(target) => {
+                // Native finite rows need the checked rank table in population
+                // order. Keep each complete identity beside its rank.
+                let Some(source) = references.get(target).filter(|source| !source.is_empty())
+                else {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                };
+                let mut identities = fallible_vec(source.len())?;
+                let mut identity_bytes = fallible_vec(source.len())?;
+                for reference in source {
+                    meter().map_err(PackedLayoutBuildError::Meter)?;
+                    if reference.object_type() != target {
+                        return Ok(None);
+                    }
+                    let bytes = match PackedLayout::reference_identity_bytes(reference, bounds) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            return Err(error
+                                .stop
+                                .unwrap_or(Stop::Physical(PhysicalStop::Allocation {
+                                    requested_bytes: usize::MAX,
+                                }))
+                                .into())
+                        }
+                    };
+                    identities.push(reference.clone());
+                    identity_bytes.push(bytes);
+                }
+                bits_for_count(identities.len()).map(|bits| Self::Reference {
+                    bits,
+                    target: target.clone(),
+                    references: identities,
+                    identity_bytes,
+                })
+            }
             ValueType::Option(payload) => {
                 let Some(inner) = Self::new_metered(
+                    references,
                     payload,
                     dynamic_type,
                     binary64,
@@ -6805,6 +6840,7 @@ impl PackedValueType {
                     return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let Some(element) = Self::new_metered(
+                    references,
                     collection.element(),
                     dynamic_type,
                     binary64,
@@ -6841,6 +6877,7 @@ impl PackedValueType {
                     return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 };
                 let Some(key) = Self::new_metered(
+                    references,
                     map.key(),
                     dynamic_type,
                     binary64,
@@ -6856,6 +6893,7 @@ impl PackedValueType {
                     return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
                 let Some(value) = Self::new_metered(
+                    references,
                     map.values(),
                     dynamic_type,
                     binary64,
@@ -8057,6 +8095,10 @@ mod tests {
             );
             let first_value = enum_value(first, 0);
             let second_value = enum_value(second, 1);
+            let other_type = ValueType::Enum(
+                filament_exact::EnumShape::construct(true, vec![other.clone()], bounds, storage)
+                    .unwrap(),
+            );
             let other_value = enum_value(other, 0);
             let enum_type = ValueType::Enum(
                 filament_exact::EnumShape::construct(
@@ -8082,8 +8124,11 @@ mod tests {
             let second = layout
                 .payload_value(ClockLoans::default(), &second_bytes, &enum_type)
                 .expect("second typed enum view");
-            let other = layout
+            assert!(layout
                 .payload_value(ClockLoans::default(), &other_bytes, &enum_type)
+                .is_err());
+            let other = layout
+                .payload_value(ClockLoans::default(), &other_bytes, &other_type)
                 .expect("other typed enum view");
             let (
                 fsl_eval_kernel::row_view::ValueRef::Enumeration {
@@ -8156,10 +8201,7 @@ mod tests {
             let declared = object_reference();
             let actual = object_reference_to("derived");
             let ty = ValueType::Reference(declared.object_type().clone());
-            let mut layout = layout_with_references(
-                ty,
-                &BTreeMap::from([(declared.object_type().clone(), vec![declared.clone()])]),
-            );
+            let mut layout = layout(ty);
             let mut subtype = PreparedReferenceUniverse::from_admitted(&actual, bounds).unwrap();
             subtype.declared = declared.object_type().clone();
             SharedArc::get_mut(&mut layout.schema)
@@ -8313,6 +8355,23 @@ mod tests {
         object_reference_named(type_name, "member")
     }
 
+    fn packed_test_universe(
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> filament_exact::UniverseId {
+        let root = filament_exact::NodeKey::construct(
+            "packed-test".to_owned(),
+            ["model", "object_type", "object-type"]
+                .map(|part| filament_exact::PathSegment::Text(part.to_owned()))
+                .to_vec(),
+            0,
+            bounds,
+            storage,
+        )
+        .unwrap();
+        filament_exact::UniverseId::construct(root, bounds, storage).unwrap()
+    }
+
     fn object_reference_named(type_name: &str, object_name: &str) -> ObjectReference {
         roomy(|bounds, storage| {
             let target = EffectiveId::construct(
@@ -8329,7 +8388,7 @@ mod tests {
             )
             .expect("checked effective identity");
             ObjectReference::construct(
-                crate::test_ids::universe_id("packed-test"),
+                packed_test_universe(bounds, storage),
                 target,
                 filament_exact::ObjectId::construct(object_name.to_owned(), bounds, storage)
                     .expect("valid object id"),
@@ -9155,7 +9214,7 @@ mod tests {
         let mut invalid_nested = option_parent
             .with_row_bytes(<[u8]>::to_vec)
             .expect("Option row remains retained");
-        invalid_nested[0] |= 1 << 2;
+        invalid_nested[0] |= 1 << 3;
         let parent = RowRef::try_from_bytes(&invalid_nested, option_layout.row_schema())
             .expect("outer padding remains canonical");
         let error =
@@ -11828,7 +11887,7 @@ mod tests {
 
         roomy(|bounds, _storage| {
             let layout = semantic_dynamic_layout(bounds);
-            let reference = object_reference();
+            let reference = row_test_reference();
             let schema = layout.row_schema();
             let encode = |value| {
                 let state = ModelSimState::new(
@@ -12525,9 +12584,9 @@ mod tests {
         assert_eq!(actual, &reference);
     }
 
-    fn assert_optional_row(packed: &PackedModelState) {
+    fn assert_optional_row(packed: &PackedModelState, first: u8) {
         packed
-            .with_row_bytes(|row| assert_eq!(row, &[0x09, 0, 0, 0, 0, 0, 0, 0]))
+            .with_row_bytes(|row| assert_eq!(row, &[first, 0, 0, 0, 0, 0, 0, 0]))
             .expect("packed row is live");
     }
 
@@ -12538,7 +12597,7 @@ mod tests {
         let packed = pack(&layout, &two_field_state(None, true)).expect("state packs");
 
         // Object-present bit, absent tag, zeroed Boolean payload, then true.
-        assert_optional_row(&packed);
+        assert_optional_row(&packed, 0x09);
         assert_eq!(layout.view().expect("native layout projects").bit_len, 4);
         assert_eq!(layout.view().expect("native layout projects").byte_len, 1);
         let unpacked = unpack(&layout, &packed).expect("state unpacks");
@@ -12562,7 +12621,7 @@ mod tests {
         let packed = pack(&layout, &two_field_state(Some(nested_none), true)).expect("state packs");
 
         // Object-present bit, nested None tag, zeroed Boolean payload, true.
-        assert_optional_row(&packed);
+        assert_optional_row(&packed, 0x13);
         assert_eq!(
             layout.view().expect("native layout projects").objects[0].variants[0].fields[0]
                 .bit_offset,
@@ -12600,7 +12659,7 @@ mod tests {
         assert_eq!(field.bit_width, 2);
         assert_eq!(field.value_bit_offset, field.bit_offset + 1);
         assert!(field.optional);
-        assert_optional_row(&packed);
+        assert_optional_row(&packed, 0x09);
         packed
             .with_row_bytes(|row| native.validate_padded_row(row))
             .expect("packed row is live")
@@ -12628,13 +12687,13 @@ mod tests {
                 .fields[0]
                 .bit_offset
         );
-        assert_eq!(nested_field.bit_width, 2);
+        assert_eq!(nested_field.bit_width, 3);
         assert!(!nested_field.optional);
         assert!(matches!(
             &nested_field.finite_code,
             NativeFiniteCode::OptionalNullNoneSome { .. }
         ));
-        assert_optional_row(&nested_packed);
+        assert_optional_row(&nested_packed, 0x13);
         nested_packed
             .with_row_bytes(|row| nested_native.validate_padded_row(row))
             .expect("packed row is live")

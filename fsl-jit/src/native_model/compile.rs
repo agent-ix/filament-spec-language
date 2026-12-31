@@ -1946,17 +1946,17 @@ mod option_tag_tests {
         .expect("option rank expressions compile");
         let mut output = [0_u128];
         compiled
-            .ranks(0, &[], &[0], 0, &mut output)
+            .ranks(0, &[1], &[0], 0, &mut output)
             .expect("Some(false) evaluates");
         assert_eq!(output[0], OPTION_SOME_TAG as u128);
         compiled
-            .ranks(0, &[], &[1], 0, &mut output)
+            .ranks(0, &[1], &[1], 0, &mut output)
             .expect("Some(true) evaluates");
         assert_eq!(output[0], OPTION_SOME_TAG as u128 + 1);
 
         for (rank, expected) in [(0, 0), (1, 0), (2, 1), (3, 1)] {
             compiled
-                .ranks(1, &[], &[rank], 0, &mut output)
+                .ranks(1, &[1], &[rank], 0, &mut output)
                 .expect("Present evaluates");
             assert_eq!(output[0], expected, "Present rank {rank}");
         }
