@@ -1116,6 +1116,36 @@ mod tests {
             );
             assert!(capacities.iter().all(|capacity| *capacity >= count));
             assert!(capacities.iter().all(|capacity| *capacity < count * 2));
+            drop(provision);
+
+            let ids: Vec<_> = (0..count)
+                .map(|index| id(&format!("projection-{index}"), Vec::new()))
+                .collect();
+            let rows: Vec<Vec<CheckedOperandEntry>> =
+                std::iter::repeat_with(Vec::new).take(count).collect();
+            let (bounds, storage) = limits();
+            let mut budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+            let mut graph = None;
+            let started = std::time::Instant::now();
+            let measured = allocation_counter::measure(|| {
+                graph = Some(
+                    WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
+                        .expect("measured projection rows admit"),
+                );
+            });
+            let elapsed = started.elapsed();
+            assert_eq!(
+                graph.as_ref().expect("measured graph exists").keys().len(),
+                count
+            );
+            println!(
+                "with_rows: rows={count}, allocations={}, peak_allocations={}, bytes={}, peak_bytes={}, wall_us={}",
+                measured.count_total,
+                measured.count_max,
+                measured.bytes_total,
+                measured.bytes_max,
+                elapsed.as_micros()
+            );
         }
     }
 
