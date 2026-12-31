@@ -162,18 +162,7 @@ impl Preflight {
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<bool, S::Error> {
-        let finding = !self.findings.is_empty();
-        self.sort_findings();
-        for item in &self.findings {
-            sink.observe(
-                ExpansionEvent::Finding {
-                    occurrence: item.occurrence,
-                    finding: &item.finding.finding,
-                },
-                eval,
-            )?;
-        }
-        sink.preflight_complete(eval)?;
+        let finding = self.publish_findings(eval, sink)?;
         for (event, _lease) in self.events {
             match event {
                 Event::Rejected(occurrence, reason) => {
@@ -185,6 +174,26 @@ impl Preflight {
                 Event::CompleteGroup { .. } => {}
             }
         }
+        Ok(finding)
+    }
+
+    pub(super) fn publish_findings<S: SuccessorSink>(
+        &mut self,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<bool, S::Error> {
+        self.sort_findings();
+        let finding = !self.findings.is_empty();
+        for item in self.findings.drain(..) {
+            sink.observe(
+                ExpansionEvent::Finding {
+                    occurrence: item.occurrence,
+                    finding: &item.finding.finding,
+                },
+                eval,
+            )?;
+        }
+        sink.preflight_complete(eval)?;
         Ok(finding)
     }
 }

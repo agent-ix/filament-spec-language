@@ -96,7 +96,7 @@ impl SuccessorSink for RecordingSink<'_, '_, '_> {
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9", "FR-120-AC-44")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9", "FR-120-AC-29")]
 fn lowered_action_records_direct_and_full_frames_in_occurrence_order() {
     let package = "test/lowered-frame";
     let digit = format!("ix://{package}/Digit");
@@ -375,6 +375,344 @@ fn lowered_action_creation_and_deletion_keep_optional_sequence_rows() {
                 ]
                 .as_slice()
             ));
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+fn integer_frame_fixture(bound: i64, post: &str) -> World {
+    let package = "test/lowered-integer";
+    World::new(&Model {
+        package,
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![("x", format!("ix://{package}/Digit"))],
+        operations: vec![Operation {
+            name: "advance",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: format!("invariant Live using v on M::Cell at current {{ true }}\n{post}"),
+        initial: json!({"x": {"integer": bound.to_string()}}),
+    })
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn lowered_action_lends_the_first_edge_under_a_small_builder() {
+    let fixture = integer_frame_fixture(50_000, "");
+    let system = fixture.system();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(11), row).unwrap();
+
+    struct DenyFirst(bool);
+    impl SuccessorSink for DenyFirst {
+        type Error = crate::simulation::model::RowKeyExpansionError;
+
+        fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            assert!(!self.0);
+            self.0 = true;
+            Ok(())
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            assert!(self.0);
+            let ExpansionEvent::Enabled(step) = event else {
+                panic!("{event:?}")
+            };
+            assert_eq!(step.occurrence().ordinal(), NativeRowOrdinal(0));
+            Err(crate::simulation::runtime_contract::RowLayoutError::new(
+                crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema,
+            )
+            .into())
+        }
+    }
+    let failure = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut DenyFirst(false),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        failure,
+        crate::simulation::model::RowKeyExpansionError::Expansion(
+            crate::simulation::model::RowExpansionFailure::Layout(error)
+        ) if error.code == crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, compiled: bool) {
+            if compiled {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let fixture = integer_frame_fixture(
+        10,
+        "post Ends using v on M::Cell::advance { self.x = 0 or self.x = 10 or self.x = 0 }",
+    );
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, 20).unwrap();
+    let root = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let mut interpreted = system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        interpreted.prepare_general_for_test("Live", eval).unwrap();
+        let lowered = system
+            .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let run = |relation: &BorrowedRelation<'_, '_>, foreign, eval: &mut EvalContext<'_>| {
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+            let mut sink = RecordingSink {
+                relation,
+                foreign,
+                parent: row,
+                context: std::ptr::from_ref(eval).cast(),
+                preflight: false,
+                events: Vec::new(),
+            };
+            relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            sink.events
+        };
+        let reference = run(&interpreted, lowered.discovery_key(), eval);
+        assert_eq!(probe.0.load(Ordering::Relaxed), 0);
+        let compiled = run(&lowered, interpreted.discovery_key(), eval);
+        assert!(probe.0.load(Ordering::Relaxed) > 0);
+        assert_eq!(compiled, reference);
+        assert_eq!(compiled.len(), 11);
+        assert!(matches!(
+            compiled[0],
+            Recorded::Enabled {
+                ordinal: NativeRowOrdinal(0),
+                ..
+            }
+        ));
+        assert!(compiled[1..10].iter().enumerate().all(|(index, event)| {
+            matches!(event, Recorded::Disabled(ordinal) if ordinal.0 == (index + 1) as u128)
+        }));
+        assert!(matches!(
+            compiled[10],
+            Recorded::Enabled {
+                ordinal: NativeRowOrdinal(10),
+                self_loop: true,
+                ..
+            }
+        ));
+    });
+}
+
+#[test]
+#[trace("FR-1070-AC-2")]
+fn lowered_action_preserves_the_checked_expression_refusal_locus() {
+    use crate::simulation::model::{NativeIrNodeIdentity, NativeIrUnsupported};
+    let fixture = integer_frame_fixture(
+        2,
+        "post Branch using v on M::Cell::advance { if self.x = 0 then true else false }",
+    );
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let error = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            assert!(
+                matches!(error, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
+                if matches!(locus.node, NativeIrNodeIdentity::Expression { .. }))
+            );
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+fn mixed_frame_fixture(invariant: &str) -> World {
+    let model = Model {
+        package: "test/lowered-mixed",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("history", BOOLEAN.to_owned()), ("peer", "ix://test/lowered-mixed/Cell".to_owned())],
+        operations: vec![Operation {
+            name: "refresh",
+            parameters: Vec::new(),
+            modifies: vec!["history"],
+        }],
+        body: format!("invariant Live using v on M::Cell at current {{ {invariant} }}\n+                       post Accepted using v on M::Cell::refresh {{ result }}"),
+        initial: json!({"history": {"absent": {}},
+            "peer": {"reference": {"population": "ix://test/lowered-mixed/cells", "key": "a"}}}),
+    };
+    World::with_population(&model, &[], |document| {
+        let cell = &mut document["types"][0];
+        cell["fields"][0]["presence"] = json!("optional");
+        cell["fields"][0]["multiplicity"] =
+            json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+        cell["operations"][0]["returns"] = json!({
+            "typeRef": BOOLEAN, "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+        });
+    })
+    .with_universe_keys(&["a", "b"])
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() {
+    use crate::simulation::runtime_contract::RetainedObservation;
+
+    struct Results(Vec<RetainedObservation>);
+    impl SuccessorSink for Results {
+        type Error = crate::simulation::model::RowKeyExpansionError;
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                _ => panic!("every history has a satisfying Boolean result: {event:?}"),
+            };
+            assert_eq!(step.result(), Some(ValueRef::Bool(true)));
+            assert!(step.arguments().is_empty());
+            let mut writes = 0;
+            step.visit_effects(|update| {
+                let RowUpdate::Field { field, .. } = update else {
+                    panic!("one fixed-object write")
+                };
+                assert!(field.node.ends_with("/history"));
+                writes += 1;
+                Ok(())
+            })?;
+            assert_eq!(writes, 1);
+            self.0.push(step.retain_observation()?);
+            Ok(())
+        }
+    }
+
+    let fixture = mixed_frame_fixture("true");
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let mut sink = Results(Vec::new());
+            let admitted = relation
+                .with_admitted_root(&root, eval, |root, _| Ok(root.retain_observation()?))
+                .unwrap();
+            let context = relation
+                .retained_context(NativeParentOrdinal(0), &admitted)
+                .unwrap();
+            relation
+                .expand(
+                    admitted.row().unwrap(),
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert_eq!(sink.0.len(), 8);
+            let (population, objects) = root.state().populations.iter().next().unwrap();
+            let object = &objects["a"];
+            let fields = system
+                .reference_model()
+                .fields_shared(&object.type_identity, eval.bounds(), eval.builder())
+                .unwrap()
+                .unwrap();
+            let field = fields.iter().find(|field| field.name == "peer").unwrap();
+            let identity = system.reference_model().field_identity(field).unwrap();
+            let before = context.parent_origins.unwrap();
+            let node = before
+                .population_node_with_work(population, &mut |_| {
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .unwrap()
+                .unwrap();
+            assert!(before
+                .field_reference_origins(node, "a", &identity)
+                .unwrap()
+                .population()
+                .is_some());
+            for (index, child) in sink.0.iter().enumerate() {
+                let next = relation
+                    .retained_context(NativeParentOrdinal(index as u128 + 1), child)
+                    .unwrap();
+                assert_eq!(
+                    next.parent_origins
+                        .unwrap()
+                        .field_reference_origins(node, "a", &identity)
+                        .unwrap()
+                        .population(),
+                    before
+                        .field_reference_origins(node, "a", &identity)
+                        .unwrap()
+                        .population(),
+                );
+            }
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1097-AC-9")]
+fn lowered_action_declines_an_absent_literal_in_a_mixed_layout() {
+    use crate::simulation::model::{NativeIrNodeIdentity, NativeIrUnsupported};
+    let fixture = mixed_frame_fixture("self = M::Cell#\"b\"");
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let refused = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            assert!(
+                matches!(refused, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
+                if matches!(locus.node, NativeIrNodeIdentity::Clause(_)))
+            );
         });
     };
     check(fixture.system());

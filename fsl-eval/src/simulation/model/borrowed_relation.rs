@@ -70,7 +70,6 @@ fn issue_context<'a>(
 }
 
 /// A checked relation with a fixed universe and simultaneous row updates.
-/// No compiler or scalar exploration plan is installed by preparation.
 pub struct BorrowedRelation<'s, 'm> {
     system: &'s ModelSystem<'m>,
     layout: triomphe::Arc<PackedLayout>,
@@ -200,9 +199,14 @@ impl<'m> ModelSystem<'m> {
         let general = if optimized.is_some() {
             None
         } else {
-            let Some(mut actions) =
-                general::PreparedActions::prepare(self, &layout, &root, invariant, ctx)
-                    .map_err(NativeIrExportError::Model)?
+            let Some(mut actions) = general::PreparedActions::prepare(
+                self,
+                &layout,
+                &root,
+                invariant,
+                ctx,
+                lower_actions,
+            )?
             else {
                 return Ok(None);
             };
