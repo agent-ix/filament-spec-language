@@ -13,6 +13,7 @@ use fsl_eval::execution::PrepareLimits;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
+use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
 use fsl_foundation::{
     value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal, VALUE_SETTINGS,
 };
@@ -205,6 +206,8 @@ pub(crate) const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
 pub struct EngineLimits {
     /// EN-1's search and product budgets.
     pub model_check: ModelCheckLimits,
+    /// EN-1's native resident capacities, consumed only by native execution.
+    pub native_execution: NativeExecutionLimitsV1,
     /// FR-120's caller-supplied candidate bound, absent by default.
     pub expansion: Option<ExpansionLimits>,
     /// EN-1's protocol-subject live-instance bound.
@@ -258,6 +261,7 @@ impl Default for EngineLimits {
     fn default() -> Self {
         Self {
             model_check: ModelCheckLimits::default(),
+            native_execution: NativeExecutionLimitsV1::default(),
             expansion: None,
             max_live_instances: 3,
             max_store_buffer: 4,
@@ -418,6 +422,7 @@ impl SettingLimits for EngineLimits {
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[2]),
         ]);
         bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
+        bounds.extend(self.native_execution.bounds());
         if let Some(bytes) = self.spill_memory_ceiling_bytes {
             bounds.push((Setting::ModelCheckSpillMemoryCeilingBytes, bytes));
         }
@@ -509,7 +514,7 @@ impl SettingLimits for EngineLimits {
             Setting::StorageCacheBytes => self.storage[1] = bound,
             Setting::StorageSessionBytes => self.storage[2] = bound,
             Setting::StorageBuilderBytes => self.storage[3] = bound,
-            _ => return false,
+            _ => return self.native_execution.set_bound(setting, bound),
         }
         true
     }
@@ -727,7 +732,8 @@ impl CallerLimitsExt for CallerLimits {
                 Setting::ReplayInputBytes
                     | Setting::FormatOutputBytes
                     | Setting::AnalysisPackingWorkspaceBytes
-            ) {
+            ) && !NativeExecutionLimit::SETTINGS.contains(&setting)
+            {
                 limits.set_bound(setting, bound);
             }
         }
@@ -1064,6 +1070,41 @@ mod tests {
         let resolved =
             CallerLimits::for_request(&stages, default_value_limits(), ReplayLimits::default());
         assert_eq!(resolved.engines.analysis_packing_workspace_bytes, None);
+    }
+
+    #[trace("FR-255-AC-83")]
+    #[test]
+    fn native_execution_limits_settings_are_independent_and_replay_never_applies_them() {
+        let defaults = CallerLimits::from_operands([]).unwrap();
+        for (setting, published) in NativeExecutionLimit::SETTINGS
+            .into_iter()
+            .zip([4096, 268435456, 1024, 268435456, 67108864, 512])
+        {
+            assert_eq!(bound_of(&defaults, setting), published);
+            let operand = format!("{}=0", setting.name());
+            let resolved = CallerLimits::from_operands([operand.as_str()]).unwrap();
+            let differing: Vec<_> = defaults
+                .bounds()
+                .into_iter()
+                .zip(resolved.bounds())
+                .filter(|(before, after)| before != after)
+                .map(|(_, after)| after)
+                .collect();
+            assert_eq!(differing, [(setting, 0)]);
+            assert!(StageLimits::default()
+                .with_named(setting.name(), 0)
+                .is_err());
+            let raw_stages = [(setting, 0)].into_iter().collect();
+            let replay = CallerLimits::for_request(
+                &raw_stages,
+                default_value_limits(),
+                ReplayLimits::default(),
+            );
+            assert_eq!(
+                replay.engines.native_execution,
+                defaults.engines.native_execution
+            );
+        }
     }
 
     /// FR-255-AC-14: the settings operation returns the SMT run values and

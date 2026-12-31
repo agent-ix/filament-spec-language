@@ -18,7 +18,7 @@ use fsl_analyze::monitor::{
     DEFAULT_RETAINED_POSITIONS,
 };
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
-use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
+use fsl_foundation::native_execution_limits::NativeExecutionLimit;
 use fsl_foundation::{value_limit_field, Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::CallerLimits;
@@ -655,7 +655,8 @@ impl CommandLimits {
                 Setting::ReplayInputBytes
                     | Setting::EvaluationDeadlineMs
                     | Setting::AnalysisPackingWorkspaceBytes
-            ) {
+            ) && !NativeExecutionLimit::SETTINGS.contains(setting)
+            {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
         }
@@ -716,18 +717,6 @@ impl SettingLimits for CommandLimits {
                 bounds.push((Setting::ExpansionMaxCandidates, bound));
             }
         }
-        let mut native = NativeExecutionLimitsV1::default();
-        for setting in NativeExecutionLimit::SETTINGS {
-            if let Some(&bound) = self.stage.get(&setting) {
-                native.set_bound(setting, bound);
-            }
-        }
-        bounds.extend(
-            native
-                .bounds()
-                .into_iter()
-                .filter(|(setting, _)| self.exposes(*setting)),
-        );
         if self.operation == LimitedOperation::Monitor {
             let monitor = self.monitor_limits();
             bounds.extend([
@@ -916,6 +905,7 @@ mod tests {
     #[trace("FR-255-AC-83")]
     fn native_execution_limits_settings_resolve_only_the_named_field() {
         use fsl_analyze::analyze::DeadlineSupply;
+        use fsl_foundation::native_execution_limits::NativeExecutionLimitsV1;
 
         let default = NativeExecutionLimitsV1 {
             candidate_tile_rows: 4096,
