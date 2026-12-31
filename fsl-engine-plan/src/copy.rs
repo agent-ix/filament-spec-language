@@ -75,7 +75,7 @@ pub(crate) fn value(
     value: &filament_exact::Value,
     route: &crate::route::RouteParts<'_>,
 ) -> Result<filament_exact::Value, filament_exact::Stop> {
-    value.checked_copy(route.bounds(), route.storage())
+    value.checked_copy(route.bounds())
 }
 
 /// A copy of a slice of kernel values under the route's bounds.
