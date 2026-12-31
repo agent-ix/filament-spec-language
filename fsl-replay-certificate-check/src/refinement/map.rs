@@ -1012,7 +1012,7 @@ fn unwrap_optional(
     match value {
         Value::Option(option) if field.optional => option
             .payload()
-            .map(|payload| payload.checked_copy(ctx.bounds(), ctx.builder()))
+            .map(|payload| payload.checked_copy(ctx.bounds()))
             .transpose(),
         other => Ok(Some(other)),
     }

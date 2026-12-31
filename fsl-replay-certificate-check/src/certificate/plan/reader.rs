@@ -317,7 +317,10 @@ impl<'a> CheckedPlanReader<'a> {
                         operation: operation.name().to_owned(),
                         result_type: fsl_semantics::model::spelling::fsl_spelling(
                             &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(
-                                exact_ops::boxed(result.checked_copy(exec.bounds())?, &*exec)?,
+                                exact_ops::boxed(
+                                    result.checked_copy(exec.bounds(), exec.builder())?,
+                                    &*exec,
+                                )?,
                             ),
                             &Default::default(),
                             None,

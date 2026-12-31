@@ -34,7 +34,7 @@ fn project<S: SubjectTransition, T: SubjectTransition>(
     let rational = |value: &Option<filament_exact::Rational>| {
         value
             .as_ref()
-            .map(|value| value.checked_copy(bounds))
+            .map(|value| value.checked_copy(bounds, storage))
             .transpose()
             .map_err(stopped)
     };
