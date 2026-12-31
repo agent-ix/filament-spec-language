@@ -4633,9 +4633,8 @@ thread_local! {
 }
 
 #[cfg(test)]
-thread_local! {
-    static STORE_MEASUREMENT: std::cell::Cell<Option<StoreMeasurementObserver>> = const { std::cell::Cell::new(None) };
-}
+static STORE_MEASUREMENT: std::sync::OnceLock<std::sync::Mutex<Option<StoreMeasurementObserver>>> =
+    std::sync::OnceLock::new();
 
 /// Observe the original key, root ordinal, first parent and depth at admission
 /// on the calling test thread. No key is retained by the engine for this.
@@ -4646,7 +4645,10 @@ pub fn observe_discoveries_for_test(observer: Option<DiscoveryObserver>) {
 
 #[cfg(test)]
 fn observe_store_measurements_for_test(observer: Option<StoreMeasurementObserver>) {
-    STORE_MEASUREMENT.with(|slot| slot.set(observer));
+    let slot = STORE_MEASUREMENT.get_or_init(|| std::sync::Mutex::new(None));
+    *slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = observer;
 }
 
 pub(super) fn parallel_map<State, Output>(
@@ -6861,7 +6863,9 @@ where
                 for (order, key, transition, state, permutation) in steps {
                     #[cfg(feature = "test-support")]
                     fsl_eval::simulation::model::record_product_boundary(
-                        fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(self.edges),
+                        fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(
+                            self.edges,
+                        ),
                     );
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
@@ -7650,7 +7654,12 @@ where
             self.canonical.push(canonical);
         }
         #[cfg(test)]
-        if let Some(observe) = STORE_MEASUREMENT.with(std::cell::Cell::get) {
+        let observe = STORE_MEASUREMENT.get().and_then(|slot| {
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+        if let Some(observe) = observe {
             observe(
                 self.nodes.len(),
                 self.product_store.index_capacity(),

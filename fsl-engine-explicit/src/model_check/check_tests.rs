@@ -13,11 +13,11 @@ mod worker_determinism_tests {
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
-    use std::cell::RefCell;
+    use std::sync::{Mutex, OnceLock};
 
-    thread_local! {
-        static EN1_RESIDENT_CHECKPOINTS: RefCell<Vec<(usize, usize, usize, usize, usize, Option<u64>, Option<u64>)>> = const { RefCell::new(Vec::new()) };
-    }
+    static EN1_RESIDENT_CHECKPOINTS: OnceLock<
+        Mutex<Vec<(usize, usize, usize, usize, usize, Option<u64>, Option<u64>)>>,
+    > = OnceLock::new();
 
     fn read_rss_kib(field: &str) -> Option<u64> {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -42,8 +42,11 @@ mod worker_determinism_tests {
         eprintln!(
             "QSL-5117 EN1 resident states={states} index_capacity={index_capacity} store_bytes={store_bytes} predecessor_record_bytes={predecessor_record_bytes} nodes_capacity={nodes_capacity} rss_kib={rss_kib:?} peak_rss_kib={peak_rss_kib:?}"
         );
-        EN1_RESIDENT_CHECKPOINTS.with(|checkpoints| {
-            checkpoints.borrow_mut().push((
+        EN1_RESIDENT_CHECKPOINTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((
                 states,
                 index_capacity,
                 store_bytes,
@@ -52,7 +55,6 @@ mod worker_determinism_tests {
                 rss_kib,
                 peak_rss_kib,
             ));
-        });
     }
 
     fn cancellation_stop() -> StopRecord {
@@ -126,7 +128,11 @@ mod worker_determinism_tests {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 524_289;
         limits.limits.max_transitions = 10_000_000;
-        EN1_RESIDENT_CHECKPOINTS.with(|checkpoints| checkpoints.borrow_mut().clear());
+        EN1_RESIDENT_CHECKPOINTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         observe_store_measurements_for_test(Some(observe_en1_resident_checkpoint));
         let outcome = with_ctx(|ctx| {
             check_model(
@@ -154,23 +160,24 @@ mod worker_determinism_tests {
             matches!(outcome, ModelCheckOutcome::Stopped { .. }),
             "{outcome:?}"
         );
-        EN1_RESIDENT_CHECKPOINTS.with(|checkpoints| {
-            let checkpoints = checkpoints.borrow();
-            for expected in [32_768, 65_536, 100_000, 524_288, 524_289] {
-                assert!(
-                    checkpoints
-                        .iter()
-                        .any(|checkpoint| checkpoint.0 == expected),
-                    "the request must retain checkpoint {expected}: {checkpoints:?}"
-                );
-            }
-            for checkpoint in checkpoints.iter() {
-                assert!(checkpoint.1 > 0, "the exact key index is live");
-                assert!(checkpoint.2 > 0, "the exact store arrays are live");
-                assert!(checkpoint.3 > 0, "predecessor records are live");
-                assert!(checkpoint.4 >= checkpoint.0, "EN-1 nodes remain retained");
-            }
-        });
+        let checkpoints = EN1_RESIDENT_CHECKPOINTS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for expected in [32_768, 65_536, 100_000, 524_288, 524_289] {
+            assert!(
+                checkpoints
+                    .iter()
+                    .any(|checkpoint| checkpoint.0 == expected),
+                "the request must retain checkpoint {expected}: {checkpoints:?}"
+            );
+        }
+        for checkpoint in checkpoints.iter() {
+            assert!(checkpoint.1 > 0, "the exact key index is live");
+            assert!(checkpoint.2 > 0, "the exact store arrays are live");
+            assert!(checkpoint.3 > 0, "predecessor records are live");
+            assert!(checkpoint.4 >= checkpoint.0, "EN-1 nodes remain retained");
+        }
     }
 
     #[test]
