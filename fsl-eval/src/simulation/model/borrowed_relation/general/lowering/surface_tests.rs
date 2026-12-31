@@ -25,11 +25,10 @@ fn bounded_map(identity: &str, keys: &str, values: &str, upper: u64) -> serde_js
 
 #[test]
 #[trace("FR-120-AC-3", "FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
-fn lowered_action_deletion_checks_references_inside_record_sequences_and_maps() {
+fn lowered_action_deletion_checks_references_inside_record_sequences() {
     let package = "test/lowered-nested-reference";
     let cell = format!("ix://{package}/Cell");
     let record = format!("ix://{package}/Record");
-    let map = format!("ix://{package}/Index");
     let population = format!("ix://{package}/cells");
     let model = Model {
         package,
@@ -46,57 +45,46 @@ fn lowered_action_deletion_checks_references_inside_record_sequences_and_maps() 
         body: "invariant Live using v on M::Cell at current { true }".to_owned(),
         initial: json!({"record": {"record": {"type": record, "fields": {
             "targets": {"sequence": [{"reference": {"population": population, "key": "b"}}]},
-            "flags": {"set": [{"boolean": false}]},
-            "index": {"map": [{"key": {"boolean": false},
-                "value": {"reference": {"population": population, "key": "c"}}}]}
+            "flags": {"set": [{"boolean": false}]}
         }}}}),
     };
     let unlinked_fields = json!({"record": {"record": {"type": record, "fields": {
-        "targets": {"sequence": []}, "flags": {"set": [{"boolean": true}]}, "index": {"map": []}
+        "targets": {"sequence": []}, "flags": {"set": [{"boolean": true}]}
     }}}});
-    let fixture = World::with_population(
-        &model,
-        &[("b", unlinked_fields.clone()), ("c", unlinked_fields)],
-        |document| {
-            document["types"][0]["operations"][0]["frame"]["deletes"] = json!([cell]);
-            document["constructs"].as_array_mut().unwrap().push(json!({
-                "kind": {"module": package, "name": "record"},
-                "moduleVersion": "1.0.0",
-                "construct": {"identity": "none", "shape": "record",
-                    "members": {"identityFields": "optional"},
-                    "meaning": meaning::RECORD_VALUE_TYPE}
-            }));
-            let origin = |identity: &str| {
-                json!({"generated": {
-                    "generatorIdentity": identity, "generatorVersion": "1.0.0",
-                    "inputIdentities": [identity]
-                }})
-            };
-            let member = |name: &str, type_ref: &str, lower, upper, ordered, unique| {
-                let identity = format!("{record}/{name}");
-                json!({"identity": identity, "name": name, "typeRef": type_ref,
+    let fixture = World::with_population(&model, &[("b", unlinked_fields)], |document| {
+        document["types"][0]["operations"][0]["frame"]["deletes"] = json!([cell]);
+        document["constructs"].as_array_mut().unwrap().push(json!({
+            "kind": {"module": package, "name": "record"},
+            "moduleVersion": "1.0.0",
+            "construct": {"identity": "none", "shape": "record",
+                "members": {"identityFields": "optional"},
+                "meaning": meaning::RECORD_VALUE_TYPE}
+        }));
+        let origin = |identity: &str| {
+            json!({"generated": {
+                "generatorIdentity": identity, "generatorVersion": "1.0.0",
+                "inputIdentities": [identity]
+            }})
+        };
+        let member = |name: &str, type_ref: &str, lower, upper, ordered, unique| {
+            let identity = format!("{record}/{name}");
+            json!({"identity": identity, "name": name, "typeRef": type_ref,
                     "presence": "required", "nullable": false, "defaultKind": "none",
                     "multiplicity": {"lower": lower, "upper": upper,
                         "ordered": ordered, "unique": unique},
                     "origin": origin(&identity)})
-            };
-            document["types"].as_array_mut().unwrap().push(json!({
-                "identity": record, "displayName": "Record",
-                "kind": {"module": package, "name": "record"},
-                "roles": [], "origin": origin(&record), "constraints": [],
-                "extensions": [], "unknownPolicy": "reject", "supertypes": [],
-                "fields": [
-                    member("targets", &cell, 0, 2, true, false),
-                    member("flags", BOOLEAN, 0, 2, false, true),
-                    member("index", &map, 1, 1, false, true)
-                ]
-            }));
-            document["types"]
-                .as_array_mut()
-                .unwrap()
-                .push(bounded_map(&map, BOOLEAN, &cell, 2));
-        },
-    );
+        };
+        document["types"].as_array_mut().unwrap().push(json!({
+            "identity": record, "displayName": "Record",
+            "kind": {"module": package, "name": "record"},
+            "roles": [], "origin": origin(&record), "constraints": [],
+            "extensions": [], "unknownPolicy": "reject", "supertypes": [],
+            "fields": [
+                member("targets", &cell, 0, 2, true, false),
+                member("flags", BOOLEAN, 0, 2, false, true)
+            ]
+        }));
+    });
 
     #[derive(Default)]
     struct MembershipSink {
@@ -129,7 +117,7 @@ fn lowered_action_deletion_checks_references_inside_record_sequences_and_maps() 
             if removed.is_empty() && self.unchanged.is_none() {
                 self.unchanged = Some(step.retain_observation()?);
             }
-            if removed.len() == 3 && self.empty.is_none() {
+            if removed.len() == 2 && self.empty.is_none() {
                 self.empty = Some(step.retain_observation()?);
             }
             self.edge_deletions.push((
@@ -167,23 +155,17 @@ fn lowered_action_deletion_checks_references_inside_record_sequences_and_maps() 
             assert!(summary.enabled);
             assert!(!summary.finding);
             sink.edge_deletions.sort();
-            let expected: Vec<_> = ["a", "b", "c"]
+            let expected: Vec<_> = ["a", "b"]
                 .into_iter()
                 .flat_map(|receiver| {
-                    [
-                        vec![],
-                        vec!["a"],
-                        vec!["a", "b"],
-                        vec!["a", "b", "c"],
-                        vec!["a", "c"],
-                    ]
-                    .into_iter()
-                    .map(move |deletions| {
-                        (
-                            receiver.to_owned(),
-                            deletions.into_iter().map(str::to_owned).collect::<Vec<_>>(),
-                        )
-                    })
+                    [vec![], vec!["a"], vec!["a", "b"]]
+                        .into_iter()
+                        .map(move |deletions| {
+                            (
+                                receiver.to_owned(),
+                                deletions.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                            )
+                        })
                 })
                 .collect();
             assert_eq!(sink.edge_deletions, expected);
@@ -461,9 +443,10 @@ fn lowered_action_enumerates_bounded_map_fields_in_the_same_packed_sink() {
             modifies: vec!["flags"],
         }],
         body: "invariant Live using v on M::Cell at current { true }".to_owned(),
-        initial: json!({"flags": {"map": []}}),
+        initial: json!({"flags": {"absent": {}}}),
     };
     let fixture = World::with_population(&model, &[], |document| {
+        document["types"][0]["fields"][0]["presence"] = json!("optional");
         document["types"].as_array_mut().unwrap().push(bounded_map(
             &model.ident("Flags"),
             BOOLEAN,
@@ -497,16 +480,16 @@ fn lowered_action_enumerates_bounded_map_fields_in_the_same_packed_sink() {
             };
             let mut writes = 0;
             step.visit_effects(|effect| {
-                let RowUpdate::Field {
-                    field,
-                    value: FieldValue::Present(Value::Map(map)),
-                    ..
-                } = effect
-                else {
+                let RowUpdate::Field { field, value, .. } = effect else {
                     panic!("a map assignment writes a complete Exact Map");
                 };
                 assert!(field.node.ends_with("/flags"));
                 writes += 1;
+                let map = match value {
+                    FieldValue::Absent => return Ok(()),
+                    FieldValue::Present(Value::Map(map)) => map,
+                    other => panic!("unexpected map field value: {other:?}"),
+                };
                 self.maps.push(
                     map.entries()
                         .iter()
@@ -557,7 +540,7 @@ fn lowered_action_enumerates_bounded_map_fields_in_the_same_packed_sink() {
             assert!(summary.enabled);
             assert!(!summary.finding);
             assert_eq!(sink.loops, 1);
-            assert_eq!(sink.keys.len(), 5);
+            assert_eq!(sink.keys.len(), 6);
             assert!(sink.keys.windows(2).all(|pair| pair[0] < pair[1]));
             sink.maps.sort();
             assert_eq!(
@@ -1334,4 +1317,145 @@ fn compare_recorded_graph(system: ModelSystem<'_>) -> RecordedGraph {
         }
         graph
     })
+}
+
+#[test]
+#[trace("FR-120-AC-3", "FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_keeps_a_producer_generated_map_reference_live_on_a_retained_parent() {
+    let model = Model {
+        package: "test/lowered-map-reference",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("index", "ix://test/lowered-map-reference/Index".to_owned())],
+        operations: vec![
+            Operation {
+                name: "bindPeer",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "prune",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+        ],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"index": {"absent": {}}}),
+    };
+    let fixture = World::with_population(&model, &[("b", model.initial.clone())], |document| {
+        let cell = &mut document["types"][0];
+        cell["fields"][0]["presence"] = json!("optional");
+        cell["operations"][0]["frame"]["modifies_receiver"] = json!([model.ident("Cell/index")]);
+        cell["operations"][1]["frame"]["deletes"] = json!([model.ident("Cell")]);
+        document["types"].as_array_mut().unwrap().push(bounded_map(
+            &model.ident("Index"),
+            BOOLEAN,
+            &model.ident("Cell"),
+            1,
+        ));
+    });
+
+    #[derive(Default)]
+    struct LinkedMapSink {
+        linked: Option<RetainedObservation>,
+        deletions: Vec<Vec<String>>,
+    }
+
+    impl SuccessorSink for LinkedMapSink {
+        type Error = RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                ExpansionEvent::Disabled { .. } => return Ok(()),
+                other => panic!("the checked map and deletion actions are total: {other:?}"),
+            };
+            if step.operation().node.ends_with("/prune") {
+                let mut deletion = Vec::new();
+                step.visit_effects(|effect| {
+                    let RowUpdate::Remove { object, .. } = effect else {
+                        panic!("the prune action only removes objects");
+                    };
+                    deletion.push(object.object().as_str().to_owned());
+                    Ok(())
+                })?;
+                self.deletions.push(deletion);
+            } else if step.receiver().unwrap().object().as_str() == "a" {
+                assert!(step.operation().node.ends_with("/bindPeer"));
+                let mut links_b = false;
+                step.visit_effects(|effect| {
+                    if let RowUpdate::Field {
+                        value: FieldValue::Present(Value::Map(map)),
+                        ..
+                    } = effect
+                    {
+                        links_b = matches!(
+                            map.entries(),
+                            [(Value::Boolean(false), Value::Reference(reference))]
+                                if reference.object().as_str() == "b"
+                        );
+                    }
+                    Ok(())
+                })?;
+                if links_b {
+                    assert!(self.linked.is_none());
+                    self.linked = Some(step.retain_observation()?);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let mut sink = LinkedMapSink::default();
+            relation
+                .expand(row, &context, eval, &mut scratch, &mut sink)
+                .unwrap();
+            assert!(sink.deletions.contains(&vec!["b".to_owned()]));
+            let linked = sink.linked.unwrap();
+            let context = relation
+                .retained_context(NativeParentOrdinal(1), &linked)
+                .unwrap();
+            let mut sink = LinkedMapSink::default();
+            relation
+                .expand(
+                    linked.row().unwrap(),
+                    &context,
+                    eval,
+                    &mut scratch,
+                    &mut sink,
+                )
+                .unwrap();
+            sink.deletions.sort();
+            assert_eq!(
+                sink.deletions,
+                [
+                    vec![],
+                    vec![],
+                    vec!["a"],
+                    vec!["a"],
+                    vec!["a", "b"],
+                    vec!["a", "b"]
+                ],
+                "deleting b alone would leave a dangling reference inside a's map",
+            );
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
 }
