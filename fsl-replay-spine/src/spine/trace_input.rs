@@ -889,6 +889,7 @@ pub fn ordered_timestamped_read_positions<'view, 'source>(
 mod ordered_read_position_tests {
     use super::*;
     use crate::spine::progress::{ProgressClosure, ProgressCompleteness};
+    use ix_trace_rs::trace;
 
     fn observation(
         identity: &str,
