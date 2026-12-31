@@ -847,8 +847,10 @@ fn mixed_frame_fixture(invariant: &str) -> World {
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1070-AC-14", "FR-1097-AC-9")]
 fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() {
+    use super::super::super::ordered::with_memory_bound_for_test;
+    use super::super::super::ordered_runs::take_opened_for_test;
     use crate::simulation::runtime_contract::RetainedObservation;
 
     struct Results(Vec<RetainedObservation>);
@@ -895,15 +897,18 @@ fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() 
             let context = relation
                 .retained_context(NativeParentOrdinal(0), &admitted)
                 .unwrap();
-            relation
-                .expand(
+            take_opened_for_test();
+            with_memory_bound_for_test(1, || {
+                relation.expand(
                     admitted.row().unwrap(),
                     &context,
                     eval,
                     &mut ExpansionScratch::new(&mut []),
                     &mut sink,
                 )
-                .unwrap();
+            })
+            .unwrap();
+            assert_ne!(take_opened_for_test(), 0);
             assert_eq!(sink.0.len(), 8);
             let (population, objects) = root.state().populations.iter().next().unwrap();
             let object = &objects["a"];
