@@ -4,6 +4,7 @@
 use std::borrow::Borrow;
 use std::hash::Hash;
 
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::model_check::runtime_contract::{
     Insertion, RootOrdinal, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
 };
@@ -11,23 +12,25 @@ use fsl_engine_kernel::model_check::store::{
     ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView, ExactStateStore,
 };
 use fsl_eval::simulation::model::{
-    AdmittedRoot, BorrowedRelation, ModelFinding, ModelKeyError, ModelKeyExpansionError,
-    ModelSimState, ModelSystem, RowExpansionFailure, RowKeyExpansionError,
+    AdmittedRoot, BorrowedRelation, ClauseOutcome, ModelFinding, ModelKeyError,
+    ModelKeyExpansionError, ModelSimState, ModelSystem, RowExpansionFailure, RowKeyExpansionError,
 };
 use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ActionOccurrence, ExpansionEvent, ExpansionScratch, RetainedObservation,
-    SuccessorSink,
+    ActionKernel, ExpansionEvent, ExpansionScratch, RetainedObservation, SuccessorSink,
 };
 use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, InitialStateRefusal, InitialStream, NativeIrExportError,
     NativeParentOrdinal, StateKey, SubjectSystem,
 };
+use fsl_eval::temporal::UndefinedCause;
 use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::{
-    CounterexampleKind, ModelStep, TemporalCounterexample,
+    CounterexampleKind, ModelStep, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
+    UndefinedSite,
 };
 use fsl_replay_base::model_check::item::CheckItem;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 use super::super::{ModelDiscoveryHistory, ModelWitnessError};
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
@@ -61,11 +64,10 @@ struct Successors<'a, 's, 'm, K> {
     parent: PendingState,
     parent_row: RowRef<'a>,
     parent_key: &'a [u8],
-    custody: &'a mut Vec<RetainedObservation>,
+    custody: &'a mut Vec<Option<RetainedObservation>>,
     parent_ordinal: NativeParentOrdinal,
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
-    positions: Option<&'a mut u64>,
     selected: &'a mut Option<PendingFinding>,
     horizon: Option<usize>,
     horizon_cut: &'a mut bool,
@@ -74,7 +76,72 @@ struct Successors<'a, 's, 'm, K> {
 struct PendingFinding {
     end: PendingState,
     finding: ModelFinding,
-    occurrence: Option<ActionOccurrence>,
+}
+
+enum FindingDisposition {
+    Refuted(Option<UndefinedFinding>),
+    Undecided,
+    Incomplete(IncompleteCause),
+    Stopped(StopRecord),
+}
+
+struct UndefinedFinding {
+    locus: UndefinedLocus,
+    transition: Option<ModelTransition>,
+    cause: UndefinedCause,
+}
+
+fn disposition(finding: &ModelFinding) -> Result<FindingDisposition, ModelCheckRefusal> {
+    let (evaluation, locus) = match finding {
+        ModelFinding::InvariantViolated { .. } => return Ok(FindingDisposition::Refuted(None)),
+        ModelFinding::InvariantUndetermined {
+            clause, evaluation, ..
+        } => (
+            evaluation.as_ref(),
+            UndefinedLocus::Invariant(clause.clone()),
+        ),
+        ModelFinding::ContractUndetermined {
+            clause, evaluation, ..
+        } => (&**evaluation, UndefinedLocus::Contract(clause.clone())),
+        ModelFinding::ProtocolExpressionUndetermined { .. }
+        | ModelFinding::WeakAccessShape(_)
+        | ModelFinding::WeakAccessShared { .. }
+        | ModelFinding::WeakAccessDeferred { .. } => {
+            return Err(fault("discovery-foreign-finding"));
+        }
+    };
+    if let Some(cause) = evaluation.undefined_cause() {
+        let transition = finding
+            .undefined_contract()
+            .and_then(|contract| contract.guard_of);
+        return Ok(FindingDisposition::Refuted(Some(UndefinedFinding {
+            locus,
+            transition,
+            cause,
+        })));
+    }
+    Ok(match evaluation {
+        ClauseOutcome::KernelStopped(stop) => FindingDisposition::Stopped(stop.clone()),
+        ClauseOutcome::Allocation { requested, .. } => {
+            return Err(ModelCheckRefusal::StateUnobservable(
+                ExpansionFailure::allocation(*requested),
+            ));
+        }
+        ClauseOutcome::FamilyIncomplete(cause) => {
+            FindingDisposition::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause.clone()))
+        }
+        ClauseOutcome::Stopped(code) => {
+            return Err(ModelCheckRefusal::StateUnobservable(
+                ExpansionFailure::fault(*code),
+            ));
+        }
+        ClauseOutcome::KernelRefused(_)
+        | ClauseOutcome::FamilyRefused(_)
+        | ClauseOutcome::NotBoolean => FindingDisposition::Undecided,
+        ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
+            return Err(fault("discovery-undefined-finding-missing-cause"));
+        }
+    })
 }
 
 enum DiscoveryExit<K> {
@@ -173,6 +240,7 @@ where
         self,
         relation: &BorrowedRelation<'_, '_>,
         ctx: &EvalContext<'_>,
+        undefined: Option<UndefinedFinding>,
     ) -> Result<(TemporalCounterexample, ModelDiscoveryHistory<'a>), ModelWitnessError>
     where
         K: 'a,
@@ -202,29 +270,46 @@ where
             },
         )
         .map_err(witness_error)?;
-        if !matches!(
-            self.selection.finding,
-            ModelFinding::InvariantViolated { .. }
-        ) {
-            return Err(fault("ordered-discovery-unsettled-finding").into());
-        }
+        let undefined = undefined
+            .map(|finding| {
+                let mut key = Vec::new();
+                read_key(&store, end.id, &mut key)?;
+                Ok::<_, StoreError>((finding, StateKey::from_canonical_bytes(key)))
+            })
+            .transpose()?;
         let RootOrdinal(root) = root;
         let root = usize::try_from(root).map_err(|_| ModelWitnessError::CorruptHistory)?;
         let bounds = ctx.bounds().clone();
-        let witness = counterexample(root, &steps);
+        let witness = counterexample(root, &steps, undefined.as_ref());
         let history = ModelDiscoveryHistory::for_selected_state::<K, ExactStateStore<K>>(
             store,
             end.id,
             move |_, _| {
                 poll_witness(&bounds)?;
-                Ok(counterexample(root, &steps))
+                Ok(counterexample(root, &steps, undefined.as_ref()))
             },
         )?;
         Ok((witness, history))
     }
 }
 
-fn counterexample(root: usize, steps: &[ModelStep]) -> TemporalCounterexample {
+fn counterexample(
+    root: usize,
+    steps: &[ModelStep],
+    undefined: Option<&(UndefinedFinding, StateKey)>,
+) -> TemporalCounterexample {
+    let kind = undefined.map_or(CounterexampleKind::Formula, |(found, key)| {
+        CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+            site: UndefinedSite {
+                position: widen(steps.len()),
+                state_key: key.clone(),
+                locus: found.locus.clone(),
+                transition: found.transition.clone(),
+                time: None,
+            },
+            cause: found.cause.clone(),
+        })
+    });
     TemporalCounterexample {
         initial_state: root,
         prefix: steps
@@ -237,7 +322,7 @@ fn counterexample(root: usize, steps: &[ModelStep]) -> TemporalCounterexample {
             .collect(),
         over_binding: None,
         fairness: Vec::new(),
-        kind: CounterexampleKind::Formula,
+        kind,
         lasso: None,
         blocked: Vec::new(),
         refinement: None,
@@ -267,8 +352,6 @@ fn witness_error(error: OrderedWitnessError<ModelWitnessError>) -> ModelWitnessE
 struct DiscoveryRun<K> {
     exit: DiscoveryExit<K>,
     stats: RunStats,
-    positions: u64,
-    completed_parents: usize,
 }
 
 impl<K: RetainedKey> DiscoveryRun<K> {
@@ -312,25 +395,34 @@ impl<K: RetainedKey> DiscoveryRun<K> {
                     model_expansion_outcome(error, ctx, system.max_candidates(), stats)?
                 }
             },
-            DiscoveryExit::Finding(selected) => {
-                let concrete =
-                    selected
-                        .into_history(relation, ctx)
-                        .map(|(witness, selected_history)| {
+            DiscoveryExit::Finding(selected) => match disposition(&selected.selection.finding)? {
+                FindingDisposition::Stopped(stop) => ModelCheckOutcome::Stopped { stop, stats },
+                FindingDisposition::Incomplete(cause) => {
+                    ModelCheckOutcome::Incomplete { cause, stats }
+                }
+                FindingDisposition::Undecided => ModelCheckOutcome::Undecided {
+                    cause: UndecidedCause::UndecidedSuccessor,
+                    stats,
+                },
+                FindingDisposition::Refuted(undefined) => {
+                    let concrete = selected.into_history(relation, ctx, undefined).map(
+                        |(witness, selected_history)| {
                             history = Some(selected_history);
                             witness
-                        });
-                match concrete {
-                    Ok(witness) => ModelCheckOutcome::Violated {
-                        counterexample: Box::new(witness),
-                        stats,
-                    },
-                    Err(ModelWitnessError::Stopped(stop)) => {
-                        ModelCheckOutcome::Stopped { stop, stats }
+                        },
+                    );
+                    match concrete {
+                        Ok(witness) => ModelCheckOutcome::Violated {
+                            counterexample: Box::new(witness),
+                            stats,
+                        },
+                        Err(ModelWitnessError::Stopped(stop)) => {
+                            ModelCheckOutcome::Stopped { stop, stats }
+                        }
+                        Err(error) => return Err(error),
                     }
-                    Err(error) => return Err(error),
                 }
-            }
+            },
         };
         Ok((
             outcome,
@@ -347,7 +439,7 @@ struct RootPublisher<'a, 's, 'm, K> {
     frontier: &'a mut OrderedFrontier<K>,
     relation: &'a BorrowedRelation<'s, 'm>,
     selected: Option<PendingFinding>,
-    custody: &'a mut Vec<RetainedObservation>,
+    custody: &'a mut Vec<Option<RetainedObservation>>,
 }
 
 impl<K: RetainedKey> RootPublisher<'_, '_, '_, K> {
@@ -377,14 +469,12 @@ impl<K: RetainedKey> RootPublisher<'_, '_, '_, K> {
             })
             .map_err(root_frontier_failure)?;
         if let Insertion::New(id) = insertion {
-            self.custody
-                .push(observation.ok_or_else(|| checkpoint_fault("discovery-missing-root"))?);
+            self.custody.push(observation);
             if self.selected.is_none() {
                 if let Some(finding) = root.first_finding(invariant, ctx)? {
                     self.selected = Some(PendingFinding {
                         end: PendingState { id, depth: 0 },
                         finding,
-                        occurrence: None,
                     });
                 }
             }
@@ -410,7 +500,6 @@ fn checkpoint_fault(cause: &'static str) -> ExpansionFailure {
 fn frontier_failure(error: FrontierError) -> ExpansionFailure {
     match error {
         FrontierError::Stopped(record) => record.into(),
-        FrontierError::QueueAllocation(_) => ExpansionFailure::allocation(0),
         FrontierError::Store(error) if error.code == StoreErrorCode::Allocation => {
             ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0))
         }
@@ -445,31 +534,31 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         event: ExpansionEvent<'_>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), Self::Error> {
-        if let Some(positions) = &mut self.positions {
-            **positions += 1;
-        }
         let step = match event {
             ExpansionEvent::Disabled { .. } => return Ok(()),
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
-            ExpansionEvent::Finding {
-                occurrence,
-                finding,
-            } => {
-                if self
-                    .selected
-                    .as_ref()
-                    .is_none_or(|pending| pending.end != self.parent)
-                {
+            ExpansionEvent::Finding { finding, .. } => {
+                if self.selected.as_ref().is_none_or(|pending| {
+                    pending.end != self.parent
+                        || (pending.finding.undefined_contract().is_none()
+                            && finding.undefined_contract().is_some())
+                }) {
                     *self.selected = Some(PendingFinding {
                         end: self.parent,
                         finding: finding.clone(),
-                        occurrence: Some(occurrence),
                     });
                 }
                 return Ok(());
             }
             ExpansionEvent::Undefined { .. } | ExpansionEvent::Refused { .. } => {
-                return Err(checkpoint_fault("borrowed-checkpoint-needs-finding-settlement").into())
+                if self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|pending| pending.end == self.parent)
+                {
+                    return Ok(());
+                }
+                return Err(checkpoint_fault("borrowed-checkpoint-needs-finding-settlement").into());
             }
         };
         // Complete the producer visit without publishing later states when
@@ -558,8 +647,7 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         let Insertion::New(id) = insertion else {
             return Ok(());
         };
-        self.custody
-            .push(observation.ok_or_else(|| checkpoint_fault("discovery-missing-step-row"))?);
+        self.custody.push(observation);
         self.stats.product_states = widen(self.frontier.discovered());
         self.stats.depth = self.stats.depth.max(widen(self.parent.depth + 1));
         if let Some(finding) = finding.filter(|_| self.selected.is_none()) {
@@ -569,32 +657,9 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
                     depth: self.parent.depth + 1,
                 },
                 finding,
-                occurrence: Some(step.occurrence()),
             });
         }
-        if self.positions.is_some()
-            && matches!(
-                self.stats.product_states,
-                32_768 | 65_536 | 100_000 | 524_288 | 524_289
-            )
-        {
-            self.record_memory();
-        }
         Ok(())
-    }
-}
-
-impl<K: RetainedKey> Successors<'_, '_, '_, K> {
-    fn record_memory(&self) {
-        let (queued, frontier_capacity) = self.frontier.pending_occupancy();
-        let (rss_kib, peak_rss_kib) = resident_sample();
-        eprintln!(
-            "QSL-5107 memory route=borrowed-interpreted states={} rss_kib={rss_kib:?} peak_rss_kib={peak_rss_kib:?} queued={queued} frontier_capacity={frontier_capacity} key_size={} predecessor_record_size={} store_capacity_bytes={}",
-            self.stats.product_states,
-            size_of::<K>(),
-            self.frontier.store().predecessor_record_bytes(),
-            self.frontier.store().retained_capacity_bytes(),
-        );
     }
 }
 
@@ -627,25 +692,19 @@ fn search<K: RetainedKey>(
         return Ok(DiscoveryRun {
             exit: DiscoveryExit::RootAdmission(error),
             stats,
-            positions: 0,
-            completed_parents: 0,
         });
     }
     if stats.product_states == 0 {
         return Ok(DiscoveryRun {
             exit: DiscoveryExit::NoRoots,
             stats,
-            positions: 0,
-            completed_parents: 0,
         });
     }
-    let mut positions = 0;
-    let mut completed_parents = 0;
     let mut parent_key = Vec::new();
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut exit = DiscoveryExit::Exhausted;
     let mut horizon_cut = false;
-    while let Some(parent) = frontier.pop() {
+    while let Some(parent) = frontier.pop().map_err(product_store_error)? {
         if selected
             .as_ref()
             .is_some_and(|pending| pending.end == parent)
@@ -656,15 +715,9 @@ fn search<K: RetainedKey>(
         read_key(frontier.store(), parent.id, &mut parent_key).map_err(product_store_error)?;
         let index = parent.id.index();
         let observation = custody
-            .get(index)
-            .ok_or_else(|| fault("discovery-missing-parent-row"))?
-            .try_clone()
-            .map_err(|error| {
-                ModelCheckRefusal::StateUnobservable(
-                    expansion_error(error.into())
-                        .unwrap_or_else(|_| checkpoint_fault("discovery-parent-copy")),
-                )
-            })?;
+            .get_mut(index)
+            .and_then(Option::take)
+            .ok_or_else(|| fault("discovery-missing-parent-row"))?;
         let row = observation
             .row()
             .map_err(|_| fault("discovery-parent-row"))?;
@@ -683,14 +736,12 @@ fn search<K: RetainedKey>(
             parent_ordinal: ordinal,
             limits,
             stats: &mut stats,
-            positions: Some(&mut positions),
             selected: &mut selected,
             horizon: max_depth,
             horizon_cut: &mut horizon_cut,
         };
         match relation.expand(row, &context, ctx, &mut scratch, &mut successors) {
             Ok(_) => {
-                completed_parents += 1;
                 if selected
                     .as_ref()
                     .is_some_and(|pending| pending.end == parent)
@@ -723,12 +774,7 @@ fn search<K: RetainedKey>(
             exit = DiscoveryExit::Horizon(max_depth.unwrap_or(0));
         }
     }
-    Ok(DiscoveryRun {
-        exit,
-        stats,
-        positions,
-        completed_parents,
-    })
+    Ok(DiscoveryRun { exit, stats })
 }
 
 pub(super) fn decide<'a>(
@@ -812,22 +858,6 @@ fn read_key<K: RetainedKey>(
         output.extend_from_slice(chunk);
         Ok(())
     })
-}
-
-fn resident_sample() -> (Option<u64>, Option<u64>) {
-    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
-        return (None, None);
-    };
-    let kib = |name: &str| {
-        status.lines().find_map(|line| {
-            line.strip_prefix(name)?
-                .split_ascii_whitespace()
-                .next()?
-                .parse::<u64>()
-                .ok()
-        })
-    };
-    (kib("VmRSS:"), kib("VmHWM:"))
 }
 
 #[cfg(test)]

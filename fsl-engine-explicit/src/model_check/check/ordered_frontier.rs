@@ -2,7 +2,6 @@
 //! FIFO publication over the shared discovery store (FR-1097-AC-8, FR-126-AC-26).
 
 use std::borrow::Borrow;
-use std::collections::{TryReserveError, VecDeque};
 use std::hash::Hash;
 
 use fsl_engine_kernel::model_check::runtime_contract::{
@@ -32,17 +31,15 @@ pub(super) enum FrontierError {
     Store(#[from] StoreError),
     #[error("the maximum number of discovered states was reached")]
     Stopped(StopRecord),
-    #[error("could not reserve a pending state: {0}")]
-    QueueAllocation(#[from] TryReserveError),
 }
 
 /// One serial frontier. A depth boundary is kept once per level rather than
 /// in each queued state. Roots are admitted before entering the first level.
 pub(super) struct OrderedFrontier<K> {
     store: ExactStateStore<K>,
-    pending: VecDeque<StoreProductStateId>,
+    next: usize,
     depth: usize,
-    remaining: usize,
+    level_end: usize,
 }
 
 impl<K: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint + ExactKeyView> OrderedFrontier<K> {
@@ -61,9 +58,9 @@ impl<K: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint + ExactKeyView> OrderedFr
     fn with_store(store: ExactStateStore<K>) -> Self {
         Self {
             store,
-            pending: VecDeque::new(),
+            next: 0,
             depth: 0,
-            remaining: 0,
+            level_end: 0,
         }
     }
 
@@ -72,11 +69,10 @@ impl<K: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint + ExactKeyView> OrderedFr
         bytes: &[u8],
         retain: impl FnOnce() -> Result<K, StoreError>,
     ) -> Result<Insertion, FrontierError> {
-        self.reserve_if_new(bytes)?;
         let result = self.store.discover_root(bytes, retain);
         let insertion = self.publish(result);
         if matches!(&insertion, Ok(Insertion::New(_))) {
-            self.remaining += 1;
+            self.level_end += 1;
         }
         insertion
     }
@@ -92,60 +88,43 @@ impl<K: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint + ExactKeyView> OrderedFr
         step: StepRef<'_>,
         retain: impl FnOnce() -> Result<K, StoreError>,
     ) -> Result<Insertion, FrontierError> {
-        self.reserve_if_new(candidate_key)?;
         let result =
             self.store
                 .discover_step(parent, parent_key, candidate_key, parent_row, step, retain);
         self.publish(result)
     }
 
-    fn reserve_if_new(&mut self, key: &[u8]) -> Result<(), FrontierError> {
-        // Publication must leave enough room to enqueue without allocation.
-        // A duplicate must not be refused just because the queue is full.
-        if self.pending.len() == self.pending.capacity()
-            && self.store.len() < self.store.max_states()
-            && self.store.lookup(key)?.is_none()
-        {
-            self.pending.try_reserve(1)?;
-        }
-        Ok(())
-    }
-
     fn publish(
         &mut self,
         result: Result<Insertion, StoreError>,
     ) -> Result<Insertion, FrontierError> {
-        let insertion = result.map_err(|error| match error.code {
+        result.map_err(|error| match error.code {
             StoreErrorCode::Bound => FrontierError::Stopped(
                 ModelCheckLimit::MaxStates.stop_record(widen(self.store.max_states()), None),
             ),
             _ => FrontierError::Store(error),
-        })?;
-        if let Insertion::New(id) = insertion {
-            self.pending.push_back(id);
-        }
-        Ok(insertion)
+        })
     }
 
-    pub(super) fn pop(&mut self) -> Option<PendingState> {
-        if self.remaining == 0 && !self.pending.is_empty() {
-            self.remaining = self.pending.len();
+    pub(super) fn pop(&mut self) -> Result<Option<PendingState>, StoreError> {
+        let len = self.store.backend_len();
+        if self.next == len {
+            return Ok(None);
+        }
+        if self.next == self.level_end {
+            self.level_end = len;
             self.depth += 1;
         }
-        let id = self.pending.pop_front()?;
-        self.remaining -= 1;
-        Some(PendingState {
+        let id = self.store.id_at(self.next)?;
+        self.next += 1;
+        Ok(Some(PendingState {
             id,
             depth: self.depth,
-        })
+        }))
     }
 
     pub(super) fn discovered(&self) -> usize {
         self.store.len()
-    }
-
-    pub(super) fn pending_occupancy(&self) -> (usize, usize) {
-        (self.pending.len(), self.pending.capacity())
     }
 
     pub(super) fn store(&self) -> &ExactStateStore<K> {
@@ -199,19 +178,19 @@ mod tests {
             Some(RootOrdinal(2))
         );
         assert_eq!(
-            frontier.pop(),
+            frontier.pop().unwrap(),
             Some(PendingState {
                 id: first,
                 depth: 0
             })
         );
         assert_eq!(
-            frontier.pop(),
+            frontier.pop().unwrap(),
             Some(PendingState {
                 id: second,
                 depth: 0
             })
         );
-        assert_eq!(frontier.pop(), None);
+        assert_eq!(frontier.pop().unwrap(), None);
     }
 }
