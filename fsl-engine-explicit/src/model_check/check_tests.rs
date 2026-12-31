@@ -134,14 +134,26 @@ mod worker_determinism_tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         observe_store_measurements_for_test(Some((524_289, observe_en1_resident_checkpoint)));
-        let bounds = fsl_eval::simulation::test_route::bounds();
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            filament_exact::Cancel::new(),
+        );
         let mut ctx = fsl_eval::context::EvalContext::route_root(
             &bounds,
             filament_eval::StorageLimits {
                 pending_bytes: 1 << 30,
                 builder_bytes: 1 << 30,
             },
-            fsl_eval::simulation::test_route::SETTINGS,
+            fsl_eval::context::ROUTE_STORAGE_SETTINGS,
         );
         let outcome = check_model(
             ModelCheckRequest {
