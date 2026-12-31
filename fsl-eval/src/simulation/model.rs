@@ -14,8 +14,8 @@
 //! [`ModelSystem::actions`] and [`ModelSystem::weighted_steps`] give the
 //! probabilistic structure of a state's successors.
 
-mod admission_failure;
 mod action;
+mod admission_failure;
 pub use action::{BoundActionRef, BoundOperationClause};
 mod application;
 pub(super) use admission_failure::fault;
@@ -57,15 +57,16 @@ mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 pub use frames::CandidateValues;
+mod borrowed_relation;
 mod initial_domain;
 mod input;
-mod borrowed_relation;
 pub(super) use borrowed_relation::StagedStep;
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedRelation, CanonicalKeyProjection, NativeScalarRelation,
 };
 mod native_expansion;
 mod native_scalar;
+pub mod predicate_kernel;
 pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
 mod native_export;
 pub mod native_ir;
@@ -152,8 +153,7 @@ pub use model_based_test::{
     read_prepared_tick_plan_clause, run_model_based_state_invariant,
     run_model_based_state_invariant_with_value_bits, run_model_based_test,
     run_model_based_test_in_model, run_model_based_test_with_evidence_mode,
-    run_model_based_test_with_guided,
-    run_model_based_test_with_system,
+    run_model_based_test_with_guided, run_model_based_test_with_system,
     run_model_based_test_with_value_bits, ClauseReading, ModelBasedAssignedValue,
     ModelBasedCaseProvenance, ModelBasedContractEvidence, ModelBasedCounterexample,
     ModelBasedCoverage, ModelBasedFirstValueBoundCut, ModelBasedPartitionCoverage,
@@ -407,12 +407,12 @@ pub use letters::{
     ClauseLetters, ClauseSource, DecisiveObservation, LettersPreparationError, LettersRefusal,
     PreparedClauseLetters,
 };
+pub use predicate::DirectRowPredicate;
 pub use probabilistic::{
     draw_weights, same_rewards, same_values, Action, Draw, NotMarkov, ScheduledIdentity,
     TransitionId, UndecidedSuccessor, Unsteppable, WeightedStep,
 };
 pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
-pub use predicate::DirectRowPredicate;
 pub use state_predicate::PredicateReading;
 pub use symbolic::{
     CheckedPossibleRelation, ParameterValues, ResultValues, SymbolicObject, SymbolicOperation,
@@ -1887,13 +1887,12 @@ pub trait NativeCandidateCursor {
 
 /// Safe compiler boundary for the complete checked native-model profile.
 pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
-    /// Specialize checked borrowed operations independently. A missing compiler
-    /// leaves the general relation installed.
-    fn compile_borrowed(
+    /// Compile individual checked predicates over the existing C1 row layout.
+    fn compile_predicates(
         &self,
-        _ir: Arc<native_ir::NativeModelIr>,
+        _batch: Arc<predicate_kernel::NativePredicateBatch>,
         _meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Option<compiled_rows::NativeCompiledRows>, NativeKernelCompileError> {
+    ) -> Result<Option<predicate_kernel::NativeCompiledPredicates>, NativeKernelCompileError> {
         Ok(None)
     }
 
@@ -4275,12 +4274,8 @@ impl<'a> ModelSystem<'a> {
             .as_ref()
             .map_err(|_| fault("terminal-nodes-resolve"))?;
         let mut clauses = Self::clauses_of(&input.state_clauses, bounds, storage)?;
-        clauses.invariant_receivers = predicate::InvariantReceivers::prepare(
-            &clauses.invariants,
-            types,
-            bounds,
-            storage,
-        )?;
+        clauses.invariant_receivers =
+            predicate::InvariantReceivers::prepare(&clauses.invariants, types, bounds, storage)?;
         let probabilistic = probabilistic::Tables::of(
             input.probabilistic,
             input.source_probabilistic,
@@ -4554,64 +4549,6 @@ impl<'a> ModelSystem<'a> {
             artifact_id: None,
             coordinates: None,
         };
-        fn clone_domain_metered<E>(
-            domain: &native_ir::NativeValueDomain,
-            meter: &mut impl FnMut() -> Result<(), E>,
-        ) -> Result<native_ir::NativeValueDomain, native_ir::NativeIrExportError<E>> {
-            use native_ir::NativeValueDomain as Domain;
-            Ok(match domain {
-                Domain::Boolean => Domain::Boolean,
-                Domain::Binary64 => Domain::Binary64,
-                Domain::Integer {
-                    lower,
-                    upper,
-                    lower_value,
-                    upper_value,
-                } => {
-                    meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                    Domain::Integer {
-                        lower: lower.clone(),
-                        upper: upper.clone(),
-                        lower_value: lower_value.clone(),
-                        upper_value: upper_value.clone(),
-                    }
-                }
-                Domain::Enumeration {
-                    declaration,
-                    variants,
-                    ordered,
-                } => {
-                    let mut copied = Vec::with_capacity(variants.len());
-                    for variant in variants {
-                        meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                        copied.push(variant.clone());
-                    }
-                    Domain::Enumeration {
-                        declaration: declaration.clone(),
-                        variants: copied,
-                        ordered: *ordered,
-                    }
-                }
-                Domain::Reference { target, identities } => {
-                    let mut copied = Vec::with_capacity(identities.len());
-                    for identity in identities {
-                        meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                        copied.push(identity.clone());
-                    }
-                    Domain::Reference {
-                        target: target.clone(),
-                        identities: copied,
-                    }
-                }
-                Domain::Optional { inner, depth } => {
-                    meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                    Domain::Optional {
-                        inner: Box::new(clone_domain_metered(inner, meter)?),
-                        depth: *depth,
-                    }
-                }
-            })
-        }
         let mut references = Vec::<NativeReferenceIdentity>::new();
         for population in &self.populations {
             meter().map_err(Error::Meter)?;
@@ -4703,9 +4640,9 @@ impl<'a> ModelSystem<'a> {
                                             Error::Model(ExpansionFailure::from_stop(stop))
                                         })?;
                                     let copy =
-                                        integer.checked_copy(ctx.bounds()).map_err(
-                                            |stop| Error::Model(ExpansionFailure::from_stop(stop)),
-                                        )?;
+                                        integer.checked_copy(ctx.bounds()).map_err(|stop| {
+                                            Error::Model(ExpansionFailure::from_stop(stop))
+                                        })?;
                                     Ok((text.as_str().to_owned(), Arc::new(copy)))
                                 },
                                 meter,
@@ -4735,6 +4672,49 @@ impl<'a> ModelSystem<'a> {
                 locus: locus(declaration),
             });
         };
+        self.project_native_state_layout(&layout, references, false, ctx, meter)
+    }
+
+    /// Project only predicate-addressable fields of the existing C1 row.
+    /// Indirect fields still occupy their original bits and are available to
+    /// the ordinary evaluator. They do not prevent adjacent native reads.
+    #[implements("FR-1097-AC-10")]
+    fn native_predicate_layout<E>(
+        &self,
+        layout: &PackedLayout,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        let mut references = Vec::new();
+        for reference in layout.population_references().values().flatten() {
+            meter().map_err(native_ir::NativeIrExportError::Meter)?;
+            references.push(native_ir::NativeReferenceIdentity {
+                reference: reference.clone(),
+            });
+        }
+        references.sort();
+        references.dedup();
+        self.project_native_state_layout(layout, references, true, ctx, meter)
+    }
+
+    fn project_native_state_layout<E>(
+        &self,
+        layout: &PackedLayout,
+        references: Vec<native_ir::NativeReferenceIdentity>,
+        predicates_only: bool,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        use native_ir::{
+            NativeIrExportError as Error, NativeIrNodeIdentity, NativeIrUnsupported,
+            NativeSourceLocus,
+        };
+        let locus = |declaration: DeclarationKey| NativeSourceLocus {
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            declaration,
+            artifact_id: None,
+            coordinates: None,
+        };
         let project_error = |error| match error {
             packed::PackedLayoutProjectionError::Meter(error) => Error::Meter(error),
             packed::PackedLayoutProjectionError::Model(stop) => {
@@ -4749,9 +4729,11 @@ impl<'a> ModelSystem<'a> {
             }
         };
         let field_domains = layout
-            .native_domains(ctx.bounds(), ctx.builder(), meter)
+            .native_selected_domains(ctx.bounds(), ctx.builder(), predicates_only, meter)
             .map_err(project_error)?;
-        let packed_view = layout.view_metered(meter).map_err(project_error)?;
+        let packed_view = layout
+            .view_selected_fields(predicates_only, meter)
+            .map_err(project_error)?;
         let mut field_slots = BTreeMap::<(EffectiveId, String), u32>::new();
         let mut objects = Vec::with_capacity(packed_view.objects.len());
         for packed_object in &packed_view.objects {
@@ -4810,10 +4792,11 @@ impl<'a> ModelSystem<'a> {
                     let index = *field_slots
                         .entry((owner.clone(), source.name.clone()))
                         .or_insert(next);
-                    let domain = field_domains
-                        .get(&source.key)
-                        .ok_or(Error::UnrepresentableLayout)
-                        .and_then(|domain| clone_domain_metered(domain, meter))?;
+                    let domain = match field_domains.get(&source.key) {
+                        Some(domain) => native_ir::clone_value_domain_metered(domain, meter)?,
+                        None if predicates_only => continue,
+                        None => return Err(Error::UnrepresentableLayout),
+                    };
                     fields.push(native_ir::NativeFieldLayout {
                         index,
                         owner: Some(owner),
@@ -4855,12 +4838,14 @@ impl<'a> ModelSystem<'a> {
         // FR-120 grants may name a supertype outside the population's
         // declared members. Check the same targets as the ordinary frame
         // before projecting creation and deletion choices onto fixed slots.
-        for application in self.applications.values().flatten() {
-            meter().map_err(Error::Meter)?;
-            let effect = application.declaration.effect();
-            for target in effect.creates.iter().chain(&effect.deletes) {
+        if !predicates_only {
+            for application in self.applications.values().flatten() {
                 meter().map_err(Error::Meter)?;
-                declarations.insert(target.clone());
+                let effect = application.declaration.effect();
+                for target in effect.creates.iter().chain(&effect.deletes) {
+                    meter().map_err(Error::Meter)?;
+                    declarations.insert(target.clone());
+                }
             }
         }
         for object in &mut objects {
@@ -6505,10 +6490,8 @@ impl<'a> ModelSystem<'a> {
                 // read whole.
                 ValueType::Boolean
             } else if matches!(&value_type, ValueType::Integer) && size_bits > 0 {
-                let power = Integer::from(2_u64).pow(
-                    &Integer::from(u64::from(size_bits)),
-                    bounds,
-                )?;
+                let power =
+                    Integer::from(2_u64).pow(&Integer::from(u64::from(size_bits)), bounds)?;
                 let extent =
                     integer_arithmetic(IntegerArithmetic::Subtract(&power, &Integer::one()), ctx)?;
                 let lower = integer_arithmetic(IntegerArithmetic::Negate(&extent), ctx)?;

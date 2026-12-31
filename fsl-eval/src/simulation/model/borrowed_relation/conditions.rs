@@ -3,6 +3,7 @@
 //! Only unconditional post-field equalities define deterministic writes.
 
 mod current;
+mod preparation;
 pub(super) use current::CurrentPredicates;
 
 use super::super::native_ir::{

@@ -4175,6 +4175,14 @@ impl PackedLayout {
         &self,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<PackedLayoutView, PackedLayoutProjectionError<E>> {
+        self.view_selected_fields(false, meter)
+    }
+
+    pub(super) fn view_selected_fields<E>(
+        &self,
+        omit_unsupported: bool,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<PackedLayoutView, PackedLayoutProjectionError<E>> {
         let word_count = packed_word_count(self.schema.bit_len)
             .ok_or(PackedLayoutProjectionError::InvalidDimensions)?;
         let mut objects = Vec::new();
@@ -4194,14 +4202,23 @@ impl PackedLayout {
                     for field in &variant.fields {
                         meter().map_err(PackedLayoutProjectionError::Meter)?;
                         let bit_width = field.bit_len().expect("validated packed field");
+                        let bit_offset = field_offset;
+                        field_offset += bit_width;
+                        let code = match field.value.view_code_metered(&field.key, meter) {
+                            Err(PackedLayoutProjectionError::Unsupported { .. })
+                                if omit_unsupported =>
+                            {
+                                continue;
+                            }
+                            value => value?,
+                        };
                         fields.push(PackedFieldView {
                             identity: fallible_declaration_key(&field.key)?,
-                            bit_offset: field_offset,
+                            bit_offset,
                             bit_width,
                             optional: field.optional,
-                            code: field.value.view_code_metered(&field.key, meter)?,
+                            code,
                         });
-                        field_offset += bit_width;
                     }
                     variants.push(PackedVariantView {
                         identity: fallible_declaration_key(&variant.identity)?,
@@ -4258,10 +4275,11 @@ impl PackedLayout {
     /// Return the exact finite domains retained by this packer, once per
     /// checked field declaration. Integer text and copies use the caller's
     /// owner budgets; enum/reference list items are charged before cloning.
-    pub(crate) fn native_domains<E>(
+    pub(super) fn native_selected_domains<E>(
         &self,
         bounds: &Bounds,
         storage: &StorageBudget,
+        omit_unsupported: bool,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<
         BTreeMap<DeclarationKey, super::native_ir::NativeValueDomain>,
@@ -4276,9 +4294,22 @@ impl PackedLayout {
                             continue;
                         }
                         meter().map_err(PackedLayoutProjectionError::Meter)?;
-                        let domain = field
+                        let domain = match field
                             .value
-                            .native_domain(&field.key, bounds, storage, 0, meter)?;
+                            .native_domain(&field.key, bounds, storage, 0, meter)
+                        {
+                            Err(PackedLayoutProjectionError::Unsupported { .. })
+                                if omit_unsupported =>
+                            {
+                                continue;
+                            }
+                            Err(PackedLayoutProjectionError::Model(Stop::ValueLimit {
+                                ..
+                            })) if omit_unsupported => {
+                                continue;
+                            }
+                            domain => domain?,
+                        };
                         domains.insert(field.key.clone(), domain);
                     }
                 }

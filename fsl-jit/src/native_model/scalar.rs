@@ -7,7 +7,7 @@
 //! No contract here can become undefined between discovery and FIFO dequeue.
 
 mod borrowed;
-pub(super) use borrowed::compile_rows;
+pub(super) use borrowed::compile_predicates;
 
 use super::provider::{bind_clause_locals, PreparedNativeModel, RunError};
 use fsl_eval::context::EvalContext;

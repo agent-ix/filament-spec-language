@@ -4,13 +4,29 @@
 
 use crate::route::TestRoot;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{ModelSystem, PredicateReading};
+use fsl_eval::simulation::model::{
+    predicate_kernel::{PredicateCapability, PredicateDecline},
+    ModelSystem, NativeKernelPreparationMeter, NativeKernelPreparationStopped, PredicateReading,
+};
 use fsl_eval::simulation::runtime_contract::{ExpansionEvent, ObservationPhase, SuccessorSink};
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionFailure, NativeParentOrdinal, TransitionSystem,
+    ConstraintValue, ExpansionFailure, NativeObservation, NativeParentOrdinal, TransitionSystem,
 };
 use ix_trace_rs::trace;
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::atomic::Ordering;
+
+struct Meter;
+
+impl NativeKernelPreparationMeter for Meter {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+
+    fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+}
 
 fn holds(value: ConstraintValue) -> bool {
     match value {
@@ -99,6 +115,7 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
         "",
         "invariant Boundary using v on C::Counter at current { self.value != 0 }
          invariant Guarded using v on C::Counter at current { self.value = 0 or remainder(self.value) >= 0 }
+         invariant LiteralTrue using v on C::Counter at current { true }
          constraint Partial using v on C::Counter at current { remainder(self.value) >= 0 }
          invariant Refused using v on C::Counter at current { narrow(self.value + 3) >= 0 }
          invariant Safe using v on C::Counter at current { self.value <= 3 }",
@@ -113,25 +130,63 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
         fixture_storage(),
     )
     .unwrap();
-    for input in [
-        world.subject(&["c"]).simulation.input,
-        package_input.input(),
+    for (input, compile) in [
+        (world.subject(&["c"]).simulation.input, false),
+        (world.subject(&["c"]).simulation.input, true),
+        (package_input.input(), false),
+        (package_input.input(), true),
     ] {
         let root = TestRoot::new();
         let mut ctx = root.exec();
         let mut request = world.subject(&["c"]).simulation;
         let probe = Arc::new(super::Probe::default());
         request.input = input.with_native_probe(probe.clone());
+        if compile {
+            request.input = request
+                .input
+                .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+        }
         let system = ModelSystem::new(request, &mut ctx).unwrap();
         let initial = &system.initial_states(&ctx).unwrap()[0];
         let ordinary = system.successors(initial, &mut ctx).unwrap();
         let expected = system
             .constraint_value(initial, "Partial", &mut ctx)
             .unwrap();
-        let relation = system
+        let mut relation = system
             .borrowed_relation(initial, "Safe", &mut ctx)
             .unwrap()
             .expect("an uncommon current predicate remains on the borrowed route");
+        if compile {
+            assert!(
+                relation.compile(&mut Meter).unwrap().unwrap().predicates >= 2,
+                "independent scalar clauses should compile beside partial clauses"
+            );
+        }
+        let mut direct = 0;
+        let mut compiled = 0;
+        let mut evaluated = 0;
+        relation.visit_predicate_capabilities(|occurrence, _, phase, capability| {
+            if phase != NativeObservation::Current {
+                return;
+            }
+            match capability {
+                PredicateCapability::Direct => direct += 1,
+                PredicateCapability::Compiled => compiled += 1,
+                PredicateCapability::Evaluated(PredicateDecline::Unsupported(_, locus)) => {
+                    assert!(matches!(
+                        &locus.node,
+                        fsl_eval::simulation::NativeIrNodeIdentity::Expression { owner, .. }
+                            | fsl_eval::simulation::NativeIrNodeIdentity::Clause(owner)
+                                if owner == occurrence.node()
+                    ));
+                    evaluated += 1;
+                }
+                PredicateCapability::Evaluated(_) => {}
+            }
+        });
+        assert_eq!(direct, 1);
+        assert_eq!(compiled, if compile { 2 } else { 0 });
+        assert_eq!(evaluated, 3);
         let another_relation = system
             .borrowed_relation(initial, "Safe", &mut ctx)
             .unwrap()
@@ -177,6 +232,7 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
                 Ok(())
             }).unwrap();
             let [(_, PredicateReading::False), (_, PredicateReading::True),
+                 (_, PredicateReading::True),
                  (partial, PredicateReading::Undefined { cause, .. }),
                  (_, PredicateReading::Refused(refused)), (_, PredicateReading::True)] = readings.as_slice()
             else {
@@ -187,6 +243,10 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
             assert!(matches!(refused.as_ref(), ClauseOutcome::KernelRefused(_) | ClauseOutcome::FamilyRefused(_)));
             relation.expand(row, &context, &mut ctx, &mut ExpansionScratch::new(&mut []), &mut capture).unwrap();
         }).unwrap();
+        assert_eq!(
+            probe.compiled_predicates.load(Ordering::Relaxed) > 0,
+            compile,
+        );
         assert_eq!(
             probe.counts(),
             before,
@@ -230,6 +290,62 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
     }
 }
 
+#[test]
+#[trace("FR-1097-AC-10")]
+fn compiled_predicate_checks_the_observation_value_limits() {
+    use crate::graph_world::counter_kernel_world;
+    use fsl_foundation::stop_record::StopCause;
+    use std::sync::Arc;
+
+    let world = counter_kernel_world(
+        "",
+        "invariant Safe using v on C::Counter at current { self.value <= 3 }",
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let probe = Arc::new(super::Probe::default());
+    let mut request = world.subject(&["c"]).simulation;
+    request.input = request
+        .input
+        .with_native_probe(probe.clone())
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(request, &mut ctx).unwrap();
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let mut relation = system
+        .borrowed_relation(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert!(relation.compile(&mut Meter).unwrap().unwrap().predicates > 0);
+    let ordinary = system
+        .interpreted_borrowed_relation(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let restricted = TestRoot::with_limits(
+        filament_exact::ValueLimits {
+            integer_bits: 1,
+            ..crate::route::value_limits()
+        },
+        &filament_exact::Cancel::new(),
+    );
+    for prepared in [&relation, &ordinary] {
+        let stopped = prepared
+            .root()
+            .with_row_view(|row| prepared.holds(row, &mut restricted.exec()))
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            matches!(stopped, ExpansionFailure::Stopped(record) if record.cause == StopCause::ValueLimit)
+        );
+    }
+    assert_eq!(probe.compiled_predicates.load(Ordering::Relaxed), 0);
+    assert!(relation
+        .root()
+        .with_row_view(|row| relation.holds(row, &mut ctx))
+        .unwrap()
+        .unwrap());
+    assert_eq!(probe.compiled_predicates.load(Ordering::Relaxed), 1);
+}
+
 struct CheckSuccessor<'a, 's, 'm>(super::Capture<'a, 's, 'm>);
 
 impl SuccessorSink for CheckSuccessor<'_, '_, '_> {
@@ -266,6 +382,7 @@ impl SuccessorSink for CheckSuccessor<'_, '_, '_> {
             assert!(matches!(
                 readings.as_slice(),
                 [
+                    PredicateReading::True,
                     PredicateReading::True,
                     PredicateReading::True,
                     PredicateReading::True,

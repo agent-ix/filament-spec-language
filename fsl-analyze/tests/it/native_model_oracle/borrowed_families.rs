@@ -32,6 +32,7 @@ use crate::shared_world::{declarations, OperationClauses, UnitSource};
 struct Probe {
     labels: AtomicUsize,
     unpacks: AtomicUsize,
+    compiled_predicates: AtomicUsize,
 }
 
 impl NativeExecutionProbe for Probe {
@@ -53,6 +54,12 @@ impl NativeExecutionProbe for Probe {
 
     fn row_unpacked(&self) {
         self.unpacks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn borrowed_predicate(&self, compiled: bool) {
+        if compiled {
+            self.compiled_predicates.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Current-state clauses bound once to the checked C1 receivers.
 
-use std::ops::ControlFlow;
+use std::{ops::ControlFlow, sync::Arc};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::ObjectReference;
@@ -11,35 +11,44 @@ use ix_trace_rs::implements;
 
 use super::super::super::{
     contracts::{verdict, ClauseEvaluationVerdict},
-    native_ir::NativeModelIr,
+    native_ir::{NativeIrExportError, NativeObservation},
+    predicate_kernel::{CompiledPredicateKernel, NativePredicateBatch, PredicateCapability},
     state_predicate::reading_from_verdict,
-    ClauseInfo, ClauseOutcome, ConstraintValue, ModelFinding, ModelSystem, PackedLayout,
-    PredicateReading, SelectedAnchor,
+    ClauseInfo, ClauseOutcome, ConstraintValue, ModelFinding, ModelSystem,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter, PackedLayout,
+    PackedModelState, PredicateReading, SelectedAnchor,
 };
 use super::super::{
-    bind,
     observation::{read_failure, RowObservations},
     stop, BorrowedRelation, EvalContext, ExpansionFailure, NativeParentOrdinal, ObservationContext,
     StepRef, BROKEN,
 };
+use super::preparation::{self, PredicateBuilder, Selection};
 use crate::simulation::runtime_contract::{Observation, ObservationPhase, RowLayout};
 
 pub(in super::super) struct CurrentPredicates {
     receivers: Vec<Receiver>,
     clauses: Vec<Clause>,
+    preconditions: Vec<PredicateBindings>,
+    postconditions: Vec<PredicateBindings>,
     constraints: Vec<usize>,
     selected: usize,
+    batch: Option<Arc<NativePredicateBatch>>,
+    code: Option<Box<dyn CompiledPredicateKernel>>,
 }
 
-struct Receiver {
-    object: RowObject,
-    declaration: DeclarationKey,
-    reference: ObjectReference,
+type PredicateBindings = Vec<(usize, Selection)>;
+
+pub(super) struct Receiver {
+    pub(super) population: DeclarationKey,
+    pub(super) object: RowObject,
+    pub(super) declaration: DeclarationKey,
+    pub(super) reference: ObjectReference,
 }
 
 struct Clause {
     occurrence: OccurrenceKey,
-    receivers: Vec<(usize, Option<usize>)>,
+    receivers: PredicateBindings,
 }
 
 impl CurrentPredicates {
@@ -47,28 +56,44 @@ impl CurrentPredicates {
     pub(in super::super) fn prepare(
         system: &ModelSystem<'_>,
         layout: &PackedLayout,
-        model: Option<&NativeModelIr>,
-        plan: Option<&bind::Plan>,
+        _root: &PackedModelState,
         invariant: &str,
         ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionFailure> {
+    ) -> Result<Self, NativeIrExportError<ExpansionFailure>> {
+        let mut meter = || ctx.bounds().poll().map_err(ExpansionFailure::from_stop);
+        let builder =
+            PredicateBuilder::new(system.native_predicate_layout(layout, ctx, &mut meter)?);
+        Self::bind(system, layout, invariant, ctx, builder)
+    }
+
+    fn bind(
+        system: &ModelSystem<'_>,
+        layout: &PackedLayout,
+        invariant: &str,
+        ctx: &EvalContext<'_>,
+        mut builder: PredicateBuilder,
+    ) -> Result<Self, NativeIrExportError<ExpansionFailure>> {
         let mut receivers = Vec::new();
         for (population, references) in layout.population_references() {
-            reserve(&mut receivers, references.len())?;
+            reserve(&mut receivers, references.len()).map_err(NativeIrExportError::Model)?;
             for reference in references {
-                ctx.poll()
-                    .map_err(|record| ExpansionFailure::Stopped(*record))?;
+                ctx.poll().map_err(|record| {
+                    NativeIrExportError::Model(ExpansionFailure::Stopped(*record))
+                })?;
                 receivers.push(Receiver {
+                    population: population.clone(),
                     object: layout
                         .object(
                             layout
                                 .object_id(population, reference)
-                                .map_err(read_failure)?,
+                                .map_err(read_failure)
+                                .map_err(NativeIrExportError::Model)?,
                         )
-                        .map_err(read_failure)?,
+                        .map_err(read_failure)
+                        .map_err(NativeIrExportError::Model)?,
                     declaration: system
                         .type_key_of(reference)
-                        .ok_or_else(|| stop(BROKEN))?
+                        .ok_or_else(|| NativeIrExportError::Model(stop(BROKEN)))?
                         .clone(),
                     reference: reference.clone(),
                 });
@@ -81,40 +106,35 @@ impl CurrentPredicates {
 
         let mut clauses = Vec::new();
         let mut constraints = Vec::new();
-        reserve(&mut clauses, system.clauses.invariants.len())?;
+        reserve(&mut clauses, system.clauses.invariants.len())
+            .map_err(NativeIrExportError::Model)?;
         let mut selected = None;
         for (index, clause) in system.clauses.invariants.iter().enumerate() {
             ctx.poll()
-                .map_err(|record| ExpansionFailure::Stopped(*record))?;
+                .map_err(|record| NativeIrExportError::Model(ExpansionFailure::Stopped(*record)))?;
             let entry = &system.input().state_clauses[clause.source_index];
             let mut bound = Vec::new();
-            let applicable = system.clauses.invariant_receivers.for_clause(clause)?;
-            let native = model.zip(plan).and_then(|(model, plan)| {
-                let property = model
-                    .invariants
-                    .iter()
-                    .position(|item| item.identity == entry.identity && item.name == entry.name)?;
-                Some((model, plan, property))
-            });
+            let applicable = system
+                .clauses
+                .invariant_receivers
+                .for_clause(clause)
+                .map_err(NativeIrExportError::Model)?;
+            let predicate = builder.clause(system, clause, NativeObservation::Current, ctx)?;
             for (receiver, binding) in receivers.iter().enumerate() {
                 if !applicable.contains(binding.reference.object_type()) {
                     continue;
                 }
-                let optimized = native.and_then(|(model, plan, property)| {
-                    plan.invariants.iter().position(|test| {
-                        test.property == property
-                            && model.layout.references[test.reference].reference
-                                == binding.reference
-                    })
-                });
-                reserve(&mut bound, 1)?;
-                bound.push((receiver, optimized));
+                reserve(&mut bound, 1).map_err(NativeIrExportError::Model)?;
+                let selection = builder
+                    .bind(&predicate, binding, layout)
+                    .map_err(NativeIrExportError::Model)?;
+                bound.push((receiver, selection));
             }
             if entry.invariant && clause.name == invariant {
                 selected = Some(index);
             }
             if !entry.invariant && entry.operation.is_none() {
-                reserve(&mut constraints, 1)?;
+                reserve(&mut constraints, 1).map_err(NativeIrExportError::Model)?;
                 constraints.push(index);
             }
             clauses.push(Clause {
@@ -122,16 +142,234 @@ impl CurrentPredicates {
                 receivers: bound,
             });
         }
+        let preconditions = bind_operation_clauses(
+            system,
+            layout,
+            &mut builder,
+            &receivers,
+            NativeObservation::Pre,
+            ctx,
+        )?;
+        let postconditions = bind_operation_clauses(
+            system,
+            layout,
+            &mut builder,
+            &receivers,
+            NativeObservation::Post,
+            ctx,
+        )?;
         Ok(Self {
             receivers,
             clauses,
+            preconditions,
+            postconditions,
             constraints,
-            selected: selected.ok_or_else(|| stop(BROKEN))?,
+            selected: selected.ok_or_else(|| NativeIrExportError::Model(stop(BROKEN)))?,
+            batch: builder.finish(),
+            code: None,
         })
+    }
+
+    pub(in super::super) fn compile(
+        &mut self,
+        compiler: Option<&dyn NativeKernelCompiler>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<usize, NativeKernelCompileError> {
+        let (Some(batch), Some(compiler)) = (&self.batch, compiler) else {
+            return Ok(0);
+        };
+        let compiled = preparation::checked_entries(batch, compiler, meter)?;
+        let mut count = 0;
+        let entries = compiled
+            .as_ref()
+            .map_or(&[][..], |compiled| compiled.entries.as_slice());
+        for (_, predicate) in self
+            .clauses
+            .iter_mut()
+            .flat_map(|clause| &mut clause.receivers)
+            .chain(self.preconditions.iter_mut().flatten())
+            .chain(self.postconditions.iter_mut().flatten())
+        {
+            count += usize::from(preparation::install(predicate, entries));
+        }
+        self.batch = None;
+        self.code = compiled.map(|compiled| compiled.predicates);
+        Ok(count)
+    }
+
+    #[implements("FR-1097-AC-10")]
+    pub(in super::super) fn read_operation(
+        &self,
+        system: &ModelSystem<'_>,
+        layout: &PackedLayout,
+        index: usize,
+        object: RowObject,
+        reference: &ObjectReference,
+        rows: &RowObservations<'_>,
+        pre: bool,
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionFailure> {
+        let clauses = if pre {
+            &self.preconditions
+        } else {
+            &self.postconditions
+        };
+        let matches_receiver = |receiver: &Receiver| {
+            receiver.object.id() == object.id() && &receiver.reference == reference
+        };
+        let Some((receiver, predicate)) = clauses.get(index).and_then(|bindings| {
+            bindings
+                .iter()
+                .find(|(index, _)| matches_receiver(&self.receivers[*index]))
+        }) else {
+            return Ok(None);
+        };
+        let binding = &self.receivers[*receiver];
+        let (parent, post) = rows.predicate_rows();
+        if !pre
+            && !layout
+                .variant(post, &binding.object)
+                .map_err(read_failure)?
+                .is_some_and(|variant| variant.declaration() == &binding.declaration)
+        {
+            return Ok(None);
+        }
+        let current = if pre { parent } else { post };
+        self.read(system, layout, predicate, parent, current, eval)
+    }
+
+    fn read(
+        &self,
+        system: &ModelSystem<'_>,
+        layout: &PackedLayout,
+        predicate: &Selection,
+        parent: RowRef<'_>,
+        current: RowRef<'_>,
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionFailure> {
+        let value = preparation::read(
+            predicate,
+            self.code.as_deref(),
+            layout,
+            parent,
+            current,
+            eval,
+        )?;
+        if let Some(probe) = system.input().native_probe() {
+            probe.borrowed_predicate(
+                matches!(
+                    predicate,
+                    crate::simulation::runtime_contract::PreparedPredicate::Compiled(_)
+                ) && value.is_some(),
+            );
+        }
+        Ok(value.map(|truth| {
+            if truth {
+                ClauseEvaluationVerdict::True
+            } else {
+                ClauseEvaluationVerdict::False
+            }
+        }))
     }
 }
 
+fn bind_operation_clauses(
+    system: &ModelSystem<'_>,
+    layout: &PackedLayout,
+    builder: &mut PredicateBuilder,
+    receivers: &[Receiver],
+    phase: NativeObservation,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<PredicateBindings>, NativeIrExportError<ExpansionFailure>> {
+    let (pre, entries) = match phase {
+        NativeObservation::Pre => (true, &system.clauses.preconditions),
+        NativeObservation::Post => (false, &system.clauses.postconditions),
+        NativeObservation::Current => return Err(NativeIrExportError::Model(stop(BROKEN))),
+    };
+    let mut clauses = Vec::new();
+    reserve(&mut clauses, entries.len()).map_err(NativeIrExportError::Model)?;
+    for (index, clause) in entries.iter().enumerate() {
+        let pending = builder.clause(system, clause, phase, ctx)?;
+        let mut applicable = Vec::new();
+        for (receiver_index, receiver) in receivers.iter().enumerate() {
+            let applies = system
+                .applications
+                .get(receiver.reference.object_type())
+                .into_iter()
+                .flatten()
+                .any(|application| {
+                    let group = if pre {
+                        &application.clauses.pre
+                    } else {
+                        &application.clauses.post
+                    };
+                    group.contains(&index)
+                });
+            if applies {
+                reserve(&mut applicable, 1).map_err(NativeIrExportError::Model)?;
+                let selected = builder
+                    .bind(&pending, receiver, layout)
+                    .map_err(NativeIrExportError::Model)?;
+                applicable.push((receiver_index, selected));
+            }
+        }
+        clauses.push(applicable);
+    }
+    Ok(clauses)
+}
+
 impl BorrowedRelation<'_, '_> {
+    /// Visit preparation decisions for each checked state clause and receiver.
+    /// This visits the finite receiver universe without evaluating a row.
+    #[implements("FR-1097-AC-10")]
+    pub fn visit_predicate_capabilities(
+        &self,
+        mut visit: impl FnMut(
+            &OccurrenceKey,
+            &ObjectReference,
+            NativeObservation,
+            PredicateCapability<'_>,
+        ),
+    ) {
+        let predicates = &self.predicates;
+        let mut visit_bindings =
+            |occurrence: &OccurrenceKey, phase, bindings: &PredicateBindings| {
+                for (receiver, selection) in bindings {
+                    visit(
+                        occurrence,
+                        &predicates.receivers[*receiver].reference,
+                        phase,
+                        preparation::capability(selection),
+                    );
+                }
+            };
+        for clause in &predicates.clauses {
+            visit_bindings(
+                &clause.occurrence,
+                NativeObservation::Current,
+                &clause.receivers,
+            );
+        }
+        for (phase, clauses, bindings) in [
+            (
+                NativeObservation::Pre,
+                &self.system.clauses.preconditions,
+                &predicates.preconditions,
+            ),
+            (
+                NativeObservation::Post,
+                &self.system.clauses.postconditions,
+                &predicates.postconditions,
+            ),
+        ] {
+            for (clause, bindings) in clauses.iter().zip(bindings) {
+                let entry = &self.system.input().state_clauses[clause.source_index];
+                let occurrence = OccurrenceKey::new(entry.identity.clone(), entry.claim.clone());
+                visit_bindings(&occurrence, phase, bindings);
+            }
+        }
+    }
+
     /// Check whether all applicable readings of the selected invariant hold.
     /// Use predicate or finding visits to inspect individual readings.
     #[implements("FR-1097-AC-10")]
@@ -478,15 +716,14 @@ impl BorrowedRelation<'_, '_> {
         }
         eval.poll()
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
-        let mut stack = Vec::new();
         let mut exact = None;
         let indices = selected.map_or(0..self.predicates.clauses.len(), |index| index..index + 1);
         for index in indices {
             let bound = &self.predicates.clauses[index];
             let clause = &self.system.clauses.invariants[index];
             let mut previous = None;
-            for &(receiver, optimized) in &bound.receivers {
-                let receiver = &self.predicates.receivers[receiver];
+            for (receiver, predicate) in &bound.receivers {
+                let receiver = &self.predicates.receivers[*receiver];
                 eval.poll()
                     .map_err(|record| ExpansionFailure::Stopped(*record))?;
                 let variant = self
@@ -512,17 +749,17 @@ impl BorrowedRelation<'_, '_> {
                     choice: step.map(StepRef::choice),
                     phase: step.map_or(ObservationPhase::Parent, |_| ObservationPhase::Successor),
                 };
-                let (reading, location) = if let Some(test) = optimized {
-                    let native = self.optimized.as_ref().ok_or_else(|| stop(BROKEN))?;
-                    let verdict = if native.invariant_holds(
-                        &native.plan.invariants[test],
-                        observation.row(),
-                        &mut stack,
-                    )? {
-                        ClauseEvaluationVerdict::True
-                    } else {
-                        ClauseEvaluationVerdict::False
-                    };
+                // The ordinary clause checks bound values before evaluating
+                // even an expression that does not read those values.
+                let prepared = if step.is_none_or(|step| {
+                    step.exact_arguments.is_empty() && step.exact_result.is_none()
+                }) {
+                    self.predicates
+                        .read(self.system, &self.layout, predicate, parent, row, eval)?
+                } else {
+                    None
+                };
+                let (reading, location) = if let Some(verdict) = prepared {
                     (verdict, None)
                 } else {
                     let exact = match &mut exact {
@@ -585,7 +822,7 @@ fn current_execution_failure(outcome: &ClauseOutcome) -> Option<ExpansionFailure
     outcome.allocation_stop()
 }
 
-fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<(), ExpansionFailure> {
+pub(super) fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<(), ExpansionFailure> {
     items.try_reserve(additional).map_err(|_| {
         ExpansionFailure::allocation(
             items

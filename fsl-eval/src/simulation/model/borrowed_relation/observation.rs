@@ -119,6 +119,10 @@ fn metadata(
 }
 
 impl<'a> RowObservations<'a> {
+    pub(super) fn predicate_rows(&self) -> (RowRef<'a>, RowRef<'a>) {
+        (self.parent, self.post.unwrap_or(self.parent))
+    }
+
     #[implements("FR-1097-AC-10")]
     pub(super) fn new(
         system: &ModelSystem<'_>,
