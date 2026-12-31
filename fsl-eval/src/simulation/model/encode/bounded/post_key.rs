@@ -17,6 +17,17 @@ pub struct NativeKeyProjection {
 }
 
 impl NativeKeyProjection {
+    /// Bind bytes from the canonical row writer to one producer occurrence.
+    pub(in crate::simulation::model) fn from_canonical_bytes(
+        candidate: NativeCandidateId,
+        bytes: Vec<u8>,
+    ) -> Self {
+        Self {
+            candidate,
+            parts: vec![bytes],
+        }
+    }
+
     /// Occurrence whose successful projection authorizes adoption.
     pub const fn candidate(&self) -> NativeCandidateId {
         self.candidate
