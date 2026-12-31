@@ -759,8 +759,8 @@ impl Traversal<'_, '_, '_> {
             }
             Verdict::Partial(partials) => {
                 self.summary.candidates += 1;
-                let rejected = partials.first().map(|(_, outcome)| Arc::clone(outcome));
-                self.record_findings(&invocation, occurrence, None, partials, eval)?;
+                let rejected =
+                    self.record_findings(&invocation, occurrence, None, partials, eval)?;
                 return self.preflight.event(
                     preflight::Event::Rejected(occurrence.disabled(), rejected),
                     eval,
@@ -935,8 +935,13 @@ impl Traversal<'_, '_, '_> {
                         .relation
                         .canonical_key_bytes(post, eval)
                         .map_err(super::canonical::expansion_failure)?;
-                    rejected = partials.first().map(|(_, outcome)| Arc::clone(outcome));
-                    self.record_findings(invocation, occurrence, Some(state_key), partials, eval)?;
+                    rejected = self.record_findings(
+                        invocation,
+                        occurrence,
+                        Some(state_key),
+                        partials,
+                        eval,
+                    )?;
                     continue;
                 }
                 Verdict::True => {}
@@ -977,9 +982,9 @@ impl Traversal<'_, '_, '_> {
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
         candidate: Option<Vec<u8>>,
-        partials: Vec<(String, Arc<ClauseOutcome>)>,
+        mut partials: Scratch<(String, ClauseOutcome)>,
         eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
+    ) -> Result<Option<Arc<ClauseOutcome>>, ExpansionFailure> {
         let label = ActionLabel {
             system: self.relation.system,
             action: invocation.action,
@@ -987,29 +992,20 @@ impl Traversal<'_, '_, '_> {
         }
         .resolve(eval)
         .map_err(construction_stop)?;
-        let state_key = candidate
-            .as_ref()
-            .map(|key| crate::simulation::StateKey::from_canonical_bytes(key.clone()));
-        for (clause, outcome) in partials {
-            let finding = super::super::ModelFinding::ContractUndetermined {
-                transition: label.transition.clone(),
-                candidate: state_key.clone(),
-                clause: clause.clone(),
-                evaluation: super::super::SharedClauseOutcome::from_reading(outcome),
-            };
-            self.preflight.finding(
+        let state_key = candidate.map(crate::simulation::StateKey::from_canonical_bytes);
+        let mut rejected = None;
+        for (clause, reason) in partials.drain() {
+            let outcome = self.preflight.finding(
                 occurrence.disabled(),
-                super::super::walk::ContractFinding {
-                    transition: label.key.to_vec(),
-                    candidate: candidate.clone(),
-                    clause,
-                    finding,
-                    case: None,
-                },
+                &label,
+                state_key.as_ref(),
+                clause,
+                reason,
                 eval,
             )?;
+            rejected.get_or_insert(outcome);
         }
-        Ok(())
+        Ok(rejected)
     }
 }
 
@@ -1069,7 +1065,7 @@ fn surviving_references_are_live(
 enum Verdict {
     True,
     False,
-    Partial(Vec<(String, Arc<ClauseOutcome>)>),
+    Partial(Scratch<(String, ClauseOutcome)>),
 }
 
 fn evaluate(
@@ -1101,6 +1097,7 @@ fn evaluate(
             &mut verdict,
             contracts::verdict(value.evaluation.outcome, value.evaluation.location.as_ref()),
             || entries[index].name.clone(),
+            eval,
         )?;
         if pre && !matches!(verdict, Verdict::True) {
             return Ok(verdict);
@@ -1119,6 +1116,7 @@ fn evaluate(
             &mut verdict,
             contracts::verdict(value.outcome, value.location.as_ref()),
             || contracts::operation_clause_name(clause),
+            eval,
         )?;
         if pre && !matches!(verdict, Verdict::True) {
             break;
@@ -1131,6 +1129,7 @@ fn merge_verdict(
     outcome: &mut Verdict,
     next: contracts::ClauseEvaluationVerdict,
     name: impl FnOnce() -> String,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     use contracts::ClauseEvaluationVerdict::{False, True, Undecided};
     match next {
@@ -1142,13 +1141,11 @@ fn merge_verdict(
         }
         Undecided(reason) => {
             if matches!(outcome, Verdict::True) {
-                *outcome = Verdict::Partial(Vec::new());
+                *outcome = Verdict::Partial(Scratch::default());
             }
             if let Verdict::Partial(partials) = outcome {
-                partials
-                    .try_reserve(1)
-                    .map_err(|_| allocation::<(String, Arc<ClauseOutcome>)>())?;
-                partials.push((name(), Arc::new(reason)));
+                partials.reserve(partials.len().saturating_add(1), ctx)?;
+                partials.push((name(), reason), ctx)?;
             }
         }
     }

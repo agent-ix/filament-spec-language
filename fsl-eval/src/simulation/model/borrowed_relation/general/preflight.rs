@@ -6,7 +6,7 @@ use filament_exact::StorageLease;
 use fsl_eval_kernel::row_view::RetainedRow;
 use triomphe::Arc as TicketArc;
 
-use super::super::super::walk::ContractFinding;
+use super::super::super::{retained, walk::ContractFinding, ModelFinding, SharedClauseOutcome};
 use super::*;
 
 #[derive(Default)]
@@ -35,24 +35,43 @@ impl Preflight {
     pub(super) fn finding(
         &mut self,
         occurrence: ActionOccurrence,
-        finding: ContractFinding,
+        label: &NativeScalarAction,
+        candidate: Option<&crate::simulation::StateKey>,
+        clause: String,
+        reason: ClauseOutcome,
         ctx: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
+    ) -> Result<Arc<ClauseOutcome>, ExpansionFailure> {
         let bytes = std::mem::size_of::<StagedFinding>()
-            .saturating_add(finding.transition.len())
-            .saturating_add(finding.candidate.as_ref().map_or(0, Vec::len))
-            .saturating_add(finding.clause.len());
+            .saturating_add(label.key.len())
+            .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
+            .saturating_add(clause.len().saturating_mul(2))
+            .saturating_add(retained::arc_allocation(&reason));
         let lease = reserve(bytes, ctx)?;
         self.findings
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
+        // The published finding and the rejection share this original
+        // outcome through the existing retained-refusal API.
+        let outcome = Arc::new(reason);
+        let finding = ModelFinding::ContractUndetermined {
+            transition: label.transition.clone(),
+            candidate: candidate.cloned(),
+            clause: clause.clone(),
+            evaluation: SharedClauseOutcome::from_reading(Arc::clone(&outcome)),
+        };
         self.findings.push(StagedFinding {
             occurrence,
-            finding,
+            finding: ContractFinding {
+                transition: label.key.to_vec(),
+                candidate: candidate.map(|key| key.as_bytes().to_vec()),
+                clause,
+                finding,
+                case: None,
+            },
             order: self.findings.len(),
             _lease: lease,
         });
-        Ok(())
+        Ok(outcome)
     }
 
     pub(super) fn event(
@@ -93,7 +112,7 @@ impl Preflight {
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         self.sort_findings();
-        for item in self.findings {
+        for item in &self.findings {
             visit(
                 ChoiceGroupEvent::Finding {
                     occurrence: item.occurrence,
@@ -145,7 +164,7 @@ impl Preflight {
     ) -> Result<bool, S::Error> {
         let finding = !self.findings.is_empty();
         self.sort_findings();
-        for item in self.findings {
+        for item in &self.findings {
             sink.observe(
                 ExpansionEvent::Finding {
                     occurrence: item.occurrence,
@@ -414,6 +433,37 @@ mod tests {
             ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero)
         ));
         (transition.clone(), candidate.clone(), clause.clone())
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-9")]
+    fn a_false_conjunct_discards_the_owned_partial_reason() {
+        use contracts::ClauseEvaluationVerdict::{False, Undecided};
+        use filament_exact::{StorageBudget, StorageClass, Undefined};
+
+        let bounds = crate::simulation::test_route::bounds();
+        let bytes = (4 * std::mem::size_of::<(String, ClauseOutcome)>()) as u64;
+        let storage = StorageBudget::new(StorageClass::Builder, bytes);
+        let ctx = EvalContext::route_root_with_owner(&bounds, storage);
+        let mut verdict = Verdict::True;
+        merge_verdict(
+            &mut verdict,
+            Undecided(ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)),
+            String::new,
+            &ctx,
+        )
+        .unwrap();
+        let Verdict::Partial(partials) = &verdict else {
+            panic!("the original typed reason must still be owned");
+        };
+        assert!(matches!(
+            &partials[0].1,
+            ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)
+        ));
+
+        merge_verdict(&mut verdict, False, || panic!("false needs no name"), &ctx).unwrap();
+        assert!(matches!(verdict, Verdict::False));
+        assert!(ctx.builder().reserve(bytes).is_ok());
     }
 
     #[test]

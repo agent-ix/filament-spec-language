@@ -39,6 +39,10 @@ impl<T> Scratch<T> {
         self.values.clear();
     }
 
+    pub(super) fn drain(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.values.drain(..)
+    }
+
     pub(super) fn resize(
         &mut self,
         len: usize,
