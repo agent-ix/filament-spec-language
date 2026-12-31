@@ -5295,6 +5295,7 @@ pub(crate) fn source_post_targets(
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     admitted: &dyn Fn(&post_targets::PostField) -> bool,
+    row_read: Option<(&TypeEnvironment, &RowFieldRead<'_>)>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations, ctx)?;
@@ -5314,18 +5315,20 @@ pub(crate) fn source_post_targets(
         admitted,
         |node| {
             let frame = bare::copy_frame(&*ctx, &frame)?;
-            Machine::with_pre(
-                graph.scope(),
-                graph,
-                Some(package.clock_declaration_table()),
-                setup.current,
-                PreObservation {
-                    pre_objects: setup.pre,
-                    reads: Some(&reads),
+            Machine::with_world(
+                evaluate::World::Checked {
+                    scope: graph.scope(),
+                    graph,
+                    types: row_read.map(|(types, _)| types),
                 },
+                setup.current,
+                setup.pre,
+                Some(&reads),
                 &mut *ctx,
                 graph.dispatch_tables(),
             )
+            .with_clock_declarations(package.clock_declaration_table().clone())
+            .with_row_field(row_read.map(|(_, read)| read))
             .with_reference_origins(setup.reference_origins.clone())
             .run_frame(node, frame)
             .map(|evaluation| evaluation.outcome)

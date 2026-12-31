@@ -246,18 +246,16 @@ impl<'a> RowObservations<'a> {
             .cloned()
     }
 
-    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
-    pub(super) fn evaluate_clause(
+    fn clause_observations(
         &self,
-        system: &ModelSystem<'_>,
         entry: &ClauseInfo,
         receiver: &ObjectReference,
         args: &[(String, Value)],
         result: Option<&Value>,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<crate::value::ClauseEvaluation, ExpansionFailure> {
-        let instant = system.input.state_clauses[entry.source_index].observation;
-        let observations = AdmittedObservations {
+        instant: Instant,
+        ctx: &EvalContext<'_>,
+    ) -> Result<AdmittedObservations, ExpansionFailure> {
+        Ok(AdmittedObservations {
             usage: Default::default(),
             clause: entry.identity.clone(),
             current: (instant == Instant::Current).then(|| self.post_metadata().clone()),
@@ -274,7 +272,48 @@ impl<'a> RowObservations<'a> {
             result: copy_result(result, ctx)?,
             created: Vec::new(),
             deleted: Vec::new(),
-        };
+        })
+    }
+
+    /// Evaluate pre-state terms for simultaneous writes.
+    pub(super) fn post_targets(
+        &self,
+        system: &ModelSystem<'_>,
+        entry: &ClauseInfo,
+        receiver: &ObjectReference,
+        args: &[(String, Value)],
+        result: Option<&Value>,
+        admitted: &dyn Fn(&crate::value::PostField) -> bool,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Result<crate::value::PostTargets, filament_eval::CallFailure>, ExpansionFailure>
+    {
+        let observations =
+            self.clause_observations(entry, receiver, args, result, Instant::Post, ctx)?;
+        let row_field =
+            |_, reference: &ObjectReference, field: &FieldRef, ctx: &EvalContext<'_>| {
+                self.field(system, self.parent, reference, field, ctx)
+            };
+        Ok(system.evaluator().evaluate_post_targets(
+            &entry.qualified,
+            &observations,
+            admitted,
+            Some((system.types, &row_field)),
+            ctx,
+        ))
+    }
+
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub(super) fn evaluate_clause(
+        &self,
+        system: &ModelSystem<'_>,
+        entry: &ClauseInfo,
+        receiver: &ObjectReference,
+        args: &[(String, Value)],
+        result: Option<&Value>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<crate::value::ClauseEvaluation, ExpansionFailure> {
+        let instant = system.input.state_clauses[entry.source_index].observation;
+        let observations = self.clause_observations(entry, receiver, args, result, instant, ctx)?;
         let row_field =
             |pre, reference: &ObjectReference, field: &FieldRef, ctx: &EvalContext<'_>| {
                 let row = if pre || instant == Instant::Pre {

@@ -304,7 +304,7 @@ fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let mut ctx = super::test_context::root(&bounds);
     let (selected, excluded) = {
         let walk = super::super::walk::walk_of(&system, &state, None, &mut ctx).expect("walks");
-        let scope = super::NarrowScope(&walk);
+        let scope = super::NarrowScope::Walk(&walk);
         (
             Allowed::of_selected(&domain, &targets, &scope)
                 .expect("narrowing is within the limits"),

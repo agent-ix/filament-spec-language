@@ -237,6 +237,9 @@ impl<'s> PreparedActions<'s> {
                                     && candidate == reference
                                     && effect.receiver_modifies.contains(&field.key)))
                                 && system.field_domain(ty, field, &references, ctx)?.is_none()
+                                && (application.clauses.post.is_empty()
+                                    || !frames::can_narrow(effect)
+                                    || !frames::can_solve_without_domain(field))
                             {
                                 return Ok(None);
                             }
@@ -636,6 +639,61 @@ struct Invocation<'a> {
     observations: &'a RowObservations<'a>,
 }
 
+impl Invocation<'_> {
+    #[implements("FR-120-AC-44")]
+    fn narrowing(
+        &self,
+        system: &ModelSystem<'_>,
+        live: &[Member<'_>],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<frames::Narrowing>, ExpansionFailure> {
+        let application = self.action.application;
+        if application.clauses.post.is_empty()
+            || !frames::can_narrow(application.declaration.effect())
+        {
+            return Ok(None);
+        }
+        let result = if let Some(ty) = application.declaration.result() {
+            let references = try_collect(live.iter().map(|(_, reference)| (*reference).clone()))?;
+            let Some(domain) = system.value_domain(ty, &references, ctx)? else {
+                return Ok(None);
+            };
+            let Some(first) = domain.nth(0, ctx).map_err(construction_stop)? else {
+                return Ok(None);
+            };
+            Some(first)
+        } else {
+            None
+        };
+        let slot = |target: &crate::value::PostField| {
+            let reference = match &target.argument {
+                Some(argument) => live.iter().find(|(_, reference)| *reference == argument)?.1,
+                None => &self.action.receiver,
+            };
+            Some((
+                reference,
+                frames::resolve_target_field(system, reference, target)?,
+            ))
+        };
+        let mut narrowing = frames::Narrowing::default();
+        for &index in &application.clauses.post {
+            let found = self.observations.post_targets(
+                system,
+                &system.clauses.postconditions[index],
+                &self.action.receiver,
+                self.arguments,
+                result.as_ref(),
+                &|field| slot(field).is_some(),
+                ctx,
+            )?;
+            if !narrowing.add_clause(found, slot, |_, _| Ok(()), ctx)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(narrowing))
+    }
+}
+
 struct Traversal<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
     parent: RowRef<'a>,
@@ -683,6 +741,7 @@ impl Traversal<'_, '_, '_> {
         if let Some(probe) = system.input().native_probe() {
             probe.borrowed_operation(false);
         }
+        let narrowing = invocation.narrowing(system, live, eval)?;
         let mut local = 0usize;
         let membership = Membership::of(
             system,
@@ -721,7 +780,15 @@ impl Traversal<'_, '_, '_> {
                             .copied()
                     },
                 ))?;
-                let frame = Frame::of(system, action, live, &removed, &created, eval)?;
+                let frame = Frame::of(
+                    system,
+                    action,
+                    live,
+                    &removed,
+                    &created,
+                    narrowing.as_ref(),
+                    eval,
+                )?;
                 let mut frames = Odometer::new(try_collect(frame.radices.iter().copied())?);
                 while let Some(digits) = frames.next_digits() {
                     let ordinal = start.checked_add(local).ok_or_else(|| stop(BROKEN))?;
@@ -1121,6 +1188,7 @@ struct Dimension<'a> {
     member: Member<'a>,
     field: &'a StateField,
     values: Domain,
+    allowed: frames::Allowed,
 }
 
 struct Frame<'a> {
@@ -1136,6 +1204,7 @@ impl<'a> Frame<'a> {
         live: &[Member<'a>],
         removed: &[Member<'a>],
         created: &[Member<'a>],
+        narrowing: Option<&frames::Narrowing>,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let mut members = try_collect(
@@ -1151,7 +1220,8 @@ impl<'a> Frame<'a> {
         let references = try_collect(members.iter().map(|(_, reference)| (*reference).clone()))?;
         let effect = action.application.declaration.effect();
         let mut dimensions = Vec::new();
-        let mut radices = Vec::new();
+        let mut enumerate = false;
+        let scope = frames::NarrowScope::Rows(ctx);
         for member @ (population, reference) in members {
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
@@ -1164,25 +1234,40 @@ impl<'a> Frame<'a> {
                 {
                     continue;
                 }
-                let values = system
-                    .field_domain(type_key, field, &references, ctx)?
-                    .ok_or_else(|| stop(BROKEN))?;
-                let count = values
-                    .len(ctx)
-                    .map_err(construction_stop)?
-                    .checked_add(u128::from(field.optional))
-                    .ok_or_else(|| stop(BROKEN))?;
+                let domain = system.field_domain(type_key, field, &references, ctx)?;
+                let targets = narrowing.and_then(|narrowing| narrowing.targets(reference, field));
+                let (values, allowed) = frames::narrow_write(
+                    domain,
+                    field,
+                    targets,
+                    created.contains(&member),
+                    &scope,
+                )?;
+                enumerate |= allowed.is_none();
                 dimensions
                     .try_reserve(1)
                     .map_err(|_| allocation::<Dimension<'_>>())?;
-                radices.try_reserve(1).map_err(|_| allocation::<u128>())?;
                 dimensions.push(Dimension {
                     member,
                     field,
                     values,
+                    allowed: allowed.unwrap_or(frames::Allowed::All),
                 });
-                radices.push(count);
             }
+        }
+        let mut radices = Vec::new();
+        radices
+            .try_reserve_exact(dimensions.len())
+            .map_err(|_| allocation::<u128>())?;
+        for dimension in &mut dimensions {
+            if enumerate {
+                dimension.allowed = frames::Allowed::All;
+            }
+            radices.push(dimension.allowed.radix(
+                &dimension.values,
+                dimension.field.optional,
+                &scope,
+            )?);
         }
         Ok(Self {
             dimensions,
@@ -1201,7 +1286,11 @@ impl<'a> Frame<'a> {
             .try_reserve_exact(self.dimensions.len())
             .map_err(|_| allocation::<FieldValue>())?;
         for (dimension, &digit) in self.dimensions.iter().zip(digits) {
-            let Some(rank) = digit.checked_sub(u128::from(dimension.field.optional)) else {
+            let Some(rank) = dimension
+                .allowed
+                .domain_index(digit, dimension.field.optional)
+                .ok_or_else(|| stop(BROKEN))?
+            else {
                 values.push(FieldValue::Absent);
                 continue;
             };

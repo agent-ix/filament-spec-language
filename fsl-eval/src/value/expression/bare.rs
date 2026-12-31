@@ -2401,13 +2401,18 @@ pub(crate) fn post_targets(
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     admitted: &dyn Fn(&super::post_targets::PostField) -> bool,
+    row_read: Option<(
+        &filament_semantic_value::declaration::TypeEnvironment,
+        &super::RowFieldRead<'_>,
+    )>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    let clause = state_clause(package, name, observations, world.types(), ctx)?;
+    let types = row_read.map_or_else(|| world.types(), |(types, _)| types);
+    let clause = state_clause(package, name, observations, types, ctx)?;
     let names: Vec<String> = clause
         .parameters()
         .iter()
@@ -2440,13 +2445,20 @@ pub(crate) fn post_targets(
         |node| {
             let frame = copy_frame(ctx, &frame)?;
             Machine::with_world(
-                World::Bytes(&world),
+                match row_read {
+                    Some((types, _)) => World::BytesWithTypes {
+                        world: &world,
+                        types,
+                    },
+                    None => World::Bytes(&world),
+                },
                 binding.current,
                 binding.pre,
                 Some(&reads),
                 &mut *ctx,
                 &[],
             )
+            .with_row_field(row_read.map(|(_, read)| read))
             .run_frame(node, frame)
             .map(|evaluation| evaluation.outcome)
             .map_err(CallFailure::Fault)

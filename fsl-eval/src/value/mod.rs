@@ -69,7 +69,9 @@ pub(crate) use expression::{
     evaluate_protocol_slot_with_points_diagnostic,
     evaluate_state_clause_frame_with_points_diagnostic,
 };
-pub(crate) use expression::{evaluate_package_clause_on_rows, evaluate_source_clause_on_rows};
+pub(crate) use expression::{
+    evaluate_package_clause_on_rows, evaluate_source_clause_on_rows, RowFieldRead,
+};
 pub use expression::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
     NavigationRefusal, NonintegralNarrowing, ObjectFieldIllTyped, OnlyNotOneCause,
