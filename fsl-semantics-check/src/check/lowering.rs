@@ -1563,6 +1563,12 @@ enum TypeStep<'v> {
     Built(NodeRef),
 }
 
+#[derive(Clone, Copy)]
+enum FloatWireType {
+    Authored,
+    NativeModelMember,
+}
+
 /// A type node waiting for the node of a type inside it.
 enum TypeFrame<'v> {
     /// An `option` node, waiting for its payload's node.
@@ -3571,8 +3577,20 @@ impl<'a> Lowering<'a> {
     where
         'a: 'v,
     {
+        self.type_ref_with_float_wire_type(value_type, location, FloatWireType::Authored)
+    }
+
+    fn type_ref_with_float_wire_type<'v>(
+        &mut self,
+        value_type: &'v ValueType,
+        location: &Location,
+        float_wire_type: FloatWireType,
+    ) -> Result<NodeRef, SemanticCheckRefusal>
+    where
+        'a: 'v,
+    {
         let open = self.composites_in_progress.len();
-        let built = self.build_type_node(value_type, location);
+        let built = self.build_type_node(value_type, location, float_wire_type);
         if built.is_err() {
             // The composites a refusal left mid-build are no longer being
             // built.
@@ -3611,15 +3629,26 @@ impl<'a> Lowering<'a> {
         &mut self,
         value_type: &'v ValueType,
         location: &Location,
+        float_wire_type: FloatWireType,
     ) -> Result<NodeRef, SemanticCheckRefusal>
     where
         'a: 'v,
     {
+        let enclosing_composites = self.composites_in_progress.len();
         let mut frames: Vec<TypeFrame<'v>> = Vec::new();
         let mut step = TypeStep::Descend(value_type);
         loop {
             step = match step {
-                TypeStep::Descend(value_type) => self.descend(value_type, location, &mut frames)?,
+                TypeStep::Descend(value_type) => {
+                    // A named composite owns its member declarations. Model
+                    // member float spelling applies only to its outer carrier.
+                    let wire_type = if self.composites_in_progress.len() == enclosing_composites {
+                        float_wire_type
+                    } else {
+                        FloatWireType::Authored
+                    };
+                    self.descend(value_type, location, &mut frames, wire_type)?
+                }
                 TypeStep::Built(key) => match frames.pop() {
                     None => return Ok(key),
                     Some(TypeFrame::Option) => TypeStep::Built(self.option_type(key, location)?),
@@ -3651,6 +3680,7 @@ impl<'a> Lowering<'a> {
         value_type: &'v ValueType,
         location: &Location,
         frames: &mut Vec<TypeFrame<'v>>,
+        float_wire_type: FloatWireType,
     ) -> Result<TypeStep<'v>, SemanticCheckRefusal>
     where
         'a: 'v,
@@ -3763,6 +3793,11 @@ impl<'a> Lowering<'a> {
                     filament_exact::IeeeWidth::Binary64 => "float64",
                 };
                 let base = self.scalar(form, location)?;
+                if matches!(float_wire_type, FloatWireType::NativeModelMember)
+                    && float.rounding() == filament_exact::RoundingMode::Exact
+                {
+                    return Ok(TypeStep::Built(NodeRef::from(base)));
+                }
                 let rounding = self.text_literal(float.rounding().as_str(), location)?;
                 self.bounded(
                     "float_rounding",
@@ -3846,7 +3881,7 @@ impl<'a> Lowering<'a> {
     {
         match key {
             ValueType::String => Ok(NodeRef::from(self.scalar("text", location)?)),
-            other => self.build_type_node(other, location),
+            other => self.build_type_node(other, location, FloatWireType::Authored),
         }
     }
 
@@ -5071,14 +5106,17 @@ impl<'a> Lowering<'a> {
         self.type_ref(self.scope.facts.lowered_value_type(node), node.location())
     }
 
-    /// The model package names an unparameterized floating field by its
-    /// scalar type. Preserve that identity for its projection and for IEEE
-    /// negation, whose checked result has the operand's type node.
+    /// Preserve a model field's scalar or carrier type in its projection,
+    /// and the operand's type node in IEEE negation.
+    #[implements("FSpec-FR-322-AC-34")]
     fn lowering_type_ref(
         &mut self,
         node: CheckedNode<'_>,
     ) -> Result<NodeRef, SemanticCheckRefusal> {
         let node = under_pre(node);
+        if let Some(member_type) = self.selected_member_carrier_type(node)? {
+            return Ok(member_type);
+        }
         let source_type =
             self.type_ref(self.scope.facts.lowered_value_type(node), node.location())?;
         let Some(scalar) = float_member_scalar(self.scope, node) else {
@@ -5096,6 +5134,35 @@ impl<'a> Lowering<'a> {
             }
         }
         self.scalar(scalar, node.location()).map(NodeRef::from)
+    }
+
+    /// A selected model member's anonymous carriers use native IEEE element
+    /// nodes. The declaration of a nested named composite keeps its own types.
+    fn selected_member_carrier_type(
+        &mut self,
+        node: CheckedNode<'_>,
+    ) -> Result<Option<NodeRef>, SemanticCheckRefusal> {
+        let node = under_pre(node);
+        let NodeKind::Attribute { field, .. } = node.kind() else {
+            return Ok(None);
+        };
+        let value_type = self.scope.facts.lowered_value_type(node);
+        if !matches!(
+            value_type,
+            ValueType::Option(_) | ValueType::Collection(_) | ValueType::Map(_)
+        ) || !self
+            .models
+            .iter()
+            .any(|model| model.alias() != Some("") && model.type_key(field.owner.clone()).is_some())
+        {
+            return Ok(None);
+        }
+        self.type_ref_with_float_wire_type(
+            value_type,
+            node.location(),
+            FloatWireType::NativeModelMember,
+        )
+        .map(Some)
     }
 
     /// The literal term of `operand` where the floating equality `node` is
@@ -6200,7 +6267,11 @@ impl<'a> Lowering<'a> {
             }
             NodeKind::Map { map_type, entries } => {
                 let key = self.map_key_node(map_type.key(), node.location())?;
-                let value = self.build_type_node(map_type.values(), node.location())?;
+                let value = self.build_type_node(
+                    map_type.values(),
+                    node.location(),
+                    FloatWireType::Authored,
+                )?;
                 let semantic_type = self.map_type(map_type, key, value, node.location())?;
                 (Keyed::MapValue(semantic_type), Operands::Map(entries))
             }
@@ -7724,8 +7795,13 @@ impl<'a> Lowering<'a> {
                 .into_iter()
                 .enumerate()
                 .map(|(position, child)| {
-                    self.type_node(self.scope.facts.lowered_value_type(child), &location)
-                        .map(|key| (position, key))
+                    let key = match self.selected_member_carrier_type(child)? {
+                        Some(member_type) => require_admitted(member_type, &location)?,
+                        None => {
+                            self.type_node(self.scope.facts.lowered_value_type(child), &location)?
+                        }
+                    };
+                    Ok::<_, SemanticCheckRefusal>((position, key))
                 })
                 .collect::<Result<Vec<_>, _>>()?
         } else {

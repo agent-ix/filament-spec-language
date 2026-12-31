@@ -177,6 +177,100 @@ fn a_field_projection_keeps_both_equal_ordered_set_bounds() {
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
 }
 
+#[trace("FSpec-FR-322-AC-34", "FSpec-FR-322-AC-288")]
+#[test]
+fn native_float_collection_projection_and_equality_use_the_model_member_type() {
+    let mut document: Value = serde_json::from_slice(SPINE_MODEL_DOCUMENT).unwrap();
+    let widget = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["displayName"] == "Widget")
+        .expect("the fixture has a Widget declaration");
+    widget["fields"].as_array_mut().unwrap().push(json!({
+        "defaultKind": "none",
+        "identity": "ix://acme/orders/Widget/readings",
+        "multiplicity": {"lower": 0, "upper": 2, "ordered": true, "unique": false},
+        "name": "readings",
+        "nullable": false,
+        "origin": {"generated": {
+            "generatorIdentity": "ix://acme/orders/spec",
+            "generatorVersion": "1.0.0",
+            "inputIdentities": ["ix://acme/orders/Widget"]
+        }},
+        "presence": "required",
+        "typeRef": "ix://filament/native/Float64"
+    }));
+    let document = wire_bytes(&document).expect("the domain document encodes");
+    let packages = model_input([document.as_slice()]).expect("the domain document reads");
+    let unit = b"language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        model M = \"acme/orders\";\n\
+        predicate same using v(a: M::Widget, b: M::Widget): Boolean { a.readings = b.readings }\n\
+        function authored using v(a: Sequence<Float64[exact]>[0,2], b: Sequence<Float64[exact]>[0,2]): Boolean pure { a = b }";
+    let graph = assemble_with_models(unit, &packages)
+        .expect("the source assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the two equalities check");
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    assert!(emission.omitted().is_empty());
+    let wire = wire(&emission);
+    let find_node = |id: &Value| {
+        nodes(&wire)
+            .iter()
+            .find(|node| &node["node_id"] == id)
+            .expect("referenced node")
+    };
+    let element = |type_id: &Value| {
+        let bounded = find_node(type_id);
+        assert_eq!(bounded["semantic_form"], "collection_bounds");
+        assert_eq!(bounded["body"]["members"][0]["value"]["value"], "0");
+        assert_eq!(bounded["body"]["members"][1]["value"]["value"], "2");
+        let sequence = find_node(&bounded["semantic_type"]);
+        assert_eq!(sequence["semantic_form"], "sequence");
+        find_node(&sequence["body"]["members"][0]["target"])
+    };
+    let projections = applications(&wire, "filament.op.record.project");
+    let [left, right] = projections.as_slice() else {
+        panic!("the equality projects one field from each receiver");
+    };
+    let member_type = &left["body"]["result_type"];
+    assert_eq!(right["body"]["result_type"], *member_type);
+    assert_eq!(element(member_type)["semantic_form"], "float64");
+
+    let decisions = wire["checked_term_data"]["equality_decisions"]
+        .as_array()
+        .expect("Plan equality records");
+    assert_eq!(decisions.len(), 2);
+    for decision in decisions {
+        assert_eq!(decision["schedule"], "plan");
+        let equality = find_node(&decision["application"]);
+        for (ordinal, side) in ["left", "right"].into_iter().enumerate() {
+            let operand = find_node(&equality["body"]["arguments"][ordinal]["target"]);
+            let source_type = &decision[side]["source_type"];
+            assert_eq!(operand["semantic_type"], *source_type);
+            if operand["body"]["operation"]["identity"] == "filament.op.record.project" {
+                assert_eq!(source_type, member_type);
+            } else {
+                let authored_float = element(source_type);
+                assert_eq!(authored_float["semantic_form"], "float_rounding");
+                assert_eq!(
+                    authored_float["body"]["members"][0]["value"]["value"],
+                    "exact"
+                );
+                assert_eq!(
+                    find_node(&authored_float["semantic_type"])["semantic_form"],
+                    "float64"
+                );
+            }
+        }
+    }
+}
+
 /// FR-363-AC-6, TC-1032: `f1`, `f2` and `f3` each lower to one `query`
 /// application of `filament.op.model.navigate` with no laws, mode or leaves, a
 /// `relationship_end` member naming the relationship's model node and the
