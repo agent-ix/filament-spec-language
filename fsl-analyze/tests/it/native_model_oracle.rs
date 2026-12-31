@@ -3527,7 +3527,10 @@ fn invariant_for_keys(
     } else if workers != 1 {
         assert_eq!(route, ["excluded-request"]);
     } else {
-        assert!(matches!(route[0].as_str(), "native" | "no-layout"), "{route:?}");
+        assert!(
+            matches!(route[0].as_str(), "native" | "no-layout" | "relation-profile"),
+            "{route:?}"
+        );
     }
     if result.stats().product_edges > 0 {
         assert_eq!(
@@ -4530,7 +4533,7 @@ fn scalar_imported_contracts_decline_before_compiler_installation() {
             ModelCheckLimits::default(),
             true,
             None,
-            Some("no-layout"),
+            Some("relation-profile"),
             &["x"],
         );
         assert_eq!(std::mem::discriminant(&actual), std::mem::discriminant(&expected));
