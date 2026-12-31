@@ -132,26 +132,33 @@ make bench-package BENCH_ARGS='package/overlap/replay/500-sum10000-let5000'
 make bench-package BENCH_ARGS='package/overlap/emit/500-sum10000-let5000'
 ```
 
-Use the same filter, host and held inputs on both revisions and record three
-paired A/B observations, load and process RSS. Preserve the owner-lifetime,
-refusal and replay-parity controls at both endpoints.
+Run the candidate revision three times at each endpoint. Record host load,
+wall time, live-owner bytes, peak bytes and process RSS for each phase. Preserve
+the owner-lifetime, refusal and replay-parity controls at both endpoints.
 
-The package reporter accepts each endpoint timing cell:
+Build the candidate bench and heap probe, start one result session, then run
+the complete endpoint matrix:
 
 ```sh
 ix-build run --ticket QSL-5081 --class block -- \
   cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
-  run-ab-cell package/overlap/read 500 \
-  target/package-a-bench target/package-b-bench \
-  target/package-a-probe target/package-b-probe \
-  target/package-a-results target/package-b-results
+  build-bench target/package-candidate-bench
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  build-probe target/package-candidate-probe
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  run-candidate target/package-candidate-bench target/package-candidate-probe \
+  target/package-candidate-results.json
 ```
 
-Repeat the cell for all three phases and model counts 10 and 500. The reporter
-selects the matched sum/let label and records three alternating A/B rounds with
-load averages and Criterion confidence intervals. Its aggregate requires six
-timing cells and the replay RSS controls at both endpoints from one live
-session.
+The candidate report requires three complete observations for all six phase
+and endpoint cells in one live session. It prints each Criterion estimate,
+median and owner probe output, including positional observed-replay metrics
+and the timestamped ClauseRun phase separately. Keep the raw result file and
+record the exact candidate revision used to build both executables.
 
 For a fresh-process read wall/RSS and allocator profile on a matched package,
 enable `heap-probe` and pass the count plus its sum and let controls:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Run the NFR-160 overlap package A/B measurement session and NFR-141 report.
+//! Run the NFR-160 candidate overlap measurement session and NFR-141 report.
 
 use fsl_bench::package::ReplayProbeRow;
 use ix_trace_rs::implements;
@@ -200,7 +200,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
     let mut arguments = arguments;
     match arguments.next().as_deref().ok_or_else(|| {
         io::Error::other(
-            "expected start, report, run-ab, run-ab-resume, run-ab-cell, report-ab, or report-ab-aggregate",
+            "expected start, report, run-candidate, report-candidate, or a supported package report command",
         )
     })? {
         "start" => {
@@ -223,6 +223,21 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             let axis = Axis::parse(&word)
                 .ok_or_else(|| io::Error::other(format!("unknown package axis: {word}")))?;
             report_single(target, Some(axis))
+        }
+        "run-candidate" => {
+            let bench_target = required_path(&mut arguments, "candidate Criterion target directory")?;
+            let probe_target = required_path(&mut arguments, "candidate probe target directory")?;
+            let result_path = required_path(&mut arguments, "candidate result file")?;
+            let session_id = read_session_id(target).map_err(io::Error::other)?;
+            run_candidate(&bench_target, &probe_target, &result_path, &session_id)
+                .map_err(io::Error::other)?;
+            Ok(())
+        }
+        "report-candidate" => {
+            let result_path = required_path(&mut arguments, "candidate result file")?;
+            let results = read_candidate_results(&result_path).map_err(io::Error::other)?;
+            report_candidate(&results).map_err(io::Error::other)?;
+            Ok(())
         }
         "run-ab" => {
             let a_bench_target = required_path(&mut arguments, "A Criterion target directory")?;
@@ -408,6 +423,14 @@ struct SideResults {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+struct CandidateResults {
+    session_id: String,
+    host: String,
+    build_profile: String,
+    rounds: Vec<RoundResult>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadAverage {
     one_minute: f64,
     five_minutes: f64,
@@ -463,6 +486,196 @@ struct ProbeEstimate {
     peak_rss_kib: u64,
     parse_calls_per_source_document: u64,
     source_documents: u64,
+}
+
+#[implements("NFR-160-AC-1")]
+fn run_candidate(
+    bench_target: &Path,
+    probe_target: &Path,
+    result_path: &Path,
+    session_id: &str,
+) -> Result<(), String> {
+    if result_path.exists() {
+        return Err("refusing to overwrite the existing candidate result file".to_owned());
+    }
+    let bench = recorded_artifact(bench_target, "package-bench-executable")?;
+    let probe = recorded_artifact(probe_target, "package-probe-executable")?;
+    let criterion_home = result_path.with_extension("criterion");
+    fs::create_dir_all(&criterion_home)
+        .map_err(|error| format!("create candidate Criterion directory: {error}"))?;
+    let mut results = CandidateResults {
+        session_id: session_id.to_owned(),
+        host: host_identity(),
+        build_profile: "bench".to_owned(),
+        rounds: Vec::new(),
+    };
+    persist_candidate_results(result_path, &results)?;
+    let axis_filters = OVERLAP_AXES.map(|axis| (axis, axis.name()));
+    for round in 1..=ROUNDS {
+        results.rounds.push(run_side_round(
+            Side::B,
+            round,
+            &SideRoundPaths {
+                bench: &bench,
+                probe: &probe,
+                criterion_home: &criterion_home,
+                result_path,
+            },
+            RoundSelection {
+                axis_filters: &axis_filters,
+                sizes: &OVERLAP_SIZES,
+                include_replay_probes: false,
+            },
+        ));
+        persist_candidate_results(result_path, &results)?;
+    }
+    report_candidate(&results)
+}
+
+fn persist_candidate_results(path: &Path, results: &CandidateResults) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(results)
+        .map_err(|error| format!("serialize {}: {error}", path.display()))?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, bytes)
+        .map_err(|error| format!("write {}: {error}", temporary.display()))?;
+    fs::rename(&temporary, path).map_err(|error| {
+        format!(
+            "rename {} to {}: {error}",
+            temporary.display(),
+            path.display()
+        )
+    })
+}
+
+fn read_candidate_results(path: &Path) -> Result<CandidateResults, String> {
+    let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("decode {}: {error}", path.display()))
+}
+
+#[implements("NFR-160-AC-1")]
+fn report_candidate(results: &CandidateResults) -> Result<(), String> {
+    if results.rounds.len() != usize::from(ROUNDS) {
+        return Err(format!(
+            "candidate has {} complete rounds, expected {ROUNDS}",
+            results.rounds.len()
+        ));
+    }
+    for (index, round) in results.rounds.iter().enumerate() {
+        if round.number != u8::try_from(index + 1).unwrap_or(u8::MAX) {
+            return Err("candidate rounds are missing or unordered".to_owned());
+        }
+        for (side, load) in [("before", &round.load_before), ("after", &round.load_after)] {
+            if let Some(error) = &load.error {
+                return Err(format!("round {} load {side}: {error}", round.number));
+            }
+        }
+    }
+    println!(
+        "candidate host={} profile={} session={} rounds={}",
+        results.host,
+        results.build_profile,
+        results.session_id,
+        results.rounds.len()
+    );
+    for axis in OVERLAP_AXES {
+        for size in OVERLAP_SIZES {
+            let estimates = results
+                .rounds
+                .iter()
+                .map(|round| {
+                    round
+                        .axes
+                        .get(&axis)
+                        .and_then(|sizes| sizes.get(&size))
+                        .and_then(|measurement| measurement.value.as_ref())
+                        .ok_or_else(|| format!("missing {axis} M={size} candidate estimate"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let milliseconds = estimates
+                .iter()
+                .map(|estimate| estimate.milliseconds)
+                .collect::<Vec<_>>();
+            let (models, sum_additions, let_bindings) = workload(size)?;
+            println!(
+                "candidate timing phase={axis} models={models} sum_additions={sum_additions} let_bindings={let_bindings} side_observations_ms={milliseconds:?} median_ms={:.6} host={} profile={}",
+                median(&milliseconds),
+                results.host,
+                results.build_profile
+            );
+            let observations = results
+                .rounds
+                .iter()
+                .map(|round| {
+                    round
+                        .overlap_probe_output
+                        .get(&axis)
+                        .and_then(|sizes| sizes.get(&size))
+                        .and_then(|measurement| measurement.value.as_deref())
+                        .ok_or_else(|| format!("missing {axis} M={size} owner probe"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if observations
+                .iter()
+                .any(|output| !output.contains("succeeded=true"))
+            {
+                return Err(format!("candidate {axis} M={size} failed its parity probe"));
+            }
+            for output in &observations {
+                println!("candidate owner-observation phase={axis} models={models} sum_additions={sum_additions} let_bindings={let_bindings} host={} profile={} output={}", results.host, results.build_profile, output.trim());
+            }
+            for metric in [
+                "phase_live_bytes",
+                "phase_peak_bytes",
+                "peak_rss_kib",
+                "wall_ms",
+            ] {
+                let values = observations
+                    .iter()
+                    .map(|output| output_metric(output, metric))
+                    .collect::<Result<Vec<_>, _>>()?;
+                println!(
+                    "candidate metric phase={axis} models={models} metric={metric} observations={values:?} median={:.3} host={} profile={}",
+                    median(&values),
+                    results.host,
+                    results.build_profile
+                );
+            }
+            if matches!(axis, Axis::OverlapReplay) {
+                for output in &observations {
+                    let temporal = output
+                        .lines()
+                        .find(|line| line.starts_with("temporal-clause-phase "))
+                        .ok_or_else(|| {
+                            "candidate replay omitted timestamped ClauseRun observation".to_owned()
+                        })?;
+                    println!("candidate temporal-clause-observation models={models} host={} profile={} output={temporal}", results.host, results.build_profile);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn workload(size: usize) -> Result<(usize, usize, usize), String> {
+    fsl_bench::package::OVERLAP_WORKLOADS
+        .into_iter()
+        .find(|(models, _, _)| *models == size)
+        .ok_or_else(|| format!("M={size} has no TC-3321 endpoint workload"))
+}
+
+fn output_metric(output: &str, metric: &str) -> Result<f64, String> {
+    output
+        .split_whitespace()
+        .filter_map(|token| token.split_once('='))
+        .find(|(name, _)| *name == metric)
+        .ok_or_else(|| format!("owner probe has no {metric}: {output}"))?
+        .1
+        .parse::<f64>()
+        .map_err(|error| format!("owner probe {metric} is invalid: {error}"))
 }
 
 #[implements("NFR-160-AC-1")]
@@ -2010,6 +2223,26 @@ mod tests {
 
     #[trace("NFR-160-AC-1")]
     #[test]
+    fn candidate_report_requires_all_endpoint_phase_observations() {
+        let side = synthetic_side(Side::B, 1.0);
+        let candidate = super::CandidateResults {
+            session_id: "candidate-session".to_owned(),
+            host: "fixture-host".to_owned(),
+            build_profile: "bench".to_owned(),
+            rounds: side.rounds,
+        };
+        super::report_candidate(&candidate)
+            .expect("three candidate observations cover all endpoint phases and owner metrics");
+
+        let mut incomplete = candidate;
+        incomplete.rounds.pop();
+        assert!(super::report_candidate(&incomplete)
+            .expect_err("incomplete candidate results are rejected")
+            .contains("expected 3"));
+    }
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
     fn isolated_replay_probe_report_requires_numeric_peak_rss() {
         let measured = "axis=replay/request M=1 wall_ms=12.500 peak_rss_kib=32768 parse_calls_per_source_document=1 source_documents=1 succeeded=true";
         assert!(complete_probe_report(measured));
@@ -2622,10 +2855,17 @@ mod tests {
                         .map(|size| {
                             let heap = (size as f64 * 100.0 * round_factor * multiplier) as u64;
                             let rss = (40_000.0 * round_factor * multiplier) as u64;
+                            let temporal = if matches!(axis, Axis::OverlapReplay) {
+                                format!(
+                                    "\ntemporal-clause-phase route=ClauseRunRequest::SampledTemporal trace=Timestamped wall_ms={heap} peak_rss_kib={rss} temporal_phase_peak_bytes={heap} succeeded=true"
+                                )
+                            } else {
+                                String::new()
+                            };
                             (
                                 size,
                                 Measurement::success(format!(
-                                    "axis=package/overlap/{axis} M={size} phase_peak_bytes={heap} temporal_phase_peak_bytes={heap} peak_rss_kib={rss} succeeded=true"
+                                    "axis={axis} M={size} phase_live_bytes={heap} phase_peak_bytes={heap} temporal_phase_peak_bytes={heap} peak_rss_kib={rss} wall_ms={heap} succeeded=true{temporal}"
                                 )),
                             )
                         })

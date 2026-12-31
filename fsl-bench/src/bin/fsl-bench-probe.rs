@@ -320,7 +320,14 @@ fn probe_package_overlap(
         Ok((fixture, unit, replay_requests))
     };
     #[cfg(feature = "heap-probe")]
-    let (prepared, setup_profile) = allocation_counter::measure(prepare);
+    let (prepared, setup_profile) = {
+        let mut prepared = None;
+        let profile = allocation_counter::measure(|| prepared = Some(prepare()));
+        (
+            prepared.expect("measured fixture preparation stores its result"),
+            profile,
+        )
+    };
     #[cfg(not(feature = "heap-probe"))]
     let (prepared, setup_profile) = (prepare(), None::<()>);
     let (fixture, unit, replay_requests) = match prepared {
@@ -349,12 +356,16 @@ fn probe_package_overlap(
     if matches!(axis, OverlapAxis::Replay) {
         let temporal_started = Instant::now();
         #[cfg(feature = "heap-probe")]
-        let (temporal_succeeded, temporal_profile) = allocation_counter::measure(|| {
-            fsl_bench::temporal_trace::overlap_timestamped_clause_phase()
-                .disposition
-                .exit_code()
-                == 0
-        });
+        let (temporal_succeeded, temporal_profile) = {
+            let mut succeeded = false;
+            let profile = allocation_counter::measure(|| {
+                succeeded = fsl_bench::temporal_trace::overlap_timestamped_clause_phase()
+                    .disposition
+                    .exit_code()
+                    == 0;
+            });
+            (succeeded, profile)
+        };
         #[cfg(not(feature = "heap-probe"))]
         let temporal_succeeded = fsl_bench::temporal_trace::overlap_timestamped_clause_phase()
             .disposition
@@ -460,7 +471,14 @@ fn probe_package_overlap(
     drop(wall_output);
     let started = Instant::now();
     #[cfg(feature = "heap-probe")]
-    let ((succeeded, _allocation_output), allocation) = allocation_counter::measure(run);
+    let ((succeeded, _allocation_output), allocation) = {
+        let mut output = None;
+        let allocation = allocation_counter::measure(|| output = Some(run()));
+        (
+            output.expect("measured overlap phase stores its result"),
+            allocation,
+        )
+    };
     #[cfg(not(feature = "heap-probe"))]
     let (succeeded, _allocation_output, allocation) = {
         let (succeeded, output) = run();
@@ -474,14 +492,9 @@ fn probe_package_overlap(
     let emission_bytes = fixture.emission.package().bytes().len();
     let document_bytes = fixture.documents.iter().map(Vec::len).sum::<usize>();
     #[cfg(feature = "heap-probe")]
-    let allocation_fields = allocation.map_or_else(
-        || "allocations=unavailable live_bytes=unavailable peak_bytes=unavailable".to_owned(),
-        |profile| {
-            format!(
-                "phase_allocations={} phase_live_bytes={} phase_peak_bytes={}",
-                profile.count_total, profile.bytes_current, profile.bytes_max
-            )
-        },
+    let allocation_fields = format!(
+        "phase_allocations={} phase_live_bytes={} phase_peak_bytes={}",
+        allocation.count_total, allocation.bytes_current, allocation.bytes_max
     );
     #[cfg(not(feature = "heap-probe"))]
     let allocation_fields = {
