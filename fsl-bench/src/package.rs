@@ -407,7 +407,6 @@ pub fn observed_temporal_replay_request(
     ),
     String,
 > {
-    use fsl_replay::RequestClocks;
     use fsl_replay::{
         EnvelopeSource, ObservedTemporalCounterexample, ReplayOverBinding, ReplaySource,
         ReplayTarget, Witness, WitnessEnvelope, WitnessPacket,
@@ -522,23 +521,6 @@ pub fn observed_temporal_replay_request(
         &storage,
     )
     .map_err(|error| format!("reconstruct temporal witness envelope: {error:?}"))?;
-    let identity = fsl_foundation::SourceIdentity::new("bench", "package");
-    let cancel = filament_exact::Cancel::new();
-    let parsed = fsl_replay::spine::parse(
-        &fsl_replay::spine::ParseRequest {
-            source: &identity,
-            path: "package.native",
-            bytes: unit.as_bytes(),
-        },
-        fsl_replay::spine::SpineLimits::default().source,
-        &cancel,
-    )
-    .map_err(|error| format!("parse temporal clock source: {error:?}"))?
-    .into_value();
-    let clocks = RequestClocks::default();
-    let selections =
-        fsl_replay_engine::spine::request_package_selections(&clocks, &fixture.checked, &[&parsed])
-            .map_err(|error| format!("select temporal package clocks: {error:?}"))?;
     let mut request = request_seed;
     request.replay_target = temporal_target;
     request.source = std::sync::Arc::new(ReplaySource::ObservedTemporal(Box::new(envelope)));
@@ -550,7 +532,7 @@ pub fn observed_temporal_replay_request(
     request
         .documents
         .extend(snapshots.into_iter().map(|(_, bytes)| bytes));
-    Ok((request, selections))
+    Ok((request, fixture.temporal_selections.clone()))
 }
 
 /// The input fixture evaluates replay_probe(1). An admitted replay can
