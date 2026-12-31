@@ -1082,9 +1082,13 @@ fn timestamped_native_monitor_command_reports_result_and_request_time() {
     use serde_json::{json, Value};
 
     let directory = tempfile::tempdir().expect("a private request directory");
-    let source = format!(
-        "{UNIT}\n temporal T using w over (r: Reading) clock \"plant-ms\" on origin {{ eventually[0,5] holds(r.level > 0) }}"
-    );
+    let source = "language \"ix:native\" edition \"1-draft\";\n\
+        profile w = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
+        record Reading { level: Int[0, 9]; }\n\
+        dimension Time;\n\
+        unit s: Time = rational(1, 1);\n\
+        unit ms: Time = rational(1, 1000) * s;\n\
+        temporal T using w over (r: Reading) clock \"plant-ms\" on origin { eventually[0,5] holds(r.level > 0) }\n";
     std::fs::write(directory.path().join("unit.fsl"), &source).expect("the source is written");
     let request = json!({
         "format": "native-monitor/1",
@@ -1097,16 +1101,10 @@ fn timestamped_native_monitor_command_reports_result_and_request_time() {
                 "document": "Qsl5079Timing",
                 "formal_revision": 1
             }},
-            "clocks": {
-                "events": {
-                    "kind": "event_position",
-                    "sequence_authority": "events"
-                },
-                "plant-ms": {
-                    "kind": "timestamped_event",
-                    "timestamp_unit": "ms"
-                }
-            },
+            "clocks": {"plant-ms": {
+                "kind": "timestamped_event",
+                "timestamp_unit": "ms"
+            }},
             "clauses": [{"name": "T"}],
             "trace": {
                 "kind": "timestamped",
