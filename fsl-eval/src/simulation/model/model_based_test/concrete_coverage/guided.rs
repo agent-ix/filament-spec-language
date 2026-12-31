@@ -19,14 +19,17 @@ pub use super::super::super::prepared_walk::guided::{
     GuidedWalkProbeFailure, GuidedWalkProbeLimits,
 };
 use super::super::super::{
-    draw_model_sample_with_memo, finish_drawn_model_sample_timed, ModelFinding, ModelRunView,
-    ModelSampleError, ModelTrace, ModelTransition, SampledRuns, WalkMemo,
+    check_model_bounds, draw_model_sample_with_roots_and_memo, finish_drawn_model_sample_timed,
+    prepare_model_initial_states, InitialState, ModelFinding, ModelRunView, ModelSampleError,
+    ModelSimState, ModelTrace, ModelTransition, NodeKey, NotSimulated, SampledRuns, ValueType,
+    WalkMemo,
 };
+use super::super::SelectedModelWalk;
 use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
 use super::{
     assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
-    BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, ModelSystem,
+    BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, CoverageWalk, ModelSystem,
 };
 use crate::context::EvalContext;
 use crate::execution::walk::SampledWalkBackend;
@@ -69,9 +72,17 @@ pub struct GuidedModelSuite {
     /// Selected cases in fixed logical window order.
     pub selected: Vec<GuidedCoverageCase>,
     /// Selected native traces for the ordinary model-test oracle.
-    pub(in crate::simulation::model::model_based_test) selected_models: Vec<ModelTrace>,
+    pub(in crate::simulation::model::model_based_test) selected_models: Vec<SelectedModelWalk>,
     /// Typed interruption, with earlier windows retained.
     pub stopped: Option<GuidedSuiteStop>,
+}
+
+#[cfg(feature = "test-support")]
+impl GuidedModelSuite {
+    /// A settled native trace, for comparison with independent replay in tests.
+    pub fn product_test_selected_model(&self, index: usize) -> Option<&ModelTrace> {
+        self.selected_models.get(index).map(|walk| &walk.model)
+    }
 }
 
 /// Direct timings for candidate selection and selected-path settlement.
@@ -309,12 +320,12 @@ fn run_guided(
     if request.candidate_cases > request.coverage.max_suite_paths {
         return Err(BoundedCoverageError::SuitePathLimit);
     }
-    if request.walk_horizon > request.coverage.max_path_steps
-        || worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps)
-    {
+    if worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps) {
         return Err(BoundedCoverageError::SuiteStepLimit);
     }
-    let (coverage, mut remaining) = assess_with_remaining(system, &[], request.coverage, ctx)?;
+    let mut walk = CoverageWalk::new();
+    let (coverage, mut remaining) =
+        assess_with_remaining(system, &[], request.coverage, &mut walk, ctx)?;
     let mut suite = GuidedModelSuite {
         stopped: match coverage.closure {
             BoundedCoverageClosure::ClosedWithinBound => None,
@@ -325,7 +336,45 @@ fn run_guided(
         selected_models: Vec::new(),
     };
     let mut timings = GuidedSuiteTimings::default();
-    let memo = WalkMemo::new();
+    if suite.stopped.is_some() {
+        return Ok((suite, timings));
+    }
+    let preparation_started = measure_timings.then(Instant::now);
+    let root_domains = if suite.stopped.is_none() && request.candidate_cases > 0 {
+        match check_model_bounds(system, request.coverage.position_limit, ctx)
+            .and_then(|()| system.rooted_domains(ctx).map_err(NotSimulated::from))
+        {
+            Ok(root_domains) => Some(root_domains),
+            Err(cause) => {
+                suite.stopped = Some(preparation_stop(ctx, cause));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // A zero-horizon closure has not admitted roots. Otherwise the sampler
+    // starts from the very states that produced the cached closure rows.
+    if walk.initial.is_none() && root_domains.is_some() && !system.initial_domain {
+        match prepare_model_initial_states(system, ctx) {
+            Ok(initial) => walk.initial = Some(initial),
+            Err(cause) => {
+                suite.stopped = Some(preparation_stop(ctx, cause));
+            }
+        }
+    }
+    let roots = root_domains
+        .as_ref()
+        .map(|root_domains| {
+            root_domains
+                .iter()
+                .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if let Some(started) = preparation_started {
+        timings.selection += started.elapsed();
+    }
     let catalog = PreparedTransitionCatalog::from_parts(
         &suite.coverage.feasible_edges,
         &suite.coverage.feasible_pairs,
@@ -346,13 +395,15 @@ fn run_guided(
         let selected = select_window(
             system,
             &request,
+            &roots,
+            walk.initial.as_deref(),
             range,
             count,
             &suite.coverage,
             &catalog,
             &coverage_index,
             verification,
-            &memo,
+            &walk.memo,
             &mut timings,
             measure_timings,
             ctx,
@@ -385,6 +436,16 @@ fn run_guided(
     Ok((suite, timings))
 }
 
+fn preparation_stop(ctx: &EvalContext<'_>, cause: impl Into<ModelSampleError>) -> GuidedSuiteStop {
+    ctx.bounds().cancel().cause().map_or_else(
+        || GuidedSuiteStop::Replay {
+            ordinal: 0,
+            cause: Box::new(cause.into()),
+        },
+        GuidedSuiteStop::Cancelled,
+    )
+}
+
 fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
     ctx.bounds()
         .cancel()
@@ -392,10 +453,12 @@ fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
         .map_or(Ok(()), |cause| Err(GuidedSuiteStop::Cancelled(cause)))
 }
 
-#[implements("FR-1074-AC-2", "FR-1074-AC-4")]
+#[implements("FR-1074-AC-2", "FR-1074-AC-3", "FR-1074-AC-4")]
 fn select_window<'s, 'a>(
     system: &'s ModelSystem<'a>,
     request: &GuidedSuiteRequest<'_>,
+    roots: &[(NodeKey, Vec<u32>, &ValueType)],
+    prepared_initial: Option<&[InitialState<ModelSimState>]>,
     range: Range<u64>,
     count: u64,
     snapshot: &BoundedCoverageReport,
@@ -415,7 +478,8 @@ fn select_window<'s, 'a>(
     for ordinal in range {
         let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;
-        let (view, trace) = draw_model_sample_with_memo(
+        let mut drawn_states = (!verify_candidates && prepared_initial.is_some()).then(Vec::new);
+        let (view, trace) = draw_model_sample_with_roots_and_memo(
             system,
             request.coverage.position_limit,
             request.sampler,
@@ -423,6 +487,9 @@ fn select_window<'s, 'a>(
             request.walk_horizon,
             None,
             Some(memo),
+            roots,
+            prepared_initial,
+            drawn_states.as_mut(),
             ctx,
         )
         .map_err(|cause| GuidedSuiteStop::Replay {
@@ -463,6 +530,7 @@ fn select_window<'s, 'a>(
             best_drawn = Some(DrawnCandidate {
                 view: Some(view),
                 trace: Some(trace),
+                drawn_states,
                 score,
                 replayed: None,
             });
@@ -479,11 +547,12 @@ fn select_window<'s, 'a>(
         return Err(GuidedSuiteStop::InconsistentCase(best.score.ordinal));
     };
     let effects_started = measure_timings.then(Instant::now);
-    let model = super::super::finish_selected_model_sample(system, view, trace, None, ctx)
-        .map_err(|cause| GuidedSuiteStop::Replay {
-            ordinal: best.score.ordinal,
-            cause: Box::new(cause),
-        })?;
+    let model =
+        super::super::finish_selected_model_sample(system, view, trace, best.drawn_states, ctx)
+            .map_err(|cause| GuidedSuiteStop::Replay {
+                ordinal: best.score.ordinal,
+                cause: Box::new(cause),
+            })?;
     if let Some(started) = effects_started {
         timings.effects += started.elapsed();
     }
@@ -493,6 +562,7 @@ fn select_window<'s, 'a>(
 struct DrawnCandidate<'s, 'a> {
     view: Option<ModelRunView<'s, 'a>>,
     trace: Option<crate::simulation::Trace<ModelTransition, ModelFinding>>,
+    drawn_states: Option<Vec<ModelSimState>>,
     score: CandidateScore,
     replayed: Option<ReplayedCandidate>,
 }
@@ -514,6 +584,7 @@ impl DrawnCandidate<'_, '_> {
         Self {
             view: None,
             trace: None,
+            drawn_states: None,
             score,
             replayed: Some(candidate),
         }
@@ -556,17 +627,8 @@ impl CandidateScore {
         let mut extra_edge_bytes = 0usize;
         let mut previous_catalog_edge = None::<CatalogEdgeId>;
         for step in &trace.steps {
-            let source = steps
-                .last()
-                .map_or(&trace.initial, |edge| &edge.target)
-                .clone();
-            let edge = ConcreteModelEdge {
-                source: source.clone(),
-                transition: step.transition.clone(),
-                ordinal: step.ordinal,
-                target: step.key.clone(),
-            };
-            let known = catalog.successor_id(&source, &edge);
+            let source = steps.last().map_or(&trace.initial, |edge| &edge.target);
+            let known = catalog.successor_id(source, step);
             let edge = match known {
                 Some(edge_id) => {
                     if !coverage_index.has_edge(edge_id) {
@@ -587,21 +649,26 @@ impl CandidateScore {
                 }
                 None => {
                     if matches!(&snapshot.closure, BoundedCoverageClosure::ClosedWithinBound)
-                        && catalog.contains_source(&edge.source)
+                        && catalog.contains_source(source)
                     {
                         return Err(GuidedSuiteStop::InconsistentCase(ordinal));
                     }
                     extra_edge_bytes = extra_edge_bytes
                         .checked_add(size_of::<ConcreteModelEdge>())
-                        .and_then(|bytes| bytes.checked_add(edge.source.as_bytes().len()))
-                        .and_then(|bytes| bytes.checked_add(edge.target.as_bytes().len()))
-                        .and_then(|bytes| bytes.checked_add(edge.transition.retained_bytes()))
+                        .and_then(|bytes| bytes.checked_add(source.as_bytes().len()))
+                        .and_then(|bytes| bytes.checked_add(step.key.as_bytes().len()))
+                        .and_then(|bytes| bytes.checked_add(step.transition.retained_bytes()))
                         .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?;
                     previous_catalog_edge = None;
-                    Arc::new(edge)
+                    Arc::new(ConcreteModelEdge {
+                        source: source.clone(),
+                        transition: step.transition.clone(),
+                        ordinal: step.ordinal,
+                        target: step.key.clone(),
+                    })
                 }
             };
-            steps.push(edge.clone());
+            steps.push(edge);
         }
         Ok(Self {
             ordinal,
@@ -626,7 +693,7 @@ struct ReplayedCandidate {
     case: GuidedCoverageCase,
     new_edges: BTreeSet<CatalogEdgeId>,
     new_pairs: BTreeSet<CatalogPairId>,
-    model: ModelTrace,
+    model: SelectedModelWalk,
     extra_edge_bytes: usize,
 }
 
@@ -655,12 +722,15 @@ impl ReplayedCandidate {
             case: score.case,
             new_edges: score.new_edges,
             new_pairs: score.new_pairs,
-            model,
+            model: SelectedModelWalk {
+                model,
+                states: None,
+            },
             extra_edge_bytes: score.extra_edge_bytes,
         })
     }
 
-    fn from_score_parts(score: CandidateScore, model: ModelTrace) -> Self {
+    fn from_score_parts(score: CandidateScore, model: SelectedModelWalk) -> Self {
         Self {
             case: score.case,
             new_edges: score.new_edges,
@@ -679,7 +749,7 @@ impl ReplayedCandidate {
         observed_edges: &mut BTreeSet<Arc<ConcreteModelEdge>>,
         observed_pairs: &mut BTreeSet<super::ConcreteModelPair>,
         selected: &mut Vec<GuidedCoverageCase>,
-        selected_models: &mut Vec<ModelTrace>,
+        selected_models: &mut Vec<SelectedModelWalk>,
         remaining: &mut usize,
         catalog: &PreparedTransitionCatalog<'_>,
         coverage_index: &mut CoverageIndex,

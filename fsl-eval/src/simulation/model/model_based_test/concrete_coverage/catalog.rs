@@ -11,7 +11,7 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::order;
-use crate::simulation::StateKey;
+use crate::simulation::{SimulationTraceStep, StateKey};
 use ix_trace_rs::implements;
 
 /// The exact source row and incoming edge whose ordered expansion is appended.
@@ -44,8 +44,12 @@ impl CoverageSet {
         ctx: &mut EvalContext<'_>,
         budget: &mut CatalogBuildBudget<'_>,
     ) -> Result<Vec<Arc<ConcreteModelEdge>>, BoundedCoverageStop> {
-        let (_, predecessor_key) = source
-            .state_key(predecessor, super::super::super::identity_limits(), ctx)
+        let predecessor_key = source
+            .canonical_state_key_ref_with_identity(
+                predecessor,
+                super::super::super::identity_limits(),
+                ctx,
+            )
             .map_err(|error| match error {
                 crate::simulation::StateKeyError::Encoding(refusal) => {
                     BoundedCoverageStop::Ordering(refusal)
@@ -57,7 +61,7 @@ impl CoverageSet {
                     Box::new(crate::simulation::ExpansionFailure::from_stop(stop.0)),
                 ),
             })?;
-        if &predecessor_key != binding.source_key {
+        if predecessor_key != binding.source_key {
             return Err(BoundedCoverageStop::Expansion(Box::new(
                 crate::simulation::ExpansionFailure::fault(
                     filament_semantic_value::catalog::CatalogCode::new(
@@ -76,7 +80,10 @@ impl CoverageSet {
         };
         let mut edges = Vec::with_capacity(successors.len());
         let mut previous = None::<Arc<ConcreteModelEdge>>;
-        for successor in successors {
+        let known_row = (!binding.publish_row)
+            .then(|| self.outgoing.row_range(binding.source_key))
+            .flatten();
+        for (index, successor) in successors.iter().enumerate() {
             if let Some(cause) = ctx.bounds().cancel().cause() {
                 return Err(BoundedCoverageStop::Cancelled(cause));
             }
@@ -90,17 +97,35 @@ impl CoverageSet {
                 .as_ref()
                 .filter(|edge| edge.transition == successor.transition)
                 .map_or(0, |edge| edge.ordinal + 1);
-            let edge = ConcreteModelEdge {
-                source: binding.source_key.clone(),
-                transition: successor.transition.clone(),
-                ordinal,
-                target: successor.key.clone(),
-            };
-            let edge = self
-                .record(edge, binding.incoming, budget.remaining_bytes)
-                .ok_or(BoundedCoverageStop::ReportBytes(
-                    budget.limits.max_report_bytes,
-                ))?;
+            // Different provenance can expand the same key. Reuse the exact
+            // row member only when its full coordinate still agrees.
+            let known = known_row
+                .as_ref()
+                .and_then(|row| self.outgoing.edges.get(row.clone())?.get(index))
+                .filter(|edge| {
+                    edge.ordinal == ordinal
+                        && edge.transition == successor.transition
+                        && edge.target == successor.key
+                })
+                .cloned();
+            let edge = match known {
+                Some(edge) => self
+                    .record_pair(binding.incoming, &edge, budget.remaining_bytes)
+                    .map(|()| edge),
+                None => self.record(
+                    ConcreteModelEdge {
+                        source: binding.source_key.clone(),
+                        transition: successor.transition.clone(),
+                        ordinal,
+                        target: successor.key.clone(),
+                    },
+                    binding.incoming,
+                    budget.remaining_bytes,
+                ),
+            }
+            .ok_or(BoundedCoverageStop::ReportBytes(
+                budget.limits.max_report_bytes,
+            ))?;
             if binding.publish_row {
                 self.outgoing
                     .append(edge.clone(), budget.remaining_bytes)
@@ -139,7 +164,7 @@ pub(super) struct CatalogPairId(usize);
 /// index storage and cannot become a second transition source.
 pub(super) struct PreparedTransitionCatalog<'a> {
     outgoing_rows: &'a OutgoingRows,
-    edge_ids: BTreeMap<Arc<ConcreteModelEdge>, CatalogEdgeId>,
+    state_ids: BTreeMap<&'a StateKey, CatalogStateId>,
     pairs: Vec<&'a ConcreteModelPair>,
     pair_ids: BTreeMap<(CatalogEdgeId, CatalogEdgeId), CatalogPairId>,
 }
@@ -159,10 +184,13 @@ impl<'a> PreparedTransitionCatalog<'a> {
         {
             return Err(CatalogInvariantError);
         }
-        let mut seen_sources = BTreeSet::new();
+        let mut state_ids = BTreeMap::new();
         let mut edge_ids = BTreeMap::new();
         for (source_index, source) in outgoing_rows.states.iter().enumerate() {
-            if !seen_sources.insert(source) {
+            if state_ids
+                .insert(source, CatalogStateId(source_index))
+                .is_some()
+            {
                 return Err(CatalogInvariantError);
             }
             let start = *outgoing_rows
@@ -217,7 +245,7 @@ impl<'a> PreparedTransitionCatalog<'a> {
 
         Ok(Self {
             outgoing_rows,
-            edge_ids,
+            state_ids,
             pairs,
             pair_ids,
         })
@@ -228,17 +256,21 @@ impl<'a> PreparedTransitionCatalog<'a> {
     pub(super) fn successor_id(
         &self,
         source: &StateKey,
-        wanted: &ConcreteModelEdge,
+        wanted: &SimulationTraceStep<ModelTransition>,
     ) -> Option<CatalogEdgeId> {
-        let source_index = self
-            .outgoing_rows
-            .states
-            .iter()
-            .position(|candidate| candidate == source)?;
+        let source_index = self.state_id(source)?.0;
         let start = *self.outgoing_rows.offsets.get(source_index)?;
         let end = *self.outgoing_rows.offsets.get(source_index + 1)?;
-        let edge_id = *self.edge_ids.get(wanted)?;
-        (edge_id.0 >= start && edge_id.0 < end).then_some(edge_id)
+        self.outgoing_rows
+            .edges
+            .get(start..end)?
+            .iter()
+            .position(|edge| {
+                edge.ordinal == wanted.ordinal
+                    && edge.transition == wanted.transition
+                    && edge.target == wanted.key
+            })
+            .map(|offset| CatalogEdgeId(start + offset))
     }
 
     /// Whether the prepared relation contains a complete row for `source`.
@@ -248,11 +280,7 @@ impl<'a> PreparedTransitionCatalog<'a> {
 
     /// Resolve a canonical state key to its dense request-local identity.
     pub(super) fn state_id(&self, state: &StateKey) -> Option<CatalogStateId> {
-        self.outgoing_rows
-            .states
-            .iter()
-            .position(|candidate| candidate == state)
-            .map(CatalogStateId)
+        self.state_ids.get(state).copied()
     }
 
     /// Number of complete finite states retained by the catalog.

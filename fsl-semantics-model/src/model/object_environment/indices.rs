@@ -165,6 +165,33 @@ impl ReferenceOriginIndices {
             && Arc::ptr_eq(&self.populations, &original.populations)
     }
 
+    /// Whether the same original roots have identical explicit assignments
+    /// of empty origins. Used for semantic reuse of scalar walks; this does
+    /// not establish shared storage or coalesce an absent and an empty row.
+    #[must_use]
+    pub fn same_empty_origin_assignments(&self, other: &Self) -> bool {
+        if !self.shares_unchanged_delta_inputs_with(other) {
+            return false;
+        }
+        let (Some(left), Some(right)) = (&self.delta, &other.delta) else {
+            return self.delta.is_none() && other.delta.is_none();
+        };
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right.iter())
+                .all(|((lp, left), (rp, right))| {
+                    lp == rp
+                        && left.len() == right.len()
+                        && left
+                            .iter()
+                            .zip(right.iter())
+                            .all(|((lo, left), (ro, right))| {
+                                lo == ro && same_empty_fields(left, right)
+                            })
+                })
+    }
+
     /// Visit ONLY this product's actual delta through the SAME original
     /// field-index traversal. This grants no provenance/admission; the caller
     /// must validate its actual controlled native constructor scope separately.
@@ -261,6 +288,23 @@ impl ReferenceOriginIndices {
             sink,
         )
     }
+}
+
+fn same_empty_fields(
+    left: &std::collections::BTreeMap<FieldRef, ReferenceOrigins>,
+    right: &std::collections::BTreeMap<FieldRef, ReferenceOrigins>,
+) -> bool {
+    let empty = |origin: &ReferenceOrigins| {
+        origin.backing.is_none()
+            && origin.locus.is_none()
+            && origin.blocked.is_none()
+            && origin.prefix == super::ReferenceOriginPrefix(0)
+    };
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|((lf, lo), (rf, ro))| lf == rf && empty(lo) && empty(ro))
 }
 
 /// Visit the actual retained negative mask through the SAME original sink.

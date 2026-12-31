@@ -198,6 +198,67 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
     ));
 }
 
+#[trace("FR-1074-AC-2", "FR-1074-AC-5")]
+#[test]
+fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
+    let clauses = format!(
+        "{INC}\n\
+        pre CanReset using v on M::Counter::reset {{ self.value > 0 }}\n\
+        post Reset using v on M::Counter::reset {{ self.value = 0 }}"
+    );
+    let mut fixture = scalar_counter(&["inc", "reset"], &clauses);
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let limits = BoundedCoverageLimits {
+        horizon: 4,
+        max_contexts: 7,
+        max_transition_visits: 11,
+        ..limits()
+    };
+    let assess = |limits| {
+        assess_bounded_model_coverage(&system, &[], limits, &mut route::root(&route::bounds()))
+            .unwrap()
+    };
+
+    let report = assess(limits);
+    assert_eq!(report.closure, BoundedCoverageClosure::ClosedWithinBound);
+    assert_eq!(report.feasible_edges.len(), 7);
+    assert_eq!(report.feasible_pairs.len(), 8);
+    // Reset arrives at zero after two different incoming writes. Both
+    // concrete pairs retain their own predecessor and the same outgoing edge.
+    let resets_then_inc = report
+        .feasible_pairs
+        .iter()
+        .filter(|pair| {
+            pair.first.transition.operation().contains("/reset")
+                && pair.second.transition.operation().contains("/inc")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(resets_then_inc.len(), 2);
+    assert_ne!(
+        resets_then_inc[0].first.source,
+        resets_then_inc[1].first.source
+    );
+    assert_eq!(resets_then_inc[0].second, resets_then_inc[1].second);
+
+    assert_eq!(
+        assess(BoundedCoverageLimits {
+            max_contexts: 6,
+            ..limits
+        })
+        .closure,
+        BoundedCoverageClosure::Undetermined(BoundedCoverageStop::ContextLimit(6))
+    );
+    assert_eq!(
+        assess(BoundedCoverageLimits {
+            max_transition_visits: 10,
+            ..limits
+        })
+        .closure,
+        BoundedCoverageClosure::Undetermined(BoundedCoverageStop::TransitionLimit(10))
+    );
+}
+
 #[trace("FR-1074-AC-1", "FR-1074-AC-2")]
 #[test]
 fn guided_windows_keep_the_same_selected_native_pairs() {
@@ -280,6 +341,76 @@ fn guided_windows_keep_the_same_selected_native_pairs() {
     .unwrap();
     assert_eq!(serial.coverage, independently_replayed);
     assert_eq!(run().selected, serial.selected);
+    assert_uncached_window_ranking(&system, &profile, &serial, window.get());
+}
+
+fn assert_uncached_window_ranking(
+    system: &ModelSystem<'_>,
+    profile: &filament_semantic_value::selection::DefinitionRef,
+    serial: &fsl_eval::simulation::model::GuidedModelSuite,
+    window: usize,
+) {
+    use std::collections::BTreeSet;
+
+    // Score every candidate from an uncached native draw and replay, with
+    // coverage frozen until all candidates in the window have been scored.
+    let mut observed_edges = BTreeSet::new();
+    let mut observed_pairs = BTreeSet::new();
+    let mut expected_ordinals = Vec::new();
+    for first in (0..12).step_by(window) {
+        let mut winner = None;
+        let mut best_gain = (0, 0);
+        for ordinal in first..(first + window as u64).min(12) {
+            let bounds = route::bounds();
+            let ctx = &mut route::root(&bounds);
+            let trace = sample_model_walk(
+                system,
+                0,
+                10_000,
+                profile,
+                7,
+                ordinal,
+                2,
+                None,
+                |_| false,
+                ctx,
+            )
+            .unwrap();
+            let report = assess_bounded_model_coverage(
+                system,
+                &[CoverageReplayPath {
+                    initial: &trace.initial,
+                    steps: &trace.steps,
+                }],
+                limits(),
+                ctx,
+            )
+            .unwrap();
+            let gain = (
+                report.observed_pairs.difference(&observed_pairs).count(),
+                report.observed_edges.difference(&observed_edges).count(),
+            );
+            if gain > best_gain {
+                best_gain = gain;
+                winner = Some((ordinal, report));
+            }
+        }
+        if let Some((ordinal, report)) = winner {
+            expected_ordinals.push(ordinal);
+            observed_edges.extend(report.observed_edges);
+            observed_pairs.extend(report.observed_pairs);
+        }
+    }
+    assert_eq!(
+        serial
+            .selected
+            .iter()
+            .map(|case| case.ordinal)
+            .collect::<Vec<_>>(),
+        expected_ordinals,
+    );
+    assert_eq!(serial.coverage.observed_edges, observed_edges);
+    assert_eq!(serial.coverage.observed_pairs, observed_pairs);
 }
 
 #[trace("FR-1074-AC-2", "FR-1074-AC-5")]
@@ -462,7 +593,6 @@ fn guided_candidate_keeps_its_full_walk_but_credits_the_closed_prefix() {
         .contains(selected.steps.last().unwrap()));
 }
 
-
 #[trace("FR-1074-AC-2", "FR-1074-AC-3")]
 #[test]
 fn guided_selected_walk_executes_and_matches_independent_native_check() {
@@ -508,6 +638,20 @@ fn guided_selected_walk_executes_and_matches_independent_native_check() {
             key: edge.target.clone(),
         })
         .collect::<Vec<_>>();
+    let native = fsl_eval::simulation::model::sample_model(
+        &system,
+        coverage.position_limit,
+        &profile,
+        31,
+        selected.ordinal,
+        3,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the selected ordinal settles through independent native replay");
+    let settled = suite.product_test_selected_model(0).unwrap();
+    assert_eq!(settled.trace.steps, native.trace.steps);
+    assert_eq!(settled.trace.provenance, native.trace.provenance);
+    assert_eq!(settled.effects, native.effects);
     let checked = assess_bounded_model_coverage(
         &system,
         &[CoverageReplayPath {
