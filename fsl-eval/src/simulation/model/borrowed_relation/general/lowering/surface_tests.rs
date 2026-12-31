@@ -694,3 +694,132 @@ fn lowered_action_windows_preserve_adjacent_fanout_and_route_local_cancellation(
         });
     }
 }
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-120-AC-29")]
+fn lowered_action_executes_a_compiled_simultaneous_assignment_across_post_clauses() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug, Default)]
+    struct Probe(AtomicUsize);
+
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+
+        fn borrowed_operation(&self, compiled: bool) {
+            if compiled {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let digit = "ix://test/lowered-several-posts/Digit";
+    let fixture = World::new(&Model {
+        package: "test/lowered-several-posts",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 7)],
+        fields: vec![("left", digit.to_owned()), ("right", digit.to_owned())],
+        operations: vec![Operation {
+            name: "exchange",
+            parameters: Vec::new(),
+            modifies: vec!["left", "right"],
+        }],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "pre Allows using v on M::Cell::exchange { self.left < self.right }\n",
+            "post Left using v on M::Cell::exchange { self.left = pre(self.right) }\n",
+            "post Right using v on M::Cell::exchange { self.right = pre(self.left) }",
+        )
+        .to_owned(),
+        initial: json!({"left": {"integer": "3"}, "right": {"integer": "5"}}),
+    });
+
+    #[derive(Default)]
+    struct AssignmentSink {
+        writes: Vec<(String, i128)>,
+        enabled: usize,
+    }
+
+    impl SuccessorSink for AssignmentSink {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            match event {
+                ExpansionEvent::Enabled(step) => {
+                    self.enabled += 1;
+                    step.visit_effects(|effect| {
+                        let RowUpdate::Field {
+                            field,
+                            value: FieldValue::Present(Value::Integer(value)),
+                            ..
+                        } = effect
+                        else {
+                            panic!("the swap writes only the checked integer fields");
+                        };
+                        self.writes
+                            .push((field.node.clone(), value.to_i128().unwrap()));
+                        Ok(())
+                    })
+                }
+                ExpansionEvent::Disabled { .. } => Ok(()),
+                other => {
+                    panic!("the exchange may enable a changed row and has no finding: {other:?}")
+                }
+            }
+        }
+    }
+
+    let check = |system: ModelSystem<'_>, probe: &Probe| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut sink = AssignmentSink::default();
+            let summary = relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(summary.enabled);
+            assert!(!summary.finding);
+            assert_eq!(sink.enabled, 1);
+            assert_eq!(
+                sink.writes,
+                [
+                    ("ix://test/lowered-several-posts/Cell/left".to_owned(), 5),
+                    ("ix://test/lowered-several-posts/Cell/right".to_owned(), 3)
+                ]
+            );
+            assert!(
+                probe.0.load(Ordering::Relaxed) > 0,
+                "the reusable action program must execute"
+            );
+        });
+    };
+
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    check(fixture.admit_input(input, 100).unwrap(), &probe);
+    fixture.with_package_system(|bare| {
+        let probe = Arc::new(Probe::default());
+        let input = bare.input().clone().with_native_probe(probe.clone());
+        check(fixture.admit_input(input, 100).unwrap(), &probe);
+    });
+}
