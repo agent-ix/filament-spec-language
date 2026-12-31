@@ -4109,8 +4109,13 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3", "FR-126-AC-5")]
 fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
+    check_scalar_fifo_cancellation(0);
+    check_scalar_fifo_cancellation(1);
+}
+
+fn check_scalar_fifo_cancellation(initial: i64) {
     let model = Model {
         package: "test/native-scalar-cancel",
         alias: "M",
@@ -4126,7 +4131,8 @@ fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
             modifies: &["v"],
         }],
     };
-    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let fields = [("v", initial)];
+    let cell: [Object<'_>; 1] = [("x", &fields)];
     let world = World::new(
         model,
         concat!(
@@ -4177,7 +4183,7 @@ fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
         &mut ctx,
     )
     .expect("the cancelled scalar search returns a typed outcome");
-    let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = outcome else {
+    let fsl_replay::ModelCheckOutcome::Stopped { stop, stats } = outcome else {
         panic!("the provider cancellation is not a semantic stop or verdict: {outcome:?}");
     };
     assert_eq!(
@@ -4185,6 +4191,7 @@ fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
         fsl_foundation::stop_record::StopCause::Cancelled
     );
     assert_eq!(stop.setting, None);
+    assert_eq!(stats.product_edges, u64::from(initial == 0));
     assert_eq!(*probe.route.lock().unwrap(), ["native"]);
     assert_eq!(probe.plans.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(

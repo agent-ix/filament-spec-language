@@ -865,21 +865,19 @@ fn search<'s>(
         Ok(true)
     })?;
     if matches!(exit, DiscoveryExit::Exhausted) {
-        if let Some(selection) = selected {
-            exit = match ctx.bounds().poll() {
-                Ok(()) => DiscoveryExit::Finding(SelectedDiscovery {
-                    selection,
-                    history: store,
-                    scalar,
-                }),
-                Err(error) => match ExpansionFailure::from_stop(error) {
-                    ExpansionFailure::Stopped(stop) => DiscoveryExit::Stopped(stop),
-                    error => return Err(ModelCheckRefusal::StateUnobservable(error)),
-                },
-            };
-        } else if horizon_cut {
-            exit = DiscoveryExit::Horizon(max_depth.unwrap_or(0));
-        }
+        exit = match (ctx.bounds().poll(), selected) {
+            (Ok(()), Some(selection)) => DiscoveryExit::Finding(SelectedDiscovery {
+                selection,
+                history: store,
+                scalar,
+            }),
+            (Ok(()), None) if horizon_cut => DiscoveryExit::Horizon(max_depth.unwrap_or(0)),
+            (Ok(()), None) => DiscoveryExit::Exhausted,
+            (Err(error), _) => match ExpansionFailure::from_stop(error) {
+                ExpansionFailure::Stopped(stop) => DiscoveryExit::Stopped(stop),
+                error => return Err(ModelCheckRefusal::StateUnobservable(error)),
+            },
+        };
     }
     #[cfg(feature = "engine-probe")]
     if let Some(positions) = positions.filter(|_| matches!(exit, DiscoveryExit::Exhausted)) {
