@@ -1030,13 +1030,13 @@ fn policy_evaluation_checks_the_assembled_rational() {
 #[cfg(feature = "test-support")]
 #[trace("FR-203-AC-28")]
 #[test]
-fn policy_evaluation_polls_cancellation_during_sparse_elimination() {
+fn policy_evaluation_preserves_cancellation() {
     use std::sync::{Arc, OnceLock};
 
     let handle = Arc::new(OnceLock::<Cancel>::new());
     let observer = Arc::downgrade(&handle);
     let cancel = Cancel::observing(move || {
-        if polling_dense_elimination() {
+        if solving_exact_equations() {
             if let Some(handle) = observer.upgrade().and_then(|slot| slot.get().cloned()) {
                 handle.cancel(CancelCause::Requested);
             }

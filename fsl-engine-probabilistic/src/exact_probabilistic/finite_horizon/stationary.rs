@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 /// # Errors
 /// Refuses malformed state references, missing actions, incorrect row masses
 /// and stops observed while validating or evaluating the quotient.
-#[implements("FR-197-AC-1", "FR-197-AC-4", "FR-203-AC-42")]
+#[implements("FR-197-AC-3", "FR-203-AC-42")]
 pub fn stationary_bounded_roots(
     product: &ProbProduct,
     max_rational_bits: u64,

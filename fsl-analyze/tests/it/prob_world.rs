@@ -103,18 +103,18 @@ pub(crate) fn fixture_written_reference(
         .expect("the fixture refers to an admitted instance")
 }
 
-/// Cancel a request at its first dense elimination poll, after row conversion.
-pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
+/// Cancel a request while its exact equations are being evaluated.
+pub(crate) fn assert_exact_solve_cancelled(request: ProductRequest<'_>) {
     use filament_exact::{Cancel, CancelCause};
     use fsl_analyze::analyze::settle_exact_engine_report;
-    use fsl_analyze::exact_probabilistic::polling_dense_elimination;
+    use fsl_analyze::exact_probabilistic::solving_exact_equations;
     use fsl_replay::{IncompleteCause, TerminalValue};
     use std::sync::{Arc, OnceLock};
 
     let slot = Arc::new(OnceLock::<Cancel>::new());
     let observer = Arc::downgrade(&slot);
     let cancel = Cancel::observing(move || {
-        if polling_dense_elimination() {
+        if solving_exact_equations() {
             if let Some(handle) = observer.upgrade().and_then(|slot| slot.get().cloned()) {
                 handle.cancel(CancelCause::Requested);
             }

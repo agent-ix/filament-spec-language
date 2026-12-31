@@ -1582,6 +1582,7 @@ impl<'a> Graph<'a> {
         Ok(Self { product, choices })
     }
 
+    #[implements("FR-198-AC-1", "FR-198-AC-3")]
     fn dtmc_prob0(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
         let mut reaches_target = target.to_vec();
         let decided = self.decision_mask()?;
@@ -1640,6 +1641,7 @@ impl<'a> Graph<'a> {
     }
 
     /// States from which some scheduler can avoid the target with probability 1.
+    #[implements("FR-198-AC-1", "FR-198-AC-2")]
     fn safe_avoid_target(
         &self,
         target: &[bool],
@@ -2185,7 +2187,7 @@ fn evaluate_policy(
 /// Evaluate a selected action per state. The condensation order makes all
 /// external continuations known before a component is solved. Acyclic rows
 /// need one substitution, while a residual cycle needs its own exact system.
-#[implements("FR-198-AC-2", "FR-203-AC-28")]
+#[implements("FR-198-AC-2", "FR-198-AC-3", "FR-203-AC-28")]
 fn solve_policy_components(
     graph: &Graph<'_>,
     mut values: Vec<Option<Q>>,
@@ -2194,6 +2196,8 @@ fn solve_policy_components(
     dense: Dense,
     item: &ItemExec<'_>,
 ) -> Result<Vec<Q>, UnboundedError> {
+    #[cfg(feature = "test-support")]
+    let _solving = SolveScope::enter();
     let count = graph.choices.len();
     let bytes = count
         .checked_mul(std::mem::size_of::<Option<&Choice<'_>>>() + std::mem::size_of::<usize>())
@@ -2322,6 +2326,8 @@ fn solve_linear(
     dense: Dense,
     item: &ItemExec<'_>,
 ) -> Result<Vec<Q>, UnboundedError> {
+    #[cfg(feature = "test-support")]
+    let _solving = SolveScope::enter();
     let size = matrix.len();
     if matrix.iter().any(|row| row.len() != size + 1) {
         return Err(UnboundedError::Singular);
@@ -2342,8 +2348,6 @@ fn solve_linear(
             .ok_or(UnboundedError::Singular)?;
         matrix.swap(column, pivot_row);
         for row in column + 1..size {
-            #[cfg(feature = "test-support")]
-            let _poll = PivotPoll::enter();
             poll(item)?;
             if matrix[row][column].is_zero() {
                 continue;
@@ -2670,8 +2674,6 @@ fn solve_sparse(
         let pivot_len = system.rows[column].len();
         let mut row_cursor = system.columns[column].partition_point(|row| *row <= column);
         while let Some(row) = system.columns[column].get(row_cursor).copied() {
-            #[cfg(feature = "test-support")]
-            let _poll = PivotPoll::enter();
             poll(item)?;
             let Ok(index) = system.rows[row].binary_search_by_key(&column, |(entry, _)| *entry)
             else {
@@ -2728,30 +2730,29 @@ fn check_dense_result(dense: Dense, value: Q) -> Result<Q, UnboundedError> {
 
 #[cfg(feature = "test-support")]
 thread_local! {
-    static PIVOT_POLL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SOLVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether this thread is polling cancellation during a pivot row.
+/// Whether this thread is evaluating an exact numerical system.
 #[cfg(feature = "test-support")]
-pub fn polling_dense_elimination() -> bool {
-    PIVOT_POLL.with(std::cell::Cell::get)
+pub fn solving_exact_equations() -> bool {
+    SOLVING.with(std::cell::Cell::get)
 }
 
 #[cfg(feature = "test-support")]
-struct PivotPoll;
+struct SolveScope(bool);
 
 #[cfg(feature = "test-support")]
-impl PivotPoll {
+impl SolveScope {
     fn enter() -> Self {
-        PIVOT_POLL.with(|polling| polling.set(true));
-        Self
+        Self(SOLVING.with(|solving| solving.replace(true)))
     }
 }
 
 #[cfg(feature = "test-support")]
-impl Drop for PivotPoll {
+impl Drop for SolveScope {
     fn drop(&mut self) {
-        PIVOT_POLL.with(|polling| polling.set(false));
+        SOLVING.with(|solving| solving.set(self.0));
     }
 }
 

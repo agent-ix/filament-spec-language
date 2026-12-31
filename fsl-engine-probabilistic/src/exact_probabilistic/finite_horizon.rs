@@ -2374,7 +2374,7 @@ mod tests {
         assert_eq!(values[0], kit.rational(1, 3));
     }
 
-    #[trace("FR-197-AC-1", "FR-197-AC-4")]
+    #[trace("FR-197-AC-3")]
     #[test]
     fn stationary_bounded_roots_preserve_duplicate_mass_and_root_order() {
         let kit = Kit::new();

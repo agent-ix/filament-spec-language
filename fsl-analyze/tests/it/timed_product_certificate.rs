@@ -2430,14 +2430,14 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
 /// through the finite-horizon adapter.
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
-fn timed_deadline_dense_elimination_cancellation_settles_incomplete() {
+fn timed_deadline_solve_cancellation_settles_incomplete() {
     let world = retx(
         "",
         false,
         "",
         &deadline("Deadline", "under every scheduler", ">= 0.99"),
     );
-    crate::prob_world::assert_dense_elimination_cancelled(request(&world, "Deadline"));
+    crate::prob_world::assert_exact_solve_cancelled(request(&world, "Deadline"));
 }
 
 /// Expected elapsed time uses the unbounded solver fallback too, and must
@@ -2445,7 +2445,7 @@ fn timed_deadline_dense_elimination_cancellation_settles_incomplete() {
 /// engine failure.
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
-fn timed_mean_dense_elimination_cancellation_settles_incomplete() {
+fn timed_mean_solve_cancellation_settles_incomplete() {
     let world = retx(
         STRICT,
         true,
@@ -2453,7 +2453,7 @@ fn timed_mean_dense_elimination_cancellation_settles_incomplete() {
         "probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin \
          { expected elapsed until holds(c.late) <= 3 ms }\n",
     );
-    crate::prob_world::assert_dense_elimination_cancelled(request(&world, "MeanTime"));
+    crate::prob_world::assert_exact_solve_cancelled(request(&world, "MeanTime"));
 }
 
 /// FR-924-AC-5: a time-locked initial state is terminal.

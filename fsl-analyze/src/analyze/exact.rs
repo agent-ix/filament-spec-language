@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! EN-5's item adapter (FR-281, FR-203) builds and solves the supported
-//! probabilistic products, writes the corresponding FR-201 document, and
-//! settles `proved` only after independent source-subject checking accepts it.
-//!
-//! Each closed document profile owns its graph, binding and workload admission.
-//! Unsupported forms remain explicit unsupported dispositions. Missed bounds
-//! settle `refuted` only when FR-202 replay independently reproduces the
-//! native path set or subsystem certificate; a solved value alone never does.
+//! EN-5's item adapter (FR-281, FR-203) builds and solves probabilistic
+//! products and settles their exact values, intervals and refutations.
+//! Checked requests use FR-201 documents and FR-202 witness replay.
 
 mod timed_route;
 use timed_route::{fairness_free_route, region_product, timed_route, TimedRoute};
@@ -4464,7 +4459,13 @@ enum ExactRootValues<'a> {
 /// Settle the exact value from the completed product and numerical solve.
 /// The arithmetic route has established normalized actions and exact values;
 /// settlement checks coverage against the admitted initial/binding domain.
-#[implements("FR-203-AC-1", "FR-203-AC-23", "FR-203-AC-24", "FR-203-AC-27")]
+#[implements(
+    "FR-203-AC-1",
+    "FR-203-AC-8",
+    "FR-203-AC-23",
+    "FR-203-AC-24",
+    "FR-203-AC-27"
+)]
 fn ordinary_exact_basis<'a>(
     cx: &ProductCx<'a>,
     shape: &Shape<'_>,
@@ -4526,7 +4527,7 @@ fn ordinary_exact_basis<'a>(
         ExactRootValues::Product(values) => values.len() == prep.product.states.len(),
         ExactRootValues::Initial(values) => values.len() == initial.len(),
     };
-    if initial.len() % slots != 0 || !complete {
+    if !initial.len().is_multiple_of(slots) || !complete {
         return stop(broken());
     }
     let mut entries = Vec::new();

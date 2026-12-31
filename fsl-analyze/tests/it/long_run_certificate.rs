@@ -39,9 +39,9 @@ fn workload_long_run_dense_working_bytes_limit_settles_incomplete() {
 /// whose elimination stop is settled by the long-run adapter.
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
-fn workload_long_run_dense_elimination_cancellation_settles_incomplete() {
+fn workload_long_run_solve_cancellation_settles_incomplete() {
     let world = finite(true);
-    prob_world::assert_dense_elimination_cancelled(
+    prob_world::assert_exact_solve_cancelled(
         world.request("Fraction", ModelCheckLimits::default()),
     );
 }

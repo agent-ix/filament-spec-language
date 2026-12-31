@@ -319,7 +319,7 @@ pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcom
 pub use route::{every_delay_free, every_delay_given};
 pub use rows::free_delays_choice;
 #[cfg(feature = "test-support")]
-pub use unbounded::polling_dense_elimination;
+pub use unbounded::solving_exact_equations;
 #[doc(hidden)]
 pub use unbounded::same_action;
 pub use unbounded::{
