@@ -158,7 +158,10 @@ impl PredicateBuilder {
         };
         let root = body.nodes.get(body.root).ok_or_else(|| stop(BROKEN))?;
         let direct = match root.expression {
-            NativeExpression::Literal(NativeLiteral::Boolean(value)) => {
+            // The native IR also folds integer comparisons into Boolean
+            // literals. Their original operands still require totality
+            // and value-limit checks.
+            NativeExpression::Literal(NativeLiteral::Boolean(value)) if body.nodes.len() == 1 => {
                 Some(Direct::Constant(value))
             }
             NativeExpression::Field {

@@ -139,7 +139,7 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
          invariant LiteralTrue using v on C::Counter at current { true }
          constraint Partial using v on C::Counter at current { remainder(self.value) >= 0 }
          invariant Refused using v on C::Counter at current { narrow(self.value + 3) >= 0 }
-         invariant Safe using v on C::Counter at current { self.value <= 3 }",
+         invariant Safe using v on C::Counter at current { self.value < 3 }",
     );
     let handoff = handoff_package(&world.package, world.packages());
     let bare = handoff.bare();
@@ -183,9 +183,15 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
                 "independent scalar clauses should compile beside partial clauses"
             );
         }
-        let mut direct = 0;
-        let mut compiled = 0;
-        let mut evaluated = 0;
+        let mut expected_clauses = [
+            "Boundary",
+            "Guarded",
+            "LiteralTrue",
+            "Partial",
+            "Refused",
+            "Safe",
+        ]
+        .into_iter();
         relation.visit_predicate_capabilities(|occurrence, _, phase, capability| {
             if phase != NativeObservation::Current {
                 return;
@@ -193,24 +199,33 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
             let PredicateOccurrence::State(occurrence) = occurrence else {
                 panic!("current predicates must belong to an original state clause")
             };
-            match capability {
-                PredicateCapability::Direct => direct += 1,
-                PredicateCapability::Compiled => compiled += 1,
-                PredicateCapability::Evaluated(PredicateDecline::Unsupported(_, locus)) => {
+            let name = expected_clauses
+                .next()
+                .expect("all current clauses are known");
+            let expected = world.package.checked().state_clause(name).unwrap();
+            assert_eq!(occurrence.node(), expected.identity());
+            match (name, capability) {
+                ("LiteralTrue", PredicateCapability::Direct) => {}
+                ("Boundary" | "Safe", PredicateCapability::Compiled) if compile => {}
+                (
+                    "Boundary" | "Safe",
+                    PredicateCapability::Evaluated(PredicateDecline::CompilerUnavailable),
+                ) if !compile => {}
+                (
+                    "Guarded" | "Partial" | "Refused",
+                    PredicateCapability::Evaluated(PredicateDecline::Unsupported(_, locus)),
+                ) => {
                     assert!(matches!(
                         &locus.node,
                         fsl_eval::simulation::NativeIrNodeIdentity::Expression { owner, .. }
                             | fsl_eval::simulation::NativeIrNodeIdentity::Clause(owner)
                                 if owner == occurrence.node()
                     ));
-                    evaluated += 1;
                 }
-                PredicateCapability::Evaluated(_) => {}
+                (_, unexpected) => panic!("unexpected capability for {name}: {unexpected:?}"),
             }
         });
-        assert_eq!(direct, 1);
-        assert_eq!(compiled, if compile { 2 } else { 0 });
-        assert_eq!(evaluated, 3);
+        assert!(expected_clauses.next().is_none());
         let another_relation = system
             .borrowed_relation(initial, "Safe", &mut ctx)
             .unwrap()
@@ -265,6 +280,7 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
             assert_eq!(Some(partial), system.constraint_node("Partial").as_ref());
             assert_eq!(cause, &expected_cause);
             assert!(matches!(refused.as_ref(), ClauseOutcome::KernelRefused(_) | ClauseOutcome::FamilyRefused(_)));
+            assert_eq!(probe.counts(), before, "predicate reads use the borrowed rows");
             relation.expand(row, &context, &mut ctx, &mut ExpansionScratch::new(&mut []), &mut capture).unwrap();
         }).unwrap();
         assert_eq!(
@@ -272,9 +288,9 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
             compile,
         );
         assert_eq!(
-            probe.counts(),
-            before,
-            "predicate evaluation stays on borrowed rows"
+            probe.counts().1,
+            before.1,
+            "successor ordering encodes labels, while step predicates retain borrowed rows"
         );
         assert!(system
             .findings_equal(
@@ -322,6 +338,8 @@ fn compiled_predicate_checks_the_observation_value_limits() {
 
     let world = counter_kernel_world(
         "",
+        // The native compiler folds this comparison, but the exact reader
+        // still checks the integer literal under the observation's limits.
         "invariant Safe using v on C::Counter at current { self.value <= 3 }",
     );
     let root = TestRoot::new();
@@ -438,7 +456,7 @@ fn declaration_contracts_and_predicates_with_arguments_bind_exactly() {
         "",
         "pre Ready using v on C::Counter::inc { self.value = 0 }
          post Changed using v on C::Counter::inc { self.value = 1 }
-         invariant Safe using v on C::Counter at current { self.value <= 1 }",
+         invariant Safe using v on C::Counter at current { self.value = 0 }",
         &[&counters],
         CheckMode::Linked,
     );
@@ -509,6 +527,10 @@ fn declaration_contracts_and_predicates_with_arguments_bind_exactly() {
     let [edge] = capture.edges.as_slice() else {
         panic!("the prepared guards must preserve the declared contract")
     };
+    assert!(matches!(
+        edge.findings.as_slice(),
+        [fsl_eval::simulation::model::ModelFinding::InvariantViolated { clause, .. }] if clause == "Safe"
+    ));
     let expected = system.pack_state(expected, &ctx).unwrap().unwrap();
     let key = expected
         .with_row_view(|row| relation.canonical_key_bytes(row, &mut ctx))
@@ -566,7 +588,7 @@ fn compiled_predicate_provider_failure_is_distinct_from_a_false_reading() {
     let world = crate::graph_world::counter_kernel_world(
         "",
         "invariant AFalse using v on C::Counter at current { false }
-         invariant Safe using v on C::Counter at current { self.value <= 3 }",
+         invariant Safe using v on C::Counter at current { self.value < 3 }",
     );
     for failure in [
         NativeKernelProviderFailure::Allocation,
@@ -586,7 +608,7 @@ fn compiled_predicate_provider_failure_is_distinct_from_a_false_reading() {
             .borrowed_relation(initial, "Safe", &mut ctx)
             .unwrap()
             .unwrap();
-        relation.compile(&mut Meter).unwrap().unwrap();
+        assert!(relation.compile(&mut Meter).unwrap().unwrap().predicates > 0);
         let mut readings = Vec::new();
         let stopped = relation
             .root()
