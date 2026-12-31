@@ -886,7 +886,7 @@ impl<'p> ValueTarget<'p> {
         });
         let reached = target_value.is_some();
         let out_of_bound = match result_bound.zip(target_value) {
-            Some((bound, value)) => match bound.admits(value, ctx.bounds(), ctx.builder()) {
+            Some((bound, value)) => match bound.admits(value, ctx.bounds()) {
                 Ok(admitted) => !admitted,
                 Err(stop) => return stopped(carried(ctx, stop, None)?),
             },
@@ -1156,9 +1156,7 @@ fn parameter_domain(
                 values.push(Value::Enum(filament_exact::EnumMember::construct(
                     variant.clone(),
                     rank,
-                    bounds,
-                    storage,
-                )?));
+                )));
             }
             ParameterDomain::Values(values)
         }
@@ -1273,7 +1271,7 @@ fn copy_values(
 ) -> Result<Vec<Value>, Stop> {
     let mut copied = Vec::with_capacity(values.len());
     for value in values {
-        copied.push(value.checked_copy(bounds, storage)?);
+        copied.push(value.checked_copy(bounds)?);
     }
     Ok(copied)
 }

@@ -124,8 +124,7 @@ pub fn package_subject_binding(
             )
         })?;
     let role = Role::construct("claim".to_owned(), bounds, storage).map_err(selection_stop)?;
-    let origin =
-        Origin::construct(role, row.occurrence, bounds, storage).map_err(selection_stop)?;
+    let origin = Origin::construct(role, row.occurrence);
     let selected = OccurrenceKey::new(key.clone(), origin);
     let declaration_node =
         package

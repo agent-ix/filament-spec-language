@@ -919,7 +919,7 @@ fn kernel(ctx: &EvalContext<'_>, stop: Stop) -> LetterStop {
 /// A copy of `value` under the route's bounds.
 fn copy(value: &Value, ctx: &EvalContext<'_>) -> Result<Value, LetterStop> {
     value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map_err(|stop| kernel(ctx, stop))
 }
 

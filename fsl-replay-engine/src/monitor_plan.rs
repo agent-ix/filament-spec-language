@@ -536,7 +536,7 @@ fn same_node(
         return Ok(false);
     }
     match (left_literal, right_literal) {
-        (Some(x), Some(y)) => x.equals(y, bounds, storage),
+        (Some(x), Some(y)) => x.equals(y, bounds),
         _ => Ok(true),
     }
 }
