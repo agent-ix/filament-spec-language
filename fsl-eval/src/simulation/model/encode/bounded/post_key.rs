@@ -143,31 +143,31 @@ mod tests {
         use fsl_eval_kernel::exact_key_index::{exact_key_views_equal, ExactKeyIndex};
 
         let mut index = ExactKeyIndex::dense(1).unwrap();
-        let mut retained: Vec<&[u8]> = vec![b"first canonical projection"];
+        let mut retained: Vec<Vec<u8>> = vec![b"first canonical projection".to_vec()];
         assert!(index
             .try_insert_by(
-                retained[0],
+                retained[0].as_slice(),
                 0,
-                |handle| retained.get(handle).copied(),
-                |stored, query| exact_key_views_equal(stored, query),
+                |handle| retained.get(handle),
+                |stored, query| exact_key_views_equal(stored.as_slice(), query),
             )
             .unwrap());
 
-        retained.push(b"different canonical projection");
+        retained.push(b"different canonical projection".to_vec());
         assert!(index
             .try_insert_by(
-                retained[1],
+                retained[1].as_slice(),
                 1,
-                |handle| retained.get(handle).copied(),
-                |stored, query| exact_key_views_equal(stored, query),
+                |handle| retained.get(handle),
+                |stored, query| exact_key_views_equal(stored.as_slice(), query),
             )
             .unwrap());
         assert_eq!(
             index
                 .get_by(
                     b"first canonical projection".as_slice(),
-                    |handle| retained.get(handle).copied(),
-                    |stored, query| exact_key_views_equal(stored, query),
+                    |handle| retained.get(handle),
+                    |stored, query| exact_key_views_equal(stored.as_slice(), query),
                 )
                 .unwrap(),
             Some(0)
@@ -176,8 +176,8 @@ mod tests {
             index
                 .get_by(
                     b"different canonical projection".as_slice(),
-                    |handle| retained.get(handle).copied(),
-                    |stored, query| exact_key_views_equal(stored, query),
+                    |handle| retained.get(handle),
+                    |stored, query| exact_key_views_equal(stored.as_slice(), query),
                 )
                 .unwrap(),
             Some(1)
@@ -187,8 +187,8 @@ mod tests {
                 .try_insert_by(
                     b"first canonical projection".as_slice(),
                     2,
-                    |handle| retained.get(handle).copied(),
-                    |stored, query| exact_key_views_equal(stored, query),
+                    |handle| retained.get(handle),
+                    |stored, query| exact_key_views_equal(stored.as_slice(), query),
                 )
                 .unwrap(),
             false
