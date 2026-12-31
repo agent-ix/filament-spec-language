@@ -111,7 +111,25 @@ impl<'m> ModelSystem<'m> {
 
     /// Prepare the same C3 relation with compiled frame programs and the
     /// checked predicate evaluator. This entry does not select a search route.
-    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    ///
+    /// The producer binds finite typed invocation arguments, receiver and
+    /// membership effects, and the writable C1 field domains. Finite domains
+    /// include Boolean, bounded integer, enum, reference, optional, record,
+    /// tuple, union, bounded collection and bounded map values, and all
+    /// Binary64 bit patterns. Results use the ordinary typed order over a
+    /// finite domain or checked finite result constants.
+    ///
+    /// The guarded frame program resolves total assignments over supported
+    /// checked atoms. The checked evaluator handles other expressions,
+    /// including partial guards and postconditions, against the borrowed
+    /// predecessor and candidate rows. Candidate positions and origin
+    /// custody are retained through canonical C3 emission.
+    ///
+    /// An unrepresentable invocation, unsupported write or result domain,
+    /// probabilistic effect, or relationship extent can refuse at the
+    /// corresponding checked declaration. The same C1 layout eligibility
+    /// and original evaluation stops apply on this entry.
+    #[implements("FR-1070-AC-1", "FR-1070-AC-5", "FR-1097-AC-9")]
     pub fn borrowed_relation_with_lowered_actions<'s>(
         &'s self,
         root: &ModelSimState,
