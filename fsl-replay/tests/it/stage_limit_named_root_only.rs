@@ -101,7 +101,8 @@ fn a_source_over_the_default_is_refused_with_the_s1_input_limit() {
 #[test]
 fn a_raised_s1_input_limit_above_the_reader_limit_refuses_above_reader() {
     let text = padded((1 << 20) + 4096);
-    let stages = named(&[("s1.input_bytes", BOUND)]);
+    let above_reader = ReplayLimits::default().input_bytes + 1;
+    let stages = named(&[("s1.input_bytes", above_reader)]);
     assert!(matches!(
         admit(&text, stages, ReplayLimits::default()),
         Err(AdmittedRefusal::Resource(AdmittedResource::AboveReader(_)))

@@ -22,10 +22,10 @@ Scope: FR-399-AC-1 to FR-399-AC-6.
 2. Compile it with `StageLimits::default().with_named("s1.input_bytes", n)` and
    default `ReplayLimits`.
 3. Compile it with the same limits and `ReplayLimits::with_input_bytes(n)`.
-4. Generate a unit of enum declarations over 1 MiB whose package is longer
-   than the `emit.output_bytes` default. Compile it at the defaults; with
-   `s1.input_bytes` and the reader limit raised; with `s1.tokens` also raised;
-   with `s1.nodes` also raised; and with `emit.output_bytes` also raised.
+4. Generate a unit of enum declarations over 1 MiB. Compile it at the defaults;
+   with `s1.input_bytes` and the reader limit raised; with `s1.tokens` also
+   raised; with `s1.nodes` also raised; with `emit.output_bytes` explicitly
+   lowered to 16 MiB; and with `emit.output_bytes` raised to 1 GiB.
 5. Call `with_named` with an unknown name, the empty name,
    `replay.input_bytes`, `format.output_bytes`, `render.output_bytes`,
    `monitor.max_activations`, `exact_prob.max_witness_paths` and
@@ -39,7 +39,7 @@ Scope: FR-399-AC-1 to FR-399-AC-6.
 2. Refused as above the reader limit.
 3. Compiled, with its enum listed.
 4. Refused at the `s1.input_bytes` ceiling; then at the `s1.tokens` ceiling;
-   then at the `s1.nodes` ceiling; then at the `emit.output_bytes` ceiling;
-   then compiled.
+   then at the `s1.nodes` ceiling; then at the explicit 16 MiB
+   `emit.output_bytes` caller bound; then compiled with the output limit raised.
 5. Each is a `StageLimitNameRefusal` carrying the name.
 6. The source compiles; the later bound governs.
