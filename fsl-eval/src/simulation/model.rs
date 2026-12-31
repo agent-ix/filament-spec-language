@@ -8509,7 +8509,7 @@ pub(super) fn prepare_model_initial_states(
 /// Draw a walk with request-local rooted domains already prepared by the caller.
 /// Guided suites share the same root state across every candidate, so rebuilding
 /// those domains for each candidate adds repeated model evaluation to selection.
-#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
+#[implements("FR-101-AC-4", "FR-101-AC-10")]
 pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
     system: &'s ModelSystem<'a>,
     position_limit: u64,
