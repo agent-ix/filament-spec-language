@@ -31,7 +31,7 @@ fn compile_request_byte_limit_is_caller_configurable() {
     let directory = tempfile::tempdir().unwrap();
     let path = write_request(directory.path(), PROGRAM);
     let mut bytes = std::fs::read(&path).unwrap();
-    bytes.resize(1_048_577, b' ');
+    bytes.resize(8_388_609, b' ');
     std::fs::write(&path, &bytes).unwrap();
 
     let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -39,7 +39,7 @@ fn compile_request_byte_limit_is_caller_configurable() {
         .expect("default limit refuses");
     let failure = refusal(&error);
     assert_eq!(failure["details"]["limit"], "request_bytes", "{failure}");
-    assert_eq!(failure["details"]["maximum"], 1_048_576, "{failure}");
+    assert_eq!(failure["details"]["maximum"], 8_388_608, "{failure}");
 
     let outcome = command::compile(&fsl_command::command::CompileRequest {
         limits: Some(RunLimits {

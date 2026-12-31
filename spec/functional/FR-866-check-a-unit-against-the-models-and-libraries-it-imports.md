@@ -65,7 +65,7 @@ same two selections and hands them to the same intake.
 - `--dependent-bytes <bytes>` sets FR-026's `dependent_bytes` ceiling for
   the dependent documents, each model, library and extension definition
   file (default 256 MiB): every one counts toward it by its size, and toward
-  FR-026's 64-file ceiling, as in a compile. The checked source is not a
+  FR-026's 16,384-file ceiling, as in a compile. The checked source is not a
   dependent document and is never charged to `dependent_bytes`: `check` has
   no request file, and the source it is handed is bounded by FR-869's
   `s1.input_bytes` alone. A check with no model, library or extension definition

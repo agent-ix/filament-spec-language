@@ -13,11 +13,12 @@
 
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{Setting, SettingLimits};
+use ix_trace_rs::implements;
 
-/// The published default of `replay.input_bytes`: 16 MiB, the default of
+/// The published default of `replay.input_bytes`: 64 MiB, the default of
 /// `emit.output_bytes`, since a replay's input includes the emitted package it
 /// reads (FR-255).
-pub const DEFAULT_REPLAY_INPUT_BYTES: u64 = 1 << 24;
+pub const DEFAULT_REPLAY_INPUT_BYTES: u64 = 1 << 26;
 
 /// The default bound as a byte count, for tests that build an encoding one
 /// byte over it.
@@ -32,6 +33,7 @@ pub struct ReplayLimits {
 }
 
 impl Default for ReplayLimits {
+    #[implements("FR-255-AC-4")]
     fn default() -> Self {
         Self {
             input_bytes: DEFAULT_REPLAY_INPUT_BYTES,

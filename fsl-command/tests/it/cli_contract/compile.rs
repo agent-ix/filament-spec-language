@@ -213,19 +213,25 @@ fn clocks_override_equals_the_member_and_both_refuse() {
 #[trace("FR-869-AC-1")]
 fn request_byte_ceiling_is_reached_and_raised() {
     let (_case, path) = parcel(SOURCE.as_bytes());
-    let size = std::fs::metadata(&path).unwrap().len() as usize;
-    let limits = |request_bytes| RunLimits {
-        request_bytes,
-        ..RunLimits::default()
-    };
-    let over = compile(&path, Some(limits(size - 1)), &RequestOverrides::default());
+    let ceiling = RunLimits::default().request_bytes;
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.resize(ceiling + 1, b' ');
+    std::fs::write(&path, &bytes).unwrap();
+    let over = compile(&path, Some(RunLimits::default()), &RequestOverrides::default());
     over.expect("package", "incomplete", 22);
     assert!(
         over.document.to_string().contains("request_bytes"),
         "{}",
         over.document
     );
-    let fits = compile(&path, Some(limits(size)), &RequestOverrides::default());
+    let fits = compile(
+        &path,
+        Some(RunLimits {
+            request_bytes: bytes.len(),
+            ..RunLimits::default()
+        }),
+        &RequestOverrides::default(),
+    );
     fits.expect("package", "success", 0);
 }
 

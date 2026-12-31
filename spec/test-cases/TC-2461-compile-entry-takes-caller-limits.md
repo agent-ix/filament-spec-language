@@ -14,7 +14,7 @@ Verify `compile`. Scope: FR-869-AC-1, FR-869-AC-2.
 
 ## Test Procedure
 
-1. Compile a request file one byte over 1 MiB with the default limits and with `request_bytes` at its size; repeat FR-027-AC-13's `dependent_bytes` case.
+1. Compile a request file one byte over 8 MiB with the default limits and with `request_bytes` at its size; repeat FR-027-AC-13's `dependent_bytes` case.
 2. Compile a 6,000-deep parenthesis nest under the default limits and with `RequestOverrides::limits` raising `s1.nodes`; set `emit.output_bytes` one below the package length.
 
 ## Expected Results

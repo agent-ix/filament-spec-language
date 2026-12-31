@@ -119,11 +119,11 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, RunCause>;
-const REQUEST_BYTES: usize = 1_048_576;
+const REQUEST_BYTES: usize = 8_388_608;
 const TOTAL_BYTES: usize = 8_388_608;
 /// Published default of `dependent_bytes` (FR-026).
 const DEPENDENT_BYTES: usize = 268_435_456;
-const FILES: usize = 64;
+const FILES: usize = 16_384;
 
 fn request_integer_division(
     value: Option<serde_json::Value>,
@@ -201,6 +201,7 @@ pub struct RunLimits {
 }
 
 impl Default for RunLimits {
+    #[implements("FR-026-AC-9")]
     fn default() -> Self {
         Self {
             request_bytes: REQUEST_BYTES,
@@ -7661,6 +7662,7 @@ fn request_with_format<T: wire::RequestKind>(bytes: &[u8], format: WireFormat) -
     Ok(request)
 }
 
+#[implements("FR-026-AC-7", "FR-026-AC-8", "FR-027-AC-13")]
 fn check_file_count(counts: FileCounts) -> Result<()> {
     let mut remaining_files = FILES;
     for (category, requested) in [

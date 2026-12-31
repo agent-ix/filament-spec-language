@@ -1154,7 +1154,7 @@ fn package_member_refusals_precede_the_no_run_member_refusal() {
 
 /// FR-1047-AC-14: a program request's checks that read no file come first.
 #[test]
-#[trace("TC-3170", "FR-1047-AC-14")]
+#[trace("TC-3170", "FR-1047-AC-14", "FR-027-AC-13")]
 fn program_request_checks_precede_the_no_run_member_refusal() {
     let extension =
         json!({"authority": "example", "identity": "example:extension", "file": "e.json"});
@@ -1192,7 +1192,7 @@ fn program_request_checks_precede_the_no_run_member_refusal() {
 
         assert_comes_first(
             entry,
-            &with(program_request(), "libraries", complete_libraries(64)),
+            &with(program_request(), "libraries", complete_libraries(16_384)),
             "resource_exhausted",
             22,
             "selected files",

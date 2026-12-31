@@ -147,7 +147,7 @@ underscore spellings are unchanged; no `details.diagnostic` wrapper is added.
 | invalid UTF-8, BOM, NUL or a blank native label in selected source | unchanged FR-001 source/S0 diagnostic, exit 20, including original offered-source details |
 | request JSON at `request_bytes`, then one byte over | at the bound, run; over it, `resource_exhausted`, incomplete, exit 22, naming `request_bytes` and its configured value |
 | dependent file bytes including sources at `dependent_bytes`, then one byte over | at the bound, run; over it, `resource_exhausted`, incomplete, exit 22, naming `dependent_bytes` and its configured value |
-| valid request with 64 selected files across all roles, then add a 65th via `sources` | 64 runs; 65 gives `resource_exhausted`, incomplete, exit 22, naming the selected-file maximum 64 |
+| valid request with 16,384 selected files across all roles, then add a 16,385th via `sources` | 16,384 runs; 16,385 gives `resource_exhausted`, incomplete, exit 22, naming the selected-file maximum 16,384 |
 
 ## Expected Results
 

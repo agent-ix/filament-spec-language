@@ -32,8 +32,8 @@ Scope: FR-027-AC-2, FR-027-AC-3 and FR-027-AC-13.
    a request whose program source exceeds the fixed `dependent_bytes` ceiling.
 6. Compile a request whose program source and models are under the fixed
    `dependent_bytes` ceiling and whose one `libraries` source takes the total
-   one byte over it. Then compile a request selecting 64 small library sources
-   in addition to its program.
+   one byte over it. Then compile a request selecting 16,384 small library
+   sources in addition to its program (16,385 total selected files).
 
 Capture the process streams around every call. Tag the tests
 `#[trace("TC-105", "FR-027-AC-n")]` with the AC each backs: steps 1 and 2
@@ -57,6 +57,6 @@ AC-2, steps 3 to 5 AC-3, step 6 AC-13.
   ceiling, with no package bytes or option hint.
 - Step 6: the first settles `incomplete` with `resource_exhausted` (FR-026 Outputs), exit 22, naming `dependent_bytes`
   and its fixed maximum, with no package bytes or option hint; the second
-  settles `incomplete` with `resource_exhausted` (FR-026 Outputs), exit 22, with `selected files`, category `programs`, requested 65, maximum 64,
+  settles `incomplete` with `resource_exhausted` (FR-026 Outputs), exit 22, with `selected files`, category `programs`, requested 16,385, maximum 16,384,
   before reading a selected source.
 - No call writes a byte to stdout or stderr.

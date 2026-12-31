@@ -29,7 +29,7 @@ Scope: FR-026-AC-3 to FR-026-AC-5 and FR-026-AC-7.
 4. Call it with a request padded with trailing JSON whitespace to exactly
    `request_bytes` bytes and with one more byte; with dependent files totalling
    exactly `dependent_bytes` and with `dependent_bytes` one lower; and with a
-   request selecting 65 files.
+   request selecting 16,385 files.
 
 Capture the process streams around every call. Tag the tests
 `#[trace("TC-104", "FR-026-AC-n")]` with the AC each backs.

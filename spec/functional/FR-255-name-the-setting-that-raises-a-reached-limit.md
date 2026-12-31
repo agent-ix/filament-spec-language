@@ -185,7 +185,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `dependency.import_edges` | S4 source resolution | edge count | `DependencyLimits` import_edges | 16384 edges |
 | `dependency.source_bytes` | S4 source resolution | input bytes | `DependencyLimits` source_bytes | 16777216 bytes |
 | `identity.input_bytes` | identity encoding | input bytes | `AssemblyLimits` identity (`IdentityLimits` input_bytes), carried into checking, bundle linking and exploration keys | 16777216 bytes |
-| `replay.input_bytes` | replay envelope readers | input bytes | the replay readers' encoded-byte bound | 16777216 bytes |
+| `replay.input_bytes` | replay envelope readers | input bytes | the replay readers' encoded-byte bound | 67108864 bytes |
 | `format.output_bytes` | format | input bytes | `fsl_cst::format::FormatLimits` output_bytes | 1048576 bytes |
 | `render.output_bytes` | render | input bytes | `fsl_replay::RenderLimits` output_bytes | 16777216 bytes |
 | `i2.input_bytes` | I2 v2 reader | input bytes | the v2 read limits' artifact bytes | 16777216 bytes |
@@ -195,7 +195,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `i2.diagnostics` | I2 v2 reader | diagnostic count | the v2 read limits' diagnostics | 10000 diagnostics |
 | `i2.native_join_storage` | I2 v2 reader native identity join | logical storage | `V2ReadLimits.storage`; native-join budget storage | 16777216 logical units |
 | `i2.read_storage_bytes` | I2 v2 strict read | input bytes | `V2ReadLimits.read_storage_bytes`; strict-read native budget | 268435456 bytes |
-| `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 16777216 bytes |
+| `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 67108864 bytes |
 | `output.projected_nodes` | checked authoring output admission | projected node count | per-request projected-node admission bound | `TBD(measurement)` nodes |
 | `emit.use_location_work_units` | E4 consuming-use metadata producer | node visit count | `EmitLimits` and spine `PackageLimits` producer visits | 16777216 visits |
 | `emit.use_location_storage` | E4 consuming-use metadata producer | logical storage | `EmitLimits` and spine `PackageLimits` producer storage | 16777216 logical units |
@@ -219,7 +219,7 @@ S2 has no limit of its own (FR-257). `replay.input_bytes` bounds the replay
 request and envelope bytes themselves, so it is raised from the library and
 the CLI, and a request's own `stage_limits` does not carry it. A replay's
 input includes the emitted package it reads, so its default takes
-`emit.output_bytes`'s 16777216. A configurable
+`emit.output_bytes`'s 67108864. A configurable
 limit FSL adds later takes a name by the same rule and a row in this table.
 Another exception, besides the supplied-value ceilings of FR-277, is the
 monitor target's event rate, an exact fraction owned by FR-251 under the
@@ -263,7 +263,7 @@ Structural limits, storage limits and cancellation checkpoints still apply.
 `filament.checked-package/v2` package (FR-264 Behavior 5). `EmitLimits.output_bytes`
 is a required field with no `Default`, and every emit entry of `fsl-package`
 takes the `EmitLimits` value as an argument, so no emit path below the outer
-configuration is unbounded. The published table default 16777216 applies only
+configuration is unbounded. The published table default 67108864 applies only
 where the outer configuration supplies it: `PackageLimits::default()` of the
 compile lifecycle's E4 entry; no layer below that entry supplies one, and
 fixtures state explicit values. The bound is a `u64` allowance, used as given,
@@ -294,11 +294,10 @@ failure, checked-size overflow and original cancellation retain their
 distinct causes.
 
 The `export.*` settings bound one TLA+ or Lean export (FR-1015, FSpec FR-817).
-Their defaults are the compile lifecycle's: `export.output_bytes` takes
-`emit.output_bytes`'s 16777216, `export.nodes` takes `s3.nodes`'s 100000 and
-`export.steps` takes `s3.steps`'s 16777216, so a model the default
-compile emits also exports under the defaults, and a caller who raised a
-compile limit raises the matching export limit by the same rule. An export
+`export.output_bytes` remains 16777216, `export.nodes` takes `s3.nodes`'s
+100000 and `export.steps` takes `s3.steps`'s 16777216. These remain separate
+from the E4 compile output-byte default; a caller who raises a compile limit
+raises the matching export limit by the same rule. An export
 request sets them in its `export.limits` member by these names, and
 `fsl export` through `--limit`. Each is a `u64` allowance, used as given.
 
@@ -987,14 +986,14 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-17 | Both I2 storage settings accept 0 and `u64::MAX`. Zero refuses the relevant nonempty join or strict read on its first positive charge; `u64::MAX` admits it. | Test (TC-721) |
 | FR-255-AC-18 | For a fixed identity join whose measured logical storage is S, with earlier stages and other limits funded, S admits the join and S - 1 refuses naming `i2.native_join_storage`. | Test (TC-721) |
 | FR-255-AC-19 | A native join refused on a storage charge returns the common `StopRecord` with cause `storage-limit`, setting, bound and needed amount. The typed owner error retains the original locus. | Test (TC-721) |
-| FR-255-AC-20 | Setting `emit.output_bytes` through the emit limits' builder, a replay request's `stage_limits` and the settings operation changes only `EmitLimits.output_bytes` (`PackageLimits.output_bytes` of the compile lifecycle); `EmitLimits` has no `Default`, so a limits value built without an output-byte value does not compile and a fixture states an explicit value; the outer configuration's `PackageLimits::default()` supplies 16777216; and the setting accepts 0 and `u64::MAX`. | Test (TC-721) |
+| FR-255-AC-20 | Setting `emit.output_bytes` through the emit limits' builder, a replay request's `stage_limits` and the settings operation changes only `EmitLimits.output_bytes` (`PackageLimits.output_bytes` of the compile lifecycle); `EmitLimits` has no `Default`, so a limits value built without an output-byte value does not compile and a fixture states an explicit value; the outer configuration's `PackageLimits::default()` supplies 67108864; and the setting accepts 0 and `u64::MAX`. | Test (TC-721) |
 | FR-255-AC-21 | The settings operation given `explore.workers=4` returns caller limits whose `workers.explore` is 4, `workers.model_check` and `workers.statistical` are 1 and every limit is at its default; likewise `model_check.workers=2` and `statistical.workers=8`. Given `explore.workers=0` it returns a usage refusal naming the operand with cause `invalid_runtime_input`/`invalid-value`; given `explore.threads=4` it refuses an unknown setting. None of the three worker names appears in the engine limit table, and `explore.workers=2` leaves `explore.states` at 10000000. | Test (TC-720) |
-| FR-255-AC-22 | The settings operation lists `export.output_bytes`, `export.nodes` and `export.steps` with defaults 16777216, 100000 and 16777216, equal to the defaults of `emit.output_bytes`, `s3.nodes` and `s3.steps`; given `export.nodes=7` it changes only that export limit; and an export of FR-756-AC-1's counter under `export.steps` 1 stops `incomplete` naming `export.steps`, bound 1, exit 22. | Test (TC-2993) |
+| FR-255-AC-22 | The settings operation lists `export.output_bytes`, `export.nodes` and `export.steps` with defaults 16777216, 100000 and 16777216; given `export.nodes=7` it changes only that export limit; and an export of FR-756-AC-1's counter under `export.steps` 1 stops `incomplete` naming `export.steps`, bound 1, exit 22. | Test (TC-2993) |
 | FR-255-AC-23 | Native analyze probability items enforce their local `expansion.max_candidates` bound and each engine's other discrete stage counts independently. An analyze verification-plan `model_based_test` step with omitted candidate setting uses `AnalyzeLimits.expansion.max_candidates` 200000. No candidate count shares an allowance with clause or kernel visits. | Test |
 | FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. In particular, `s1.work_units` remains an operative caller limit for source parsing: command `--limit` and replay `stage_limits` apply its bound to S1 significant-token processing, and a reached bound reports the setting and configured count. When no caller value is supplied, the parser uses the table default. Monitor accepts `monitor.preparation_work_units` and `monitor.preparation_storage`; for a request with `target`, it requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. With a target, preparation visit exhaustion returns the common `StopRecord` with cause `search-limit`, setting, bound and needed count before reading records; storage exhaustion uses cause `storage-limit`. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
 | FR-255-AC-25 | An `analyze` request whose item states an engine limit in its own member (for example a `simulation` item with `max_steps` 5 or a probabilistic item with `limits.max_states` 5) and whose caller also passes that setting (`--limit simulation.max_steps=2`) is refused `invalid-request` naming the item and the setting, exit 20, with no item run; with the item silent, the caller's bound takes effect on the source route and the package route alike. | Test (TC-721) |
 | FR-255-AC-26 | For every setting-table row, setting its value to the maximum representable value of the bound's type is accepted and preserved unchanged by every entry point listed for that row; a setting above that type's maximum cannot be represented and is refused at the entry point's input boundary. No setting applies an additional configured ceiling. | Test (TC-720) |
-| FR-255-AC-27 | Given no setting, the settings operation returns `s1.tokens` 100000, `emit.output_bytes` 16777216, `zone_check.max_symbolic_states` 1048576, `zone_check.max_check_work` 10000000 and `analysis.retained_bytes` 4294967296. Given `analysis.retained_bytes=0` or `zone_check.max_check_work=0`, it returns a usage refusal naming the operand. | Test |
+| FR-255-AC-27 | Given no setting, the settings operation returns `s1.tokens` 100000, `emit.output_bytes` 67108864, `zone_check.max_symbolic_states` 1048576, `zone_check.max_check_work` 10000000 and `analysis.retained_bytes` 4294967296. Given `analysis.retained_bytes=0` or `zone_check.max_check_work=0`, it returns a usage refusal naming the operand. | Test |
 | FR-255-AC-28 | A setting bound of 3, charged one unit at a time by two parts of one item that share its allowance, admits the first three charges and refuses the fourth with bound 3, count 4 and the setting's name; the step the fourth charge would have paid for does not run. | Test |
 | FR-255-AC-29 | A refinement check (`check_refinement`) with a protocol binding, run with `analysis.retained_bytes=1`, stops at its first closure path, before that path is stored, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`. Two runs give equal outcomes. | Test |
 | FR-255-AC-30 | Replaying a protocol refinement step whose check needs at least three transitions, with the `ModelCheckLimits` the caller gives the replay holding `max_transitions` 2 (the protocol closures of the replay share that allowance), stops naming `max_transitions`, value 2 and setting `model_check.max_transitions`, and expands no third transition. | Test |
