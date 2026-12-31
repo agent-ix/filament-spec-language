@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Count and seek bounded map domains without building the candidate product.
 
-use filament_exact::{IeeeWidth, MapType, Value};
+use filament_exact::{FieldValue, IeeeWidth, MapType, Value};
 use fsl_foundation::walk::{Entered, Kids};
 use ix_trace_rs::implements;
 
@@ -9,7 +9,7 @@ use super::super::{EvalContext, ModelKeyExpansionError};
 
 use super::{
     combinations_selected, value_capacity, value_poll, value_push, ChoiceOrigins, Counted, Domain,
-    PastEnd, RankPath, Ranked, Ranking, Unranker,
+    PastEnd, RankPath, Ranked, Ranking, Space, Unranker,
 };
 
 impl Domain {
@@ -53,6 +53,19 @@ fn equality_ranks(
                 value_push(origins, &mut ranks, u128::from(bits))?;
             }
         }
+        (Domain::Int { lower, len }, Value::Integer(value)) => {
+            let lower = lower.to_i128()?;
+            let value = value.to_i128()?;
+            if value >= lower {
+                let rank = value.abs_diff(lower);
+                if rank < *len {
+                    value_push(origins, &mut ranks, rank)?;
+                }
+            }
+        }
+        (Domain::Space(space), value) => {
+            return space_equality_ranks(space, value, depth + 1, origins)
+        }
         (Domain::Reference(references), Value::Reference(value)) => {
             for (rank, reference) in references.iter().enumerate() {
                 value_poll(origins)?;
@@ -88,12 +101,7 @@ fn equality_ranks(
             if length < *min || length > *max {
                 return Some(ranks);
             }
-            let base = super::count_selected(
-                Counted::Domain(element),
-                &mut super::TextCache::default(),
-                &mut super::Counts::default(),
-                origins,
-            )?;
+            let base = rank_radix(Counted::Domain(element), origins)?;
             let mut prefix = 0_u128;
             for length in *min..length {
                 value_poll(origins)?;
@@ -102,17 +110,121 @@ fn equality_ranks(
             value_push(origins, &mut ranks, 0)?;
             for value in value.elements() {
                 let digits = equality_ranks(element, value, depth + 1, origins)?;
-                let mut next = value_capacity(origins, 0)?;
-                for rank in ranks {
-                    let rank = rank.checked_mul(base)?;
-                    for &digit in &digits {
-                        value_push(origins, &mut next, rank.checked_add(digit)?)?;
-                    }
-                }
-                ranks = next;
+                ranks = append_digits(ranks, &digits, base, origins)?;
             }
             for rank in &mut ranks {
                 *rank = rank.checked_add(prefix)?;
+            }
+        }
+        _ => return None,
+    }
+    Some(ranks)
+}
+
+fn rank_radix(counted: Counted<'_>, origins: &mut ChoiceOrigins<'_, '_, '_>) -> Option<u128> {
+    super::count_selected(
+        counted,
+        &mut super::TextCache::default(),
+        &mut super::Counts::new(),
+        origins,
+    )
+}
+
+fn append_digits(
+    prefixes: Vec<u128>,
+    digits: &[u128],
+    radix: u128,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<Vec<u128>> {
+    let mut ranks = value_capacity(origins, 0)?;
+    for prefix in prefixes {
+        value_poll(origins)?;
+        let offset = prefix.checked_mul(radix)?;
+        for &digit in digits {
+            value_push(origins, &mut ranks, offset.checked_add(digit)?)?;
+        }
+    }
+    Some(ranks)
+}
+
+fn space_equality_ranks(
+    space: &Space,
+    value: &Value,
+    depth: u8,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<Vec<u128>> {
+    value_poll(origins)?;
+    if depth >= 64 {
+        return None;
+    }
+    let mut ranks = value_capacity(origins, 0)?;
+    match (space, value) {
+        (Space::Plain(domain), value) => return equality_ranks(domain, value, depth + 1, origins),
+        (Space::Enum(values), Value::Enum(value)) => {
+            for (rank, candidate) in values.iter().enumerate() {
+                value_poll(origins)?;
+                if matches!(candidate, Value::Enum(candidate) if candidate == value) {
+                    value_push(origins, &mut ranks, rank as u128)?;
+                }
+            }
+        }
+        (
+            Space::Composite {
+                declaration,
+                fields,
+                order,
+                ..
+            },
+            Value::Composite(value),
+        ) if declaration == value.declaration() && fields.len() == value.slots().len() => {
+            value_push(origins, &mut ranks, 0)?;
+            for &slot in order {
+                let (optional, field) = fields.get(slot)?;
+                let radix = rank_radix(Counted::Space(field), origins)?
+                    .saturating_add(u128::from(*optional));
+                ranks = match value.slots().get(slot)? {
+                    FieldValue::Absent if *optional => append_digits(ranks, &[0], radix, origins)?,
+                    FieldValue::Present(value) => {
+                        let mut digits = space_equality_ranks(field, value, depth + 1, origins)?;
+                        if *optional {
+                            for digit in &mut digits {
+                                *digit = digit.checked_add(1)?;
+                            }
+                        }
+                        append_digits(ranks, &digits, radix, origins)?
+                    }
+                    FieldValue::Absent | FieldValue::Null => return Some(Vec::new()),
+                };
+            }
+        }
+        (Space::Union(members), Value::Union(value)) => {
+            let mut member_offset = 0_u128;
+            for (member, positions) in members {
+                value_poll(origins)?;
+                if member == value.member() {
+                    if positions.len() != value.payload().len() {
+                        return None;
+                    }
+                    value_push(origins, &mut ranks, 0)?;
+                    for (position, value) in positions.iter().zip(value.payload()) {
+                        let digits = space_equality_ranks(position, value, depth + 1, origins)?;
+                        ranks = append_digits(
+                            ranks,
+                            &digits,
+                            rank_radix(Counted::Space(position), origins)?,
+                            origins,
+                        )?;
+                    }
+                    for rank in &mut ranks {
+                        *rank = rank.checked_add(member_offset)?;
+                    }
+                    break;
+                }
+                let mut width = 1_u128;
+                for position in positions {
+                    width = width.checked_mul(rank_radix(Counted::Space(position), origins)?)?;
+                }
+                member_offset = member_offset.checked_add(width)?;
             }
         }
         _ => return None,
