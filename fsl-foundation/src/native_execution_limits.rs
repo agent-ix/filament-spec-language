@@ -4,7 +4,6 @@
 use alloc::vec::Vec;
 use ix_trace_rs::implements;
 
-use crate::stop_record::{StopCause, StopRecord, StopUnit};
 use crate::{Setting, SettingLimits};
 
 /// The native consumer's independently configurable resident capacities.
@@ -104,105 +103,6 @@ impl Default for NativeExecutionLimitsV1 {
                 .expect("native resident settings have finite defaults");
         }
         limits
-    }
-}
-
-impl NativeExecutionLimitsV1 {
-    /// Check the total resident demand before retaining an allocation.
-    ///
-    /// # Errors
-    /// Returns the typed stop for the setting whose capacity is too small.
-    #[implements("FR-1070-AC-15", "FR-255-AC-83")]
-    pub fn admit(mut self, resource: NativeExecutionLimit, demand: u128) -> Result<(), StopRecord> {
-        let bound = *resource.field(&mut self);
-        if demand <= u128::from(bound) {
-            return Ok(());
-        }
-        let (cause, unit) = match resource {
-            NativeExecutionLimit::CandidateTileRows
-            | NativeExecutionLimit::StagedOutputSlots
-            | NativeExecutionLimit::ParentTaskDescriptors => {
-                (StopCause::SearchLimit, StopUnit::Count)
-            }
-            NativeExecutionLimit::CandidateTileBytes
-            | NativeExecutionLimit::StagedOutputBytes
-            | NativeExecutionLimit::MergeWorkspaceBytes => {
-                (StopCause::StorageLimit, StopUnit::Bytes)
-            }
-        };
-        Err(
-            StopRecord::named_limit(cause, resource.setting().name(), bound, demand, unit)
-                .expect("a native execution stop names a registered capacity"),
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::stop_record::{portable_setting, StopNeeded};
-    use filament_exact::Needed;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-1070-AC-15", "FR-255-AC-83")]
-    fn native_execution_limits_admit_exact_demand_and_type_each_adjacent_stop() {
-        let resources = [
-            (
-                NativeExecutionLimit::CandidateTileRows,
-                StopCause::SearchLimit,
-                StopUnit::Count,
-            ),
-            (
-                NativeExecutionLimit::CandidateTileBytes,
-                StopCause::StorageLimit,
-                StopUnit::Bytes,
-            ),
-            (
-                NativeExecutionLimit::StagedOutputSlots,
-                StopCause::SearchLimit,
-                StopUnit::Count,
-            ),
-            (
-                NativeExecutionLimit::StagedOutputBytes,
-                StopCause::StorageLimit,
-                StopUnit::Bytes,
-            ),
-            (
-                NativeExecutionLimit::MergeWorkspaceBytes,
-                StopCause::StorageLimit,
-                StopUnit::Bytes,
-            ),
-            (
-                NativeExecutionLimit::ParentTaskDescriptors,
-                StopCause::SearchLimit,
-                StopUnit::Count,
-            ),
-        ];
-        for (resource, cause, unit) in resources {
-            let setting = resource.setting();
-            let mut limits = NativeExecutionLimitsV1::default();
-            assert!(limits.set_bound(setting, 5));
-            assert_eq!(limits.admit(resource, 5), Ok(()));
-            let stop = limits.admit(resource, 6).expect_err("six exceeds five");
-            assert_eq!(stop.setting, Some(setting.name()));
-            assert_eq!(stop.cause, cause);
-            assert_eq!(stop.bound, Some(5));
-            assert_eq!(
-                stop.needed,
-                Some(StopNeeded {
-                    amount: Needed::Exact(6),
-                    unit
-                })
-            );
-            assert_eq!(stop.position, None);
-            assert_eq!(
-                portable_setting(stop.cause, stop.setting, stop.bound, stop.needed),
-                Ok(Some(setting.name())),
-            );
-            assert!(limits.set_bound(setting, 0));
-            assert_eq!(limits.admit(resource, 0), Ok(()));
-        }
     }
 }
 

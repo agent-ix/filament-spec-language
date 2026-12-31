@@ -1869,6 +1869,52 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-255-AC-83")]
+    fn native_execution_limits_omitted_at_routed_monitor_request_boundary() {
+        use super::*;
+        use fsl_foundation::native_execution_limits::NativeExecutionLimit;
+        use fsl_foundation::SettingLimits;
+
+        let mut request = serde_json::from_value(json!({
+            "models": [],
+            "program": {"source": {
+                "file": "unit.native",
+                "authority": "test",
+                "identity": "test:unit",
+                "document": "Unit",
+                "formal_revision": 1
+            }},
+            "items": [{"claim": "Safe"}]
+        }))
+        .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let mut intake = super::super::intake(directory.path(), FileCounts::default()).unwrap();
+        let caller = CommandLimits::monitor(MonitorPreparationLimits {
+            work: 16_777_216,
+            storage: 268_435_456,
+        });
+        let routed = read_routed(
+            &mut intake,
+            &mut request,
+            &caller,
+            false,
+            false,
+            fsl_foundation::evidence::EvidenceMode::default(),
+        )
+        .expect("routed monitor item request builds")
+        .expect("the request includes a routed item");
+        let expected: Vec<_> = NativeExecutionLimit::SETTINGS
+            .into_iter()
+            .zip([4096, 268435456, 1024, 268435456, 67108864, 512])
+            .collect();
+        let engines = routed.limits.engines;
+        assert!(expected
+            .iter()
+            .all(|(setting, _)| engines.get(*setting).is_none()));
+        assert_eq!(engines.native_execution_limits().bounds(), expected);
+    }
+
+    #[test]
     #[trace("FR-644-AC-37")]
     fn batch_records_each_inherit_the_full_finite_window() {
         use super::*;

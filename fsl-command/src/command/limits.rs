@@ -405,10 +405,9 @@ impl CommandLimits {
             return false;
         }
         if NativeExecutionLimit::SETTINGS.contains(&setting) {
-            return matches!(
-                operation,
-                LimitedOperation::Analyze | LimitedOperation::Monitor
-            );
+            // The shared settings resolver recognizes these settings. Command
+            // overrides require a search that enforces these capacities.
+            return false;
         }
         if matches!(
             setting,
@@ -821,7 +820,10 @@ mod tests {
     fn default_engine_names() -> Vec<&'static str> {
         ENGINE_SETTINGS
             .iter()
-            .filter(|setting| setting.default_bound().is_some())
+            .filter(|setting| {
+                setting.default_bound().is_some()
+                    && !NativeExecutionLimit::SETTINGS.contains(setting)
+            })
             .map(|setting| setting.name())
             .collect()
     }
@@ -903,43 +905,21 @@ mod tests {
 
     #[test]
     #[trace("FR-255-AC-83")]
-    fn native_execution_limits_settings_resolve_only_the_named_field() {
-        use fsl_analyze::analyze::DeadlineSupply;
-        use fsl_foundation::native_execution_limits::NativeExecutionLimitsV1;
+    fn native_execution_limits_settings_are_unavailable_to_current_commands() {
+        use crate::command::{accepted_settings, RunRoute};
 
-        let default = NativeExecutionLimitsV1 {
-            candidate_tile_rows: 4096,
-            candidate_tile_bytes: 268435456,
-            staged_output_slots: 1024,
-            staged_output_bytes: 268435456,
-            merge_workspace_bytes: 67108864,
-            parent_task_descriptors: 512,
-        };
-        let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        for caller in [CommandLimits::analyze(), monitor()] {
-            let mut omitted = published;
-            caller.apply_to_analyze(&mut omitted);
-            assert_eq!(omitted.engines.native_execution_limits(), default);
+        for (route, caller) in [
+            (RunRoute::Analyze, CommandLimits::analyze()),
+            (RunRoute::Monitor, monitor()),
+            (RunRoute::Replay, CommandLimits::replay()),
+        ] {
+            let listed = accepted_settings(route);
             for setting in NativeExecutionLimit::SETTINGS {
                 let mut caller = caller.clone();
-                caller
-                    .set(setting, 0)
-                    .expect("settings operation accepts zero");
-                let mut selected = published;
-                caller.apply_to_analyze(&mut selected);
-                let effective = selected.engines.native_execution_limits().bounds();
-                for ((actual_setting, actual), (field, expected)) in
-                    effective.into_iter().zip(default.bounds())
-                {
-                    assert_eq!(actual_setting, field);
-                    assert_eq!(actual, if field == setting { 0 } else { expected });
-                }
-                if caller.operation == LimitedOperation::Monitor {
-                    assert_eq!(
-                        caller.require_no_routed_only().unwrap_err().setting,
-                        setting
-                    );
-                }
+                assert!(!listed.contains(&setting));
+                let unavailable = caller.set(setting, 0).unwrap_err();
+                assert_eq!(unavailable.operation, caller.operation);
+                assert_eq!(unavailable.setting, setting);
             }
         }
     }
@@ -950,9 +930,6 @@ mod tests {
         use fsl_replay_base::limits::spine_limits::StageLimitsExt;
 
         for setting in NativeExecutionLimit::SETTINGS {
-            let unavailable = CommandLimits::replay().set(setting, 0).unwrap_err();
-            assert_eq!(unavailable.operation, LimitedOperation::Replay);
-            assert_eq!(unavailable.setting, setting);
             let rejected = <fsl_replay::StageLimits as StageLimitsExt>::decode(
                 BTreeMap::from([(setting.name().to_owned(), 0)]),
                 false,

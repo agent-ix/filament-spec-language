@@ -9,7 +9,6 @@ use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
 use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSelection};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::provider::ProviderOptions;
-use fsl_foundation::native_execution_limits::NativeExecutionLimit;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{CertificationPolicy, HandoffSupply};
@@ -385,13 +384,6 @@ impl<'a> AnalyzeInputs<'a> {
         if reached.setting == Some(Setting::ModelCheckSpillMemoryCeilingBytes.name()) {
             return validate_spill_ceiling(&self.limits, search, reached.bound.unwrap_or(0));
         }
-        if let Some(setting) = reached
-            .setting
-            .and_then(Setting::from_name)
-            .filter(|setting| NativeExecutionLimit::SETTINGS.contains(setting))
-        {
-            return validate_native_execution_limit(&self.limits, search, setting, reached.bound);
-        }
         // A request's `limits` member is keyed by the limit's short name, the
         // last segment of its setting.
         let limit = reached
@@ -723,29 +715,6 @@ impl<'a> AnalyzeInputs<'a> {
     }
 }
 
-/// Check that a persisted native capacity stop records the effective bound.
-#[implements("FR-255-AC-83")]
-fn validate_native_execution_limit(
-    limits: &AnalyzeLimits,
-    search: bool,
-    setting: Setting,
-    bound: Option<u64>,
-) -> Result<(), super::persisted::AnalyzeReadError> {
-    use super::persisted::AnalyzeReadError;
-
-    if !search {
-        return Err(AnalyzeReadError::Unsupported("/items/request"));
-    }
-    let expected = limits
-        .engines
-        .get(setting)
-        .or_else(|| setting.default_bound());
-    if bound != expected {
-        return Err(AnalyzeReadError::Context("/items/record/cause/value"));
-    }
-    Ok(())
-}
-
 #[derive(Serialize, FixedShape)]
 struct Content<'a> {
     authority: &'a str,
@@ -1007,21 +976,6 @@ mod spill_ceiling_tests {
     use super::super::persisted::AnalyzeReadError;
     use super::*;
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-255-AC-83")]
-    fn native_execution_limits_read_back_the_effective_bound() {
-        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        for setting in NativeExecutionLimit::SETTINGS {
-            let default = setting.default_bound().expect("published capacity");
-            validate_native_execution_limit(&limits, true, setting, Some(default)).unwrap();
-            assert!(validate_native_execution_limit(&limits, false, setting, Some(default)).is_err());
-            assert!(validate_native_execution_limit(&limits, true, setting, None).is_err());
-            assert!(limits.engines.set(setting, 7));
-            assert!(validate_native_execution_limit(&limits, true, setting, Some(default)).is_err());
-            validate_native_execution_limit(&limits, true, setting, Some(7)).unwrap();
-        }
-    }
 
     #[test]
     #[trace("FR-621-AC-34")]
