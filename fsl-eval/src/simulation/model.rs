@@ -1959,6 +1959,8 @@ pub struct NativeKernelPreparationStopped;
 /// Native provider compilation failure, distinct from a preparation stop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeKernelCompileError {
+    /// Predicate code is already installed for this relation and its original limits.
+    AlreadyPrepared,
     /// The host execution target could not be initialized.
     Target,
     /// The complete admitted IR could not be represented consistently.

@@ -39,8 +39,13 @@ pub(super) struct Compiled {
 #[derive(Clone)]
 pub(super) enum Evaluated {
     Export(ExportDecline),
+    InvocationBindings,
     AwaitingCompiler { site: usize, integer_bits: u64 },
     ProviderDeclined,
+}
+
+pub(super) fn invocation_bindings() -> Selection {
+    PreparedPredicate::Evaluated(Evaluated::InvocationBindings)
 }
 
 pub(super) type Selection = PreparedPredicate<Direct, Compiled, Evaluated>;
@@ -261,6 +266,7 @@ pub(super) fn capability(selection: &Selection) -> PredicateCapability<'_> {
                 Evaluated::Export(ExportDecline::ValueLimits(locus)) => {
                     PredicateDecline::ValueLimits(locus)
                 }
+                Evaluated::InvocationBindings => PredicateDecline::InvocationBindings,
                 Evaluated::AwaitingCompiler { .. } => PredicateDecline::CompilerUnavailable,
                 Evaluated::ProviderDeclined => PredicateDecline::ProviderDeclined,
             })
@@ -297,7 +303,7 @@ pub(super) fn read(
                 .ok_or_else(|| stop(BROKEN))?
                 .evaluate(code.entry, parent.bytes(), current.bytes())
                 .map(Some)
-                .map_err(|_| stop(BROKEN))
+                .map_err(ExpansionFailure::NativePredicateProvider)
         }
         PreparedPredicate::Evaluated(_) => Ok(None),
     }

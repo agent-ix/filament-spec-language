@@ -3,8 +3,11 @@
 
 use std::sync::Arc;
 
+use filament_checked::key::DeclarationKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+
 use super::native_ir::{NativeIrUnsupported, NativeModelIr, NativeObservation, NativeSourceLocus};
-use super::NativeKernelProviderFailure;
+use super::{BoundOperationClause, NativeKernelProviderFailure};
 
 /// A checked receiver and clause at one exact evaluation phase.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,6 +66,20 @@ pub enum PredicateCapability<'a> {
     Evaluated(PredicateDecline<'a>),
 }
 
+/// The original checked occurrence served by a prepared predicate.
+#[derive(Clone, Copy)]
+pub enum PredicateOccurrence<'a> {
+    /// Named state clause, including on-operation pre- and postconditions.
+    State(&'a OccurrenceKey),
+    /// A requires or ensures clause from the effective operation's contract.
+    Operation {
+        /// Checked operation to which the contract applies.
+        application: &'a DeclarationKey,
+        /// The original declaration, including its kind and position.
+        clause: BoundOperationClause<'a>,
+    },
+}
+
 /// Why an executable predicate entry was not selected.
 #[derive(Clone, Copy, Debug)]
 pub enum PredicateDecline<'a> {
@@ -70,6 +87,10 @@ pub enum PredicateDecline<'a> {
     Unsupported(NativeIrUnsupported, &'a NativeSourceLocus),
     /// Checked export would exceed an ordinary value limit.
     ValueLimits(&'a NativeSourceLocus),
+    /// The invocation carries argument or result values that the scalar route does not bind.
+    InvocationBindings,
+    /// The declaration contract requires evaluation in its original checked world.
+    DeclarationContract,
     /// No compiler has prepared an entry for the site.
     CompilerUnavailable,
     /// The compiler declined this checked site.

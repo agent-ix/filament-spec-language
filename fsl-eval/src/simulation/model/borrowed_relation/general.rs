@@ -14,7 +14,10 @@ use fsl_eval_kernel::row_view::{RowBuffer, RowObject, ValueRef};
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
-use super::super::native_ir::{NativeIrNodeIdentity, NativeIrUnsupported, NativeSourceLocus};
+use super::super::native_ir::{
+    NativeIrNodeIdentity, NativeIrUnsupported, NativeObservation, NativeSourceLocus,
+};
+use super::super::predicate_kernel::{PredicateCapability, PredicateDecline, PredicateOccurrence};
 use super::super::{
     clock_domain::construction_stop,
     contracts,
@@ -31,6 +34,7 @@ use super::{
     TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::{ChoiceGroupEvent, PreparedAction, RowLayout};
+use crate::value::OperationClause;
 
 mod lowering;
 use super::NativeIrExportError;
@@ -57,7 +61,14 @@ struct PreparedApplication<'s> {
     radices: Vec<u128>,
     binding_count: usize,
     creation_slots: Vec<CreationSlot>,
+    declaration_predicates: EvaluatedOperationPredicates<'s>,
     implementation: PreparedAction<InterpretedFrame<'s>, lowering::LoweredFrame<'s>>,
+}
+
+/// Declaration predicates retain the original checked world and binder order.
+struct EvaluatedOperationPredicates<'s> {
+    requires: &'s [OperationClause<'s>],
+    ensures: &'s [OperationClause<'s>],
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +102,42 @@ struct CreationSlot {
 }
 
 impl<'s> PreparedActions<'s> {
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn visit_declared_predicates(
+        &self,
+        mut visit: impl FnMut(
+            PredicateOccurrence<'_>,
+            &ObjectReference,
+            NativeObservation,
+            PredicateCapability<'_>,
+        ),
+    ) {
+        for action in &self.actions {
+            for (phase, clauses) in [
+                (
+                    NativeObservation::Pre,
+                    action.declaration_predicates.requires,
+                ),
+                (
+                    NativeObservation::Post,
+                    action.declaration_predicates.ensures,
+                ),
+            ] {
+                for &clause in clauses {
+                    visit(
+                        PredicateOccurrence::Operation {
+                            application: &action.application.key,
+                            clause: clause.into(),
+                        },
+                        &action.receiver,
+                        phase,
+                        PredicateCapability::Evaluated(PredicateDecline::DeclarationContract),
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) fn compiled_count(&self) -> usize {
         self.actions
             .iter()
@@ -306,6 +353,10 @@ impl<'s> PreparedApplication<'s> {
             radices,
             binding_count,
             creation_slots,
+            declaration_predicates: EvaluatedOperationPredicates {
+                requires: &application.clauses.requires,
+                ensures: &application.clauses.ensures,
+            },
             implementation,
         }))
     }
@@ -1435,26 +1486,30 @@ fn evaluate(
     let action = invocation.action;
     let bound = &action.application.clauses;
     let (entries, indices, declarations) = if pre {
-        (&system.clauses.preconditions, &bound.pre, &bound.requires)
+        (
+            &system.clauses.preconditions,
+            &bound.pre,
+            action.declaration_predicates.requires,
+        )
     } else {
-        (&system.clauses.postconditions, &bound.post, &bound.ensures)
+        (
+            &system.clauses.postconditions,
+            &bound.post,
+            action.declaration_predicates.ensures,
+        )
     };
     let mut verdict = Verdict::True;
     for &index in indices {
-        let prepared = if invocation.arguments.is_empty() && result.is_none() {
-            relation.predicates.read_operation(
-                system,
-                &relation.layout,
-                index,
-                action.object,
-                &action.receiver,
-                observations,
-                pre,
-                eval,
-            )?
-        } else {
-            None
-        };
+        let prepared = relation.predicates.read_operation(
+            system,
+            &relation.layout,
+            index,
+            action.object,
+            &action.receiver,
+            observations,
+            pre,
+            eval,
+        )?;
         let next = match prepared {
             Some(verdict) => verdict,
             None => {

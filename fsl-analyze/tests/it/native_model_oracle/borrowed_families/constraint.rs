@@ -5,16 +5,21 @@
 use crate::route::TestRoot;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    predicate_kernel::{PredicateCapability, PredicateDecline},
+    predicate_kernel::{
+        CompiledPredicateKernel, NativeCompiledPredicates, NativePredicateBatch,
+        PredicateCapability, PredicateDecline, PredicateOccurrence,
+    },
     ModelSystem, NativeKernelPreparationMeter, NativeKernelPreparationStopped, PredicateReading,
 };
 use fsl_eval::simulation::runtime_contract::{ExpansionEvent, ObservationPhase, SuccessorSink};
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionFailure, NativeObservation, NativeParentOrdinal, TransitionSystem,
+    ConstraintValue, ExpansionFailure, NativeKernelCompileError, NativeKernelCompiler,
+    NativeKernelProviderFailure, NativeModelIr, NativeObservation, NativeParentOrdinal,
+    NativeSuccessorKernel, TransitionSystem,
 };
 use ix_trace_rs::trace;
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::Ordering, Arc};
 
 struct Meter;
 
@@ -25,6 +30,22 @@ impl NativeKernelPreparationMeter for Meter {
 
     fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
         Ok(())
+    }
+}
+
+struct ZeroCode;
+
+impl NativeKernelPreparationMeter for ZeroCode {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        if bytes == 0 {
+            Ok(())
+        } else {
+            Err(NativeKernelPreparationStopped)
+        }
     }
 }
 
@@ -169,6 +190,9 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
             if phase != NativeObservation::Current {
                 return;
             }
+            let PredicateOccurrence::State(occurrence) = occurrence else {
+                panic!("current predicates must belong to an original state clause")
+            };
             match capability {
                 PredicateCapability::Direct => direct += 1,
                 PredicateCapability::Compiled => compiled += 1,
@@ -291,11 +315,10 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
 }
 
 #[test]
-#[trace("FR-1097-AC-10")]
+#[trace("FR-1070-AC-7", "FR-1070-AC-9", "FR-1097-AC-10")]
 fn compiled_predicate_checks_the_observation_value_limits() {
     use crate::graph_world::counter_kernel_world;
     use fsl_foundation::stop_record::StopCause;
-    use std::sync::Arc;
 
     let world = counter_kernel_world(
         "",
@@ -315,7 +338,15 @@ fn compiled_predicate_checks_the_observation_value_limits() {
         .borrowed_relation(initial, "Safe", &mut ctx)
         .unwrap()
         .unwrap();
+    assert_eq!(
+        relation.compile(&mut ZeroCode),
+        Err(NativeKernelCompileError::PreparationStopped),
+    );
     assert!(relation.compile(&mut Meter).unwrap().unwrap().predicates > 0);
+    assert_eq!(
+        relation.compile(&mut ZeroCode),
+        Err(NativeKernelCompileError::AlreadyPrepared),
+    );
     let ordinary = system
         .interpreted_borrowed_relation(initial, "Safe", &mut ctx)
         .unwrap()
@@ -344,6 +375,233 @@ fn compiled_predicate_checks_the_observation_value_limits() {
         .unwrap()
         .unwrap());
     assert_eq!(probe.compiled_predicates.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1097-AC-10")]
+fn declaration_contracts_and_predicates_with_arguments_bind_exactly() {
+    use crate::graph_world::{Field, Model, Object, Operation, World};
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::runtime_contract::{ActionKernel, ExpansionScratch};
+    use serde_json::{json, Value as Json};
+
+    let model = Model {
+        package: "test/counter",
+        alias: "C",
+        object: "Counter",
+        population: "counters",
+        symmetric: false,
+        fields: vec![Field {
+            name: "value",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "inc",
+            modifies: &["value"],
+        }],
+    };
+    let mut document: Json = serde_json::from_slice(&model.document()).unwrap();
+    let object = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    let source = object["operations"][0]["origin"]["source"].clone();
+    object["operations"][0]["params"] = json!([{
+        "identity": "ix://test/counter/Counter/inc/enable",
+        "name": "enable",
+        "typeRef": fsl_bench::world::BOOLEAN,
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": source},
+    }]);
+    object["operations"][0]["pre"] = json!(["Gate"]);
+    object["operations"][0]["post"] = json!(["Written"]);
+    object["clauses"] = json!([
+        {
+            "identity": "ix://test/counter/Counter/Gate", "clauseId": "Gate",
+            "language": "filament", "text": "enable",
+            "origin": {"source": source}, "sourceSpan": source
+        },
+        {
+            "identity": "ix://test/counter/Counter/Written", "clauseId": "Written",
+            "language": "filament", "text": "self.value = 1",
+            "origin": {"source": source}, "sourceSpan": source
+        }
+    ]);
+    let counters: [Object<'_>; 1] = [("c", &[("value", 0)])];
+    let world = World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        "",
+        "pre Ready using v on C::Counter::inc { self.value = 0 }
+         post Changed using v on C::Counter::inc { self.value = 1 }
+         invariant Safe using v on C::Counter at current { self.value <= 1 }",
+        &[&counters],
+        CheckMode::Linked,
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut request = world.subject(&["c"]).simulation;
+    request.input = request
+        .input
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(request, &mut ctx).unwrap();
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let mut relation = system
+        .borrowed_relation(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(relation.compile(&mut Meter).unwrap().unwrap().predicates, 1);
+    let mut state = Vec::new();
+    let mut declarations = Vec::new();
+    relation.visit_predicate_capabilities(|occurrence, _, phase, capability| {
+        if phase == NativeObservation::Current {
+            return;
+        }
+        match occurrence {
+            PredicateOccurrence::State(_) => {
+                assert!(matches!(
+                    capability,
+                    PredicateCapability::Evaluated(PredicateDecline::InvocationBindings)
+                ));
+                state.push(phase);
+            }
+            PredicateOccurrence::Operation { .. } => {
+                assert!(matches!(
+                    capability,
+                    PredicateCapability::Evaluated(PredicateDecline::DeclarationContract)
+                ));
+                declarations.push(phase);
+            }
+        }
+    });
+    assert_eq!(state, [NativeObservation::Pre, NativeObservation::Post]);
+    assert_eq!(state, declarations);
+    let ordinary = system.successors(initial, &mut ctx).unwrap();
+    let [(_, expected)] = ordinary.successors.as_slice() else {
+        panic!("the declaration guard enables only the true argument")
+    };
+    let parent = NativeParentOrdinal(0);
+    let mut capture = super::Capture {
+        relation: &relation,
+        parent,
+        edges: Vec::new(),
+        parent_findings: Vec::new(),
+    };
+    relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation.context(parent, row).unwrap();
+            relation
+                .expand(
+                    row,
+                    &context,
+                    &mut ctx,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut capture,
+                )
+                .unwrap();
+        })
+        .unwrap();
+    let [edge] = capture.edges.as_slice() else {
+        panic!("the prepared guards must preserve the declared contract")
+    };
+    let expected = system.pack_state(expected, &ctx).unwrap().unwrap();
+    let key = expected
+        .with_row_view(|row| relation.canonical_key_bytes(row, &mut ctx))
+        .unwrap()
+        .unwrap();
+    assert_eq!(edge.post_key, key);
+}
+
+#[derive(Debug)]
+struct FaultingProvider(NativeKernelProviderFailure);
+
+struct FaultingPredicate {
+    batch: Arc<NativePredicateBatch>,
+    failure: NativeKernelProviderFailure,
+}
+
+impl CompiledPredicateKernel for FaultingPredicate {
+    fn binds(&self, batch: &Arc<NativePredicateBatch>, entry: usize, site: usize) -> bool {
+        Arc::ptr_eq(batch, &self.batch) && entry == site && site < self.batch.sites.len()
+    }
+
+    fn evaluate(&self, _: usize, _: &[u8], _: &[u8]) -> Result<bool, NativeKernelProviderFailure> {
+        Err(self.failure)
+    }
+}
+
+impl NativeKernelCompiler for FaultingProvider {
+    fn compile_predicates(
+        &self,
+        batch: Arc<NativePredicateBatch>,
+        _: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
+        Ok(Some(NativeCompiledPredicates {
+            batch: Arc::clone(&batch),
+            entries: (0..batch.sites.len()).map(Some).collect(),
+            predicates: Box::new(FaultingPredicate {
+                batch,
+                failure: self.0,
+            }),
+        }))
+    }
+
+    fn compile(
+        &self,
+        _: Arc<NativeModelIr>,
+        _: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
+        panic!("this fixture prepares predicate code only")
+    }
+}
+
+#[test]
+#[trace("FR-1097-AC-10")]
+fn compiled_predicate_provider_failure_is_distinct_from_a_false_reading() {
+    let world = crate::graph_world::counter_kernel_world(
+        "",
+        "invariant AFalse using v on C::Counter at current { false }
+         invariant Safe using v on C::Counter at current { self.value <= 3 }",
+    );
+    for failure in [
+        NativeKernelProviderFailure::Allocation,
+        NativeKernelProviderFailure::Backend,
+        NativeKernelProviderFailure::MalformedOutput,
+        NativeKernelProviderFailure::ScratchBoundUnknown,
+    ] {
+        let root = TestRoot::new();
+        let mut ctx = root.exec();
+        let mut request = world.subject(&["c"]).simulation;
+        request.input = request
+            .input
+            .with_native_kernel_compiler(Arc::new(FaultingProvider(failure)));
+        let system = ModelSystem::new(request, &mut ctx).unwrap();
+        let initial = &system.initial_states(&ctx).unwrap()[0];
+        let mut relation = system
+            .borrowed_relation(initial, "Safe", &mut ctx)
+            .unwrap()
+            .unwrap();
+        relation.compile(&mut Meter).unwrap().unwrap();
+        let mut readings = Vec::new();
+        let stopped = relation
+            .root()
+            .with_row_view(|row| {
+                let observation = relation.context(NativeParentOrdinal(0), row).unwrap();
+                relation.visit_predicates(row, &observation, &mut ctx, |_, _, reading| {
+                    readings.push(reading);
+                    Ok(())
+                })
+            })
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(readings.as_slice(), [PredicateReading::False]));
+        assert_eq!(stopped, ExpansionFailure::NativePredicateProvider(failure));
+    }
 }
 
 struct CheckSuccessor<'a, 's, 'm>(super::Capture<'a, 's, 'm>);

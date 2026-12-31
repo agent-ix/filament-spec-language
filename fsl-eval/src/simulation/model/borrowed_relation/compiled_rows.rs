@@ -22,6 +22,7 @@ impl BorrowedRelation<'_, '_> {
 
     /// Install optional predicate code on the individually prepared sites.
     /// Action lowering is already bound to each effective application.
+    /// After code is installed, another compilation request is refused.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
     pub fn compile(
         &mut self,

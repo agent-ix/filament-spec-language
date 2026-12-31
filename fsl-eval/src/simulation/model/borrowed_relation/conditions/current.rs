@@ -12,7 +12,9 @@ use ix_trace_rs::implements;
 use super::super::super::{
     contracts::{verdict, ClauseEvaluationVerdict},
     native_ir::{NativeIrExportError, NativeObservation},
-    predicate_kernel::{CompiledPredicateKernel, NativePredicateBatch, PredicateCapability},
+    predicate_kernel::{
+        CompiledPredicateKernel, NativePredicateBatch, PredicateCapability, PredicateOccurrence,
+    },
     state_predicate::reading_from_verdict,
     ClauseInfo, ClauseOutcome, ConstraintValue, ModelFinding, ModelSystem,
     NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter, PackedLayout,
@@ -170,11 +172,15 @@ impl CurrentPredicates {
         })
     }
 
+    #[implements("FR-1070-AC-9", "FR-1097-AC-10")]
     pub(in super::super) fn compile(
         &mut self,
         compiler: Option<&dyn NativeKernelCompiler>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<usize, NativeKernelCompileError> {
+        if self.code.is_some() {
+            return Err(NativeKernelCompileError::AlreadyPrepared);
+        }
         let (Some(batch), Some(compiler)) = (&self.batch, compiler) else {
             return Ok(0);
         };
@@ -289,15 +295,15 @@ fn bind_operation_clauses(
     let mut clauses = Vec::new();
     reserve(&mut clauses, entries.len()).map_err(NativeIrExportError::Model)?;
     for (index, clause) in entries.iter().enumerate() {
-        let pending = builder.clause(system, clause, phase, ctx)?;
+        let mut pending = None;
         let mut applicable = Vec::new();
         for (receiver_index, receiver) in receivers.iter().enumerate() {
-            let applies = system
+            let application = system
                 .applications
                 .get(receiver.reference.object_type())
                 .into_iter()
                 .flatten()
-                .any(|application| {
+                .find(|application| {
                     let group = if pre {
                         &application.clauses.pre
                     } else {
@@ -305,13 +311,25 @@ fn bind_operation_clauses(
                     };
                     group.contains(&index)
                 });
-            if applies {
-                reserve(&mut applicable, 1).map_err(NativeIrExportError::Model)?;
-                let selected = builder
-                    .bind(&pending, receiver, layout)
-                    .map_err(NativeIrExportError::Model)?;
-                applicable.push((receiver_index, selected));
-            }
+            let Some(application) = application else {
+                continue;
+            };
+            let declaration = application.declaration;
+            let selected = if declaration.parameters().len() != 0
+                || (!pre && declaration.result().is_some())
+            {
+                preparation::invocation_bindings()
+            } else {
+                let pending = match &mut pending {
+                    Some(pending) => pending,
+                    slot @ None => slot.insert(builder.clause(system, clause, phase, ctx)?),
+                };
+                builder
+                    .bind(pending, receiver, layout)
+                    .map_err(NativeIrExportError::Model)?
+            };
+            reserve(&mut applicable, 1).map_err(NativeIrExportError::Model)?;
+            applicable.push((receiver_index, selected));
         }
         clauses.push(applicable);
     }
@@ -319,13 +337,13 @@ fn bind_operation_clauses(
 }
 
 impl BorrowedRelation<'_, '_> {
-    /// Visit preparation decisions for each checked state clause and receiver.
+    /// Visit preparation decisions for checked clauses and their receivers.
     /// This visits the finite receiver universe without evaluating a row.
     #[implements("FR-1097-AC-10")]
     pub fn visit_predicate_capabilities(
         &self,
         mut visit: impl FnMut(
-            &OccurrenceKey,
+            PredicateOccurrence<'_>,
             &ObjectReference,
             NativeObservation,
             PredicateCapability<'_>,
@@ -336,7 +354,7 @@ impl BorrowedRelation<'_, '_> {
             |occurrence: &OccurrenceKey, phase, bindings: &PredicateBindings| {
                 for (receiver, selection) in bindings {
                     visit(
-                        occurrence,
+                        PredicateOccurrence::State(occurrence),
                         &predicates.receivers[*receiver].reference,
                         phase,
                         preparation::capability(selection),
@@ -368,6 +386,7 @@ impl BorrowedRelation<'_, '_> {
                 visit_bindings(&occurrence, phase, bindings);
             }
         }
+        self.general.visit_declared_predicates(visit);
     }
 
     /// Check whether all applicable readings of the selected invariant hold.

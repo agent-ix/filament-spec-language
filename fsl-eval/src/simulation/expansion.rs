@@ -2,7 +2,7 @@
 //! What one expansion of one state returns, and the findings the engine
 //! records from it (FR-101).
 
-use crate::simulation::key::StateKey;
+use crate::simulation::{key::StateKey, NativeKernelProviderFailure};
 use filament_exact::{CancelCause, LimitKind, PhysicalStop, Stop, StorageClass};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
@@ -29,6 +29,8 @@ pub enum ExpansionFailure {
     Stopped(StopRecord),
     /// An ordinary native allocation failed, with its measured byte request.
     Allocation { requested_bytes: usize },
+    /// Generated predicate execution failed with an original provider cause.
+    NativePredicateProvider(NativeKernelProviderFailure),
     /// A semantic or physical invariant fault stopped expansion.
     Fault(CatalogCode),
 }
@@ -81,7 +83,7 @@ impl ExpansionFailure {
     pub const fn allocation_requested(&self) -> Option<usize> {
         match self {
             Self::Allocation { requested_bytes } => Some(*requested_bytes),
-            Self::Stopped(_) | Self::Fault(_) => None,
+            Self::Stopped(_) | Self::NativePredicateProvider(_) | Self::Fault(_) => None,
         }
     }
 
@@ -143,7 +145,7 @@ impl ExpansionFailure {
     pub fn stop_record(&self) -> Option<&StopRecord> {
         match self {
             Self::Stopped(record) => Some(record),
-            Self::Allocation { .. } | Self::Fault(_) => None,
+            Self::Allocation { .. } | Self::NativePredicateProvider(_) | Self::Fault(_) => None,
         }
     }
 
@@ -151,12 +153,19 @@ impl ExpansionFailure {
         match self {
             Self::Stopped(record) => stopped_code(record),
             Self::Allocation { .. } => fsl_foundation::diagnostic::ALLOCATION_FAILED,
+            // Provider allocation failures have no measured byte request.
+            // The legacy diagnostic cannot represent them as ALLOCATION_FAILED.
+            Self::NativePredicateProvider(_) => super::model::BROKEN,
             Self::Fault(code) => *code,
         }
     }
 
     pub fn is_internal_failure(&self) -> bool {
-        matches!(self, Self::Fault(code) if category_of(code) == Some(Category::InternalFailure))
+        match self {
+            Self::Fault(code) => category_of(code) == Some(Category::InternalFailure),
+            Self::NativePredicateProvider(_) => true,
+            Self::Stopped(_) | Self::Allocation { .. } => false,
+        }
     }
 }
 
