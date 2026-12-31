@@ -1,53 +1,53 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FIFO positions in the shared discovery store (FR-1097-AC-8, FR-126-AC-26).
 
-use fsl_engine_kernel::model_check::runtime_contract::{StoreError, StoreProductStateId};
+use fsl_engine_kernel::model_check::runtime_contract::{
+    DiscoveryFrontier, StoreError, StoreProductStateId,
+};
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
+
+pub(super) trait OrderedProducer {
+    type Frontier: DiscoveryFrontier;
+    type Error;
+
+    fn admit_roots(&mut self, eval: &mut EvalContext<'_>) -> Result<bool, Self::Error>;
+    fn frontier(&mut self) -> &mut Self::Frontier;
+    fn publish_parent(
+        &mut self,
+        parent: StoreProductStateId,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<bool, Self::Error>;
+    fn store_error(error: StoreError) -> Self::Error;
+}
+
+/// Admit the complete root prefix, then direct publication from the shared C2
+/// queue. Only a completed parent advances that queue.
+#[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
+pub(super) fn explore<P: OrderedProducer>(
+    producer: &mut P,
+    eval: &mut EvalContext<'_>,
+) -> Result<(), P::Error> {
+    if !producer.admit_roots(eval)? {
+        return Ok(());
+    }
+    while let Some(parent) = producer.frontier().next_parent().map_err(P::store_error)? {
+        if !producer.publish_parent(parent, eval)? {
+            break;
+        }
+        producer
+            .frontier()
+            .finish_parent(parent)
+            .map_err(P::store_error)?;
+    }
+    Ok(())
+}
 
 /// One published state awaiting expansion at its first discovery depth.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PendingState {
     pub(super) id: StoreProductStateId,
     pub(super) depth: usize,
-}
-
-/// Cursor over the C2 publication order. The store owns every ID and
-/// predecessor. Only the current level boundary is tracked here.
-#[derive(Default)]
-pub(super) struct OrderedFrontier {
-    next: usize,
-    depth: usize,
-    level_end: usize,
-}
-
-impl OrderedFrontier {
-    pub(super) fn after_roots(count: usize) -> Self {
-        Self {
-            level_end: count,
-            ..Self::default()
-        }
-    }
-
-    #[implements("FR-126-AC-26")]
-    pub(super) fn next_parent(
-        &mut self,
-        count: usize,
-        id_at: impl FnOnce(usize) -> Result<StoreProductStateId, StoreError>,
-    ) -> Result<Option<PendingState>, StoreError> {
-        if self.next == count {
-            return Ok(None);
-        }
-        let id = id_at(self.next)?;
-        if self.next == self.level_end {
-            self.level_end = count;
-            self.depth += 1;
-        }
-        self.next += 1;
-        Ok(Some(PendingState {
-            id,
-            depth: self.depth,
-        }))
-    }
 }
 
 #[cfg(test)]
@@ -61,6 +61,7 @@ mod tests {
     #[trace("FR-1097-AC-8", "FR-126-AC-26")]
     fn roots_keep_first_ordinal_and_failed_retention_does_not_queue() {
         let mut store = ExactStateStore::<[u8; 1]>::new(2);
+        store.start_queue(None);
         let Insertion::New(first) = store.discover_root(b"a".as_slice(), || Ok(*b"a")).unwrap()
         else {
             panic!("first root must publish");
@@ -84,26 +85,12 @@ mod tests {
             StateStore::with_predecessor(&store, second, |p| p.root_ordinal()).unwrap(),
             Some(RootOrdinal(2))
         );
-        let mut frontier = OrderedFrontier::after_roots(store.len());
-        let mut next = || {
-            frontier
-                .next_parent(store.len(), |index| store.id_at(index))
-                .unwrap()
-        };
-        assert_eq!(
-            next(),
-            Some(PendingState {
-                id: first,
-                depth: 0
-            })
-        );
-        assert_eq!(
-            next(),
-            Some(PendingState {
-                id: second,
-                depth: 0
-            })
-        );
-        assert_eq!(next(), None);
+        assert_eq!(store.next_parent().unwrap(), Some(first));
+        assert!(store.finish_parent(second).is_err());
+        assert_eq!(store.next_parent().unwrap(), Some(first));
+        store.finish_parent(first).unwrap();
+        assert_eq!(store.next_parent().unwrap(), Some(second));
+        store.finish_parent(second).unwrap();
+        assert_eq!(store.next_parent().unwrap(), None);
     }
 }
