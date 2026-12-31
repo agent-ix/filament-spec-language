@@ -241,7 +241,7 @@ fn enumerate(
         .try_reserve_exact(count)
         .map_err(|_| NativeInductionQualificationRefusal::Cases)?;
     let mut retain = |value: Value| -> Result<()> {
-        let bytes = value.checked_retained_bytes(bounds, storage)?;
+        let bytes = value.checked_retained_bytes(bounds)?;
         lease.resize(
             lease
                 .bytes()
@@ -364,8 +364,8 @@ impl Oracle<'_, '_, '_> {
             let bounds = self.ctx.bounds();
             let storage = self.ctx.builder();
             let pair = [
-                predecessor.checked_copy(bounds, storage)?,
-                next.checked_copy(bounds, storage)?,
+                predecessor.checked_copy(bounds)?,
+                next.checked_copy(bounds)?,
             ];
             let position = self.failures.len();
             if self.boolean(
@@ -402,7 +402,7 @@ impl Oracle<'_, '_, '_> {
                     let predecessor = edge
                         .predecessor
                         .as_ref()
-                        .map(|value| value.checked_copy(bounds, storage))
+                        .map(|value| value.checked_copy(bounds))
                         .transpose()?;
                     let stop = edge.stop.clone();
                     self.note(BaseCoverage, predecessor.as_ref(), next, stop)?;
@@ -534,12 +534,12 @@ impl Oracle<'_, '_, '_> {
             .map_err(|_| NativeInductionQualificationRefusal::Cases)?;
         let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         let predecessor = predecessor
-            .map(|value| value.checked_copy(bounds, storage))
+            .map(|value| value.checked_copy(bounds))
             .transpose()?;
         self.failures.push(NativeInductionFinding {
             check,
             predecessor,
-            next: next.checked_copy(bounds, storage)?,
+            next: next.checked_copy(bounds)?,
             stop,
         });
         Ok(())
