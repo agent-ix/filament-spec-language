@@ -108,10 +108,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CandidateDiscovery, CheckedStepDiscovery, ExecutedRouteClass, Insertion, StateStore,
-    StoreError, StoreErrorCode, StoreProductStateId,
+    CheckedStepDiscovery, ExecutedRouteClass, Insertion, StoreError, StoreErrorCode,
+    StoreProductStateId,
 };
-use fsl_engine_kernel::model_check::store::{ExactKeyAccessError, ExactStateStore};
+use fsl_engine_kernel::model_check::store::{ExactKeyAccessError, ExactKeyView};
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -185,7 +185,7 @@ use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
-use super::graph::{CandidateAdmission, RetainedTransitionSystem};
+use super::graph::{CandidateAdmission, GraphIdentityStore, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
 use super::native_prepare::{
     self, NativePreparationError, NativePreparationLimits, NativePreparationRoute, PreparationMeter,
@@ -604,15 +604,6 @@ enum NodeIdentity {
 /// each instance and, where it decides which later positions the claim
 /// reads, the counted distance (see [`Run::product`]).
 type ProductKey<'a> = (&'a [u8], &'a [StateId], usize, &'a [BoundedState]);
-
-type ProductStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
-
-fn new_product_store(max_states: usize, spill_memory_ceiling_bytes: Option<u64>) -> ProductStore {
-    let mut store =
-        ExactStateStore::with_backend(max_states, SeenSetBackend::new(spill_memory_ceiling_bytes));
-    store.start_queue(spill_memory_ceiling_bytes);
-    store
-}
 
 fn preserve_existing_uncounted_edge<T>(
     edges: &mut Vec<(usize, usize, T)>,
@@ -1727,9 +1718,9 @@ fn check_safety<'a>(
                 max_depth: request.max_depth,
                 fingerprint: request.fingerprint,
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-                product_store: new_product_store(
+                product_store: GraphIdentityStore::with_backend(
                     limits.limits.max_states,
-                    request.spill_memory_ceiling_bytes,
+                    SeenSetBackend::new(request.spill_memory_ceiling_bytes),
                 ),
                 fingerprint_key_inputs: 0,
                 max_candidates,
@@ -2040,7 +2031,7 @@ mod native_scalar_contract_tests {
             max_depth: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            product_store: new_product_store(16, None),
+            product_store: GraphIdentityStore::with_backend(16, SeenSetBackend::new(None)),
             fingerprint_key_inputs: 0,
             max_candidates: u64::MAX,
             #[cfg(feature = "engine-probe")]
@@ -3382,9 +3373,9 @@ impl ProtocolRun<'_> {
             max_depth: self.max_depth,
             fingerprint: self.fingerprint,
             spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
-            product_store: new_product_store(
+            product_store: GraphIdentityStore::with_backend(
                 self.limits.limits.max_states,
-                self.spill_memory_ceiling_bytes,
+                SeenSetBackend::new(self.spill_memory_ceiling_bytes),
             ),
             fingerprint_key_inputs: 0,
             max_candidates: self.max_candidates,
@@ -3774,9 +3765,9 @@ fn check_reduced<'a>(
                 max_depth: request.max_depth,
                 fingerprint: request.fingerprint,
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-                product_store: new_product_store(
+                product_store: GraphIdentityStore::with_backend(
                     limits.limits.max_states,
-                    request.spill_memory_ceiling_bytes,
+                    SeenSetBackend::new(request.spill_memory_ceiling_bytes),
                 ),
                 fingerprint_key_inputs: 0,
                 max_candidates,
@@ -4913,7 +4904,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
-    product_store: ProductStore,
+    product_store: GraphIdentityStore,
     fingerprint_key_inputs: u64,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
@@ -5882,6 +5873,7 @@ where
                 return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
             }
         }
+        self.product_store.start_queue(self.spill_memory_ceiling_bytes);
         self.poll(ctx)?;
         let start = self.exploration_start_state()?;
         // Equal keys coalesce into the first initial state that has the key;
@@ -6996,14 +6988,12 @@ where
             self.fingerprint,
             path_specific_violation.then_some(u64::try_from(at).unwrap_or(u64::MAX)),
         );
+        let retain = || query.retain_bytes().map_err(product_key_error);
         let store_id = match node.parent {
             Some(parent) => {
                 match self
                     .product_store
-                    .discover_successor_by(parent, Some(at), &query, || {
-                        let key = product::retain_key(&query).map_err(product_key_error)?;
-                        Ok((key, ()))
-                    })
+                    .discover_successor_by(parent, Some(at), &query, || Ok((retain()?, ())))
                     .map_err(product_store_error)?
                 {
                     CheckedStepDiscovery::New(id, ()) => id,
@@ -7014,9 +7004,7 @@ where
             }
             None => match self
                 .product_store
-                .discover_root_bytes(&query, || {
-                    product::retain_key(&query).map_err(product_key_error)
-                })
+                .discover_root_bytes(&query, retain)
                 .map_err(product_store_error)?
             {
                 Insertion::New(id) => id,
