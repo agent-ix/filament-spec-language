@@ -45,6 +45,7 @@ mod refine;
 pub mod refinement_protocol;
 pub(crate) mod refusal;
 mod relation;
+pub mod row_discovery;
 mod request;
 mod state_graph;
 mod zero_progress;
