@@ -463,10 +463,11 @@ mod tests {
         let check = |system: ModelSystem<'_>| {
             let root = initial(&system);
             crate::simulation::test_route::with_ctx(|ctx| {
-                let relation = system
+                let mut relation = system
                     .borrowed_relation(&root, "Live", ctx)
                     .unwrap()
                     .unwrap();
+                relation.prepare_general_for_test("Live", ctx).unwrap();
                 assert!(relation.uses_general_for_test());
                 let row = relation.root().row_view().unwrap();
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
@@ -475,7 +476,7 @@ mod tests {
                     trace: 2,
                     step: 7,
                 };
-                let weights = vec![Numbers::of(ctx).one().unwrap(); 9];
+                let weights: [_; 9] = std::array::from_fn(|_| Numbers::of(ctx).one().unwrap());
                 let mut source = ChoiceSource::seeded(at);
                 let mut sizes = Vec::new();
                 let mut preflight_complete = false;
@@ -665,10 +666,13 @@ mod tests {
                     }
                 }
 
-                let relation = system
+                let mut relation = system
                     .borrowed_relation(&root, "Live", ctx)
                     .expect("relation")
-                    .expect("dynamic row");
+                    .expect("admitted row");
+                relation
+                    .prepare_general_for_test("Live", ctx)
+                    .expect("general producer");
                 assert!(relation.uses_general_for_test());
                 let row = relation.root().row_view().expect("root view");
                 let context = relation
