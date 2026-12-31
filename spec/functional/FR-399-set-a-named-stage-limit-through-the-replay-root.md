@@ -60,7 +60,7 @@ foundation type.
   over 1 MiB raises `s1.input_bytes`, `s1.tokens` and `s1.nodes` by name and
   `ReplayLimits::with_input_bytes` together. Each raised stage limit is still
   a separate named entry; there is no combined setting. A source whose package
-  is longer than the `emit.output_bytes` default (16777216 bytes) raises
+  is longer than the `emit.output_bytes` default (67108864 bytes) raises
   `emit.output_bytes` by name as well.
 - A limit with no entry runs at its published default: the capability is an
   opt-in and changes no default and no other consumer's caps.

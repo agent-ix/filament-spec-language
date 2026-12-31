@@ -1013,7 +1013,7 @@ fn closure_cycles_keep_the_first_recorded_back_edge_and_manifest_order_is_canoni
 
 #[test]
 #[trace("FR-850-AC-15", "TC-2410")]
-fn closure_expansion_shares_the_sixty_four_selected_file_limit_with_runtime_inputs() {
+fn closure_expansion_shares_the_selected_file_limit_with_runtime_inputs() {
     let directory = tempfile::tempdir().unwrap();
     let mut imports = String::new();
     let mut libraries = Vec::new();
@@ -1059,16 +1059,26 @@ fn closure_expansion_shares_the_sixty_four_selected_file_limit_with_runtime_inpu
     );
     // A runtime selection consumes the same shared file allowance. Its
     // content is deliberately absent: the file-count refusal precedes opening it.
-    let request = json!({"package": {"directory": "handoff"}, "models": [], "documents": [{"file": "not-opened.json"}], "items": []});
+    let documents = (0..16_321)
+        .map(|index| json!({"file": format!("not-opened-{index}.json")}))
+        .collect::<Vec<_>>();
+    let request = json!({
+        "package": {"directory": "handoff"},
+        "models": [],
+        "documents": documents,
+        "items": []
+    });
+    // Keep this explicit one-MiB request ceiling below the new default while
+    // still admitting the count-control envelope.
     let (exit, result) = analyze(directory.path(), request, 1 << 20);
-    assert_eq!(exit, 22, "a 65th selected file stops intake: {result}");
+    assert_eq!(exit, 22, "a 16,385th selected file stops intake: {result}");
     assert_eq!(result["category"], "incomplete", "{result}");
     assert_eq!(
         result["diagnostics"][0]["code"], "resource_exhausted",
         "{result}"
     );
     assert!(
-        result.to_string().contains("selected files limit 64"),
+        result.to_string().contains("selected files limit 16384"),
         "{result}"
     );
     let message = result["diagnostics"][0]["message"]

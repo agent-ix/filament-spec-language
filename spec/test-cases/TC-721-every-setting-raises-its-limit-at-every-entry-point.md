@@ -159,7 +159,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   with the configured bound and attempted count; the exact measured bound
   admits each strict read, and logical join storage remains unchanged.
 - Step 11: each entry point changes only the output-byte bound; the outer
-  configuration's default is 16777216; zero and `u64::MAX` are accepted;
+  configuration's default is 67108864; zero and `u64::MAX` are accepted;
   `EmitLimits` has no `Default`.
 - Step 12: each operation exposes exactly the names listed for it; accepted
   values change their matching bounds, unavailable names refuse before work,

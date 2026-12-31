@@ -53,7 +53,7 @@ pub const I2_NATIVE_JOIN_STORAGE_DEFAULT: u64 = 16_777_216;
 /// `emit.output_bytes` default, in canonical bytes (FR-255, FR-264). The outer
 /// compile entry supplies this finite ceiling; the emit entries below it do
 /// not derive or default it.
-pub const EMIT_OUTPUT_BYTES_DEFAULT: u64 = 16_777_216;
+pub const EMIT_OUTPUT_BYTES_DEFAULT: u64 = 67_108_864;
 
 impl Default for SpineLimits {
     #[implements("FR-255-AC-15")]
@@ -282,7 +282,7 @@ impl Default for DependencyLimits {
 #[non_exhaustive]
 pub struct PackageEmissionLimits {
     /// Inclusive canonical bytes of one emitted package, set by
-    /// `emit.output_bytes`. Defaults to 16777216.
+    /// `emit.output_bytes`. Defaults to 67108864.
     pub output_bytes: u64,
     /// Projected nodes of one request's checked authoring output, set by
     /// `output.projected_nodes`. Defaults to 1048576.
@@ -455,7 +455,7 @@ impl StageLimits {
     /// declarations reaches the `s1.tokens` (100000) and `s1.nodes` (50000)
     /// defaults at a few hundred kilobytes, far below 1 MiB, so raise those
     /// two by name as well. A source whose package is longer than the
-    /// `emit.output_bytes` default (16 MiB) raises that limit by name too.
+    /// `emit.output_bytes` default (64 MiB) raises that limit by name too.
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-80")]
     pub fn with_named(mut self, name: &str, bound: u64) -> Result<Self, StageLimitNameRefusal> {
         match Setting::from_name(name) {

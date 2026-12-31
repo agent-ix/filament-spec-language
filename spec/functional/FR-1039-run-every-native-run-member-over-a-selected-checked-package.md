@@ -241,7 +241,7 @@ record.
 After package and model admission, FSL SHALL read and admit the explicitly
 selected files once in array order, before executing the run member, using
 [FR-026](FR-026-run-standalone-native-workflow.md)'s path resolution,
-`dependent_bytes` budget and shared 64-selected-file ceiling. The array's
+`dependent_bytes` budget and shared 16,384-selected-file ceiling. The array's
 JSON remains subject to `request_bytes`. These are the existing intake
 limits; reaching one preserves `resource_exhausted`, category incomplete,
 exit 22. An unavailable source file preserves the existing outer `io-error` at

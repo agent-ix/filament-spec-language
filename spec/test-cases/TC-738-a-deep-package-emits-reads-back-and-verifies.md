@@ -36,7 +36,7 @@ Run every step on a thread spawned with a 512 KiB stack unless the step says oth
    complete canonical bytes, relative body-location entries, and charged native
    strict-read and lending-cursor work against those bounds. With the same
    checked input and other stage ceilings unchanged, set only `emit.output_bytes`
-   to the published default 16777216 and emit again (FR-264-AC-8).
+   to an explicit 16777216-byte caller limit and emit again (FR-264-AC-8).
 6. Emit a package whose source map or later typed rows are large, at bound `N / 10`
    and at `N - 1`, counting allocations of each emit (FR-264-AC-9).
 
@@ -56,8 +56,9 @@ Tag the tests `#[trace("TC-738", "FR-264-AC-6")]`, `#[trace("TC-738", "FR-264-AC
   lifecycle returns `CompileRefusal::Limit` at `N - 1` and emits at `N`.
 - Step 5: the sum emits a complete package under its predeclared explicit
   ceilings, with at most 200,000 relative location entries and recorded bytes
-  and native work within the declared bounds. Under the unchanged published
-  default it instead refuses `OutputLimit` naming `emit.output_bytes`, configured
-  bound 16777216 and actual first unpaid byte 16777217, with no partial package.
+  and native work within the declared bounds. With `emit.output_bytes`
+  explicitly set to 16777216, it refuses `OutputLimit` naming the setting,
+  configured bound 16777216 and actual first unpaid byte 16777217, with no
+  partial package.
 - Step 6: the emit at `N / 10` allocates under two thirds of the emit at
   `N - 1` and returns the same `OutputLimit` refusal.

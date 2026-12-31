@@ -834,7 +834,7 @@ mod tests {
         let limits = CallerLimits::from_operands([]).unwrap();
         for (setting, bound) in [
             (Setting::S1Tokens, 100_000),
-            (Setting::EmitOutputBytes, 16_777_216),
+            (Setting::EmitOutputBytes, 67_108_864),
             (Setting::EmitUseLocationStorage, 16_777_216),
             (Setting::ZoneCheckMaxSymbolicStates, 1_048_576),
             (Setting::ZoneCheckMaxCheckWork, 10_000_000),
@@ -1182,13 +1182,13 @@ mod tests {
     /// FR-255-AC-20: `emit.output_bytes` changes only the output-byte bound of
     /// the compile lifecycle's E4 limits, through the library builder, the
     /// settings operation and a request's `stage_limits` entry; the outer
-    /// configuration supplies 16777216; zero and `u64::MAX` are accepted.
+    /// configuration supplies 67108864; zero and `u64::MAX` are accepted.
     #[trace("TC-721", "FR-255-AC-20")]
     #[test]
     fn the_emit_output_setting_changes_only_the_output_byte_bound() {
         let defaults = CallerLimits::default();
-        assert_eq!(bound_of(&defaults, Setting::EmitOutputBytes), 16_777_216);
-        assert_eq!(defaults.spine.package.output_bytes, 16_777_216);
+        assert_eq!(bound_of(&defaults, Setting::EmitOutputBytes), 67_108_864);
+        assert_eq!(defaults.spine.package.output_bytes, 67_108_864);
         for bound in [0, 1_234_567, u64::MAX] {
             let operand = format!("emit.output_bytes={bound}");
             let by_operand = CallerLimits::from_operands([operand.as_str()]).unwrap();

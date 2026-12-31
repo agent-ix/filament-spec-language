@@ -4397,7 +4397,7 @@ fn the_emit_output_ceiling_is_raised_by_the_settings_operation_and_by_a_request(
     }
     assert_eq!(
         SpineLimits::default().package.output_bytes,
-        16_777_216,
+        67_108_864,
         "the outer configuration states the published default"
     );
 }
