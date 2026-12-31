@@ -1609,8 +1609,6 @@ fn check_safety<'a>(
             max_depth: request.max_depth,
             fingerprint: request.fingerprint,
             spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-            scratch: None,
-            state_keys: None,
             product_store: new_product_store(
                 limits.limits.max_states,
                 request.spill_memory_ceiling_bytes,
@@ -3976,8 +3974,6 @@ impl ProtocolRun<'_> {
             max_depth: self.max_depth,
             fingerprint: self.fingerprint,
             spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
-            scratch: None,
-            state_keys: None,
             product_store: new_product_store(
                 self.limits.limits.max_states,
                 self.spill_memory_ceiling_bytes,
@@ -4370,8 +4366,6 @@ fn check_reduced<'a>(
                 max_depth: request.max_depth,
                 fingerprint: request.fingerprint,
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-                scratch: None,
-                state_keys: None,
                 product_store: new_product_store(
                     limits.limits.max_states,
                     request.spill_memory_ceiling_bytes,
