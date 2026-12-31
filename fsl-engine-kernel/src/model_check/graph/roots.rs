@@ -196,15 +196,9 @@ impl Seeds {
             #[cfg(all(test, feature = "test-support"))]
             self.keys.assert_disk_offsets(roots.len());
         }
-        // The discovery store contains canonical root identities. Fingerprints
-        // are only a temporary ordering index and never become store keys.
+        // Root traversal publishes the selected identity for each admitted
+        // state. Neither staged keys nor temporary fingerprints are retained.
         self.known.reset_root_index()?;
-        for (index, _) in roots.iter().enumerate() {
-            let handle = self.keys.handle(index)?;
-            let key = self.keys.read_key(handle, width)?;
-            self.known
-                .insert(&key, index, self.ceiling, &mut self.scratch)?;
-        }
         fingerprints.close()?;
         if let Some(scratch) = fingerprint_scratch.as_mut() {
             scratch.remove()?;
