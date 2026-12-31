@@ -686,7 +686,12 @@ impl Invocation<'_> {
                 &|field| slot(field).is_some(),
                 ctx,
             )?;
-            if !narrowing.add_clause(found, slot, |_, _| Ok(()), ctx)? {
+            if !narrowing.add_clause(
+                found,
+                slot,
+                |_, _| Ok(()),
+                || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
+            )? {
                 return Ok(None);
             }
         }

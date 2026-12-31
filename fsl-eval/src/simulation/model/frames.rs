@@ -2686,7 +2686,7 @@ impl Narrowing {
         found: Result<PostTargets, filament_eval::CallFailure>,
         slot: impl Fn(&PostField) -> Option<(&'a ObjectReference, &'a StateField)>,
         mut equation: impl FnMut(&StateField, Option<&Value>) -> Result<(), ExpansionFailure>,
-        ctx: &EvalContext<'_>,
+        poll: impl FnOnce() -> Result<(), ExpansionFailure>,
     ) -> Result<bool, ExpansionFailure> {
         let found = match found {
             Ok(found) => found,
@@ -2694,7 +2694,7 @@ impl Narrowing {
                 if let Some(stopped) = call_failure_stop(failure) {
                     return Err(stopped);
                 }
-                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                poll()?;
                 return Ok(false);
             }
         };
@@ -3547,7 +3547,13 @@ impl Run<'_, '_, '_, '_> {
                 found,
                 |field| self.target_slot(field),
                 |field, value| self.record_narrowed_equation(field, value),
-                &self.walk.ctx(),
+                || {
+                    self.walk
+                        .ctx()
+                        .bounds()
+                        .poll()
+                        .map_err(ExpansionFailure::from_stop)
+                },
             )? {
                 return Ok(None);
             }
