@@ -4148,6 +4148,7 @@ pub(crate) fn evaluate_source_clause_with_observation(
             consequents: limits,
             named_sum_observation: None,
             row_field: None,
+            reference_bindings: None,
         },
     )
 }
@@ -4160,6 +4161,7 @@ struct ClauseObservationOptions<'a> {
     consequents: Option<ConsequentObservationLimits>,
     named_sum_observation: Option<evaluate::NamedSumObservation<'a>>,
     row_field: Option<&'a RowFieldRead<'a>>,
+    reference_bindings: Option<&'a crate::simulation::model::ReferenceBindings>,
 }
 
 pub(crate) fn evaluate_source_clause_on_rows(
@@ -4168,6 +4170,7 @@ pub(crate) fn evaluate_source_clause_on_rows(
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &TypeEnvironment,
     row_field: &RowFieldRead<'_>,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     evaluate_source_clause(
@@ -4181,6 +4184,7 @@ pub(crate) fn evaluate_source_clause_on_rows(
             consequents: None,
             named_sum_observation: None,
             row_field: Some(row_field),
+            reference_bindings: Some(reference_bindings),
         },
     )
 }
@@ -4217,6 +4221,7 @@ pub fn evaluate_clause_observing_named_sum(
             consequents: None,
             named_sum_observation,
             row_field: None,
+            reference_bindings: None,
         },
     )
 }
@@ -4281,6 +4286,7 @@ pub fn evaluate_clause_with_prepared_named_population(
             consequents: None,
             named_sum_observation: prepared,
             row_field: None,
+            reference_bindings: None,
         },
     );
     (result, hits.get())
@@ -4328,6 +4334,7 @@ fn evaluate_source_clause(
     )
     .with_type_environment(types)
     .with_row_field(options.row_field)
+    .with_reference_bindings(options.reference_bindings)
     .with_checked_population_bounds(bounds)
     .with_named_sum_observation(named_sum_observation)
     .with_reference_origins(setup.reference_origins);

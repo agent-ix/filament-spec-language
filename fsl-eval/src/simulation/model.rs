@@ -1595,6 +1595,7 @@ struct ClauseInfo {
     identity: NodeKey,
     context: EffectiveId,
     operation: Option<(EffectiveId, String)>,
+    row_reference_bindings: std::sync::OnceLock<ReferenceBindings>,
 }
 
 /// The package's state clauses by kind, each in ascending name order.
@@ -6025,6 +6026,7 @@ impl<'a> ModelSystem<'a> {
                 identity: clause.identity.clone(),
                 context: clause.context.clone(),
                 operation: clause.operation.clone(),
+                row_reference_bindings: std::sync::OnceLock::new(),
             };
             match clause.observation {
                 Observation::Current => clauses.invariants.push(info),

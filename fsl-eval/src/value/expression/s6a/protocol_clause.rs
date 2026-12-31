@@ -84,6 +84,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     checked_population_bounds: Option<CheckedBounds<'a>>,
     named_sum_observation: Option<super::super::evaluate::NamedSumObservation<'a>>,
     row_field: Option<&'a super::super::RowFieldRead<'a>>,
+    reference_bindings: Option<&'a crate::simulation::model::ReferenceBindings>,
     session_limits: SessionLimits,
 }
 
@@ -138,6 +139,7 @@ impl<'a> ProtocolClauseEnv<'a> {
             checked_population_bounds: None,
             named_sum_observation: None,
             row_field: None,
+            reference_bindings: None,
             session_limits: SessionLimits::default(),
         }
     }
@@ -147,6 +149,14 @@ impl<'a> ProtocolClauseEnv<'a> {
         row_field: Option<&'a super::super::RowFieldRead<'a>>,
     ) -> Self {
         self.row_field = row_field;
+        self
+    }
+
+    pub(crate) fn with_reference_bindings(
+        mut self,
+        bindings: Option<&'a crate::simulation::model::ReferenceBindings>,
+    ) -> Self {
+        self.reference_bindings = bindings;
         self
     }
 
@@ -294,6 +304,10 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         .with_named_sum_observation(env.named_sum_observation)
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);
+        let machine = match env.reference_bindings {
+            Some(bindings) => machine.with_reference_bindings(bindings),
+            None => machine,
+        };
         let (evaluation, trail) =
             machine.run_traced_clause(clause.body().root(), clause.slots(), bindings)?;
         env.trail = Some(trail);
