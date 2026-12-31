@@ -11,6 +11,7 @@ use super::super::{
 use super::{stop, BorrowedRelation, EvalContext, ExpansionFailure, RowRef};
 
 use fsl_eval_kernel::exact_key_index::{ExactKeyAccessError, ExactKeyView};
+use filament_canonical::{Error, Sink};
 
 /// Segmented canonical row-key output from one prepared borrowed relation.
 /// C2 can compare this view without joining it into a contiguous `Vec`.

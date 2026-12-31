@@ -25,7 +25,7 @@ use super::{
     },
     walk::stop,
     ExpansionFailure, ModelKeyExpansionError, ModelSimState, ModelSystem, PackedLayout,
-    PackedModelState, BROKEN,
+    PackedModelState, RowKeyExpansionError, BROKEN,
 };
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
