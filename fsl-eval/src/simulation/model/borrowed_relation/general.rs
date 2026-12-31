@@ -19,11 +19,11 @@ use super::super::{
 use super::observation::{live_members, read_failure, RowObservations};
 use super::scratch::Scratch;
 use super::{
-    checked_write, stop, ActionOccurrence, Arc, BorrowedRelation, BoundChoice, EvalContext,
-    ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary, ModelKeyExpansionError,
-    ModelSystem, NativeIrExportError, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
-    ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate, StepRef, SuccessorSink,
-    TransitionLabel, BROKEN,
+    checked_write_sequence, stop, ActionOccurrence, Arc, BorrowedRelation, BoundChoice,
+    EvalContext, ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary,
+    ModelKeyExpansionError, ModelSystem, NativeIrExportError, NativeParentOrdinal, NativeRank,
+    NativeRowOrdinal, ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate,
+    StepRef, SuccessorSink, TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::{ChoiceGroupEvent, RowLayout};
 
@@ -837,12 +837,19 @@ impl Traversal<'_, '_, '_> {
                     self.candidates.advance(eval)?;
                     self.summary.candidates += 1;
                     frame.assign(digits, &mut assignment, eval)?;
-                    let effects = frame.effects(&removed, &created, &assignment, eval)?;
+                    let effects = frame.effects(&removed, &created, &assignment);
                     let layout = &*self.relation.layout;
-                    let post = if effects.is_empty() {
+                    let post = if effects.len() == 0 {
                         self.parent
                     } else {
-                        checked_write(layout, self.parent, &effects, out, eval)?;
+                        checked_write_sequence(
+                            layout,
+                            self.parent,
+                            effects.updates(),
+                            effects.len(),
+                            out,
+                            eval,
+                        )?;
                         out.try_row(layout.row_schema()).map_err(|_| stop(BROKEN))?
                     };
                     if !surviving_references_are_live(system, layout, post, eval)? {
@@ -851,7 +858,7 @@ impl Traversal<'_, '_, '_> {
                     let origins = super::origins::successor_origins(
                         system,
                         self.parent_origins,
-                        &effects,
+                        effects.updates(),
                         eval,
                     )?;
                     let observations = invocation.observations.with_post(
@@ -865,7 +872,7 @@ impl Traversal<'_, '_, '_> {
                         &invocation,
                         &observations,
                         post,
-                        &effects,
+                        effects,
                         &frame.references,
                         ordinal,
                         choice,
@@ -882,7 +889,7 @@ impl Traversal<'_, '_, '_> {
         invocation: &Invocation<'_>,
         observations: &RowObservations<'_>,
         post: RowRef<'_>,
-        effects: &[RowUpdate<'_>],
+        effects: FrameEffects<'_>,
         references: &[ObjectReference],
         ordinal: usize,
         choice: usize,
@@ -1362,35 +1369,56 @@ impl<'a> Frame<'a> {
 
     fn effects<'b>(
         &'b self,
-        removed: &[Member<'b>],
-        created: &[Member<'b>],
+        removed: &'b [Member<'b>],
+        created: &'b [Member<'b>],
         values: &'b [FieldValue],
-        ctx: &EvalContext<'_>,
-    ) -> Result<Scratch<RowUpdate<'b>>, ExpansionFailure> {
-        let mut effects = Scratch::default();
-        effects.replace(
-            removed
-                .iter()
-                .map(|&(population, object)| RowUpdate::Remove { population, object })
-                .chain(
-                    created
-                        .iter()
-                        .map(|&(population, object)| RowUpdate::Create { population, object }),
-                )
-                .chain(
-                    self.dimensions
-                        .iter()
-                        .zip(values)
-                        .map(|(dimension, value)| RowUpdate::Field {
-                            population: dimension.member.0,
-                            object: dimension.member.1,
-                            field: &dimension.field.key,
-                            value,
-                        }),
-                ),
-            ctx,
-        )?;
-        Ok(effects)
+    ) -> FrameEffects<'b> {
+        FrameEffects {
+            removed,
+            created,
+            dimensions: &self.dimensions,
+            values,
+        }
+    }
+}
+
+/// Ordered loans of the frame's fixed targets and the current assignment.
+#[derive(Clone, Copy)]
+struct FrameEffects<'a> {
+    removed: &'a [Member<'a>],
+    created: &'a [Member<'a>],
+    dimensions: &'a [Dimension<'a>],
+    values: &'a [FieldValue],
+}
+
+impl<'a> FrameEffects<'a> {
+    fn len(self) -> usize {
+        self.removed
+            .len()
+            .saturating_add(self.created.len())
+            .saturating_add(self.dimensions.len().min(self.values.len()))
+    }
+
+    fn updates(self) -> impl Iterator<Item = RowUpdate<'a>> + Clone {
+        self.removed
+            .iter()
+            .map(|&(population, object)| RowUpdate::Remove { population, object })
+            .chain(
+                self.created
+                    .iter()
+                    .map(|&(population, object)| RowUpdate::Create { population, object }),
+            )
+            .chain(
+                self.dimensions
+                    .iter()
+                    .zip(self.values)
+                    .map(|(dimension, value)| RowUpdate::Field {
+                        population: dimension.member.0,
+                        object: dimension.member.1,
+                        field: &dimension.field.key,
+                        value,
+                    }),
+            )
     }
 }
 

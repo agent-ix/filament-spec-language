@@ -244,7 +244,7 @@ impl StagedStep {
         post: RowRef<'_>,
         unchanged: bool,
         result: Option<Value>,
-        effects: &[RowUpdate<'_>],
+        effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
@@ -280,14 +280,9 @@ impl StagedStep {
         }))?
         .into_iter()
         .collect::<Result<_, _>>()?;
-        let effects = try_collect(
-            effects
-                .iter()
-                .copied()
-                .map(|effect| Effect::copy(effect, eval)),
-        )?
-        .into_iter()
-        .collect::<Result<_, _>>()?;
+        let effects = try_collect(effects.updates().map(|effect| Effect::copy(effect, eval)))?
+            .into_iter()
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             occurrence,
             binding: invocation.rank,

@@ -769,8 +769,12 @@ impl OptimizedRelation<'_, '_> {
                         out.try_row(parent.schema()).map_err(|_| stop(BROKEN))?
                     }
                 };
-                let origin_indices =
-                    origins::successor_origins(self.system, context.parent_origins, effects, eval)?;
+                let origin_indices = origins::successor_origins(
+                    self.system,
+                    context.parent_origins,
+                    effects.iter().copied(),
+                    eval,
+                )?;
                 let label = Label {
                     relation: self,
                     index,
@@ -925,8 +929,26 @@ fn checked_write(
     out: &mut fsl_eval_kernel::row_view::RowBuffer,
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
+    checked_write_sequence(
+        layout,
+        parent,
+        effects.iter().copied(),
+        effects.len(),
+        out,
+        eval,
+    )
+}
+
+fn checked_write_sequence<'a>(
+    layout: &PackedLayout,
+    parent: RowRef<'_>,
+    effects: impl Iterator<Item = RowUpdate<'a>> + Clone,
+    effect_count: usize,
+    out: &mut fsl_eval_kernel::row_view::RowBuffer,
+    eval: &EvalContext<'_>,
+) -> Result<(), ExpansionFailure> {
     layout
-        .apply_updates(parent, effects, out, eval.bounds())
+        .apply_update_sequence(parent, effects, effect_count, out, eval.bounds())
         .map_err(|error| match error.code {
             RowLayoutErrorCode::Stopped => error
                 .stop

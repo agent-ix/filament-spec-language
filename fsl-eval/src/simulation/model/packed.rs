@@ -3465,6 +3465,17 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        self.apply_update_sequence(parent, updates.iter().copied(), updates.len(), out, bounds)
+    }
+
+    pub(super) fn apply_update_sequence<'a>(
+        &self,
+        parent: RowRef<'_>,
+        updates: impl Iterator<Item = super::super::runtime_contract::RowUpdate<'a>> + Clone,
+        update_count: usize,
+        out: &mut RowBuffer,
+        bounds: &Bounds,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
         #[derive(Clone, Eq, PartialEq)]
@@ -3492,9 +3503,9 @@ impl PackedLayout {
             }
             let mut targets = Vec::new();
             targets
-                .try_reserve_exact(updates.len())
+                .try_reserve_exact(update_count)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            for update in updates {
+            for update in updates.clone() {
                 bounds.poll().map_err(RowLayoutError::stopped)?;
                 let target = match update {
                     RowUpdate::Field {
@@ -3531,7 +3542,7 @@ impl PackedLayout {
                 targets.push(target);
             }
 
-            for (update, target) in updates.iter().zip(&targets) {
+            for (update, target) in updates.clone().zip(&targets) {
                 let RowUpdate::Remove { .. } = update else {
                     continue;
                 };
@@ -3640,7 +3651,7 @@ impl PackedLayout {
             bytes.extend_from_slice(parent_bytes);
             let mut changed_payloads = Vec::new();
             changed_payloads
-                .try_reserve_exact(updates.len())
+                .try_reserve_exact(update_count)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
 
             let object_start = |wanted_population: usize, wanted_object: usize| {
@@ -3693,7 +3704,7 @@ impl PackedLayout {
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))
             };
 
-            for (update, target) in updates.iter().zip(&targets) {
+            for (update, target) in updates.clone().zip(&targets) {
                 let Target::Membership(population_index, object_index) = target else {
                     continue;
                 };
@@ -3730,7 +3741,7 @@ impl PackedLayout {
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                     for field in variant.fields.iter().filter(|field| !field.optional) {
                         let initialized =
-                            updates.iter().zip(&targets).any(|(candidate, target)| {
+                            updates.clone().zip(&targets).any(|(candidate, target)| {
                                 matches!(
                                     candidate,
                                     RowUpdate::Field {
@@ -3768,7 +3779,7 @@ impl PackedLayout {
             active_variants
                 .try_reserve_exact(targets.len())
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            for (update, target) in updates.iter().zip(&targets) {
+            for target in &targets {
                 let Target::Field(population_index, object_index, field_key, expected_variant) =
                     target
                 else {
@@ -3776,7 +3787,7 @@ impl PackedLayout {
                     continue;
                 };
                 let selected: Option<Option<&ObjectReference>> = updates
-                    .iter()
+                    .clone()
                     .zip(&targets)
                     .find_map(|(candidate, candidate_target)| {
                         match (candidate, candidate_target) {
@@ -3786,7 +3797,7 @@ impl PackedLayout {
                             ) if *candidate_population == *population_index
                                 && *candidate_object == *object_index =>
                             {
-                                Some(Some(*object))
+                                Some(Some(object))
                             }
                             (
                                 RowUpdate::Remove { .. },
@@ -3825,10 +3836,9 @@ impl PackedLayout {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
                 }
                 active_variants.push(Some(variant_index));
-                let _ = update;
             }
 
-            for (update, target) in updates.iter().zip(&targets) {
+            for (update, target) in updates.clone().zip(&targets) {
                 if !matches!(update, RowUpdate::Create { .. } | RowUpdate::Remove { .. }) {
                     continue;
                 }
@@ -3855,7 +3865,7 @@ impl PackedLayout {
                 }
             }
 
-            for (index, (update, target)) in updates.iter().zip(&targets).enumerate() {
+            for (index, (update, target)) in updates.zip(&targets).enumerate() {
                 let RowUpdate::Field { value, .. } = update else {
                     continue;
                 };

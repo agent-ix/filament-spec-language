@@ -42,10 +42,10 @@ pub(super) fn root_origins(
 /// General finite writes and the optimized scalar producer both enumerate
 /// semantic values, with no origin selected for the assigned field. Record
 /// the empty override for an actual write even when the field value is equal.
-pub(super) fn successor_origins(
+pub(super) fn successor_origins<'a>(
     system: &ModelSystem<'_>,
     parent: Option<&ReferenceOriginIndices>,
-    effects: &[RowUpdate<'_>],
+    effects: impl IntoIterator<Item = RowUpdate<'a>>,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<ReferenceOriginIndices>, ExpansionFailure> {
     let Some(parent) = parent else {
@@ -59,7 +59,7 @@ pub(super) fn successor_origins(
             object,
             field,
             ..
-        } = *effect
+        } = effect
         else {
             continue;
         };
