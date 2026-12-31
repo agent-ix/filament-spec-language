@@ -36,7 +36,7 @@ use crate::simulation::runtime_contract::{
     RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
 use bind::Evaluation;
-use fsl_eval_kernel::row_view::{RowRef, ValueRef};
+use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
