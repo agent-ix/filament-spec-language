@@ -13,7 +13,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SIZES: [usize; 3] = [1, 10, 100];
-const AXES: [Axis; 3] = [Axis::PackageEmit, Axis::PackageRead, Axis::ReplayRequest];
+const OVERLAP_SIZES: [usize; 4] = [10, 100, 250, 500];
+const AXES: [Axis; 6] = [
+    Axis::PackageEmit,
+    Axis::PackageRead,
+    Axis::ReplayRequest,
+    Axis::OverlapEmit,
+    Axis::OverlapRead,
+    Axis::OverlapReplay,
+];
 const ROUNDS: u8 = 5;
 const MARKER: &str = "package-run-start-nanos";
 
@@ -42,6 +50,12 @@ enum Axis {
     PackageRead,
     #[serde(rename = "replay/request")]
     ReplayRequest,
+    #[serde(rename = "package/overlap/emit")]
+    OverlapEmit,
+    #[serde(rename = "package/overlap/read")]
+    OverlapRead,
+    #[serde(rename = "package/overlap/replay")]
+    OverlapReplay,
 }
 
 impl Axis {
@@ -50,6 +64,9 @@ impl Axis {
             Self::PackageEmit => "package/emit",
             Self::PackageRead => "package/read",
             Self::ReplayRequest => "replay/request",
+            Self::OverlapEmit => "package/overlap/emit",
+            Self::OverlapRead => "package/overlap/read",
+            Self::OverlapReplay => "package/overlap/replay",
         }
     }
 
@@ -63,13 +80,37 @@ impl Axis {
     fn unit(self) -> &'static str {
         match self {
             Self::ReplayRequest => "ms/request",
-            Self::PackageEmit | Self::PackageRead => "ms/package",
+            Self::PackageEmit | Self::PackageRead | Self::OverlapEmit | Self::OverlapRead => {
+                "ms/package"
+            }
+            Self::OverlapReplay => "ms/request",
         }
     }
 
     /// Whether the report fits a M=1->10->100 scaling exponent to this axis.
     fn has_scaling_exponent(self) -> bool {
         matches!(self, Self::PackageEmit | Self::PackageRead)
+    }
+
+    fn sizes(self) -> &'static [usize] {
+        match self {
+            Self::OverlapEmit | Self::OverlapRead | Self::OverlapReplay => &OVERLAP_SIZES,
+            Self::PackageEmit | Self::PackageRead | Self::ReplayRequest => &SIZES,
+        }
+    }
+
+    fn criterion_label(self, size: usize) -> String {
+        match self {
+            Self::OverlapEmit | Self::OverlapRead | Self::OverlapReplay => match size {
+                10 => "10-sum2500-let2500",
+                100 => "100-sum5000-let2500",
+                250 => "250-sum5000-let5000",
+                500 => "500-sum10000-let5000",
+                _ => return size.to_string(),
+            }
+            .to_owned(),
+            Self::PackageEmit | Self::PackageRead | Self::ReplayRequest => size.to_string(),
+        }
     }
 }
 
@@ -590,8 +631,14 @@ fn run_ab_cell(
     b_side: &CellSide<'_>,
     target: &Path,
 ) -> Result<(), String> {
-    if !SIZES.contains(&size) {
-        return Err(format!("unsupported M={size}; expected one of {SIZES:?}"));
+    let allowed_sizes = match cell {
+        Cell::Rss => &SIZES[..],
+        Cell::Timing(axis) => axis.sizes(),
+    };
+    if !allowed_sizes.contains(&size) {
+        return Err(format!(
+            "unsupported M={size} for {cell}; expected one of {allowed_sizes:?}"
+        ));
     }
     let axis_filters = match cell {
         Cell::Rss => Vec::new(),
@@ -718,8 +765,9 @@ fn report_ab_aggregate(
     for (cell, size) in AXES
         .into_iter()
         .flat_map(|axis| {
-            SIZES
-                .into_iter()
+            axis.sizes()
+                .iter()
+                .copied()
                 .map(move |size| (Cell::Timing(axis), size))
         })
         .chain(std::iter::once_with(|| (Cell::Rss, 0)))
@@ -879,8 +927,9 @@ fn ensure_only_expected_cells(directory: &Path) -> Result<(), String> {
     let expected = AXES
         .into_iter()
         .flat_map(|axis| {
-            SIZES
-                .into_iter()
+            axis.sizes()
+                .iter()
+                .copied()
                 .map(move |size| cell_filename(Cell::Timing(axis), size))
         })
         .chain(SIZES.into_iter().map(|size| cell_filename(Cell::Rss, size)))
@@ -981,12 +1030,19 @@ fn run_side_round(
     let mut axes = BTreeMap::new();
     for &(axis, filter) in axis_filters {
         let mut estimates = BTreeMap::new();
-        for &size in sizes {
+        let selected_sizes = if axis_filters.len() == 1 {
+            sizes
+        } else {
+            axis.sizes()
+        };
+        for &size in selected_sizes {
             let baseline = format!(
                 "package-{side}-round-{number}-{}-{size}",
                 axis.name().replace('/', "-")
             );
-            let exact_filter = if filter.ends_with(&format!("/{size}")) {
+            let exact_filter = if axis.criterion_label(size) != size.to_string() {
+                format!("{filter}/{}", axis.criterion_label(size))
+            } else if filter.ends_with(&format!("/{size}")) {
                 filter.to_owned()
             } else {
                 format!("{filter}/{size}")
@@ -1123,7 +1179,7 @@ fn criterion_estimate(
 ) -> Result<CriterionEstimate, String> {
     let path = root
         .join(axis.name().replace('/', "_"))
-        .join(size.to_string())
+        .join(axis.criterion_label(size))
         .join(baseline)
         .join("estimates.json");
     let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
@@ -1288,7 +1344,7 @@ fn report_ab(a: &SideResults, b: &SideResults) -> Result<(), String> {
         }
     }
     for axis in AXES {
-        for size in SIZES {
+        for &size in axis.sizes() {
             let a_values = metric_values(a, axis, size, &mut failures);
             let b_values = metric_values(b, axis, size, &mut failures);
             if let (Some(a_values), Some(b_values)) = (a_values, b_values) {
@@ -1636,7 +1692,7 @@ fn report_single(target: &Path, only_axis: Option<Axis>) -> Result<(), Box<dyn E
             continue;
         }
         let mut rows = Vec::new();
-        for size in SIZES {
+        for &size in axis.sizes() {
             let Some(nanos) = single_estimate(target, axis, size, marker)? else {
                 missing.push(format!("{axis}/{size}"));
                 continue;
@@ -1645,7 +1701,7 @@ fn report_single(target: &Path, only_axis: Option<Axis>) -> Result<(), Box<dyn E
             println!("{axis} {size} {} {millis:.6}", axis.unit());
             rows.push((size, millis));
         }
-        if rows.len() == SIZES.len() {
+        if rows.len() == axis.sizes().len() && axis.has_scaling_exponent() {
             let first = rows[0];
             let last = rows[rows.len() - 1];
             let exponent = (last.1 / first.1).ln() / (last.0 as f64 / first.0 as f64).ln();
@@ -1681,7 +1737,7 @@ fn single_estimate(
     let path = target
         .join("criterion")
         .join(axis.name().replace('/', "_"))
-        .join(size.to_string())
+        .join(axis.criterion_label(size))
         .join("new/estimates.json");
     let Ok(metadata) = fs::metadata(&path) else {
         return Ok(None);
@@ -1711,11 +1767,34 @@ mod tests {
     use super::{
         complete_probe_report, exponent_summary_line, median, metric_summary_line, report_ab_files,
         scaling_exponent, session_noise, Axis, Cell, CriterionEstimate, LoadAverage, Measurement,
-        ProbeEstimate, RoundResult, Side, SideResults, TargetKind, AXES, ROUNDS, SIZES,
+        ProbeEstimate, RoundResult, Side, SideResults, TargetKind, AXES, OVERLAP_SIZES, ROUNDS,
+        SIZES,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn overlap_axes_match_all_four_tc3321_workloads() {
+        assert_eq!(
+            [Axis::OverlapEmit, Axis::OverlapRead, Axis::OverlapReplay].map(Axis::name),
+            [
+                "package/overlap/emit",
+                "package/overlap/read",
+                "package/overlap/replay",
+            ]
+        );
+        assert_eq!(OVERLAP_SIZES, [10, 100, 250, 500]);
+        assert_eq!(
+            OVERLAP_SIZES.map(|size| Axis::OverlapRead.criterion_label(size)),
+            [
+                "10-sum2500-let2500",
+                "100-sum5000-let2500",
+                "250-sum5000-let5000",
+                "500-sum10000-let5000",
+            ]
+        );
+    }
 
     #[trace("NFR-141-AC-4", "NFR-141-AC-5")]
     #[test]
@@ -1807,7 +1886,7 @@ mod tests {
             assert!(
                 !criterion_home
                     .join("package_emit")
-                    .join(size.to_string())
+                    .join(Axis::PackageEmit.criterion_label(size))
                     .join(baseline)
                     .exists(),
                 "exact M=1 smoke must not execute M={size}"
@@ -1838,7 +1917,7 @@ mod tests {
             assert!(round.load_after.value.is_some());
             assert_eq!(round.axes.len(), AXES.len());
             for axis in AXES {
-                assert_eq!(round.axes[&axis].len(), SIZES.len());
+                assert_eq!(round.axes[&axis].len(), axis.sizes().len());
             }
             assert_eq!(round.probes.len(), SIZES.len());
         }
@@ -2193,7 +2272,7 @@ mod tests {
         std::fs::create_dir_all(&target_dir).unwrap();
         std::fs::write(target_dir.join(super::MARKER), "live-session").unwrap();
         for axis in AXES {
-            for size in SIZES {
+            for &size in axis.sizes() {
                 let cell = Cell::Timing(axis);
                 write_synthetic_cell(&a_dir, cell, size, Side::A, "live-session", 1.0);
                 write_synthetic_cell(&b_dir, cell, size, Side::B, "live-session", 0.99);
@@ -2264,9 +2343,14 @@ mod tests {
                             Axis::PackageEmit => 1.0,
                             Axis::PackageRead => 0.5,
                             Axis::ReplayRequest => 2.0,
+                            Axis::OverlapEmit => 1.1,
+                            Axis::OverlapRead => 0.6,
+                            Axis::OverlapReplay => 2.2,
                         };
-                        let estimates = SIZES
-                            .into_iter()
+                        let estimates = axis
+                            .sizes()
+                            .iter()
+                            .copied()
                             .map(|size| {
                                 let milliseconds =
                                     size as f64 * axis_factor * round_factor * multiplier;

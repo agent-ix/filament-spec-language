@@ -222,15 +222,16 @@ fn overlap_axes(criterion: &mut Criterion) {
         if selection.includes(&replay_name) {
             let unit = package::source_with_workload(count, additions, bindings);
             let invocation = package::invocation_reference();
-            let request = package::timed_replay_request(&fixture, &unit, &invocation)
-                .expect("matched replay request builds");
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let mut group = criterion.benchmark_group("package/overlap/replay");
             group.sample_size(10);
             group.measurement_time(Duration::from_secs(4));
             group.bench_function(BenchmarkId::from_parameter(&label), |b| {
                 b.iter_batched(
-                    || request.clone(),
+                    || {
+                        package::timed_replay_request(&fixture, &unit, &invocation)
+                            .expect("matched replay request builds")
+                    },
                     |request| {
                         let decoded = fsl_replay::decode_replay_request(request, limits);
                         let value_limits = decoded

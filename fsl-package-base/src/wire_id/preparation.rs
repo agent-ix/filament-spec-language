@@ -1182,13 +1182,21 @@ mod tests {
                     projected_rows.capacity(),
                     keys.capacity(),
                 ];
+                let capacity_bytes = [
+                    capacities[0] * std::mem::size_of::<&CheckedNodeId>(),
+                    capacities[1] * std::mem::size_of::<CheckedNodeId>(),
+                    capacities[2] * std::mem::size_of::<Vec<CheckedOperandEntry>>(),
+                    capacities[3] * std::mem::size_of::<Option<NodeKey>>(),
+                ];
+                let owner_live_bytes = storage.live();
                 assert!(capacities.iter().all(|capacity| *capacity >= count));
                 if geometric_room {
                     assert!(capacities.iter().all(|capacity| *capacity < count * 2));
                 }
                 println!(
-                    "{label} projection vectors: rows={count}, capacities={capacities:?}, peak_bytes={}, allocation_requests_bytes={}, reallocation_request_bytes={reallocation_request_bytes:?}, copied_bytes={copied_bytes:?}",
-                    vector_profile.bytes_max, vector_profile.bytes_total
+                    "{label} projection vectors: rows={count}, live_owners=[borrowed_refs:{}B, resolved_ids:{}B, projected_rows:{}B, node_keys:{}B], storage_owner_live_bytes={owner_live_bytes}, live_allocator_bytes={}, peak_allocator_bytes={}, allocation_requests_bytes={}, reallocation_request_bytes={reallocation_request_bytes:?}, copied_bytes={copied_bytes:?}",
+                    capacity_bytes[0], capacity_bytes[1], capacity_bytes[2], capacity_bytes[3],
+                    vector_profile.bytes_current, vector_profile.bytes_max, vector_profile.bytes_total
                 );
                 drop(provision);
                 drop((borrowed, resolved, projected_rows, keys));
@@ -1210,15 +1218,16 @@ mod tests {
                     );
                 });
                 let elapsed = started.elapsed();
+                let owner_live_bytes = storage.live();
                 assert_eq!(
                     graph.as_ref().expect("measured graph exists").keys().len(),
                     count
                 );
                 println!(
-                    "{label} with_rows: rows={count}, allocations={}, peak_allocations={}, bytes={}, peak_bytes={}, wall_us={}",
+                    "{label} with_rows: rows={count}, live_owner_bytes={owner_live_bytes}, allocations={}, peak_allocations={}, live_allocator_bytes={}, peak_allocator_bytes={}, wall_us={}",
                     measured.count_total,
                     measured.count_max,
-                    measured.bytes_total,
+                    measured.bytes_current,
                     measured.bytes_max,
                     elapsed.as_micros()
                 );

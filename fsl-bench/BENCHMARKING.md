@@ -91,7 +91,8 @@ benchmark time.
 
 `make bench-package` runs the separately selectable `package/emit`,
 `package/read` and `replay/request` groups at 1, 10, 100, 250, 500 and 1,000 timed models.
-The reporter retains its three original comparison points. The fixture’s source-token and source-node ceilings scale
+The reporter retains the three original comparison points and includes the
+separate TC-3321 overlap matrix described below. The fixture’s source-token and source-node ceilings scale
 with M so the 1,000-model input remains a checked workload. Each model has one object
 type with one clock and one integer value, one operation, one pre/post timed
 transition and one temporal claim. `src/package.rs` prepares the models and
@@ -136,6 +137,38 @@ live five-round A/B observations, load and process RSS alongside the existing
 package report. These rows add the TC-3321 deep-expression workload to the
 package and replay axes; they do not replace the separate owner-lifetime,
 refusal, independent-evidence or broad-control checks in TC-3321.
+
+The five-round package reporter also accepts each overlap timing cell:
+
+```sh
+ix-build run --ticket QSL-5081 --class block -- \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  run-ab-cell package/overlap/read 500 \
+  target/package-a-bench target/package-b-bench \
+  target/package-a-probe target/package-b-probe \
+  target/package-a-results target/package-b-results
+```
+
+Repeat the cell for all three phases and model counts 10, 100, 250 and 500.
+The reporter selects the matched sum/let label for each count and records five
+alternating A/B rounds with load averages and Criterion confidence intervals.
+Its aggregate now requires 21 timing cells (the original nine plus these twelve)
+and the three existing replay RSS cells from one live session.
+
+For a fresh-process read wall/RSS and allocator profile on a matched package,
+enable `heap-probe` and pass the count plus its sum and let controls:
+
+```sh
+ix-build run --ticket QSL-5082 --class block -- \
+  cargo run --release --locked -j 4 -p fsl-bench --features heap-probe \
+  --bin fsl-bench-probe -- package overlap read 500 10000 5000
+```
+
+This probe prepares the same checked fixture before timing the read operation.
+It reports process peak RSS, elapsed wall time, and allocator live and peak
+bytes for that operation. The production `CallerKey` vector profile separately
+reports reserved bytes for each live projection vector, storage-owner live
+bytes, process allocation live/peak, and end-to-end `with_rows` wall time.
 
 ### CallerKey room-growth comparison (QSL-5082)
 
@@ -253,7 +286,7 @@ locked-build run \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
   cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
 mkdir -p target/package-a-results target/package-b-results
-# Repeat once for each of the nine axis/M pairs and three RSS sizes.
+# Repeat once for each of the 21 timing axis/M pairs and three RSS sizes.
 locked-build run \
   --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
@@ -261,9 +294,9 @@ locked-build run \
   run-ab-cell package/emit 1 target/package-a-bench target/package-b-bench \
   target/package-a-probe target/package-b-probe \
   target/package-a-results target/package-b-results
-# Each cell is a separate locked-build request. Select axis package/emit,
-# package/read or replay/request and M 1, 10 or 100. Use this separate form
-# for each RSS size:
+# Each cell is a separate ix-build request. Select an original axis at M
+# 1/10/100, or an overlap axis at M 10/100/250/500. Use this separate form for
+# each original replay RSS size:
 locked-build run \
   --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
@@ -278,7 +311,7 @@ locked-build run \
   report-ab-aggregate target/package-a-results target/package-b-results
 ```
 
-The aggregate requires the exact twelve expected files on both sides, each
+The aggregate requires the exact 24 expected files on both sides, each
 containing one exact cell and five complete rounds. It rejects missing/failed
 rows, duplicate or extra JSON files, missing load records, and files whose
 session ids differ from one another or from the active marker. It prints each

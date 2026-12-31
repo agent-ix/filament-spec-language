@@ -61,7 +61,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | case-heap <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-named-probe-suite | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | case-heap <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-named-probe-suite | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | package overlap <emit|read|replay> <models> <sum-additions> <let-bindings> | census <initial-prepared-probe|source-and-controls>"
     );
     eprintln!(
         "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
@@ -268,6 +268,148 @@ fn probe_package(axis: &str, count: usize) -> ExitCode {
             eprintln!("unknown package axis: {axis}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum OverlapAxis {
+    Emit,
+    Read,
+    Replay,
+}
+
+impl std::fmt::Display for OverlapAxis {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Emit => "emit",
+            Self::Read => "read",
+            Self::Replay => "replay",
+        })
+    }
+}
+
+/// One fresh-process timed-package operation with the exact overlap source
+/// fixture, reporting process RSS and (when enabled) allocator peak/live bytes.
+fn probe_package_overlap(
+    axis: OverlapAxis,
+    count: usize,
+    sum_additions: usize,
+    let_bindings: usize,
+) -> ExitCode {
+    let fixture = match package::fixture_with_workload(count, sum_additions, let_bindings) {
+        Ok(fixture) => fixture,
+        Err(error) => {
+            eprintln!("overlap fixture refused: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let unit = package::source_with_workload(count, sum_additions, let_bindings);
+    let invocation = package::invocation_reference();
+    let replay_request = if matches!(axis, OverlapAxis::Replay) {
+        match package::timed_replay_request(&fixture, &unit, &invocation) {
+            Ok(request) => Some(request),
+            Err(error) => {
+                eprintln!("overlap replay request refused: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+    let run = || match axis {
+        OverlapAxis::Emit => {
+            let checked_package = fixture.checked.package();
+            let limits = package::emit_limits(count);
+            let cancel = filament_exact::Cancel::new();
+            let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+            fsl_package::source_emission_operation(checked_package, &mut owner)
+                .and_then(|mut operation| {
+                    operation.emit(
+                        &fsl_package::EmitRequest::new(limits)
+                            .regions(&|location| checked_package.checker_record().region(location)),
+                    )
+                })
+                .is_ok()
+        }
+        OverlapAxis::Read => {
+            let identity =
+                fsl_semantics::library::LibraryName::new("package").expect("library identity");
+            fsl_package::read_evaluation_emission_under(
+                fixture.checked.package(),
+                &fixture.emission,
+                identity,
+                &fixture.packages,
+                package::read_limits(),
+                fsl_package::EmitLimits::new(1 << 32),
+                fsl_package::SourceWitnessSupplier::new(&fixture.emission),
+                &filament_exact::Cancel::new(),
+            )
+            .is_ok()
+        }
+        OverlapAxis::Replay => {
+            let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
+            let decoded = fsl_replay::decode_replay_request(
+                replay_request.expect("overlap replay request prepared"),
+                limits,
+            );
+            let value_limits = decoded
+                .as_ref()
+                .map(|request| request.value_limits())
+                .unwrap_or(fsl_bench::world::AMPLE);
+            let bounds = fsl_bench::route::bounds(value_limits);
+            let mut context = fsl_bench::route::root(&bounds);
+            let storage = fsl_bench::route::builder();
+            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+                },
+            );
+            fsl_replay::replay(fsl_replay::ReplayJob::new(
+                decoded,
+                &fixture.packages,
+                limits,
+                &mut context,
+                &mut output_owner,
+                &storage,
+            ))
+            .is_ok_and(|result| package::replay_completed(&result))
+        }
+    };
+    let started = Instant::now();
+    #[cfg(feature = "heap-probe")]
+    let (succeeded, allocation) = {
+        let mut succeeded = false;
+        let allocation = allocation_counter::measure(|| succeeded = run());
+        (succeeded, Some(allocation))
+    };
+    #[cfg(not(feature = "heap-probe"))]
+    let (succeeded, allocation) = (run(), None::<()>);
+    let wall_ms = started.elapsed().as_secs_f64() * 1e3;
+    let peak_rss_kib =
+        peak_rss_kib().map_or_else(|| "unavailable".to_owned(), |kib| kib.to_string());
+    #[cfg(feature = "heap-probe")]
+    let allocation_fields = allocation.map_or_else(
+        || "allocations=unavailable live_bytes=unavailable peak_bytes=unavailable".to_owned(),
+        |profile| {
+            format!(
+                "allocations={} live_bytes={} peak_bytes={}",
+                profile.count_total, profile.bytes_current, profile.bytes_max
+            )
+        },
+    );
+    #[cfg(not(feature = "heap-probe"))]
+    let allocation_fields = {
+        let _ = allocation;
+        "allocations=unavailable live_bytes=unavailable peak_bytes=unavailable".to_owned()
+    };
+    println!(
+        "axis=package/overlap/{axis} M={count} sum_additions={sum_additions} let_bindings={let_bindings} wall_ms={wall_ms:.6} peak_rss_kib={peak_rss_kib} {allocation_fields} succeeded={succeeded}"
+    );
+    if succeeded {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("overlap {axis} failed");
+        ExitCode::FAILURE
     }
 }
 
@@ -1286,7 +1428,9 @@ fn main() -> ExitCode {
                 #[cfg(not(feature = "heap-probe"))]
                 {
                     let _ = (system, case, root);
-                    eprintln!("enable the `heap-probe` feature for request-thread heap measurements");
+                    eprintln!(
+                        "enable the `heap-probe` feature for request-thread heap measurements"
+                    );
                     ExitCode::from(2)
                 }
             }
@@ -1316,14 +1460,38 @@ fn main() -> ExitCode {
             Some(pieces) => probe_timed_idle_tail(pieces, parser.context()),
             None => usage(),
         },
-        Some("package") => match (arguments.get(1).map(String::as_str), size(arguments.get(2))) {
-            (Some("emit" | "read"), Some(count)) if count > 0 => {
-                probe_package(arguments[1].as_str(), count)
-            }
-            (Some("replay/request"), Some(count))
-                if package::EMIT_MODEL_COUNTS.contains(&count) =>
-            {
-                probe_package("replay/request", count)
+        Some("package") => match arguments.get(1).map(String::as_str) {
+            Some("emit" | "read") => match size(arguments.get(2)) {
+                Some(count) if count > 0 => probe_package(arguments[1].as_str(), count),
+                _ => usage(),
+            },
+            Some("replay/request") => match size(arguments.get(2)) {
+                Some(count) if package::EMIT_MODEL_COUNTS.contains(&count) => {
+                    probe_package("replay/request", count)
+                }
+                _ => usage(),
+            },
+            Some("overlap") if arguments.len() == 6 => {
+                let count = size(arguments.get(3));
+                let sum_additions = size(arguments.get(4));
+                let let_bindings = size(arguments.get(5));
+                match (
+                    arguments.get(2).map(String::as_str),
+                    count,
+                    sum_additions,
+                    let_bindings,
+                ) {
+                    (Some("emit"), Some(count), Some(additions), Some(bindings)) => {
+                        probe_package_overlap(OverlapAxis::Emit, count, additions, bindings)
+                    }
+                    (Some("read"), Some(count), Some(additions), Some(bindings)) => {
+                        probe_package_overlap(OverlapAxis::Read, count, additions, bindings)
+                    }
+                    (Some("replay"), Some(count), Some(additions), Some(bindings)) => {
+                        probe_package_overlap(OverlapAxis::Replay, count, additions, bindings)
+                    }
+                    _ => usage(),
+                }
             }
             _ => usage(),
         },
