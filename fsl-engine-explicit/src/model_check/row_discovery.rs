@@ -7,6 +7,7 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 use fsl_engine_kernel::model_check::store::ExactStateStore;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{BorrowedRelation, NativeKeyProjection, PackedLayout};
+use fsl_engine_kernel::model_check::store::ExactKeyView;
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
 };
@@ -117,6 +118,9 @@ impl ProductDiscoveryStore {
         predecessor: Predecessor,
         row: RowRef<'_>,
     ) -> Result<Insertion, StoreError> {
+        self.row_ids
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
         let mut retained = None;
         let result = self.store.discover_bytes(projection, |_| {
             let row_id = self.rows.intern_row(row).map_err(row_store_error)?;
@@ -150,6 +154,28 @@ impl ProductDiscoveryStore {
         Ok(result)
     }
 
+    /// Discover one initial projection in root order. The row is interned
+    /// only when the canonical key is absent from the C2 index.
+    pub fn discover_root_projection(
+        &mut self,
+        projection: &NativeKeyProjection,
+        row: RowRef<'_>,
+    ) -> Result<Insertion, StoreError> {
+        self.row_ids
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
+        let mut retained = None;
+        let result = self.store.discover_root_bytes(projection, || {
+            let row_id = self.rows.intern_row(row).map_err(row_store_error)?;
+            retained = Some(row_id);
+            retained_projection(projection).map(|key| key)
+        })?;
+        if let Insertion::New(id) = result {
+            self.record_row(id, retained)?;
+        }
+        Ok(result)
+    }
+
     /// Resolve the C2 product ID to its owner-scoped C1 row handle.
     pub fn row_id(&self, id: StoreProductStateId) -> Result<ModelRowId, StoreError> {
         let index =
@@ -172,6 +198,40 @@ impl ProductDiscoveryStore {
     ) -> Result<Option<StoreProductStateId>, StoreError> {
         self.store.lookup_projection(projection)
     }
+
+    fn record_row(
+        &mut self,
+        id: StoreProductStateId,
+        retained: Option<ModelRowId>,
+    ) -> Result<(), StoreError> {
+        let row_id = retained.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+        let expected = usize::try_from(id.index())
+            .map_err(|_| StoreError::new(StoreErrorCode::IdOverflow))?;
+        if expected != self.row_ids.len() {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        self.row_ids.push(row_id);
+        Ok(())
+    }
+}
+
+fn retained_projection(projection: &NativeKeyProjection) -> Result<Vec<u8>, StoreError> {
+    let length = usize::try_from(
+        projection
+            .exact_len()
+            .map_err(|_| StoreError::new(StoreErrorCode::UnknownId))?,
+    )
+    .map_err(|_| StoreError::new(StoreErrorCode::IdOverflow))?;
+    let mut key = Vec::new();
+    key.try_reserve_exact(length)
+        .map_err(|_| StoreError::allocation(length))?;
+    projection
+        .visit_chunks(&mut |chunk| {
+            key.extend_from_slice(chunk);
+            Ok(())
+        })
+        .map_err(|_| StoreError::new(StoreErrorCode::UnknownId))?;
+    Ok(key)
 }
 
 fn row_store_error(error: ModelRowError) -> StoreError {
