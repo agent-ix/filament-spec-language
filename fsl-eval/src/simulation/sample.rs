@@ -272,6 +272,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
     sample_from_sorted_initial(system, plan, initial, end, expansion, observer, ctx)
 }
 
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 fn sample_with_prepared_initial<
     S: TransitionSystem,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
@@ -300,6 +301,7 @@ where
     sample_from_sorted_initial(system, plan, initial, end, expansion, observer, ctx)
 }
 
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 fn sample_from_sorted_initial<
     S: TransitionSystem,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
@@ -711,7 +713,7 @@ pub(crate) fn sample_request_from_initial_domain_using<
 
 /// The caller has already admitted this request's immutable root domains.
 /// This is restricted to request-local guided sampling after `check_model_bounds`.
-#[implements("FR-1074-AC-4")]
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_prevalidated_using<
     S: TransitionSystem,
     R: Root,
@@ -737,7 +739,7 @@ pub(crate) fn sample_request_prevalidated_using<
 
 /// Prevalidated guided sampling with canonical initial states retained by the
 /// request. Reuses the exact FR-101 order and deduplication from `sorted_initial`.
-#[implements("FR-1074-AC-4")]
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_prevalidated_with_initial_using<
     S: TransitionSystem,
     R: Root,
@@ -783,7 +785,7 @@ where
 }
 
 /// Initial-domain form of [`sample_request_prevalidated_using`].
-#[implements("FR-1074-AC-4")]
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_from_initial_domain_prevalidated_using<
     S: TransitionSystem,
     R: Root,

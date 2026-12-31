@@ -311,9 +311,7 @@ fn run_guided(
     if request.candidate_cases > request.coverage.max_suite_paths {
         return Err(BoundedCoverageError::SuitePathLimit);
     }
-    if request.walk_horizon > request.coverage.max_path_steps
-        || worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps)
-    {
+    if worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps) {
         return Err(BoundedCoverageError::SuiteStepLimit);
     }
     let (coverage, mut remaining) = assess_with_remaining(system, &[], request.coverage, ctx)?;
@@ -326,16 +324,18 @@ fn run_guided(
         selected: Vec::new(),
         selected_models: Vec::new(),
     };
+    let mut timings = GuidedSuiteTimings::default();
+    if suite.stopped.is_some() {
+        return Ok((suite, timings));
+    }
+    let preparation_started = measure_timings.then(Instant::now);
     let root_domains = if suite.stopped.is_none() && request.candidate_cases > 0 {
         match check_model_bounds(system, request.coverage.position_limit, ctx)
             .and_then(|()| system.rooted_domains(ctx).map_err(NotSimulated::from))
         {
             Ok(root_domains) => Some(root_domains),
             Err(cause) => {
-                suite.stopped = Some(GuidedSuiteStop::Replay {
-                    ordinal: 0,
-                    cause: Box::new(ModelSampleError::from(cause)),
-                });
+                suite.stopped = Some(preparation_stop(ctx, cause));
                 None
             }
         }
@@ -349,10 +349,7 @@ fn run_guided(
         match prepare_model_initial_states(system, ctx) {
             Ok(initial) => Some(initial),
             Err(cause) => {
-                suite.stopped = Some(GuidedSuiteStop::Replay {
-                    ordinal: 0,
-                    cause: Box::new(cause),
-                });
+                suite.stopped = Some(preparation_stop(ctx, cause));
                 None
             }
         }
@@ -368,7 +365,9 @@ fn run_guided(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let mut timings = GuidedSuiteTimings::default();
+    if let Some(started) = preparation_started {
+        timings.selection += started.elapsed();
+    }
     let memo = WalkMemo::new();
     let catalog = PreparedTransitionCatalog::from_parts(
         &suite.coverage.feasible_edges,
@@ -429,6 +428,19 @@ fn run_guided(
         start = end;
     }
     Ok((suite, timings))
+}
+
+fn preparation_stop(
+    ctx: &EvalContext<'_>,
+    cause: impl Into<ModelSampleError>,
+) -> GuidedSuiteStop {
+    ctx.bounds().cancel().cause().map_or_else(
+        || GuidedSuiteStop::Replay {
+            ordinal: 0,
+            cause: Box::new(cause.into()),
+        },
+        GuidedSuiteStop::Cancelled,
+    )
 }
 
 fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
