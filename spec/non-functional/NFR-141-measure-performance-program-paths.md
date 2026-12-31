@@ -25,6 +25,8 @@ acceptance criterion below, and compare candidate B with current
 When safety atom-count checks run, the FSL benchmark harness SHALL count
 the executed letter-reader calls in each measured safety run under NFR-141-AC-31.
 
+When any required release scorecard row fails NFR-141-AC-33, the benchmark command shall return an unsuccessful process status.
+
 ## Scope
 
 This requirement defines the benchmark inputs and acceptance criteria for the
@@ -142,6 +144,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-30 | For QSL-1928, a request-local package input parses each supplied package document at most once across command intake, replay and concurrent admissions; every successful admission reuses the parsed document, while existing identity and limit refusals remain unchanged. | Focused sequential and concurrent parse-count tests |
 | NFR-141-AC-31 | For the safety fixture below, `atom_evaluations` counts the `ModelLetters::atom` calls executed by each measured run. For the existing two-object, two-value ring safety fixture with one atom and two bindings, a cached run reports four states, eight edges and eight atom calls: one call per canonical model state and binding. An exact-spill run reports the same four states and eight edges, with eighteen atom calls: both bindings are read at the initial state and at each of the eight returned successors. A fresh repeated cached run reports the same graph work and eight atom calls. | Test |
 | NFR-141-AC-32 | Use the selected model view's index to resolve raw population names in snapshot admission and read the subsetting fields, including targets, in their original record order. Validate the retained population catalog rows in declaration-key order. Build a type-coverage manifest when a reader asks for it. For a synthesized observation, find each complete population by ordered lookup in the admitted catalog. At 50 and 400 unrelated populations, the two-state `mc/observation` fixture still reports two states and two edges. Subsetting refusals and their precedence retain FR-106-AC-91 through AC-93. | Test |
+| NFR-141-AC-33 | Evaluate every declared release scorecard row from paired complete public product requests. Bind each report to the declared request, product builds and executed routes. Missing rows or receipts, fallback execution, weaker or different results, and a missed declared timing threshold fail qualification. A repeatable regression beyond both five percent and measured session noise fails qualification. Insufficient observations or noise above the row's declared ceiling fail qualification. Retain the raw reports with their digests and return an unsuccessful process status when any required row fails. | Benchmark command runs with a passing row and with a planted slowdown, fallback, missing receipt and missing row |
 
 ## Verification
 

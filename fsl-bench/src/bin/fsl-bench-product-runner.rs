@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Compare a live complete request through two public Driver executables.
+//! Compare live complete requests and qualify release scorecards.
 
+use fsl_bench::product_runner::scorecard::evaluate_release_scorecard;
 use fsl_bench::product_runner::{
     compare_product_requests, observe_product_request, run_tlc_reference, ProductCommand,
     ProductExecutionClass, TlcCommand,
 };
+use ix_trace_rs::implements;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,6 +15,7 @@ fn usage() -> ! {
     eprintln!(
         "usage: fsl-bench-product-runner <row-id> <baseline-fsl> <baseline-backend> <candidate-fsl> <candidate-backend> <native-analyze-request.json> <pairs>=5+ <timeout-ms> <expected-exit-code> [baseline-class candidate-class]\n       fsl-bench-product-runner observe <row-id> <fsl> <expected-backend> <request.json> <timeout-ms> <expected-exit-code> [expected-class]\n       fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> <timeout-ms> <expected-exit-code>\nexpected-class: any | general | compiled | mixed"
     );
+    eprintln!("       fsl-bench-product-runner gate <scorecard.json>");
     std::process::exit(2);
 }
 
@@ -25,6 +29,9 @@ fn main() {
     }
     if arguments.first().is_some_and(|argument| argument == "tlc") {
         run_tlc(&arguments[1..]);
+    }
+    if arguments.first().is_some_and(|argument| argument == "gate") {
+        run_scorecard(&arguments[1..]);
     }
     if !matches!(arguments.len(), 9 | 11) {
         usage();
@@ -66,14 +73,31 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &report) {
-        eprintln!("product runner could not encode its report: {error}");
+    finish(&report, report.qualified);
+}
+
+#[implements("NFR-141-AC-33")]
+fn run_scorecard(arguments: &[std::ffi::OsString]) -> ! {
+    let [path] = arguments else {
+        usage();
+    };
+    let report = evaluate_release_scorecard(&PathBuf::from(path)).unwrap_or_else(|error| {
+        eprintln!("product runner could not read the release scorecard: {error}");
+        std::process::exit(2);
+    });
+    finish(&report, report.qualified);
+}
+
+fn finish(report: &impl serde::Serialize, qualified: bool) -> ! {
+    let mut stdout = io::stdout().lock();
+    if let Err(error) = serde_json::to_writer(&mut stdout, report)
+        .and_then(|()| stdout.write_all(b"\n").map_err(serde_json::Error::io))
+        .and_then(|()| stdout.flush().map_err(serde_json::Error::io))
+    {
+        eprintln!("product runner could not write its report: {error}");
         std::process::exit(2);
     }
-    println!();
-    if !report.qualified {
-        std::process::exit(1);
-    }
+    std::process::exit(if qualified { 0 } else { 1 });
 }
 
 fn run_observation(arguments: &[std::ffi::OsString]) -> ! {
@@ -108,12 +132,7 @@ fn run_observation(arguments: &[std::ffi::OsString]) -> ! {
         && observation.settled_result
         && observation.expected_exit
         && observation.outcome_present;
-    if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &observation) {
-        eprintln!("product runner could not encode the observation: {error}");
-        std::process::exit(2);
-    }
-    println!();
-    std::process::exit(if complete { 0 } else { 1 });
+    finish(&observation, complete);
 }
 
 fn expected_class(value: &str) -> Option<Option<ProductExecutionClass>> {
@@ -149,13 +168,5 @@ fn run_tlc(arguments: &[std::ffi::OsString]) -> ! {
             std::process::exit(2);
         }
     };
-    if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &report) {
-        eprintln!("TLC runner could not encode its report: {error}");
-        std::process::exit(2);
-    }
-    println!();
-    if report.refusal.is_some() {
-        std::process::exit(1);
-    }
-    std::process::exit(0);
+    finish(&report, report.refusal.is_none());
 }

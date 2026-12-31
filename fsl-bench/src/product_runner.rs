@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! External measurements through the public Driver CLI.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Digest;
 use std::fs::{self, File};
@@ -11,6 +11,9 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+mod route_receipt;
+pub mod scorecard;
 
 /// One public `fsl analyze` executable and its expected executed route.
 #[derive(Clone, Debug)]
@@ -26,7 +29,8 @@ pub struct ProductCommand {
 }
 
 /// One full-request observation from a fresh product process.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductObservation {
     /// Observation label: `baseline`/`candidate` for paired campaigns, or `observation` standalone.
     pub side: String,
@@ -62,7 +66,7 @@ pub struct ProductObservation {
     pub expected_exit_code: i32,
     /// Actual backend labels read from each result item.
     pub observed_backends: Vec<String>,
-    /// Per-item execution evidence decoded from the public outcome document.
+    /// Per-item evidence decoded from the public outcome and Driver route sidecar.
     pub route_evidence: Vec<ProductRouteEvidence>,
     /// Whether all expected item routes executed without a fallback.
     pub route_qualified: bool,
@@ -88,7 +92,8 @@ pub struct ProductObservation {
 }
 
 /// Route and search evidence published for one requested analysis item.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductRouteEvidence {
     /// Request item index, when the product emitted one.
     pub request_index: Option<u64>,
@@ -104,7 +109,7 @@ pub struct ProductRouteEvidence {
     pub exploration_method: Option<String>,
     /// Product-reported stop or result cause, when the item settled without a complete result.
     pub result_cause: Option<Value>,
-    /// Broad execution class from explicit producer route metadata, or `not_exposed`.
+    /// Executed class from the terminal Driver route observation, or `not_exposed`.
     pub execution_class: ProductExecutionClass,
     /// Product-reported predicate method; certificate identity is not a route signal.
     pub predicate_method: Option<String>,
@@ -117,7 +122,7 @@ pub struct ProductRouteEvidence {
 }
 
 /// Public execution class, or the explicit absence of enough route evidence.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProductExecutionClass {
     /// General explicit-state exploration route.
@@ -133,7 +138,8 @@ pub enum ProductExecutionClass {
 }
 
 /// Typed refusal for a route that was requested but did not run.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductRouteDecline {
     /// Public diagnostic code.
     pub code: Option<String>,
@@ -144,7 +150,8 @@ pub struct ProductRouteDecline {
 }
 
 /// One matched baseline/candidate scorecard row.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductCampaign {
     /// Stable workload identity supplied by the scorecard caller.
     pub row_id: String,
@@ -329,6 +336,7 @@ pub fn compare_product_requests(
     timeout: Duration,
 ) -> io::Result<ProductCampaign> {
     let request_bytes = fs::read(request)?;
+    let item_count = requested_item_count(&request_bytes)?;
     let request_sha256 = format!("{:x}", sha2::Sha256::digest(&request_bytes));
     let request_parent = request
         .parent()
@@ -349,13 +357,43 @@ pub fn compare_product_requests(
                 round,
                 product,
                 frozen_request.path(),
+                Some(item_count),
                 timeout,
             )?);
         }
     }
 
-    let baseline_times = eligible_times(&observations, "baseline");
-    let candidate_times = eligible_times(&observations, "candidate");
+    let mut campaign = ProductCampaign {
+        row_id: row_id.into(),
+        request_path: request.to_owned(),
+        request_sha256,
+        requested_pairs: pairs,
+        observations,
+        baseline_median_ns: None,
+        candidate_median_ns: None,
+        baseline_iqr_ns: None,
+        candidate_iqr_ns: None,
+        session_noise_ppm: None,
+        faster_beyond_noise: false,
+        candidate_to_baseline: None,
+        qualified: false,
+        failures: Vec::new(),
+    };
+    evaluate_campaign(&mut campaign, |candidate, baseline, _noise| {
+        (!meets_median_target(candidate, baseline))
+            .then_some("candidate median exceeds the live baseline median")
+    });
+    Ok(campaign)
+}
+
+fn evaluate_campaign(
+    campaign: &mut ProductCampaign,
+    timing_failure: impl FnOnce(u128, u128, u32) -> Option<&'static str>,
+) {
+    let pairs = campaign.requested_pairs;
+    let observations = &campaign.observations;
+    let baseline_times = eligible_times(observations, "baseline");
+    let candidate_times = eligible_times(observations, "candidate");
     let baseline_median_ns = median(&baseline_times);
     let candidate_median_ns = median(&candidate_times);
     let baseline_iqr_ns = interquartile_range(&baseline_times);
@@ -389,7 +427,7 @@ pub fn compare_product_requests(
     if observations.len() != pairs.saturating_mul(2) {
         failures.push("one or more process observations could not be collected".to_owned());
     }
-    for observation in &observations {
+    for observation in observations {
         if let Some(reason) = &observation.refusal {
             failures.push(format!(
                 "{} round {}: {reason}",
@@ -437,38 +475,27 @@ pub fn compare_product_requests(
     {
         failures.push("product executable digest is unavailable".to_owned());
     }
-    if outcomes_differ(&observations) {
+    if outcomes_differ(observations) {
         failures.push("baseline and candidate semantic outcomes differ".to_owned());
     }
-    if candidate_median_ns
-        .zip(baseline_median_ns)
-        .is_some_and(|(cand, base)| !meets_median_target(cand, base))
-    {
-        failures.push("candidate median exceeds the live baseline median".to_owned());
-    }
-    if baseline_median_ns == Some(0)
-        || candidate_median_ns.is_none()
-        || baseline_median_ns.is_none()
-    {
-        failures.push("no valid positive paired wall distribution".to_owned());
+    match (candidate_median_ns, baseline_median_ns, session_noise_ppm) {
+        (Some(candidate @ 1..), Some(baseline @ 1..), Some(noise)) => {
+            if let Some(reason) = timing_failure(candidate, baseline, noise) {
+                failures.push(reason.to_owned());
+            }
+        }
+        _ => failures.push("no valid positive paired wall distribution".to_owned()),
     }
 
-    Ok(ProductCampaign {
-        row_id: row_id.into(),
-        request_path: request.to_owned(),
-        request_sha256,
-        requested_pairs: pairs,
-        observations,
-        baseline_median_ns,
-        candidate_median_ns,
-        baseline_iqr_ns,
-        candidate_iqr_ns,
-        session_noise_ppm,
-        faster_beyond_noise,
-        candidate_to_baseline,
-        qualified: failures.is_empty(),
-        failures,
-    })
+    campaign.baseline_median_ns = baseline_median_ns;
+    campaign.candidate_median_ns = candidate_median_ns;
+    campaign.baseline_iqr_ns = baseline_iqr_ns;
+    campaign.candidate_iqr_ns = candidate_iqr_ns;
+    campaign.session_noise_ppm = session_noise_ppm;
+    campaign.faster_beyond_noise = faster_beyond_noise;
+    campaign.candidate_to_baseline = candidate_to_baseline;
+    campaign.failures.extend(failures);
+    campaign.qualified = campaign.failures.is_empty();
 }
 
 /// Observe one fresh public product request without establishing an A/B row.
@@ -481,7 +508,7 @@ pub fn observe_product_request(
     request: &Path,
     timeout: Duration,
 ) -> io::Result<ProductObservation> {
-    let mut observation = run_product("observation", 0, product, request, timeout)?;
+    let mut observation = run_product("observation", 0, product, request, None, timeout)?;
     observation.row_id = Some(row_id.into());
     Ok(observation)
 }
@@ -556,6 +583,7 @@ fn run_product(
     round: usize,
     product: &ProductCommand,
     request: &Path,
+    item_count: Option<usize>,
     timeout: Duration,
 ) -> io::Result<ProductObservation> {
     let output_dir = tempfile::tempdir()?;
@@ -586,7 +614,7 @@ fn run_product(
     command
         .arg("analyze")
         .arg(request)
-        .args(["--format", "json"])
+        .args(["--format", "json", "--observe-routes"])
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file))
         .stderr(Stdio::from(stderr_file));
@@ -665,6 +693,7 @@ fn run_product(
         .map(|value| {
             product_route_evidence(
                 value,
+                &stderr,
                 &product.expected_backend,
                 product.expected_execution_class,
             )
@@ -685,19 +714,22 @@ fn run_product(
                 },
             )]
         });
-    let route_qualified = parsed
-        .as_ref()
-        .is_some_and(|value| has_complete_route_evidence(value, observed_backends.len()))
-        && route_evidence_is_qualified_for_class(
-            &route_evidence,
-            &product.expected_backend,
-            product.expected_execution_class,
-        )
-        && !observed_backends.is_empty()
-        && observed_backends
-            .iter()
-            .all(|backend| backend == &product.expected_backend);
-    let complete_result = parsed.as_ref().is_some_and(has_complete_analysis_result);
+    let route_qualified = !outcome_from_stderr
+        && parsed.as_ref().is_some_and(|value| {
+            has_qualified_product_route(
+                value,
+                &observed_backends,
+                &route_evidence,
+                &product.expected_backend,
+                product.expected_execution_class,
+            )
+        });
+    let item_coverage = parsed.as_ref().is_some_and(|value| {
+        item_count.is_none_or(|expected| has_requested_item_coverage(value, expected))
+    });
+    let complete_result = !outcome_from_stderr
+        && item_coverage
+        && parsed.as_ref().is_some_and(has_complete_analysis_result);
     let settled_result = parsed.as_ref().is_some_and(has_terminal_analysis_result);
     if !settled_result && !timed_out {
         if let Some(reason) = parsed.as_ref().and_then(outcome_refusal_reason) {
@@ -713,6 +745,9 @@ fn run_product(
     }
     if !outcome_present && refusal.is_none() {
         refusal = Some("stdout lacks a complete filament-outcome/1 analysis document".to_owned());
+    }
+    if outcome_present && !item_coverage && refusal.is_none() {
+        refusal = Some("public outcome does not cover all frozen request items".to_owned());
     }
     if !route_qualified && refusal.is_none() {
         refusal = route_decline_reason(&route_evidence).or_else(|| {
@@ -896,6 +931,33 @@ fn item_backends(outcome: &Value) -> Vec<String> {
         .collect()
 }
 
+fn requested_item_count(bytes: &[u8]) -> io::Result<usize> {
+    let value: Value = serde_json::from_slice(bytes)?;
+    let items = value["request"]["items"].as_array();
+    match items {
+        Some(items)
+            if value["format"] == "native-analyze/1"
+                && !items.is_empty()
+                && items.iter().all(Value::is_object) =>
+        {
+            Ok(items.len())
+        }
+        _ => Err(io::Error::other(
+            "paired qualification requires a native-analyze/1 request with explicit items",
+        )),
+    }
+}
+
+fn has_requested_item_coverage(outcome: &Value, expected: usize) -> bool {
+    outcome["items"].as_array().is_some_and(|items| {
+        items.len() == expected
+            && items
+                .iter()
+                .enumerate()
+                .all(|(index, item)| item["request_index"].as_u64() == u64::try_from(index).ok())
+    })
+}
+
 fn parse_product_outcome(bytes: &[u8]) -> Option<Value> {
     // Preserve the exact public document, including release-specific evidence
     // fields. The report is an observer and must not erase route details merely
@@ -1063,24 +1125,39 @@ fn valid_concrete_counterexample(item: &Value) -> bool {
 
 fn product_route_evidence(
     outcome: &Value,
+    stderr: &str,
     expected_backend: &str,
     expected_execution_class: Option<ProductExecutionClass>,
 ) -> Vec<ProductRouteEvidence> {
+    let item_count = outcome["items"].as_array().map_or(0, Vec::len);
+    let routes = route_receipt::read_terminal_routes(stderr, item_count);
     let mut evidence: Vec<_> = outcome["items"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|item| {
             let backend = item["record"]["backend"].as_str().map(str::to_owned);
+            let request_index = item["request_index"].as_u64();
+            let observation = request_index
+                .and_then(|index| routes.as_ref()?.get(&index));
             let exploration_method = item["accounting"]["method"].as_str().map(str::to_owned);
             let mut typed_decline = route_decline(item);
-            let execution_class = explicit_execution_class(item).unwrap_or_else(|| {
-                if backend.is_none() && typed_decline.is_some() {
-                    ProductExecutionClass::NotRun
-                } else {
-                    ProductExecutionClass::NotExposed
-                }
-            });
+            let execution_class = observation
+                .and_then(route_receipt::DriverObservation::execution_class)
+                .unwrap_or_else(|| {
+                    if backend.is_none() && typed_decline.is_some() {
+                        ProductExecutionClass::NotRun
+                    } else {
+                        ProductExecutionClass::NotExposed
+                    }
+                });
+            if observation.is_some_and(|observed| observed.backend != backend) {
+                typed_decline.get_or_insert_with(|| ProductRouteDecline {
+                    code: Some("route_outcome_mismatch".to_owned()),
+                    cause: Some("settled-backend-mismatch".to_owned()),
+                    message: Some("Driver route receipt and public result name different backends".to_owned()),
+                });
+            }
             if backend.as_deref().is_some_and(|actual| actual != expected_backend) {
                 typed_decline.get_or_insert_with(|| ProductRouteDecline {
                     code: Some("requested_route_mismatch".to_owned()),
@@ -1091,7 +1168,9 @@ fn product_route_evidence(
                 });
             }
             if let Some(expected) = expected_execution_class {
-                if execution_class != expected {
+                if execution_class != expected
+                    && !matches!(execution_class, ProductExecutionClass::NotExposed | ProductExecutionClass::NotRun)
+                {
                     typed_decline.get_or_insert_with(|| ProductRouteDecline {
                         code: Some("requested_route_mismatch".to_owned()),
                         cause: Some("execution-class-mismatch".to_owned()),
@@ -1102,7 +1181,7 @@ fn product_route_evidence(
                 }
             }
             ProductRouteEvidence {
-                request_index: item["request_index"].as_u64(),
+                request_index,
                 requested_backend: expected_backend.to_owned(),
                 requested_execution_class: expected_execution_class,
                 claim_name: item["claim_name"].as_str().map(str::to_owned),
@@ -1187,22 +1266,6 @@ fn not_run_route_evidence(
     }
 }
 
-fn explicit_execution_class(item: &Value) -> Option<ProductExecutionClass> {
-    [
-        &item["route"]["execution_class"],
-        &item["execution"]["class"],
-        &item["record"]["execution_class"],
-    ]
-    .into_iter()
-    .filter_map(Value::as_str)
-    .find_map(|value| match value {
-        "general" => Some(ProductExecutionClass::General),
-        "compiled" => Some(ProductExecutionClass::Compiled),
-        "mixed" => Some(ProductExecutionClass::Mixed),
-        _ => None,
-    })
-}
-
 fn route_decline(item: &Value) -> Option<ProductRouteDecline> {
     let diagnostic = &item["record"]["diagnostic"];
     diagnostic
@@ -1230,6 +1293,26 @@ fn has_complete_route_evidence(outcome: &Value, backend_count: usize) -> bool {
         .is_some_and(|items| !items.is_empty() && items.len() == backend_count)
 }
 
+fn has_qualified_product_route(
+    outcome: &Value,
+    observed_backends: &[String],
+    evidence: &[ProductRouteEvidence],
+    expected_backend: &str,
+    expected_class: Option<ProductExecutionClass>,
+) -> bool {
+    has_complete_route_evidence(outcome, observed_backends.len())
+        && evidence.len() == observed_backends.len()
+        && evidence
+            .iter()
+            .enumerate()
+            .all(|(index, item)| item.request_index == u64::try_from(index).ok())
+        && route_evidence_is_qualified_for_class(evidence, expected_backend, expected_class)
+        && observed_backends
+            .iter()
+            .all(|backend| backend == expected_backend)
+}
+
+#[cfg(test)]
 fn route_evidence_is_qualified(evidence: &[ProductRouteEvidence], expected_backend: &str) -> bool {
     route_evidence_is_qualified_for_class(evidence, expected_backend, None)
 }
@@ -1247,10 +1330,6 @@ fn route_evidence_is_qualified_for_class(
                     | ProductExecutionClass::Compiled
                     | ProductExecutionClass::Mixed
             ) && row.backend.as_deref() == Some(expected_backend)
-                && row.exploration_method.is_some()
-                && row.predicate_method.is_some()
-                && row.discovered_states.is_some()
-                && row.transitions.is_some()
                 && expected_execution_class.is_none_or(|expected| row.execution_class == expected)
                 && row.typed_decline.is_none()
         })
@@ -1345,10 +1424,20 @@ fn project_outcome(outcome: &Value) -> Value {
         for item in items {
             if let Some(object) = item.as_object_mut() {
                 object.remove("accounting");
+                object.remove("route");
+            }
+            if let Some(execution) = item.get_mut("execution").and_then(Value::as_object_mut) {
+                execution.remove("class");
+                execution.remove("predicate_method");
+                if execution.is_empty() {
+                    item.as_object_mut()
+                        .map(|object| object.remove("execution"));
+                }
             }
             if let Some(record) = item["record"].as_object_mut() {
                 record.remove("backend");
                 record.remove("settled_by");
+                record.remove("execution_class");
             }
         }
     }
@@ -1386,6 +1475,20 @@ fn parse_linux_process_memory(status: &str) -> Option<(u64, u64)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn general_receipt(backend: &str) -> String {
+        json!({
+            "format": "fsl-analyze-route-observation/1",
+            "observations": [{
+                "request_index": 0,
+                "backend": backend,
+                "stage": "native_returned",
+                "refused": false,
+                "execution_class": "general"
+            }]
+        })
+        .to_string()
+    }
 
     #[test]
     fn semantic_projection_preserves_results_and_order_but_ignores_route_metadata() {
@@ -1436,7 +1539,8 @@ mod tests {
                 "record":{"backend":"en-1","basis":{"type":"exhaustive"},"result":"proved"}
             }]
         });
-        let evidence = product_route_evidence(&outcome, "en-1", None);
+        let receipt = general_receipt("en-1");
+        let evidence = product_route_evidence(&outcome, &receipt, "en-1", None);
         assert_eq!(evidence.len(), 1);
         let row = &evidence[0];
         assert_eq!(row.requested_backend, "en-1");
@@ -1458,8 +1562,12 @@ mod tests {
             "en-1",
             Some(ProductExecutionClass::Compiled)
         ));
-        let compiled_required =
-            product_route_evidence(&outcome, "en-1", Some(ProductExecutionClass::Compiled));
+        let compiled_required = product_route_evidence(
+            &outcome,
+            &receipt,
+            "en-1",
+            Some(ProductExecutionClass::Compiled),
+        );
         assert_eq!(
             compiled_required[0].requested_execution_class,
             Some(ProductExecutionClass::Compiled)
@@ -1501,7 +1609,7 @@ mod tests {
                 "replay":{"reproduced":true}
             }]
         });
-        let evidence = product_route_evidence(&violation, "en-1", None);
+        let evidence = product_route_evidence(&violation, &general_receipt("en-1"), "en-1", None);
         assert_eq!(evidence.len(), 1);
         let row = &evidence[0];
         assert_eq!(row.backend.as_deref(), Some("en-1"));
@@ -1527,7 +1635,7 @@ mod tests {
                 "record":{"backend":"en-1","settled_by":"result","result":"proved"}
             }]
         });
-        let evidence = product_route_evidence(&outcome, "en-1", None);
+        let evidence = product_route_evidence(&outcome, "", "en-1", None);
         assert_eq!(
             evidence[0].execution_class,
             ProductExecutionClass::NotExposed
@@ -1549,7 +1657,7 @@ mod tests {
             "aggregate":{"status":"incomplete","gaps":[]}, "items":[],
             "diagnostics":[{"code":"invalid_model_binding","cause":"malformed-declaration","message":"missing domain identity"}]
         });
-        let evidence = product_route_evidence(&refusal, "en-1", None);
+        let evidence = product_route_evidence(&refusal, "", "en-1", None);
         assert_eq!(evidence[0].execution_class, ProductExecutionClass::NotRun);
         let decline = evidence[0].typed_decline.as_ref().unwrap();
         assert_eq!(decline.code.as_deref(), Some("invalid_model_binding"));
@@ -1557,7 +1665,7 @@ mod tests {
         assert!(!route_evidence_is_qualified(&evidence, "en-1"));
 
         let unknown = json!({"items":[{"record":{"backend":"native"}}]});
-        let evidence = product_route_evidence(&unknown, "native", None);
+        let evidence = product_route_evidence(&unknown, "", "native", None);
         assert_eq!(
             evidence[0].execution_class,
             ProductExecutionClass::NotExposed
@@ -1582,7 +1690,7 @@ mod tests {
             }]
         });
         assert!(valid_core_outcome(&item_refusal));
-        let evidence = product_route_evidence(&item_refusal, "native", None);
+        let evidence = product_route_evidence(&item_refusal, "", "native", None);
         assert_eq!(evidence[0].execution_class, ProductExecutionClass::NotRun);
         assert_eq!(
             evidence[0].typed_decline.as_ref().unwrap().code.as_deref(),
@@ -1596,7 +1704,7 @@ mod tests {
                 "record":{"backend":"en-1","settled_by":"result","result":"proved"}
             }]
         });
-        let evidence = product_route_evidence(&fallback, "native", None);
+        let evidence = product_route_evidence(&fallback, &general_receipt("en-1"), "native", None);
         assert_eq!(evidence[0].execution_class, ProductExecutionClass::General);
         assert_eq!(evidence[0].backend.as_deref(), Some("en-1"));
         assert_eq!(
@@ -1835,7 +1943,7 @@ mod tests {
         assert!(valid_core_outcome(&stopped));
         assert!(!has_complete_analysis_result(&stopped));
         assert!(!has_terminal_analysis_result(&stopped));
-        let evidence = product_route_evidence(&stopped, "en-1", None);
+        let evidence = product_route_evidence(&stopped, &general_receipt("en-1"), "en-1", None);
         assert_eq!(evidence[0].execution_class, ProductExecutionClass::General);
         assert_eq!(evidence[0].discovered_states, Some(11));
         assert_eq!(evidence[0].transitions, Some(30));
