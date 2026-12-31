@@ -2203,7 +2203,9 @@ mod certificate_spill_tests {
                     letters: &letters,
                     limits,
                     fingerprint: None,
-                    spill_memory_ceiling_bytes: Some(1),
+                    spill_memory_ceiling_bytes: Some(
+                        fsl_replay_base::model_check::spill::Resident::minimum(),
+                    ),
                     max_depth: None,
                     seed: None,
                 },

@@ -253,39 +253,83 @@ mod worker_determinism_tests {
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
         let subject = counter::subject(&package, &documents, initial, &["a"]);
+        let item = ModelCheckItem::Invariant {
+            clause: InvariantClause::of(invariant),
+        };
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 4_097;
         limits.limits.max_transitions = 10_000;
+        let certificate_request = ModelCheckRequest::certificate_request_over(
+            checked_subject,
+            &subject,
+            &[],
+            &item,
+            None,
+            Default::default(),
+        )
+        .expect("the ordinary invariant request has a certificate form");
 
-        let outcome = with_ctx(|ctx| {
-            check_model(
+        // The separate SeenSet control exercises 4,096 retained 1 KiB keys;
+        // this control drives the same file-backed range store through EN-1's
+        // checked certificate producer and the independent replay checker.
+        let (stats, checked) = with_ctx(|ctx| {
+            let outcome = check_model(
                 ModelCheckRequest {
                     subject,
                     workers: 1,
                     temporal_clock_selections: &[],
-                    item: ModelCheckItem::Invariant {
-                        clause: InvariantClause::of(invariant),
-                    },
+                    item,
                     max_depth: None,
-                    limits,
+                    limits: limits.clone(),
                     fingerprint: None,
-                    spill_memory_ceiling_bytes: Some(1),
+                    spill_memory_ceiling_bytes: Some(1_048_576),
                     reductions: Reductions::default(),
                     smt_encoding: Default::default(),
                     smt_run: Default::default(),
                 },
                 ctx,
             )
-        })
-        .expect("the checked spill-backed product and certificate are admitted");
-        let stats = match outcome {
-            ModelCheckOutcome::Holds { stats, .. } => stats,
-            other => panic!(
-                "the checked counter chain must prove; got outcome {:?}",
-                std::mem::discriminant(&other)
-            ),
-        };
+            .expect("the checked spill-backed product and certificate are admitted");
+            let (certificate, stats) = match outcome {
+                ModelCheckOutcome::Holds {
+                    certificate,
+                    stats,
+                } => (certificate, stats),
+                other => panic!(
+                    "the checked counter chain must prove; got outcome {:?}",
+                    std::mem::discriminant(&other)
+                ),
+            };
+            let fsl_replay_base::proof_result::proof_certificate::ProofCertificate::Closure(
+                closure,
+            ) = certificate
+            else {
+                panic!("the invariant proof carries a closure certificate");
+            };
+            assert_eq!(closure.states.len(), 4_096);
+            let checked = fsl_replay_certificate_check::certificate::closure::check_closure(
+                &certificate_request,
+                &closure,
+                &limits,
+                ctx,
+            )
+            .expect("the independent checker reads back the spilled proof");
+            (stats, checked)
+        });
         assert_eq!(stats.product_states, 4_096);
+        assert!(matches!(
+            checked,
+            fsl_replay_base::certificate::closure::vocabulary::TemporalCertificateCheck::Accepted
+        ));
+    }
+
+    fn checked_subject<'a>(
+        subject: &fsl_eval::model_subject::ModelSubject<'a>,
+    ) -> Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>> {
+        fsl_replay_certificate_check::certificate::subject::checked_subject(
+            &subject.simulation,
+            subject.proof_bounds.clone(),
+        )
     }
 
     #[test]
