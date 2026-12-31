@@ -813,7 +813,7 @@ fn lower_field_write(
         let one = wide_constant(builder, 1);
         let present_rank = builder.ins().isub(rank, one);
         rank = builder.ins().select(present, present_rank, zero);
-        ancestor_present = builder.ins().uextend(types::I8, present);
+        ancestor_present = present;
         nested_offset = nested_offset
             .checked_add(1)
             .ok_or(CompileError::MalformedIr)?;
@@ -827,7 +827,7 @@ fn lower_field_write(
             rank,
             OPTION_SOME_TAG as i64,
         );
-        let active = builder.ins().uextend(types::I8, is_some);
+        let active = is_some;
         let ancestor_is_active = builder.ins().icmp_imm(IntCC::NotEqual, ancestor_present, 0);
         let none = builder.ins().iconst(types::I64, OPTION_NONE_TAG as i64);
         let some = builder.ins().iconst(types::I64, OPTION_SOME_TAG as i64);
