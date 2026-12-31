@@ -1147,7 +1147,7 @@ impl<'a> Forms<'a> {
             ValueType::Timestamp => {
                 native(object, "timestamp", &["nanoseconds"], path)?;
                 let text = string_member(object, "nanoseconds", path)?;
-                filament_exact::Timestamp::from_canonical_text(text, self.bounds(), self.storage())
+                filament_exact::Timestamp::from_canonical_text(text, self.bounds())
                     .map(Value::Timestamp)
                     .map_err(|stop| self.read_stop(stop, path))
             }

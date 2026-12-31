@@ -180,7 +180,7 @@ pub(super) fn advance(
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));
     for argument in &resolved.arguments {
-        bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder())?);
+        bindings.push(argument.checked_copy(ctx.bounds())?);
     }
     // Every update reads the values the step started from; the writes land
     // together.

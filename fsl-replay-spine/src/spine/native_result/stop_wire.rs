@@ -60,13 +60,10 @@ pub(super) fn read_clause_stop(
     record
         .try_into_native(|Object(at)| {
             let occurrence = at.read(limits)?;
-            Location::construct(
+            Ok(Location::construct(
                 occurrence.node().clone(),
                 occurrence.origin().clone(),
-                limits.bounds,
-                limits.storage,
-            )
-            .map_err(ValueWireError::Stopped)
+            ))
         })
         .map_err(|error| match error {
             ValueWireError::Stopped(filament_exact::Stop::Semantic(_)) => {
