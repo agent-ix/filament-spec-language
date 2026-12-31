@@ -137,6 +137,34 @@ package report. These rows add the TC-3321 deep-expression workload to the
 package and replay axes; they do not replace the separate owner-lifetime,
 refusal, independent-evidence or broad-control checks in TC-3321.
 
+### CallerKey room-growth comparison (QSL-5082)
+
+The test-only profile compares the former geometric reserve candidate with the
+parent per-entry policy for each of the four projection vectors and through
+`with_rows`. The production implementation remains the parent policy because
+the candidate's peak was higher at every size and its 500-row wall time was
+slower. Request 14372 recorded these same-host `with_rows` results:
+
+| Rows | Parent wall (μs) | Parent peak bytes | Geometric wall (μs) | Geometric peak bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 500 | 4,142 | 297,458 | 4,253 | 298,942 |
+| 1,000 | 12,151 | 594,898 | 7,116 | 597,866 |
+| 4,000 | 49,366 | 2,382,538 | 19,740 | 2,394,410 |
+| 12,500 | 327,711 | 7,142,054 | 55,486 | 7,411,550 |
+| 25,000 | 1,469,959 | 14,295,226 | 181,162 | 14,834,194 |
+
+The geometric candidate saved 5,035, 29,626, 272,225 and 1,288,797 μs at
+1,000 through 25,000 rows, but increased peak bytes by 2,968, 11,872, 269,496
+and 538,968 respectively. At 500 it was 111 μs slower with 1,484 extra peak
+bytes. Because the gate requires no peak increase, the measured speed gain
+does not qualify the policy for production.
+
+One admitted 89-node timed package was measured through the real
+`WireGraph::try_with_operand_rows` path: 5,307 allocations, 1,891 peak live
+allocations, 1,152,285 allocated bytes, 146,872 peak bytes and 5,267 μs wall
+time. This is one real-package observation; the larger size sweep above is a
+controlled vector profile rather than a real-package family.
+
 ### End-to-end performance cases
 
 `make bench-performance_cases` runs named FSL commands from an explicitly
