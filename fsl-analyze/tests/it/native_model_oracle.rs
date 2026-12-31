@@ -1757,8 +1757,10 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-226-AC-13")]
+#[trace("FR-1070-AC-1", "FR-226-AC-13", "FR-1097-AC-8")]
 fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
+    use fsl_engine_kernel::model_check::runtime_contract::{CandidateDiscovery, Insertion};
+    use fsl_engine_kernel::model_check::store::ExactStateStore;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -2012,6 +2014,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let mut sidecar_identity = None;
     let mut page_writes = Vec::new();
     let mut successors_checked = 0;
+    let mut discovered = ExactStateStore::<Vec<u8>>::new(materialized.successors.len());
     let mut child = None;
     let mut inherited = None;
     let mut pages = Vec::new();
@@ -2087,10 +2090,16 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             let (concrete, _) = system
                 .state_key(expected, system.identity_limits(), &delta_ctx)
                 .unwrap();
-            assert!(
-                key.bytes().eq(concrete),
-                "canonical successor identity differs"
-            );
+            let existing = discovered.lookup_projection(concrete.as_slice()).unwrap();
+            let id = match (
+                discovered.discover_root_bytes(&key, || Ok(concrete)).unwrap(),
+                existing,
+            ) {
+                (Insertion::New(id), None) => id,
+                (Insertion::Existing(id), Some(expected)) if id == expected => id,
+                other => panic!("projection and canonical bytes chose different states: {other:?}"),
+            };
+            assert_eq!(discovered.lookup_projection(&key).unwrap(), Some(id));
             if row.writes.is_empty() {
                 assert!(origin_page.deltas().is_empty());
                 let adopted = page
