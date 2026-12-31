@@ -2,7 +2,7 @@
 //! Ordered C2 discovery over the general checked borrowed-row evaluator.
 
 use std::borrow::Borrow;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 
 use fsl_engine_kernel::model_check::runtime_contract::{
     Insertion, RootOrdinal, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
@@ -20,9 +20,9 @@ use fsl_eval::simulation::runtime_contract::{
 };
 use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, InitialStateRefusal, InitialStream, NativeIrExportError,
-    NativeParentOrdinal, StateKey,
+    NativeParentOrdinal, StateKey, SubjectSystem,
 };
-use fsl_eval_kernel::row_view::{RowRef, RowSchema};
+use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, ModelStep, TemporalCounterexample,
@@ -51,51 +51,6 @@ impl RetainedKey for Box<[u8]> {
             .map_err(|_| ExpansionFailure::allocation(bytes.len()))?;
         key.extend_from_slice(bytes);
         Ok(key.into_boxed_slice())
-    }
-}
-
-/// Keep short fixed-width rows directly in the key array. Every byte,
-/// including the validated padding, participates in exact identity.
-#[derive(Eq, PartialEq)]
-struct InlineKey<const N: usize>([u8; N]);
-
-impl<const N: usize> RetainedKey for InlineKey<N> {
-    fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure> {
-        bytes
-            .try_into()
-            .map(Self)
-            .map_err(|_| checkpoint_fault("borrowed-checkpoint-inline-key-size"))
-    }
-}
-
-impl<const N: usize> Borrow<[u8]> for InlineKey<N> {
-    fn borrow(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl<const N: usize> Hash for InlineKey<N> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        Borrow::<[u8]>::borrow(self).hash(state);
-    }
-}
-
-impl<const N: usize> ExactKeyFingerprint for InlineKey<N> {
-    fn exact_key_fingerprint(&self) -> u64 {
-        self.0.as_slice().exact_key_fingerprint()
-    }
-}
-
-impl<const N: usize> ExactKeyView for InlineKey<N> {
-    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
-    where
-        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
-    {
-        visitor(&self.0)
-    }
-
-    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
-        u64::try_from(N).map_err(|_| ExactKeyAccessError::Read)
     }
 }
 
@@ -237,7 +192,8 @@ where
                         ctx,
                     )?
                     .transition;
-                let key = StateStore::with_key(store, child, |key| key.borrow().to_vec())?;
+                let mut key = Vec::new();
+                read_key(&store, child, &mut key)?;
                 Ok(ModelStep {
                     transition,
                     post_state: StateKey::from_canonical_bytes(key),
@@ -362,7 +318,7 @@ impl<K: RetainedKey> DiscoveryRun<K> {
                         .into_history(relation, ctx)
                         .map(|(witness, selected_history)| {
                             history = Some(selected_history);
-                            Ok(witness)
+                            witness
                         });
                 match concrete {
                     Ok(witness) => ModelCheckOutcome::Violated {
@@ -390,7 +346,6 @@ impl<K: RetainedKey> DiscoveryRun<K> {
 struct RootPublisher<'a, 's, 'm, K> {
     frontier: &'a mut OrderedFrontier<K>,
     relation: &'a BorrowedRelation<'s, 'm>,
-    schema: RowSchema,
     selected: Option<PendingFinding>,
     custody: &'a mut Vec<RetainedObservation>,
 }
@@ -403,7 +358,7 @@ impl<K: RetainedKey> RootPublisher<'_, '_, '_, K> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), RootStreamError> {
         let row = root.row();
-        if root.discovery_key() != self.relation.discovery_key() || row.schema() != self.schema {
+        if root.discovery_key() != self.relation.discovery_key() {
             return Err(checkpoint_fault("borrowed-discovery-foreign-root").into());
         }
         let key = self.relation.canonical_key_bytes(row, ctx)?;
@@ -538,9 +493,11 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
             return Ok(());
         }
         if self.stats.product_edges >= widen(self.limits.max_transitions) {
-            return Err(ModelCheckLimit::MaxTransitions
-                .stop_record(widen(self.limits.max_transitions), None)
-                .into());
+            return Err(ExpansionFailure::Stopped(
+                ModelCheckLimit::MaxTransitions
+                    .stop_record(widen(self.limits.max_transitions), None),
+            )
+            .into());
         }
         self.stats.product_edges += 1;
         let row = step.post_state();
@@ -644,7 +601,6 @@ impl<K: RetainedKey> Successors<'_, '_, '_, K> {
 fn search<K: RetainedKey>(
     relation: &BorrowedRelation<'_, '_>,
     roots: SearchRoots<'_>,
-    schema: RowSchema,
     invariant: &str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
@@ -656,7 +612,6 @@ fn search<K: RetainedKey>(
     let mut publisher = RootPublisher {
         frontier: &mut frontier,
         relation,
-        schema,
         selected: None,
         custody: &mut custody,
     };
@@ -698,16 +653,7 @@ fn search<K: RetainedKey>(
             break;
         }
         parent_key.clear();
-        StateStore::with_key(frontier.store(), parent.id, |key| {
-            let key = key.borrow();
-            parent_key
-                .try_reserve(key.len())
-                .map_err(|_| StoreError::allocation(key.len()))?;
-            parent_key.extend_from_slice(key);
-            Ok(())
-        })
-        .map_err(product_store_error)?
-        .map_err(product_store_error)?;
+        read_key(frontier.store(), parent.id, &mut parent_key).map_err(product_store_error)?;
         let index = parent.id.index();
         let observation = custody
             .get(index)
@@ -839,29 +785,32 @@ pub(super) fn decide<'a>(
             return Err(ModelCheckRefusal::Admission(Box::new(error)))
         }
     };
-    let schema = relation
-        .root()
-        .row_view()
-        .map_err(|_| fault("discovery-root-row"))?
-        .schema();
-    search::<Box<[u8]>>(
-        &relation,
-        roots,
-        schema,
-        invariant,
-        limits.limits,
-        max_depth,
-        ctx,
-    )?
-    .bind(claim, system, ctx, &relation)
-    .map(Some)
-    .map_err(|error| match error {
-        ModelWitnessError::Store(error) => product_store_error(error),
-        ModelWitnessError::Reconstruction(error) => error,
-        ModelWitnessError::Stopped(error) => ModelCheckRefusal::StateUnobservable(error.into()),
-        ModelWitnessError::Allocation(_)
-        | ModelWitnessError::CorruptHistory
-        | ModelWitnessError::ForeignSelection => fault("discovery-witness"),
+    search::<Box<[u8]>>(&relation, roots, invariant, limits.limits, max_depth, ctx)?
+        .bind(claim, system, ctx, &relation)
+        .map(Some)
+        .map_err(|error| match error {
+            ModelWitnessError::Store(error) => product_store_error(error),
+            ModelWitnessError::Reconstruction(error) => error,
+            ModelWitnessError::Stopped(error) => ModelCheckRefusal::StateUnobservable(error.into()),
+            ModelWitnessError::Allocation(_)
+            | ModelWitnessError::CorruptHistory
+            | ModelWitnessError::ForeignSelection => fault("discovery-witness"),
+        })
+}
+
+fn read_key<K: RetainedKey>(
+    store: &ExactStateStore<K>,
+    id: StoreProductStateId,
+    output: &mut Vec<u8>,
+) -> Result<(), StoreError> {
+    store.visit_key(id, |chunk| {
+        output
+            .try_reserve(chunk.len())
+            .map_err(|_| ExactKeyAccessError::Allocation {
+                requested_bytes: chunk.len(),
+            })?;
+        output.extend_from_slice(chunk);
+        Ok(())
     })
 }
 
@@ -886,7 +835,6 @@ mod tests {
     use super::*;
     use fsl_engine_kernel::model_check::runtime_contract::PredecessorStep;
     use ix_trace_rs::trace;
-    use std::hash::DefaultHasher;
 
     #[test]
     #[trace("FR-127-AC-22")]
@@ -916,21 +864,5 @@ mod tests {
             ordered_witness::fold(&store, root, 1, || Ok(()), resolve).map_err(witness_error),
             Err(ModelWitnessError::CorruptHistory)
         ));
-    }
-
-    #[test]
-    #[trace("FR-1097-AC-8")]
-    fn inline_key_keeps_length_in_exact_borrowed_identity() {
-        let short = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 0]).unwrap();
-        let other = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 1]).unwrap();
-        let borrowed = Borrow::<[u8]>::borrow(&short);
-        assert_eq!(borrowed, &[1, 2, 0, 0, 0, 0, 0, 0]);
-        assert!(short != other);
-        let mut owned_hash = DefaultHasher::new();
-        let mut borrowed_hash = DefaultHasher::new();
-        short.hash(&mut owned_hash);
-        borrowed.hash(&mut borrowed_hash);
-        assert_eq!(owned_hash.finish(), borrowed_hash.finish());
-        assert!(InlineKey::<8>::retain(&[0; 7]).is_err());
     }
 }

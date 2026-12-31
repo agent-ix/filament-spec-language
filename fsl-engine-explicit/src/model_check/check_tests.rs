@@ -22,7 +22,10 @@ mod worker_determinism_tests {
     }
 
     fn observe_scratch_removal(store: &'static str, path: &std::path::Path) {
-        assert!(!path.exists(), "Scratch::remove has removed its private directory");
+        assert!(
+            !path.exists(),
+            "Scratch::remove has removed its private directory"
+        );
         REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.borrow_mut().push(store));
     }
 
@@ -321,10 +324,7 @@ mod worker_determinism_tests {
             )
             .expect("the checked spill-backed product and certificate are admitted");
             let (certificate, stats) = match outcome {
-                ModelCheckOutcome::Holds {
-                    certificate,
-                    stats,
-                } => (certificate, stats),
+                ModelCheckOutcome::Holds { certificate, stats } => (certificate, stats),
                 other => panic!(
                     "the checked counter chain must prove; got outcome {:?}",
                     std::mem::discriminant(&other)
@@ -536,6 +536,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(earlier),
+                    binding: None,
                     execution_class: None,
                 },
                 ModelCheckRun {
@@ -544,6 +545,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(kept),
+                    binding: None,
                     execution_class: None,
                 },
             )

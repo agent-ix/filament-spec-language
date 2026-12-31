@@ -122,11 +122,10 @@ use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
-use fsl_eval::simulation::model::NativeScalarPlan;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, ExpansionReader, GuardSite,
-    GuardStop, ModelFinding, ModelSimState, ModelSystem, NativeScalarRelation,
-    PackedProductDirectory, ProtocolDefinition, TerminalClass,
+    GuardStop, ModelFinding, ModelSimState, ModelSystem, PackedProductDirectory,
+    ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -137,16 +136,13 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
-use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
-};
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
     InitialStateRefusal, Location, NativeExpansionError, NativeExpansionOrdinal,
     NativeExpansionProviderStop, NativeKernelProviderFailure, NotSimulated, OfferedReductions,
     Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
-use fsl_eval::simulation::{NativeParentOrdinal, StateKey, StateKeyError};
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_eval_kernel::row_view::RowRef;
