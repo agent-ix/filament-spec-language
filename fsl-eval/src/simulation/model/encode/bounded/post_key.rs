@@ -4,6 +4,7 @@
 use super::{write_arena_using, Bounded, Error, ModelKeyError, Scope, Sink};
 use crate::simulation::model::NativeCandidateId;
 use crate::simulation::StateKeyError;
+use fsl_eval_kernel::exact_key_index::{ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 const CHUNK: usize = 4096;
@@ -32,6 +33,32 @@ impl NativeKeyProjection {
     }
 }
 
+impl ExactKeyView for NativeKeyProjection {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        for part in &self.parts {
+            visitor(part)?;
+        }
+        Ok(())
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        self.parts.iter().try_fold(0_u64, |total, part| {
+            total
+                .checked_add(u64::try_from(part.len()).map_err(|_| ExactKeyAccessError::Read)?)
+                .ok_or(ExactKeyAccessError::Read)
+        })
+    }
+}
+
+impl ExactKeyFingerprint for NativeKeyProjection {
+    fn exact_key_fingerprint(&self) -> u64 {
+        <Self as ExactKeyView>::exact_key_fingerprint(self).unwrap_or(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{IdentityLimits, StructuralSink};
@@ -39,6 +66,7 @@ mod tests {
     use crate::simulation::model::key_budget::test_route;
     use crate::simulation::{NativeExpansionOrdinal, NativeParentOrdinal, NativeRowOrdinal};
     use filament_exact::{Cancel, CancelCause};
+    use ix_trace_rs::trace;
 
     #[test]
     fn stored_session_segmented_key_outlives_writer_with_exact_jcs_order() {
@@ -75,7 +103,38 @@ mod tests {
             (key, expected)
         };
         assert!(key.bytes().eq(expected));
+        assert_eq!(key.exact_len().unwrap() as usize, expected.len());
+        assert_eq!(
+            key.exact_key_fingerprint(),
+            fsl_eval_kernel::exact_key_index::exact_key_view_fingerprint(&expected).unwrap()
+        );
+        assert!(fsl_eval_kernel::exact_key_index::exact_key_views_equal(&key, &expected).unwrap());
         assert_eq!(ctx.builder().live(), 0);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn segmented_projection_exact_view_distinguishes_changed_bytes() {
+        let parts = vec![b"canonical-".to_vec(), b"key".to_vec()];
+        let projection = NativeKeyProjection {
+            candidate: NativeCandidateId {
+                binding: 0,
+                parent: crate::simulation::NativeParentOrdinal(0),
+                ordinal: crate::simulation::NativeExpansionOrdinal(0),
+                global_ordinal: crate::simulation::NativeRowOrdinal(0),
+            },
+            parts,
+        };
+        assert!(fsl_eval_kernel::exact_key_index::exact_key_views_equal(
+            &projection,
+            b"canonical-key".as_slice()
+        )
+        .unwrap());
+        assert!(!fsl_eval_kernel::exact_key_index::exact_key_views_equal(
+            &projection,
+            b"canonical-kef".as_slice()
+        )
+        .unwrap());
     }
 }
 
