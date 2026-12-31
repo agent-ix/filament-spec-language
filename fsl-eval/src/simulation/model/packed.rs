@@ -11363,7 +11363,7 @@ mod tests {
 
         roomy(|bounds, _storage| {
             let layout = semantic_dynamic_two_field_layout(bounds);
-            let reference = object_reference();
+            let reference = row_test_reference();
             let schema = layout.row_schema();
             let encode = |first, second| {
                 let state = ModelSimState::new(
