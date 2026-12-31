@@ -329,7 +329,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
                         "-p",
                         "fsl-bench",
                         "--features",
-                        "counters",
+                        "counters,heap-probe",
                         "--bin",
                         "fsl-bench-probe",
                     ][..],
@@ -403,6 +403,8 @@ struct RoundSelection<'a> {
 struct SideResults {
     side: Side,
     session_id: String,
+    host: String,
+    build_profile: String,
     rounds: Vec<RoundResult>,
 }
 
@@ -420,6 +422,8 @@ struct RoundResult {
     load_after: Measurement<LoadAverage>,
     axes: BTreeMap<Axis, BTreeMap<usize, Measurement<CriterionEstimate>>>,
     probes: BTreeMap<usize, Measurement<ProbeEstimate>>,
+    #[serde(default)]
+    overlap_probe_output: BTreeMap<Axis, BTreeMap<usize, Measurement<String>>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -491,11 +495,15 @@ fn run_ab(
     let mut a_results = SideResults {
         side: Side::A,
         session_id: session_id.to_owned(),
+        host: host_identity(),
+        build_profile: "bench".to_owned(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
         side: Side::B,
         session_id: session_id.to_owned(),
+        host: host_identity(),
+        build_profile: "bench".to_owned(),
         rounds: Vec::new(),
     };
     let a_criterion_home = a_result_path.with_extension("criterion");
@@ -671,11 +679,15 @@ fn run_ab_cell(
     let mut a_results = SideResults {
         side: Side::A,
         session_id: session_id.clone(),
+        host: host_identity(),
+        build_profile: "bench".to_owned(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
         side: Side::B,
         session_id,
+        host: host_identity(),
+        build_profile: "bench".to_owned(),
         rounds: Vec::new(),
     };
     let run_round = |side: Side, round: u8| {
@@ -818,9 +830,21 @@ fn report_ab_aggregate(
             if a.session_id.is_empty() {
                 a.session_id = a_cell.session_id.clone();
                 b.session_id = b_cell.session_id.clone();
+                a.host = a_cell.host.clone();
+                b.host = b_cell.host.clone();
+                a.build_profile = a_cell.build_profile.clone();
+                b.build_profile = b_cell.build_profile.clone();
             } else if a.session_id != a_cell.session_id || b.session_id != b_cell.session_id {
                 return Err(format!(
                     "per-cell files belong to different sessions at {filename}"
+                ));
+            } else if a.host != a_cell.host
+                || b.host != b_cell.host
+                || a.build_profile != a_cell.build_profile
+                || b.build_profile != b_cell.build_profile
+            {
+                return Err(format!(
+                    "per-cell files have inconsistent hosts or build profiles at {filename}"
                 ));
             }
             merge_cell(&mut a, &a_cell, cell, size)?;
@@ -841,6 +865,8 @@ fn empty_side(side: Side, session_id: String) -> SideResults {
     SideResults {
         side,
         session_id,
+        host: host_identity(),
+        build_profile: "dev".to_owned(),
         rounds: (1..=ROUNDS)
             .map(|number| RoundResult {
                 number,
@@ -848,6 +874,7 @@ fn empty_side(side: Side, session_id: String) -> SideResults {
                 load_after: Measurement::failure("missing per-cell result", ""),
                 axes: BTreeMap::new(),
                 probes: BTreeMap::new(),
+                overlap_probe_output: BTreeMap::new(),
             })
             .collect(),
     }
@@ -917,6 +944,17 @@ fn merge_cell(
                     .entry(axis)
                     .or_default()
                     .insert(size, source.axes[&axis][&size].clone());
+                if let Some(probe) = source
+                    .overlap_probe_output
+                    .get(&axis)
+                    .and_then(|values| values.get(&size))
+                {
+                    destination
+                        .overlap_probe_output
+                        .entry(axis)
+                        .or_default()
+                        .insert(size, probe.clone());
+                }
             }
         }
     }
@@ -1111,6 +1149,65 @@ fn run_side_round(
             probes.insert(size, measurement);
         }
     }
+    let mut overlap_probe_output = BTreeMap::new();
+    for &(axis, _) in axis_filters {
+        if !matches!(
+            axis,
+            Axis::OverlapEmit | Axis::OverlapRead | Axis::OverlapReplay
+        ) {
+            continue;
+        }
+        let selected_sizes = if axis_filters.len() == 1 {
+            sizes
+        } else {
+            axis.sizes()
+        };
+        let probe_axis = match axis {
+            Axis::OverlapEmit => "emit",
+            Axis::OverlapRead => "read",
+            Axis::OverlapReplay => "replay",
+            _ => continue,
+        };
+        let mut observations = BTreeMap::new();
+        for &size in selected_sizes {
+            let Some((models, sum_additions, let_bindings)) = fsl_bench::package::OVERLAP_WORKLOADS
+                .into_iter()
+                .find(|(models, _, _)| *models == size)
+            else {
+                observations.insert(
+                    size,
+                    Measurement::failure("overlap size has no TC-3321 tuple", ""),
+                );
+                continue;
+            };
+            let output = Command::new(probe)
+                .arg("package")
+                .arg("overlap")
+                .arg(probe_axis)
+                .arg(models.to_string())
+                .arg(sum_additions.to_string())
+                .arg(let_bindings.to_string())
+                .output();
+            let measurement = match output {
+                Ok(output) if output.status.success() => {
+                    Measurement::success(String::from_utf8_lossy(&output.stdout).into_owned())
+                }
+                Ok(output) => Measurement::failure(
+                    format!("overlap {probe_axis} probe exited {}", output.status),
+                    format!(
+                        "stderr={} stdout={}",
+                        String::from_utf8_lossy(&output.stderr),
+                        String::from_utf8_lossy(&output.stdout)
+                    ),
+                ),
+                Err(error) => {
+                    Measurement::failure(format!("start overlap {probe_axis} probe: {error}"), "")
+                }
+            };
+            observations.insert(size, measurement);
+        }
+        overlap_probe_output.insert(axis, observations);
+    }
     let load_after = load_average()
         .map(Measurement::success)
         .unwrap_or_else(|error| Measurement::failure(error, ""));
@@ -1120,6 +1217,7 @@ fn run_side_round(
         load_after,
         axes,
         probes,
+        overlap_probe_output,
     }
 }
 
@@ -1317,6 +1415,12 @@ fn report_ab(a: &SideResults, b: &SideResults) -> Result<(), String> {
     if a.session_id != b.session_id {
         return Err("A/B result files belong to different sessions".to_owned());
     }
+    if a.host != b.host || a.build_profile != b.build_profile {
+        return Err(format!(
+            "A/B matched report requires one host and build profile: A={}/{} B={}/{}",
+            a.host, a.build_profile, b.host, b.build_profile
+        ));
+    }
     validate_rounds(a)?;
     validate_rounds(b)?;
     let mut failures = Vec::new();
@@ -1357,6 +1461,16 @@ fn report_ab(a: &SideResults, b: &SideResults) -> Result<(), String> {
                     .map(|estimate| estimate.milliseconds)
                     .collect::<Vec<_>>();
                 print_round_values(axis, size, &a_ms, &b_ms);
+                if matches!(
+                    axis,
+                    Axis::OverlapEmit | Axis::OverlapRead | Axis::OverlapReplay
+                ) {
+                    if !print_overlap_evidence(axis, size, a, b, &a_ms, &b_ms) {
+                        failures.push(format!(
+                            "{axis} M={size} has a failed probe or exceeds heap/RSS session noise"
+                        ));
+                    }
+                }
                 let noise = session_noise(&a_ms, &b_ms, |round| {
                     let ai = &a_values[round];
                     let bi = &b_values[round];
@@ -1540,6 +1654,135 @@ fn print_round_values(axis: Axis, size: usize, a: &[f64], b: &[f64]) {
             axis.unit()
         );
     }
+}
+
+fn print_overlap_evidence(
+    axis: Axis,
+    size: usize,
+    a: &SideResults,
+    b: &SideResults,
+    a_ms: &[f64],
+    b_ms: &[f64],
+) -> bool {
+    let Some((models, sum_additions, let_bindings)) = fsl_bench::package::OVERLAP_WORKLOADS
+        .into_iter()
+        .find(|(models, _, _)| *models == size)
+    else {
+        return false;
+    };
+    let mut paired_probe_success = true;
+    for round in 0..usize::from(ROUNDS) {
+        for (side, results, value) in [(Side::A, a, a_ms[round]), (Side::B, b, b_ms[round])] {
+            println!(
+                "overlap-evidence phase={axis} models={models} sum_additions={sum_additions} let_bindings={let_bindings} fixture=TC-3321/{models}-{sum_additions}-{let_bindings} control_fixture={} side={side} pair_round={} profile={} host={} limits=emit-output-2^32,read-artifact-2^30+storage-2^30+nodes-2^20+edges-2^22+occurrences-2^22,replay-input-2^30 wall_ms={value:.6}",
+                if matches!(axis, Axis::OverlapReplay) { "ObservedTemporal-control" } else { "none" },
+                results.rounds[round].number,
+                results.build_profile,
+                results.host
+            );
+            match results.rounds[round]
+                .overlap_probe_output
+                .get(&axis)
+                .and_then(|sizes| sizes.get(&size))
+            {
+                Some(measurement) if measurement.value.is_some() => println!(
+                    "overlap-phase-observation phase={axis} models={models} sum_additions={sum_additions} let_bindings={let_bindings} side={side} pair_round={} profile={} host={} output={}",
+                    results.rounds[round].number,
+                    results.build_profile,
+                    results.host,
+                    measurement.value.as_deref().unwrap_or_default().trim()
+                ),
+                Some(measurement) => println!(
+                    "overlap-phase-observation phase={axis} models={models} side={side} pair_round={} failed={} output={}",
+                    results.rounds[round].number,
+                    measurement.error.as_deref().unwrap_or("probe output unavailable"),
+                    measurement.output.as_deref().unwrap_or_default().trim()
+                ),
+                None => println!(
+                    "overlap-phase-observation phase={axis} models={models} side={side} pair_round={} failed=probe-not-recorded",
+                    results.rounds[round].number
+                ),
+            }
+            paired_probe_success &= results.rounds[round]
+                .overlap_probe_output
+                .get(&axis)
+                .and_then(|sizes| sizes.get(&size))
+                .and_then(|measurement| measurement.value.as_deref())
+                .is_some_and(|output| output.contains("succeeded=true"));
+        }
+    }
+    let mut memory_metrics = vec!["phase_peak_bytes", "peak_rss_kib"];
+    if matches!(axis, Axis::OverlapReplay) {
+        memory_metrics.push("temporal_phase_peak_bytes");
+    }
+    for metric in memory_metrics {
+        let (Some(a_values), Some(b_values)) = (
+            overlap_probe_values(a, axis, size, metric),
+            overlap_probe_values(b, axis, size, metric),
+        ) else {
+            println!("overlap-memory phase={axis} models={models} metric={metric} missing=paired-observation");
+            paired_probe_success = false;
+            continue;
+        };
+        let a_median = median(&a_values);
+        let b_median = median(&b_values);
+        let noise = (mad(&a_values) / a_median.max(f64::MIN_POSITIVE))
+            .max(mad(&b_values) / b_median.max(f64::MIN_POSITIVE));
+        let pass = within_noise(a_median, b_median, noise);
+        println!(
+            "overlap-memory phase={axis} models={models} sum_additions={sum_additions} let_bindings={let_bindings} metric={metric} A_median={a_median:.0} B_median={b_median:.0} noise={:.2}% {}",
+            noise * 100.0,
+            if pass { "pass" } else { "fail" }
+        );
+        paired_probe_success &= pass;
+    }
+    paired_probe_success
+}
+
+fn overlap_probe_values(
+    side: &SideResults,
+    axis: Axis,
+    size: usize,
+    metric: &str,
+) -> Option<Vec<f64>> {
+    let values = side
+        .rounds
+        .iter()
+        .map(|round| {
+            let output = round
+                .overlap_probe_output
+                .get(&axis)?
+                .get(&size)?
+                .value
+                .as_deref()?;
+            if !output.contains("succeeded=true") {
+                return None;
+            }
+            output
+                .split_whitespace()
+                .filter_map(|token| token.split_once('='))
+                .find(|(name, _)| *name == metric)?
+                .1
+                .parse::<f64>()
+                .ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (values.len() == usize::from(ROUNDS)).then_some(values)
+}
+
+fn host_identity() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|host| !host.is_empty())
+        .or_else(|| {
+            Command::new("hostname")
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                .filter(|host| !host.is_empty())
+        })
+        .unwrap_or_else(|| "host-unavailable".to_owned())
 }
 
 fn metric_summary_line(
@@ -1841,9 +2084,9 @@ mod tests {
         assert!(super::rss_summary_line(50_000.0, 51_500.0, noise).ends_with("fail"));
     }
 
-    #[trace("NFR-141-AC-1")]
+    #[trace("NFR-141-AC-1", "NFR-160-AC-1")]
     #[test]
-    fn run_side_round_executes_bench_mode_and_reads_the_selected_estimate() {
+    fn run_side_round_selects_and_reads_an_overlap_cell() {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let workspace_root = manifest_dir.parent().expect("FSL workspace root");
         let target_dir = std::env::var_os("CARGO_TARGET_DIR")
@@ -1856,6 +2099,13 @@ mod tests {
             TargetKind::Bench,
         )
         .expect("Cargo JSON output identifies the package Criterion executable");
+        let probe = super::build_artifact(
+            &target_dir,
+            &["-p", "fsl-bench", "--bin", "fsl-bench-probe"],
+            "fsl-bench-probe",
+            TargetKind::Bin,
+        )
+        .expect("Cargo JSON output identifies the overlap probe executable");
         let (root, result_path, _) = result_paths();
         let criterion_home = root.join("criterion");
         std::fs::create_dir_all(&criterion_home).expect("Criterion result directory creates");
@@ -1864,32 +2114,43 @@ mod tests {
             1,
             &super::SideRoundPaths {
                 bench: &bench,
-                probe: Path::new("unused-probe"),
+                probe: &probe,
                 criterion_home: &criterion_home,
                 result_path: &result_path,
             },
             super::RoundSelection {
-                axis_filters: &[(Axis::PackageEmit, "package/emit/1")],
-                sizes: &[1],
+                axis_filters: &[(Axis::OverlapEmit, "package/overlap/emit")],
+                sizes: &[10],
                 include_replay_probes: false,
             },
         );
-        let estimate = round.axes[&Axis::PackageEmit][&1]
+        let estimate = round.axes[&Axis::OverlapEmit][&10]
             .value
             .as_ref()
-            .expect("--bench run writes a Criterion estimate");
+            .expect("the selected overlap --bench run writes a Criterion estimate");
         assert!(estimate.milliseconds > 0.0);
         assert!(estimate.ci_upper_milliseconds >= estimate.ci_lower_milliseconds);
         assert!(round.probes.is_empty());
-        let baseline = "package-A-round-1-package-emit-1";
-        for size in [10, 100] {
+        assert!(round.overlap_probe_output[&Axis::OverlapEmit][&10]
+            .value
+            .as_ref()
+            .is_some_and(|output| output.contains("succeeded=true")));
+        let baseline = "package-A-round-1-package-overlap-emit-10";
+        let selected = criterion_home
+            .join("package_overlap_emit")
+            .join(Axis::OverlapEmit.criterion_label(10))
+            .join(baseline)
+            .join("estimates.json");
+        assert!(selected.exists(), "the overlap filter wrote its estimate");
+        for size in [100, 250, 500] {
             assert!(
                 !criterion_home
-                    .join("package_emit")
-                    .join(Axis::PackageEmit.criterion_label(size))
-                    .join(baseline)
+                    .join("package_overlap_emit")
+                    .join(Axis::OverlapEmit.criterion_label(size))
+                    .join(format!("package-A-round-1-package-overlap-emit-{size}"))
+                    .join("estimates.json")
                     .exists(),
-                "exact M=1 smoke must not execute M={size}"
+                "exact M=10 smoke must not execute M={size}"
             );
         }
         std::fs::remove_dir_all(root).expect("temporary Criterion artifacts are removed");
@@ -2109,11 +2370,15 @@ mod tests {
         let mut a = SideResults {
             side: Side::A,
             session_id: "test-session".to_owned(),
+            host: "test-host".to_owned(),
+            build_profile: "dev".to_owned(),
             rounds: Vec::new(),
         };
         let mut b = SideResults {
             side: Side::B,
             session_id: "test-session".to_owned(),
+            host: "test-host".to_owned(),
+            build_profile: "dev".to_owned(),
             rounds: Vec::new(),
         };
         let mut run_round = |side: Side, number: u8| {
@@ -2320,11 +2585,16 @@ mod tests {
                     for sizes in round.axes.values_mut() {
                         sizes.retain(|candidate, _| *candidate == size);
                     }
+                    round.overlap_probe_output.retain(|name, _| *name == axis);
+                    for sizes in round.overlap_probe_output.values_mut() {
+                        sizes.retain(|candidate, _| *candidate == size);
+                    }
                     round.probes.clear();
                 }
                 Cell::Rss => {
                     round.axes.clear();
                     round.probes.retain(|candidate, _| *candidate == size);
+                    round.overlap_probe_output.clear();
                 }
             }
         }
@@ -2381,6 +2651,31 @@ mod tests {
                         )
                     })
                     .collect::<BTreeMap<_, _>>();
+                let overlap_probe_output = [
+                    Axis::OverlapEmit,
+                    Axis::OverlapRead,
+                    Axis::OverlapReplay,
+                ]
+                .into_iter()
+                .map(|axis| {
+                    let observations = axis
+                        .sizes()
+                        .iter()
+                        .copied()
+                        .map(|size| {
+                            let heap = (size as f64 * 100.0 * round_factor * multiplier) as u64;
+                            let rss = (40_000.0 * round_factor * multiplier) as u64;
+                            (
+                                size,
+                                Measurement::success(format!(
+                                    "axis=package/overlap/{axis} M={size} phase_peak_bytes={heap} peak_rss_kib={rss} succeeded=true"
+                                )),
+                            )
+                        })
+                        .collect();
+                    (axis, observations)
+                })
+                .collect();
                 RoundResult {
                     number,
                     load_before: Measurement::success(LoadAverage {
@@ -2395,12 +2690,15 @@ mod tests {
                     }),
                     axes,
                     probes,
+                    overlap_probe_output,
                 }
             })
             .collect();
         SideResults {
             side,
             session_id: "test-session".to_owned(),
+            host: "test-host".to_owned(),
+            build_profile: "dev".to_owned(),
             rounds,
         }
     }

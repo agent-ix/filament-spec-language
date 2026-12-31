@@ -20,6 +20,7 @@ pub(crate) fn construct(
     if denominator.is_zero() {
         return Ok(None);
     }
+    let normalized = Rational::from_parts(numerator, denominator, bounds)?;
     let workspace_bytes = numerator
         .copy_footprint()
         .bytes
@@ -27,7 +28,7 @@ pub(crate) fn construct(
     let _reservation = (workspace_bytes != 0)
         .then(|| storage.reserve(u64::try_from(workspace_bytes).unwrap_or(u64::MAX)))
         .transpose()?;
-    crate::exact::ratio(numerator, denominator, bounds)
+    normalized.checked_copy(bounds, storage).map(Some)
 }
 
 impl crate::input_preparation::InputPreparation<'_> {

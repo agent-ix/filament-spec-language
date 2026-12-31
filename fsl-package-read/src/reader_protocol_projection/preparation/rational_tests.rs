@@ -81,6 +81,58 @@ fn a_denied_limb_request_returns_no_rational_and_preserves_the_storage_stop() {
 
 #[trace("FR-226-AC-17")]
 #[test]
+fn the_value_limit_precedes_normalization_storage_denial() {
+    let (numerator, denominator) = admitted_parts(BIG, "97");
+    let cancel = Cancel::new();
+    let limits = crate::V2ReadLimits {
+        artifact_bytes: 16,
+        ..crate::V2ReadLimits::fixture()
+    };
+    let bounds = Bounds::new(limits.value_limits(), cancel);
+    let storage = StorageBudget::new(StorageClass::Workspace, 0);
+    let expected = bounds
+        .check(
+            filament_exact::LimitKind::IntegerBits,
+            numerator.magnitude_bits(),
+        )
+        .expect_err("the fixture numerator exceeds the consumer limit");
+
+    let actual = construct(&numerator, &denominator, &bounds, &storage)
+        .expect_err("the reference value-limit stop precedes storage denial");
+
+    assert_eq!(actual, expected);
+    assert_eq!(storage.live(), 0);
+}
+
+#[trace("FR-226-AC-17")]
+#[test]
+fn zero_denominator_keeps_no_projection_without_workspace_and_preserves_cancellation() {
+    let (numerator, denominator) = admitted_parts(BIG, "0");
+    let cancel = Cancel::new();
+    let (bounds, storage) = resources(&cancel, 0);
+
+    assert_eq!(
+        construct(&numerator, &denominator, &bounds, &storage),
+        Ok(None)
+    );
+    assert_eq!(storage.live(), 0);
+
+    cancel.cancel(CancelCause::Deadline);
+    let stop = construct(&numerator, &denominator, &bounds, &storage)
+        .expect_err("the original context poll precedes the zero-denominator policy");
+    assert!(
+        matches!(
+            &stop,
+            Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }
+        ),
+        "the original cancellation propagates unchanged: {stop:?}"
+    );
+}
+
+#[trace("FR-226-AC-17")]
+#[test]
 fn a_cancelled_context_stops_rational_construction_with_its_original_cause() {
     let (numerator, denominator) = admitted_parts(BIG, "97");
     for cause in [CancelCause::Requested, CancelCause::Deadline] {

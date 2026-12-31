@@ -280,6 +280,10 @@ impl RowProvision for CallerKey<'_> {
         left: &CheckedNodeId,
         right: &CheckedNodeId,
     ) -> Result<Ordering, Self::Error> {
+        #[cfg(test)]
+        {
+            self.slot_comparisons += 1;
+        }
         compare_node_ids_with(left, right, &mut self.ledger)
     }
 }
@@ -521,6 +525,8 @@ struct CallerKey<'a> {
     ledger: NativeLedger<'a>,
     #[cfg(test)]
     room_growth: RoomGrowth,
+    #[cfg(test)]
+    slot_comparisons: usize,
 }
 
 #[cfg(test)]
@@ -538,6 +544,8 @@ impl<'a> CallerKey<'a> {
             ledger: NativeLedger::of(budget)?,
             #[cfg(test)]
             room_growth: RoomGrowth::ParentPerEntry,
+            #[cfg(test)]
+            slot_comparisons: 0,
         })
     }
 
@@ -548,6 +556,7 @@ impl<'a> CallerKey<'a> {
         Ok(Self {
             ledger: NativeLedger::of(budget)?,
             room_growth: RoomGrowth::Geometric,
+            slot_comparisons: 0,
         })
     }
 }
@@ -1106,11 +1115,28 @@ mod tests {
         for count in [500, 1_000, 4_000, 12_500, 25_000] {
             let base = id("projection", Vec::new());
             let key = node("projection", Vec::new());
+            let slot_count = count / 20;
             let ids: Vec<_> = (0..count)
-                .map(|index| id(&format!("projection-{index}"), Vec::new()))
+                .map(|index| {
+                    let path = if index < slot_count {
+                        vec![CheckedNodePathSegment::Operand(0)]
+                    } else {
+                        Vec::new()
+                    };
+                    id(&format!("projection-{index}"), path)
+                })
                 .collect();
-            let rows: Vec<Vec<CheckedOperandEntry>> =
-                std::iter::repeat_with(Vec::new).take(count).collect();
+            let rows: Vec<Vec<CheckedOperandEntry>> = (0..count)
+                .map(|index| {
+                    if index < slot_count {
+                        vec![CheckedOperandEntry::Node(
+                            u64::try_from(slot_count + index).expect("fixture row index fits"),
+                        )]
+                    } else {
+                        Vec::new()
+                    }
+                })
+                .collect();
             for (label, geometric_room) in [("parent", false), ("geometric", true)] {
                 let (bounds, _) = limits();
                 let storage = filament_exact::StorageBudget::new(
@@ -1224,7 +1250,8 @@ mod tests {
                     count
                 );
                 println!(
-                    "{label} with_rows: rows={count}, live_owner_bytes={owner_live_bytes}, allocations={}, peak_allocations={}, live_allocator_bytes={}, peak_allocator_bytes={}, wall_us={}",
+                    "{label} with_rows: rows={count}, operand_slot_rows={slot_count}, slot_comparisons={}, live_owner_bytes={owner_live_bytes}, allocations={}, peak_allocations={}, live_allocator_bytes={}, peak_allocator_bytes={}, wall_us={}",
+                    provision.slot_comparisons,
                     measured.count_total,
                     measured.count_max,
                     measured.bytes_current,

@@ -278,6 +278,10 @@ enum OverlapAxis {
     Replay,
 }
 
+trait PhaseOutput {}
+
+impl<T> PhaseOutput for T {}
+
 impl std::fmt::Display for OverlapAxis {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
@@ -289,110 +293,192 @@ impl std::fmt::Display for OverlapAxis {
 }
 
 /// One fresh-process timed-package operation with the exact overlap source
-/// fixture, reporting process RSS and (when enabled) allocator peak/live bytes.
+/// fixture. Fixture preparation ends before the handoff RSS sample; allocator
+/// measurements retain the phase output through the allocator snapshot.
 fn probe_package_overlap(
     axis: OverlapAxis,
     count: usize,
     sum_additions: usize,
     let_bindings: usize,
 ) -> ExitCode {
-    let fixture = match package::fixture_with_workload(count, sum_additions, let_bindings) {
-        Ok(fixture) => fixture,
+    let prepare = || -> Result<_, String> {
+        let (fixture, unit) = if matches!(axis, OverlapAxis::Replay) {
+            package::observed_temporal_control_fixture(count, sum_additions, let_bindings)?
+        } else {
+            (
+                package::fixture_with_workload(count, sum_additions, let_bindings)?,
+                package::source_with_workload(count, sum_additions, let_bindings),
+            )
+        };
+        let replay_requests = if matches!(axis, OverlapAxis::Replay) {
+            (0..2)
+                .map(|_| package::observed_temporal_replay_request(&fixture, &unit))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
+        Ok((fixture, unit, replay_requests))
+    };
+    #[cfg(feature = "heap-probe")]
+    let (prepared, setup_profile) = allocation_counter::measure(prepare);
+    #[cfg(not(feature = "heap-probe"))]
+    let (prepared, setup_profile) = (prepare(), None::<()>);
+    let (fixture, unit, replay_requests) = match prepared {
+        Ok(prepared) => prepared,
         Err(error) => {
             eprintln!("overlap fixture refused: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let unit = package::source_with_workload(count, sum_additions, let_bindings);
-    let invocation = package::invocation_reference();
-    let replay_request = if matches!(axis, OverlapAxis::Replay) {
-        match package::timed_replay_request(&fixture, &unit, &invocation) {
-            Ok(request) => Some(request),
-            Err(error) => {
-                eprintln!("overlap replay request refused: {error}");
-                return ExitCode::FAILURE;
+    #[cfg(feature = "heap-probe")]
+    let setup_live_bytes = setup_profile.bytes_current;
+    #[cfg(not(feature = "heap-probe"))]
+    let setup_live_bytes = {
+        let _ = setup_profile;
+        "unavailable".to_owned()
+    };
+    #[cfg(feature = "heap-probe")]
+    let setup_peak_bytes = setup_profile.bytes_max.to_string();
+    #[cfg(not(feature = "heap-probe"))]
+    let setup_peak_bytes = "unavailable";
+    let replay_request_document_bytes = replay_requests
+        .iter()
+        .map(|(request, _)| request.documents.iter().map(Vec::len).sum::<usize>())
+        .sum::<usize>();
+    let replay_request_count = replay_requests.len();
+    if matches!(axis, OverlapAxis::Replay) {
+        let temporal_started = Instant::now();
+        #[cfg(feature = "heap-probe")]
+        let (temporal_succeeded, temporal_profile) = allocation_counter::measure(|| {
+            fsl_bench::temporal_trace::overlap_timestamped_clause_phase()
+                .disposition
+                .exit_code()
+                == 0
+        });
+        #[cfg(not(feature = "heap-probe"))]
+        let temporal_succeeded = fsl_bench::temporal_trace::overlap_timestamped_clause_phase()
+            .disposition
+            .exit_code()
+            == 0;
+        let temporal_wall_ms = temporal_started.elapsed().as_secs_f64() * 1e3;
+        #[cfg(feature = "heap-probe")]
+        let temporal_heap = format!(
+            "temporal_phase_allocations={} temporal_phase_live_bytes={} temporal_phase_peak_bytes={}",
+            temporal_profile.count_total,
+            temporal_profile.bytes_current,
+            temporal_profile.bytes_max
+        );
+        #[cfg(not(feature = "heap-probe"))]
+        let temporal_heap = "temporal_phase_allocations=unavailable temporal_phase_live_bytes=unavailable temporal_phase_peak_bytes=unavailable";
+        println!(
+            "temporal-clause-phase route=ClauseRunRequest::SampledTemporal trace=Timestamped profile=finite-window fixture=temporal_trace/Window wall_ms={temporal_wall_ms:.6} peak_rss_kib={} {temporal_heap} succeeded={temporal_succeeded}",
+            rss()
+        );
+        if !temporal_succeeded {
+            return ExitCode::FAILURE;
+        }
+    }
+    let mut replay_requests = replay_requests.into_iter();
+    let mut run = || -> (bool, Box<dyn PhaseOutput + '_>) {
+        match axis {
+            OverlapAxis::Emit => {
+                let checked_package = fixture.checked.package();
+                let limits = package::emit_limits(count);
+                let cancel = filament_exact::Cancel::new();
+                let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+                let result = fsl_package::source_emission_operation(checked_package, &mut owner)
+                    .and_then(|mut operation| {
+                        operation.emit(
+                            &fsl_package::EmitRequest::new(limits)
+                                .selections(&fixture.temporal_selections)
+                                .regions(&|location| {
+                                    checked_package.checker_record().region(location)
+                                }),
+                        )
+                    });
+                let succeeded = result.is_ok();
+                (succeeded, Box::new(result))
+            }
+            OverlapAxis::Read => {
+                let identity =
+                    fsl_semantics::library::LibraryName::new("package").expect("library identity");
+                let result = fsl_package::read_evaluation_emission_under(
+                    fixture.checked.package(),
+                    &fixture.emission,
+                    identity,
+                    &fixture.packages,
+                    package::read_limits(),
+                    fsl_package::EmitLimits::new(1 << 32),
+                    fsl_package::SourceWitnessSupplier::new(&fixture.emission),
+                    &filament_exact::Cancel::new(),
+                );
+                let succeeded = result.is_ok();
+                (succeeded, Box::new(result))
+            }
+            OverlapAxis::Replay => {
+                let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
+                let (request, temporal_selections) = replay_requests
+                    .next()
+                    .expect("one prepared temporal request per probe pass");
+                let decoded = fsl_replay::decode_replay_request(request, limits);
+                let value_limits = decoded
+                    .as_ref()
+                    .map(|request| request.value_limits())
+                    .unwrap_or(fsl_bench::world::AMPLE);
+                let bounds = fsl_bench::route::bounds(value_limits);
+                let mut context = fsl_bench::route::root(&bounds);
+                let storage = fsl_bench::route::builder();
+                let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+                    },
+                );
+                let result = fsl_replay::replay(fsl_replay::ReplayJob {
+                    route: fsl_replay::ReplayRoute::Source {
+                        temporal_selections: &temporal_selections,
+                    },
+                    ..fsl_replay::ReplayJob::new(
+                        decoded,
+                        &fixture.packages,
+                        limits,
+                        &mut context,
+                        &mut output_owner,
+                        &storage,
+                    )
+                });
+                let succeeded = result
+                    .as_ref()
+                    .is_ok_and(package::observed_temporal_replay_completed);
+                (succeeded, Box::new(result))
             }
         }
-    } else {
-        None
     };
-    let run = || match axis {
-        OverlapAxis::Emit => {
-            let checked_package = fixture.checked.package();
-            let limits = package::emit_limits(count);
-            let cancel = filament_exact::Cancel::new();
-            let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-            fsl_package::source_emission_operation(checked_package, &mut owner)
-                .and_then(|mut operation| {
-                    operation.emit(
-                        &fsl_package::EmitRequest::new(limits)
-                            .regions(&|location| checked_package.checker_record().region(location)),
-                    )
-                })
-                .is_ok()
-        }
-        OverlapAxis::Read => {
-            let identity =
-                fsl_semantics::library::LibraryName::new("package").expect("library identity");
-            fsl_package::read_evaluation_emission_under(
-                fixture.checked.package(),
-                &fixture.emission,
-                identity,
-                &fixture.packages,
-                package::read_limits(),
-                fsl_package::EmitLimits::new(1 << 32),
-                fsl_package::SourceWitnessSupplier::new(&fixture.emission),
-                &filament_exact::Cancel::new(),
-            )
-            .is_ok()
-        }
-        OverlapAxis::Replay => {
-            let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
-            let decoded = fsl_replay::decode_replay_request(
-                replay_request.expect("overlap replay request prepared"),
-                limits,
-            );
-            let value_limits = decoded
-                .as_ref()
-                .map(|request| request.value_limits())
-                .unwrap_or(fsl_bench::world::AMPLE);
-            let bounds = fsl_bench::route::bounds(value_limits);
-            let mut context = fsl_bench::route::root(&bounds);
-            let storage = fsl_bench::route::builder();
-            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
-                    projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                },
-            );
-            fsl_replay::replay(fsl_replay::ReplayJob::new(
-                decoded,
-                &fixture.packages,
-                limits,
-                &mut context,
-                &mut output_owner,
-                &storage,
-            ))
-            .is_ok_and(|result| package::replay_completed(&result))
-        }
-    };
+    let handoff_rss_kib = peak_rss_kib();
+    let wall_started = Instant::now();
+    let (wall_succeeded, wall_output) = run();
+    let wall_ms = wall_started.elapsed().as_secs_f64() * 1e3;
+    drop(wall_output);
     let started = Instant::now();
     #[cfg(feature = "heap-probe")]
-    let (succeeded, allocation) = {
-        let mut succeeded = false;
-        let allocation = allocation_counter::measure(|| succeeded = run());
-        (succeeded, Some(allocation))
-    };
+    let ((succeeded, _allocation_output), allocation) = allocation_counter::measure(run);
     #[cfg(not(feature = "heap-probe"))]
-    let (succeeded, allocation) = (run(), None::<()>);
-    let wall_ms = started.elapsed().as_secs_f64() * 1e3;
+    let (succeeded, _allocation_output, allocation) = {
+        let (succeeded, output) = run();
+        (succeeded, output, None::<()>)
+    };
+    let _allocation_wall_ms = started.elapsed().as_secs_f64() * 1e3;
     let peak_rss_kib =
         peak_rss_kib().map_or_else(|| "unavailable".to_owned(), |kib| kib.to_string());
+    let handoff_rss_kib =
+        handoff_rss_kib.map_or_else(|| "unavailable".to_owned(), |kib| kib.to_string());
+    let emission_bytes = fixture.emission.package().bytes().len();
+    let document_bytes = fixture.documents.iter().map(Vec::len).sum::<usize>();
     #[cfg(feature = "heap-probe")]
     let allocation_fields = allocation.map_or_else(
         || "allocations=unavailable live_bytes=unavailable peak_bytes=unavailable".to_owned(),
         |profile| {
             format!(
-                "allocations={} live_bytes={} peak_bytes={}",
+                "phase_allocations={} phase_live_bytes={} phase_peak_bytes={}",
                 profile.count_total, profile.bytes_current, profile.bytes_max
             )
         },
@@ -400,10 +486,13 @@ fn probe_package_overlap(
     #[cfg(not(feature = "heap-probe"))]
     let allocation_fields = {
         let _ = allocation;
-        "allocations=unavailable live_bytes=unavailable peak_bytes=unavailable".to_owned()
+        "phase_allocations=unavailable phase_live_bytes=unavailable phase_peak_bytes=unavailable"
+            .to_owned()
     };
     println!(
-        "axis=package/overlap/{axis} M={count} sum_additions={sum_additions} let_bindings={let_bindings} wall_ms={wall_ms:.6} peak_rss_kib={peak_rss_kib} {allocation_fields} succeeded={succeeded}"
+        "axis=package/overlap/{axis} M={count} sum_additions={sum_additions} let_bindings={let_bindings} fixture={} fixture_handoff=[setup_live_bytes:{setup_live_bytes},setup_peak_bytes:{setup_peak_bytes},source_bytes:{},emission_bytes:{emission_bytes},model_document_bytes:{document_bytes},replay_request_document_bytes:{replay_request_document_bytes},replay_requests:{replay_request_count}] handoff_peak_rss_kib={handoff_rss_kib} wall_ms={wall_ms:.6} peak_rss_kib={peak_rss_kib} {allocation_fields} wall_succeeded={wall_succeeded} succeeded={succeeded}",
+        if matches!(axis, OverlapAxis::Replay) { "ObservedTemporal-control" } else { "TC-3321" },
+        unit.len(),
     );
     if succeeded {
         ExitCode::SUCCESS
@@ -504,6 +593,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
                 |mut operation| {
                     operation.emit(
                         &fsl_package::EmitRequest::new(emit_limits)
+                            .selections(&fixture.temporal_selections)
                             .regions(&|location| checked_package.checker_record().region(location)),
                     )
                 },
@@ -1481,16 +1571,25 @@ fn main() -> ExitCode {
                     sum_additions,
                     let_bindings,
                 ) {
-                    (Some("emit"), Some(count), Some(additions), Some(bindings)) => {
+                    (Some("emit"), Some(count), Some(additions), Some(bindings))
+                        if package::is_overlap_workload(count, additions, bindings) =>
+                    {
                         probe_package_overlap(OverlapAxis::Emit, count, additions, bindings)
                     }
-                    (Some("read"), Some(count), Some(additions), Some(bindings)) => {
+                    (Some("read"), Some(count), Some(additions), Some(bindings))
+                        if package::is_overlap_workload(count, additions, bindings) =>
+                    {
                         probe_package_overlap(OverlapAxis::Read, count, additions, bindings)
                     }
-                    (Some("replay"), Some(count), Some(additions), Some(bindings)) => {
+                    (Some("replay"), Some(count), Some(additions), Some(bindings))
+                        if package::is_overlap_workload(count, additions, bindings) =>
+                    {
                         probe_package_overlap(OverlapAxis::Replay, count, additions, bindings)
                     }
-                    _ => usage(),
+                    _ => {
+                        eprintln!("overlap command requires one exact TC-3321 workload tuple");
+                        usage()
+                    }
                 }
             }
             _ => usage(),
