@@ -690,7 +690,7 @@ fn validate_probe_line(line: &str, live: &str, peak: &str) -> Result<(), String>
     }
     for metric in [live, peak, "peak_rss_kib", "wall_ms"] {
         let value = output_metric(line, metric)?;
-        if !value.is_finite() || value < 0.0 {
+        if !value.is_finite() || (metric != live && value < 0.0) {
             return Err(format!("owner probe has invalid {metric}: {line}"));
         }
     }
@@ -2296,6 +2296,14 @@ mod tests {
         for round in &mut side.rounds[1..] {
             round.overlap_probe_output.clear();
         }
+        let replay_probe = side.rounds[0]
+            .overlap_probe_output
+            .get_mut(&Axis::OverlapReplay)
+            .unwrap()
+            .get_mut(&500)
+            .unwrap();
+        let output = replay_probe.value.as_mut().unwrap();
+        *output = output.replacen("phase_live_bytes=", "phase_live_bytes=-", 1);
         let candidate = super::CandidateResults {
             session_id: "candidate-session".to_owned(),
             host: "fixture-host".to_owned(),

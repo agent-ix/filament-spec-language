@@ -165,6 +165,8 @@ ix-build run --ticket QSL-5081 --class block -- \
 The candidate runner uses Criterion quick mode for each independent timing
 round. A long cell may execute only once within a round. Use the median across
 rounds for the wall-time observation.
+The probe's live-byte fields are net allocator changes from the start of the
+phase. Replay can report a negative change when it releases prepared input.
 
 The candidate report requires three wall-time observations and one memory
 observation for each of the six cells in one live session. It prints each Criterion estimate,
