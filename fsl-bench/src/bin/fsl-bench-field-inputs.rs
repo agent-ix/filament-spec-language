@@ -20,6 +20,10 @@ const INPUTS: &[(&str, &[(&str, &str)])] = &[
                 include_str!("../../models/qsl-5102/warehouse-catalog/analyze.json"),
             ),
             (
+                "run.json",
+                include_str!("../../models/qsl-5102/warehouse-catalog/run.json"),
+            ),
+            (
                 "model.fsl",
                 include_str!("../../models/qsl-5102/warehouse-catalog/model.fsl"),
             ),

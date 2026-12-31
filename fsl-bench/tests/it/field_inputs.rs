@@ -51,6 +51,21 @@ fn catalog_snapshot_preserves_the_wide_reference_topology() {
     }
 }
 
+#[test]
+#[trace("NFR-141-AC-34")]
+fn catalog_request_admits_the_wide_snapshot_at_the_default_limit() {
+    let (_directory, root) = materialize();
+    let request = root.join("warehouse-catalog/run.json");
+    let run = command::run(&mut command::RunRequest::new(
+        &request,
+        &mut LinkedModelCheck,
+    ))
+    .unwrap_or_else(|error| panic!("warehouse catalog request refused: {error:?}"));
+    let result = run.value.as_value();
+    assert_eq!(run.exit_code, 0, "{result}");
+    assert_eq!(result["items"][0]["axes"]["truth"], "true");
+}
+
 struct LinkedModelCheck;
 
 impl Negotiate for LinkedModelCheck {

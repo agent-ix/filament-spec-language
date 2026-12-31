@@ -1,0 +1,23 @@
+{
+  "format": "native-run/1",
+  "request": {
+    "program": {"source": {
+      "file": "program.fsl", "authority": "example",
+      "identity": "measurement:warehouse-catalog:rules", "document": "WarehouseRules",
+      "formal_revision": 1
+    }},
+    "models": [{"format": "native-model-unit/1", "source": {
+      "file": "model.fsl", "authority": "example",
+      "identity": "measurement:warehouse-catalog:domain", "document": "WarehouseDomain",
+      "formal_revision": 1
+    }}],
+    "clause": {
+      "selection": {"clause": {
+        "name": "RoutedBins", "observation": "current",
+        "self": {"population": "ix://example/measurement/warehouse-catalog/bins", "key": "bin-00-000"},
+        "anchor": {"kind": "initialization", "name": "open-day"}
+      }},
+      "observations": {"current": "initial.json"}
+    }
+  }
+}
