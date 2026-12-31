@@ -1,0 +1,45 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "bench/qsl1907-two-phase-commit";
+post Step0 using v on M::System::step0 { (pre(self.coordinator) = 0 and self.coordinator = 1) }
+post Step1 using v on M::System::step1 { (pre(self.coordinator) = 1 and (pre(self.participant0) = 1 and pre(self.participant1) = 1 and pre(self.participant2) = 1 and pre(self.participant3) = 1 and pre(self.participant4) = 1 and pre(self.participant5) = 1 and pre(self.participant6) = 1 and pre(self.participant7) = 1 and pre(self.participant8) = 1 and pre(self.participant9) = 1 and pre(self.participant10) = 1 and pre(self.participant11) = 1) and self.coordinator = 2) }
+post Step2 using v on M::System::step2 { (pre(self.coordinator) = 1 and self.coordinator = 3) }
+post Step3 using v on M::System::step3 { (pre(self.coordinator) = 1 and pre(self.participant0) = 0 and self.participant0 = 1) }
+post Step4 using v on M::System::step4 { (pre(self.coordinator) = 2 and pre(self.participant0) = 1 and self.participant0 = 2) }
+post Step5 using v on M::System::step5 { (pre(self.coordinator) = 3 and (pre(self.participant0) = 0 or pre(self.participant0) = 1) and self.participant0 = 3) }
+post Step6 using v on M::System::step6 { (pre(self.coordinator) = 1 and pre(self.participant1) = 0 and self.participant1 = 1) }
+post Step7 using v on M::System::step7 { (pre(self.coordinator) = 2 and pre(self.participant1) = 1 and self.participant1 = 2) }
+post Step8 using v on M::System::step8 { (pre(self.coordinator) = 3 and (pre(self.participant1) = 0 or pre(self.participant1) = 1) and self.participant1 = 3) }
+post Step9 using v on M::System::step9 { (pre(self.coordinator) = 1 and pre(self.participant2) = 0 and self.participant2 = 1) }
+post Step10 using v on M::System::step10 { (pre(self.coordinator) = 2 and pre(self.participant2) = 1 and self.participant2 = 2) }
+post Step11 using v on M::System::step11 { (pre(self.coordinator) = 3 and (pre(self.participant2) = 0 or pre(self.participant2) = 1) and self.participant2 = 3) }
+post Step12 using v on M::System::step12 { (pre(self.coordinator) = 1 and pre(self.participant3) = 0 and self.participant3 = 1) }
+post Step13 using v on M::System::step13 { (pre(self.coordinator) = 2 and pre(self.participant3) = 1 and self.participant3 = 2) }
+post Step14 using v on M::System::step14 { (pre(self.coordinator) = 3 and (pre(self.participant3) = 0 or pre(self.participant3) = 1) and self.participant3 = 3) }
+post Step15 using v on M::System::step15 { (pre(self.coordinator) = 1 and pre(self.participant4) = 0 and self.participant4 = 1) }
+post Step16 using v on M::System::step16 { (pre(self.coordinator) = 2 and pre(self.participant4) = 1 and self.participant4 = 2) }
+post Step17 using v on M::System::step17 { (pre(self.coordinator) = 3 and (pre(self.participant4) = 0 or pre(self.participant4) = 1) and self.participant4 = 3) }
+post Step18 using v on M::System::step18 { (pre(self.coordinator) = 1 and pre(self.participant5) = 0 and self.participant5 = 1) }
+post Step19 using v on M::System::step19 { (pre(self.coordinator) = 2 and pre(self.participant5) = 1 and self.participant5 = 2) }
+post Step20 using v on M::System::step20 { (pre(self.coordinator) = 3 and (pre(self.participant5) = 0 or pre(self.participant5) = 1) and self.participant5 = 3) }
+post Step21 using v on M::System::step21 { (pre(self.coordinator) = 1 and pre(self.participant6) = 0 and self.participant6 = 1) }
+post Step22 using v on M::System::step22 { (pre(self.coordinator) = 2 and pre(self.participant6) = 1 and self.participant6 = 2) }
+post Step23 using v on M::System::step23 { (pre(self.coordinator) = 3 and (pre(self.participant6) = 0 or pre(self.participant6) = 1) and self.participant6 = 3) }
+post Step24 using v on M::System::step24 { (pre(self.coordinator) = 1 and pre(self.participant7) = 0 and self.participant7 = 1) }
+post Step25 using v on M::System::step25 { (pre(self.coordinator) = 2 and pre(self.participant7) = 1 and self.participant7 = 2) }
+post Step26 using v on M::System::step26 { (pre(self.coordinator) = 3 and (pre(self.participant7) = 0 or pre(self.participant7) = 1) and self.participant7 = 3) }
+post Step27 using v on M::System::step27 { (pre(self.coordinator) = 1 and pre(self.participant8) = 0 and self.participant8 = 1) }
+post Step28 using v on M::System::step28 { (pre(self.coordinator) = 2 and pre(self.participant8) = 1 and self.participant8 = 2) }
+post Step29 using v on M::System::step29 { (pre(self.coordinator) = 3 and (pre(self.participant8) = 0 or pre(self.participant8) = 1) and self.participant8 = 3) }
+post Step30 using v on M::System::step30 { (pre(self.coordinator) = 1 and pre(self.participant9) = 0 and self.participant9 = 1) }
+post Step31 using v on M::System::step31 { (pre(self.coordinator) = 2 and pre(self.participant9) = 1 and self.participant9 = 2) }
+post Step32 using v on M::System::step32 { (pre(self.coordinator) = 3 and (pre(self.participant9) = 0 or pre(self.participant9) = 1) and self.participant9 = 3) }
+post Step33 using v on M::System::step33 { (pre(self.coordinator) = 1 and pre(self.participant10) = 0 and self.participant10 = 1) }
+post Step34 using v on M::System::step34 { (pre(self.coordinator) = 2 and pre(self.participant10) = 1 and self.participant10 = 2) }
+post Step35 using v on M::System::step35 { (pre(self.coordinator) = 3 and (pre(self.participant10) = 0 or pre(self.participant10) = 1) and self.participant10 = 3) }
+post Step36 using v on M::System::step36 { (pre(self.coordinator) = 1 and pre(self.participant11) = 0 and self.participant11 = 1) }
+post Step37 using v on M::System::step37 { (pre(self.coordinator) = 2 and pre(self.participant11) = 1 and self.participant11 = 2) }
+post Step38 using v on M::System::step38 { (pre(self.coordinator) = 3 and (pre(self.participant11) = 0 or pre(self.participant11) = 1) and self.participant11 = 3) }
+post NoOp using v on M::System::step39 { true }
+invariant TypeSafety using v on M::System at current { self.coordinator >= 0 and self.coordinator <= 3 and self.participant0 >= 0 and self.participant0 <= 3 and self.participant1 >= 0 and self.participant1 <= 3 and self.participant2 >= 0 and self.participant2 <= 3 and self.participant3 >= 0 and self.participant3 <= 3 and self.participant4 >= 0 and self.participant4 <= 3 and self.participant5 >= 0 and self.participant5 <= 3 and self.participant6 >= 0 and self.participant6 <= 3 and self.participant7 >= 0 and self.participant7 <= 3 and self.participant8 >= 0 and self.participant8 <= 3 and self.participant9 >= 0 and self.participant9 <= 3 and self.participant10 >= 0 and self.participant10 <= 3 and self.participant11 >= 0 and self.participant11 <= 3 and (self.participant0 != 2 or self.coordinator = 2) and (self.participant0 != 3 or self.coordinator = 3) and (self.participant1 != 2 or self.coordinator = 2) and (self.participant1 != 3 or self.coordinator = 3) and (self.participant2 != 2 or self.coordinator = 2) and (self.participant2 != 3 or self.coordinator = 3) and (self.participant3 != 2 or self.coordinator = 2) and (self.participant3 != 3 or self.coordinator = 3) and (self.participant4 != 2 or self.coordinator = 2) and (self.participant4 != 3 or self.coordinator = 3) and (self.participant5 != 2 or self.coordinator = 2) and (self.participant5 != 3 or self.coordinator = 3) and (self.participant6 != 2 or self.coordinator = 2) and (self.participant6 != 3 or self.coordinator = 3) and (self.participant7 != 2 or self.coordinator = 2) and (self.participant7 != 3 or self.coordinator = 3) and (self.participant8 != 2 or self.coordinator = 2) and (self.participant8 != 3 or self.coordinator = 3) and (self.participant9 != 2 or self.coordinator = 2) and (self.participant9 != 3 or self.coordinator = 3) and (self.participant10 != 2 or self.coordinator = 2) and (self.participant10 != 3 or self.coordinator = 3) and (self.participant11 != 2 or self.coordinator = 2) and (self.participant11 != 3 or self.coordinator = 3) }
+possible Reachable using v over (system: M::System) { true }

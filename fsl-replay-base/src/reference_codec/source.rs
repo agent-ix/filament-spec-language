@@ -110,7 +110,7 @@ impl Scope<'_> {
             .ok_or_else(|| self.fail(ReferenceFailure::MalformedWire))?;
         let mut out = self.array(path.len())?;
         for (index, step) in path.iter().enumerate() {
-            self.reserve(20)?;
+            self.work(20)?;
             out.push(self.member(&index.to_string(), |s| {
                 let name = selector(index, s.source_kind(step)?)
                     .ok_or_else(|| s.fail(ReferenceFailure::MalformedWire))?;

@@ -563,7 +563,7 @@ fn read_protocol_node(
     };
     filament_contract_model::read_checked_node_id_with_budget(
         document.root(),
-        &mut crate::result::identity_admission::IdentityAdmission::new(bounds, storage)?,
+        &mut crate::result::identity_admission::IdentityAdmission::new(bounds, storage),
         locus,
     )?
     .ok_or(CauseCodecError::Shape("deciding_element"))

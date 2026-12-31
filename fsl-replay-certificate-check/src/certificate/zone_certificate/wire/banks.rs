@@ -82,7 +82,7 @@ fn reserve<E>(
     at: &str,
 ) -> Result<(), E> {
     if let Some(r) = resources.references.as_deref_mut() {
-        r.resource_suffix(at, |r| r.resource_reserve(bytes))
+        r.resource_suffix(at, |r| r.resource_work(bytes))
             .map_err(resources.stop)?;
     }
     Ok(())

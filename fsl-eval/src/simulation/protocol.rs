@@ -42,8 +42,8 @@ mod program;
 pub use preparation::ProtocolPreparation;
 mod ra;
 mod race;
-mod record_candidates;
 mod reach;
+mod record_candidates;
 mod recording_view;
 mod roles;
 mod selection;
@@ -6328,7 +6328,6 @@ impl<M: MemoryModel> ProtocolState<M> {
         scope: &crate::simulation::model::OwnershipScope<'_>,
     ) -> Result<(), crate::simulation::model::ModelKeyError> {
         scope.visit()?;
-        scope.owned(1)?; // top-level state row; inline fields add no second row
         self.model.admit_prefix_ownership(scope)?;
         scope.map(&self.instances, |_, instance| {
             instance.admit_prefix_ownership(scope)

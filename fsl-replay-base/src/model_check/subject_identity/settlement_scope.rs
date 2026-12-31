@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, Integer, NodeKey, NodePathIter, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, Integer, NodeKey, NodePathIter, Stop, StorageBudget};
 use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -29,7 +29,7 @@ pub enum ScopeProjectionError {
         /// The bytes that could not be represented.
         requested: usize,
     },
-    /// The kernel stopped projection under the caller's bounds or storage owner.
+    /// The kernel stopped projection under the caller's bounds.
     Stopped(Stop),
 }
 
@@ -61,7 +61,6 @@ impl SubjectIdentity {
                 owner,
                 bounds,
                 storage,
-                held: storage.reserve(0).map_err(Error::Stopped)?,
             },
         )
     }
@@ -92,7 +91,6 @@ pub fn project_settlement_scope(
             owner,
             bounds,
             storage,
-            held: storage.reserve(0).map_err(Error::Stopped)?,
         },
     )
 }
@@ -176,13 +174,13 @@ enum BoundValue<'a> {
     Variants(&'a [String]),
 }
 
-/// All retained values and traversal storage debit the caller's owner before
-/// reservation. Structural capacity overflow remains distinct from admission.
+/// Projected nodes debit the caller's output owner; vector and string growth
+/// use fallible native allocation. Structural capacity overflow remains
+/// distinct from output admission.
 struct Projection<'a> {
     owner: &'a mut OutputAdmission,
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
-    held: StorageLease,
 }
 
 impl Projection<'_> {
@@ -199,7 +197,6 @@ impl Projection<'_> {
             .ok_or(Error::Capacity {
                 requested: usize::MAX,
             })?;
-        self.reserve_storage(requested)?;
         values
             .try_reserve_exact(additional)
             .map_err(|_| Error::Allocation { requested })
@@ -217,7 +214,6 @@ impl Projection<'_> {
     fn text(&mut self, text: &str) -> Result<Value, Error> {
         self.bounds.poll().map_err(Error::Stopped)?;
         self.owner.admit_projected_nodes(1).map_err(Error::Policy)?;
-        self.reserve_storage(text.len())?;
         let mut owned = String::new();
         owned
             .try_reserve_exact(text.len())
@@ -243,12 +239,6 @@ impl Projection<'_> {
             }
         }
         self.text(std::str::from_utf8(&bytes[at..]).expect("decimal digits are UTF-8"))
-    }
-
-    fn reserve_storage(&mut self, requested: usize) -> Result<(), Error> {
-        let requested = self.held.bytes().checked_add(filament_exact::length_amount(requested))
-            .ok_or(Error::Capacity { requested: usize::MAX })?;
-        self.held.resize(requested).map_err(Error::Stopped)
     }
 
     #[implements("FR-1051-AC-43")]
@@ -849,7 +839,7 @@ mod tests {
 
     #[trace("FR-1051-AC-43")]
     #[test]
-    fn scope_metadata_debits_the_original_owner_and_preserves_its_denial() {
+    fn scope_metadata_respects_cumulative_output_node_admission() {
         let identity = SubjectIdentity::default();
         let mut measured = owner();
         identity.to_settlement_scope(&mut measured, fixture_bounds(), fixture_storage()).unwrap();
@@ -870,12 +860,5 @@ mod tests {
         assert!(
             matches!(identity.to_settlement_scope(&mut short, fixture_bounds(), fixture_storage()), Err(Error::Policy(OutputAdmissionFailure::ProjectedNodes { limit, .. })) if limit == required + 16)
         );
-        let storage = StorageBudget::new(filament_exact::StorageClass::Builder, 0);
-        assert!(matches!(
-            identity.to_settlement_scope(&mut owner(), fixture_bounds(), &storage),
-            Err(Error::Stopped(Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-                bound: 0, ..
-            })))
-        ));
     }
 }

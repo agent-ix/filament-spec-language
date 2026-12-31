@@ -13,6 +13,24 @@ impl Scope<'_> {
     ) -> Result<T, ModelKeyError> {
         let native_allocation =
             self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
+        let latched_allocation = matches!(
+            self.refused.borrow().as_ref(),
+            Some(ModelKeyError::Encoding(EncodingRefusal::Allocation { .. }))
+        );
+        if latched_allocation {
+            return Err(self.refused.borrow_mut().take().expect("latched allocation"));
+        }
+        if native_allocation {
+            return result.map_err(|error| match error {
+                Error::Allocation { .. } => {
+                    ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
+                }
+                Error::Limit(_) => {
+                    ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
+                }
+                _ => ModelKeyError::Unsupported("canonical value"),
+            });
+        }
         let result = result.map_err(|error| match error {
             Error::Limit(_) | Error::Allocation { .. } => {
                 ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
@@ -27,7 +45,7 @@ impl Scope<'_> {
         }
         // A stop or a physical failure retains precedence over later polling.
         // Ordinary semantic refusals retain their post-action cancellation order.
-        if !self.has_admission_or_allocation_refusal() && !native_allocation {
+        if !native_allocation {
             self.poll()?;
         }
         if let Some(error) = self.refused.borrow_mut().take() {

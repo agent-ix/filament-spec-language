@@ -429,7 +429,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         let bytes = std::mem::size_of::<super::json::DeepJson>()
             .checked_add(2 * std::mem::size_of::<usize>())
             .ok_or_else(|| self.resource_overflow())?;
-        self.resource_reserve(bytes)?;
+        self.resource_work(bytes)?;
         Ok(ReferenceOutput(Arc::new(value)))
     }
     /// Convert only the declared typed slots of an existing analysis carrier.
@@ -616,7 +616,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ) -> Result<(), ReferenceCodecError> {
         for (index, value) in values.iter_mut().enumerate() {
             self.resource_work(1)?;
-            self.resource_reserve(20)?;
+            self.resource_work(20)?;
             let index = index.to_string();
             self.resource_member(&index, |scope| action(scope, value))?;
         }

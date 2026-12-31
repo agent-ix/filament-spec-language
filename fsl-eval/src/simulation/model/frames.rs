@@ -24,7 +24,7 @@ use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::node::{Connective, NodeKind};
 use filament_exact::{
     Bounds, FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator,
-    Stop, StorageBudget, StorageLease, Value, ValueType,
+    Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
@@ -88,7 +88,6 @@ struct OrderedValues {
     inline: [Option<Value>; 4],
     inline_len: usize,
     entries: Vec<ResultOrderEntry>,
-    _lease: Option<StorageLease>,
 }
 
 impl OrderedValues {
@@ -107,13 +106,11 @@ impl OrderedValues {
     }
 }
 
-/// Finite authored constants and the backing capacity admitted while building
-/// them. The lease stays live while these candidates are ordered.
+/// Finite authored constants retained in their inline and vector slots.
 pub struct CandidateValues {
     inline: [Option<Value>; 4],
     inline_len: usize,
     values: Vec<Value>,
-    _lease: Option<StorageLease>,
 }
 
 impl CandidateValues {
@@ -142,8 +139,6 @@ struct CandidateBuffer {
     inline: [Option<Value>; 4],
     inline_len: usize,
     values: Vec<Value>,
-    lease: Option<StorageLease>,
-    reserved: u64,
 }
 
 impl CandidateBuffer {
@@ -152,64 +147,21 @@ impl CandidateBuffer {
             inline: std::array::from_fn(|_| None),
             inline_len: 0,
             values: Vec::new(),
-            lease: None,
-            reserved: 0,
         }
     }
 
-    fn push(&mut self, storage: &StorageBudget, value: Value) -> Result<(), Stop> {
+    fn push(&mut self, value: Value) -> Result<(), Stop> {
         if self.inline_len < self.inline.len() {
             self.inline[self.inline_len] = Some(value);
             self.inline_len += 1;
             return Ok(());
         }
         if self.values.len() == self.values.capacity() {
-            let old_capacity = self.values.capacity();
-            let capacity = old_capacity.saturating_mul(2).max(old_capacity + 1);
-            let new_bytes = capacity
-                .checked_mul(std::mem::size_of::<Value>())
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or_else(|| {
-                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: usize::MAX,
-                    })
-                })?;
-            let peak = self.reserved.checked_add(new_bytes).ok_or_else(|| {
+            self.values.try_reserve(1).map_err(|_| {
                 Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: usize::MAX,
+                    requested_bytes: std::mem::size_of::<Value>(),
                 })
             })?;
-            match self.lease.as_mut() {
-                Some(lease) => lease.resize(peak)?,
-                None => self.lease = Some(storage.reserve(peak)?),
-            }
-            self.values
-                .try_reserve_exact(capacity.saturating_sub(self.values.len()))
-                .map_err(|_| {
-                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: usize::try_from(new_bytes).unwrap_or(usize::MAX),
-                    })
-                })?;
-            let actual_growth = self
-                .values
-                .capacity()
-                .checked_sub(old_capacity)
-                .and_then(|elements| elements.checked_mul(std::mem::size_of::<Value>()))
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or_else(|| {
-                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: usize::MAX,
-                    })
-                })?;
-            let actual = self.reserved.checked_add(actual_growth).ok_or_else(|| {
-                Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: usize::MAX,
-                })
-            })?;
-            if let Some(lease) = self.lease.as_mut() {
-                lease.resize(actual)?;
-            }
-            self.reserved = actual;
         }
         self.values.push(value);
         Ok(())
@@ -220,26 +172,21 @@ impl CandidateBuffer {
             inline: self.inline,
             inline_len: self.inline_len,
             values: self.values,
-            _lease: self.lease,
         }
     }
 }
 
-/// One physical backing owner for every allocation used to order result keys:
-/// a reusable encoded-key scratch buffer, packed retained key bytes, compact
-/// result descriptors and the duplicate table. Each vector's capacity growth
-/// is admitted before its allocator is asked to grow it.
+/// Buffers used to order result keys: encoded-key scratch, packed retained key
+/// bytes, compact result descriptors and the duplicate table.
 struct ResultOrderWorkspace {
     scratch: KeyScratch,
     keys: Vec<u8>,
     entries: Vec<ResultOrderEntry>,
     slots: Vec<usize>,
-    lease: Option<StorageLease>,
-    reserved: u64,
 }
 
-/// Stack-local key scratch covers Boolean and safe-integer canonical tokens
-/// without a shared storage admission. Larger keys spill into an admitted Vec.
+/// Stack-local key scratch covers small canonical tokens. Larger keys spill
+/// into a fallibly grown Vec.
 const INLINE_KEY_BYTES: usize = 16;
 
 struct KeyScratch {
@@ -288,82 +235,33 @@ impl Default for ResultOrderWorkspace {
             keys: Vec::new(),
             entries: Vec::new(),
             slots: Vec::new(),
-            lease: None,
-            reserved: 0,
         }
     }
 }
 
 impl ResultOrderWorkspace {
-    fn ensure_capacity<T>(
-        storage: &StorageBudget,
-        lease: &mut Option<StorageLease>,
-        reserved: &mut u64,
-        buffer: &mut Vec<T>,
-        needed: usize,
-    ) -> Result<(), ExpansionFailure> {
+    fn ensure_capacity<T>(buffer: &mut Vec<T>, needed: usize) -> Result<(), ExpansionFailure> {
         if needed <= buffer.capacity() {
             return Ok(());
         }
-        let old_capacity = buffer.capacity();
-        let capacity = old_capacity.saturating_mul(2).max(needed).max(4);
-        let element_bytes = std::mem::size_of::<T>();
-        let new_bytes = capacity
-            .checked_mul(element_bytes)
-            .and_then(|bytes| u64::try_from(bytes).ok())
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        let peak_during_reallocation = reserved
-            .checked_add(new_bytes)
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        Self::admit(storage, lease, peak_during_reallocation)?;
+        let extra = needed
+            .checked_sub(buffer.len())
+            .ok_or_else(|| stop(BROKEN))?;
+        let requested = extra.saturating_mul(std::mem::size_of::<T>());
         buffer
-            .try_reserve_exact(capacity.saturating_sub(buffer.len()))
-            .map_err(|_| stop(EXHAUSTED))?;
-        let actual_growth = buffer
-            .capacity()
-            .checked_sub(old_capacity)
-            .and_then(|elements| elements.checked_mul(std::mem::size_of::<T>()))
-            .and_then(|bytes| u64::try_from(bytes).ok())
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        let actual = reserved
-            .checked_add(actual_growth)
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        Self::admit(storage, lease, actual)?;
-        *reserved = actual;
-        Ok(())
+            .try_reserve_exact(extra)
+            .map_err(|_| ExpansionFailure::allocation(requested))
     }
 
-    fn admit(
-        storage: &StorageBudget,
-        lease: &mut Option<StorageLease>,
-        bytes: u64,
-    ) -> Result<(), ExpansionFailure> {
-        match lease {
-            Some(held) if held.bytes() == bytes => Ok(()),
-            Some(held) => held.resize(bytes).map_err(ExpansionFailure::from_stop),
-            None => {
-                *lease = Some(
-                    storage
-                        .reserve(bytes)
-                        .map_err(ExpansionFailure::from_stop)?,
-                );
-                Ok(())
-            }
-        }
-    }
-
-    fn begin_key<'a>(&'a mut self, storage: &'a StorageBudget) -> KeySink<'a> {
+    fn begin_key(&mut self) -> KeySink<'_> {
         self.scratch.clear();
         KeySink {
-            storage,
             scratch: &mut self.scratch,
-            lease: &mut self.lease,
-            reserved: &mut self.reserved,
             failure: None,
         }
     }
 
-    fn insert(&mut self, storage: &StorageBudget, value: Value) -> Result<(), ExpansionFailure> {
+    fn insert(&mut self, value: Value) -> Result<(), ExpansionFailure> {
         let hash = result_key_hash(self.scratch.as_slice());
         if !self.slots.is_empty() {
             let mask = self.slots.len() - 1;
@@ -398,13 +296,7 @@ impl ResultOrderWorkspace {
                 .max(8)
                 .checked_next_power_of_two()
                 .ok_or_else(|| stop(EXHAUSTED))?;
-            Self::ensure_capacity(
-                storage,
-                &mut self.lease,
-                &mut self.reserved,
-                &mut self.slots,
-                slots,
-            )?;
+            Self::ensure_capacity(&mut self.slots, slots)?;
             self.slots.clear();
             self.slots.resize(slots, 0);
             for (index, entry) in self.entries.iter().enumerate() {
@@ -422,20 +314,8 @@ impl ResultOrderWorkspace {
             .len()
             .checked_add(self.scratch.len())
             .ok_or_else(|| stop(EXHAUSTED))?;
-        Self::ensure_capacity(
-            storage,
-            &mut self.lease,
-            &mut self.reserved,
-            &mut self.keys,
-            key_end,
-        )?;
-        Self::ensure_capacity(
-            storage,
-            &mut self.lease,
-            &mut self.reserved,
-            &mut self.entries,
-            next_len,
-        )?;
+        Self::ensure_capacity(&mut self.keys, key_end)?;
+        Self::ensure_capacity(&mut self.entries, next_len)?;
         let start = self.keys.len();
         let length = self.scratch.len();
         self.keys.extend_from_slice(self.scratch.as_slice());
@@ -456,15 +336,11 @@ impl ResultOrderWorkspace {
 }
 
 struct KeySink<'a> {
-    storage: &'a StorageBudget,
     scratch: &'a mut KeyScratch,
-    lease: &'a mut Option<StorageLease>,
-    reserved: &'a mut u64,
     failure: Option<ExpansionFailure>,
 }
 
-/// The key sink owns retained canonical bytes; the one-shot writer scratch is
-/// bounded by the existing value/input limits and is dropped after each key.
+/// The sink uses inline scratch before a fallible Vec growth.
 impl filament_canonical::Sink for KeySink<'_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         let needed = self.scratch.len().checked_add(bytes.len()).ok_or(
@@ -479,26 +355,18 @@ impl filament_canonical::Sink for KeySink<'_> {
             return Ok(());
         }
         if self.scratch.spill.capacity() == 0 {
-            if let Err(failure) = ResultOrderWorkspace::ensure_capacity(
-                self.storage,
-                self.lease,
-                self.reserved,
-                &mut self.scratch.spill,
-                needed,
-            ) {
+            if let Err(failure) =
+                ResultOrderWorkspace::ensure_capacity(&mut self.scratch.spill, needed)
+            {
                 self.failure = Some(failure);
                 return Err(filament_canonical::Error::Allocation { requested: needed });
             }
             self.scratch
                 .spill
                 .extend_from_slice(&self.scratch.inline[..self.scratch.inline_len]);
-        } else if let Err(failure) = ResultOrderWorkspace::ensure_capacity(
-            self.storage,
-            self.lease,
-            self.reserved,
-            &mut self.scratch.spill,
-            needed,
-        ) {
+        } else if let Err(failure) =
+            ResultOrderWorkspace::ensure_capacity(&mut self.scratch.spill, needed)
+        {
             self.failure = Some(failure);
             return Err(filament_canonical::Error::Allocation { requested: needed });
         }
@@ -535,7 +403,6 @@ fn order_result_candidates(
             inline,
             inline_len,
             entries: Vec::new(),
-            _lease: None,
         });
     };
     if let Some(first_scalar) = inline_scalar(&first) {
@@ -551,7 +418,6 @@ fn order_result_candidates(
                     inline,
                     inline_len,
                     entries: Vec::new(),
-                    _lease: None,
                 });
             };
             visited = visited.wrapping_add(1);
@@ -669,13 +535,11 @@ fn order_result_candidates_generic(
     ctx: &EvalContext<'_>,
 ) -> Result<OrderedValues, ExpansionFailure> {
     // Retain one packed key buffer, compact descriptors and an open-addressed
-    // duplicate index. The buffers grow only after their capacity increase is
-    // admitted by the same storage owner.
-    let storage = ctx.builder();
+    // duplicate index, with fallible allocation for each buffer.
     let mut workspace = ResultOrderWorkspace::default();
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        let mut sink = workspace.begin_key(storage);
+        let mut sink = workspace.begin_key();
         let encoded = encode::bounded::write_key_value_into(
             &value,
             typing,
@@ -697,7 +561,7 @@ fn order_result_candidates_generic(
             )) => return Err(ExpansionFailure::allocation(requested)),
             Err(_) => return Err(stop(BROKEN)),
         }
-        workspace.insert(storage, value)?;
+        workspace.insert(value)?;
     }
 
     let mut incomparable = false;
@@ -722,27 +586,10 @@ fn order_result_candidates_generic(
     }
 
     let entries = std::mem::take(&mut workspace.entries);
-    let mut lease = workspace.lease.take();
-    drop(workspace);
-    let output_bytes = entries
-        .capacity()
-        .checked_mul(std::mem::size_of::<ResultOrderEntry>())
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| stop(EXHAUSTED))?;
-    if let Some(lease) = lease.as_mut() {
-        if lease.bytes() != output_bytes {
-            lease
-                .resize(output_bytes)
-                .map_err(ExpansionFailure::from_stop)?;
-        }
-    } else if output_bytes != 0 {
-        return Err(stop(BROKEN));
-    }
     Ok(OrderedValues {
         inline: std::array::from_fn(|_| None),
         inline_len: 0,
         entries,
-        _lease: lease,
     })
 }
 
@@ -904,22 +751,15 @@ mod result_order_tests {
 
     #[trace("FSpec-FR-804-AC-9", "FR-255-AC-77")]
     #[test]
-    fn key_scratch_spill_stops_at_the_builder_storage_limit() {
-        let bounds = test_context::bounds();
-        let ctx = test_context::root_with_builder(&bounds, 0);
+    fn key_scratch_spill_grows_past_inline_capacity() {
         let mut workspace = super::ResultOrderWorkspace::default();
-        let mut sink = workspace.begin_key(ctx.builder());
+        let mut sink = workspace.begin_key();
         let inline = [b'x'; super::INLINE_KEY_BYTES];
         filament_canonical::Sink::write_bytes(&mut sink, &inline)
             .expect("the fixed inline prefix is local");
-        assert!(matches!(
-            filament_canonical::Sink::write_bytes(&mut sink, b"x"),
-            Err(filament_canonical::Error::Allocation { .. })
-        ));
-        let stopped = sink.failure.take().expect("the spill reports its stop");
-        assert!(matches!(stopped, ExpansionFailure::Stopped(ref stop)
-            if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                && stop.setting == Some("storage.builder_bytes")));
+        filament_canonical::Sink::write_bytes(&mut sink, b"x")
+            .expect("the spill uses fallible allocator growth");
+        assert_eq!(sink.scratch.as_slice(), b"xxxxxxxxxxxxxxxxx");
     }
 
     /// Distinct results past the limit stop the ordering as soon as the
@@ -1199,18 +1039,12 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
         }
         if let Some(values) = result_constant_disjunction(node, result_slot, bounds, storage)? {
             let mut admitted = CandidateBuffer::new();
-            let CandidateValues {
-                inline,
-                values,
-                _lease: source_lease,
-                ..
-            } = values;
+            let CandidateValues { inline, values, .. } = values;
             for value in inline.into_iter().flatten().chain(values) {
                 if result_type.admits(&value, bounds)? {
-                    admitted.push(storage, value)?;
+                    admitted.push(value)?;
                 }
             }
-            drop(source_lease);
             return Ok(Some(admitted.finish()));
         }
     }
@@ -1250,7 +1084,7 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
         let Some(value) = typed_literal(constant, bounds)? else {
             return Ok(None);
         };
-        values.push(storage, value)?;
+        values.push(value)?;
     }
     Ok((!values.values.is_empty()).then_some(values.finish()))
 }
@@ -1537,19 +1371,6 @@ fn arguments_of(
     Ok(arguments)
 }
 
-/// Reserve `bytes` from the builder budget; the bytes stay reserved until the
-/// lease drops.
-fn reserve_builder(
-    walk: &Walk<'_, '_, '_>,
-    bytes: usize,
-) -> Result<filament_exact::StorageLease, ExpansionFailure> {
-    let bytes = u64::try_from(bytes).map_err(|_| stop(EXHAUSTED))?;
-    walk.ctx()
-        .builder()
-        .reserve(bytes)
-        .map_err(ExpansionFailure::from_stop)
-}
-
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 fn diagnostic_arguments_of(
     walk: &Walk<'_, '_, '_>,
@@ -1558,16 +1379,6 @@ fn diagnostic_arguments_of(
     digits: &[u128],
 ) -> Result<DiagnosticArguments, ExpansionFailure> {
     let count = domains.len();
-    let bytes = count
-        .checked_mul(std::mem::size_of::<(String, Value)>())
-        .and_then(|bytes| {
-            count
-                .checked_mul(std::mem::size_of::<ReferenceOrigins>())
-                .and_then(|origins| bytes.checked_add(origins))
-        })
-        .ok_or_else(|| stop(EXHAUSTED))?;
-    let mut leases = Vec::new();
-    leases.push(reserve_builder(walk, bytes)?);
     let mut arguments = Vec::new();
     let mut origins = Vec::new();
     arguments
@@ -1583,11 +1394,15 @@ fn diagnostic_arguments_of(
         .zip(domains)
         .zip(digits)
     {
-        leases.push(reserve_builder(walk, name.len())?);
         let (value, origin) = walk
             .chosen_origins(domain, *index)?
             .ok_or_else(|| stop(BROKEN))?;
-        arguments.push((name.clone(), value));
+        let mut name_copy = String::new();
+        name_copy
+            .try_reserve_exact(name.len())
+            .map_err(|_| ExpansionFailure::allocation(name.len()))?;
+        name_copy.push_str(name);
+        arguments.push((name_copy, value));
         origins.push(origin);
     }
     Ok((arguments, origins))
@@ -3699,12 +3514,14 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<bool, ExpansionFailure> {
         let initial = successors.len();
         let system = self.walk.system;
-        let mut leases = Vec::new();
         let mut members: Vec<FrameMember<'_>> = Vec::new();
         for row in &self.walk.rows {
             if deleted.contains(&(&row.population, row.key.as_str())) {
                 continue;
             }
+            members
+                .try_reserve(1)
+                .map_err(|_| room_stop::<FrameMember<'_>>(1))?;
             members.push(FrameMember {
                 population: &row.population,
                 key: &row.key,
@@ -3728,6 +3545,9 @@ impl Run<'_, '_, '_, '_> {
                     .object_reference(type_key, &slot.key, ctx.bounds(), ctx.builder())
                     .map_err(admission_stop)?
             };
+            members
+                .try_reserve(1)
+                .map_err(|_| room_stop::<FrameMember<'_>>(1))?;
             members.push(FrameMember {
                 population: &slot.population,
                 key: &slot.key,
@@ -3740,11 +3560,6 @@ impl Run<'_, '_, '_, '_> {
             (&left.population, &left.key).cmp(&(&right.population, &right.key))
         });
         let post_populations = if self.walk.diagnostic_origin_constructor.is_some() {
-            let bytes = members
-                .len()
-                .checked_mul(std::mem::size_of::<ObjectReference>())
-                .ok_or_else(|| stop(EXHAUSTED))?;
-            leases.push(reserve_builder(self.walk, bytes)?);
             Some(
                 self.walk
                     .population_choices(members.iter().map(|member| member.population))?,
@@ -3752,21 +3567,18 @@ impl Run<'_, '_, '_, '_> {
         } else {
             None
         };
-        let post_references: Vec<ObjectReference> = if post_populations.is_some() {
-            let mut references = Vec::new();
-            references
-                .try_reserve_exact(members.len())
-                .map_err(|_| stop(EXHAUSTED))?;
-            for member in &members {
-                references.push(self.walk.reference_choice(member.reference.as_ref())?);
-            }
-            references
-        } else {
-            members
-                .iter()
-                .map(|member| member.reference.as_ref().clone())
-                .collect()
-        };
+        let mut post_references = Vec::new();
+        post_references
+            .try_reserve_exact(members.len())
+            .map_err(|_| room_stop::<ObjectReference>(members.len()))?;
+        for member in &members {
+            let reference = if post_populations.is_some() {
+                self.walk.reference_choice(member.reference.as_ref())?
+            } else {
+                member.reference.as_ref().clone()
+            };
+            post_references.push(reference);
+        }
 
         let mut dimensions = Vec::new();
         let mut enumerated = false;
@@ -3901,21 +3713,11 @@ impl Run<'_, '_, '_, '_> {
         digits: &[u128],
     ) -> Result<(ModelState, Option<Vec<ChosenFieldOrigins<'f>>>), ExpansionFailure> {
         let state = self.walk.state.state();
-        let mut leases = Vec::new();
-        let mut field_origins = if self.walk.diagnostic_origin_constructor.is_some() {
-            let bytes = dimensions
-                .len()
-                .checked_mul(std::mem::size_of::<ChosenFieldOrigins<'_>>())
-                .ok_or_else(|| stop(EXHAUSTED))?;
-            leases.push(reserve_builder(self.walk, bytes)?);
-            let mut origins = Vec::new();
-            origins
-                .try_reserve_exact(dimensions.len())
-                .map_err(|_| stop(EXHAUSTED))?;
-            Some(origins)
-        } else {
-            Some(Vec::with_capacity(dimensions.len()))
-        };
+        let mut origins = Vec::new();
+        origins
+            .try_reserve_exact(dimensions.len())
+            .map_err(|_| room_stop::<ChosenFieldOrigins<'_>>(dimensions.len()))?;
+        let mut field_origins = Some(origins);
         let mut populations = state.populations.clone();
         for (population, key) in deleted {
             if let Some(objects) = populations.get_mut(*population) {
@@ -4356,18 +4158,12 @@ impl Run<'_, '_, '_, '_> {
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
-            let CandidateValues {
-                inline,
-                values,
-                _lease,
-                ..
-            } = values;
+            let CandidateValues { inline, values, .. } = values;
             let values = order_result_candidates(
                 inline.into_iter().flatten().chain(values),
                 self.walk.system.typing(),
                 &self.walk.ctx(),
             )?;
-            drop(_lease);
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -4384,7 +4180,6 @@ impl Run<'_, '_, '_, '_> {
         if count > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
-        let storage = self.walk.ctx().builder().clone();
         let mut candidates = CandidateBuffer::new();
         for index in 0..count {
             let candidate = domain
@@ -4392,13 +4187,12 @@ impl Run<'_, '_, '_, '_> {
                 .map_err(construction_stop)?
                 .ok_or_else(|| stop(BROKEN))?;
             candidates
-                .push(&storage, candidate)
+                .push(candidate)
                 .map_err(ExpansionFailure::from_stop)?;
         }
         let CandidateValues {
             inline,
             values: rest,
-            _lease,
             ..
         } = candidates.finish();
         let values = order_result_candidates(
@@ -4406,7 +4200,6 @@ impl Run<'_, '_, '_, '_> {
             self.walk.system.typing(),
             &self.walk.ctx(),
         )?;
-        drop(_lease);
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
@@ -4555,7 +4348,6 @@ impl Run<'_, '_, '_, '_> {
         field_origins: &mut Option<Vec<ChosenFieldOrigins<'f>>>,
     ) -> Result<(ModelState, Vec<WrittenSlots>), ExpansionFailure> {
         let system = self.walk.system;
-        let mut leases = Vec::new();
         let mut written: Vec<WrittenSlots> = Vec::new();
         for info in self.postconditions {
             let writes = system
@@ -4641,18 +4433,17 @@ impl Run<'_, '_, '_, '_> {
                     let ctx = self.walk.ctx();
                     filament_exact::StorageBox::admitted(provenance, ctx.bounds(), ctx.builder())?
                 };
+                written
+                    .try_reserve(1)
+                    .map_err(|_| room_stop::<WrittenSlots>(1))?;
                 written.push(WrittenSlots {
                     field: write.field().to_owned(),
                     provenance,
                 });
                 if let Some(fields) = field_origins {
-                    if self.walk.diagnostic_origin_constructor.is_some() {
-                        leases.push(reserve_builder(
-                            self.walk,
-                            std::mem::size_of::<ChosenFieldOrigins<'_>>(),
-                        )?);
-                        fields.try_reserve_exact(1).map_err(|_| stop(EXHAUSTED))?;
-                    }
+                    fields
+                        .try_reserve(1)
+                        .map_err(|_| room_stop::<ChosenFieldOrigins<'_>>(1))?;
                     fields.push(ChosenFieldOrigins {
                         population: &self.row.population,
                         key: &self.row.key,

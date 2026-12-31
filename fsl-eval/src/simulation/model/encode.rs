@@ -2477,17 +2477,14 @@ fn admit_owned_payload(
                     OwnedEnc::Json(value) => scope.push(&mut tasks, OwnershipTask::Json(value))?,
                     OwnedEnc::Array(values) => {
                         scope.visit()?;
-                        scope.owned(1)?;
                         scope.push(&mut tasks, OwnershipTask::EncArray(values.iter()))?;
                     }
                     OwnedEnc::Object(values) => {
                         scope.visit()?;
-                        scope.owned(1)?;
                         scope.push(&mut tasks, OwnershipTask::EncObject(values.iter()))?;
                     }
                     OwnedEnc::Map(values) => {
                         scope.visit()?;
-                        scope.owned(1)?;
                         scope.push(&mut tasks, OwnershipTask::EncMap(values.iter()))?;
                     }
                 }
@@ -2495,7 +2492,6 @@ fn admit_owned_payload(
             OwnershipTask::EncArray(mut values) => {
                 scope.visit()?;
                 if let Some(value) = values.next() {
-                    scope.owned(1)?;
                     scope.push(&mut tasks, OwnershipTask::EncArray(values))?;
                     scope.push(&mut tasks, OwnershipTask::Enc(value))?;
                 }
@@ -2503,7 +2499,6 @@ fn admit_owned_payload(
             OwnershipTask::EncObject(mut values) => {
                 scope.visit()?;
                 if let Some((_, value)) = values.next() {
-                    scope.owned(1)?; // names are static borrowed strings
                     scope.push(&mut tasks, OwnershipTask::EncObject(values))?;
                     scope.push(&mut tasks, OwnershipTask::Enc(value))?;
                 }
@@ -2511,7 +2506,6 @@ fn admit_owned_payload(
             OwnershipTask::EncMap(mut values) => {
                 scope.visit()?;
                 if let Some((key, value)) = values.next() {
-                    scope.owned(1)?; // one tuple entry, not two inline rows
                     scope.push(&mut tasks, OwnershipTask::EncMap(values))?;
                     scope.push(&mut tasks, OwnershipTask::Enc(value))?;
                     scope.push(&mut tasks, OwnershipTask::Enc(key))?;
@@ -2527,12 +2521,10 @@ fn admit_owned_payload(
                     Json::String(value) => scope.text(|| value)?,
                     Json::Array(values) => {
                         scope.visit()?;
-                        scope.owned(1)?;
                         scope.push(&mut tasks, OwnershipTask::JsonArray(values.iter()))?;
                     }
                     Json::Object(values) => {
                         scope.visit()?;
-                        scope.owned(1)?;
                         scope.push(&mut tasks, OwnershipTask::JsonObject(values.iter()))?;
                     }
                 }
@@ -2540,7 +2532,6 @@ fn admit_owned_payload(
             OwnershipTask::JsonArray(mut values) => {
                 scope.visit()?;
                 if let Some(value) = values.next() {
-                    scope.owned(1)?;
                     scope.push(&mut tasks, OwnershipTask::JsonArray(values))?;
                     scope.push(&mut tasks, OwnershipTask::Json(value))?;
                 }
@@ -2548,7 +2539,6 @@ fn admit_owned_payload(
             OwnershipTask::JsonObject(mut values) => {
                 scope.visit()?;
                 if let Some((name, value)) = values.next() {
-                    scope.owned(1)?;
                     scope.text(|| name)?;
                     scope.push(&mut tasks, OwnershipTask::JsonObject(values))?;
                     scope.push(&mut tasks, OwnershipTask::Json(value))?;

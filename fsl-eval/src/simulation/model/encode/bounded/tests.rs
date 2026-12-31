@@ -278,21 +278,8 @@ fn complete_pending_transition_preserves_data_bytes_and_distinct_clock_selectors
 
 #[trace("FR-196-AC-25", "FR-921-AC-29")]
 #[test]
-fn complete_pending_transition_reports_the_real_stop_and_cancellation() {
+fn complete_pending_transition_preserves_cancellation() {
     let (_, transition) = scheduled_fixture();
-    let bounds = test_route::bounds(Cancel::new());
-    let starved = test_route::context(&bounds, 0);
-    assert!(matches!(
-        pending_transition_bytes(
-            &transition,
-            &[],
-            Typing::none(),
-            IdentityLimits::default(),
-            &starved
-        ),
-        Err(ModelKeyError::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-    ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
     let bounds = test_route::bounds(cancel);
@@ -327,21 +314,8 @@ fn reused_pending_schedule_keeps_the_complete_transition_bytes() {
 
 #[test]
 #[trace("TC-471", "FR-120-AC-4")]
-fn a_refused_model_projection_growth_leaves_actual_buffers_empty() {
+fn model_projection_respects_identity_ceiling_before_output_growth() {
     let bounds = test_route::bounds(Cancel::new());
-    let starved = test_route::context(&bounds, 0);
-    let scope = Scope::admitted(IdentityLimits::default(), &starved);
-    let mut sink = Bounded::new(&scope);
-    assert!(matches!(
-        sink.begin_object(),
-        Err(ModelKeyError::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-    ));
-    assert_eq!(sink.stack.capacity(), 0);
-    drop(sink);
-    drop(scope);
-    assert_eq!(starved.builder().live(), 0);
-
     let roomy = test_route::context(&bounds, 1 << 30);
     let scope = Scope::admitted(IdentityLimits { input_bytes: 0 }, &roomy);
     let mut sink = Bounded::new(&scope);
@@ -458,8 +432,8 @@ fn native_malformed_read_keeps_original_post_read_cancellation_precedence() {
     let cancel = Cancel::new();
     let bounds = test_route::bounds(cancel.clone());
     let ctx = test_route::context(&bounds, 1 << 30);
-    let result = with_reservation(IdentityLimits::default(), &ctx, |reservation| {
-        let original = filament_canonical::read_with_reservation(b"{", 100, reservation);
+    let result = with_read(IdentityLimits::default(), &ctx, || {
+        let original = filament_canonical::read(b"{", 100);
         assert!(matches!(
             &original,
             Err(filament_canonical::ReadError::Malformed { .. })
@@ -476,35 +450,12 @@ fn native_malformed_read_keeps_original_post_read_cancellation_precedence() {
 
 #[trace("FR-120-AC-42")]
 #[test]
-fn native_reservation_refusal_precedes_later_cancellation_at_restore_bridge() {
-    let cancel = Cancel::new();
-    let bounds = test_route::bounds(cancel.clone());
-    let ctx = test_route::context(&bounds, 0);
-    let result = with_reservation(IdentityLimits::default(), &ctx, |reservation| {
-        let original = filament_canonical::read_with_reservation(b"[]", 100, reservation);
-        assert!(matches!(
-            &original,
-            Err(filament_canonical::ReadError::ReservationDenied { .. })
-        ));
-        cancel.cancel(CancelCause::Deadline);
-        original
-    });
-    assert!(matches!(
-        result,
-        Err(ModelKeyError::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-    ));
-    assert_eq!(ctx.builder().live(), 0);
-}
-
-#[trace("FR-120-AC-42")]
-#[test]
 fn successful_native_read_keeps_original_post_success_cancellation_poll() {
     let cancel = Cancel::new();
     let bounds = test_route::bounds(cancel.clone());
     let ctx = test_route::context(&bounds, 1 << 30);
-    let result = with_reservation(IdentityLimits::default(), &ctx, |reservation| {
-        let original = filament_canonical::read_with_reservation(b"true", 100, reservation);
+    let result = with_read(IdentityLimits::default(), &ctx, || {
+        let original = filament_canonical::read(b"true", 100);
         assert!(original.is_ok());
         cancel.cancel(CancelCause::Requested);
         original
@@ -530,6 +481,28 @@ fn native_writer_semantic_failure_keeps_original_cancellation_precedence() {
         original
     });
     assert_eq!(result, Err(cancelled(CancelCause::Deadline)));
+}
+
+#[trace("FR-120-AC-42")]
+#[test]
+fn native_writer_allocation_refusal_precedes_later_cancellation() {
+    let cancel = Cancel::new();
+    let bounds = test_route::bounds(cancel.clone());
+    let ctx = test_route::context(&bounds, 1 << 30);
+    let scope = Scope::admitted(IdentityLimits::default(), &ctx);
+    let result = scope.canonical(|writer| {
+        let refusal = scope.refuse(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested: 17,
+        }));
+        cancel.cancel(CancelCause::Deadline);
+        Err(refusal)
+    });
+    assert_eq!(
+        result,
+        Err(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested: 17,
+        }))
+    );
 }
 
 /// Adverse component input reaches the SAME write_arena Unsupported arm;

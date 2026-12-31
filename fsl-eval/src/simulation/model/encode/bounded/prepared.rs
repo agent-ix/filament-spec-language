@@ -118,8 +118,6 @@ struct Fragment {
     node: String,
     object: Option<String>,
     value: Arc<CanonicalValue>,
-    /// The builder bytes this entry keeps live.
-    _lease: filament_exact::StorageLease,
 }
 
 pub(super) struct Fragments(Vec<Fragment>);
@@ -159,24 +157,8 @@ impl Fragments {
         &mut self,
         key: FragmentKey<'_>,
         value: CanonicalValue,
-        scope: &Scope<'_>,
     ) -> Result<Arc<CanonicalValue>, ModelKeyError> {
         let (kind, package, node, object) = key.parts();
-        let arc = super::super::super::retained::arc_allocation(&value);
-        let retained = [
-            package.len(),
-            node.len(),
-            object.map_or(0, str::len),
-            arc,
-            size_of::<Fragment>(),
-        ]
-        .into_iter()
-        .try_fold(0usize, usize::checked_add)
-        .filter(|_| arc != usize::MAX)
-        .ok_or(ModelKeyError::SizeOverflow)?;
-        // The lease is held by the entry, so the cache pays for what it keeps
-        // for as long as it keeps it.
-        let lease = scope.retain(retained)?;
         let package = retained_text(package)?;
         let node = retained_text(node)?;
         let object = object.map(retained_text).transpose()?;
@@ -192,7 +174,6 @@ impl Fragments {
             node,
             object,
             value: Arc::clone(&value),
-            _lease: lease,
         });
         Ok(value)
     }
@@ -226,32 +207,19 @@ impl Bounded<'_, '_> {
         let root = self
             .root
             .ok_or(ModelKeyError::Unsupported("identity root"))?;
-        let mut provision = Provision(self.scope);
-        let mut append = |len: usize, capacity: usize, bytes: &[u8]| {
-            let result = (|| {
-                let needed = len
-                    .checked_add(bytes.len())
-                    .ok_or(ModelKeyError::SizeOverflow)?;
-                self.scope.bytes(needed)?;
-                self.scope.poll()?;
-                if needed <= capacity {
-                    return Ok(capacity);
+        let bytes = self
+            .scope
+            .canonical(|writer| write_arena(self.scope, &self.nodes, root, writer))?;
+        CanonicalValue::new(&bytes, self.scope.identity.input_bytes).map_err(|error| {
+            ModelKeyError::Unsupported(match error {
+                filament_canonical::CanonicalValueError::Read(_) => "canonical projection read",
+                filament_canonical::CanonicalValueError::Encode(_) => "canonical projection encode",
+                filament_canonical::CanonicalValueError::NotCanonical => {
+                    "canonical projection validation"
                 }
-                let target = capacity
-                    .checked_mul(2)
-                    .map_or(needed, |double| double.max(needed));
-                self.scope.admit(target)?;
-                Ok(target)
-            })();
-            result.map_err(|error| self.scope.refuse(error))
-        };
-        let result = CanonicalValue::write_with_reservation(
-            Limits::new(self.scope.identity.input_bytes),
-            &mut provision,
-            &mut append,
-            |writer| write_arena(self.scope, &self.nodes, root, writer),
-        );
-        self.scope.encoding_result(result, false)
+                _ => "canonical projection",
+            })
+        })
     }
 
     #[implements("FR-120-AC-42")]
@@ -272,7 +240,7 @@ impl Bounded<'_, '_> {
                 let mut nested = Bounded::new(self.scope);
                 project(&mut nested)?;
                 let value = nested.certified()?;
-                fragments.borrow_mut().insert(key, value, self.scope)?
+                fragments.borrow_mut().insert(key, value)?
             }
         };
         self.separator()?;
@@ -292,12 +260,7 @@ impl Scope<'_> {
             scope: self,
             bytes: Vec::new(),
         };
-        let mut reservation = Provision(self);
-        let mut writer = Writer::in_order_with_reservation(
-            &mut output,
-            Limits::new(self.identity.input_bytes),
-            &mut reservation,
-        );
+        let mut writer = Writer::new(&mut output, Limits::new(self.identity.input_bytes));
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
         // Ordering is a native writer choice; these remain ordinary key
         // failures, with their original post-action cancellation precedence.

@@ -108,10 +108,6 @@ impl StateLocusExt for StateLocus {
         let bytes = size
             .checked_mul(std::mem::size_of::<u8>())
             .ok_or_else(|| E::from(ModelKeyError::SizeOverflow))?;
-        let decode_lease = ctx
-            .builder()
-            .reserve(u64::try_from(bytes).map_err(|_| E::from(ModelKeyError::SizeOverflow))?)
-            .map_err(|stop| E::from(ModelKeyError::from(stop)))?;
         let mut decoded = Vec::new();
         decoded.try_reserve_exact(size).map_err(|_| {
             E::from(ModelKeyError::Encoding(
@@ -136,7 +132,6 @@ impl StateLocusExt for StateLocus {
             )));
         }
         decoded.truncate(written);
-        drop(decode_lease);
         fsl_eval::simulation::model::from_canonical_bytes_with_budget(decoded, ctx)
             .map(Self::from)
             .map_err(E::from)

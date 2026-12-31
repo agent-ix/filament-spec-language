@@ -442,7 +442,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
 /// Internal operations on [`ReferenceScope`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ReferenceScopeExt: Sized {
-    /// The canonical identity ceiling and the caller's route bounds and storage.
+    /// The canonical identity ceiling and the caller's route bounds and Exact storage adapter.
     fn resource_identity(
         &self,
     ) -> (
@@ -457,7 +457,6 @@ pub trait ReferenceScopeExt: Sized {
         build: impl FnOnce(&mut Self) -> Result<Value, E>,
     ) -> Result<ReferenceOutput, E>;
     fn resource_work(&mut self, units: usize) -> Result<(), ReferenceCodecError>;
-    fn resource_reserve(&mut self, bytes: usize) -> Result<(), ReferenceCodecError>;
     fn resource_text(&mut self, text: &str) -> Result<String, ReferenceCodecError>;
     fn resource_put(
         &mut self,
@@ -542,9 +541,6 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
     fn resource_work(&mut self, units: usize) -> Result<(), ReferenceCodecError> {
         self.scope.work(units)
     }
-    fn resource_reserve(&mut self, bytes: usize) -> Result<(), ReferenceCodecError> {
-        self.scope.reserve(bytes)
-    }
     fn resource_text(&mut self, text: &str) -> Result<String, ReferenceCodecError> {
         self.scope.text(text)
     }
@@ -563,7 +559,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
         let bytes = len
             .checked_mul(size_of::<T>())
             .ok_or_else(|| self.scope.stopped(ModelKeyError::SizeOverflow))?;
-        self.scope.reserve(bytes)?;
+        self.scope.work(bytes)?;
         let mut values = Vec::new();
         values
             .try_reserve_exact(len)
@@ -595,7 +591,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
     ) -> Result<T, E> {
         let before = self.scope.path.len();
         self.scope.work(pointer.len())?;
-        self.scope.reserve(pointer.len())?;
+        self.scope.work(pointer.len())?;
         self.scope
             .path
             .try_reserve_exact(pointer.len())
@@ -734,7 +730,6 @@ test_support_public!(pub(crate),
 struct Scope<'a> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
-    held: RefCell<Option<StorageLease>>,
     path: String,
     max_depth: usize,
 }
@@ -856,25 +851,15 @@ impl Scope<'_> {
         &mut self,
         action: impl FnOnce(&Admission<'_>) -> Result<T, ModelKeyError>,
     ) -> Result<T, ReferenceCodecError> {
-        let admission = Admission::new(self.bounds, self.storage, &self.held);
+        let held = RefCell::new(None);
+        let admission = Admission::new(self.bounds, self.storage, &held, false);
         let result = action(&admission);
         let result = admission.finish(result);
         result.map_err(|error| self.stopped(error))
     }
 
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReferenceCodecError> {
-        self.reserve_key(bytes).map_err(|error| self.stopped(error))
-    }
-
-    fn reserve_key(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
-        self.bounds.poll()?;
-        hold(&self.held, self.storage, bytes)?;
-        Ok(())
-    }
-
     fn text(&mut self, text: &str) -> Result<String, ReferenceCodecError> {
         self.work(text.len())?;
-        self.reserve(text.len())?;
         let mut owned = String::new();
         owned
             .try_reserve_exact(text.len())
@@ -904,7 +889,7 @@ impl Scope<'_> {
             .and_then(|n| n.checked_add(1))
             .ok_or_else(|| self.stopped(ModelKeyError::SizeOverflow))?;
         self.work(name.len())?;
-        self.reserve(additional)?;
+        self.work(additional)?;
         self.path
             .try_reserve_exact(additional)
             .map_err(|_| self.allocation(additional))?;
@@ -924,7 +909,7 @@ impl Scope<'_> {
         let bytes = len
             .checked_mul(size_of::<Value>())
             .ok_or_else(|| self.stopped(ModelKeyError::SizeOverflow))?;
-        self.reserve(bytes)?;
+        self.work(bytes)?;
         let mut values = Vec::new();
         values
             .try_reserve_exact(len)
@@ -941,7 +926,7 @@ impl Scope<'_> {
         let mut value = json::DeepJson(Some(value));
         // serde_json's map has no fallible reserve API. Account its node and
         // key before insertion, including tree linkage capacity.
-        self.reserve(size_of::<(String, Value)>().saturating_mul(4))?;
+        self.work(size_of::<(String, Value)>().saturating_mul(4))?;
         let key = self.text(key)?;
         map.insert(key, value.0.take().expect("admitted member value"));
         Ok(())
@@ -1004,7 +989,7 @@ impl Scope<'_> {
             .checked_mul(2)
             .ok_or_else(|| self.stopped(ModelKeyError::SizeOverflow))?;
         self.work(len)?;
-        self.reserve(len)?;
+        self.work(len)?;
         let mut out = String::new();
         out.try_reserve_exact(len)
             .map_err(|_| self.allocation(len))?;
@@ -1018,7 +1003,7 @@ impl Scope<'_> {
         let Some(octets) = identity_octets(input) else {
             return Err(self.fail(ReferenceFailure::InvalidIdentity));
         };
-        self.reserve(input.len() / 2)?;
+        self.work(input.len() / 2)?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(input.len() / 2)
@@ -1122,7 +1107,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             scope: Scope {
                 bounds: resources.bounds,
                 storage: resources.storage,
-                held: RefCell::new(None),
                 path: String::new(),
                 max_depth,
             },
@@ -1149,15 +1133,15 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let owner_storage = size_of::<ObjectReference>()
             .checked_mul(16)
             .ok_or_else(|| scope.stopped(ModelKeyError::SizeOverflow))?;
-        scope.reserve(owner_storage)?;
+        scope.work(owner_storage)?;
         let model_runtime = matches!(&self.runtime, ReferenceRuntime::Model(_));
         for original in declaration.effective().owner_chain() {
             scope.work(original.package().len())?;
             scope.work(original.node().len())?;
             if model_runtime {
-                scope.reserve(size_of::<filament_exact::OriginalDeclarationKey>())?;
-                scope.reserve(original.package().len())?;
-                scope.reserve(original.node().len())?;
+                scope.work(size_of::<filament_exact::OriginalDeclarationKey>())?;
+                scope.work(original.package().len())?;
+                scope.work(original.node().len())?;
             }
         }
         let root = declaration
@@ -1168,11 +1152,11 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             .original();
         scope.work(root.package().len())?;
         scope.work(root.node().len())?;
-        scope.reserve(root.package().len())?;
-        scope.reserve(root.node().len())?;
+        scope.work(root.package().len())?;
+        scope.work(root.node().len())?;
         if model_runtime {
             scope.work(object.len())?;
-            scope.reserve(object.len())?;
+            scope.work(object.len())?;
         }
         let result = match &self.runtime {
             ReferenceRuntime::Model(system) => system
@@ -1272,7 +1256,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                         .ok_or_else(|| s.fail(ReferenceFailure::MalformedWire))?;
                     let mut items = json::DeepArray(s.array(array.len())?);
                     for (index, element) in array.iter().enumerate() {
-                        s.reserve(20)?;
+                        s.work(20)?;
                         let index = index.to_string();
                         let converted = s.member(&index, |s| match *name {
                             "entries" | "fields" => {
@@ -1565,8 +1549,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         // restoration additionally checks the consuming observation below.
         let native = self.native_reference(declaration, &object, scope)?;
         let expected = native.universe().root_type();
-        // Shared NodeId codec receives a shape already bounded by `node`; reserve
-        // the encoded temporary before the owner codec allocates.
+        // Shared NodeId codec receives a shape already bounded by `node`.
         let expected_json = scope.with_admission(|admission| admission.node_json(expected))?;
         if !scope.same_json(&universe, &expected_json)? {
             return scope.member("universe", |s| {
@@ -1611,7 +1594,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             &mut Scope {
                 bounds: resources.bounds,
                 storage: resources.storage,
-                held: RefCell::new(None),
                 path: String::new(),
                 max_depth,
             },
@@ -1633,7 +1615,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let mut scope = Scope {
             bounds: resources.bounds,
             storage: resources.storage,
-            held: RefCell::new(None),
             path: String::new(),
             max_depth,
         };
@@ -1665,7 +1646,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             &mut Scope {
                 bounds: resources.bounds,
                 storage: resources.storage,
-                held: RefCell::new(None),
                 path: String::new(),
                 max_depth,
             },
@@ -1685,7 +1665,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let mut scope = Scope {
             bounds: resources.bounds,
             storage: resources.storage,
-            held: RefCell::new(None),
             path: String::new(),
             max_depth,
         };
@@ -1713,7 +1692,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let mut scope = Scope {
             bounds: resources.bounds,
             storage: resources.storage,
-            held: RefCell::new(None),
             path: String::new(),
             max_depth,
         };
@@ -1742,7 +1720,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let mut scope = Scope {
             bounds: resources.bounds,
             storage: resources.storage,
-            held: RefCell::new(None),
             path: String::new(),
             max_depth,
         };
@@ -1757,8 +1734,8 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         limits: filament_canonical::Limits,
         form: Arguments,
     ) -> Result<ModelTransition, ReferenceCodecError> {
-        // The one transition type checks the shape; the scope charges for the
-        // walk and spells the locus.
+        // The one transition type checks the shape; the scope polls the walk
+        // and spells the locus.
         let map = scope.closed(value, &TransitionIdentity::MEMBERS)?;
         let members = TransitionIdentity::members(value).map_err(|defect| {
             scope.path.push_str(&defect.pointer);
@@ -1789,13 +1766,13 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 .len()
                 .checked_mul(size_of::<String>())
                 .ok_or_else(|| s.stopped(ModelKeyError::SizeOverflow))?;
-            s.reserve(bytes)?;
+            s.work(bytes)?;
             let mut arguments = Vec::new();
             arguments
                 .try_reserve_exact(array.len())
                 .map_err(|_| s.allocation(bytes))?;
             for (index, argument) in array.iter().enumerate() {
-                s.reserve(20)?;
+                s.work(20)?;
                 let index = index.to_string();
                 arguments.push(s.member(&index, |s| {
                     let restored = self.argument(form, argument, true, s)?;
@@ -1805,7 +1782,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             Ok(arguments)
         })?;
         // The model-transition owner checks canonical text through its arena
-        // reader. Reserve its validation storage before invoking that owner.
+        // reader. Bound and poll the validation walk before invoking that owner.
         let mut bytes = operation.len();
         for text in receiver.iter().chain(arguments.iter()) {
             bytes = bytes
@@ -1816,7 +1793,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let validation_bytes = bytes
             .checked_mul(64)
             .ok_or_else(|| scope.stopped(ModelKeyError::SizeOverflow))?;
-        scope.reserve(validation_bytes)?;
+        scope.work(validation_bytes)?;
         let transition =
             ModelTransition::new(operation, receiver, arguments, limits).map_err(|source| {
                 ReferenceCodecError::Transition {
@@ -1851,7 +1828,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let mut scope = Scope {
             bounds: resources.bounds,
             storage: resources.storage,
-            held: RefCell::new(None),
             path: String::new(),
             max_depth,
         };
@@ -1889,7 +1865,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let mut arguments = scope.array(transition.arguments().len())?;
         scope.member("arguments", |s| {
             for (index, argument) in transition.arguments().iter().enumerate() {
-                s.reserve(20)?;
+                s.work(20)?;
                 let index = index.to_string();
                 arguments.push(s.member(&index, |s| {
                     let native = parse_text(argument, s)?;
@@ -1925,7 +1901,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let mut scope = Scope {
             bounds: resources.bounds,
             storage: resources.storage,
-            held: RefCell::new(None),
             path: String::new(),
             max_depth,
         };
@@ -2088,7 +2063,6 @@ pub fn admit_native_value_bytes(
     let mut scope = Scope {
         bounds: resources.bounds,
         storage: resources.storage,
-        held: RefCell::new(None),
         path: String::new(),
         max_depth,
     };
@@ -2126,7 +2100,7 @@ fn sort_values(
         .len()
         .checked_mul(size_of::<(Vec<u8>, Value)>())
         .ok_or_else(|| scope.stopped(ModelKeyError::SizeOverflow))?;
-    scope.reserve(capacity)?;
+    scope.work(capacity)?;
     let mut keyed = Vec::new();
     keyed
         .try_reserve_exact(values.len())
@@ -2166,17 +2140,18 @@ fn sort_values(
     Ok(())
 }
 
-/// Canonical writer admission shares the caller's bounds and storage owner.
-/// Both writer scratch and sink output bytes are reserved on the held lease
-/// before the buffer grows; cancellation is polled before each step.
+/// Canonical writer admission shares the caller's bounds. Retained output bytes
+/// are reserved only when the caller returns ownership of the materialized result.
 struct Admission<'a> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
     held: &'a RefCell<Option<StorageLease>>,
+    retain_storage: bool,
     failure: RefCell<Option<ModelKeyError>>,
 }
 
-/// Reserve `bytes` more on `held`, creating the lease on `storage` first.
+/// Retain `bytes` on the caller's lease when the materialized result outlives
+/// this admission.
 fn hold(
     held: &RefCell<Option<StorageLease>>,
     storage: &StorageBudget,
@@ -2206,11 +2181,13 @@ impl<'a> Admission<'a> {
         bounds: &'a Bounds,
         storage: &'a StorageBudget,
         held: &'a RefCell<Option<StorageLease>>,
+        retain_storage: bool,
     ) -> Self {
         Self {
             bounds,
             storage,
             held,
+            retain_storage,
             failure: RefCell::new(None),
         }
     }
@@ -2225,7 +2202,9 @@ impl<'a> Admission<'a> {
 
     fn reserve(&self, bytes: usize) -> Result<(), ModelKeyError> {
         self.poll()?;
-        hold(self.held, self.storage, bytes)?;
+        if self.retain_storage {
+            hold(self.held, self.storage, bytes)?;
+        }
         Ok(())
     }
 
@@ -2351,7 +2330,7 @@ pub fn written_native_json_with_budget(
     resources: ReferenceResources<'_>,
 ) -> Result<Value, ModelKeyError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let admission = Admission::new(resources.bounds, resources.storage, &held, false);
     let result = admission.written_json_value(bytes);
     admission.finish(result)
 }
@@ -2366,19 +2345,19 @@ pub fn clone_recording_json_with_budget(
     resources: ReferenceResources<'_>,
 ) -> Result<Value, ModelKeyError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let admission = Admission::new(resources.bounds, resources.storage, &held, false);
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
 
 /// Borrow a materialized member of an already admitted canonical document.
 ///
-/// The temporary JSON owner remains charged for the entire callback. The
+/// The temporary JSON owner remains available for the entire callback. The
 /// callback can admit an owned semantic value through the usual typed reader
 /// without copying or reserializing the surrounding document.
 ///
 /// # Errors
-/// The original materialization failure, including cancellation and storage.
+/// The original materialization failure, including cancellation.
 #[implements("FR-1059-AC-4")]
 pub fn with_admitted_json_member<T>(
     node: filament_canonical::NodeRef<'_>,
@@ -2386,7 +2365,7 @@ pub fn with_admitted_json_member<T>(
     receive: impl FnOnce(&Value) -> T,
 ) -> Result<T, ModelKeyError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let admission = Admission::new(resources.bounds, resources.storage, &held, false);
     let materialized = admission.admitted_member(node);
     let value = json::DeepJson(Some(admission.finish(materialized)?));
     Ok(receive(value.0.as_ref().expect("the admitted member remains owned")))
@@ -2395,7 +2374,7 @@ pub fn with_admitted_json_member<T>(
 /// Borrow the bounded canonical spelling of an admitted result member.
 ///
 /// The original typed leaf reader can consume the spelling while its scratch
-/// allocation is still charged to the same owner as the retained result.
+/// allocation is bounded by the original caller's encoded size limit.
 ///
 /// # Errors
 /// The original canonical write or caller resource refusal.
@@ -2409,7 +2388,7 @@ pub fn with_canonical_member_text<T>(
     use filament_canonical::{Encode, Limits};
 
     let held = RefCell::new(None);
-    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let admission = Admission::new(resources.bounds, resources.storage, &held, false);
     let written = admission.encoded(Limits::new(max_bytes), |writer| node.encode_into(writer))?;
     let text = std::str::from_utf8(&written)
         .map_err(|_| ModelKeyError::Unsupported("native result member is not UTF-8"))?;
@@ -2419,7 +2398,7 @@ pub fn with_canonical_member_text<T>(
 /// Borrow a canonical node from a native Exact leaf's owned JSON spelling.
 ///
 /// The original Exact writer and the enclosing output writer retain their
-/// owners. The temporary arena stays charged here until the callback returns.
+/// owners. The temporary arena stays alive here until the callback returns.
 ///
 /// # Errors
 /// The original reader or caller resource refusal.
@@ -2431,7 +2410,7 @@ pub fn with_exact_leaf_member<T>(
     receive: impl for<'d> FnOnce(filament_canonical::NodeRef<'d>) -> T,
 ) -> Result<T, ModelKeyError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let admission = Admission::new(resources.bounds, resources.storage, &held, false);
     let document = admission.admit_document(leaf.canonical_text().as_bytes(), max_bytes)?;
     Ok(receive(document.root()))
 }
@@ -2447,7 +2426,7 @@ pub fn materialize_recording_document_with_budget(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<Value, RecordingJsonBuildError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let admission = Admission::new(resources.bounds, resources.storage, &held, false);
     let result = admission.recording_json_document(document, original, identity);
     if let Some(error) = admission.failure.into_inner() {
         return Err(RecordingJsonBuildError::Key(error));
@@ -2468,7 +2447,7 @@ pub fn materialize_recording_document_with_ordinary_items(
     ordinary_item: &dyn Fn(usize) -> bool,
 ) -> Result<(Value, Option<filament_exact::StorageLease>), RecordingJsonBuildError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let admission = Admission::new(resources.bounds, resources.storage, &held, true);
     let result = admission.recording_json_document_with_ordinary_items(
         document,
         original,
@@ -2507,8 +2486,6 @@ impl<'s, 'c, 'm, 'r> ReferenceScope<'s, 'c, 'm, 'r> {
 mod identity_tests {
     use super::{ReferenceCodecError, ReferenceFailure, Scope};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
-    use fsl_eval::simulation::model::ModelKeyError;
-    use std::cell::RefCell;
 
     struct Budget {
         bounds: Bounds,
@@ -2538,7 +2515,6 @@ mod identity_tests {
         Scope {
             bounds: &budget.bounds,
             storage: &budget.storage,
-            held: RefCell::new(None),
             path: path.to_owned(),
             max_depth: 64,
         }
@@ -2570,14 +2546,9 @@ mod identity_tests {
 
     /// Trace: FSpec-FR-181
     #[test]
-    fn reference_identity_denies_storage_before_output_allocation() {
+    fn reference_identity_allocation_is_not_gated_by_storage_reservations() {
         let budget = Budget::new(0);
         let mut scope = scope(&budget, "/identity");
-        let denied = scope.hex_encode("雪").unwrap_err();
-        assert!(
-            matches!(&denied, ReferenceCodecError::Key { source: ModelKeyError::Stopped(_), pointer } if pointer == "/identity"),
-            "{denied:?}"
-        );
-        assert_eq!(budget.storage.live(), 0);
+        assert_eq!(scope.hex_encode("雪").unwrap(), "e99baaf09f9988");
     }
 }

@@ -4,7 +4,7 @@
 use crate::result::CauseCodecError;
 use filament_canonical::{Document, Node, NodeRef, ReservationRequest};
 use filament_contract_model::CheckedTraversalBudget;
-use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget};
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
@@ -13,7 +13,6 @@ use ix_trace_rs::implements;
 pub struct IdentityAdmission<'a> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
-    held: StorageLease,
     denied: Option<Stop>,
 }
 impl<'a> IdentityAdmission<'a> {
@@ -21,13 +20,12 @@ impl<'a> IdentityAdmission<'a> {
     pub fn new(
         bounds: &'a Bounds,
         storage: &'a StorageBudget,
-    ) -> Result<Self, Stop> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             bounds,
             storage,
-            held: storage.reserve(0)?,
             denied: None,
-        })
+        }
     }
     fn remember(&mut self, result: Result<(), Stop>) -> Result<(), filament_canonical::ReservationDenied> {
         result.map_err(|stop| {
@@ -44,16 +42,8 @@ impl<'a> IdentityAdmission<'a> {
     }
 }
 impl filament_canonical::Reservation for IdentityAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        let result = self.bounds.poll().and_then(|()| {
-            let requested = self.held.bytes().checked_add(filament_exact::length_amount(bytes)).ok_or(
-                Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                    requested: filament_exact::Needed::Unrepresentable,
-                }),
-            )?;
-            self.held.resize(requested)
-        });
-        self.remember(result)
+    fn reserve(&mut self, _bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        self.remember(self.bounds.poll())
     }
     fn request(
         &mut self,
@@ -78,7 +68,6 @@ impl CheckedTraversalBudget for IdentityAdmission<'_> {
 /// Canonical identity storage and its read reservation.
 pub(crate) struct IdentityDocument {
     document: Document,
-    _held: StorageLease,
 }
 
 impl IdentityDocument {
@@ -96,7 +85,7 @@ pub(crate) fn identity_document(
 ) -> Result<IdentityDocument, CauseCodecError> {
     let bound =
         u64::try_from(text.len()).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?;
-    let mut admission = IdentityAdmission::new(bounds, storage)?;
+    let mut admission = IdentityAdmission::new(bounds, storage);
     let document =
         filament_canonical::read_with_reservation(text.as_bytes(), bound, &mut admission);
     admission.stopped()?;
@@ -133,7 +122,7 @@ pub(crate) fn identity_document(
             return Err(CauseCodecError::Value("canonical_identity"));
         }
     }
-    Ok(IdentityDocument { document, _held: admission.held })
+    Ok(IdentityDocument { document })
 }
 
 /// The existing owner-chain JSON grammar, decoded as borrowed components.

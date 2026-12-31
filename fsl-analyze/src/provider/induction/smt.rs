@@ -581,7 +581,7 @@ fn decode_induction_coordinates(
     use filament_exact::Value;
     use ScalarSmtModelFailure as Refusal;
 
-    let (entries, _tree) = match read_smt_model(bytes, exec)? {
+    let entries = match read_smt_model(bytes, exec)? {
         Ok(model) => model,
         Err(error) => return Ok(Err(error)),
     };
@@ -643,7 +643,7 @@ fn decode_structural_induction_values(
     bytes: &[u8],
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
-    let (entries, model_storage) = match read_smt_model(bytes, exec)? {
+    let entries = match read_smt_model(bytes, exec)? {
         Ok(model) => model,
         Err(failure) => return Ok(Err(failure)),
     };
@@ -741,7 +741,6 @@ fn decode_structural_induction_values(
                     .saturating_mul(std::mem::size_of::<StructuralModelScalar>()),
             ),
     ))?;
-    drop(model_storage);
     Ok(Ok((assignments, retained)))
 }
 

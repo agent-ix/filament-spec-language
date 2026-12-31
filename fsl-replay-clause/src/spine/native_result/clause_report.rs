@@ -461,8 +461,7 @@ fn encode_document(
     json.stopped()?;
     serialized?;
 
-    let mut reader =
-        IdentityAdmission::new(wire.bounds, wire.storage).map_err(super::record_stop)?;
+    let mut reader = IdentityAdmission::new(wire.bounds, wire.storage);
     let parsed = filament_canonical::read_with_reservation(
         &json.bytes,
         length_amount(json.bytes.len()),
@@ -473,8 +472,7 @@ fn encode_document(
     drop(json);
 
     let mut canonical = FundedBytes::new(wire)?;
-    let mut encoder =
-        IdentityAdmission::new(wire.bounds, wire.storage).map_err(super::record_stop)?;
+    let mut encoder = IdentityAdmission::new(wire.bounds, wire.storage);
     let encoded = filament_canonical::encode_with_reservation(
         &mut canonical,
         &parsed.root(),

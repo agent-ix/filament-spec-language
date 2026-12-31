@@ -119,7 +119,7 @@ fn bounded_model_state(
     let _key_storage = storage.reserve(filament_exact::length_amount(encoded.len()))?;
     let key = StateLocus::read(locus).map_err(|_| incompatible())?;
     let bytes = key.key().as_bytes();
-    let mut reservation = IdentityAdmission::new(bounds, storage)?;
+    let mut reservation = IdentityAdmission::new(bounds, storage);
     let parsed =
         filament_canonical::read_with_reservation(bytes, bytes.len() as u64, &mut reservation);
     check_admission(&mut reservation)?;

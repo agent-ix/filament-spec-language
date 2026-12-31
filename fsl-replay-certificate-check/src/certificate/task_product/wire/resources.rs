@@ -574,7 +574,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         }
         if let Some(r) = self.references.as_deref_mut() {
             r.resource_work(0).map_err(self.stop)?;
-            r.resource_reserve(count.0).map_err(self.stop)?;
+            r.resource_work(count.0).map_err(self.stop)?;
             let mut text = String::new();
             text.try_reserve_exact(count.0)
                 .map_err(|_| (self.stop)(r.resource_allocation(count.0)))?;

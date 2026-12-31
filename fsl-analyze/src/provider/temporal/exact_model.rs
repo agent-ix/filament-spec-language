@@ -693,13 +693,9 @@ fn decode_candidate(
     exec: &mut EvalContext<'_>,
 ) -> Result<Option<Box<TemporalCounterexample>>, ExactTemporalModelFailure> {
     use ExactTemporalModelFailure::{DecodeStopped, MalformedModel, Recovery};
-    let (entries, _tree) = read_smt_model(raw, exec)
+    let entries = read_smt_model(raw, exec)
         .map_err(DecodeStopped)?
         .map_err(|_| MalformedModel)?;
-    let _rows = exec
-        .builder()
-        .reserve(length_amount(entries.len()).saturating_mul(128))
-        .map_err(DecodeStopped)?;
     let mut model = BTreeMap::new();
     for entry in &entries {
         exec.bounds().poll().map_err(DecodeStopped)?;
@@ -883,9 +879,6 @@ fn decimal_numeral(
     {
         return Ok(None);
     }
-    let _spelling = exec
-        .builder()
-        .reserve(length_amount(text.len()).saturating_add(1))?;
     let significant_whole = whole.trim_start_matches('0');
     let significant_fraction = if significant_whole.is_empty() {
         fraction.trim_start_matches('0')
