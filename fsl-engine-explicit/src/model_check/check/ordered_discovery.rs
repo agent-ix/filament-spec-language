@@ -2,6 +2,7 @@
 //! Ordered C2 discovery over the general checked borrowed-row evaluator.
 
 use std::borrow::Borrow;
+use std::cell::Cell;
 use std::hash::Hash;
 
 use filament_semantic_value::model_transition::ModelTransition;
@@ -30,7 +31,7 @@ use fsl_replay_base::model_check::counterexample::{
     UndefinedSite,
 };
 use fsl_replay_base::model_check::item::CheckItem;
-use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 
 use super::super::{ModelDiscoveryHistory, ModelWitnessError};
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
@@ -127,9 +128,16 @@ fn disposition(finding: &ModelFinding) -> Result<FindingDisposition, ModelCheckR
                 ExpansionFailure::allocation(*requested),
             ));
         }
-        ClauseOutcome::FamilyIncomplete(cause) => {
-            FindingDisposition::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause.clone()))
-        }
+        ClauseOutcome::FamilyIncomplete(_) => match finding {
+            ModelFinding::InvariantUndetermined { evaluation, .. } => {
+                let cause = RetainedClauseSemanticIncomplete::new(evaluation.clone())
+                    .map_err(|_| fault("discovery-incomplete-finding-missing-cause"))?;
+                FindingDisposition::Incomplete(IncompleteCause::RetainedFamilySemanticIncomplete(
+                    cause,
+                ))
+            }
+            _ => FindingDisposition::Undecided,
+        },
         ClauseOutcome::Stopped(code) => {
             return Err(ModelCheckRefusal::StateUnobservable(
                 ExpansionFailure::fault(*code),
@@ -184,20 +192,27 @@ impl From<ExpansionFailure> for RootStreamError {
 struct SearchRoots<'s> {
     first: ModelSimState,
     remaining: Box<dyn InitialStream<ModelSimState, InitialStateRefusal> + 's>,
+    discovered: &'s Cell<usize>,
 }
 
 impl<'s> SearchRoots<'s> {
     fn open(
         system: &'s ModelSystem<'_>,
         limits: ModelCheckLimits,
+        discovered: &'s Cell<usize>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Self>, InitialStateRefusal> {
-        let mut remaining =
-            system.initial_for_search(limits.limits.max_states, None, Some(limits.identity), None);
-        Ok(remaining
-            .next_with(ctx)
-            .transpose()?
-            .map(|first| Self { first, remaining }))
+        let mut remaining = system.initial_for_search(
+            limits.limits.max_states,
+            None,
+            Some(limits.identity),
+            Some(discovered),
+        );
+        Ok(remaining.next_with(ctx).transpose()?.map(|first| Self {
+            first,
+            remaining,
+            discovered,
+        }))
     }
 
     /// Publish the root used for preparation, then continue the same admitted
@@ -209,16 +224,19 @@ impl<'s> SearchRoots<'s> {
         mut publish: impl for<'loan> FnMut(
             AdmittedRoot<'loan>,
             &mut EvalContext<'_>,
-        ) -> Result<(), RootStreamError>,
+        ) -> Result<usize, RootStreamError>,
     ) -> Result<(), RootStreamError> {
         let Self {
             first,
             mut remaining,
+            discovered,
         } = self;
         let mut next = Some(Ok(first));
         while let Some(initial) = next {
             // Keep publisher failures separate from failures issuing the C3 loan.
-            relation.with_admitted_root(&initial?, ctx, |root, ctx| Ok(publish(root, ctx)))??;
+            let distinct = relation
+                .with_admitted_root(&initial?, ctx, |root, ctx| Ok(publish(root, ctx)))??;
+            discovered.set(distinct);
             next = remaining.next_with(ctx);
         }
         Ok(())
@@ -558,7 +576,9 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
                 {
                     return Ok(());
                 }
-                return Err(checkpoint_fault("borrowed-checkpoint-needs-finding-settlement").into());
+                return Err(
+                    checkpoint_fault("borrowed-checkpoint-needs-finding-settlement").into(),
+                );
             }
         };
         // Complete the producer visit without publishing later states when
@@ -681,7 +701,8 @@ fn search<K: RetainedKey>(
         custody: &mut custody,
     };
     let admission = roots.publish(relation, ctx, |root, ctx| {
-        publisher.observe(root, invariant, ctx)
+        publisher.observe(root, invariant, ctx)?;
+        Ok(publisher.frontier.discovered())
     });
     let mut selected = publisher.selected;
     let mut stats = RunStats {
@@ -785,7 +806,8 @@ pub(super) fn decide<'a>(
     max_depth: Option<usize>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(ModelCheckOutcome, RunSettlementBinding<'a>)>, ModelCheckRefusal> {
-    let roots = match SearchRoots::open(system, limits, ctx) {
+    let discovered = Cell::new(0);
+    let roots = match SearchRoots::open(system, limits, &discovered, ctx) {
         Ok(Some(roots)) => roots,
         Ok(None) => {
             return Ok(Some((
