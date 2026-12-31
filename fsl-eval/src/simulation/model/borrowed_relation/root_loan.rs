@@ -160,7 +160,7 @@ mod compile_controls {
         ) -> Result<(), RowKeyExpansionError> {
             relation.with_admitted_root(initial, ctx, |root, ctx| {
                 assert_eq!(root.discovery_key(), relation.discovery_key());
-                publisher.observe(root.row(), || root.first_finding(invariant, ctx))
+                Ok(publisher.observe(root.row(), || root.first_finding(invariant, ctx))?)
             })
         }
         let _publish = publish_original_root;

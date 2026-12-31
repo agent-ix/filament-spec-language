@@ -519,6 +519,11 @@ where
 }
 
 impl BorrowedRelation<'_, '_> {
+    #[cfg(test)]
+    pub(in crate::simulation::model) fn uses_general_for_test(&self) -> bool {
+        self.general.is_some()
+    }
+
     pub(super) fn visit_general_choices<'a>(
         &self,
         context: &ObservationContext<'a>,
