@@ -16,7 +16,7 @@ enum Recorded {
         operation: String,
         ranks: Vec<NativeRank>,
         choice: NativeRank,
-        effects: Vec<(String, i64)>,
+        effects: Vec<(String, i128)>,
         post: Vec<u8>,
         label: Vec<u8>,
         self_loop: bool,
@@ -71,7 +71,7 @@ impl SuccessorSink for RecordingSink<'_, '_, '_> {
                     else {
                         panic!("expected integer field writes");
                     };
-                    effects.push((field.node.clone(), value.to_i64().unwrap()));
+                    effects.push((field.node.clone(), value.to_i128().unwrap()));
                     Ok(())
                 })?;
                 Recorded::Enabled {
