@@ -2776,10 +2776,9 @@ impl PackedLayout {
                     let Some(ValueSelector::Field(field)) = path.first() else {
                         return Err(invalid());
                     };
-                    if field.schema_id() != self.schema.row.id()
-                        || usize::try_from(field.ordinal().checked_sub(base).ok_or_else(invalid)?)
-                            .ok()
-                            .map_or(true, |index| index >= fields.len())
+                    if usize::try_from(field.ordinal().checked_sub(base).ok_or_else(invalid)?)
+                        .ok()
+                        .map_or(true, |index| index >= fields.len())
                     {
                         return Err(invalid());
                     }
@@ -4667,7 +4666,8 @@ impl PackedLayout {
             payload_issuer,
             bit_len,
             has_reference_fields,
-            model_owner: Arc::new(()),
+            model_owner: system
+                .map_or_else(|| Arc::new(()), |model| model.observation_owner.clone()),
         })
         .map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {
@@ -5576,6 +5576,9 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let fail = |code| RowLayoutError::new(code);
         out.clear();
+        if state.admitted_elsewhere(&self.schema.model_owner) {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
         let mut pending_output = ClearRowBufferOnDrop {
             buffer: out,
             committed: false,
@@ -6032,6 +6035,11 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let value = self.read(row, field)?;
+        if path.iter().any(|selector| matches!(selector,
+            fsl_eval_kernel::row_view::ValueSelector::Field(id) if id.schema_id() != self.schema.row.id()
+        )) {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
         if matches!(
             value,
             fsl_eval_kernel::row_view::ValueRef::Absent | fsl_eval_kernel::row_view::ValueRef::Null
@@ -8167,7 +8175,8 @@ mod tests {
             assert_ne!(first_family, other_family);
 
             let mut mismatched_case = first_bytes;
-            mismatched_case[..4].copy_from_slice(&1u32.to_le_bytes());
+            // Skip the field ordinal and the enum tag to corrupt the variant rank.
+            mismatched_case[5..9].copy_from_slice(&1u32.to_le_bytes());
             assert!(layout
                 .payload_value(ClockLoans::default(), &mismatched_case, &enum_type)
                 .is_err());

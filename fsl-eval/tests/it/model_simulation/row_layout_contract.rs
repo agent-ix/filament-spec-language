@@ -225,14 +225,27 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         "a row ID from the independently prepared second model cannot be read by the first"
     );
 
-    let foreign_reference = first_world.reference("c1");
+    // Object references carry semantic identities. Resolving an equal value
+    // must issue a fresh field handle under the receiving schema.
+    let reference = first_world.reference("c1");
+    assert_eq!(
+        second_layout
+            .field_id(&counters(), &reference, &field("value"))
+            .unwrap(),
+        second_field_id,
+    );
+    let foreign_reference = crate::object_reference(
+        crate::support::ids::universe_id("foreign-counter"),
+        reference.object_type().clone(),
+        reference.object().clone(),
+    );
     assert_eq!(
         second_layout
             .field_id(&counters(), &foreign_reference, &field("value"))
             .unwrap_err()
             .code,
         RowLayoutErrorCode::UnknownTarget,
-        "a model reference from another prepared owner cannot select a field"
+        "a reference from another universe cannot select a field"
     );
 
     assert_eq!(
