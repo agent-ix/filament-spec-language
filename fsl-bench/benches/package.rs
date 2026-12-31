@@ -163,65 +163,60 @@ fn overlap_axes(criterion: &mut Criterion) {
         let emit_name = format!("package/overlap/emit/{label}");
         let read_name = format!("package/overlap/read/{label}");
         let replay_name = format!("package/overlap/replay/{label}");
-        if !selection.includes(&emit_name)
-            && !selection.includes(&read_name)
-            && !selection.includes(&replay_name)
-        {
-            continue;
-        }
-        let fixture = package::fixture_with_workload(count, additions, bindings)
-            .expect("matched overlap fixture compiles");
-        if selection.includes(&emit_name) {
-            let mut group = criterion.benchmark_group("package/overlap/emit");
-            group.sample_size(10);
-            group.measurement_time(Duration::from_secs(4));
-            group.bench_function(BenchmarkId::from_parameter(&label), |b| {
-                b.iter(|| {
-                    let checked_package = fixture.checked.package();
-                    let limits = package::emit_limits(count);
-                    let cancel = filament_exact::Cancel::new();
-                    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-                    let emitted =
-                        fsl_package::source_emission_operation(checked_package, &mut owner)
-                            .and_then(|mut operation| {
-                                operation.emit(
-                                    &fsl_package::EmitRequest::new(limits)
-                                        .selections(&fixture.temporal_selections)
-                                        .regions(&|location| {
-                                            checked_package.checker_record().region(location)
-                                        }),
-                                )
-                            })
-                            .expect("matched package emission succeeds");
-                    black_box(emitted)
+        if selection.includes(&emit_name) || selection.includes(&read_name) {
+            let fixture = package::fixture_with_workload(count, additions, bindings)
+                .expect("matched overlap fixture compiles");
+            if selection.includes(&emit_name) {
+                let mut group = criterion.benchmark_group("package/overlap/emit");
+                group.sample_size(10);
+                group.measurement_time(Duration::from_secs(4));
+                group.bench_function(BenchmarkId::from_parameter(&label), |b| {
+                    b.iter(|| {
+                        let checked_package = fixture.checked.package();
+                        let limits = fixture.emission_limits;
+                        let cancel = filament_exact::Cancel::new();
+                        let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+                        let emitted =
+                            fsl_package::source_emission_operation(checked_package, &mut owner)
+                                .and_then(|mut operation| {
+                                    operation.emit(
+                                        &fsl_package::EmitRequest::new(limits)
+                                            .selections(&fixture.temporal_selections)
+                                            .regions(&|location| {
+                                                checked_package.checker_record().region(location)
+                                            }),
+                                    )
+                                })
+                                .expect("matched package emission succeeds");
+                        black_box(emitted)
+                    });
                 });
-            });
-            group.finish();
-        }
-        if selection.includes(&read_name) {
-            let identity = LibraryName::new("package").expect("benchmark library identity");
-            let mut group = criterion.benchmark_group("package/overlap/read");
-            group.sample_size(10);
-            group.measurement_time(Duration::from_secs(4));
-            group.bench_function(BenchmarkId::from_parameter(&label), |b| {
-                b.iter(|| {
-                    let result = read_evaluation_emission_under(
-                        fixture.checked.package(),
-                        &fixture.emission,
-                        identity.clone(),
-                        &fixture.packages,
-                        package::read_limits(),
-                        EmitLimits::new(1 << 32),
-                        SourceWitnessSupplier::new(&fixture.emission),
-                        &filament_exact::Cancel::new(),
-                    );
-                    assert!(result.is_ok(), "matched package strict read succeeds");
-                    black_box(result)
+                group.finish();
+            }
+            if selection.includes(&read_name) {
+                let identity = LibraryName::new("package").expect("benchmark library identity");
+                let mut group = criterion.benchmark_group("package/overlap/read");
+                group.sample_size(10);
+                group.measurement_time(Duration::from_secs(4));
+                group.bench_function(BenchmarkId::from_parameter(&label), |b| {
+                    b.iter(|| {
+                        let result = read_evaluation_emission_under(
+                            fixture.checked.package(),
+                            &fixture.emission,
+                            identity.clone(),
+                            &fixture.packages,
+                            package::read_limits(),
+                            EmitLimits::new(1 << 32),
+                            SourceWitnessSupplier::new(&fixture.emission),
+                            &filament_exact::Cancel::new(),
+                        );
+                        assert!(result.is_ok(), "matched package strict read succeeds");
+                        black_box(result)
+                    });
                 });
-            });
-            group.finish();
+                group.finish();
+            }
         }
-
         if selection.includes(&replay_name) {
             let (replay_fixture, unit) =
                 package::observed_temporal_control_fixture(count, additions, bindings)
@@ -257,7 +252,7 @@ fn overlap_axes(criterion: &mut Criterion) {
                             },
                             ..fsl_replay::ReplayJob::new(
                                 decoded,
-                                &fixture.packages,
+                                &replay_fixture.packages,
                                 limits,
                                 &mut context,
                                 &mut output_owner,
@@ -271,7 +266,7 @@ fn overlap_axes(criterion: &mut Criterion) {
                         );
                         black_box(result)
                     },
-                    BatchSize::SmallInput,
+                    BatchSize::PerIteration,
                 );
             });
             group.finish();

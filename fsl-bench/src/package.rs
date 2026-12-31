@@ -14,6 +14,8 @@ use std::path::Path;
 
 /// A package fixture prepared once and reused by the package axes.
 pub struct Fixture {
+    /// The emission budget used to prepare this fixture.
+    pub emission_limits: fsl_package::EmitLimits,
     /// The selected, checked source unit.
     pub checked: fsl_replay::spine::CheckedUnit,
     /// The admitted model documents used by package read.
@@ -141,6 +143,7 @@ fn fixture_from_source_with_emit_limits(
         })
         .map_err(|error| format!("package emission: {error:?}"))?;
     Ok(Fixture {
+        emission_limits,
         checked,
         packages: input,
         emission,
@@ -335,7 +338,8 @@ pub fn observed_temporal_control_fixture(
         deep_sum,
         "temporal ObservedClaim using ti over (m: M0::Clocked0) clock \"model-time\" on origin { always holds(m.value >= 0) }\n",
     );
-    let fixture = fixture_from_source(count, unit.clone())?;
+    let limits = overlap_emit_limits(count, unit.len());
+    let fixture = fixture_from_source_with_emit_limits(count, unit.clone(), limits)?;
     Ok((fixture, unit))
 }
 
@@ -1232,7 +1236,7 @@ mod tests {
         let (fixture, unit) = super::observed_temporal_control_fixture(10, 2_500, 2_500)
             .expect("the separate positional replay control package compiles");
         let checked_package = fixture.checked.package();
-        let emit_limits = super::emit_limits(10);
+        let emit_limits = fixture.emission_limits;
         let cancel = filament_exact::Cancel::new();
         let mut owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
         let reemitted = fsl_package::source_emission_operation(checked_package, &mut owner)

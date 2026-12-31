@@ -121,7 +121,8 @@ These are fixture limits. Record refusals under product defaults separately.
 timed-package inputs use the TC-3321 endpoints: 10 models with 2,500 deep-sum
 additions and 2,500 nested-let bindings, and 500 models with 10,000 additions
 and 5,000 bindings. The sum and let chains are part of each selected source
-unit; replay invokes both. The checked-source token and node allowances are
+unit. The observed replay control reconstructs that source and evaluates its
+selected temporal clause. The checked-source token and node allowances are
 each `max(default, source bytes + 1)`. Fixture-local source-use work and
 storage are each
 `max(default, models × 100,000 + source bytes + models + 256 + 1)`.
@@ -138,8 +139,9 @@ make bench-package BENCH_ARGS='package/overlap/replay/500-sum10000-let5000'
 make bench-package BENCH_ARGS='package/overlap/emit/500-sum10000-let5000'
 ```
 
-Run the candidate revision three times at each endpoint. Record host load,
-wall time, live-owner bytes, peak bytes and process RSS for each phase. Preserve
+Run the candidate revision three times at each endpoint. Record host load and
+wall time each round. Record live-owner bytes, peak bytes and process RSS once
+per phase and endpoint. Preserve
 the owner-lifetime, refusal and replay-parity controls at both endpoints.
 
 Build the candidate bench and heap probe, start one result session, then run
@@ -160,8 +162,12 @@ ix-build run --ticket QSL-5081 --class block -- \
   target/package-candidate-results.json
 ```
 
-The candidate report requires three complete observations for all six phase
-and endpoint cells in one live session. It prints each Criterion estimate,
+The candidate runner uses Criterion quick mode for each independent timing
+round. A long cell may execute only once within a round. Use the median across
+rounds for the wall-time observation.
+
+The candidate report requires three wall-time observations and one memory
+observation for each of the six cells in one live session. It prints each Criterion estimate,
 median and owner probe output, including positional observed-replay metrics
 and the timestamped ClauseRun phase separately. Keep the raw result file and
 record the exact candidate revision used to build both executables.

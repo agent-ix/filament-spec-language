@@ -394,7 +394,7 @@ fn probe_package_overlap(
         match axis {
             OverlapAxis::Emit => {
                 let checked_package = fixture.checked.package();
-                let limits = package::emit_limits(count);
+                let limits = fixture.emission_limits;
                 let cancel = filament_exact::Cancel::new();
                 let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
                 let result = fsl_package::source_emission_operation(checked_package, &mut owner)
@@ -407,7 +407,9 @@ fn probe_package_overlap(
                                 }),
                         )
                     });
-                let succeeded = result.is_ok();
+                let succeeded = result.as_ref().is_ok_and(|emission| {
+                    emission.package().bytes() == fixture.emission.package().bytes()
+                });
                 (succeeded, Box::new(result))
             }
             OverlapAxis::Read => {
@@ -423,7 +425,9 @@ fn probe_package_overlap(
                     fsl_package::SourceWitnessSupplier::new(&fixture.emission),
                     &filament_exact::Cancel::new(),
                 );
-                let succeeded = result.is_ok();
+                let succeeded = result
+                    .as_ref()
+                    .is_ok_and(|read| read.canonical_bytes() == fixture.emission.package().bytes());
                 (succeeded, Box::new(result))
             }
             OverlapAxis::Replay => {
@@ -491,7 +495,7 @@ fn probe_package_overlap(
         handoff_rss_kib.map_or_else(|| "unavailable".to_owned(), |kib| kib.to_string());
     let emission_bytes = fixture.emission.package().bytes().len();
     let document_bytes = fixture.documents.iter().map(Vec::len).sum::<usize>();
-    let use_limits = package::overlap_emit_limits(count, unit.len());
+    let use_limits = fixture.emission_limits;
     #[cfg(feature = "heap-probe")]
     let allocation_fields = format!(
         "phase_allocations={} phase_live_bytes={} phase_peak_bytes={}",
@@ -512,7 +516,7 @@ fn probe_package_overlap(
         if matches!(axis, OverlapAxis::Replay) { "ObservedTemporal-control" } else { "TC-3321" },
         unit.len(),
     );
-    if succeeded {
+    if wall_succeeded && succeeded {
         ExitCode::SUCCESS
     } else {
         eprintln!("overlap {axis} failed");
