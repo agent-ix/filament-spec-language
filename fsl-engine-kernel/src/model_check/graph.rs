@@ -34,7 +34,8 @@ use ix_trace_rs::implements;
 
 mod roots;
 
-type GraphIdentityStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
+/// C2 identity ownership for graph products that may spill to disk.
+pub type GraphIdentityStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
 
 /// The successors a state is expanded through under partial-order reduction.
 pub enum Choice<T> {

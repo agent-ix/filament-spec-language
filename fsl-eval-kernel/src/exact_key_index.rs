@@ -79,6 +79,28 @@ pub trait ExactKeyView {
     /// Logical key length in bytes.
     fn exact_len(&self) -> Result<u64, ExactKeyAccessError>;
 
+    /// Retain the complete byte sequence, for publication after an exact miss.
+    fn retain_bytes(&self) -> Result<Vec<u8>, ExactKeyAccessError> {
+        let length = usize::try_from(self.exact_len()?).map_err(|_| ExactKeyAccessError::Read)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(length)
+            .map_err(|_| ExactKeyAccessError::Allocation {
+                requested_bytes: length,
+            })?;
+        self.visit_chunks(&mut |chunk| {
+            if chunk.len() > length - bytes.len() {
+                return Err(ExactKeyAccessError::Read);
+            }
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })?;
+        if bytes.len() != length {
+            return Err(ExactKeyAccessError::Read);
+        }
+        Ok(bytes)
+    }
+
     /// Read one logical range without retaining bytes beyond the caller's buffer.
     fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize, ExactKeyAccessError> {
         let mut position = 0_u64;
