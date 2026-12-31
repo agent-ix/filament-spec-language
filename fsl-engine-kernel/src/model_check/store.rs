@@ -192,7 +192,7 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
 
     /// Stable discovery position after checking that this store owns the ID.
     pub fn discovery_ordinal(&self, id: StoreProductStateId) -> Result<usize, StoreError> {
-        self.validate_id(id)
+        self.validate_backend_id(id)
     }
 
     /// Current capacity of the primary membership index for any backend.
