@@ -4630,10 +4630,13 @@ impl EngineReport {
         }
     }
 
-    /// Transform the retained report without dropping its original accounting.
-    #[implements("FR-621-AC-37")]
+    /// Transform the retained report while preserving its route and accounting.
+    #[implements("FR-621-AC-37", "FR-127-AC-23")]
     pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
         match self {
+            Self::ExecutionClass { original, class } => {
+                original.map_report(map).with_execution_class(Some(class))
+            }
             Self::Accounted {
                 original,
                 accounting,
