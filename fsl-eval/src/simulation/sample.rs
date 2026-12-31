@@ -316,7 +316,7 @@ fn sample_from_sorted_initial<
     ctx: &mut EvalContext<'_>,
 ) -> SampleResult<S::TransitionId, S::Finding> {
     let SamplePlan {
-        sampler: _,
+        sampler,
         seed,
         trace_index,
         max_steps,
@@ -757,7 +757,7 @@ where
             supplied: request.sampler.clone(),
         });
     }
-    sample_with_prepared_initial(
+    let sampled = sample_with_prepared_initial(
         system,
         SamplePlan {
             sampler: request.sampler.clone(),
@@ -773,7 +773,13 @@ where
         |_, _| ObserverDecision::Continue,
         ctx,
     )?
-    .ok_or(NotSimulated::EmptyInitial)
+    .ok_or(NotSimulated::EmptyInitial)?;
+    match sampled {
+        ObservedSample::Completed(trace) => Ok(trace),
+        ObservedSample::ObserverStopped(_) => {
+            unreachable!("the prepared-initial sampler observer must continue")
+        }
+    }
 }
 
 /// Initial-domain form of [`sample_request_prevalidated_using`].
