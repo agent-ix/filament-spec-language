@@ -237,7 +237,7 @@ fn copy_values(item: &ItemExec<'_>, values: &[Value]) -> Result<Vec<Value>, Buil
     copy.try_reserve_exact(values.len())
         .map_err(|_| crate::exact_probabilistic::product_fault("draw-values-allocate"))?;
     for value in values {
-        copy.push(item.kernel(value.checked_copy(item.bounds(), item.storage()))?);
+        copy.push(item.kernel(value.checked_copy(item.bounds()))?);
     }
     Ok(copy)
 }
