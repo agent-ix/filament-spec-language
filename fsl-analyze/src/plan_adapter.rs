@@ -964,9 +964,7 @@ pub fn execute_package_plan_with<'a, T, E>(
         let role =
             filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
                 .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
-        let origin =
-            filament_exact::Origin::construct(role, row.occurrence, exec.bounds(), exec.builder())
-                .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
+        let origin = filament_exact::Origin::construct(role, row.occurrence);
         let claim = OccurrenceKey::new(key, origin);
         let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
         let (clause, _) = owner

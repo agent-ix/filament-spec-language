@@ -523,10 +523,7 @@ fn package_claim<'p>(
                 let origin = filament_exact::Origin::construct(
                     role,
                     node.claim.occurrence.ordinal,
-                    exec.bounds(),
-                    exec.builder(),
-                )
-                .map_err(StageFailure::Stopped)?;
+                );
                 return Ok((
                     declaring,
                     candidate,
@@ -662,8 +659,7 @@ fn package_callable(
         let role =
             filament_exact::Role::construct(occurrence.role.as_wire().to_owned(), bounds, storage)
                 .map_err(StageFailure::Stopped)?;
-        let origin = filament_exact::Origin::construct(role, occurrence.ordinal, bounds, storage)
-            .map_err(StageFailure::Stopped)?;
+        let origin = filament_exact::Origin::construct(role, occurrence.ordinal);
         let declaration = OccurrenceKey::new(key.clone(), origin);
         if !read_parameters {
             return Ok((key, false, Some(index)));

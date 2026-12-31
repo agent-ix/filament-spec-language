@@ -368,7 +368,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         for argument in arguments {
             retained.push(
                 argument
-                    .checked_copy(exec.bounds(), exec.builder())
+                    .checked_copy(exec.bounds())
                     .map_err(|stop| RuleStop::from_stop(exec, stop))?,
             );
         }

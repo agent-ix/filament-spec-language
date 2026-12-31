@@ -2695,10 +2695,7 @@ mod tests {
         let origin = filament_exact::Origin::construct(
             role,
             0,
-            context.bounds(),
-            context.builder(),
-        )
-        .expect("a bounded claim origin");
+        );
         let report = reference_output::consuming_use(
             report,
             fsl_package::occurrence_source::UseSourceRefusal::SizeOverflow,

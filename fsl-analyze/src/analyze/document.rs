@@ -5757,7 +5757,7 @@ pub(super) fn occurrence_key(
     exec: &EvalContext<'_>,
 ) -> Result<OccurrenceKey, filament_exact::Stop> {
     let role = filament_exact::Role::construct(role.to_owned(), exec.bounds(), exec.builder())?;
-    let origin = filament_exact::Origin::construct(role, ordinal, exec.bounds(), exec.builder())?;
+    let origin = filament_exact::Origin::construct(role, ordinal);
     Ok(OccurrenceKey::new(node, origin))
 }
 

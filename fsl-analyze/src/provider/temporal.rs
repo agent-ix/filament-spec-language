@@ -831,14 +831,14 @@ fn expand_parameter_choices(
             })?;
             for prior in &prefix {
                 arguments.push(
-                    filament_exact::Value::checked_copy(prior, exec.bounds(), exec.builder())
+                    filament_exact::Value::checked_copy(prior, exec.bounds())
                         .map_err(|stop| {
                             TemporalSmtFailure::Subject(PolicyStateError::from(stop))
                         })?,
                 );
             }
             arguments.push(
-                filament_exact::Value::checked_copy(value, exec.bounds(), exec.builder())
+                filament_exact::Value::checked_copy(value, exec.bounds())
                     .map_err(|stop| TemporalSmtFailure::Subject(PolicyStateError::from(stop)))?,
             );
             expanded.push(arguments);
