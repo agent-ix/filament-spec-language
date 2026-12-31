@@ -749,6 +749,7 @@ pub(crate) fn sample_request_prevalidated_with_initial_using<
     request: SampleRequest<'_, R>,
     initial: &[InitialState<S::State>],
     expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    mut observe_successor: impl FnMut(&S::State),
     ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated>
 where
@@ -772,7 +773,12 @@ where
         initial,
         |_, _| false,
         expansion,
-        |_, _| ObserverDecision::Continue,
+        |observation, _| {
+            if observation.incoming.is_some() {
+                observe_successor(observation.state);
+            }
+            ObserverDecision::Continue
+        },
         ctx,
     )?
     .ok_or(NotSimulated::EmptyInitial)?;

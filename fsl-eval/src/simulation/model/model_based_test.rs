@@ -65,13 +65,13 @@ use super::{
     ModelOperationCoverageLimit, ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
     ModelOperationCoverageSummaryStatus, ModelPartitionStatus, ModelPartitionUncoveredReason,
     ModelRunView, ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest,
-    ModelStoppedBy, ModelSystem, ModelTrace,
+    ModelStoppedBy, ModelSystem, ModelTrace, StepEffect,
 };
 use super::{
     AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind, NoClaimInstances,
 };
 use crate::simulation::choice::ChoicePoint;
-use crate::simulation::trace::SampleProvenance;
+use crate::simulation::trace::{ReplayError, SampleProvenance};
 use crate::simulation::NotSimulated;
 use crate::value::{expression_locus, CheckedPackageEvaluation};
 use fsl_foundation::QualifiedName;
@@ -1301,23 +1301,40 @@ fn run_model_subject(
     Ok((result, guided_result))
 }
 
-/// Settle a selected generated walk through the ordinary effects path without
-/// running the separate trace-replay checker.
-#[implements("FR-1074-AC-4")]
+/// Settle the selected native draw with the effects of its actual successors.
+/// Requests without a prepared draw still use the ordinary effects path.
+#[implements("FR-1074-AC-3")]
 pub(super) fn finish_selected_model_sample(
     system: &ModelSystem<'_>,
     view: ModelRunView<'_, '_>,
     trace: Trace<ModelTransition, ModelFinding>,
-    omitted_clause: Option<NodeKey>,
+    drawn_effects: Option<Vec<Option<StepEffect>>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelSampleError> {
-    let effects = super::effects_of_with_omitted_clause(
-        system,
-        &trace,
-        omitted_clause.as_ref(),
-        view.initial_override.as_ref(),
-        ctx,
-    )?;
+    let effects = if let Some(drawn_effects) = drawn_effects {
+        let mut drawn_effects = drawn_effects.into_iter();
+        trace
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| {
+                drawn_effects.next().flatten().ok_or_else(|| {
+                    ModelSampleError::Replay(ReplayError::MissingTransition {
+                        step: index,
+                        transition: step.transition.clone(),
+                    })
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        super::effects_of_with_omitted_clause(
+            system,
+            &trace,
+            None,
+            view.initial_override.as_ref(),
+            ctx,
+        )?
+    };
     let boundary_partitions = system
         .boundary_partitions(ctx)
         .map_err(NotSimulated::from)?;

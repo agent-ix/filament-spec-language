@@ -577,6 +577,20 @@ fn guided_selected_walk_executes_and_matches_independent_native_check() {
             key: edge.target.clone(),
         })
         .collect::<Vec<_>>();
+    let native = fsl_eval::simulation::model::sample_model(
+        &system,
+        coverage.position_limit,
+        &profile,
+        31,
+        selected.ordinal,
+        3,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the selected ordinal settles through independent native replay");
+    let settled = &suite.product_test_selected_models()[0];
+    assert_eq!(settled.trace.steps, native.trace.steps);
+    assert_eq!(settled.trace.provenance, native.trace.provenance);
+    assert_eq!(settled.effects, native.effects);
     let checked = assess_bounded_model_coverage(
         &system,
         &[CoverageReplayPath {

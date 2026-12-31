@@ -21,8 +21,8 @@ pub use super::super::super::prepared_walk::guided::{
 use super::super::super::{
     check_model_bounds, draw_model_sample_with_roots_and_memo, finish_drawn_model_sample_timed,
     prepare_model_initial_states, InitialState, ModelFinding, ModelRunView, ModelSampleError,
-    ModelSimState, ModelTrace, ModelTransition, NodeKey, NotSimulated, SampledRuns, ValueType,
-    WalkMemo,
+    ModelSimState, ModelTrace, ModelTransition, NodeKey, NotSimulated, SampledRuns, StepEffect,
+    ValueType, WalkMemo,
 };
 use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
@@ -74,6 +74,14 @@ pub struct GuidedModelSuite {
     pub(in crate::simulation::model::model_based_test) selected_models: Vec<ModelTrace>,
     /// Typed interruption, with earlier windows retained.
     pub stopped: Option<GuidedSuiteStop>,
+}
+
+#[cfg(feature = "test-support")]
+impl GuidedModelSuite {
+    /// The settled native traces, for comparison with independent replay in tests.
+    pub fn product_test_selected_models(&self) -> &[ModelTrace] {
+        &self.selected_models
+    }
 }
 
 /// Direct timings for candidate selection and selected-path settlement.
@@ -444,7 +452,7 @@ fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
         .map_or(Ok(()), |cause| Err(GuidedSuiteStop::Cancelled(cause)))
 }
 
-#[implements("FR-1074-AC-2", "FR-1074-AC-4")]
+#[implements("FR-1074-AC-2", "FR-1074-AC-3", "FR-1074-AC-4")]
 fn select_window<'s, 'a>(
     system: &'s ModelSystem<'a>,
     request: &GuidedSuiteRequest<'_>,
@@ -469,6 +477,7 @@ fn select_window<'s, 'a>(
     for ordinal in range {
         let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;
+        let mut drawn_effects = (!verify_candidates && prepared_initial.is_some()).then(Vec::new);
         let (view, trace) = draw_model_sample_with_roots_and_memo(
             system,
             request.coverage.position_limit,
@@ -479,6 +488,7 @@ fn select_window<'s, 'a>(
             Some(memo),
             roots,
             prepared_initial,
+            drawn_effects.as_mut(),
             ctx,
         )
         .map_err(|cause| GuidedSuiteStop::Replay {
@@ -519,6 +529,7 @@ fn select_window<'s, 'a>(
             best_drawn = Some(DrawnCandidate {
                 view: Some(view),
                 trace: Some(trace),
+                drawn_effects,
                 score,
                 replayed: None,
             });
@@ -535,11 +546,12 @@ fn select_window<'s, 'a>(
         return Err(GuidedSuiteStop::InconsistentCase(best.score.ordinal));
     };
     let effects_started = measure_timings.then(Instant::now);
-    let model = super::super::finish_selected_model_sample(system, view, trace, None, ctx)
-        .map_err(|cause| GuidedSuiteStop::Replay {
-            ordinal: best.score.ordinal,
-            cause: Box::new(cause),
-        })?;
+    let model =
+        super::super::finish_selected_model_sample(system, view, trace, best.drawn_effects, ctx)
+            .map_err(|cause| GuidedSuiteStop::Replay {
+                ordinal: best.score.ordinal,
+                cause: Box::new(cause),
+            })?;
     if let Some(started) = effects_started {
         timings.effects += started.elapsed();
     }
@@ -549,6 +561,7 @@ fn select_window<'s, 'a>(
 struct DrawnCandidate<'s, 'a> {
     view: Option<ModelRunView<'s, 'a>>,
     trace: Option<crate::simulation::Trace<ModelTransition, ModelFinding>>,
+    drawn_effects: Option<Vec<Option<StepEffect>>>,
     score: CandidateScore,
     replayed: Option<ReplayedCandidate>,
 }
@@ -570,6 +583,7 @@ impl DrawnCandidate<'_, '_> {
         Self {
             view: None,
             trace: None,
+            drawn_effects: None,
             score,
             replayed: Some(candidate),
         }

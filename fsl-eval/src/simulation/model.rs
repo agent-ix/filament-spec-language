@@ -1350,7 +1350,7 @@ pub struct ModelTrace {
     initial_context: TraceInitial,
     /// FR-181's transition identities, canonical state keys and findings.
     pub trace: Trace<ModelTransition, ModelFinding>,
-    /// One effect per step, derived by replaying the trace.
+    /// One native effect per step, from the sampled or replayed successor.
     pub effects: Vec<StepEffect>,
     /// A partition invocation that was checked but deliberately not applied.
     pub attempted: Option<ModelTransition>,
@@ -8493,6 +8493,7 @@ pub(super) fn draw_model_sample_with_memo<'s, 'a>(
         memo,
         &roots,
         None,
+        None,
         ctx,
     )
 }
@@ -8520,6 +8521,7 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
     memo: Option<&WalkMemo>,
     roots: &[(NodeKey, Vec<u32>, &ValueType)],
     prepared_initial: Option<&[InitialState<ModelSimState>]>,
+    mut drawn_effects: Option<&mut Vec<Option<StepEffect>>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     let mut view = ModelRunView::new(system, omitted_clause);
@@ -8570,6 +8572,11 @@ pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
             request,
             initial,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
+            |state| {
+                if let Some(effects) = drawn_effects.as_deref_mut() {
+                    effects.push(state.reached_by().cloned());
+                }
+            },
             &mut *ctx,
         ),
         (false, Some(memo), None) => sample_request_prevalidated_using(
