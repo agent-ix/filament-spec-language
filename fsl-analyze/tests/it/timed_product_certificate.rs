@@ -16,7 +16,7 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ItemExec, ProductRequest
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{evidence::EvidenceMode, RequestIndex};
 use fsl_replay::{
     CertificateRule, Certification, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
     IncompleteCause, InconclusiveCause, ModelCheckLimit, ProbabilityCertificateLocus,
@@ -274,15 +274,19 @@ pub(crate) fn request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
 }
 
 pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
+    settle_in_mode(request(world, claim), EvidenceMode::Checked)
+}
+
+fn settle_in_mode(analysis_request: ProductRequest<'_>, mode: EvidenceMode) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let analysis_request = request(world, claim);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(
+    let item = fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
         RequestIndex::new(0),
         analysis_request,
         crate::route::value_limits(),
+        mode,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2526,6 +2530,28 @@ fn quantiles() -> World {
         ]
         .concat(),
     )
+}
+
+#[trace("FR-877-AC-1", "FR-877-AC-3", "FR-203-AC-27")]
+#[test]
+fn ordinary_elapsed_quantiles_retain_signed_root_values_without_certificate_bytes() {
+    let world = quantiles();
+    for (claim, expected) in [("AtMostTwo", ratio(2, 5)), ("AtLeastOne", ratio(-1, 2))] {
+        let mut analysis_request = request(&world, claim);
+        analysis_request.limits.document.bytes = 1;
+        let record = settle_in_mode(analysis_request, EvidenceMode::Off);
+        let terminal = record.terminal().expect("the elapsed quantile settles");
+        let TerminalValue::Proved {
+            basis: ProofBasis::ExactValue { value, entries, .. },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary elapsed quantile {claim}: {terminal:?}");
+        };
+        assert_eq!(value.value(), &expected);
+        assert_eq!(entries.len(), 1);
+        assert!(terminal.exact_certificate_document().is_none());
+    }
 }
 
 /// FR-877-AC-1: `<= 2 ms` is proved with the transform's minimum `2/5`.

@@ -464,6 +464,41 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[trace("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_reachability_keeps_the_rejecting_completion_lower_bound() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Partial using inf on M over (m: M::Msg) under every scheduler on origin \
+         { probability >= 0.7 [ eventually holds(m.delivered) ] }",
+    ));
+    let record = settle_with_evidence(
+        &world,
+        "Partial",
+        ModelCheckLimits {
+            limits: ExplorationLimits::default().with_max_states(3),
+            ..ModelCheckLimits::default()
+        },
+        EvidenceMode::Off,
+    );
+    let terminal = record.terminal().expect("the partial claim settles");
+    let TerminalValue::Proved {
+        basis: ProofBasis::ValueBounds {
+            lower,
+            upper: fsl_replay::ExactBound::Finite(upper),
+            exploration: fsl_replay::BoundsExploration::Partial,
+            entries,
+            ..
+        },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value() else {
+        panic!("ordinary partial reachability: {terminal:?}");
+    };
+    assert_eq!(lower.value(), &ratio(4, 5));
+    assert_eq!(upper.value(), &ratio(1, 1));
+    assert_eq!(entries.len(), 1);
+    assert!(terminal.exact_certificate_document().is_none());
+}
+
 #[trace("TC-763", "FR-281-AC-6")]
 #[test]
 fn a_state_budget_of_one_settles_incomplete() {

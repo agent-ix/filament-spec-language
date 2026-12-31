@@ -328,7 +328,6 @@ pub(super) fn run<'i>(
         state_edge_visits: limits.max_state_edge_visits,
     };
     let admitted = crate::exact_probabilistic::admit_in_scope(simulation.clone(), exec, cancel);
-    let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
@@ -336,12 +335,14 @@ pub(super) fn run<'i>(
         Ok(system) => system,
         Err(failure) => return build_refusal(failure, subject, exec),
     };
-    let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::admission(failure), subject, exec)
-        }
-        None => return broken(),
+    let checker = || match check_subject(&simulation, exec) {
+        Some(Ok(checker)) => Ok(checker),
+        Some(Err(error)) => stop(build_refusal(
+            ProductRefusal::admission(error),
+            subject,
+            exec,
+        )),
+        None => stop(broken()),
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         &system,
@@ -435,7 +436,9 @@ pub(super) fn run<'i>(
     if starts.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     }
-    let optimization = objective(claim, &product, at_least);
+    // Symbolic continuation establishes source coverage, including the
+    // inactive states from which no positive-mass activation is reachable.
+    let native = !exec.evidence_mode().is_checked() && region_analysis.is_some();
     let activated = product.states.iter().any(|state| {
         matches!(
             state.monitor,
@@ -446,6 +449,13 @@ pub(super) fn run<'i>(
         )
     });
     if !activated {
+        if native {
+            return ordinary::proof(fsl_replay::ProofBasis::Exhaustive, &system, exec);
+        }
+        let checker = match checker() {
+            Ok(checker) => checker,
+            Err(report) => return *report,
+        };
         let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(identity) => identity,
             Err(error) => {
@@ -470,7 +480,7 @@ pub(super) fn run<'i>(
             event: None,
             failures: Vec::new(),
             reward: None,
-            optimization,
+            optimization: objective(claim, &product, at_least),
             timed: Some(TimedProbabilityObjective {
                 route: if region_route || at_least {
                     TimedProbabilityRoute::Region
@@ -558,7 +568,7 @@ pub(super) fn run<'i>(
             selected = Some((*start, *value));
         }
     }
-    let Some((start, _value)) = selected else {
+    let Some((start, worst_value)) = selected else {
         return broken();
     };
     // `quantile q of M <= c` holds exactly when the minimum is not negative and
@@ -611,6 +621,44 @@ pub(super) fn run<'i>(
         }
     }
     let misses_bound = violating.is_some();
+    // The strict zero case also needs the checker's tight-action coverage
+    // convention over the full initial set.
+    if native && !misses_bound && (!at_least || !worst_value.is_zero()) {
+        let binding = match claim_binding(&system, claim, exec) {
+            Ok(binding) => binding,
+            Err(error) => {
+                return document_failure(
+                    super::reward_admission::claim_subject_error(error),
+                    subject,
+                    exec,
+                )
+            }
+        };
+        let zero = match arithmetic::owned_copy(exec, &zero) {
+            Ok(zero) => zero,
+            Err(error) => return document_failure(arithmetic_error(error), subject, exec),
+        };
+        let (bound, extremum) = if at_least {
+            (Bound::AtMost(zero), Extremum::Max)
+        } else {
+            (Bound::AtLeast(zero), Extremum::Min)
+        };
+        let values = values
+            .into_iter()
+            .map(ExtRational::Finite)
+            .collect::<Vec<_>>();
+        return match ordinary::product_value_basis(
+            &product,
+            &values,
+            binding.as_ref(),
+            &bound,
+            Some(extremum),
+            exec,
+        ) {
+            Ok(basis) => ordinary::proof(basis, &system, exec),
+            Err(report) => *report,
+        };
+    }
     let start = violating.unwrap_or(start);
     if misses_bound && tamper.is_none() && solved.initial != start {
         solved = match crate::exact_probabilistic::elapsed_region::solve_at(
@@ -629,6 +677,10 @@ pub(super) fn run<'i>(
     // Root selection is complete. Replay rebuilds source continuation data
     // independently, so evidence materialization need not retain it.
     drop(region_analysis);
+    let checker = match checker() {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     // A set `tamper` (test support) builds the certificate of the claim's own
     // graph even where the bound fails, so a test can forge it and show the
     // checker rejecting it (FR-1051-AC-17); unset, a missed bound is refuted.
@@ -733,7 +785,7 @@ pub(super) fn run<'i>(
         event: None,
         failures: Vec::new(),
         reward: None,
-        optimization,
+        optimization: objective(claim, &product, at_least),
         timed: Some(TimedProbabilityObjective {
             route: if region_route || at_least {
                 TimedProbabilityRoute::Region
