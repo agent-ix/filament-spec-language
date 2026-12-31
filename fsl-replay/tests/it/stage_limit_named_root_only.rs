@@ -138,14 +138,17 @@ fn a_source_of_declarations_needs_s1_tokens_and_s1_nodes_raised_as_well() {
     let nodes = fired(admit(&text, input_tokens, replay));
     assert!(nodes.contains("s1.nodes"), "{nodes}");
 
-    // This fixture's package is longer than the `emit.output_bytes` default,
-    // so the S1 limits alone stop at E4.
+    // Preserve the legacy 16 MiB E4 boundary with an explicit caller bound;
+    // the shared default is now 64 MiB.
     let s1 = [
         ("s1.input_bytes", BOUND),
         ("s1.tokens", BOUND),
         ("s1.nodes", BOUND),
     ];
-    let emit = fired(admit(&text, named(&s1), replay));
+    let emit_limits = named(&s1)
+        .with_named("emit.output_bytes", 16 << 20)
+        .expect("the caller can lower the output-byte bound");
+    let emit = fired(admit(&text, emit_limits, replay));
     assert!(emit.contains("emit.output_bytes"), "{emit}");
 
     let all = named(&s1)

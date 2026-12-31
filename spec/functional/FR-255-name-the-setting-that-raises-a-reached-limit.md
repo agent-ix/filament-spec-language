@@ -185,7 +185,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `dependency.import_edges` | S4 source resolution | edge count | `DependencyLimits` import_edges | 16384 edges |
 | `dependency.source_bytes` | S4 source resolution | input bytes | `DependencyLimits` source_bytes | 16777216 bytes |
 | `identity.input_bytes` | identity encoding | input bytes | `AssemblyLimits` identity (`IdentityLimits` input_bytes), carried into checking, bundle linking and exploration keys | 16777216 bytes |
-| `replay.input_bytes` | replay envelope readers | input bytes | the replay readers' encoded-byte bound | 16777216 bytes |
+| `replay.input_bytes` | replay envelope readers | input bytes | the replay readers' encoded-byte bound | 67108864 bytes |
 | `format.output_bytes` | format | input bytes | `fsl_cst::format::FormatLimits` output_bytes | 1048576 bytes |
 | `render.output_bytes` | render | input bytes | `fsl_replay::RenderLimits` output_bytes | 16777216 bytes |
 | `i2.input_bytes` | I2 v2 reader | input bytes | the v2 read limits' artifact bytes | 16777216 bytes |
