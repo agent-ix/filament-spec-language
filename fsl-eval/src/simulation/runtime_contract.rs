@@ -782,6 +782,11 @@ pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
 
+    /// The producer finished the parent findings and can now lend candidates.
+    fn preflight_complete(&mut self, _eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Observe one event in canonical candidate order.
     #[implements("FR-1097-AC-9")]
     fn observe(

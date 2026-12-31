@@ -26,6 +26,8 @@ use super::{
 };
 use crate::simulation::runtime_contract::RowLayout;
 
+mod preflight;
+
 pub(super) struct PreparedActions<'s> {
     actions: Vec<PreparedAction<'s>>,
     frame_stride: usize,
@@ -275,14 +277,7 @@ impl<'s> PreparedActions<'s> {
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, ModelKeyExpansionError> {
         let binding = index / self.frame_stride;
-        let action = self
-            .actions
-            .get(
-                self.actions
-                    .partition_point(|action| action.bindings.end <= binding),
-            )
-            .filter(|action| action.bindings.contains(&binding))
-            .ok_or_else(|| stop(BROKEN))?;
+        let action = self.action_at(binding)?;
         let arguments = action.arguments_at(binding, ctx)?;
         ActionLabel {
             system,
@@ -290,6 +285,16 @@ impl<'s> PreparedActions<'s> {
             arguments: &arguments,
         }
         .resolve(ctx)
+    }
+
+    fn action_at(&self, binding: usize) -> Result<&PreparedAction<'_>, ExpansionFailure> {
+        self.actions
+            .get(
+                self.actions
+                    .partition_point(|action| action.bindings.end <= binding),
+            )
+            .filter(|action| action.bindings.contains(&binding))
+            .ok_or_else(|| stop(BROKEN))
     }
 }
 
@@ -584,6 +589,7 @@ impl BorrowedRelation<'_, '_> {
             selected,
             candidates: self.system.native_candidate_meter(),
             summary: ExpansionSummary::default(),
+            preflight: preflight::Preflight::default(),
             stride: prepared.frame_stride,
         };
         let members = live_members(self.system, &self.layout, parent, eval)?;
@@ -627,12 +633,15 @@ impl BorrowedRelation<'_, '_> {
                     arguments: &arguments,
                     observations: &observations,
                 };
-                traversal.invocation(invocation, &members, &mut scratch.successor, eval, sink)?;
+                traversal.invocation(invocation, &members, &mut scratch.successor, eval)?;
             }
         }
         if selection.is_some() && !traversal.summary.enabled {
             return Err(stop(BROKEN).into());
         }
+        traversal.summary.finding = traversal
+            .preflight
+            .publish(self, parent, context, eval, sink)?;
         Ok(traversal.summary)
     }
 }
@@ -712,6 +721,7 @@ struct Traversal<'a, 's, 'm> {
     selected: Option<usize>,
     candidates: NativeCandidateMeter,
     summary: ExpansionSummary,
+    preflight: preflight::Preflight,
     stride: usize,
 }
 
@@ -725,14 +735,13 @@ impl Traversal<'_, '_, '_> {
         )
     }
 
-    fn invocation<S: SuccessorSink>(
+    fn invocation(
         &mut self,
         invocation: Invocation<'_>,
         live: &[Member<'_>],
         out: &mut RowBuffer,
         eval: &mut EvalContext<'_>,
-        sink: &mut S,
-    ) -> Result<(), S::Error> {
+    ) -> Result<(), ExpansionFailure> {
         let system = self.relation.system;
         let action = invocation.action;
         let start = invocation.rank * self.stride;
@@ -744,9 +753,25 @@ impl Traversal<'_, '_, '_> {
             None,
             eval,
         )?;
-        if !matches!(verdict, Verdict::True) {
-            self.summary.candidates += 1;
-            return observe_verdict(verdict, self.occurrence(start), eval, sink);
+        let occurrence = self.occurrence(start);
+        match verdict {
+            Verdict::True => {}
+            Verdict::False => {
+                self.summary.candidates += 1;
+                return self.preflight.event(
+                    preflight::Event::Rejected(occurrence.disabled(), None),
+                    eval,
+                );
+            }
+            Verdict::Partial(partials) => {
+                self.summary.candidates += 1;
+                let rejected = partials.first().map(|(_, outcome)| Arc::clone(outcome));
+                self.record_findings(&invocation, occurrence, None, partials, eval)?;
+                return self.preflight.event(
+                    preflight::Event::Rejected(occurrence.disabled(), rejected),
+                    eval,
+                );
+            }
         }
         if let Some(probe) = system.input().native_probe() {
             probe.borrowed_operation(false);
@@ -836,7 +861,6 @@ impl Traversal<'_, '_, '_> {
                         ordinal,
                         choice,
                         eval,
-                        sink,
                     )?;
                     if self.selected.is_some() {
                         return Ok(());
@@ -847,7 +871,7 @@ impl Traversal<'_, '_, '_> {
         Ok(())
     }
 
-    fn complete<S: SuccessorSink>(
+    fn complete(
         &mut self,
         invocation: &Invocation<'_>,
         observations: &RowObservations<'_>,
@@ -857,8 +881,7 @@ impl Traversal<'_, '_, '_> {
         ordinal: usize,
         choice: usize,
         eval: &mut EvalContext<'_>,
-        sink: &mut S,
-    ) -> Result<(), S::Error> {
+    ) -> Result<(), ExpansionFailure> {
         let system = self.relation.system;
         let action = invocation.action;
         let result = action.application.declaration.result();
@@ -873,7 +896,7 @@ impl Traversal<'_, '_, '_> {
             .map_err(construction_stop)?
             .unwrap_or(u128::from(result.is_none()));
         let occurrence = self.occurrence(ordinal);
-        let mut rejected = Verdict::False;
+        let mut rejected = None;
         for rank in 0..count {
             if result.is_some() {
                 self.candidates.advance(eval)?;
@@ -892,70 +915,86 @@ impl Traversal<'_, '_, '_> {
                 selected_result.as_ref(),
                 eval,
             )?;
-            if !matches!(verdict, Verdict::True) {
-                if matches!(verdict, Verdict::Partial(_)) {
-                    rejected = verdict;
+            match verdict {
+                Verdict::False => continue,
+                Verdict::Partial(partials) => {
+                    let state_key = self
+                        .relation
+                        .canonical_key_bytes(post, eval)
+                        .map_err(super::canonical::expansion_failure)?;
+                    rejected = partials.first().map(|(_, outcome)| Arc::clone(outcome));
+                    self.record_findings(invocation, occurrence, Some(state_key), partials, eval)?;
+                    continue;
                 }
-                continue;
+                Verdict::True => {}
             }
             let layout = &*self.relation.layout;
-            let mut argument_loans = Vec::new();
-            argument_loans
-                .try_reserve_exact(invocation.arguments.len())
-                .map_err(|_| allocation::<ValueLoan<'_>>())?;
-            for (_, value) in invocation.arguments {
-                argument_loans.push(ValueLoan::new(layout, value, eval)?);
-            }
-            let mut arguments = Vec::new();
-            arguments
-                .try_reserve_exact(argument_loans.len())
-                .map_err(|_| allocation::<ValueRef<'_>>())?;
-            arguments.extend(argument_loans.iter().map(ValueLoan::view));
-            let result_loan = selected_result
-                .as_ref()
-                .map(|value| ValueLoan::new(layout, value, eval))
-                .transpose()?;
-            let result = result_loan.as_ref().map(ValueLoan::view);
-            let ranks = action.ranks(invocation.rank);
-            let label = ActionLabel {
-                system,
-                action,
-                arguments: invocation.arguments,
-            };
-            let step = StepRef {
-                parent: self.parent,
-                post_state: post,
-                operation: &action.application.key,
-                receiver: Some(&action.receiver),
-                arguments: &arguments,
-                exact_arguments: invocation.arguments,
-                argument_ranks: &ranks,
-                occurrence,
-                choice: NativeRank::Present(choice as u128),
-                result,
-                exact_result: selected_result.as_ref(),
-                effects,
-                history: invocation.observations.history,
-                clocks: invocation.observations.clocks,
-                label: &label,
-            };
             self.relation
                 .validate_canonical_key(post, eval)
                 .map_err(super::canonical::expansion_failure)?;
-            self.summary.enabled = true;
             let unchanged = layout
                 .equivalent_rows(self.parent, layout, post)
                 .map_err(read_failure)?;
-            return sink.observe(
-                if unchanged {
-                    ExpansionEvent::EnabledSelfLoop(step)
-                } else {
-                    ExpansionEvent::Enabled(step)
+            let step = preflight::StagedStep::capture(
+                invocation,
+                occurrence,
+                choice,
+                self.parent,
+                post,
+                unchanged,
+                selected_result,
+                effects,
+                eval,
+            )?;
+            self.preflight
+                .event(preflight::Event::Enabled(step), eval)?;
+            self.summary.enabled = true;
+            return Ok(());
+        }
+        self.preflight.event(
+            preflight::Event::Rejected(occurrence.disabled(), rejected),
+            eval,
+        )
+    }
+
+    fn record_findings(
+        &mut self,
+        invocation: &Invocation<'_>,
+        occurrence: ActionOccurrence,
+        candidate: Option<Vec<u8>>,
+        partials: Vec<(String, Arc<ClauseOutcome>)>,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let label = ActionLabel {
+            system: self.relation.system,
+            action: invocation.action,
+            arguments: invocation.arguments,
+        }
+        .resolve(eval)
+        .map_err(construction_stop)?;
+        let state_key = candidate
+            .as_ref()
+            .map(|key| crate::simulation::StateKey::from_canonical_bytes(key.clone()));
+        for (clause, outcome) in partials {
+            let finding = super::super::ModelFinding::ContractUndetermined {
+                transition: label.transition.clone(),
+                candidate: state_key.clone(),
+                clause: clause.clone(),
+                evaluation: super::super::SharedClauseOutcome::from_reading(outcome),
+            };
+            self.preflight.finding(
+                occurrence.disabled(),
+                super::super::walk::ContractFinding {
+                    transition: label.key.to_vec(),
+                    candidate: candidate.clone(),
+                    clause,
+                    finding,
+                    case: None,
                 },
                 eval,
-            );
+            )?;
         }
-        observe_verdict(rejected, occurrence, eval, sink)
+        Ok(())
     }
 }
 
@@ -1015,7 +1054,7 @@ fn surviving_references_are_live(
 enum Verdict {
     True,
     False,
-    Partial(ClauseOutcome),
+    Partial(Vec<(String, Arc<ClauseOutcome>)>),
 }
 
 fn evaluate(
@@ -1046,10 +1085,8 @@ fn evaluate(
         merge_verdict(
             &mut verdict,
             contracts::verdict(value.evaluation.outcome, value.evaluation.location.as_ref()),
+            || entries[index].name.clone(),
         )?;
-        if pre && !matches!(verdict, Verdict::True) {
-            return Ok(verdict);
-        }
     }
     for &clause in declarations {
         let value = observations.evaluate_operation(
@@ -1063,10 +1100,8 @@ fn evaluate(
         merge_verdict(
             &mut verdict,
             contracts::verdict(value.outcome, value.location.as_ref()),
+            || contracts::operation_clause_name(clause),
         )?;
-        if pre && !matches!(verdict, Verdict::True) {
-            break;
-        }
     }
     Ok(verdict)
 }
@@ -1074,6 +1109,7 @@ fn evaluate(
 fn merge_verdict(
     outcome: &mut Verdict,
     next: contracts::ClauseEvaluationVerdict,
+    name: impl FnOnce() -> String,
 ) -> Result<(), ExpansionFailure> {
     use contracts::ClauseEvaluationVerdict::{False, True, Undecided};
     match next {
@@ -1083,38 +1119,37 @@ fn merge_verdict(
         Undecided(ClauseOutcome::Allocation { requested, .. }) => {
             return Err(ExpansionFailure::allocation(requested))
         }
-        Undecided(reason) if matches!(outcome, Verdict::True) => {
-            *outcome = Verdict::Partial(reason)
+        Undecided(reason) => {
+            if matches!(outcome, Verdict::True) {
+                *outcome = Verdict::Partial(Vec::new());
+            }
+            if let Verdict::Partial(partials) = outcome {
+                partials
+                    .try_reserve(1)
+                    .map_err(|_| allocation::<(String, Arc<ClauseOutcome>)>())?;
+                partials.push((name(), Arc::new(reason)));
+            }
         }
-        Undecided(_) => {}
     }
     Ok(())
 }
 
-fn observe_verdict<S: SuccessorSink>(
-    verdict: Verdict,
+fn observe_rejection<S: SuccessorSink>(
     occurrence: ActionOccurrence,
+    reason: Option<&ClauseOutcome>,
     eval: &mut EvalContext<'_>,
     sink: &mut S,
 ) -> Result<(), S::Error> {
-    let occurrence = occurrence.disabled();
-    match verdict {
-        Verdict::True => Err(stop(BROKEN).into()),
-        Verdict::False => sink.observe(ExpansionEvent::Disabled { occurrence }, eval),
-        Verdict::Partial(ClauseOutcome::KernelUndefined(cause)) => sink.observe(
+    match reason {
+        None => sink.observe(ExpansionEvent::Disabled { occurrence }, eval),
+        Some(ClauseOutcome::KernelUndefined(cause)) => sink.observe(
             ExpansionEvent::Undefined {
                 occurrence,
-                cause: &crate::temporal::UndefinedCause::Kernel(cause),
+                cause: &crate::temporal::UndefinedCause::Kernel(cause.clone()),
             },
             eval,
         ),
-        Verdict::Partial(reason) => sink.observe(
-            ExpansionEvent::Refused {
-                occurrence,
-                reason: &reason,
-            },
-            eval,
-        ),
+        Some(reason) => sink.observe(ExpansionEvent::Refused { occurrence, reason }, eval),
     }
 }
 

@@ -561,6 +561,7 @@ impl OptimizedRelation<'_, '_> {
             None => None,
         };
         let live = self.live_receivers(parent)?;
+        sink.preflight_complete(eval)?;
         for (action, positions) in self.plan.runs(selected, live)? {
             let positions = self.live_positions(action, positions, live)?;
             if positions.is_empty() {

@@ -499,16 +499,7 @@ pub(super) fn operation_conjunction<
         if walk.candidate_visitor.is_none() {
             walk.system.check_replay_evaluation(&evaluation.outcome)?;
         }
-        let name = || {
-            format!(
-                "{:?} {:?}",
-                clause.operation(),
-                fsl_semantics::model::operation::operation_clause_member_fields(
-                    clause.kind(),
-                    clause.position(),
-                )
-            )
-        };
+        let name = || operation_clause_name(*clause);
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::True => {}
             ClauseEvaluationVerdict::False => {
@@ -551,6 +542,17 @@ pub(super) fn operation_conjunction<
     }
     walk.discard_diagnostic_selection();
     Ok(combined)
+}
+
+pub(super) fn operation_clause_name(clause: crate::value::OperationClause<'_>) -> String {
+    format!(
+        "{:?} {:?}",
+        clause.operation(),
+        fsl_semantics::model::operation::operation_clause_member_fields(
+            clause.kind(),
+            clause.position(),
+        )
+    )
 }
 
 /// Evaluate `clauses`, each over the observations `observe` builds for it,

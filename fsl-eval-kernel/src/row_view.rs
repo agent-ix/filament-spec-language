@@ -771,6 +771,22 @@ impl<'a> RowRef<'a> {
         })
     }
 
+    /// Bytes of the complete snapshot arrays copied by `Self::retain`.
+    pub fn retention_bytes(self) -> Option<usize> {
+        let mut bytes = self.bytes.len().checked_add(
+            self.segments.len().checked_mul(std::mem::size_of::<Vec<u8>>())?,
+        )?.checked_add(
+            self.payloads.len().checked_mul(std::mem::size_of::<PayloadEntry>())?,
+        )?;
+        for segment in self.segments {
+            bytes = bytes.checked_add(segment.len())?;
+        }
+        for payload in self.payloads {
+            bytes = bytes.checked_add(std::mem::size_of_val(payload.clocks.as_slice()))?;
+        }
+        Some(bytes)
+    }
+
     /// Retain the complete issued row, including every indirect payload.
     pub fn retain(self) -> Result<RetainedRow, RowBufferError> {
         let mut bytes = Vec::new();
