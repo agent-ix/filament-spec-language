@@ -1371,29 +1371,21 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
 }
 
 #[implements("FR-1097-AC-8")]
-impl<K: Eq + ExactKeyFingerprint + ExactKeyView> StateStore<K> for ExactStateStore<K> {
+impl<K, B> StateStore<K> for ExactStateStore<K, B>
+where
+    K: Eq + ExactKeyFingerprint + ExactKeyView,
+    B: ExactKeyBackend<K>,
+{
     fn lookup<Q>(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
     where
-        K: Borrow<Q>,
-        Q: Eq + ExactKeyFingerprint + ?Sized,
+        Q: ExactKeyFingerprint + ExactKeyView + ?Sized,
     {
-        Ok(self
-            .backend
-            .lookup_by(key, |stored, query| {
-                Ok::<_, Infallible>(stored.borrow() == query)
-            })
-            .map_err(|never: Infallible| match never {})?
-            .map(|index| self.id(index)))
+        self.lookup_bytes(key)
     }
 
     fn insert(&mut self, key: K, predecessor: Predecessor) -> Result<Insertion, StoreError> {
         self.validate_predecessor(&predecessor)?;
-        if let Some(id) = self
-            .backend
-            .lookup_by(&key, |stored, query| Ok::<_, Infallible>(stored == query))
-            .map_err(|never: Infallible| match never {})?
-            .map(|index| self.id(index))
-        {
+        if let Some(id) = self.lookup_bytes(&key)? {
             self.advance_root(predecessor.record());
             return Ok(Insertion::Existing(id));
         }
@@ -1403,16 +1395,12 @@ impl<K: Eq + ExactKeyFingerprint + ExactKeyView> StateStore<K> for ExactStateSto
         Ok(insertion)
     }
 
-    fn with_key<R>(
+    fn visit_key(
         &self,
         id: StoreProductStateId,
-        visit: impl FnOnce(&K) -> R,
-    ) -> Result<R, StoreError> {
-        let index = self.validate_id(id)?;
-        self.backend
-            .key_at(index)
-            .map(visit)
-            .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))
+        visit: impl FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    ) -> Result<(), StoreError> {
+        self.with_key(id, visit)
     }
 
     fn with_predecessor<R>(
@@ -1435,20 +1423,15 @@ impl<K: Eq + ExactKeyFingerprint + ExactKeyView> StateStore<K> for ExactStateSto
 
     fn visit(
         &self,
-        mut visit: impl FnMut(StoreProductStateId, &K, &PredecessorView<'_>) -> Result<(), StoreError>,
+        mut visit: impl FnMut(StoreProductStateId, &PredecessorView<'_>) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
         for index in 0..self.backend.len() {
-            let key = self
-                .backend
-                .key_at(index)
-                .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             let predecessor = self
                 .predecessors
                 .get(index)
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             visit(
                 self.id(index),
-                key,
                 &PredecessorView {
                     owner: self.owner,
                     record: predecessor,
@@ -1461,29 +1444,22 @@ impl<K: Eq + ExactKeyFingerprint + ExactKeyView> StateStore<K> for ExactStateSto
 }
 
 #[implements("FR-1097-AC-8")]
-impl<K, Q> CandidateDiscovery<K, Q> for ExactStateStore<K>
+impl<K, B, Q> CandidateDiscovery<K, Q> for ExactStateStore<K, B>
 where
-    K: Borrow<Q> + Eq + ExactKeyFingerprint + ExactKeyView,
-    Q: Eq + ExactKeyFingerprint + ?Sized,
+    K: Eq + ExactKeyFingerprint + ExactKeyView,
+    B: ExactKeyBackend<K>,
+    Q: ExactKeyFingerprint + ExactKeyView + ?Sized,
 {
     fn discover(
         &mut self,
         key: &Q,
         retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
     ) -> Result<Insertion, StoreError> {
-        self.discover_with(
-            key,
-            |stored, query| Ok::<_, Infallible>(stored.borrow() == query),
-            |_| retain(),
-        )
-        .map_err(into_exact_store_error)
+        self.discover_bytes(key, |_| retain())
     }
 
     fn lookup_projection(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError> {
-        self.lookup_by(key, |stored, query| {
-            Ok::<_, Infallible>(stored.borrow() == query)
-        })
-        .map_err(into_exact_store_error)
+        self.lookup_bytes(key)
     }
 }
 
@@ -2082,6 +2058,65 @@ mod tests {
         assert_eq!(storage.operation, "read");
         assert_eq!(store.backend_len(), 1);
         assert!(store.with_key(root, |_| Ok(())).is_err());
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn c2_contract_visits_keys_and_discovers_through_spill_backend() {
+        let mut store = ExactStateStore::with_backend(
+            4,
+            fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
+        );
+        let root_predecessor = store.root_predecessor();
+        let Insertion::New(root) =
+            StateStore::insert(&mut store, b"root".to_vec(), root_predecessor).unwrap()
+        else {
+            panic!("root insert is new");
+        };
+        let predecessor = store
+            .step_predecessor(
+                root,
+                fsl_eval::simulation::runtime_contract::ActionOccurrence::store_fixture(
+                    fsl_eval::simulation::NativeRowOrdinal(0),
+                ),
+                fsl_eval::simulation::model::native_ir::NativeRank::Absent,
+                None,
+                None,
+            )
+            .unwrap();
+        let Insertion::New(child) = CandidateDiscovery::discover(&mut store, &b"child"[..], || {
+            Ok((b"child".to_vec(), predecessor))
+        })
+        .unwrap() else {
+            panic!("child insert is new");
+        };
+
+        assert_eq!(
+            CandidateDiscovery::lookup_projection(&store, &b"child"[..]).unwrap(),
+            Some(child)
+        );
+        let mut bytes = Vec::new();
+        StateStore::visit_key(&store, child, |chunk| {
+            bytes
+                .try_reserve(chunk.len())
+                .map_err(|_| ExactKeyAccessError::Allocation {
+                    requested_bytes: chunk.len(),
+                })?;
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(bytes, b"child");
+
+        let mut visits = Vec::new();
+        StateStore::visit(&store, |id, predecessor| {
+            visits.push((id.index(), predecessor.root_ordinal(), predecessor.parent()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(visits[0], (0, Some(RootOrdinal(0)), None));
+        assert_eq!(visits[1], (1, None, Some(root)));
+        store.close().unwrap();
     }
 
     #[test]

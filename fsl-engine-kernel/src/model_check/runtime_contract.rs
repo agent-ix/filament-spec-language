@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared exact discovery and row-product interfaces (FR-1097-AC-8, -11).
 
-use std::borrow::Borrow;
+use super::store::{ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView};
 use std::hash::Hash;
-
-use super::store::ExactKeyFingerprint;
 
 use fsl_eval::simulation::model::native_ir::NativeRank;
 use fsl_eval::simulation::model::{ModelRowId, NativeCandidateOriginDelta};
@@ -324,20 +322,19 @@ pub trait StateStore<K> {
     #[implements("FR-1097-AC-8")]
     fn lookup<Q>(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
     where
-        K: Borrow<Q>,
-        Q: Eq + Hash + ExactKeyFingerprint + ?Sized;
+        Q: ExactKeyFingerprint + ExactKeyView + ?Sized;
 
     /// Publish a new state and first predecessor, or retain the existing one.
     #[implements("FR-1097-AC-8")]
     fn insert(&mut self, key: K, predecessor: Predecessor) -> Result<Insertion, StoreError>;
 
-    /// Borrow a retained key for one visitor, including spill storage.
+    /// Visit retained key bytes through bounded backend loans, including spill storage.
     #[implements("FR-1097-AC-8")]
-    fn with_key<R>(
+    fn visit_key(
         &self,
         id: StoreProductStateId,
-        visit: impl FnOnce(&K) -> R,
-    ) -> Result<R, StoreError>;
+        visit: impl FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    ) -> Result<(), StoreError>;
 
     /// Borrow the immutable first predecessor for one visitor.
     #[implements("FR-1097-AC-8")]
@@ -347,17 +344,19 @@ pub trait StateStore<K> {
         visit: impl FnOnce(&PredecessorView<'_>) -> R,
     ) -> Result<R, StoreError>;
 
-    /// Visit keys and predecessors in stable discovery order.
+    /// Visit first predecessors in stable discovery order.
     #[implements("FR-1097-AC-8")]
     fn visit(
         &self,
-        visit: impl FnMut(StoreProductStateId, &K, &PredecessorView<'_>) -> Result<(), StoreError>,
+        visit: impl FnMut(StoreProductStateId, &PredecessorView<'_>) -> Result<(), StoreError>,
     ) -> Result<(), StoreError>;
 }
 
 /// Exact discovery from a borrowed candidate. Retention runs once on a miss,
 /// under the same store owner as lookup and publication.
-pub trait CandidateDiscovery<K, Q: ?Sized>: StateStore<K> {
+pub trait CandidateDiscovery<K, Q: ExactKeyFingerprint + ExactKeyView + ?Sized>:
+    StateStore<K>
+{
     /// Reject a foreign parent or an inconsistent retained key before publication.
     #[implements("FR-1097-AC-8")]
     fn discover(
@@ -478,8 +477,7 @@ mod compile_controls {
     impl<K> StateStore<K> for Store<K> {
         fn lookup<Q>(&self, _key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
         where
-            K: Borrow<Q>,
-            Q: Eq + Hash + ExactKeyFingerprint + ?Sized,
+            Q: ExactKeyFingerprint + ExactKeyView + ?Sized,
         {
             Ok(None)
         }
@@ -488,11 +486,11 @@ mod compile_controls {
             Err(StoreError::new(StoreErrorCode::Bound))
         }
 
-        fn with_key<R>(
+        fn visit_key(
             &self,
             _id: StoreProductStateId,
-            _visit: impl FnOnce(&K) -> R,
-        ) -> Result<R, StoreError> {
+            _visit: impl FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+        ) -> Result<(), StoreError> {
             Err(StoreError::new(StoreErrorCode::UnknownId))
         }
 
@@ -506,7 +504,7 @@ mod compile_controls {
 
         fn visit(
             &self,
-            _visit: impl FnMut(StoreProductStateId, &K, &PredecessorView<'_>) -> Result<(), StoreError>,
+            _visit: impl FnMut(StoreProductStateId, &PredecessorView<'_>) -> Result<(), StoreError>,
         ) -> Result<(), StoreError> {
             Ok(())
         }
