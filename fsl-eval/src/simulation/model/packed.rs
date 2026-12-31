@@ -9475,13 +9475,8 @@ mod tests {
             ),
         };
         let reference = object_reference();
-        let identity = PackedObjectIdentity::from_domain(
-            &declaration("population"),
-            "member",
-            reference.object_type(),
-            "row-test-package",
-            "row-test-root",
-        );
+        let identity = PackedObjectIdentity::of(&declaration("population"), &reference)
+            .expect("dynamic test fixture uses the actual checked reference identity");
         let (row, payload_issuer) =
             PayloadIssuer::try_new(24, 129).expect("two-field dynamic schema");
         let schema = PackedSchema {
@@ -9632,13 +9627,8 @@ mod tests {
             .collect();
         let mut object_slots = HashMap::new();
         let reference = object_reference();
-        let identity = PackedObjectIdentity::from_domain(
-            &declaration("population"),
-            "member",
-            reference.object_type(),
-            "row-test-package",
-            "row-test-root",
-        );
+        let identity = PackedObjectIdentity::of(&declaration("population"), &reference)
+            .expect("fixture identity matches the actual admitted reference");
         object_slots.insert(
             identity.clone(),
             PackedObjectSlot {
@@ -10289,17 +10279,20 @@ mod tests {
 
     #[trace("FR-101-AC-21")]
     #[test]
-    fn insufficient_optional_row_storage_declines_packing() {
+    fn fixed_row_encoding_uses_fallible_buffers_not_logical_storage_charges() {
         let layout = layout(ValueType::Boolean);
         let (bounds, _) = crate::test_support::context();
         let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        // Fixed row bytes are grown through fallible buffers; they are not
+        // logical retained-value charges against the caller's value budget.
         assert!(layout
             .pack(&state_with_value(Value::Boolean(true)), &bounds, &storage)
-            .expect("packing refusal is optional")
-            .is_none());
+            .expect("fixed packing has no retained-value charge")
+            .is_some());
         assert!(layout
             .pack_strict(&state_with_value(Value::Boolean(true)), &bounds, &storage)
-            .is_err());
+            .expect("strict fixed packing uses the same fallible row buffer")
+            .is_some());
     }
 
     #[trace("FR-101-AC-21")]
