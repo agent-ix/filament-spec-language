@@ -48,7 +48,7 @@ impl RunBinding {
                 let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)?;
                 Some(OccurrenceKey::new(
                     key,
-                    filament_exact::Origin::construct(role, row.occurrence, bounds, storage)?,
+                    filament_exact::Origin::construct(role, row.occurrence),
                 ))
             }
             None => None,

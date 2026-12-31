@@ -758,7 +758,7 @@ impl<'a> TraceReplayData<'a> {
                     .map_err(|_| fault("settlement-protocol-repeat-index"))?;
                 let origin = filament_exact::Role::construct("repeat".to_owned(), bounds, storage)
                     .and_then(|role| {
-                        filament_exact::Origin::construct(role, ordinal, bounds, storage)
+                        Ok(filament_exact::Origin::construct(role, ordinal))
                     })
                     .map_err(|stop| replay::stop_refusal(ctx, stop))?;
                 Ok::<_, ReplayRefusal>(OccurrenceKey::new(node, origin))

@@ -243,8 +243,7 @@ pub(super) fn package_required_clauses(
             ))
         })?;
         let role = Role::construct("claim".to_owned(), bounds, storage).map_err(stopped)?;
-        let origin = Origin::construct(role, row.temporal_occurrence.ordinal, bounds, storage)
-            .map_err(stopped)?;
+        let origin = Origin::construct(role, row.temporal_occurrence.ordinal);
         let occurrence = OccurrenceKey::new(key, origin);
         let temporal = usize::try_from(row.temporal_declaration_position)
             .map_err(|_| RequiredRefusal::Broken)?;

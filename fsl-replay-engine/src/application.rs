@@ -514,7 +514,7 @@ impl CheckedClosureHandle {
             return Err(NestedCallSiteRefusal::WrongKind);
         }
         let origin = Role::construct(String::from("expression"), bounds, storage)
-            .and_then(|role| OccurrenceOrigin::construct(role, call.ordinal, bounds, storage))
+            .map(|role| OccurrenceOrigin::construct(role, call.ordinal))
             .map_err(NestedCallSiteRefusal::Stopped)?;
         let Some(site) = graph.checked().occurrences().resolve(&node.key(), &origin) else {
             return Err(NestedCallSiteRefusal::UnknownOccurrence);

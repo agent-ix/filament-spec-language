@@ -175,7 +175,7 @@ impl ScalarSmtQuery {
         };
         if !collection
             .element()
-            .admits(&element, ctx.bounds(), ctx.builder())?
+            .admits(&element, ctx.bounds())?
         {
             return Ok(None);
         }
