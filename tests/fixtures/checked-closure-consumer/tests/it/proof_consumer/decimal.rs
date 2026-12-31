@@ -197,3 +197,72 @@ fn generated_decimal_order_compares_values_across_retained_scales() {
         });
     }
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_decimal_literals_keep_their_coefficient_and_scale() {
+    let (bounds, storage) = execution();
+    let source = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+type D = Decimal[0, 100;0, 0;exact];
+function probe using v(a: D): D pure { a + 1.0 }
+"#;
+    let package = compile_typed_value_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        let mut constants = goal.program().constants();
+        let Some(Value::Decimal(value)) = constants.next() else {
+            panic!("the checked Decimal literal is retained as Decimal");
+        };
+        assert!(constants.next().is_none());
+        assert_eq!(value.representation().coefficient(), &Integer::from(10_i64));
+        assert_eq!(value.representation().scale(), 1);
+        let values = [decimal(2, 0, &bounds, &storage)];
+        let (result, events) = evaluate(goal, &values, &bounds, &storage);
+        assert!(events.is_empty());
+        let Eval::Val(GoalValue::Defined(Value::Decimal(result)), ()) = result else {
+            panic!("the literal expression returns a Decimal: {result:?}");
+        };
+        assert_eq!(result.representation().coefficient(), &Integer::from(3_i64));
+        assert_eq!(result.representation().scale(), 0);
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_decimal_equality_distinguishes_the_fixed_scale_mutant() {
+    let (bounds, storage) = execution();
+    for (expression, operation, expected) in [
+        (
+            "(amount = 0.0) or (amount = 1.0)",
+            OperationId::DecimalEq,
+            [true, true],
+        ),
+        ("amount = 0.0", OperationId::DecimalEq, [true, false]),
+        ("amount != 1.0", OperationId::DecimalNe, [true, false]),
+    ] {
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function probe using v(amount: Decimal[0,1;0,0;exact]): Boolean pure {{ {expression} }}\n"
+        );
+        let package =
+            compile_typed_value_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
+        with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+            assert!(goal
+                .program()
+                .laws()
+                .iter()
+                .any(|law| matches!(law, Law::Catalog(law) if law.operation() == operation)));
+            for (coefficient, expected) in [0, 1].into_iter().zip(expected) {
+                let values = [decimal(coefficient, 0, &bounds, &storage)];
+                let (result, events) = evaluate(goal, &values, &bounds, &storage);
+                assert!(events.is_empty());
+                assert!(
+                    matches!(result, Eval::Val(GoalValue::Defined(Value::Boolean(holds)), ()) if holds == expected),
+                    "{expression} at coefficient {coefficient}: {result:?}"
+                );
+            }
+        });
+    }
+}

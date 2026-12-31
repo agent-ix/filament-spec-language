@@ -598,8 +598,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             )?),
             CheckedLiteralValue::Float32Bits(bits) => Value::Float(IeeeValue::binary32(bits)),
             CheckedLiteralValue::Float64Bits(bits) => Value::Float(IeeeValue::binary64(bits)),
-            CheckedLiteralValue::Decimal { .. }
-            | CheckedLiteralValue::Text(_)
+            CheckedLiteralValue::Decimal { coefficient, scale } => {
+                let scale = u32::try_from(scale).map_err(|_| self.invalid())?;
+                Value::Decimal(filament_exact::Decimal::from_coefficient(
+                    coefficient,
+                    scale,
+                    self.bounds,
+                    self.storage,
+                )?)
+            }
+            CheckedLiteralValue::Text(_)
             | CheckedLiteralValue::String(_)
             | CheckedLiteralValue::Bytes(_)
             | CheckedLiteralValue::JsonObject(_)
@@ -673,16 +681,19 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 self.original.domain()
             } else if let Some(domain) = canonical_scalar_domain(projected) {
                 domain
-            } else {
-                let domain = self
-                    .declarations
-                    .inferred_type(original.package(), subject)
-                    .or_else(|| self.declarations.inferred_type(original.package(), type_id))
-                    .ok_or_else(|| self.missing())?;
+            } else if let Some(domain) = self
+                .declarations
+                .inferred_type(original.package(), subject)
+                .or_else(|| self.declarations.inferred_type(original.package(), type_id))
+            {
                 if !domain.try_eq_bounded(projected, self.bounds, self.storage)? {
                     return Err(self.invalid());
                 }
                 domain
+            } else if matches!(projected, ValueType::Decimal(_)) {
+                self.decimal_input_domain(projected)?
+            } else {
+                return Err(self.missing());
             };
         let read = ReadSite::project(
             self.original.occurrence(),
@@ -701,6 +712,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
         let site = self.builder.site(read, shape)?;
         Ok((site, shape, domain))
+    }
+
+    // Decimal literals may share the declared domain of an original operand.
+    // Reuse that retained domain only after checking the full projection.
+    fn decimal_input_domain(
+        &self,
+        projected: &ValueType,
+    ) -> Result<&'a ValueType, ProofRefusal<'a>> {
+        for input in self.inputs {
+            let domain = input.read.domain();
+            if domain.try_eq_bounded(projected, self.bounds, self.storage)? {
+                return Ok(domain);
+            }
+        }
+        Err(self.missing())
     }
 
     fn project_type(

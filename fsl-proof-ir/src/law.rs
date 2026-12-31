@@ -438,6 +438,7 @@ pub(crate) enum ExactApplication<'a> {
     BooleanNot,
     BooleanEquality(EqualityOperator),
     IntegerEquality(EqualityOperator),
+    DecimalEquality(EqualityOperator),
     StringEquality(EqualityOperator),
     UuidEquality(EqualityOperator),
     TimestampEquality(EqualityOperator),
@@ -518,6 +519,11 @@ impl ExactApplication<'_> {
                     }
                     _ => false,
                 }
+            }
+            Self::DecimalEquality(_) => {
+                result == &ValueType::Boolean
+                    && operands.len() == 2
+                    && operands.all(|operand| matches!(operand, ValueType::Decimal(_)))
             }
             Self::OptionPresent => {
                 result == &ValueType::Boolean
@@ -784,6 +790,10 @@ impl ExactApplication<'_> {
                 [left @ Value::Integer(_), right @ Value::Integer(_)],
             )
             | (
+                Self::DecimalEquality(operator),
+                [left @ Value::Decimal(_), right @ Value::Decimal(_)],
+            )
+            | (
                 Self::StringEquality(operator),
                 [left @ Value::String(_), right @ Value::String(_)],
             )
@@ -961,6 +971,14 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
     (
         OperationId::IntegerNe,
         ExactApplication::IntegerEquality(EqualityOperator::NotEqual),
+    ),
+    (
+        OperationId::DecimalEq,
+        ExactApplication::DecimalEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::DecimalNe,
+        ExactApplication::DecimalEquality(EqualityOperator::NotEqual),
     ),
     (
         OperationId::StringEq,
