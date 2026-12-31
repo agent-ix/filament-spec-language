@@ -2695,6 +2695,161 @@ fn scalar_invariant_violation(
 #[cfg(test)]
 mod native_scalar_contract_tests {
     use super::*;
+    use filament_canonical::{Encode, Sink, Writer};
+    use filament_checked::key::DeclarationKey;
+    use fsl_eval::fairness::Constraint;
+    use fsl_eval::simulation::protocol::{AccessRecord, Conflict, EarlierKind, ThreadPath};
+    use fsl_eval::simulation::{BlockedThread, ConstraintError, TransitionNumbering};
+    use fsl_eval::simulation::model::TerminalClass;
+    use fsl_eval::simulation::{Expansion, InitialStream, StateKey};
+    use std::borrow::Cow;
+    use std::convert::Infallible;
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct RaceTestTransition {
+        id: u8,
+        access: Option<AccessRecord>,
+        race: Option<DataRace>,
+    }
+
+    impl Encode for RaceTestTransition {
+        fn encode_into<S: Sink + ?Sized>(
+            &self,
+            writer: &mut Writer<'_, S>,
+        ) -> Result<(), filament_canonical::Error> {
+            writer.integer(i128::from(self.id))
+        }
+    }
+
+    impl SubjectTransition for RaceTestTransition {
+        type Fairness = ();
+
+        fn access(&self) -> Option<&AccessRecord> {
+            self.access.as_ref()
+        }
+
+        fn race(&self) -> Option<&DataRace> {
+            self.race.as_ref()
+        }
+    }
+
+    struct RaceTestSystem {
+        prior: RaceTestTransition,
+        benign: RaceTestTransition,
+        racing: RaceTestTransition,
+    }
+
+    impl TransitionSystem for RaceTestSystem {
+        type State = u8;
+        type TransitionId = RaceTestTransition;
+        type Key = u8;
+        type Finding = ModelFinding;
+        type InitialError = Infallible;
+
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            std::iter::once(Ok(0))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
+        {
+            let successors = match state {
+                0 => vec![(self.prior.clone(), 1)],
+                1 => vec![(self.benign.clone(), 2), (self.racing.clone(), 2)],
+                _ => Vec::new(),
+            };
+            Ok(Expansion {
+                successors,
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    impl SubjectSystem for RaceTestSystem {
+        fn state_key(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<(Vec<u8>, StateKey), StateKeyError> {
+            let key = vec![*state];
+            Ok((key.clone(), StateKey::from_canonical_bytes(key)))
+        }
+
+        fn canonical_state_key(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<StateKey, StateKeyError> {
+            Ok(StateKey::from_canonical_bytes(vec![*state]))
+        }
+
+        fn transition_key(
+            &self,
+            transition: &Self::TransitionId,
+        ) -> Result<Vec<u8>, EncodingRefusal> {
+            Ok(vec![transition.id])
+        }
+
+        fn terminal_class(
+            &self,
+            _state: &Self::State,
+            _expansion: &Expansion<Self::TransitionId, Self::State, ModelFinding>,
+            _cut: Cut,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<TerminalClass, ExpansionFailure> {
+            Ok(TerminalClass::NotTerminal)
+        }
+
+        fn clause_constraints(
+            &self,
+            _authored: &[FairnessConstraint],
+            _authored_targets: &[CheckedProtocolFairness],
+            _transitions: &[Self::TransitionId],
+            _identity: &TransitionNumbering<'_, Self::TransitionId>,
+        ) -> Result<Vec<Constraint>, ConstraintError> {
+            Ok(Vec::new())
+        }
+
+        fn atom_state<'s>(&self, _state: &'s Self::State) -> Cow<'s, ModelSimState> {
+            unreachable!("race checks do not read temporal atoms")
+        }
+
+        fn blocked(
+            &self,
+            _state: &Self::State,
+            _prefix: &[&Self::TransitionId],
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<Vec<BlockedThread>, ExpansionFailure> {
+            Ok(Vec::new())
+        }
+    }
+
+    impl RetainedTransitionSystem for RaceTestSystem {
+        type Reconstruction = u8;
+
+        fn reconstruction(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Self::Reconstruction, super::super::graph::ReconstructionError> {
+            Ok(*state)
+        }
+
+        fn restore(
+            &self,
+            reconstruction: &Self::Reconstruction,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Self::State, super::super::graph::StateRebuildError> {
+            Ok(*reconstruction)
+        }
+    }
 
     #[test]
     fn product_store_error_preserves_spill_details() {
@@ -3599,6 +3754,190 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                 ctx,
             ),
         }
+    }
+
+    #[test]
+    #[trace("FR-126-AC-34", "FR-126-AC-35")]
+    fn duplicate_racing_product_retains_its_own_parent_and_witness() {
+        let location = Location::AnyField {
+            field: DeclarationKey {
+                package: "test/race".to_owned(),
+                node: "test/race/x".to_owned(),
+            },
+        };
+        let thread = ThreadPath::root(0);
+        let access = AccessRecord {
+            thread: thread.clone(),
+            location: location.clone(),
+            reads: false,
+            writes: true,
+            ordering: None,
+        };
+        let race = DataRace {
+            location,
+            earlier: vec![Conflict {
+                thread,
+                kind: EarlierKind::Write,
+            }],
+        };
+        let prior = RaceTestTransition {
+            id: 1,
+            access: Some(access.clone()),
+            race: None,
+        };
+        let benign = RaceTestTransition {
+            id: 2,
+            access: None,
+            race: None,
+        };
+        let racing = RaceTestTransition {
+            id: 3,
+            access: None,
+            race: Some(race),
+        };
+        let system = RaceTestSystem {
+            prior: prior.clone(),
+            benign: benign.clone(),
+            racing: racing.clone(),
+        };
+        let item = Item::Race;
+        let automaton = GbaBuilder::new().build();
+        let monitor = Monitor::bad_prefix(&automaton, 8).unwrap();
+        let mut run = Run {
+            accounting: None,
+            evidence: EvidenceMode::Off,
+            system: &system,
+            native_expander: None,
+            independent_evidence: false,
+            #[cfg(feature = "test-support")]
+            initial_counts: None,
+            fairness: &[],
+            reducer: None,
+            item: &item,
+            workers: 1,
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            product_store: new_product_store(16, None),
+            fingerprint_key_inputs: 0,
+            max_candidates: u64::MAX,
+            #[cfg(feature = "engine-probe")]
+            probe: None,
+            resident: Resident::capacity_owner(u64::MAX),
+            nodes: Vec::new(),
+            reconstructions: Vec::new(),
+            canonical: Vec::new(),
+            uncounted_edges: Vec::new(),
+            enabled: BTreeMap::new(),
+            edges: 0,
+            stutter_edges: 0,
+            horizon_cut: false,
+            first_bad: None,
+            deferred_local: BTreeMap::new(),
+            shared_names: BTreeSet::new(),
+            monitor,
+            lanes: LaneStore::default(),
+            lane_limit: 8,
+            group: SymmetryGroup::default(),
+            constraint: None,
+            boundary: 0,
+            chooser: None,
+            reduction_applied: false,
+            memory_bound: None,
+            bound_limited: BTreeSet::new(),
+            message_bound: None,
+            message_bound_limited: BTreeSet::new(),
+            instance_bound: None,
+            instance_limited: BTreeSet::new(),
+        };
+
+        let make_node = |state, depth, parent, step| Node {
+            state: Some(Box::new(state)),
+            identity: NodeIdentity::Memory(Vec::new()),
+            depth,
+            distance: depth,
+            parent,
+            step,
+            initial_index: 0,
+            monitor: Default::default(),
+            permutation: Permutation::identity(),
+            boundary: false,
+        };
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![0])),
+                make_node(0, 0, None, None),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap();
+            let root = run.product_store.id_at(0).unwrap();
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![1])),
+                make_node(1, 1, Some(root), Some(ParentStep::Stored(prior))),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap();
+            let parent = run.product_store.id_at(1).unwrap();
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![2])),
+                make_node(2, 2, Some(parent), Some(ParentStep::Stored(benign))),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap();
+
+            // The same model and monitor key was already admitted by the
+            // benign edge. `advance` now derives a race from the incoming
+            // transition; C2 must retain this violating occurrence separately.
+            run.create(
+                product::Original(StateKey::from_canonical_bytes(vec![2])),
+                make_node(2, 2, Some(parent), Some(ParentStep::Stored(racing))),
+                &[],
+                None,
+                ctx,
+            )
+            .unwrap();
+            assert_eq!(run.product_store.backend_len(), 4);
+            let Some((at, violation)) = &run.first_bad else {
+                panic!("the racing duplicate is retained as the first violation");
+            };
+            assert_eq!(*at, 3);
+            assert_eq!(violation.at, 3);
+            let NodeIdentity::Store(violation_id) = run.nodes[3].identity else {
+                panic!("the violating node has the store-issued occurrence ID");
+            };
+            assert_eq!(
+                run.product_store
+                    .with_predecessor(violation_id, |predecessor| predecessor.parent())
+                    .unwrap(),
+                Some(parent)
+            );
+            assert!(matches!(
+                run.stored_step(3).unwrap(),
+                Some(ParentStep::Stored(step)) if step.id == 3
+            ));
+            let counterexample = run
+                .counterexample(
+                    violation.kind.clone(),
+                    violation.at,
+                    violation.binding.clone(),
+                    ctx,
+                )
+                .unwrap();
+            assert!(matches!(
+                counterexample.kind,
+                CounterexampleKind::Race(Race { earlier: 1, later: 2, .. })
+            ));
+            assert_eq!(counterexample.prefix.len(), 2);
+            assert_eq!(counterexample.prefix[0].transition.id, 1);
+            assert_eq!(counterexample.prefix[1].transition.id, 3);
+        });
     }
 }
 
