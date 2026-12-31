@@ -4245,6 +4245,25 @@ impl PackedLayout {
                 meter().map_err(PackedLayoutBuildError::Meter)?;
             }
         }
+        let mut reference_universes = Vec::<PreparedReferenceUniverse>::new();
+        if let Some(system) = system {
+            let mut declarations = Vec::new();
+            for field in fields.values().flat_map(|values| values.iter()) {
+                meter().map_err(PackedLayoutBuildError::Meter)?;
+                if let Err(error) = checked_type_owner_facts(
+                    &field.value_type,
+                    system,
+                    bounds,
+                    &mut declarations,
+                    &mut reference_universes,
+                ) {
+                    if let Some(stop) = error.stop {
+                        return Err(stop.into());
+                    }
+                    return Ok(None);
+                }
+            }
+        }
         let mut packed_populations = fallible_vec(populations.len())?;
         let mut bit_len = 0usize;
         for population in populations {
@@ -4267,6 +4286,7 @@ impl PackedLayout {
                         meter().map_err(PackedLayoutBuildError::Meter)?;
                         let Some(value) = PackedValueType::new_metered(
                             references,
+                            &reference_universes,
                             &field.value_type,
                             &field.value_type,
                             binary64,
@@ -4332,25 +4352,6 @@ impl PackedLayout {
                 })
             })?;
         let mut population_references = BTreeMap::new();
-        let mut reference_universes = Vec::<PreparedReferenceUniverse>::new();
-        if let Some(system) = system {
-            let mut declarations = Vec::new();
-            for field in fields.values().flat_map(|values| values.iter()) {
-                meter().map_err(PackedLayoutBuildError::Meter)?;
-                if let Err(error) = checked_type_owner_facts(
-                    &field.value_type,
-                    system,
-                    bounds,
-                    &mut declarations,
-                    &mut reference_universes,
-                ) {
-                    if let Some(stop) = error.stop {
-                        return Err(stop.into());
-                    }
-                    return Ok(None);
-                }
-            }
-        }
         for reference in references.values().flatten() {
             let root = reference.universe().root_type();
             if system.is_none() && !reference_universes.iter().any(|known| {
@@ -6669,6 +6670,7 @@ impl PackedValueType {
     ) -> Result<Option<Self>, Stop> {
         match Self::new_metered(
             &BTreeMap::new(),
+            &[],
             value_type,
             value_type,
             binary64,
@@ -6685,6 +6687,7 @@ impl PackedValueType {
 
     fn new_metered<E>(
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        universes: &[PreparedReferenceUniverse],
         value_type: &ValueType,
         dynamic_type: &StorageBox<ValueType>,
         binary64: bool,
@@ -6767,6 +6770,14 @@ impl PackedValueType {
                 }
             }
             ValueType::Reference(target) => {
+                // A finite table indexed by the declared type cannot encode
+                // conforming objects from a different effective type.
+                if universes
+                    .iter()
+                    .any(|known| &known.declared == target && &known.target != target)
+                {
+                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
+                }
                 // Native finite rows need the checked rank table in population
                 // order. Keep each complete identity beside its rank.
                 let Some(source) = references.get(target).filter(|source| !source.is_empty())
@@ -6804,6 +6815,7 @@ impl PackedValueType {
             ValueType::Option(payload) => {
                 let Some(inner) = Self::new_metered(
                     references,
+                    universes,
                     payload,
                     dynamic_type,
                     binary64,
@@ -6841,6 +6853,7 @@ impl PackedValueType {
                 };
                 let Some(element) = Self::new_metered(
                     references,
+                    universes,
                     collection.element(),
                     dynamic_type,
                     binary64,
@@ -6878,6 +6891,7 @@ impl PackedValueType {
                 };
                 let Some(key) = Self::new_metered(
                     references,
+                    universes,
                     map.key(),
                     dynamic_type,
                     binary64,
@@ -6894,6 +6908,7 @@ impl PackedValueType {
                 }
                 let Some(value) = Self::new_metered(
                     references,
+                    universes,
                     map.values(),
                     dynamic_type,
                     binary64,
@@ -8197,7 +8212,7 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn dynamic_reference_preserves_admitted_subtype_and_rejects_foreign_universe() {
-        roomy(|bounds, _| {
+        roomy(|bounds, storage| {
             let declared = object_reference();
             let actual = object_reference_to("derived");
             let ty = ValueType::Reference(declared.object_type().clone());
@@ -8208,6 +8223,28 @@ mod tests {
                 .unwrap()
                 .reference_universes
                 .push(subtype);
+            let domains = BTreeMap::from([
+                (declared.object_type().clone(), vec![declared.clone()]),
+                (actual.object_type().clone(), vec![actual.clone()]),
+            ]);
+            let field_type = admitted(ValueType::Reference(declared.object_type().clone()));
+            let Ok(Some(descriptor)) = PackedValueType::new_metered(
+                &domains,
+                &layout.schema.reference_universes,
+                &field_type,
+                &field_type,
+                true,
+                0,
+                bounds,
+                storage,
+                &mut || Ok::<(), ()>(()),
+            ) else {
+                panic!("mixed reference descriptor must prepare")
+            };
+            assert!(matches!(descriptor, PackedValueType::Dynamic(_)));
+            SharedArc::get_mut(&mut layout.schema).unwrap().populations[0].objects[0].variants[0]
+                .fields[0]
+                .value = descriptor;
             let mut buffer = RowBuffer::new();
             let state = |reference| {
                 ModelSimState::new(
