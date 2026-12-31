@@ -7,11 +7,9 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 };
 use fsl_engine_kernel::model_check::store::ExactStateStore;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{
-    AdmittedRoot, BorrowedRelation, NativeKeyProjection, PackedLayout,
-};
+use fsl_eval::simulation::model::{AdmittedRoot, BorrowedRelation, PackedLayout};
 use fsl_eval::simulation::runtime_contract::{BorrowedRelationKey, StepRef};
-use fsl_eval_kernel::exact_key_index::{exact_key_views_equal, ExactKeyAccessError, ExactKeyView};
+use fsl_eval_kernel::exact_key_index::{exact_key_views_equal, ExactKeyAccessError};
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
 };
@@ -122,15 +120,15 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     /// as its row. The row is interned only on a C2 miss.
     pub fn discover_root(
         &mut self,
-        relation: &BorrowedRelation<'_, '_>,
-        root: AdmittedRoot<'_>,
+        root: &AdmittedRoot<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Insertion, StoreError> {
-        if relation.discovery_key() != self.relation || root.discovery_key() != self.relation {
+        if root.discovery_key() != self.relation {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
         let row = root.row();
-        let key = relation
+        let key = self
+            .producer
             .canonical_key_bytes(row, ctx)
             .map_err(|_| StoreError::new(StoreErrorCode::KeyMismatch))?;
         let mut retained = None;
@@ -154,9 +152,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     pub fn discover_checked_step(
         &mut self,
         parent: StoreProductStateId,
-        parent_key: &NativeKeyProjection,
         step: StepRef<'_>,
-        candidate: &NativeKeyProjection,
         parent_row: RowRef<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<CheckedStepDiscovery<StoreProductStateId>, StoreError> {
@@ -168,34 +164,31 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch));
         }
-        let expected_parent = self
+        let parent_key = self
             .producer
-            .project_canonical_key(parent_key.candidate(), parent_row, ctx)
+            .canonical_key_bytes(parent_row, ctx)
             .map_err(|_| StoreError::new(StoreErrorCode::KeyMismatch))?;
-        if !exact_key_views_equal(parent_key, &expected_parent).map_err(exact_key_store_error)? {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
-        }
         let candidate_row = step.post_state();
-        let expected_candidate = self
+        let candidate_key = self
             .producer
-            .project_canonical_key(candidate.candidate(), candidate_row, ctx)
+            .canonical_key_bytes(candidate_row, ctx)
             .map_err(|_| StoreError::new(StoreErrorCode::KeyMismatch))?;
         let mut retained = None;
-        let result = CandidateDiscovery::<Vec<u8>, NativeKeyProjection>::discover_checked_step(
+        let result = CandidateDiscovery::<Vec<u8>, [u8]>::discover_checked_step(
             &mut self.store,
             parent,
-            parent_key,
-            candidate,
+            &parent_key,
+            candidate_key.as_slice(),
             parent_row,
             step,
             |projection, row| {
                 Ok(std::ptr::eq(row.bytes(), parent_row.bytes())
-                    && exact_key_views_equal(projection, &expected_parent)
+                    && exact_key_views_equal(projection, parent_key.as_slice())
                         .map_err(exact_key_store_error)?)
             },
             |projection, row| {
                 Ok(std::ptr::eq(row.bytes(), candidate_row.bytes())
-                    && exact_key_views_equal(projection, &expected_candidate)
+                    && exact_key_views_equal(projection, candidate_key.as_slice())
                         .map_err(exact_key_store_error)?)
             },
             |_, _| {
@@ -207,7 +200,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
                     .intern_row(candidate_row)
                     .map_err(row_store_error)?;
                 retained = Some(row_id);
-                Ok((retained_projection(candidate)?, row_id))
+                Ok((candidate_key.clone(), row_id))
             },
         )?;
         match result {
@@ -236,13 +229,9 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     /// Return the exact C2 store ID for a producer row after canonical writing.
     pub fn lookup_row(
         &self,
-        relation: &BorrowedRelation<'_, '_>,
         row: RowRef<'_>,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<StoreProductStateId>, StoreError> {
-        if relation.discovery_key() != self.relation {
-            return Err(StoreError::new(StoreErrorCode::UnknownId));
-        }
         let key = self
             .producer
             .canonical_key_bytes(row, ctx)
@@ -281,20 +270,4 @@ fn exact_key_store_error(error: ExactKeyAccessError) -> StoreError {
         ExactKeyAccessError::Storage(failure) => StoreError::storage(failure),
         _ => StoreError::new(StoreErrorCode::KeyMismatch),
     }
-}
-
-fn retained_projection(projection: &NativeKeyProjection) -> Result<Vec<u8>, StoreError> {
-    let length = usize::try_from(projection.exact_len().map_err(exact_key_store_error)?)
-        .map_err(|_| StoreError::new(StoreErrorCode::IdOverflow))?;
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(length)
-        .map_err(|_| StoreError::allocation(length))?;
-    projection
-        .visit_chunks(&mut |chunk| {
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })
-        .map_err(exact_key_store_error)?;
-    Ok(bytes)
 }
