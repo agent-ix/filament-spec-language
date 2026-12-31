@@ -1116,7 +1116,7 @@ fn integer_rational(
 /// A copy of `value` the state keeps, reserved under the call's bounds.
 fn copy_value(ctx: &EvalContext<'_>, value: &Value) -> Result<Value, ClauseRefusal> {
     value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map_err(|stop| refusal::stopped(ctx, stop))
 }
 
@@ -6630,7 +6630,7 @@ fn capture_of(
             };
             // A spelling that is not a timestamp's is no state form; any
             // other stop of the read is carried.
-            match filament_exact::Timestamp::from_canonical_text(text, ctx.bounds(), ctx.builder())
+            match filament_exact::Timestamp::from_canonical_text(text, ctx.bounds())
             {
                 Ok(stamp) => Ok(Some(Value::Timestamp(stamp))),
                 Err(filament_exact::Stop::Semantic(_)) => Ok(None),

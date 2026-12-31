@@ -386,7 +386,7 @@ pub(super) fn observed_root_decisive_at(
         return;
     };
     let origin = Role::construct("expression".to_owned(), ctx.bounds(), ctx.builder())
-        .and_then(|role| Origin::construct(role, atom, ctx.bounds(), ctx.builder()));
+        .map(|role| Origin::construct(role, atom));
     let origin = match origin {
         Ok(origin) => origin,
         Err(stop) => {
@@ -468,7 +468,7 @@ pub(crate) fn subject_report(
             return report;
         };
         let origin = Role::construct("expression".to_owned(), ctx.bounds(), ctx.builder())
-            .and_then(|role| Origin::construct(role, atom, ctx.bounds(), ctx.builder()));
+            .map(|role| Origin::construct(role, atom));
         let origin = match origin {
             Ok(origin) => origin,
             Err(stop) => {

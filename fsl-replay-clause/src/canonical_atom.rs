@@ -752,7 +752,7 @@ impl Printer<'_> {
                     self.lookup(env, *x) == self.lookup(env, *y)
                 }
                 (Some(NodeKind::Literal(x)), Some(NodeKind::Literal(y))) => {
-                    x.equals(y, self.bounds, self.storage)?
+                    x.equals(y, self.bounds)?
                 }
                 _ => false,
             },
