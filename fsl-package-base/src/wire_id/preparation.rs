@@ -562,10 +562,23 @@ impl KeyProvision for CallerKey<'_> {
     fn steps(&mut self, _units: u128) -> Result<(), Self::Error> {
         Ok(self.ledger.poll()?)
     }
+    #[implements("FR-226-AC-13")]
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         self.work()?;
-        self.storage(std::mem::size_of::<T>())?;
-        list.try_reserve_exact(1)?;
+        if list.len() < list.capacity() {
+            return Ok(());
+        }
+        let required = list.len().checked_add(1).ok_or(Self::Error::SizeOverflow)?;
+        let grown = list.capacity().checked_mul(2).unwrap_or(required);
+        let capacity = grown.max(required);
+        let added = capacity
+            .checked_sub(list.capacity())
+            .ok_or(Self::Error::SizeOverflow)?;
+        let bytes = added
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or(Self::Error::SizeOverflow)?;
+        self.storage(bytes)?;
+        list.try_reserve_exact(capacity - list.len())?;
         Ok(())
     }
     #[implements("FR-226-AC-13")]
@@ -1058,6 +1071,52 @@ mod tests {
             twelve_thousand_five_hundred_terms <= four_thousand_terms.saturating_mul(16),
             "12,500-term projected requests should stay near quadratic scaling: 4,000 terms requested {four_thousand_terms} bytes, 12,500 terms requested {twelve_thousand_five_hundred_terms} bytes"
         );
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn caller_room_growth_bounds_spare_capacity_for_projection_vectors() {
+        for count in [500, 1_000, 4_000, 12_500, 25_000] {
+            let (bounds, _) = limits();
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                1 << 34,
+            );
+            let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+            let mut provision = CallerKey::of(&budget).expect("caller storage owner admits");
+            let base = id("projection", Vec::new());
+            let key = node("projection", Vec::new());
+            let mut borrowed = Vec::new();
+            let mut resolved = Vec::new();
+            let mut rows = Vec::new();
+            let mut keys = Vec::new();
+            let mut capacities = [0; 4];
+            let measured = allocation_counter::measure(|| {
+                for _ in 0..count {
+                    provision.room(&mut borrowed).expect("borrowed room admits");
+                    borrowed.push(&base);
+                    provision.room(&mut resolved).expect("resolved room admits");
+                    resolved.push(base.clone());
+                    provision.room(&mut rows).expect("row room admits");
+                    rows.push(Vec::<CheckedOperandEntry>::new());
+                    provision.room(&mut keys).expect("key room admits");
+                    keys.push(Some(key.clone()));
+                }
+                capacities = [
+                    borrowed.capacity(),
+                    resolved.capacity(),
+                    rows.capacity(),
+                    keys.capacity(),
+                ];
+            });
+
+            println!(
+                "projection vectors: rows={count}, capacities={capacities:?}, allocations={}, bytes={}",
+                measured.count_total, measured.bytes_total
+            );
+            assert!(capacities.iter().all(|capacity| *capacity >= count));
+            assert!(capacities.iter().all(|capacity| *capacity < count * 2));
+        }
     }
 
     #[test]
