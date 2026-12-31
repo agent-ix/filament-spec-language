@@ -4848,7 +4848,10 @@ fn compare_borrowed_positions(
         };
         packed
             .with_row_view(|row| {
-                assert_eq!(relation.holds(row).unwrap(), oracle.findings.is_empty());
+                assert_eq!(
+                    relation.holds(row, &mut ctx).unwrap(),
+                    oracle.findings.is_empty()
+                );
                 assert!(relation
                     .expand(
                         row,
@@ -4988,7 +4991,7 @@ fn borrowed_commit_detects_an_invalid_initial_participant() {
         .unwrap();
     assert!(!relation
         .root()
-        .with_row_view(|row| relation.holds(row))
+        .with_row_view(|row| relation.holds(row, &mut ctx))
         .unwrap()
         .unwrap());
     assert!(!bad
@@ -5026,12 +5029,12 @@ fn borrowed_selected_invariant_is_independent_of_ordered_findings() {
     assert_eq!(oracle.findings.len(), 4);
     assert!(relation
         .root()
-        .with_row_view(|row| relation.holds(row))
+        .with_row_view(|row| relation.holds(row, &mut ctx))
         .unwrap()
         .unwrap());
     let mut actual = Vec::new();
     relation
-        .visit_root_findings(|finding| {
+        .visit_root_findings(&mut ctx, |finding| {
             actual.push(finding);
             Ok(())
         })

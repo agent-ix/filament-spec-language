@@ -54,6 +54,7 @@ fn issue_context<'a>(
     Ok(ObservationContext {
         owner,
         relation: Some((binding, parent, visit, row)),
+        step: None,
         observations: &[],
         history: &[],
         clocks: &[],
@@ -260,102 +261,6 @@ impl BorrowedRelation<'_, '_> {
     /// Lend the checked root without materializing another model state.
     pub fn root(&self) -> &PackedModelState {
         &self.root
-    }
-
-    /// Check the selected invariant once on a discovered state.
-    #[implements("FR-1097-AC-10")]
-    pub fn holds(&self, row: RowRef<'_>) -> Result<bool, ExpansionFailure> {
-        self.property_holds(row, self.plan.selected)
-    }
-
-    /// Observe a named current-state constraint in checked receiver order.
-    /// Only total predicates enter this relation. A false constraint marks a
-    /// boundary and does not suppress any other current-state finding.
-    ///
-    /// # Errors
-    /// Reject a foreign row, unknown name, or invariant used as a constraint.
-    #[implements("FR-158-AC-1", "FR-1097-AC-10")]
-    pub fn constraint_value(
-        &self,
-        row: RowRef<'_>,
-        name: &str,
-    ) -> Result<super::ConstraintValue, ExpansionFailure> {
-        let property = *self.constraints.get(name).ok_or_else(|| stop(BROKEN))?;
-        Ok(if self.property_holds(row, property)? {
-            super::ConstraintValue::Holds
-        } else {
-            super::ConstraintValue::Boundary
-        })
-    }
-
-    fn property_holds(&self, row: RowRef<'_>, property: usize) -> Result<bool, ExpansionFailure> {
-        if !self.admits_row(row) {
-            return Err(stop(BROKEN));
-        }
-        let mut stack = Vec::new();
-        for invariant in &self.plan.invariants {
-            if invariant.property == property
-                && self.plan.active(row, invariant.object)?
-                && !self.invariant_holds(invariant, row, &mut stack)?
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Visit root violations in clause and reference order.
-    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
-    pub fn visit_root_findings(
-        &self,
-        emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
-    ) -> Result<(), ExpansionFailure> {
-        self.root
-            .with_row_view(|row| self.visit_findings(row, &self.root_anchor, emit))
-            .map_err(|_| stop(BROKEN))?
-    }
-
-    /// Read the post-state and handler anchor from the same issued step.
-    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
-    pub fn visit_step_findings(
-        &self,
-        parent: NativeParentOrdinal,
-        step: StepRef<'_>,
-        emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
-    ) -> Result<(), ExpansionFailure> {
-        let action = step
-            .occurrence()
-            .index_in(self.binding, parent)
-            .and_then(|index| self.plan.action(index))
-            .ok_or_else(|| stop(BROKEN))?;
-        self.visit_findings(
-            step.post_state(),
-            &super::handler_anchor(&self.model.operations[action.operation].operation_text),
-            emit,
-        )
-    }
-
-    fn visit_findings(
-        &self,
-        row: RowRef<'_>,
-        anchor: &super::SelectedAnchor,
-        mut emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
-    ) -> Result<(), ExpansionFailure> {
-        let mut stack = Vec::new();
-        for test in &self.plan.invariants {
-            if self.plan.active(row, test.object)?
-                && !self.invariant_holds(test, row, &mut stack)?
-            {
-                emit(super::ModelFinding::InvariantViolated {
-                    clause: self.model.invariants[test.property].name.clone(),
-                    self_object: self.model.layout.references[test.reference]
-                        .reference
-                        .clone(),
-                    anchor: anchor.clone(),
-                })?;
-            }
-        }
-        Ok(())
     }
 
     /// Bind a discovered parent to this relation and its original search bound.

@@ -14,6 +14,7 @@ use super::{ClauseInfo, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::reduction::ConstraintValue;
+use filament_exact::ObjectReference;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
@@ -220,38 +221,7 @@ impl ModelSystem<'_> {
                 ClauseEvaluationVerdict::True => {}
                 ClauseEvaluationVerdict::False => boundary = true,
                 ClauseEvaluationVerdict::Undecided(outcome) => {
-                    if let Some(stop) = outcome.allocation_stop() {
-                        return Err(stop);
-                    }
-                    if let Some(cause) = outcome.undefined_cause() {
-                        return Ok(ConstraintValue::Undefined {
-                            object: reference.clone(),
-                            cause,
-                        });
-                    }
-                    return Err(match outcome {
-                        ClauseOutcome::KernelStopped(record) => ExpansionFailure::Stopped(record),
-                        ClauseOutcome::FamilyIncomplete(cause) => {
-                            return Ok(ConstraintValue::FamilyIncomplete(Box::new(*cause)));
-                        }
-                        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
-                            stop(code)
-                        }
-                        ClauseOutcome::Allocation { requested, .. } => {
-                            ExpansionFailure::allocation(requested)
-                        }
-                        ClauseOutcome::KernelRefused(refusal) => {
-                            match (refusal.code(), refusal.cause()) {
-                                (Some(code), Some(cause)) => stop(
-                                    filament_semantic_value::catalog::CatalogCode::new(code, cause),
-                                ),
-                                _ => stop(BROKEN),
-                            }
-                        }
-                        ClauseOutcome::NotBoolean
-                        | ClauseOutcome::KernelUndefined(_)
-                        | ClauseOutcome::FamilyUndefined(_) => stop(BROKEN),
-                    });
+                    return undecided_constraint(reference, outcome);
                 }
             }
         }
@@ -367,6 +337,37 @@ impl ModelSystem<'_> {
         }
         Ok(true)
     }
+}
+
+/// Interpret the first undecided receiver of a named constraint on either row route.
+#[implements("FR-158-AC-1", "FR-1097-AC-10")]
+pub(super) fn undecided_constraint(
+    reference: &ObjectReference,
+    outcome: ClauseOutcome,
+) -> Result<ConstraintValue, ExpansionFailure> {
+    if let Some(cause) = outcome.undefined_cause() {
+        return Ok(ConstraintValue::Undefined {
+            object: reference.clone(),
+            cause,
+        });
+    }
+    Err(match outcome {
+        ClauseOutcome::KernelStopped(record) => ExpansionFailure::Stopped(record),
+        ClauseOutcome::FamilyIncomplete(cause) => {
+            return Ok(ConstraintValue::FamilyIncomplete(cause))
+        }
+        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => stop(code),
+        ClauseOutcome::Allocation { requested, .. } => ExpansionFailure::allocation(requested),
+        ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
+            (Some(code), Some(cause)) => stop(filament_semantic_value::catalog::CatalogCode::new(
+                code, cause,
+            )),
+            _ => stop(BROKEN),
+        },
+        ClauseOutcome::NotBoolean
+        | ClauseOutcome::KernelUndefined(_)
+        | ClauseOutcome::FamilyUndefined(_) => stop(BROKEN),
+    })
 }
 
 #[cfg(test)]

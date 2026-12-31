@@ -151,6 +151,7 @@ fn direct_checked_field_reads_only_the_bound_observation() {
             let context = ObservationContext {
                 owner: &system.observation_owner,
                 relation: None,
+                step: None,
                 observations: &[observation],
                 history: &[],
                 clocks: &[],
@@ -174,6 +175,52 @@ fn direct_checked_field_reads_only_the_bound_observation() {
                 ..observation
             };
             assert!(prepared.evaluate(wrong, ctx, &context).is_err());
+            let different_binding = Observation {
+                arguments: &[ValueRef::Bool(true)],
+                result: Some(ValueRef::Bool(false)),
+                ..observation
+            };
+            assert!(prepared.evaluate(different_binding, ctx, &context).is_err());
+
+            let historical = Observation {
+                phase: ObservationPhase::Historical,
+                ..observation
+            };
+            let history = [
+                historical,
+                Observation {
+                    owner: &foreign.observation_owner,
+                    ..historical
+                },
+            ];
+            let historical_context = ObservationContext {
+                history: &history,
+                ..context
+            };
+            let selected = historical_context.historical(&occurrence, 0).unwrap();
+            assert!(historical_context.historical(&occurrence, 1).is_none());
+            let prepared_historical = DirectRowPredicate::prepare(
+                &system,
+                &layout,
+                &occurrence,
+                receiver,
+                ObservationPhase::Historical,
+                |_, _| Ok(field_id),
+            )
+            .unwrap()
+            .expect("direct historical field");
+            assert!(matches!(
+                (
+                    ready,
+                    prepared_historical
+                        .evaluate(selected, ctx, &historical_context)
+                        .unwrap()
+                ),
+                (true, PredicateReading::False) | (false, PredicateReading::True)
+            ));
+            assert!(prepared_historical
+                .evaluate(selected, ctx, &context)
+                .is_err());
         }
     });
 }
@@ -278,6 +325,7 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                 let context = ObservationContext {
                     owner: &system.observation_owner,
                     relation: None,
+                    step: None,
                     observations: &[observation],
                     history: &[],
                     clocks: &[],

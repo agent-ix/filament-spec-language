@@ -2,6 +2,9 @@
 //! Total checked expressions over the predecessor and candidate field values.
 //! Only unconditional post-field equalities define deterministic writes.
 
+mod current;
+pub(super) use current::CurrentPredicates;
+
 use super::super::native_ir::{
     NativeClause, NativeExpression as Expr, NativeLiteral, NativeObservation, NativeParameter,
     NativeValueDomain,

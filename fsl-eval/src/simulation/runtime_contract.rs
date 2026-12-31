@@ -252,6 +252,7 @@ pub struct Observation<'a> {
 pub struct ObservationContext<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
     pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
+    pub(super) step: Option<StepRef<'a>>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -303,6 +304,37 @@ impl<'a> Observation<'a> {
 }
 
 impl<'a> ObservationContext<'a> {
+    pub(super) fn for_successor(
+        owner: &'a std::sync::Arc<()>,
+        relation: BorrowedRelationKey,
+        parent: super::NativeParentOrdinal,
+        step: StepRef<'a>,
+        candidate_limit: u64,
+    ) -> Option<Self> {
+        let OccurrenceSource::General {
+            relation: issued_relation,
+            parent: issued_parent,
+            visit,
+            enabled: true,
+            ..
+        } = step.occurrence.0
+        else {
+            return None;
+        };
+        if issued_relation != relation.0 || issued_parent != parent {
+            return None;
+        }
+        Some(Self {
+            owner,
+            relation: Some((issued_relation, parent, visit, step.parent)),
+            step: Some(step),
+            observations: &[],
+            history: &[],
+            clocks: &[],
+            candidate_limit,
+        })
+    }
+
     /// Participating observations in their original order.
     pub fn observations(&self) -> &[Observation<'a>] {
         self.observations
@@ -310,6 +342,40 @@ impl<'a> ObservationContext<'a> {
     /// Search limit for the current parent.
     pub fn candidate_limit(&self) -> u64 {
         self.candidate_limit
+    }
+
+    /// The checked predecessor, if this context belongs to a relation visit.
+    pub fn pre_state(&self) -> Option<RowRef<'a>> {
+        self.relation.map(|(_, _, _, row)| row)
+    }
+
+    /// The exact bound operation, receiver, arguments, result and choice of
+    /// the issued successor, when this is a successor observation.
+    pub fn binding(&self) -> Option<StepRef<'a>> {
+        self.step
+    }
+
+    /// Whether this reading belongs to the complete issued observation.
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn observes(&self, observation: Observation<'_>) -> bool {
+        if !std::sync::Arc::ptr_eq(self.owner, observation.owner) {
+            return false;
+        }
+        let observations = match observation.phase {
+            ObservationPhase::Historical => self.history,
+            ObservationPhase::Parent | ObservationPhase::Successor => self.observations,
+        };
+        observations.iter().any(|issued| {
+            std::sync::Arc::ptr_eq(self.owner, issued.owner)
+                && issued.occurrence == observation.occurrence
+                && issued.phase == observation.phase
+                && issued.row == observation.row
+                && std::ptr::eq(issued.row.bytes(), observation.row.bytes())
+                && issued.receiver == observation.receiver
+                && issued.arguments == observation.arguments
+                && issued.result == observation.result
+                && issued.choice == observation.choice
+        })
     }
     /// Select one clause's earlier occurrence, counting from the latest.
     pub fn historical(&self, key: &OccurrenceKey, offset: usize) -> Option<Observation<'a>> {

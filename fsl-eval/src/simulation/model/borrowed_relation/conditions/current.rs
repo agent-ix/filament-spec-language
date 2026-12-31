@@ -1,0 +1,522 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Current-state clauses bound once to the checked C1 receivers.
+
+use std::ops::ControlFlow;
+
+use filament_checked::key::DeclarationKey;
+use filament_exact::ObjectReference;
+use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
+use fsl_eval_kernel::row_view::{RowObject, RowRef};
+use ix_trace_rs::implements;
+
+use super::super::super::{
+    contracts::{verdict, ClauseEvaluationVerdict},
+    native_ir::NativeModelIr,
+    state_predicate::reading_from_verdict,
+    ClauseInfo, ClauseOutcome, ConstraintValue, ModelFinding, ModelSystem, PackedLayout,
+    PredicateReading, SelectedAnchor,
+};
+use super::super::{
+    bind,
+    observation::{read_failure, RowObservations},
+    stop, BorrowedRelation, EvalContext, ExpansionFailure, NativeParentOrdinal, ObservationContext,
+    StepRef, BROKEN,
+};
+use crate::simulation::runtime_contract::{Observation, ObservationPhase, RowLayout};
+
+pub(in super::super) struct CurrentPredicates {
+    receivers: Vec<Receiver>,
+    clauses: Vec<Clause>,
+    selected: usize,
+}
+
+struct Receiver {
+    object: RowObject,
+    declaration: DeclarationKey,
+    reference: ObjectReference,
+}
+
+struct Clause {
+    occurrence: OccurrenceKey,
+    receivers: Vec<(usize, Option<usize>)>,
+}
+
+impl CurrentPredicates {
+    #[implements("FR-1097-AC-10")]
+    pub(in super::super) fn prepare(
+        system: &ModelSystem<'_>,
+        layout: &PackedLayout,
+        model: Option<&NativeModelIr>,
+        plan: Option<&bind::Plan>,
+        invariant: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let mut receivers = Vec::new();
+        for (population, references) in layout.population_references() {
+            reserve(&mut receivers, references.len())?;
+            for reference in references {
+                ctx.poll()
+                    .map_err(|record| ExpansionFailure::Stopped(*record))?;
+                receivers.push(Receiver {
+                    object: layout
+                        .object(
+                            layout
+                                .object_id(population, reference)
+                                .map_err(read_failure)?,
+                        )
+                        .map_err(read_failure)?,
+                    declaration: system
+                        .type_key_of(reference)
+                        .ok_or_else(|| stop(BROKEN))?
+                        .clone(),
+                    reference: reference.clone(),
+                });
+            }
+        }
+        receivers.sort_unstable_by(|left, right| {
+            (&left.reference, left.object.id().ordinal())
+                .cmp(&(&right.reference, right.object.id().ordinal()))
+        });
+
+        let mut clauses = Vec::new();
+        reserve(&mut clauses, system.clauses.invariants.len())?;
+        let mut selected = None;
+        for (index, clause) in system.clauses.invariants.iter().enumerate() {
+            ctx.poll()
+                .map_err(|record| ExpansionFailure::Stopped(*record))?;
+            let entry = &system.input().state_clauses[clause.source_index];
+            let mut bound = Vec::new();
+            let applicable = system.clauses.invariant_receivers.for_clause(clause)?;
+            let native = model.zip(plan).and_then(|(model, plan)| {
+                let property = model
+                    .invariants
+                    .iter()
+                    .position(|item| item.identity == entry.identity && item.name == entry.name)?;
+                Some((model, plan, property))
+            });
+            for (receiver, binding) in receivers.iter().enumerate() {
+                if !applicable.contains(binding.reference.object_type()) {
+                    continue;
+                }
+                let optimized = native.and_then(|(model, plan, property)| {
+                    plan.invariants.iter().position(|test| {
+                        test.property == property
+                            && model.layout.references[test.reference].reference
+                                == binding.reference
+                    })
+                });
+                reserve(&mut bound, 1)?;
+                bound.push((receiver, optimized));
+            }
+            if entry.invariant && clause.name == invariant {
+                selected = Some(index);
+            }
+            clauses.push(Clause {
+                occurrence: OccurrenceKey::new(entry.identity.clone(), entry.claim.clone()),
+                receivers: bound,
+            });
+        }
+        Ok(Self {
+            receivers,
+            clauses,
+            selected: selected.ok_or_else(|| stop(BROKEN))?,
+        })
+    }
+}
+
+impl BorrowedRelation<'_, '_> {
+    /// Check whether all applicable readings of the selected invariant hold.
+    /// Use predicate or finding visits to inspect individual readings.
+    #[implements("FR-1097-AC-10")]
+    pub fn holds(
+        &self,
+        row: RowRef<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        let context = self.context(NativeParentOrdinal(0), row)?;
+        self.property_holds(row, &context, eval)
+    }
+
+    /// Check the selected invariant using the original predecessor and step.
+    #[implements("FR-1097-AC-10")]
+    pub fn step_holds(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        let context = self.step_observation_context(parent, step)?;
+        self.property_holds(step.post_state(), &context, eval)
+    }
+
+    /// Observe a named constraint in checked receiver order. An undefined
+    /// reading takes precedence over false and identifies its exact receiver.
+    #[implements("FR-158-AC-1", "FR-1097-AC-10")]
+    pub fn constraint_value(
+        &self,
+        row: RowRef<'_>,
+        name: &str,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<ConstraintValue, ExpansionFailure> {
+        let property = self
+            .system
+            .clauses
+            .invariants
+            .iter()
+            .position(|clause| {
+                let entry = &self.system.input().state_clauses[clause.source_index];
+                entry.name == name && !entry.invariant && entry.operation.is_none()
+            })
+            .ok_or_else(|| stop(BROKEN))?;
+        let context = self.context(NativeParentOrdinal(0), row)?;
+        let mut result = ConstraintValue::Holds;
+        self.visit_current(
+            row,
+            &context,
+            Some(property),
+            eval,
+            |_, _, receiver, verdict, _| {
+                match verdict {
+                    ClauseEvaluationVerdict::True => {}
+                    ClauseEvaluationVerdict::False => result = ConstraintValue::Boundary,
+                    ClauseEvaluationVerdict::Undecided(outcome) => {
+                        result = super::super::super::constraint::undecided_constraint(
+                            receiver, outcome,
+                        )?;
+                        return Ok(ControlFlow::Break(()));
+                    }
+                }
+                Ok(ControlFlow::Continue(()))
+            },
+        )?;
+        Ok(result)
+    }
+
+    fn property_holds(
+        &self,
+        row: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        let mut holds = true;
+        self.visit_current(
+            row,
+            context,
+            Some(self.predicates.selected),
+            eval,
+            |_, _, _, verdict, _| {
+                match verdict {
+                    ClauseEvaluationVerdict::True => {}
+                    ClauseEvaluationVerdict::False => holds = false,
+                    ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(record)) => {
+                        return Err(record.into());
+                    }
+                    ClauseEvaluationVerdict::Undecided(_) => holds = false,
+                }
+                Ok(ControlFlow::Continue(()))
+            },
+        )?;
+        Ok(holds)
+    }
+
+    /// Visit every applicable current-state predicate in clause and receiver
+    /// order, with its checked source occurrence and typed reading.
+    #[implements("FR-1097-AC-10")]
+    pub fn visit_predicates(
+        &self,
+        row: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        visit: impl FnMut(
+            &OccurrenceKey,
+            &ObjectReference,
+            PredicateReading,
+        ) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.visit_predicate_readings(row, context, eval, visit)
+    }
+
+    /// Visit the current-state predicates of an issued successor. The
+    /// predecessor, operation binding and selected result stay with the step.
+    #[implements("FR-1097-AC-10")]
+    pub fn visit_step_predicates(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+        eval: &mut EvalContext<'_>,
+        visit: impl FnMut(
+            &OccurrenceKey,
+            &ObjectReference,
+            PredicateReading,
+        ) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let context = self.step_observation_context(parent, step)?;
+        self.visit_predicate_readings(step.post_state(), &context, eval, visit)
+    }
+
+    fn visit_predicate_readings(
+        &self,
+        row: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        mut visit: impl FnMut(
+            &OccurrenceKey,
+            &ObjectReference,
+            PredicateReading,
+        ) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.visit_current(
+            row,
+            context,
+            None,
+            eval,
+            |_, occurrence, receiver, verdict, location| {
+                visit(
+                    occurrence,
+                    receiver,
+                    reading_from_verdict(verdict, location)?,
+                )?;
+                Ok(ControlFlow::Continue(()))
+            },
+        )
+    }
+
+    /// Visit root findings in clause and reference order.
+    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
+    pub fn visit_root_findings(
+        &self,
+        eval: &mut EvalContext<'_>,
+        emit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.root
+            .with_row_view(|row| self.visit_findings(row, &self.root_anchor, eval, emit))
+            .map_err(|_| stop(BROKEN))?
+    }
+
+    /// Visit findings with the full observation of the issued successor.
+    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
+    pub fn visit_step_findings(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+        eval: &mut EvalContext<'_>,
+        emit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let context = self.step_observation_context(parent, step)?;
+        let receiver = step.receiver().ok_or_else(|| stop(BROKEN))?;
+        let application = self
+            .system
+            .applications
+            .get(receiver.object_type())
+            .and_then(|actions| {
+                actions
+                    .iter()
+                    .find(|action| &action.key == step.operation())
+            })
+            .ok_or_else(|| stop(BROKEN))?;
+        let anchor = super::super::super::handler_anchor(&application.text);
+        self.visit_observed_findings(step.post_state(), &context, &anchor, eval, emit)
+    }
+
+    pub(in super::super) fn visit_findings(
+        &self,
+        row: RowRef<'_>,
+        anchor: &SelectedAnchor,
+        eval: &mut EvalContext<'_>,
+        emit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let context = self.context(NativeParentOrdinal(0), row)?;
+        self.visit_observed_findings(row, &context, anchor, eval, emit)
+    }
+
+    fn visit_observed_findings(
+        &self,
+        row: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        anchor: &SelectedAnchor,
+        eval: &mut EvalContext<'_>,
+        mut emit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.visit_current(
+            row,
+            context,
+            None,
+            eval,
+            |clause, _, receiver, verdict, _| {
+                let finding = match verdict {
+                    ClauseEvaluationVerdict::True => return Ok(ControlFlow::Continue(())),
+                    ClauseEvaluationVerdict::False => ModelFinding::InvariantViolated {
+                        clause: clause.name.clone(),
+                        self_object: receiver.clone(),
+                        anchor: anchor.clone(),
+                    },
+                    ClauseEvaluationVerdict::Undecided(evaluation) => {
+                        ModelFinding::InvariantUndetermined {
+                            clause: clause.name.clone(),
+                            self_object: receiver.clone(),
+                            anchor: anchor.clone(),
+                            evaluation: std::sync::Arc::new(evaluation),
+                        }
+                    }
+                };
+                emit(finding)?;
+                Ok(ControlFlow::Continue(()))
+            },
+        )
+    }
+
+    fn step_observation_context<'a>(
+        &'a self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'a>,
+    ) -> Result<ObservationContext<'a>, ExpansionFailure> {
+        if !self.admits_row(step.parent) {
+            return Err(stop(BROKEN));
+        }
+        ObservationContext::for_successor(
+            &self.system.observation_owner,
+            self.discovery_key(),
+            parent,
+            step,
+            self.system.native_candidate_meter().limit(),
+        )
+        .ok_or_else(|| stop(BROKEN))
+    }
+
+    #[implements("FR-1097-AC-10")]
+    fn visit_current(
+        &self,
+        row: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        selected: Option<usize>,
+        eval: &mut EvalContext<'_>,
+        mut visit: impl FnMut(
+            &ClauseInfo,
+            &OccurrenceKey,
+            &ObjectReference,
+            ClauseEvaluationVerdict,
+            Option<ExpressionLocation>,
+        ) -> Result<ControlFlow<()>, ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let step = context.binding();
+        let parent = step.map_or(row, |step| step.parent);
+        if !context.relation.is_some_and(|(binding, _, _, expected)| {
+            binding == self.binding
+                && expected == parent
+                && std::ptr::eq(expected.bytes(), parent.bytes())
+        }) || !std::sync::Arc::ptr_eq(context.owner, &self.system.observation_owner)
+            || !self.admits_row(row)
+            || step.is_some_and(|step| {
+                step.post_state() != row || !std::ptr::eq(step.post_state().bytes(), row.bytes())
+            })
+        {
+            return Err(stop(BROKEN));
+        }
+        eval.poll()
+            .map_err(|record| ExpansionFailure::Stopped(*record))?;
+        let mut stack = Vec::new();
+        let mut exact = None;
+        for (index, bound) in self.predicates.clauses.iter().enumerate() {
+            if selected.is_some_and(|selected| selected != index) {
+                continue;
+            }
+            let clause = &self.system.clauses.invariants[index];
+            let mut previous = None;
+            for &(receiver, optimized) in &bound.receivers {
+                let receiver = &self.predicates.receivers[receiver];
+                eval.poll()
+                    .map_err(|record| ExpansionFailure::Stopped(*record))?;
+                let variant = self
+                    .layout
+                    .variant(row, &receiver.object)
+                    .map_err(read_failure)?;
+                if !variant.is_some_and(|variant| variant.declaration() == &receiver.declaration)
+                    || previous == Some(&receiver.reference)
+                {
+                    continue;
+                }
+                previous = Some(&receiver.reference);
+                let observation = Observation {
+                    owner: context.owner,
+                    row,
+                    occurrence: &bound.occurrence,
+                    receiver: Some(&receiver.reference),
+                    arguments: step.map_or(&[], StepRef::arguments),
+                    result: step.and_then(StepRef::result),
+                    choice: step.map(StepRef::choice),
+                    phase: step.map_or(ObservationPhase::Parent, |_| ObservationPhase::Successor),
+                };
+                let (reading, location) = if let Some(test) = optimized {
+                    let native = self.optimized.as_ref().ok_or_else(|| stop(BROKEN))?;
+                    let verdict = if native.invariant_holds(
+                        &native.plan.invariants[test],
+                        observation.row(),
+                        &mut stack,
+                    )? {
+                        ClauseEvaluationVerdict::True
+                    } else {
+                        ClauseEvaluationVerdict::False
+                    };
+                    (verdict, None)
+                } else {
+                    let exact = match &mut exact {
+                        Some(exact) => exact,
+                        slot @ None => slot.insert(RowObservations::new(
+                            self.system,
+                            &self.layout,
+                            context,
+                            parent,
+                            step.map(StepRef::post_state),
+                            eval,
+                        )?),
+                    };
+                    let evaluation = exact
+                        .evaluate_clause(self.system, clause, &receiver.reference, &[], None, eval)?
+                        .evaluation;
+                    self.system.check_replay_evaluation(&evaluation.outcome)?;
+                    let location = evaluation.location;
+                    let reading = verdict(evaluation.outcome, location.as_ref());
+                    if let ClauseEvaluationVerdict::Undecided(outcome) = &reading {
+                        if let Some(stop) = current_execution_failure(outcome) {
+                            return Err(stop);
+                        }
+                    }
+                    (reading, location)
+                };
+                if visit(
+                    clause,
+                    observation.occurrence(),
+                    &receiver.reference,
+                    reading,
+                    location,
+                )?
+                .is_break()
+                {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn current_execution_failure(outcome: &ClauseOutcome) -> Option<ExpansionFailure> {
+    use fsl_foundation::stop_record::{is_interruption, StopCause};
+    if let ClauseOutcome::KernelStopped(record) = outcome {
+        if is_interruption(record) || record.cause == StopCause::StorageLimit {
+            return Some(record.clone().into());
+        }
+    }
+    outcome.allocation_stop()
+}
+
+fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<(), ExpansionFailure> {
+    items.try_reserve(additional).map_err(|_| {
+        ExpansionFailure::allocation(
+            items
+                .len()
+                .saturating_add(additional)
+                .saturating_mul(std::mem::size_of::<T>()),
+        )
+    })
+}

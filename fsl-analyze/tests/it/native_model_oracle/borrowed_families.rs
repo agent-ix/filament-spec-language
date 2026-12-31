@@ -83,14 +83,14 @@ impl SuccessorSink for Capture<'_, '_, '_> {
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), Self::Error> {
         match event {
             ExpansionEvent::Disabled { .. } => {}
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
                 let mut findings = Vec::new();
                 self.relation
-                    .visit_step_findings(self.parent, step, |finding| {
+                    .visit_step_findings(self.parent, step, eval, |finding| {
                         findings.push(finding);
                         Ok(())
                     })?;
@@ -166,7 +166,7 @@ fn compare(
                     .iter()
                     .copied()
                     .eq(capture.edges.iter().map(|edge| edge.occurrence)));
-                relation.holds(row).unwrap()
+                relation.holds(row, &mut ctx).unwrap()
             })
             .unwrap();
         // The reference search and deliberate projection of retained labels

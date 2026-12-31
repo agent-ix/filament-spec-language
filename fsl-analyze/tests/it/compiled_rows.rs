@@ -198,7 +198,10 @@ fn compare_with(
                 relation
                     .expand(row, &context, &mut ctx, &mut scratch, &mut output)
                     .unwrap();
-                assert_eq!(relation.holds(row).unwrap(), oracle.findings.is_empty());
+                assert_eq!(
+                    relation.holds(row, &mut ctx).unwrap(),
+                    oracle.findings.is_empty()
+                );
                 assert_eq!(choices.len(), output.edges.len());
                 for (choice, edge) in choices.into_iter().zip(&output.edges) {
                     let mut selected = Output {
@@ -560,7 +563,7 @@ fn a_declined_table_allocation_leaves_the_interpreter_installed() {
     );
     assert!(relation
         .root()
-        .with_row_view(|row| relation.holds(row))
+        .with_row_view(|row| relation.holds(row, &mut ctx))
         .unwrap()
         .unwrap());
 }

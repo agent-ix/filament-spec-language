@@ -77,6 +77,7 @@ struct Successors<'a, 's, 'm, K> {
     relation: &'a BorrowedRelation<'s, 'm>,
     frontier: &'a mut OrderedFrontier<K>,
     parent: PendingState,
+    parent_ordinal: NativeParentOrdinal,
     parent_row: RowRef<'a>,
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
@@ -108,7 +109,7 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), Self::Error> {
         *self.positions += 1;
         let step = match event {
@@ -133,10 +134,12 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         let insertion = self
             .frontier
             .admit_step(self.parent.id, self.parent_row, step, || {
-                let retained = relation.holds(row).and_then(|value| {
-                    holds = value;
-                    K::retain(row.bytes())
-                });
+                let retained = relation
+                    .step_holds(self.parent_ordinal, step, eval)
+                    .and_then(|value| {
+                        holds = value;
+                        K::retain(row.bytes())
+                    });
                 retained.map_err(|error| {
                     retention_error = Some(error);
                     StoreError::allocation(row.bytes().len())
@@ -251,7 +254,10 @@ pub(super) fn measure(
     let (schema, root) = relation
         .root()
         .with_row_view(|row| {
-            if !relation.holds(row).map_err(|error| error.to_string())? {
+            if !relation
+                .holds(row, ctx)
+                .map_err(|error| error.to_string())?
+            {
                 return Err("initial invariant finding requires the shared witness path".to_owned());
             }
             Ok((row.schema(), Box::<[u8]>::from(row.bytes())))
@@ -326,6 +332,7 @@ fn measure_retention<K: RetainedKey>(
             relation,
             frontier: &mut frontier,
             parent,
+            parent_ordinal: NativeParentOrdinal(ordinal as u128),
             parent_row: row,
             limits,
             stats: &mut stats,
