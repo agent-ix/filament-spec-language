@@ -416,7 +416,7 @@ fn with_admitted_root<R>(
     publish: impl for<'loan> FnOnce(
         AdmittedRoot<'loan>,
         &mut EvalContext<'_>,
-    ) -> Result<R, ExpansionFailure>,
+    ) -> Result<R, RowKeyExpansionError>,
 ) -> Result<R, RowKeyExpansionError>;
 ```
 
@@ -438,7 +438,9 @@ findings in their original order with that root's own anchor. The alternative
 `first_finding(invariant, ctx)` consumes the same loan and preserves the first
 matching violation or undetermined reading. Both finding operations SHALL use
 the original request context. A visitor or publisher failure SHALL propagate
-without retry or admission of a later root.
+without retry or admission of a later root. The publisher's error channel
+SHALL carry failures from canonical key projection, preserving the exact
+`RowLayoutError` code and original stop when present.
 Neither the row nor the deferred visitor may escape the callback.
 
 #### Selected step operations
