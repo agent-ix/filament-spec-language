@@ -218,7 +218,7 @@ fn timestamped_counterexample_of(
     };
     let skip = monitor.skip.unwrap_or(0).min(view.len());
     let step = |index: usize| {
-        let row = view.source.get(skip.checked_add(index)?)?;
+        let row = view.get(skip.checked_add(index)?)?;
         let document = if row.authority == SAMPLE_AUTHORITY {
             DocumentRef {
                 authority: SAMPLE_AUTHORITY.to_owned(),

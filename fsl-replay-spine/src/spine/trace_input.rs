@@ -8,6 +8,7 @@ use filament_exact::Rational;
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::{ClockCover, TemporalTrace};
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 
 use super::evidence_ledger::{EvidenceLedgerFile, RunRelation};
 use super::progress::{ObservedPosition, ProgressAssertion, ProgressLowerBoundary};
@@ -127,9 +128,6 @@ impl TraceInput {
         }
     }
 
-
-
-
     /// Every observation, in position order.
     pub fn documents(&self) -> Box<dyn Iterator<Item = &DocumentRef> + '_> {
         match self {
@@ -162,7 +160,6 @@ impl TraceInput {
             } => Box::new(std::iter::once(initial).chain(universes)),
         }
     }
-
 }
 
 /// Internal operations on [`TraceInput`] used by higher replay layers.
@@ -177,10 +174,7 @@ pub trait TraceInputExt: Sized {
     /// The progress assertion, and the identities of the positions listed
     /// from index `from` on (FR-820: a carried state lists only the ones its
     /// ledger has not admitted).
-    fn progress_from(
-        &self,
-        from: usize,
-    ) -> Option<(ProgressAssertion, Vec<ObservedPosition>)>;
+    fn progress_from(&self, from: usize) -> Option<(ProgressAssertion, Vec<ObservedPosition>)>;
     /// The identity and stamp of the position listed at `index` of a
     /// progress-carrying trace.
     fn position_at(&self, index: usize) -> Option<ObservedPosition>;
@@ -200,10 +194,7 @@ impl TraceInputExt for TraceInput {
     fn progress(&self) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
         self.progress_from(0)
     }
-    fn progress_from(
-        &self,
-        from: usize,
-    ) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
+    fn progress_from(&self, from: usize) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
         match self {
             Self::Progressed {
                 trace, progress, ..
@@ -554,10 +545,53 @@ impl TimestampedObservationSource for [TimestampedObservation] {
     }
 }
 
-impl TimestampedReadView<'_> {
+impl<'a> TimestampedReadView<'a> {
     /// Number of observations represented by the view.
     pub fn len(&self) -> usize {
-        self.source.len()
+        self.source_indices
+            .map_or_else(|| self.source.len(), <[usize]>::len)
+    }
+
+    /// Original listing position represented by a compact read position.
+    #[implements("FR-643-AC-29")]
+    pub fn source_index(&self, index: usize) -> Option<usize> {
+        match self.source_indices {
+            Some(indices) => indices.get(index).copied(),
+            None if index < self.source.len() => Some(index),
+            None => None,
+        }
+    }
+
+    /// Borrow the observation at a compact read position.
+    #[implements("FR-643-AC-29")]
+    pub fn get(&self, index: usize) -> Option<TimestampedObservationRef<'a>> {
+        self.source.get(self.source_index(index)?)
+    }
+
+    /// Effective arrival watermark at a compact read position.
+    pub fn arrival_at(&self, index: usize) -> Option<u64> {
+        let source_index = self.source_index(index)?;
+        match self.effective_arrivals {
+            Some(arrivals) => arrivals.get(index).copied().flatten(),
+            None => self
+                .window
+                .late
+                .arrivals
+                .get(source_index)
+                .copied()
+                .flatten(),
+        }
+    }
+
+    /// Effective arrival watermark for an original listing position.
+    #[implements("FR-643-AC-29")]
+    pub fn arrival_for_source_index(&self, source_index: usize) -> Option<u64> {
+        let read_index = match self.source_indices {
+            Some(indices) => indices.binary_search(&source_index).ok()?,
+            None if source_index < self.source.len() => source_index,
+            None => return None,
+        };
+        self.arrival_at(read_index)
     }
 
     /// Whether the view contains no observations.
@@ -567,7 +601,7 @@ impl TimestampedReadView<'_> {
 
     /// The listed observation metadata at `index`.
     pub fn position_at(&self, index: usize) -> Option<ObservedPosition> {
-        let row = self.source.get(index)?;
+        let row = self.get(index)?;
         Some(ObservedPosition {
             identity: document_identity_labels(row.authority, row.identity),
             stamp: row.stamp,
@@ -621,6 +655,12 @@ pub struct TimestampedReadView<'a> {
     pub validated_prefix: usize,
     /// The finite-window profile and late-data controls.
     pub window: &'a TimestampedWindow,
+    /// Optional original listing positions retained by a borrowed screen.
+    /// Metadata in `window` remains indexed by these positions.
+    pub source_indices: Option<&'a [usize]>,
+    /// Effective arrival watermarks for the compact rows when screening has
+    /// inherited omitted entries from earlier observations.
+    pub effective_arrivals: Option<&'a [Option<u64>]>,
 }
 
 /// The identity of an observation's document for ordering (FR-106): its two
@@ -698,7 +738,7 @@ pub fn ordered_timestamped_read_positions<'a>(
         cover.order_span(position.stamp, interval_at(&input.window.late, index))
     };
     let mut positions: Vec<_> = (0..input.len())
-        .filter_map(|index| input.source.get(index).map(|position| (index, position)))
+        .filter_map(|index| Some((input.source_index(index)?, input.get(index)?)))
         .collect();
     positions.sort_by(|(left_index, left), (right_index, right)| {
         span(*left_index, *left)
@@ -711,8 +751,9 @@ pub fn ordered_timestamped_read_positions<'a>(
                 (None, None) => std::cmp::Ordering::Equal,
             })
             .then_with(|| {
-                observation_identity_labels(left.authority, left.identity)
-                    .cmp(&observation_identity_labels(right.authority, right.identity))
+                observation_identity_labels(left.authority, left.identity).cmp(
+                    &observation_identity_labels(right.authority, right.identity),
+                )
             })
     });
     positions
@@ -759,6 +800,9 @@ pub fn eval_cover(cover: Option<TimestampedCover>) -> crate::spine_eval_api::Spi
 
 /// The interval stamp of the observation at input `position`, if any.
 #[doc(hidden)]
-pub fn interval_at(late: &LateInputs, position: usize) -> Option<crate::spine_eval_api::SpineEvalStampInterval> {
+pub fn interval_at(
+    late: &LateInputs,
+    position: usize,
+) -> Option<crate::spine_eval_api::SpineEvalStampInterval> {
     late.intervals.get(position).copied().flatten()
 }

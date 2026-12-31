@@ -53,9 +53,8 @@ use fsl_replay_spine::spine::temporal_verdict::{
 use fsl_replay_spine::spine::trace_input::{
     observation_identity, observation_identity_labels, ordered_timestamped_positions,
     ordered_timestamped_read_positions, sample_index, OverObject, Timestamped, TimestampedCover,
-    TimestampedMissingValuation,
-    TimestampedObservation, TimestampedObservationRef, TimestampedObservationSourceRef,
-    TimestampedReadView, TraceInput,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedObservationRef,
+    TimestampedObservationSourceRef, TimestampedReadView, TraceInput,
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 
@@ -93,7 +92,6 @@ impl TemporalInput<'_> {
             None => Ok(self.trace.progress()),
         }
     }
-
 }
 
 /// FR-993: the content fingerprint of the record sample whose canonical JSON
@@ -938,13 +936,15 @@ fn admit_carried_progress(
     timestamped_view: Option<&TimestampedReadView<'_>>,
 ) -> Result<(ProgressLedger, usize), ClauseDisposition> {
     let retained = ledger.entry(binding);
-    let listed = base.saturating_add(timestamped_view.map_or_else(|| trace.listed(), |view| view.len()));
+    let listed =
+        base.saturating_add(timestamped_view.map_or_else(|| trace.listed(), |view| view.len()));
     let position_at = |absolute: usize| {
-        let mut position = absolute
-            .checked_sub(base)
-            .and_then(|offset| {
-                timestamped_view.map_or_else(|| trace.position_at(offset), |view| view.position_at(offset))
-            })?;
+        let mut position = absolute.checked_sub(base).and_then(|offset| {
+            timestamped_view.map_or_else(
+                || trace.position_at(offset),
+                |view| view.position_at(offset),
+            )
+        })?;
         if matches!(trace, TraceInput::Progressed { .. }) {
             position.stamp = u64::try_from(absolute).ok()?;
         }
@@ -954,10 +954,10 @@ fn admit_carried_progress(
         view.progress
     } else {
         match trace {
-        TraceInput::Progressed { progress, .. } | TraceInput::Timestamped { progress, .. } => {
-            *progress
-        }
-        _ => return Err(refused("invalid-value", BTreeMap::new())),
+            TraceInput::Progressed { progress, .. } | TraceInput::Timestamped { progress, .. } => {
+                *progress
+            }
+            _ => return Err(refused("invalid-value", BTreeMap::new())),
         }
     };
     let prior_carry = carry.ledger.take();
@@ -1026,7 +1026,7 @@ fn admit_carried_progress(
                     }
                     let same_position = position_at(absolute).as_ref() == Some(position);
                     let listed_order = timestamped_view
-                        .and_then(|view| view.source.get(absolute.saturating_sub(base)))
+                        .and_then(|view| view.get(absolute.saturating_sub(base)))
                         .and_then(|observation| observation.order_key)
                         .map(|key| (key.authority.as_str(), key.key))
                         .or_else(|| match trace {
@@ -1037,7 +1037,10 @@ fn admit_carried_progress(
                             _ => None,
                         });
                     let same_order = listed_order
-                        == order.order_key.as_ref().map(|key| (key.authority.as_str(), key.key));
+                        == order
+                            .order_key
+                            .as_ref()
+                            .map(|key| (key.authority.as_str(), key.key));
                     if !same_position || !same_order {
                         from = from.min(absolute);
                     }
@@ -1115,7 +1118,7 @@ fn admit_carried_progress(
             |offset| {
                 let at = from.saturating_sub(base).saturating_add(offset);
                 let key = timestamped_view
-                    .and_then(|view| view.source.get(at))
+                    .and_then(|view| view.get(at))
                     .and_then(|observation| observation.order_key)
                     .or_else(|| match trace {
                         TraceInput::Timestamped { observations, .. } => observations
@@ -1210,75 +1213,13 @@ fn admit_carried_progress(
     Ok((updated, positions.len()))
 }
 
-fn native_allocation_disposition(requested: usize) -> ClauseDisposition {
+pub(super) fn native_allocation_disposition(requested: usize) -> ClauseDisposition {
     ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
         NativeConstructionFailure::Allocation {
             requested,
             location: None,
         },
     ))
-}
-
-fn materialize_timestamped_view(
-    view: &TimestampedReadView<'_>,
-) -> Result<TraceInput, ClauseDisposition> {
-    let mut observations = Vec::new();
-    let requested = view
-        .len()
-        .saturating_mul(std::mem::size_of::<TimestampedObservation>());
-    observations
-        .try_reserve_exact(view.len())
-        .map_err(|_| native_allocation_disposition(requested))?;
-    for index in 0..view.len() {
-        let observation = view
-            .source
-            .get(index)
-            .ok_or_else(|| {
-                ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "temporal",
-                        "timestamped-view-index-is-present",
-                    ),
-                )
-            })?;
-        let mut authority = String::new();
-        authority
-            .try_reserve_exact(observation.authority.len())
-            .map_err(|_| native_allocation_disposition(observation.authority.len()))?;
-        authority.push_str(observation.authority);
-        let mut identity = String::new();
-        identity
-            .try_reserve_exact(observation.identity.len())
-            .map_err(|_| native_allocation_disposition(observation.identity.len()))?;
-        identity.push_str(observation.identity);
-        let order_key = observation
-            .order_key
-            .map(|key| {
-                let mut authority = String::new();
-                authority
-                    .try_reserve_exact(key.authority.len())
-                    .map_err(|_| native_allocation_disposition(key.authority.len()))?;
-                authority.push_str(&key.authority);
-                Ok::<_, ClauseDisposition>(fsl_replay_spine::spine::trace_input::TimestampedOrderKey {
-                    authority,
-                    key: key.key,
-                })
-            })
-            .transpose()?;
-        observations.push(TimestampedObservation {
-            document: DocumentRef {
-                authority,
-                identity,
-            },
-            stamp: observation.stamp,
-            order_key,
-        });
-    }
-    Ok(TraceInput::Timestamped {
-        observations,
-        progress: view.progress,
-        window: Box::new(view.window.clone()),
-    })
 }
 
 /// Why `over` did not resolve in the observation at position 0.
@@ -2354,7 +2295,10 @@ fn evaluate_sampled(
         Ok(screened) => screened,
         Err(disposition) => return early(*disposition),
     };
-    let trace = screened.as_ref().map_or(listed, |screened| &screened.trace);
+    let trace = screened
+        .as_ref()
+        .and_then(|screened| screened.trace.as_ref())
+        .unwrap_or(listed);
     if request.ledger.is_some() && !trace.carries_progress() {
         return early(ClauseDisposition::TraceRefused(Box::new(
             site.ledger_without_progress(),
@@ -2373,9 +2317,9 @@ fn evaluate_sampled(
     let kept;
     let sampled_from = match (request.trace, screened.as_ref()) {
         (TraceInput::Timestamped { observations, .. }, Some(screened)) => {
-            let TraceInput::Timestamped {
+            let Some(TraceInput::Timestamped {
                 progress, window, ..
-            } = &screened.trace
+            }) = screened.trace.as_ref()
             else {
                 return Err(PackageSelectionNotRead::selection(
                     "clause.selection.trace",
@@ -2952,18 +2896,61 @@ fn admit_and_evaluate(
             Ok(selection) => selection,
             Err(disposition) => return early(*disposition),
         };
-    let mut owned_timestamped = None;
-    let mut timestamped_view = supplied_view;
-    if let Some(view) = supplied_view.filter(|view| {
-        view.window.late.cutoff.is_some() || !view.window.late.admit_late.is_empty()
-    }) {
-        owned_timestamped = match materialize_timestamped_view(view) {
-            Ok(trace) => Some(trace),
-            Err(disposition) => return early(disposition),
-        };
-        timestamped_view = None;
+    // Validate intervals against the original listing before screening can
+    // remove rows, and report the original listing position.
+    if let Some(view) = supplied_view {
+        let base = tape.map_or(0, |tape| tape.listing_base);
+        for index in view.validated_prefix..view.len() {
+            let Some(source_index) = view.source_index(index) else {
+                return early(refused("invalid-value", BTreeMap::new()));
+            };
+            let Some(interval) =
+                fsl_replay_spine::spine::trace_input::interval_at(&view.window.late, source_index)
+            else {
+                continue;
+            };
+            let Some(observation) = view.get(index) else {
+                return early(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal",
+                        "timestamped-view-index-is-present",
+                    ),
+                ));
+            };
+            if !interval.admits(observation.stamp) {
+                let position = base.saturating_add(u64::try_from(source_index).unwrap_or(u64::MAX));
+                return early(refused(
+                    "invalid-value",
+                    BTreeMap::from([
+                        ("member", "interval".to_owned()),
+                        ("position", position.to_string()),
+                    ]),
+                ));
+            }
+        }
     }
-    let source_trace = owned_timestamped.as_ref().unwrap_or(trace);
+    let carried_screened = if let Some(view) = supplied_view
+        .filter(|view| view.window.late.cutoff.is_some() || !view.window.late.admit_late.is_empty())
+    {
+        match super::late_data::screen_view(view) {
+            Ok(screened) => screened,
+            Err(disposition) => return early(*disposition),
+        }
+    } else {
+        None
+    };
+    let screened_view = supplied_view
+        .zip(carried_screened.as_ref())
+        .map(|(view, screened)| TimestampedReadView {
+            source: view.source,
+            progress: view.progress,
+            validated_prefix: 0,
+            window: view.window,
+            source_indices: Some(&screened.kept),
+            effective_arrivals: Some(&screened.arrivals),
+        });
+    let timestamped_view = screened_view.as_ref().or(supplied_view);
+    let source_trace = trace;
 
     // FR-330-AC-18: past admission a record sample is its index. A carried
     // state names its samples by index already.
@@ -2972,28 +2959,28 @@ fn admit_and_evaluate(
         && tape.is_none()
         && over.is_none()
         && matches!(clause.over().1, ValueType::Composite(_)))
-        .then(|| indexed_samples(trace))
-        .transpose();
+    .then(|| indexed_samples(trace))
+    .transpose();
     let renamed = match renamed {
         Ok(renamed) => renamed.flatten(),
         Err(fault) => return early(ClauseDisposition::EvaluateFault(fault)),
     };
     let trace = renamed.as_ref().unwrap_or(listed);
 
-    if let Some(view) = timestamped_view.map(|view| *view).or_else(|| {
-        match trace {
-            TraceInput::Timestamped {
-                observations,
-                progress,
-                window,
-            } => Some(TimestampedReadView {
-                source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
-                progress: *progress,
-                validated_prefix: 0,
-                window,
-            }),
-            _ => None,
-        }
+    if let Some(view) = timestamped_view.map(|view| *view).or_else(|| match trace {
+        TraceInput::Timestamped {
+            observations,
+            progress,
+            window,
+        } => Some(TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
+            progress: *progress,
+            validated_prefix: 0,
+            window,
+            source_indices: None,
+            effective_arrivals: None,
+        }),
+        _ => None,
     }) {
         // FR-645 keeps the empty timestamped trace refusal at admission.
         if view.is_empty() {
@@ -3005,7 +2992,7 @@ fn admit_and_evaluate(
                 .position
                 .checked_sub(base)
                 .and_then(|offset| usize::try_from(offset).ok())
-                .is_none_or(|position| position >= view.len())
+                .is_none_or(|position| position >= view.source.len())
                 || usize::try_from(missing.atom).ok().is_none_or(|atom| {
                     !matches!(
                         clause.formula().nodes().get(atom),
@@ -3015,37 +3002,10 @@ fn admit_and_evaluate(
         }) {
             return early(refused("invalid-value", BTreeMap::new()));
         }
-        for (index, interval) in view
-            .window
-            .late
-            .intervals
-            .iter()
-            .enumerate()
-            .skip(view.validated_prefix)
-            .filter_map(|(index, interval)| interval.map(|interval| (index, interval)))
-        {
-            let Some(observation) = view.source.get(index) else {
-                return early(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "temporal",
-                        "timestamped-view-index-is-present",
-                    ),
-                ));
-            };
-            if !interval.admits(observation.stamp) {
-                return early(refused(
-                    "invalid-value",
-                    BTreeMap::from([
-                        ("member", "interval".to_owned()),
-                        ("position", index.to_string()),
-                    ]),
-                ));
-            }
-        }
     }
     // FR-501 "Late-data cutoff": the evaluator reads the on-time
     // observations only.
-    let screened = if timestamped_view.is_some() {
+    let owned_screened = if supplied_view.is_some() {
         None
     } else {
         match trace {
@@ -3060,7 +3020,10 @@ fn admit_and_evaluate(
             _ => None,
         }
     };
-    let trace = screened.as_ref().map_or(trace, |screened| &screened.trace);
+    let screened = carried_screened.as_ref().or(owned_screened.as_ref());
+    let trace = screened
+        .and_then(|screened| screened.trace.as_ref())
+        .unwrap_or(trace);
     let input = TemporalInput {
         trace,
         timestamped: timestamped_view,
@@ -3253,38 +3216,47 @@ fn admit_and_evaluate(
     }
     // FR-501 "Late-data cutoff": the samples are the evaluated positions',
     // in their canonical order, so an excluded late observation is not one.
-    let kept_listed;
-    let sampled_from = match (listed, screened.as_ref().map(|screened| &screened.trace)) {
-        (
-            TraceInput::Timestamped { observations, .. },
-            Some(TraceInput::Timestamped {
-                progress, window, ..
-            }),
-        ) => {
-            let kept = screened
-                .as_ref()
-                .map_or(&[][..], |screened| &screened.kept[..]);
-            kept_listed = TraceInput::Timestamped {
-                observations: kept
-                    .iter()
-                    .filter_map(|position| observations.get(*position).cloned())
-                    .collect(),
-                progress: *progress,
-                window: window.clone(),
-            };
-            &kept_listed
-        }
-        _ => listed,
-    };
+    let sampled_trace = screened
+        .and_then(|screened| screened.trace.as_ref())
+        .unwrap_or(listed);
+    let sampled_count = timestamped_view.map_or_else(
+        || sampled_trace.documents().count(),
+        TimestampedReadView::len,
+    );
     if let (true, ValueType::Composite(record), None) = (sampled, over_type, tape) {
-        if let Err(stop) = reserve_items(&mut samples, sampled_from.documents().count()) {
+        if let Err(stop) = reserve_items(&mut samples, sampled_count) {
             return early(carried_stop(ctx, stop));
         }
-        for (index, document) in sampled_from.documents().enumerate() {
+        let mut listed_documents = sampled_trace.documents();
+        for index in 0..sampled_count {
+            let identity = match timestamped_view {
+                Some(view) => view.get(index).map(|observation| observation.identity),
+                None => match screened {
+                    Some(screened) => match listed {
+                        TraceInput::Timestamped { observations, .. } => screened
+                            .kept
+                            .get(index)
+                            .and_then(|position| observations.get(*position))
+                            .map(|observation| observation.document.identity.as_str()),
+                        _ => None,
+                    },
+                    None => listed_documents
+                        .next()
+                        .map(|document| document.identity.as_str()),
+                },
+            };
+            let Some(identity) = identity else {
+                return early(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal",
+                        "timestamped-view-index-is-present",
+                    ),
+                ));
+            };
             match fsl_semantics::model::observation::admit_record_sample(
                 graph.scope().types(),
                 record,
-                document.identity.as_bytes(),
+                identity.as_bytes(),
                 ctx.bounds(),
                 ctx.builder(),
             ) {
@@ -3672,7 +3644,7 @@ fn admit_and_evaluate(
             profile: clause.profile().identity().to_owned(),
         };
         accepted_ledger = match carried_admission {
-                Some(admission) => match admit_carried_progress(
+            Some(admission) => match admit_carried_progress(
                 ledger,
                 &binding,
                 trace,
@@ -3833,26 +3805,26 @@ fn admit_and_evaluate(
         }
         return finished;
     }
-    let timestamped_read = timestamped_view.map(|view| *view).or_else(|| {
-        match trace {
-            TraceInput::Timestamped {
-                observations,
-                progress,
-                window,
-            } => Some(TimestampedReadView {
-                source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
-                progress: *progress,
-                validated_prefix: 0,
-                window,
-            }),
-            _ => None,
-        }
+    let timestamped_read = timestamped_view.map(|view| *view).or_else(|| match trace {
+        TraceInput::Timestamped {
+            observations,
+            progress,
+            window,
+        } => Some(TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
+            progress: *progress,
+            validated_prefix: 0,
+            window,
+            source_indices: None,
+            effective_arrivals: None,
+        }),
+        _ => None,
     });
     if let Some(view) = timestamped_read {
         let window = run_finite_window(
             run,
             node,
-            (&view, screened.as_ref()),
+            (&view, screened),
             observing,
             (
                 tape.and_then(|tape| tape.window)
@@ -4084,7 +4056,10 @@ pub(super) fn refused_disposition(
 fn run_finite_window(
     run: &CompiledRun<'_>,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-    (input, screened): (&TimestampedReadView<'_>, Option<&super::late_data::Screened>),
+    (input, screened): (
+        &TimestampedReadView<'_>,
+        Option<&super::late_data::Screened>,
+    ),
     observing: ObservedPositions<'_>,
     (carried, admission, max_window_values): (
         Option<&std::cell::RefCell<fsl_eval::temporal::CarriedWindow>>,
@@ -4128,7 +4103,10 @@ fn run_finite_window_core<E>(
         &filament_checked::model::temporal::CheckedTemporalClause,
         &filament_exact::NodeKey,
     ),
-    (input, screened): (&TimestampedReadView<'_>, Option<&super::late_data::Screened>),
+    (input, screened): (
+        &TimestampedReadView<'_>,
+        Option<&super::late_data::Screened>,
+    ),
     classes: &[usize],
     admission: Option<&std::cell::RefCell<CarriedAdmission>>,
     (base, origin): (usize, u64),
@@ -4165,7 +4143,9 @@ fn run_finite_window_core<E>(
     };
     let window_observation = |position: TimestampedObservationRef<'_>| WindowObservation {
         stamp: position.stamp,
-        order_key: position.order_key.map(|order| fsl_eval::temporal::OrderKey {
+        order_key: position
+            .order_key
+            .map(|order| fsl_eval::temporal::OrderKey {
                 authority: order.authority.clone(),
                 key: order.key,
             }),
@@ -4227,8 +4207,7 @@ fn run_finite_window_core<E>(
                 observed.checked_sub(1).is_none_or(|last| {
                     match (
                         held.position_at(last),
-                        last.checked_sub(base)
-                            .and_then(|index| input.source.get(index)),
+                        last.checked_sub(base).and_then(|index| input.get(index)),
                     ) {
                         (Some(held), Some(listed)) => *held == window_observation(listed),
                         _ => false,
@@ -4244,7 +4223,7 @@ fn run_finite_window_core<E>(
         let from = input.len().saturating_sub(count);
         trace.extend(
             (from..input.len())
-                .filter_map(|index| input.source.get(index))
+                .filter_map(|index| input.get(index))
                 .map(window_observation)
                 .collect(),
             progress,
@@ -4291,7 +4270,7 @@ fn run_finite_window_core<E>(
     let mut lateness = screened.map_or_else(Default::default, |screened| screened.lateness.clone());
     lateness.arrivals = ordered
         .iter()
-        .map(|(index, _)| late.arrivals.get(*index).copied().flatten())
+        .map(|(index, _)| input.arrival_for_source_index(*index))
         .collect();
     let trace = trace.with_lateness(lateness);
     // The valuation lists name positions by listing index; the evaluator reads
@@ -4960,17 +4939,16 @@ fn with_evidence_window(
     if let Some(view) = timestamped_view {
         let monitor = tape.map_or_else(Default::default, |tape| {
             let first = tape.evidence_base;
-            let skip = usize::try_from(first.saturating_sub(tape.listing_base))
-                .unwrap_or(usize::MAX);
+            let skip =
+                usize::try_from(first.saturating_sub(tape.listing_base)).unwrap_or(usize::MAX);
             let undefined_document = undefined
                 .as_ref()
                 .filter(|reading| reading.position.index() < first)
                 .and_then(|reading| {
-                    let offset = usize::try_from(
-                        reading.position.index().checked_sub(tape.listing_base)?,
-                    )
-                    .ok()?;
-                    let row = view.source.get(offset)?;
+                    let offset =
+                        usize::try_from(reading.position.index().checked_sub(tape.listing_base)?)
+                            .ok()?;
+                    let row = view.get(offset)?;
                     Some(DocumentRef {
                         authority: row.authority.to_owned(),
                         identity: row.identity.to_owned(),
@@ -5618,6 +5596,294 @@ mod package_admission_tests {
         CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure,
     };
     use fsl_replay_base::test_support::prelude::*;
+    use ix_trace_rs::trace;
+
+    struct IdentityLetters {
+        values: Vec<bool>,
+    }
+
+    impl fsl_eval::temporal::TemporalLetters for IdentityLetters {
+        fn reads_captures(
+            &self,
+            _atom: filament_checked::model::temporal::FormulaNodeId,
+        ) -> bool {
+            false
+        }
+
+        fn atom(
+            &mut self,
+            _atom: filament_checked::model::temporal::FormulaNodeId,
+            position: fsl_eval::temporal::TemporalPosition,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::temporal::LetterStop> {
+            Ok(if self
+                .values
+                .get(usize::try_from(position.index()).unwrap_or(usize::MAX))
+                .copied()
+                .unwrap_or(false)
+            {
+                fsl_eval::temporal::AtomReading::True
+            } else {
+                fsl_eval::temporal::AtomReading::False
+            })
+        }
+
+        fn activation(
+            &mut self,
+            _position: fsl_eval::temporal::TemporalPosition,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::temporal::LetterStop> {
+            Ok(fsl_eval::temporal::AtomReading::True)
+        }
+    }
+
+    #[trace("FR-643-AC-29", "FR-966-AC-4", "FR-966-AC-5")]
+    #[test]
+    fn owned_and_borrowed_cutoff_runs_keep_identity_and_retained_witness() {
+        use fsl_eval::temporal::{ResultIdentity, WindowVerdict};
+        use fsl_replay_spine::spine::trace_input::{
+            LateInputs, TimestampedObservationSourceRef,
+        };
+        use fsl_replay_spine::spine::{LateCutoff, TimestampedWindow};
+
+        let fixture = FixtureContext::new();
+        let identity = crate::temporal_fixture::source();
+        let path = "qsl-5079-cutoff-parity.native";
+        let packages = crate::temporal_fixture::fixed_packages().expect("counter package");
+        let base = crate::temporal_fixture::fixed_unit();
+        let unit = base
+            .replacen(
+                "profile v = \"filament.value.complete/v1\";",
+                "profile v = \"filament.value.complete/v1\";\n\
+                 profile w = \"filament.temporal.timestamped-event.finite-window/v1\";",
+                1,
+            )
+            + "\ntemporal Cutoff using w over (c: Counters::Counter) clock \"model-steps\" on origin { eventually[0,5] holds(c.value > 0) }\n";
+        let selections = crate::temporal_fixture::temporal_clock_selections(
+            &identity,
+            path,
+            unit.as_bytes(),
+        );
+        let package_name = fsl_semantics::library::LibraryName::new("fixture")
+            .expect("the fixture package name is valid");
+        let dependencies = fsl_replay_spine::spine::DependencyInput::default();
+        let execution_points = fsl_replay_spine::spine::StateClauseExecutionPoints::new();
+        let exec = fixture.exec();
+        let compiled = fsl_replay_certificate_check::execute::recompile::
+            run_spine_with_temporal_selections_and_execution_points::<
+                fsl_package::UseEmissionBudget,
+            >(
+                fsl_replay_certificate_check::execute::recompile::SpineUnit {
+                    identity: &identity,
+                    package: &package_name,
+                    path,
+                    bytes: unit.as_bytes(),
+                },
+                &packages,
+                &dependencies,
+                &execution_points,
+                &selections,
+                None,
+                None,
+                fsl_replay_spine::spine::SpineLimits::default(),
+                &exec,
+            )
+            .expect("the timestamped fixture compiles");
+        let package = compiled.checked.package();
+        let clause_node = package
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause().name() == "Cutoff")
+            .expect("the cutoff clause is checked");
+        let clause = clause_node.clause();
+        let key = clause_node.identity();
+        let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+            clause,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the clause facts are admitted");
+        let progress = ProgressAssertion {
+            watermark: 10,
+            completeness: ProgressCompleteness::Complete { through: 10 },
+            scope: ProgressClosure::Closed,
+            execution: ProgressClosure::Closed,
+        };
+        let excluded = fsl_replay_spine::spine::trace_input::TimestampedObservation {
+            document: fsl_semantics::model::observation::DocumentRef {
+                authority: "fixture".to_owned(),
+                identity: "excluded".to_owned(),
+            },
+            stamp: 1,
+            order_key: None,
+        };
+        let retained = fsl_replay_spine::spine::trace_input::TimestampedObservation {
+            document: fsl_semantics::model::observation::DocumentRef {
+                authority: "fixture".to_owned(),
+                identity: "retained".to_owned(),
+            },
+            stamp: 5,
+            order_key: None,
+        };
+        let observations = [excluded, retained.clone()];
+        let window = TimestampedWindow {
+            binding: None,
+            authoritative_origin: true,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: LateInputs {
+                arrivals: vec![Some(4)],
+                cutoff: Some(LateCutoff::FixedInstant { cutoff: 2 }),
+                ..LateInputs::default()
+            },
+        };
+        let source_view = TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(&observations),
+            progress,
+            validated_prefix: 0,
+            window: &window,
+            source_indices: None,
+            effective_arrivals: None,
+        };
+        let owned_screened = super::super::late_data::screen(&observations, progress, &window)
+            .expect("owned screening succeeds")
+            .expect("the owned route screens the cutoff");
+        let borrowed_screened = super::super::late_data::screen_view(&source_view)
+            .expect("borrowed screening succeeds")
+            .expect("the borrowed route screens the cutoff");
+        assert_eq!(borrowed_screened.kept, [1]);
+        assert_eq!(borrowed_screened.arrivals, [Some(4)]);
+
+        let TraceInput::Timestamped {
+            observations: owned_observations,
+            progress: owned_progress,
+            window: owned_window,
+        } = owned_screened.trace.as_ref().expect("owned trace is retained")
+        else {
+            panic!("screening retains timestamped observations");
+        };
+        let owned_view = TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(owned_observations),
+            progress: *owned_progress,
+            validated_prefix: 0,
+            window: owned_window,
+            source_indices: None,
+            effective_arrivals: None,
+        };
+        let borrowed_view = TimestampedReadView {
+            source: source_view.source,
+            progress,
+            validated_prefix: 0,
+            window: &window,
+            source_indices: Some(&borrowed_screened.kept),
+            effective_arrivals: Some(&borrowed_screened.arrivals),
+        };
+
+        fn evaluate_core(
+            clause: &filament_checked::model::temporal::CheckedTemporalClause,
+            key: &filament_exact::NodeKey,
+            facts: &fsl_eval::temporal::evidence::ClauseFacts,
+            view: &TimestampedReadView<'_>,
+            screened: &super::super::late_data::Screened,
+            fixture: &FixtureContext,
+        ) -> (
+            ResultIdentity,
+            fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
+        ) {
+            let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+            let mut letters = IdentityLetters { values: Vec::new() };
+            let mut identity = None;
+            let mut counterexample = None;
+            let mut trace_positions = 0;
+            let result = run_finite_window_core(
+                (clause, key),
+                (view, Some(screened)),
+                &[0],
+                None,
+                (0, 0),
+                &mut trace_positions,
+                &mut ctx,
+                |trace, _absent, ctx| {
+                    letters.values = trace
+                        .positions()
+                        .iter()
+                        .map(|position| position.observation.ends_with("excluded"))
+                        .collect();
+                    let evaluation = fsl_eval::temporal::evaluate_finite_window(
+                        facts,
+                        trace,
+                        &mut letters,
+                        ctx,
+                    )
+                    .expect("the retained false observation evaluates");
+                    identity = Some(evaluation.identity.clone());
+                    let WindowVerdict::Violated { at } = evaluation.verdict else {
+                        panic!(
+                            "the retained observation violates the eventuality: {:?}",
+                            evaluation.verdict
+                        );
+                    };
+                    let verdict = fsl_replay_spine::spine::TemporalVerdict::Violated {
+                        at: at.index(),
+                    };
+                    counterexample =
+                        fsl_replay_engine::observed_counterexample::with_timestamped_monitor_counterexample(
+                            clause,
+                            view,
+                            Some(&verdict),
+                            None,
+                            Default::default(),
+                        )
+                        .expect("the violation builds a borrowed observed witness");
+                    Ok::<_, std::convert::Infallible>(WindowRun::stopped(
+                        ClauseDisposition::Temporal(verdict),
+                    ))
+                },
+            )
+            .expect("the finite-window core completes");
+            assert!(matches!(
+                result.disposition,
+                ClauseDisposition::Temporal(
+                    fsl_replay_spine::spine::TemporalVerdict::Violated { at: 0 }
+                )
+            ));
+            (
+                identity.expect("the evaluator computes a result identity"),
+                counterexample.expect("the evaluator builds a retained witness"),
+            )
+        }
+
+        let (owned_identity, owned_witness) = evaluate_core(
+            clause,
+            key,
+            &facts,
+            &owned_view,
+            &owned_screened,
+            &fixture,
+        );
+        let (borrowed_identity, borrowed_witness) = evaluate_core(
+            clause,
+            key,
+            &facts,
+            &borrowed_view,
+            &borrowed_screened,
+            &fixture,
+        );
+        assert_eq!(owned_identity, borrowed_identity);
+        assert_eq!(owned_witness, borrowed_witness);
+        assert_eq!(
+            owned_witness.prefix,
+            [fsl_replay_base::model_check::counterexample::ObservedTemporalStep {
+                document: retained.document,
+            }]
+        );
+        assert_eq!(owned_witness.trace_position.index(), 0);
+        assert_eq!(
+            owned_witness.kind,
+            fsl_replay_base::model_check::counterexample::ObservedTemporalKind::Formula
+        );
+    }
 
     /// The report retains checked-package attribution without claiming a
     /// source location in the native result before one is available.

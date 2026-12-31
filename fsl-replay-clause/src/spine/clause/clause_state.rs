@@ -80,9 +80,9 @@ use fsl_replay_spine::spine::progress::{
 };
 use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, sample_position, LateInputs, OverObject, TimedObservation,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
+    TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
     TimestampedObservationRef, TimestampedObservationSource, TimestampedObservationSourceRef,
-    TimestampedReadView, TimestampedWindow, TraceInput,
+    TimestampedOrderKey, TimestampedReadView, TimestampedWindow, TraceInput,
 };
 
 /// The format member of [`ClauseState::to_bytes`].
@@ -364,7 +364,9 @@ impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
                 .canonical_identities
                 .partition_point(|(at, _)| *at < index);
             self.projection_cursor.set(Some(slot));
-            self.canonical_identities.get(slot).filter(|(at, _)| *at == index)
+            self.canonical_identities
+                .get(slot)
+                .filter(|(at, _)| *at == index)
         } else {
             let mut slot = cursor.expect("the cursor was checked as present");
             while self
@@ -3000,11 +3002,9 @@ impl<'a> ClauseState<'a> {
                 .identity_base
                 .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
             if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
-                && !indexed_sample(&position.reference).is_some_and(
-                    |(index, fingerprint)| {
-                        index == absolute && fingerprint == position.fingerprint.as_deref()
-                    },
-                )
+                && !indexed_sample(&position.reference).is_some_and(|(index, fingerprint)| {
+                    index == absolute && fingerprint == position.fingerprint.as_deref()
+                })
             {
                 projected_additional = projected_additional.saturating_add(1);
             }
@@ -3015,8 +3015,10 @@ impl<'a> ClauseState<'a> {
                 .try_reserve(projected_additional)
                 .map_err(|_| {
                     allocation_refusal(projected_additional.saturating_mul(std::mem::size_of::<(
-                        usize, String,
-                    )>()))
+                        usize,
+                        String,
+                    )>(
+                    )))
                 })?;
         }
         missing.try_reserve(missing_additional).map_err(|_| {
@@ -3035,15 +3037,14 @@ impl<'a> ClauseState<'a> {
                 .identity_base
                 .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
             if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
-                && !indexed_sample(&position.reference).is_some_and(
-                    |(index, fingerprint)| {
-                        index == absolute && fingerprint == position.fingerprint.as_deref()
-                    },
-                )
+                && !indexed_sample(&position.reference).is_some_and(|(index, fingerprint)| {
+                    index == absolute && fingerprint == position.fingerprint.as_deref()
+                })
             {
-                let fingerprint = position.fingerprint.as_deref().ok_or_else(|| {
-                    refusal::fault("timestamped-sample-fingerprint-is-cached")
-                })?;
+                let fingerprint = position
+                    .fingerprint
+                    .as_deref()
+                    .ok_or_else(|| refusal::fault("timestamped-sample-fingerprint-is-cached"))?;
                 let identity = fallible_sample_identity(absolute, fingerprint)?;
                 cache.canonical_identities.push((offset, identity));
             }
@@ -3304,24 +3305,24 @@ impl<'a> ClauseState<'a> {
         if self.reading == Reading::Snapshot {
             let mut report = self.with_snapshot_tape(|snapshot| {
                 let tape = Some(TapeInput {
-                        tape: &self.tape,
-                        view: None,
-                        values: &self.values,
-                        captures: &self.captures,
-                        open_aggregates: open,
-                        window: Some(window),
-                        snapshot: Some(snapshot),
-                        admission: Some(admission),
-                        timed: Some(timed),
-                        listing_base: self.identity_base,
-                        origin_stamp: self.progress_origin.unwrap_or(0),
-                        evidence_base: self.evidence_base(),
-                        monitor_progress: self.monitor_progress,
-                    });
+                    tape: &self.tape,
+                    view: None,
+                    values: &self.values,
+                    captures: &self.captures,
+                    open_aggregates: open,
+                    window: Some(window),
+                    snapshot: Some(snapshot),
+                    admission: Some(admission),
+                    timed: Some(timed),
+                    listing_base: self.identity_base,
+                    origin_stamp: self.progress_origin.unwrap_or(0),
+                    evidence_base: self.evidence_base(),
+                    monitor_progress: self.monitor_progress,
+                });
                 match timestamped_view {
-                    Some(view) => run_package_temporal_with_timestamped_view(
-                        &request, tape, None, view, ctx,
-                    ),
+                    Some(view) => {
+                        run_package_temporal_with_timestamped_view(&request, tape, None, view, ctx)
+                    }
                     None => run_package_temporal_over(&request, tape, ctx),
                 }
             });
@@ -3382,16 +3383,12 @@ impl<'a> ClauseState<'a> {
             closing,
             settled: self.stream_following,
         });
-        let timestamped_view = timestamped_view
-            .filter(|_| matches!(trace, TraceInput::Timestamped { .. }));
+        let timestamped_view =
+            timestamped_view.filter(|_| matches!(trace, TraceInput::Timestamped { .. }));
         let mut report = match timestamped_view {
-            Some(view) => run_package_temporal_with_timestamped_view(
-                &request,
-                tape_input,
-                values,
-                view,
-                ctx,
-            ),
+            Some(view) => {
+                run_package_temporal_with_timestamped_view(&request, tape_input, values, view, ctx)
+            }
             None => run_package_temporal_with_readers(&request, tape_input, values, ctx),
         };
         if self.bounded_future_capture_samples() {
@@ -3525,14 +3522,8 @@ impl<'a> ClauseState<'a> {
         carry
             .borrow_mut()
             .replace_monitor(self.monitor_window.replace(None));
-        let report = self.run_with_activation_close(
-            trace,
-            seen,
-            false,
-            false,
-            Some(timestamped_view),
-            ctx,
-        );
+        let report =
+            self.run_with_activation_close(trace, seen, false, false, Some(timestamped_view), ctx);
         self.monitor_window
             .replace(carry.borrow_mut().replace_monitor(None));
         report
@@ -3593,7 +3584,10 @@ impl<'a> ClauseState<'a> {
                     else {
                         return Err(refusal::fault("provisional-trace-is-timestamped"));
                     };
-                    let from = self.evaluated.map_or(0, |(count, _)| count).min(self.seen.len());
+                    let from = self
+                        .evaluated
+                        .map_or(0, |(count, _)| count)
+                        .min(self.seen.len());
                     let source = SeenTimestampedReadSource {
                         seen: &self.seen,
                         from,
@@ -3608,6 +3602,8 @@ impl<'a> ClauseState<'a> {
                         progress: *progress,
                         validated_prefix,
                         window,
+                        source_indices: None,
+                        effective_arrivals: None,
                     };
                     self.run_with_monitor_window_view(&cache.trace, self.seen.len(), &view, ctx)
                 } else {
@@ -6825,8 +6821,10 @@ mod tests {
             },
             validated_prefix: 0,
             window: &window,
+            source_indices: None,
+            effective_arrivals: None,
         };
-        let row = view.source.get(0).expect("one canonical row is present");
+        let row = view.get(0).expect("one canonical row is present");
         let expected = sample_index(0, Some(fingerprint));
 
         assert_eq!(row.authority, expected.authority);
@@ -7011,12 +7009,8 @@ mod tests {
         )
         .expect("a variant has a name");
         let enum_member = EnumMember::construct(variant, 1);
-        let decimal = Decimal::from_coefficient(
-            Integer::from(-1250_i64),
-            2,
-            ctx.bounds(),
-        )
-        .expect("the decimal is admitted");
+        let decimal = Decimal::from_coefficient(Integer::from(-1250_i64), 2, ctx.bounds())
+            .expect("the decimal is admitted");
         let values = [
             Value::Enum(enum_member),
             Value::Decimal(decimal),
