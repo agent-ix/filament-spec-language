@@ -759,9 +759,26 @@ fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
 }
 
 #[test]
-#[trace("FR-1070-AC-2")]
-fn lowered_action_preserves_the_checked_expression_refusal_locus() {
-    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
+#[trace("FR-1070-AC-1", "FR-1070-AC-2", "FR-1097-AC-9")]
+fn lowered_action_evaluates_a_checked_conditional_residual() {
+    #[derive(Default)]
+    struct ConditionalSink(Vec<NativeRank>);
+
+    impl SuccessorSink for ConditionalSink {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            if let ExpansionEvent::Enabled(step) = event {
+                self.0.push(step.choice());
+            }
+            Ok(())
+        }
+    }
+
     let fixture = integer_frame_fixture(
         2,
         "post Branch using v on M::Cell::advance { if self.x = 0 then true else false }",
@@ -769,11 +786,24 @@ fn lowered_action_preserves_the_checked_expression_refusal_locus() {
     let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
-            let error = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
-            assert!(
-                matches!(error, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
-                if matches!(locus.node, NativeIrNodeIdentity::Expression { .. }))
-            );
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+            let mut sink = ConditionalSink::default();
+            let summary = relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(summary.enabled && !summary.finding);
+            assert_eq!(sink.0, [NativeRank::Present(0)]);
         });
     };
     check(fixture.system());
@@ -976,6 +1006,7 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
 
     struct OptionalSink<'a> {
         parent: &'a Observation,
+        types: &'a TypeEnvironment,
         arguments: Vec<Option<String>>,
         labels: Vec<Arc<[u8]>>,
     }
@@ -1013,7 +1044,9 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
                 self.parent,
                 step.exact_arguments,
                 None,
-            );
+                self.types,
+                eval,
+            )?;
             let reference = match option.payload() {
                 None => {
                     assert!(origins.parameters.is_empty());
@@ -1069,6 +1102,7 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
             let observation =
                 crate::simulation::model::origin_custody_tests::observe(&system, &root);
             let mut sink = OptionalSink {
+                types: system.types,
                 parent: &observation,
                 arguments: Vec::new(),
                 labels: Vec::new(),

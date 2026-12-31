@@ -5,13 +5,17 @@ use std::ops::Deref;
 
 use ix_trace_rs::implements;
 
-use super::super::super::native_ir::{
-    NativeIrNodeIdentity, NativeIrUnsupported, NativeSourceLocus,
-};
+use super::super::super::domain::Space;
+pub(super) use super::super::super::native_ir::NativeIrUnsupported as Unsupported;
+use super::super::super::native_ir::{NativeIrNodeIdentity, NativeSourceLocus};
 use super::super::super::packed::checked_type_has_references;
 use super::*;
-use crate::value::action_frame::{self, FrameOperand, FrameScalar, TotalFrameAlternatives};
+use crate::value::action_frame::{
+    self, FrameComparison, FrameOperand, FrameScalar, TotalFrameAlternatives,
+};
 
+#[cfg(test)]
+mod surface_tests;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +25,77 @@ pub(super) struct LoweredFrame<'s> {
     delete_arguments: Vec<usize>,
     pub(super) narrow: bool,
     pub(super) alternatives: Option<TotalFrameAlternatives>,
+    pub(super) results: Option<frames::OrderedValues>,
+}
+
+pub(super) fn refusal(
+    application: &Application<'_>,
+    declaration: &DeclarationKey,
+    kind: Unsupported,
+) -> NativeIrExportError<ExpansionFailure> {
+    NativeIrExportError::Unsupported {
+        kind,
+        locus: NativeSourceLocus {
+            declaration: application.key.clone(),
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            artifact_id: None,
+            coordinates: None,
+        },
+    }
+}
+
+pub(super) fn decline_binding<T>(
+    system: &ModelSystem<'_>,
+    application: &Application<'_>,
+    parameter: Option<&str>,
+    lowered: bool,
+) -> Result<Option<T>, NativeIrExportError<ExpansionFailure>> {
+    if !lowered {
+        return Ok(None);
+    }
+    let declaration = parameter
+        .and_then(|name| {
+            system
+                .model
+                .operation_by_key(&application.key)?
+                .parameters
+                .iter()
+                .find(|parameter| {
+                    fsl_semantics::model::intake::member_identity_name(
+                        &application.key.node,
+                        &parameter.key.node,
+                    ) == Some(name)
+                })
+        })
+        .map_or(&application.key, |parameter| &parameter.key);
+    Err(refusal(
+        application,
+        declaration,
+        Unsupported::RequiresExplicitBound,
+    ))
+}
+
+pub(super) fn check_effects(
+    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<(), NativeIrExportError<ExpansionFailure>> {
+    for application in system.applications.values().flatten() {
+        for position in 0..application.declaration.parameters().len() {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            if system
+                .probabilistic
+                .support(application.declaring.clone(), &application.name, position)
+                .is_some()
+            {
+                return Err(refusal(
+                    application,
+                    &application.key,
+                    Unsupported::ProbabilisticEffect,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct FrameType<'s> {
@@ -40,7 +115,6 @@ pub(super) struct FrameField<'s> {
 enum FieldDomain {
     Fixed(Domain),
     Live,
-    Solved,
 }
 
 pub(super) enum FrameDomain<'a> {
@@ -66,8 +140,8 @@ impl<'s> LoweredFrame<'s> {
         application: &'s Application<'s>,
         receiver_type: &DeclarationKey,
         references: &[ObjectReference],
-        ctx: &EvalContext<'_>,
-    ) -> Result<Option<Self>, ExpansionFailure> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, NativeIrExportError<ExpansionFailure>> {
         let effect = application.declaration.effect();
         let creatable = system
             .creatable_types(effect, ctx.bounds(), ctx.builder())
@@ -126,11 +200,19 @@ impl<'s> LoweredFrame<'s> {
                 if !(initialize || modify || modify_receiver) {
                     continue;
                 }
-                let domain = match system.field_domain(key, field, references, ctx)? {
-                    None if narrow && frames::can_solve_without_domain(field) => {
-                        FieldDomain::Solved
+                let domain = match system.lowered_field_domain(key, field, references, ctx)? {
+                    None => {
+                        let kind = match loan_payload_type(&field.value_type) {
+                            ValueType::Float(ty)
+                                if ty.width() == filament_exact::IeeeWidth::Binary32 =>
+                            {
+                                Unsupported::Binary32
+                            }
+                            ValueType::Decimal(_) => Unsupported::ValueShape,
+                            _ => Unsupported::RequiresExplicitBound,
+                        };
+                        return Err(refusal(application, &field.key, kind));
                     }
-                    None => return Ok(None),
                     Some(_)
                         if checked_type_has_references(
                             &field.value_type,
@@ -163,13 +245,15 @@ impl<'s> LoweredFrame<'s> {
                 fields: writes,
             });
         }
-        Ok(Some(Self {
+        let results = result_constants(system, application, references, ctx)?;
+        Ok(Self {
             types,
             delete_receiver: effect.deletes_receiver,
             delete_arguments,
             narrow,
             alternatives,
-        }))
+            results,
+        })
     }
 
     pub(super) fn for_type(
@@ -196,13 +280,143 @@ impl<'s> LoweredFrame<'s> {
     }
 }
 
+fn result_constants(
+    system: &ModelSystem<'_>,
+    application: &Application<'_>,
+    references: &[ObjectReference],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<frames::OrderedValues>, NativeIrExportError<ExpansionFailure>> {
+    let Some(ty) = application.declaration.result() else {
+        return Ok(None);
+    };
+    let unsupported = || refusal(application, &application.key, Unsupported::OperationResult);
+    if !loan_type(ty, true) {
+        return Err(unsupported());
+    }
+    if let Some(domain) = system.value_domain(ty, references, ctx)? {
+        if domain.len(ctx).map_err(construction_stop)? <= frames::RESULT_ORDER_LIMIT {
+            return Ok(None);
+        }
+    }
+    let values = if let Some(package) = system.source_package() {
+        system.finite_native_result_values(
+            package,
+            &application.declaring,
+            &application.name,
+            ty,
+            ctx,
+        )?
+    } else {
+        package_result_constants(system, application, ty, ctx)?
+    };
+    if let Some(values) = values {
+        return Ok(Some(values.into_ordered(system.typing(), ctx)?));
+    }
+    if let Some(domain) = system.lowered_value_domain(ty, references, ctx)? {
+        if domain.len(ctx).map_err(construction_stop)? <= frames::RESULT_ORDER_LIMIT {
+            return Ok(None);
+        }
+    }
+    Err(unsupported())
+}
+
+fn package_result_constants(
+    system: &ModelSystem<'_>,
+    application: &Application<'_>,
+    result_type: &ValueType,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<frames::CandidateValues>, NativeIrExportError<ExpansionFailure>> {
+    use crate::value::plan_nodes::ReaderNode;
+
+    let Some(owner) = system.original_package_owner else {
+        return Ok(None);
+    };
+    for &index in &application.clauses.post {
+        let entry = &system.clauses.postconditions[index];
+        let clause = owner
+            .package()
+            .project_state_clause_with_types(
+                &entry.identity,
+                &entry.name,
+                system.types,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|failure| {
+                crate::value::selection_stop(&failure)
+                    .map(ExpansionFailure::from_stop)
+                    .map_or_else(
+                        || clause_refusal(application, entry),
+                        NativeIrExportError::Model,
+                    )
+            })?;
+        let Some((_, slot)) = clause
+            .parameters()
+            .iter()
+            .find(|(name, _)| name == "result")
+        else {
+            continue;
+        };
+        if let Some(values) = frames::finite_result_conjunct(
+            ReaderNode::root(clause.projection()),
+            *slot,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionFailure::from_stop)?
+        {
+            return Ok(Some(values));
+        }
+    }
+    Ok(None)
+}
+
+fn clause_refusal(
+    application: &Application<'_>,
+    entry: &super::super::super::ClauseInfo,
+) -> NativeIrExportError<ExpansionFailure> {
+    NativeIrExportError::Unsupported {
+        kind: Unsupported::OperationResult,
+        locus: NativeSourceLocus {
+            declaration: application.key.clone(),
+            node: NativeIrNodeIdentity::Clause(entry.identity.clone()),
+            artifact_id: None,
+            coordinates: None,
+        },
+    }
+}
+
 fn compile_alternatives(
     system: &ModelSystem<'_>,
     post: &[usize],
     ctx: &EvalContext<'_>,
 ) -> Result<Option<TotalFrameAlternatives>, ExpansionFailure> {
-    let [index] = post else { return Ok(None) };
-    let entry = &system.clauses.postconditions[*index];
+    let mut operation = None;
+    for index in post {
+        let entry = &system.clauses.postconditions[*index];
+        let Some(clause) = compile_clause_alternatives(system, entry, ctx)? else {
+            return Ok(None);
+        };
+        operation = if let Some(previous) = operation {
+            let Some(joined) = TotalFrameAlternatives::and(previous, clause, ctx.bounds())
+                .map_err(ExpansionFailure::from_stop)?
+            else {
+                return Ok(None);
+            };
+            Some(joined)
+        } else {
+            Some(clause)
+        };
+    }
+    Ok(operation)
+}
+
+fn compile_clause_alternatives(
+    system: &ModelSystem<'_>,
+    entry: &super::super::super::ClauseInfo,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<TotalFrameAlternatives>, ExpansionFailure> {
     if let Some(owner) = system.original_package_owner {
         let clause = match owner.package().project_state_clause_with_types(
             &entry.identity,
@@ -280,7 +494,7 @@ pub(super) fn check_literal_roots(
                 return NativeIrExportError::UnrepresentableLayout;
             };
             NativeIrExportError::Unsupported {
-                kind: NativeIrUnsupported::Expression,
+                kind: Unsupported::Expression,
                 locus: NativeSourceLocus {
                     declaration,
                     node: NativeIrNodeIdentity::Clause(entry.identity.clone()),
@@ -333,6 +547,21 @@ impl ArmRanks {
     }
 }
 
+#[derive(Clone, Copy)]
+enum BoundOperand {
+    Frozen(FrameScalar),
+    Write(usize),
+}
+
+impl BoundOperand {
+    fn value(self, assignments: &[Option<FrameScalar>]) -> Option<FrameScalar> {
+        match self {
+            Self::Frozen(value) => Some(value),
+            Self::Write(slot) => assignments[slot],
+        }
+    }
+}
+
 // Resolve a whole arm against the immutable predecessor and the actual
 // frame domains. An unsupported operand leaves the original frame intact.
 // A false arm contributes no ranks, and equal arms cannot duplicate a rank.
@@ -357,81 +586,120 @@ pub(super) fn solve_arms(
             },
         )
     };
-    let frozen = |operand: &FrameOperand| -> Result<Option<FrameScalar>, ExpansionFailure> {
-        match operand {
-            FrameOperand::Literal(value) => Ok(Some(*value)),
-            FrameOperand::Argument(slot) => Ok(invocation
+    let read_parent = |field: &StateField| -> Result<Option<FrameScalar>, ExpansionFailure> {
+        let id = layout
+            .field_id(&action.population, &action.receiver, &field.key)
+            .map_err(read_failure)?;
+        let field = layout.field(id).map_err(read_failure)?;
+        Ok(match layout.read(parent, &field).map_err(read_failure)? {
+            ValueRef::Bool(value) => Some(FrameScalar::Boolean(value)),
+            ValueRef::BoundedInteger { lower, offset } => lower
+                .to_i128()
+                .and_then(|lower| lower.checked_add(i128::from(offset)))
+                .map(FrameScalar::Integer),
+            ValueRef::Enumeration { ordinal, .. } => {
+                u32::try_from(ordinal).ok().map(FrameScalar::Enumeration)
+            }
+            ValueRef::Binary64Bits(bits) => Some(FrameScalar::Binary64(bits)),
+            _ => None,
+        })
+    };
+    let bind = |operand: &FrameOperand| -> Result<Option<BoundOperand>, ExpansionFailure> {
+        let frozen = match operand {
+            FrameOperand::Literal(value) => Some(*value),
+            FrameOperand::Argument(slot) => invocation
                 .arguments
                 .get(*slot)
-                .and_then(|(_, value)| FrameScalar::from_value(value))),
-            FrameOperand::Parent(field) => {
+                .and_then(|(_, value)| FrameScalar::from_value(value)),
+            FrameOperand::Parent(field) | FrameOperand::Post(field) => {
                 let Some(field) = resolve(field) else {
                     return Ok(None);
                 };
-                let id = layout
-                    .field_id(&action.population, &action.receiver, &field.key)
-                    .map_err(read_failure)?;
-                let field = layout.field(id).map_err(read_failure)?;
-                Ok(match layout.read(parent, &field).map_err(read_failure)? {
-                    ValueRef::Bool(value) => Some(FrameScalar::Boolean(value)),
-                    ValueRef::BoundedInteger { lower, offset } => lower
-                        .to_i128()
-                        .and_then(|lower| lower.checked_add(i128::from(offset)))
-                        .map(FrameScalar::Integer),
-                    _ => None,
-                })
+                if matches!(operand, FrameOperand::Post(_)) {
+                    if let Some(slot) = frame.dimensions.iter().position(|dimension| {
+                        *dimension.member.0 == action.population
+                            && *dimension.member.1 == action.receiver
+                            && dimension.field.key == field.key
+                    }) {
+                        if field.optional {
+                            return Ok(None);
+                        }
+                        return Ok(Some(BoundOperand::Write(slot)));
+                    }
+                }
+                read_parent(field)?
             }
-            FrameOperand::Post(_) => Ok(None),
-        }
+        };
+        Ok(frozen.map(BoundOperand::Frozen))
     };
-    // Bypass C1 writes for rejected ranks only when all candidate writes are
-    // fixed scalar fields on existing objects. A membership or reference
-    // check could otherwise precede the postcondition's rejection.
-    if layout.has_reference_fields()
-        || frame.dimensions.iter().any(|dimension| {
-            dimension.field.optional
-                || !matches!(&*dimension.values, Domain::Boolean | Domain::Int { .. })
-                || !matches!(dimension.allowed, frames::Allowed::All)
-        })
-    {
-        return Ok(None);
+    // Membership-preserving frames can reject ranks without opening C1
+    // when every reference-bearing field survives unchanged.
+    if layout.has_reference_fields() {
+        for dimension in frame.dimensions.iter() {
+            if checked_type_has_references(&dimension.field.value_type, system.types, ctx.bounds())
+                .map_err(read_failure)?
+            {
+                return Ok(None);
+            }
+        }
     }
     let mut solved = Vec::new();
     'arms: for arm in &alternatives.0 {
-        let mut ranks = Vec::new();
-        for (left, right) in arm {
+        let mut tests = Vec::new();
+        tests
+            .try_reserve_exact(arm.len())
+            .map_err(|_| allocation::<(BoundOperand, BoundOperand, FrameComparison)>())?;
+        for test in arm {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            let (field, value) = match (left, right) {
-                (FrameOperand::Post(field), operand) | (operand, FrameOperand::Post(field)) => {
-                    (field, operand)
-                }
-                _ => {
-                    let (Some(left), Some(right)) = (frozen(left)?, frozen(right)?) else {
-                        return Ok(None);
-                    };
-                    if left != right {
-                        continue 'arms;
+            let (Some(left), Some(right)) = (bind(&test.left)?, bind(&test.right)?) else {
+                return Ok(None);
+            };
+            tests.push((left, right, test.comparison));
+        }
+        let mut assignments = Vec::new();
+        assignments
+            .try_reserve_exact(frame.dimensions.len())
+            .map_err(|_| allocation::<Option<FrameScalar>>())?;
+        assignments.resize(frame.dimensions.len(), None);
+        // Propagate constants across simultaneous equalities. Components
+        // without an anchor remain exact residuals at the original ranks.
+        loop {
+            let mut changed = false;
+            for &(left, right, comparison) in &tests {
+                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                let assign = matches!(comparison, FrameComparison::Equal(true));
+                match (left.value(&assignments), right.value(&assignments)) {
+                    (Some(lhs), Some(rhs)) => match comparison.accepts(lhs, rhs) {
+                        Some(false) => continue 'arms,
+                        Some(true) => {}
+                        None => return Ok(None),
+                    },
+                    (Some(value), None) if assign => {
+                        if let BoundOperand::Write(slot) = right {
+                            assignments[slot] = Some(value);
+                            changed = true;
+                        }
                     }
-                    continue;
+                    (None, Some(value)) if assign => {
+                        if let BoundOperand::Write(slot) = left {
+                            assignments[slot] = Some(value);
+                            changed = true;
+                        }
+                    }
+                    _ => {}
                 }
-            };
-            let Some(field) = resolve(field) else {
-                return Ok(None);
-            };
-            let Some((slot, dimension)) =
-                frame.dimensions.iter().enumerate().find(|(_, dimension)| {
-                    *dimension.member.0 == action.population
-                        && *dimension.member.1 == action.receiver
-                        && dimension.field.key == field.key
-                })
-            else {
-                return Ok(None);
-            };
-            let Some(value) = frozen(value)? else {
-                return Ok(None);
-            };
-            let rank = match (&*dimension.values, value) {
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut ranks = Vec::new();
+        for (slot, value) in assignments.into_iter().enumerate() {
+            let Some(value) = value else { continue };
+            let dimension = &frame.dimensions[slot];
+            let domain_rank = match (&*dimension.values, value) {
                 (Domain::Boolean, FrameScalar::Boolean(value)) => u128::from(value),
+                (Domain::Binary64, FrameScalar::Binary64(bits)) => u128::from(bits),
                 (Domain::Int { lower, len }, FrameScalar::Integer(value)) => {
                     let Some(lower) = lower.to_i128() else {
                         return Ok(None);
@@ -441,7 +709,40 @@ pub(super) fn solve_arms(
                     }
                     value.abs_diff(lower)
                 }
+                (Domain::Listed(values), value) => {
+                    let Some(index) = values
+                        .iter()
+                        .position(|candidate| FrameScalar::from_value(candidate) == Some(value))
+                    else {
+                        continue 'arms;
+                    };
+                    index as u128
+                }
+                (Domain::Space(space), FrameScalar::Enumeration(rank)) => {
+                    let Space::Enum(values) = &**space else {
+                        return Ok(None);
+                    };
+                    let Some(index) = values.iter().position(|candidate| {
+                        FrameScalar::from_value(candidate) == Some(FrameScalar::Enumeration(rank))
+                    }) else {
+                        continue 'arms;
+                    };
+                    index as u128
+                }
                 _ => return Ok(None),
+            };
+            let rank = match &dimension.allowed {
+                frames::Allowed::All => Some(domain_rank),
+                frames::Allowed::Range { start, len } => {
+                    domain_rank.checked_sub(*start).filter(|rank| rank < len)
+                }
+                frames::Allowed::Listed(ranks) => ranks
+                    .iter()
+                    .position(|rank| *rank == domain_rank)
+                    .map(|rank| rank as u128),
+            };
+            let Some(rank) = rank.filter(|rank| *rank < frame.radices[slot]) else {
+                continue 'arms;
             };
             ranks
                 .try_reserve(1)
@@ -484,8 +785,7 @@ impl FrameField<'_> {
                 let allowed = frames::allowed_write(domain, self.field, targets, created, scope)?;
                 return Ok((FrameDomain::Fixed(domain), allowed));
             }
-            FieldDomain::Live => system.field_domain(key, self.field, references, ctx)?,
-            FieldDomain::Solved => None,
+            FieldDomain::Live => system.lowered_field_domain(key, self.field, references, ctx)?,
         };
         let (domain, allowed) = frames::narrow_write(domain, self.field, targets, created, scope)?;
         Ok((FrameDomain::Selected(domain), allowed))

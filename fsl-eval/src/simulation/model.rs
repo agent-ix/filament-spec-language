@@ -14,8 +14,8 @@
 //! [`ModelSystem::actions`] and [`ModelSystem::weighted_steps`] give the
 //! probabilistic structure of a state's successors.
 
-mod admission_failure;
 mod action;
+mod admission_failure;
 pub use action::{BoundActionRef, BoundOperationClause};
 mod application;
 pub(super) use admission_failure::fault;
@@ -57,9 +57,9 @@ mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 pub use frames::CandidateValues;
+mod borrowed_relation;
 mod initial_domain;
 mod input;
-mod borrowed_relation;
 pub(super) use borrowed_relation::StagedStep;
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedRelation, CanonicalKeyProjection, NativeScalarRelation,
@@ -152,8 +152,7 @@ pub use model_based_test::{
     read_prepared_tick_plan_clause, run_model_based_state_invariant,
     run_model_based_state_invariant_with_value_bits, run_model_based_test,
     run_model_based_test_in_model, run_model_based_test_with_evidence_mode,
-    run_model_based_test_with_guided,
-    run_model_based_test_with_system,
+    run_model_based_test_with_guided, run_model_based_test_with_system,
     run_model_based_test_with_value_bits, ClauseReading, ModelBasedAssignedValue,
     ModelBasedCaseProvenance, ModelBasedContractEvidence, ModelBasedCounterexample,
     ModelBasedCoverage, ModelBasedFirstValueBoundCut, ModelBasedPartitionCoverage,
@@ -407,12 +406,12 @@ pub use letters::{
     ClauseLetters, ClauseSource, DecisiveObservation, LettersPreparationError, LettersRefusal,
     PreparedClauseLetters,
 };
+pub use predicate::DirectRowPredicate;
 pub use probabilistic::{
     draw_weights, same_rewards, same_values, Action, Draw, NotMarkov, ScheduledIdentity,
     TransitionId, UndecidedSuccessor, Unsteppable, WeightedStep,
 };
 pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
-pub use predicate::DirectRowPredicate;
 pub use state_predicate::PredicateReading;
 pub use symbolic::{
     CheckedPossibleRelation, ParameterValues, ResultValues, SymbolicObject, SymbolicOperation,
@@ -2859,6 +2858,28 @@ impl<'a> ModelSystem<'a> {
         selectors: Option<&domain::ClockSelectorMaxima>,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_field_domain(type_key, field, references, selectors, false, ctx)
+    }
+
+    fn lowered_field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_field_domain(type_key, field, references, None, true, ctx)
+    }
+
+    fn action_field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        lowered: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
         // A map's keys come from typed state input. A frame cannot enumerate
         // replacements for a clock-bearing map as if it were a bare count.
         if clock_size::selected_map(&self.clock_size_places, &field.key) {
@@ -2878,15 +2899,16 @@ impl<'a> ModelSystem<'a> {
                 let range = range
                     .checked_copy(ctx.bounds(), ctx.builder())
                     .map_err(ExpansionFailure::from_stop)?;
-                return self.value_domain_with_clock_selectors(
+                return self.action_value_domain(
                     &ValueType::Int(range),
                     references,
                     selectors,
+                    lowered,
                     ctx,
                 );
             }
         }
-        self.value_domain_with_clock_selectors(&field.value_type, references, selectors, ctx)
+        self.action_value_domain(&field.value_type, references, selectors, lowered, ctx)
     }
 
     /// The FSpec FR-331 member domain key of `field` of an object of
@@ -4275,12 +4297,8 @@ impl<'a> ModelSystem<'a> {
             .as_ref()
             .map_err(|_| fault("terminal-nodes-resolve"))?;
         let mut clauses = Self::clauses_of(&input.state_clauses, bounds, storage)?;
-        clauses.invariant_receivers = predicate::InvariantReceivers::prepare(
-            &clauses.invariants,
-            types,
-            bounds,
-            storage,
-        )?;
+        clauses.invariant_receivers =
+            predicate::InvariantReceivers::prepare(&clauses.invariants, types, bounds, storage)?;
         let probabilistic = probabilistic::Tables::of(
             input.probabilistic,
             input.source_probabilistic,
@@ -4703,9 +4721,9 @@ impl<'a> ModelSystem<'a> {
                                             Error::Model(ExpansionFailure::from_stop(stop))
                                         })?;
                                     let copy =
-                                        integer.checked_copy(ctx.bounds()).map_err(
-                                            |stop| Error::Model(ExpansionFailure::from_stop(stop)),
-                                        )?;
+                                        integer.checked_copy(ctx.bounds()).map_err(|stop| {
+                                            Error::Model(ExpansionFailure::from_stop(stop))
+                                        })?;
                                     Ok((text.as_str().to_owned(), Arc::new(copy)))
                                 },
                                 meter,
@@ -6218,6 +6236,26 @@ impl<'a> ModelSystem<'a> {
         selectors: Option<&domain::ClockSelectorMaxima>,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_value_domain(value_type, objects, selectors, false, ctx)
+    }
+
+    fn lowered_value_domain(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_value_domain(value_type, objects, None, true, ctx)
+    }
+
+    fn action_value_domain(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        lowered: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
         let Some(clock_references) = self.clock_references_for(value_type, selectors, ctx)? else {
             return Ok(None);
         };
@@ -6230,7 +6268,12 @@ impl<'a> ModelSystem<'a> {
         };
         let references = domain::ReferenceDomains::plain(objects, &clock_references, ctx)
             .with_tester_quantities(self.tester_quantities());
-        domain::Domain::of_bounded_with_references(
+        let construct = if lowered {
+            domain::Domain::of_bounded_for_lowered_action
+        } else {
+            domain::Domain::of_bounded_with_references
+        };
+        construct(
             value_type,
             &references,
             self.types,
@@ -6505,10 +6548,8 @@ impl<'a> ModelSystem<'a> {
                 // read whole.
                 ValueType::Boolean
             } else if matches!(&value_type, ValueType::Integer) && size_bits > 0 {
-                let power = Integer::from(2_u64).pow(
-                    &Integer::from(u64::from(size_bits)),
-                    bounds,
-                )?;
+                let power =
+                    Integer::from(2_u64).pow(&Integer::from(u64::from(size_bits)), bounds)?;
                 let extent =
                     integer_arithmetic(IntegerArithmetic::Subtract(&power, &Integer::one()), ctx)?;
                 let lower = integer_arithmetic(IntegerArithmetic::Negate(&extent), ctx)?;

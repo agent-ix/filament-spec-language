@@ -112,7 +112,29 @@ impl<'m> ModelSystem<'m> {
 
     /// Prepare the same C3 relation with compiled frame programs and the
     /// checked predicate evaluator. This entry does not select a search route.
-    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    ///
+    /// The producer binds finite typed invocation arguments, receiver and
+    /// membership effects, and the writable C1 field domains. Finite domains
+    /// include Boolean, bounded integer, enum, reference, optional, record,
+    /// tuple, union, bounded collection and bounded map values, and all
+    /// Binary64 bit patterns. Results use the ordinary typed order over a
+    /// finite domain or checked finite result constants.
+    ///
+    /// The guarded frame program resolves total assignments over supported
+    /// checked atoms. The checked evaluator handles other expressions,
+    /// including partial guards and postconditions, against the borrowed
+    /// predecessor and candidate rows. Candidate positions and origin
+    /// custody are retained through canonical C3 emission.
+    ///
+    /// `RequiresExplicitBound` identifies an unrepresentable invocation or a
+    /// write without a finite domain. Binary32 and Decimal writes without a
+    /// finite domain refuse with `Binary32` and `ValueShape`, respectively.
+    /// Write refusals identify the checked field in its operation. A result
+    /// without a supported finite domain or checked constants refuses with
+    /// `OperationResult` at the operation. `ProbabilisticEffect` identifies
+    /// the operation and `RelationshipExtent` identifies the relationship.
+    /// The same C1 layout eligibility and original evaluation stops apply.
+    #[implements("FR-1070-AC-1", "FR-1070-AC-5", "FR-1097-AC-9")]
     pub fn borrowed_relation_with_lowered_actions<'s>(
         &'s self,
         root: &ModelSimState,
@@ -153,6 +175,22 @@ impl<'m> ModelSystem<'m> {
             .clone();
         if root_anchor.kind != super::AnchorKind::Initialization {
             return Ok(None);
+        }
+        if lower_actions {
+            if let Some(extent) = root.state().extents.first() {
+                let declaration = extent.relationship.clone();
+                return Err(NativeIrExportError::Unsupported {
+                    kind: super::native_ir::NativeIrUnsupported::RelationshipExtent,
+                    locus: super::native_ir::NativeSourceLocus {
+                        node: super::native_ir::NativeIrNodeIdentity::Declaration(
+                            declaration.clone(),
+                        ),
+                        declaration,
+                        artifact_id: None,
+                        coordinates: None,
+                    },
+                });
+            }
         }
         let Some(layout) = self
             .packed_layout(ctx)
@@ -211,12 +249,8 @@ impl<'m> ModelSystem<'m> {
             else {
                 return Ok(None);
             };
-            if lower_actions
-                && !actions
-                    .lower_frames(self, &layout, ctx)
-                    .map_err(NativeIrExportError::Model)?
-            {
-                return Ok(None);
+            if lower_actions {
+                actions.lower_frames(self, &layout, ctx)?;
             }
             Some(actions)
         };
@@ -489,7 +523,7 @@ impl BorrowedRelation<'_, '_> {
         let (binding, parent, visit, row) = context.relation.ok_or_else(|| stop(BROKEN))?;
         let index = choice
             .occurrence
-            .index_in(binding, parent)
+            .position_in(binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
         if binding != self.binding
             || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
@@ -541,10 +575,10 @@ impl BorrowedRelation<'_, '_> {
         ctx: &EvalContext<'_>,
     ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
         let index = occurrence
-            .index_in(self.binding, parent)
+            .position_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
         if let Some(optimized) = &self.optimized {
-            return optimized.label(index, ctx);
+            return optimized.label(usize::try_from(index).map_err(|_| stop(BROKEN))?, ctx);
         }
         self.general
             .as_ref()

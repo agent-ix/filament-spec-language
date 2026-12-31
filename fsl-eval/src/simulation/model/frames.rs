@@ -84,18 +84,18 @@ struct ResultOrderEntry {
 
 /// The sorted result entries and the storage admission for their backing array.
 #[derive(Debug)]
-struct OrderedValues {
+pub(super) struct OrderedValues {
     inline: [Option<Value>; 4],
     inline_len: usize,
     entries: Vec<ResultOrderEntry>,
 }
 
 impl OrderedValues {
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.inline_len + self.entries.len()
     }
 
-    fn get(&self, index: usize) -> Option<&Value> {
+    pub(super) fn get(&self, index: usize) -> Option<&Value> {
         if index < self.inline_len {
             self.inline[index].as_ref()
         } else {
@@ -114,6 +114,18 @@ pub struct CandidateValues {
 }
 
 impl CandidateValues {
+    pub(super) fn into_ordered(
+        self,
+        typing: Typing<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<OrderedValues, ExpansionFailure> {
+        order_result_candidates(
+            self.inline.into_iter().flatten().chain(self.values),
+            typing,
+            ctx,
+        )
+    }
+
     /// Number of retained finite candidates.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -386,6 +398,29 @@ fn result_key_hash(bytes: &[u8]) -> u64 {
 enum OrderedResults {
     Ordinary(OrderedValues),
     Diagnostic(Box<Domain>, Vec<u128>),
+}
+
+#[implements("FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
+pub(super) fn ordered_domain_results(
+    domain: &Domain,
+    typing: Typing<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<OrderedValues, ExpansionFailure> {
+    let count = domain.len(ctx).map_err(construction_stop)?;
+    if count > RESULT_ORDER_LIMIT {
+        return Err(stop(EXHAUSTED));
+    }
+    let mut candidates = CandidateBuffer::new();
+    for index in 0..count {
+        let candidate = domain
+            .nth(index, ctx)
+            .map_err(construction_stop)?
+            .ok_or_else(|| stop(BROKEN))?;
+        candidates
+            .push(candidate)
+            .map_err(ExpansionFailure::from_stop)?;
+    }
+    candidates.finish().into_ordered(typing, ctx)
 }
 
 #[implements("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
@@ -1086,7 +1121,8 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
         };
         values.push(value)?;
     }
-    Ok((!values.values.is_empty()).then_some(values.finish()))
+    let values = values.finish();
+    Ok((!values.is_empty()).then_some(values))
 }
 
 /// The stop a refused native allocation of `count` values of `T` reports.
@@ -2708,7 +2744,31 @@ impl Allowed {
                             positions.push(index);
                         }
                     }
+                    (None, Value::Float(value)) if matches!(domain, Domain::Binary64) => {
+                        if value.width() == filament_exact::IeeeWidth::Binary64 {
+                            let bits = value.bits();
+                            narrowing_room(scope, &mut positions, 2)?;
+                            if bits & float_magnitude_mask(value.width()) == 0 {
+                                // Numeric equality admits both tagged zero values. Keep
+                                // the underlying domain's raw-rank order.
+                                positions.extend([0, 1_u128 << 63]);
+                            } else {
+                                positions.push(u128::from(bits));
+                            }
+                        }
+                    }
                     (None, _) => {
+                        if let NarrowScope::LoweredRows(ctx, candidate_limit) = scope {
+                            if let Some(positions) = domain
+                                .lowered_equality_ranks(equal, ctx)
+                                .map_err(construction_stop)?
+                            {
+                                return Ok(Some(Self::Listed(positions)));
+                            }
+                            if scope.domain_len(domain)? > u128::from(*candidate_limit) {
+                                return Ok(None);
+                            }
+                        }
                         // An ordinary walk has no diagnostic constructor: its
                         // domain is counted under its own context.
                         let length = scope.domain_len(domain)?;
@@ -2948,13 +3008,14 @@ fn narrowing_room<T>(
 pub(super) enum NarrowScope<'a, 's, 'w, 'c> {
     Walk(&'a Walk<'s, 'w, 'c>),
     Rows(&'a EvalContext<'c>),
+    LoweredRows(&'a EvalContext<'c>, u64),
 }
 
 impl NarrowScope<'_, '_, '_, '_> {
     fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
         match self {
             Self::Walk(walk) => step(&walk.ctx()),
-            Self::Rows(ctx) => step(ctx),
+            Self::Rows(ctx) | Self::LoweredRows(ctx, _) => step(ctx),
         }
     }
 
@@ -4168,12 +4229,7 @@ impl Run<'_, '_, '_, '_> {
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
-            let CandidateValues { inline, values, .. } = values;
-            let values = order_result_candidates(
-                inline.into_iter().flatten().chain(values),
-                self.walk.system.typing(),
-                &self.walk.ctx(),
-            )?;
+            let values = values.into_ordered(self.walk.system.typing(), &self.walk.ctx())?;
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -4186,30 +4242,7 @@ impl Run<'_, '_, '_, '_> {
             let order = self.walk.diagnostic_result_order(&domain, count)?;
             return Ok(Some(OrderedResults::Diagnostic(Box::new(domain), order)));
         }
-        let count = domain.len(&self.walk.ctx()).map_err(construction_stop)?;
-        if count > RESULT_ORDER_LIMIT {
-            return Err(stop(EXHAUSTED));
-        }
-        let mut candidates = CandidateBuffer::new();
-        for index in 0..count {
-            let candidate = domain
-                .nth(index, &self.walk.ctx())
-                .map_err(construction_stop)?
-                .ok_or_else(|| stop(BROKEN))?;
-            candidates
-                .push(candidate)
-                .map_err(ExpansionFailure::from_stop)?;
-        }
-        let CandidateValues {
-            inline,
-            values: rest,
-            ..
-        } = candidates.finish();
-        let values = order_result_candidates(
-            inline.into_iter().flatten().chain(rest),
-            self.walk.system.typing(),
-            &self.walk.ctx(),
-        )?;
+        let values = ordered_domain_results(&domain, self.walk.system.typing(), &self.walk.ctx())?;
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
