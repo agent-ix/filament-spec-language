@@ -2641,6 +2641,40 @@ mod frontier_payload_tests {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    #[trace("FR-126-AC-34", "FR-126-AC-35")]
+    fn retained_graph_canonical_key_read_preserves_injected_spill_cause() {
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
+        let system = Chain(Arc::new(AtomicUsize::new(0)));
+        let mut exploration = retain_with_fingerprint(
+            &system,
+            RetainConfig {
+                limits: ExplorationLimits::default(),
+                identity: IdentityLimits::default(),
+                max_depth: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: Some(1024),
+            },
+            || false,
+            None,
+            &mut ctx,
+        )
+        .unwrap();
+        let id = exploration.graph.id_at(0).unwrap();
+        fsl_replay_base::model_check::spill::inject_failure_once("seen-set", "read");
+        let error = exploration.graph.canonical_key(id).unwrap_err();
+        assert!(error.storage.is_some_and(|storage| {
+            storage.store == "seen-set"
+                && storage.operation == "read"
+                && storage.category == "other"
+                && storage.segment.is_some()
+                && storage.requested_bytes.is_none()
+        }));
+        exploration.graph.close_storage().unwrap();
+    }
+
     #[test]
     #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
     fn retained_graph_order_matches_sparse_dense_collision_and_spill_backends() {

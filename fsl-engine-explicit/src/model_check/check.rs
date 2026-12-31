@@ -2703,9 +2703,9 @@ mod native_scalar_contract_tests {
                 fsl_eval_kernel::exact_key_index::ExactKeyStorageFailure {
                     store: "seen-set",
                     operation,
-                    category: "io",
+                    category: "invalid-data",
                     segment: Some(2),
-                    requested_bytes: None,
+                    requested_bytes: Some(77),
                 },
             ));
             assert!(matches!(
@@ -2713,8 +2713,9 @@ mod native_scalar_contract_tests {
                 ModelCheckRefusal::SpillStorage(error)
                     if error.store == "seen-set"
                         && error.operation == operation
-                        && error.category == "io"
+                        && error.category == "invalid-data"
                         && error.segment == Some(2)
+                        && error.requested_bytes == Some(77)
             ));
         }
     }
@@ -4625,7 +4626,7 @@ thread_local! {
 type DiscoveryObserver = fn(&[u8], usize, Option<usize>, usize);
 
 #[cfg(test)]
-type StoreMeasurementObserver = fn(usize, usize, usize, usize, usize);
+type StoreMeasurementObserver = (usize, fn(usize, usize, usize, usize, usize));
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -7659,7 +7660,9 @@ where
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
-        if let Some(observe) = observe {
+        if let Some((max_states, observe)) =
+            observe.filter(|(max_states, _)| *max_states == self.limits.limits.max_states)
+        {
             observe(
                 self.nodes.len(),
                 self.product_store.index_capacity(),

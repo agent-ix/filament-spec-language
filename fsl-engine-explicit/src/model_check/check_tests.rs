@@ -133,7 +133,7 @@ mod worker_determinism_tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
-        observe_store_measurements_for_test(Some(observe_en1_resident_checkpoint));
+        observe_store_measurements_for_test(Some((524_289, observe_en1_resident_checkpoint)));
         let outcome = with_ctx(|ctx| {
             check_model(
                 ModelCheckRequest {
@@ -156,10 +156,12 @@ mod worker_determinism_tests {
         });
         observe_store_measurements_for_test(None);
         let outcome = outcome.expect("the integrated EN-1 request reaches the state bound");
-        assert!(
-            matches!(outcome, ModelCheckOutcome::Stopped { .. }),
-            "{outcome:?}"
-        );
+        let ModelCheckOutcome::Stopped { stop, .. } = outcome else {
+            panic!("the ordinary ProductSearch route must stop at its state bound: {outcome:?}");
+        };
+        assert_eq!(stop.setting, Some(fsl_foundation::Setting::ModelCheckMaxStates));
+        assert_eq!(stop.bound, Some(524_289));
+        assert_eq!(stop.needed, None);
         let checkpoints = EN1_RESIDENT_CHECKPOINTS
             .get_or_init(|| Mutex::new(Vec::new()))
             .lock()

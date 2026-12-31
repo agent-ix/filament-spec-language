@@ -240,7 +240,7 @@ where
     }
     let mut header = [0_u8; 26];
     file.read_exact_at(&mut header, offset)
-        .map_err(|_| spill_key_read_error(Some(0), "io"))?;
+        .map_err(|error| spill_key_read_error(Some(0), error))?;
     let (magic, encoded_len) = header.split_at(MAGIC.len());
     if magic != MAGIC {
         return Err(StoreError::new(StoreErrorCode::KeyMismatch));
@@ -258,14 +258,19 @@ where
         .ok_or_else(|| spill_key_read_error(Some(0), "corrupt"))?;
     StateKey::from_file_range(file, model_offset, model_len)
         .map(Some)
-        .map_err(|_| spill_key_read_error(Some(0), "io"))
+        .map_err(|error| spill_key_read_error(Some(0), error))
 }
 
-fn spill_key_read_error(segment: Option<u64>, category: &'static str) -> StoreError {
+fn spill_key_read_error(segment: Option<u64>, error: std::io::Error) -> StoreError {
     StoreError::storage(ExactKeyStorageFailure {
         store: "seen-set",
         operation: "read",
-        category,
+        category: match error.kind() {
+            std::io::ErrorKind::PermissionDenied => "permission-denied",
+            std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => "invalid-data",
+            std::io::ErrorKind::StorageFull => "no-space",
+            _ => "other",
+        },
         segment,
         requested_bytes: None,
     })
@@ -542,7 +547,9 @@ mod tests {
                 super::super::ModelCheckRefusal::SpillStorage(error)
                     if error.store == "seen-set"
                         && error.operation == "read"
+                        && error.category == "other"
                         && error.segment == Some(1)
+                        && error.requested_bytes.is_none()
             ));
         }
         assert_eq!(
@@ -556,5 +563,38 @@ mod tests {
             .expect("spill keys keep file-backed references");
         spilled.close().unwrap();
         assert_eq!(model_key_ref.as_bytes(), b"same-model");
+    }
+
+    #[test]
+    #[trace("FR-126-AC-35")]
+    fn truncated_persistent_product_header_keeps_invalid_data_category() {
+        let key = ProductKeyView::new((b"model", &[], 0, &[]), None);
+        let mut store = ExactStateStore::with_backend(
+            1,
+            fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
+        );
+        let Insertion::New(id) = store
+            .discover_root_bytes(&key, || Ok(retain_key(&key).expect("valid product key")))
+            .unwrap()
+        else {
+            panic!("the spill control inserts a root");
+        };
+        let (file, offset, _) = store
+            .retained_file_range(id)
+            .unwrap()
+            .expect("spill-backed root has a file range");
+        let truncated_len = offset + (b"FSL-product-key-v1".len() + 8) as u64 - 1;
+        file.set_len(truncated_len).unwrap();
+        let error = retained_model_key_ref(&store, id).expect_err("truncated header is rejected");
+        assert!(matches!(
+            error.storage.as_ref(),
+            Some(ExactKeyStorageFailure {
+                store: "seen-set",
+                operation: "read",
+                category: "invalid-data",
+                segment: Some(0),
+                ..
+            })
+        ));
     }
 }

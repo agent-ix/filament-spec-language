@@ -101,14 +101,24 @@ fn spill_memory_backend_uses_shared_exact_index_for_full_collision_checks() {
 
 #[test]
 #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
-fn spilled_key_ranges_share_one_open_segment_handle() {
+fn many_spilled_key_ranges_share_one_open_segment_handle() {
     let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
-    backend.insert(b"first key".to_vec(), 0).unwrap();
-    backend.insert(b"second key".to_vec(), 1).unwrap();
-    let first = backend.retained_file_range(0).unwrap().unwrap();
-    let second = backend.retained_file_range(1).unwrap().unwrap();
-    assert!(Arc::ptr_eq(&first.0, &second.0));
-    assert_eq!((first.2, second.2), (9, 10));
+    const KEYS: usize = 4_096;
+    for handle in 0..KEYS {
+        let mut key = Vec::with_capacity(1_024);
+        key.extend_from_slice(&handle.to_le_bytes());
+        key.resize(1_024, (handle % 251) as u8);
+        backend.insert(key, handle).unwrap();
+    }
+    let ranges = (0..KEYS)
+        .map(|handle| backend.retained_file_range(handle).unwrap().unwrap())
+        .collect::<Vec<_>>();
+    assert!(ranges
+        .iter()
+        .all(|range| Arc::ptr_eq(&ranges[0].0, &range.0)));
+    assert_eq!(Arc::strong_count(&ranges[0].0), KEYS + 1);
+    assert_eq!(ranges[0].2, 1_024);
+    assert_eq!(ranges[KEYS - 1].2, 1_024);
     backend.close().unwrap();
 }
 
@@ -409,7 +419,7 @@ fn colliding_index_records_do_not_coalesce_distinct_keys() {
     let query = b"second";
     let hash = Identity::<[u8]>::Bytes(query).hash().unwrap();
     let offset = append_seen_key(
-        seen.key_segment.as_mut().unwrap(),
+        seen.key_segment_writer.as_mut().unwrap(),
         &Identity::<[u8]>::Bytes(b"first!"),
         0,
     )
