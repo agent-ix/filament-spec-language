@@ -517,6 +517,23 @@ pub(super) fn run<'item>(
         };
     }
     let ordinary_exact = ordinary_complete && interval.is_none();
+    if ordinary_complete && claim.fairness().is_empty() {
+        if let Some((lower, upper, precision_bits)) = &interval {
+            let basis = ordinary_measure_interval_basis(
+                claim,
+                &product,
+                (lower, upper, *precision_bits),
+                binding.as_ref(),
+                optimization,
+                exec,
+            );
+            match basis {
+                Ok(Some(basis)) => return ordinary::proof(basis, &system, exec),
+                Ok(None) => {}
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+            }
+        }
+    }
     if ordinary_exact && steps_or_reward_quantile && kind == MeasurePayoffKind::Satisfied {
         let denominator = match activation_values(
             &system,
@@ -978,6 +995,103 @@ pub(super) fn run<'item>(
         cancel,
         exec,
     )
+}
+
+/// Read the complete backward-induction enclosure at its admitted root.
+/// A strict shifted quantile needs an upper endpoint strictly below zero.
+#[implements("FR-1042-AC-31", "FR-1043-AC-5", "FR-203-AC-24")]
+fn ordinary_measure_interval_basis(
+    claim: fsl_replay::ClaimRef<'_>,
+    product: &ProbProduct,
+    (lower, upper, precision_bits): (&[Dyadic], &[Dyadic], u32),
+    binding: Option<&fsl_replay::ClaimBinding>,
+    optimization: ProbabilityObjective,
+    exec: &ItemExec<'_>,
+) -> Result<Option<fsl_replay::ProofBasis>, ProbabilityDocumentError> {
+    let Some((initial, instance, root)) = single_initial(&product.initial) else {
+        return Ok(None);
+    };
+    if *initial != 0
+        || lower.len() != product.states.len()
+        || upper.len() != product.states.len()
+        || instance.as_ref() != binding.map(|binding| &binding.instance)
+        || product
+            .states
+            .get(root.index())
+            .is_none_or(|key| key.binding != *instance || key.activation_binding.is_some())
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let lower = lower[root.index()]
+        .rational(exec)
+        .map_err(|error| induction_failure(error, exec.cancel()))?;
+    let upper = upper[root.index()]
+        .rational(exec)
+        .map_err(|error| induction_failure(error, exec.cancel()))?;
+    if exec.cmp(&lower, &upper).map_err(arithmetic_error)?.is_gt() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let holds = match &claim.form() {
+        ProbForm::MeanOfFraction {
+            bound: Bound::AtLeast(threshold),
+            ..
+        } => !exec
+            .cmp(&lower, threshold)
+            .map_err(arithmetic_error)?
+            .is_lt(),
+        ProbForm::MeanOfFraction {
+            bound: Bound::AtMost(threshold),
+            ..
+        } => !exec
+            .cmp(&upper, threshold)
+            .map_err(arithmetic_error)?
+            .is_gt(),
+        ProbForm::Quantile {
+            threshold: Bound::AtLeast(_),
+            ..
+        } => upper.numerator().is_negative(),
+        ProbForm::Quantile {
+            threshold: Bound::AtMost(_),
+            ..
+        } => !lower.numerator().is_negative(),
+        _ => return Ok(None),
+    };
+    if !holds {
+        return Ok(None);
+    }
+    let retain = |value: &Rational| {
+        let value = arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?;
+        exec.kernel(fsl_replay::ExactRational::new(
+            value,
+            exec.bounds(),
+            exec.storage(),
+        ))
+        .map_err(arithmetic_error)
+    };
+    let extremum = match optimization {
+        ProbabilityObjective::Minimum => Some(Extremum::Min),
+        ProbabilityObjective::Maximum => Some(Extremum::Max),
+        _ => None,
+    };
+    let upper_bound = || retain(&upper).map(fsl_replay::ExactBound::Finite);
+    let entry = fsl_replay::ExactEntry {
+        initial: *initial,
+        binding: binding.map(|binding| binding.reference.clone()),
+        instance: None,
+        value: fsl_replay::ExactOrBounds::Bounds {
+            lower: retain(&lower)?,
+            upper: upper_bound()?,
+        },
+        extremum,
+    };
+    Ok(Some(fsl_replay::ProofBasis::ValueBounds {
+        lower: retain(&lower)?,
+        upper: upper_bound()?,
+        method: fsl_replay::BoundsMethod::BackwardInduction { precision_bits },
+        exploration: fsl_replay::BoundsExploration::Complete,
+        entries: vec![entry],
+        reductions: Vec::new(),
+    }))
 }
 
 /// The lower completion retained each omitted edge's mass at the least

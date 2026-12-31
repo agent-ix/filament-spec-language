@@ -155,13 +155,20 @@ fn settle_with_evidence(
     limits: ModelCheckLimits,
     mode: EvidenceMode,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
+    settle_request_with_evidence(world.request(claim, limits), mode)
+}
+
+fn settle_request_with_evidence(
+    request: fsl_analyze::exact_probabilistic::ProductRequest<'_>,
+    mode: EvidenceMode,
+) -> fsl_analyze::analyze::AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let item = fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
         RequestIndex::new(0),
-        world.request(claim, limits),
+        request,
         crate::route::value_limits(),
         mode,
     );

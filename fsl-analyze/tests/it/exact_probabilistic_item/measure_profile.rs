@@ -319,6 +319,55 @@ fn comparison_event_and_fraction_mean_use_distinct_exact_payoffs() {
     );
 }
 
+#[trace("FR-1042-AC-31", "FR-1043-AC-5", "FR-203-AC-24")]
+#[test]
+fn ordinary_measure_bounds_retain_the_checked_enclosures_without_document_bytes() {
+    let world = World::new(&retry(
+        &(claim(
+            "Mean",
+            "Steady",
+            "mean of (fraction holds(m.delivered) over [0,2]) >= rational(2,5)",
+        ) + &claim(
+            "Closed",
+            "every scheduler",
+            "quantile rational(1,3) of (steps from holds(true) until holds(m.delivered) within 4) <= 2",
+        ) + &claim(
+            "Strict",
+            "every scheduler",
+            "quantile rational(2,3) of (steps from holds(true) until holds(m.delivered) within 4) >= 2",
+        )),
+    ));
+    for (name, max_rational_bits) in [("Mean", 3), ("Closed", 3), ("Strict", 2)] {
+        let request = || {
+            let mut request = world.request(name, ModelCheckLimits::default());
+            request.limits.max_rational_bits = max_rational_bits;
+            request
+        };
+        let mut ordinary = request();
+        ordinary.limits.document.bytes = 1;
+        let ordinary = settle_request_with_evidence(ordinary, EvidenceMode::Off);
+        let checked = settle_request_with_evidence(request(), EvidenceMode::Checked);
+        let terminal = ordinary.terminal().expect("the ordinary measure settles");
+        let TerminalValue::Proved {
+            basis: basis @ ProofBasis::ValueBounds { .. },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary measure {name}: {terminal:?}");
+        };
+        let checked = checked.terminal().expect("the checked measure settles");
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked.value().native_value()
+        else {
+            panic!("checked measure {name}: {checked:?}");
+        };
+        assert_eq!(basis, checked_basis, "{name}");
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+}
+
 #[trace("TC-3152", "FR-1043-AC-7")]
 #[test]
 fn changed_objectives_full_keys_and_shifted_range_never_alias() {
