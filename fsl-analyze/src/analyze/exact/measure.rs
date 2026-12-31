@@ -7,6 +7,7 @@ use super::*;
 use crate::exact_probabilistic::{
     backward_induction, decide_measure_exact, Dyadic, FhError, FhObjective,
 };
+use filament_checked::model::temporal::TemporalProfile;
 use fsl_replay::{
     conditional_measure_probability_certificate, write_measure_probability_certificate,
     MeasurePayoffKind,
@@ -176,18 +177,24 @@ pub(super) fn run<'item>(
         }
         Err(error) => return build_refusal(error, subject, exec),
     };
-    let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
-    let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::admission(error), subject, exec),
-        None => return broken(),
-    };
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     };
+    let ordinary_complete = !exec.evidence_mode().is_checked()
+        && lower_product.is_none()
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+            == Some(TemporalProfile::EventPositionFalseExtension);
+    let steps_or_reward_quantile = matches!(
+        claim.form(),
+        ProbForm::Quantile {
+            measure: filament_checked::model::probabilistic::BoundedMeasure::Steps { .. }
+                | filament_checked::model::probabilistic::BoundedMeasure::Accumulate { .. },
+            ..
+        }
+    );
     if matches!(claim.form(), ProbForm::Quantile { .. })
         && !product.states.iter().any(|state| {
             matches!(
@@ -204,6 +211,16 @@ pub(super) fn run<'item>(
             )
         })
     {
+        if ordinary_complete && steps_or_reward_quantile {
+            return ordinary::proof(fsl_replay::ProofBasis::Exhaustive, &system, exec);
+        }
+        let checker = match check_subject(&simulation, exec) {
+            Some(Ok(checker)) => checker,
+            Some(Err(error)) => {
+                return build_refusal(ProductRefusal::admission(error), subject, exec)
+            }
+            None => return broken(),
+        };
         let empty = ExactProbabilityCertificate { values: Vec::new() };
         let checked = (|| {
             let document = vacuous_measure_document(
@@ -465,6 +482,136 @@ pub(super) fn run<'item>(
         .into_iter()
         .take(product.states.len())
         .collect::<Vec<_>>();
+    let ordinary_exact = ordinary_complete && interval.is_none();
+    if ordinary_exact && steps_or_reward_quantile && kind == MeasurePayoffKind::Satisfied {
+        let denominator = match activation_values(
+            &system,
+            claim,
+            &product,
+            objective,
+            document_limits,
+            cancel,
+            exec,
+            &mut storage,
+        ) {
+            Ok(values) => values,
+            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+        };
+        match ordinary_ratio_basis(
+            claim,
+            &product,
+            &values,
+            &denominator,
+            binding.as_ref(),
+            document_limits.scalar_bits,
+            exec,
+        ) {
+            Ok(Some(basis)) => return ordinary::proof(basis, &system, exec),
+            Ok(None) => {}
+            Err(report) => return *report,
+        }
+    }
+    if ordinary_exact
+        && steps_or_reward_quantile
+        && kind == MeasurePayoffKind::Shifted
+        && product.initial.len() == 1
+    {
+        let ProbForm::Quantile { threshold, .. } = &claim.form() else {
+            return broken();
+        };
+        let Some(value) = values.get(initial.index()) else {
+            return broken();
+        };
+        let zero = match exec.zero() {
+            Ok(zero) => zero,
+            Err(Fail::Stopped(record)) => return stopped(&record),
+            Err(Fail::Kernel(_)) => return broken(),
+        };
+        let ordering = match ordinary::compare(exec, value, &zero) {
+            Ok(ordering) => ordering,
+            Err(report) => return *report,
+        };
+        let holds = match threshold {
+            Bound::AtLeast(_) => ordering.is_lt(),
+            Bound::AtMost(_) => !ordering.is_lt(),
+        };
+        if holds {
+            if !claim.fairness().is_empty() {
+                if let Err(error) = super::fairness_records::admit_fair_profile(claim) {
+                    return document_failure_at_claim(error, subject, claim, exec);
+                }
+            }
+            let zero = match arithmetic::owned_copy(exec, &zero) {
+                Ok(zero) => zero,
+                Err(Fail::Stopped(record)) => return stopped(&record),
+                Err(Fail::Kernel(_)) => return broken(),
+            };
+            let (bound, extremum) = match threshold {
+                Bound::AtLeast(_) => (Bound::AtMost(zero), Extremum::Max),
+                Bound::AtMost(_) => (Bound::AtLeast(zero), Extremum::Min),
+            };
+            let values = values
+                .into_iter()
+                .map(ExtRational::Finite)
+                .collect::<Vec<_>>();
+            return match ordinary::product_value_basis(
+                &product,
+                &values,
+                binding.as_ref(),
+                &bound,
+                Some(extremum),
+                exec,
+            ) {
+                Ok(basis) => ordinary::proof(basis, &system, exec),
+                Err(report) => *report,
+            };
+        }
+    }
+    if ordinary_exact && product.initial.len() == 1 {
+        if let ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } =
+            &claim.form()
+        {
+            let Some(value) = values.get(initial.index()) else {
+                return broken();
+            };
+            match ordinary::holds(bound, value, exec) {
+                Ok(true) => {
+                    if !claim.fairness().is_empty() {
+                        if let Err(error) = super::fairness_records::admit_fair_profile(claim) {
+                            return document_failure_at_claim(error, subject, claim, exec);
+                        }
+                    }
+                    let extremum = match optimization {
+                        ProbabilityObjective::Minimum => Some(Extremum::Min),
+                        ProbabilityObjective::Maximum => Some(Extremum::Max),
+                        _ => None,
+                    };
+                    let values = values
+                        .into_iter()
+                        .map(ExtRational::Finite)
+                        .collect::<Vec<_>>();
+                    return match ordinary::product_value_basis(
+                        &product,
+                        &values,
+                        binding.as_ref(),
+                        bound,
+                        extremum,
+                        exec,
+                    ) {
+                        Ok(basis) => ordinary::proof(basis, &system, exec),
+                        Err(report) => *report,
+                    };
+                }
+                Ok(false) => {}
+                Err(report) => return *report,
+            }
+        }
+    }
+    let checker = match check_subject(&simulation, exec) {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return build_refusal(ProductRefusal::admission(error), subject, exec),
+        None => return broken(),
+    };
     for state in &mut product.states {
         let Some(control) = state.monitor else {
             return broken();
@@ -697,50 +844,16 @@ pub(super) fn run<'item>(
             exec,
         )?;
         let document = if kind == MeasurePayoffKind::Satisfied {
-            let activated = measure_objective(
+            let denominator = activation_values(
                 &system,
                 claim,
-                MeasurePayoffKind::Activated,
+                &product,
+                objective,
                 document_limits,
                 cancel,
                 exec,
                 &mut storage,
-            )?
-            .payoff;
-            let terminal = product
-                .states
-                .iter()
-                .map(|state| {
-                    activated
-                        .terminal(
-                            state.monitor.ok_or(ProbabilityDocumentError::Malformed)?,
-                            state
-                                .accumulator
-                                .as_ref()
-                                .ok_or(ProbabilityDocumentError::Malformed)?,
-                            exec.bounds(),
-                            exec.storage(),
-                        )
-                        .map_err(ProbabilityDocumentError::from)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let terminal = terminal
-                .iter()
-                .map(|value| value.as_ref().map(|value| exec.copy(value)).transpose())
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(arithmetic_error)?;
-            let denominator = match decide_measure_exact(
-                &product,
-                &terminal,
-                objective,
-                limits.max_rational_bits,
-                exec,
-            )
-            .map_err(|error| induction_failure(error, cancel))?
-            {
-                FhResult::Exact { values, .. } => values,
-                _ => return Err(ProbabilityDocumentError::Malformed),
-            };
+            )?;
             let denominator = measure_document(
                 &system,
                 claim,
@@ -831,6 +944,147 @@ pub(super) fn run<'item>(
         cancel,
         exec,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-12", "FR-1043-AC-1")]
+fn activation_values<'a>(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    product: &ProbProduct,
+    objective: FhObjective,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    exec: &'a ItemExec<'a>,
+    storage: &mut u64,
+) -> Result<Vec<crate::exact_probabilistic::Q>, ProbabilityDocumentError> {
+    let activated = measure_objective(
+        system,
+        claim,
+        MeasurePayoffKind::Activated,
+        limits,
+        cancel,
+        exec,
+        storage,
+    )?
+    .payoff;
+    let terminal = product
+        .states
+        .iter()
+        .map(|state| {
+            let control = state.monitor.ok_or(ProbabilityDocumentError::Malformed)?;
+            let sums = state
+                .accumulator
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            activated
+                .terminal(control, sums, exec.bounds(), exec.storage())?
+                .as_ref()
+                .map(|value| exec.copy(value))
+                .transpose()
+                .map_err(arithmetic_error)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    match decide_measure_exact(product, &terminal, objective, limits.scalar_bits, exec)
+        .map_err(|error| induction_failure(error, cancel))?
+    {
+        FhResult::Exact { values, .. } => Ok(values),
+        _ => Err(ProbabilityDocumentError::Malformed),
+    }
+}
+
+#[implements("FR-203-AC-12")]
+fn ordinary_ratio_basis(
+    claim: fsl_replay::ClaimRef<'_>,
+    product: &ProbProduct,
+    numerator: &[crate::exact_probabilistic::Q],
+    denominator: &[crate::exact_probabilistic::Q],
+    binding: Option<&fsl_replay::ClaimBinding>,
+    scalar_bits: u64,
+    exec: &ItemExec<'_>,
+) -> Step<Option<fsl_replay::ProofBasis>> {
+    let ProbForm::Quantile { threshold, q, .. } = &claim.form() else {
+        return stop(broken());
+    };
+    if numerator.len() != product.states.len() || denominator.len() != product.states.len() {
+        return stop(broken());
+    }
+    let strict_upper = matches!(threshold, Bound::AtLeast(_));
+    let mut entries = Vec::with_capacity(product.initial.len());
+    let mut worst: Option<crate::exact_probabilistic::Q> = None;
+    for (position, (initial, instance, state)) in product.initial.iter().enumerate() {
+        if usize::try_from(*initial).ok() != Some(position)
+            || instance.as_ref() != binding.map(|binding| &binding.instance)
+            || product
+                .states
+                .get(state.index())
+                .is_none_or(|key| key.binding != *instance)
+        {
+            return stop(broken());
+        }
+        let numerator = &numerator[state.index()];
+        let denominator = &denominator[state.index()];
+        if numerator.numerator().is_negative()
+            || denominator.numerator().is_negative()
+            || ordinary::compare(exec, numerator, denominator)?.is_gt()
+        {
+            return stop(broken());
+        }
+        if denominator.is_zero() {
+            if !numerator.is_zero() {
+                return stop(broken());
+            }
+            continue;
+        }
+        let value = match exec.div(numerator, denominator) {
+            Ok(Some(value)) => value,
+            Ok(None) | Err(Fail::Kernel(_)) => return stop(broken()),
+            Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+        };
+        if value
+            .numerator()
+            .magnitude_bits()
+            .max(value.denominator().magnitude_bits())
+            > scalar_bits
+        {
+            return Ok(None);
+        }
+        let ordering = ordinary::compare(exec, &value, q)?;
+        if (strict_upper && !ordering.is_lt()) || (!strict_upper && ordering.is_lt()) {
+            return Ok(None);
+        }
+        let replace = match worst.as_ref() {
+            Some(previous) => {
+                let ordering = ordinary::compare(exec, &value, previous)?;
+                if strict_upper {
+                    ordering.is_gt()
+                } else {
+                    ordering.is_lt()
+                }
+            }
+            None => true,
+        };
+        entries.push(fsl_replay::ExactEntry {
+            initial: *initial,
+            binding: binding.map(|binding| binding.reference.clone()),
+            instance: None,
+            value: fsl_replay::ExactOrBounds::Exact {
+                value: ordinary::rational(&value, exec)?,
+            },
+            extremum: None,
+        });
+        if replace {
+            worst = Some(value);
+        }
+    }
+    let Some(value) = worst else {
+        return Ok(None);
+    };
+    Ok(Some(fsl_replay::ProofBasis::ExactValue {
+        value: ordinary::rational(&value, exec)?,
+        entries,
+        reductions: Vec::new(),
+    }))
 }
 
 fn measure_payoff_kind(claim: fsl_replay::ClaimRef<'_>) -> Option<MeasurePayoffKind> {

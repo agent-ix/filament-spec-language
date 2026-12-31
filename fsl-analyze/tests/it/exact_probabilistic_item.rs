@@ -230,6 +230,42 @@ fn ordinary_exact_probability_retains_value_and_finding_without_evidence() {
     );
 }
 
+#[trace("FR-203-AC-10", "FR-203-AC-12")]
+#[test]
+fn ordinary_step_quantiles_settle_vacuity_and_conditional_mass() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Vacuous using ev on M over (m: M::Msg) under Even on origin \
+         { quantile 0.5 of (steps from holds(false) until holds(m.delivered) within 2) <= 2 }\n\
+         probabilistic Active using ev on M over (m: M::Msg) under Even on origin \
+         { quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 2) >= 0 }",
+    ));
+    for (claim, expected) in [("Vacuous", None), ("Active", Some(ratio(0, 1)))] {
+        let record = settle_with_evidence(
+            &world,
+            claim,
+            ModelCheckLimits::default(),
+            EvidenceMode::Off,
+        );
+        let terminal = record.terminal().expect("the quantile settles");
+        let TerminalValue::Proved {
+            basis,
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary quantile {claim}: {terminal:?}");
+        };
+        match (basis, expected) {
+            (ProofBasis::Exhaustive, None) => {}
+            (ProofBasis::ExactValue { value, entries, .. }, Some(expected)) => {
+                assert_eq!(value.value(), &expected);
+                assert_eq!(entries.len(), 1);
+            }
+            _ => panic!("unexpected basis for {claim}: {basis:?}"),
+        }
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+}
+
 /// A refuted exact item settles with its counterexample, and the package-owner
 /// route refutes the Link claim the same way.
 #[trace("FR-203-AC-32")]

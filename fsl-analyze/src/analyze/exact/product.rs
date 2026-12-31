@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Build, solve and settle the complete or partial probability product.
 
-use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::{Bound, ProbForm, ReachTarget};
 use filament_exact::{Cancel, Rational};
 use fsl_replay::{
     ExactProbabilityCertificate, ProbabilisticCounterexample, ProbabilityDocumentError,
@@ -150,7 +150,18 @@ pub(super) fn run_product<'a>(
         Ok(verdict) => verdict,
         Err(report) => return *report,
     };
-    if !exec.evidence_mode().is_checked() && holds && prep.lower_product.is_none() {
+    let complete = prep.lower_product.is_none();
+    let partial_probability = !complete
+        && !shape.fair_eventual
+        && matches!(shape.bound, Bound::AtLeast(_))
+        && matches!(
+            cx.claim.form(),
+            ProbForm::Reach {
+                target: ReachTarget::Eventually(_),
+                ..
+            }
+        );
+    if !exec.evidence_mode().is_checked() && holds && (complete || partial_probability) {
         let _validation = AnalyzePhase::ExactValidation.begin(phases);
         let values = match solution.interval.as_ref() {
             Some(interval) => OrdinaryValues::Interval(interval),
@@ -462,7 +473,7 @@ fn ordinary_product_proof<'a>(
             entries,
             reductions: Vec::new(),
         };
-        return Ok(ordinary::proof(basis, system, exec));
+        return settle_ordinary_product(cx, prep, basis, interval.method, system);
     }
     let Some(value) = selected else {
         return stop(broken());
@@ -472,7 +483,26 @@ fn ordinary_product_proof<'a>(
         entries,
         reductions: Vec::new(),
     };
-    Ok(ordinary::proof(basis, system, exec))
+    let method = fsl_replay::BoundsMethod::IntervalIteration {
+        precision_bits: cx.limits.max_precision_bits,
+        sweeps: cx.limits.max_iterations,
+    };
+    settle_ordinary_product(cx, prep, basis, method, system)
+}
+
+fn settle_ordinary_product(
+    cx: &ProductCx<'_>,
+    prep: &Prepared,
+    basis: fsl_replay::ProofBasis,
+    method: fsl_replay::BoundsMethod,
+    system: &ModelSystem<'_>,
+) -> Step<EngineReport> {
+    let basis = if prep.lower_product.is_some() {
+        ordinary::partial_lower_basis(basis, method, cx.exec)?
+    } else {
+        basis
+    };
+    Ok(ordinary::proof(basis, system, cx.exec))
 }
 
 fn ordinary_interval_end(
