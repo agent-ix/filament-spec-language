@@ -5,9 +5,7 @@ use crate::exact_probabilistic::Q;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_exact::{
-    Identifier, Integer, IntegerArithmetic, Rational, StorageBox, StorageLease, Value,
-};
+use filament_exact::{Integer, IntegerArithmetic, Rational, StorageBox, StorageLease};
 
 use super::item::{is_negative, is_positive, Fail, ItemExec};
 use super::rows::{Evaluation, RowsError};
@@ -577,6 +575,7 @@ pub type ResetProcess = (ProbProduct, Vec<Option<Q>>);
 /// action. Activating states remain terminal copies, whose values are supplied
 /// by the independently solved post-activation products.
 #[implements("FR-196-AC-16", "FR-204-AC-39")]
+#[implements("FR-198-AC-3", "FR-203-AC-28")]
 pub fn build_reset_process(
     prefix: &ProbProduct,
     active: &[(ProbStateId, Q)],
@@ -599,6 +598,7 @@ pub fn build_reset_process(
     let mut reaches_activation = vec![false; count];
     let mut reverse = vec![Vec::new(); count];
     for edge in &prefix.edges {
+        item.poll().map_err(Fail::Stopped)?;
         if is_positive(&edge.probability) {
             reverse
                 .get_mut(edge.to.index())
@@ -613,6 +613,7 @@ pub fn build_reset_process(
             .ok_or(FhError::InvalidState)? = true;
     }
     while let Some(state) = pending.pop_front() {
+        item.poll().map_err(Fail::Stopped)?;
         for predecessor in reverse.get(state).ok_or(FhError::InvalidState)? {
             let reached = reaches_activation
                 .get_mut(*predecessor)
@@ -638,29 +639,30 @@ pub fn build_reset_process(
             reset_at.insert(state);
         }
     }
+    let reset_edge = |state| ProbEdge {
+        from: ProbStateId(state),
+        choice: ProductAction::Reset,
+        action: None,
+        draw: None,
+        to: *initial_id,
+        probability: one.clone(),
+        elapsed: zero.clone(),
+        rewards: no_rewards.clone(),
+    };
     let mut by_state = vec![Vec::new(); count];
-    for edge in &product.edges {
+    for edge in product.edges {
         if !reset_at.contains(&edge.from.index()) {
             by_state
                 .get_mut(edge.from.index())
                 .ok_or(FhError::InvalidState)?
-                .push(edge.clone());
+                .push(edge);
         }
     }
     for state in &reset_at {
         by_state
             .get_mut(*state)
             .ok_or(FhError::InvalidState)?
-            .push(ProbEdge {
-                from: ProbStateId(*state),
-                choice: ProductAction::Reset,
-                action: None,
-                draw: None,
-                to: *initial_id,
-                probability: one.clone(),
-                elapsed: zero.clone(),
-                rewards: no_rewards.clone(),
-            });
+            .push(reset_edge(*state));
     }
     product.edges = by_state.into_iter().flatten().collect();
     let waiting = (0..count)
@@ -668,35 +670,25 @@ pub fn build_reset_process(
         .collect::<BTreeSet<_>>();
     let graph = Graph::new(&product, item).map_err(policy_failure)?;
     let components = maximal_end_components_from(&graph, waiting, item).map_err(policy_failure)?;
-    for component in components {
-        for state in component {
-            if reset_at.contains(&state) {
-                continue;
-            }
-            by_state = vec![Vec::new(); count];
-            for edge in &product.edges {
-                by_state
-                    .get_mut(edge.from.index())
-                    .ok_or(FhError::InvalidState)?
-                    .push(edge.clone());
-            }
-            by_state
-                .get_mut(state)
-                .ok_or(FhError::InvalidState)?
-                .push(ProbEdge {
-                    from: ProbStateId(state),
-                    choice: ProductAction::Reset,
-                    action: None,
-                    draw: None,
-                    to: *initial_id,
-                    probability: one.clone(),
-                    elapsed: zero.clone(),
-                    rewards: no_rewards.clone(),
-                });
-            product.edges = by_state.into_iter().flatten().collect();
-            reset_at.insert(state);
-        }
+    let additional_resets = components
+        .into_iter()
+        .flatten()
+        .filter(|state| !reset_at.contains(state));
+    by_state = vec![Vec::new(); count];
+    for edge in product.edges {
+        by_state
+            .get_mut(edge.from.index())
+            .ok_or(FhError::InvalidState)?
+            .push(edge);
     }
+    for state in additional_resets {
+        item.poll().map_err(Fail::Stopped)?;
+        by_state
+            .get_mut(state)
+            .ok_or(FhError::InvalidState)?
+            .push(reset_edge(state));
+    }
+    product.edges = by_state.into_iter().flatten().collect();
     product.kind = ProductKind::Mdp;
     let mut terminal = vec![None; count];
     for (state, value) in active {
@@ -710,11 +702,10 @@ pub fn build_reset_process(
     Ok(Some((product, terminal)))
 }
 
-/// Optimize FR-196's reset process by one proper expected-reward policy.
-/// Every edge entering an activation state pays that state's independently
-/// checked post-window value. Maximization is reduced to minimizing the
-/// complementary payoff, preserving one shared waiting policy.
+/// Optimize FR-196's reset process over proper policies with the original
+/// exact post-activation values as terminal payoffs.
 #[implements("FR-196-AC-16", "FR-204-AC-39")]
+#[implements("FR-198-AC-2", "FR-198-AC-3", "FR-203-AC-28")]
 pub fn decide_reset_process(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -726,6 +717,7 @@ pub fn decide_reset_process(
         return Err(UnboundedError::InvalidState);
     }
     let one = item.one()?;
+    // Preserve the reset profile's scalar admission across all activations.
     let mut scale = Integer::one();
     for value in terminal.iter().flatten() {
         if is_negative(value) || item.gt(value, &one)? {
@@ -736,56 +728,15 @@ pub fn decide_reset_process(
             return Err(UnboundedError::MaxRationalBits);
         }
     }
-    let reward_name = item.kernel(Identifier::construct(
-        "qsl3680_reset_payoff".to_owned(),
-        item.bounds(),
-        item.storage(),
-    ))?;
-    let target = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
-    let mut reward_product = product.clone();
-    // The solve reads only the payoff reward, so each edge carries it alone.
-    for edge in &mut reward_product.edges {
-        let payoff = match terminal.get(edge.to.index()).and_then(Option::as_ref) {
-            Some(value) => {
-                let (factor, _) = item.floor_div_mod(&scale, value.denominator())?;
-                let scaled = item
-                    .integer_arithmetic(IntegerArithmetic::Multiply(value.numerator(), &factor))?;
-                if objective == UnboundedObjective::Max {
-                    item.integer_arithmetic(IntegerArithmetic::Subtract(&scale, &scaled))?
-                } else {
-                    scaled
-                }
-            }
-            None => Integer::zero(),
-        };
-        edge.rewards = item.boxed(vec![(reward_name.clone(), Value::Integer(payoff))])?;
-    }
-    let solved = super::decide_expected_reward(
-        &reward_product,
-        &target,
-        reward_name.as_str(),
-        UnboundedObjective::Min,
-        limits,
-        item,
-    )?;
-    let denominator = item.from_integer(&scale)?;
-    let mut values = Vec::with_capacity(solved.values.len());
-    for (index, result) in solved.values.iter().enumerate() {
-        if let Some(Some(post)) = terminal.get(index) {
-            values.push(post.clone());
-            continue;
-        }
-        let super::ExtRational::Finite(reward) = result else {
-            return Err(UnboundedError::InvalidState);
-        };
-        let scaled = item
-            .div(reward, &denominator)?
-            .ok_or(UnboundedError::InvalidState)?;
-        values.push(match objective {
-            UnboundedObjective::Min => scaled,
-            UnboundedObjective::Max => item.sub(&one, &scaled)?,
-        });
-    }
+    let solved = super::decide_proper_terminal(product, terminal, objective, limits, item)?;
+    let values = solved
+        .values
+        .into_iter()
+        .map(|value| match value {
+            super::ExtRational::Finite(value) => Ok(value),
+            super::ExtRational::PlusInfinity => Err(UnboundedError::InvalidState),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((values, solved.policy))
 }
 
