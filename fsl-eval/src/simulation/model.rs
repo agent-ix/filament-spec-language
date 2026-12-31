@@ -4477,6 +4477,7 @@ impl<'a> ModelSystem<'a> {
             }
         }
         let layout = PackedLayout::new(
+            Some(self),
             &self.populations,
             &self.universes,
             &self.fields,
@@ -4654,6 +4655,7 @@ impl<'a> ModelSystem<'a> {
         references.sort();
         references.dedup();
         let layout = packed::PackedLayout::new_metered(
+            self,
             &self.populations,
             &self.universes,
             &self.fields,

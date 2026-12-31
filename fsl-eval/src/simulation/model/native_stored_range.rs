@@ -538,6 +538,7 @@ pub struct NativeStoredParentSession<'session, 'range, 'model> {
 /// per-field delta for each event. Reference-free parents carry `None`.
 #[derive(Debug)]
 pub struct NativeStoredParentSessionPage {
+    packed_layout: Option<triomphe::Arc<super::PackedLayout>>,
     model: Option<Arc<super::native_ir::NativeModelIr>>,
     source_row: ModelRowId,
     owner: Arc<()>,
@@ -779,6 +780,7 @@ impl NativeStoredParentSession<'_, '_, '_> {
                 .get()
                 .map(|installed| installed.model.clone()),
             source_row: self.source_row.clone(),
+            packed_layout: self.range.system.packed_layout.get().cloned().flatten(),
             owner: self.range.system.observation_owner.clone(),
             shape: self.range.layout,
             session_id: self.session.session_id,

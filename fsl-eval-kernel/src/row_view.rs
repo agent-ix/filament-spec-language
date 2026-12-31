@@ -143,6 +143,7 @@ pub struct RowSchema {
     /// Logical bits before the unused high bits and any trailing word padding.
     bit_len: usize,
     components: u32,
+    requires_issuer: bool,
 }
 
 /// Schema-bound identity of a layout-level payload outside the field directory.
@@ -235,6 +236,25 @@ impl RowObject {
 pub struct PayloadIssuer(RowSchema);
 
 impl PayloadIssuer {
+    /// Require layout validation even for a packed row without segments.
+    #[implements("FR-1097-AC-7")]
+    pub fn try_packed(
+        byte_len: usize,
+        bit_len: usize,
+    ) -> Result<(RowSchema, Self), RowSchemaError> {
+        let mut schema = RowSchema::try_new(byte_len, bit_len)?;
+        schema.requires_issuer = true;
+        Ok((schema, Self(schema)))
+    }
+
+    /// Publish fixed bytes after the owning layout has checked every active field.
+    #[implements("FR-1097-AC-7")]
+    pub fn checked_fixed<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowReadError> {
+        let mut row = RowRef::try_from_bytes(bytes, self.0)?;
+        row.issued = true;
+        Ok(row)
+    }
+
     /// Attach the checked universe of each clock at its payload-relative value offset.
     #[implements("FR-1097-AC-7")]
     pub fn push_checked_payload(
@@ -566,6 +586,7 @@ impl RowSchema {
             byte_len,
             bit_len,
             components: 0,
+            requires_issuer: false,
         })
     }
 
@@ -790,7 +811,11 @@ impl<'a> RowRef<'a> {
     /// Raw pending buffers may be inspected for validation. Only a completed
     /// layout encoding or a retained row can publish variable payloads.
     pub fn check_publication(self) -> Result<(), RowReadError> {
-        if self.issued || (self.payloads.is_empty() && self.schema.components == 0) {
+        if self.issued
+            || (!self.schema.requires_issuer
+                && self.payloads.is_empty()
+                && self.schema.components == 0)
+        {
             Ok(())
         } else {
             Err(RowReadError::InvalidSchema)

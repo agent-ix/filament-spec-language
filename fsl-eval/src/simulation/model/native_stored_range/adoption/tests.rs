@@ -76,6 +76,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let make_page = |session_id| NativeStoredParentSessionPage {
             session_id,
             source_row: source.row.clone(),
+            packed_layout: system.packed_layout(&ctx).unwrap(),
             model: Some(model.clone()),
             owner: system.observation_owner.clone(),
             shape,
@@ -104,6 +105,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let no_write_page = NativeStoredParentSessionPage {
             session_id: 43,
             source_row: source.row.clone(),
+            packed_layout: system.packed_layout(&ctx).unwrap(),
             model: Some(model.clone()),
             owner: system.observation_owner.clone(),
             shape,

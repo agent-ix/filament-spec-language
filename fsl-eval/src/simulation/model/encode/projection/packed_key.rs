@@ -138,14 +138,10 @@ fn project_code<S: ValueSink<Error = ModelKeyError>>(
                 OptionTag::Null => sink.scalar(Scalar::Null),
                 OptionTag::None => tagged(sink, "option", |sink| {
                     sink.name("value")?;
-                    sink.scalar(Scalar::Null)?;
-                    sink.name("type")?;
                     sink.scalar(Scalar::Null)
                 }),
                 OptionTag::Some => tagged(sink, "option", |sink| {
                     sink.name("value")?;
-                    project_code(sink, inner, payload, typing, ctx)?;
-                    sink.name("type")?;
                     project_code(sink, inner, payload, typing, ctx)
                 }),
             };
@@ -203,7 +199,36 @@ fn option_parts(bits: u128) -> Result<(OptionTag, u128), ModelKeyError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{option_parts, OptionTag};
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-120-AC-4", "FR-1097-AC-9")]
+    #[test]
+    fn packed_option_projection_matches_authored_values() {
+        let (bounds, _) = crate::test_support::context();
+        let ctx = EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+            crate::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        let domain = NativeValueDomain::Optional {
+            inner: Box::new(NativeValueDomain::Boolean),
+            depth: 1,
+        };
+        for (bits, payload) in [(1, None), (2, Some(false)), (6, Some(true))] {
+            let value = crate::test_support::option(
+                filament_exact::ValueType::Boolean,
+                payload.map(Value::Boolean),
+            );
+            let packed = retained(|sink| project_code(sink, &domain, bits, Typing::none(), &ctx));
+            let authored =
+                retained(|sink| project_value(sink, &value, Typing::none(), None, false));
+            assert_eq!(packed, authored);
+        }
+    }
 
     #[test]
     fn packed_option_projection_distinguishes_null_none_and_some_tags() {

@@ -2241,10 +2241,11 @@ fn native_value_from_ordinal(
             Value::Reference(reference.reference.clone())
         }
         (ValueType::Option(shape), Domain::Optional { inner, .. }) => {
-            let payload = ordinal
-                .checked_sub(1)
-                .map(|rank| native_value_from_ordinal(shape.payload(), inner, rank, ctx))
-                .transpose()?;
+            let payload = match ordinal {
+                0 => return Err(malformed()), // Null is a field state, never an argument.
+                1 => None,
+                rank => Some(native_value_from_ordinal(shape.payload(), inner, rank - 2, ctx)?),
+            };
             let payload_type = shape
                 .payload()
                 .checked_copy(ctx.bounds(), ctx.builder())

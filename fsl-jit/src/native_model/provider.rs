@@ -96,7 +96,10 @@ impl NativeKernelCompiler for super::NativeModelCompiler {
         &self,
         ir: Arc<NativeModelIr>,
         meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Option<fsl_eval::simulation::model::compiled_rows::NativeCompiledRows>, NativeKernelCompileError> {
+    ) -> Result<
+        Option<fsl_eval::simulation::model::compiled_rows::NativeCompiledRows>,
+        NativeKernelCompileError,
+    > {
         super::scalar::compile_rows(ir, meter)
     }
 
@@ -1260,21 +1263,35 @@ struct TrialBinding<'a> {
 }
 
 enum ParameterRanks {
-    Dense(u128),
+    Dense { len: u128, optional_depth: u128 },
     LiveReferences(Vec<u128>),
 }
 
 impl ParameterRanks {
     fn len(&self) -> u128 {
         match self {
-            Self::Dense(len) => *len,
+            Self::Dense { len, .. } => *len,
             Self::LiveReferences(ranks) => ranks.len() as u128,
         }
     }
 
     fn encoding(&self, position: u128) -> Result<u128, RunError> {
         match self {
-            Self::Dense(_) => Ok(position),
+            Self::Dense {
+                len,
+                optional_depth,
+            } => {
+                if position >= *len {
+                    return Err(broken());
+                }
+                // Each optional layer contributes one None argument. The local
+                // rank also reserves Null at that layer, which is never walked.
+                if position < *optional_depth {
+                    Ok(2 * position + 1)
+                } else {
+                    position.checked_add(*optional_depth).ok_or_else(broken)
+                }
+            }
             Self::LiveReferences(ranks) => usize::try_from(position)
                 .ok()
                 .and_then(|index| ranks.get(index))
@@ -1333,11 +1350,15 @@ fn live_parameter_ranks(
         }
         NativeValueDomain::Optional { inner, .. } => {
             match live_parameter_ranks(inner, layout, state)? {
-                ParameterRanks::Dense(len) => {
-                    ParameterRanks::Dense(len.checked_add(2).ok_or_else(broken)?)
-                }
+                ParameterRanks::Dense {
+                    len,
+                    optional_depth,
+                } => ParameterRanks::Dense {
+                    len: len.checked_add(1).ok_or_else(broken)?,
+                    optional_depth: optional_depth + 1,
+                },
                 ParameterRanks::LiveReferences(inner) => {
-                    let mut ranks = vec![0, 1];
+                    let mut ranks = vec![1];
                     for rank in inner {
                         ranks.push(rank.checked_add(2).ok_or_else(broken)?);
                     }
@@ -1345,7 +1366,10 @@ fn live_parameter_ranks(
                 }
             }
         }
-        _ => ParameterRanks::Dense(cardinality(domain).ok_or_else(broken)?),
+        _ => ParameterRanks::Dense {
+            len: cardinality(domain).ok_or_else(broken)?,
+            optional_depth: 0,
+        },
     };
     Ok(ranks)
 }
@@ -2040,7 +2064,7 @@ mod tests {
     use super::super::verifier::NativeModelProviderError;
     use super::{
         invariant_order, live_parameter_ranks, meter_table, receiver_order, CompiledClauses,
-        CompiledFrames, ParameterRanks, PreparedNativeModel, ReceiverParameterOrder,
+        CompiledFrames, PreparedNativeModel, ReceiverParameterOrder,
     };
     use fsl_eval::simulation::{
         NativeInitialStates, NativeIrNodeIdentity, NativeKernelPreparationCapability,
@@ -2062,10 +2086,18 @@ mod tests {
             references: Vec::new(),
             bit_len: 0,
         };
-        assert!(matches!(
-            live_parameter_ranks(&domain, &layout, &[]).expect("finite option ranks"),
-            ParameterRanks::Dense(4)),
-            "Null, None, Some(false), and Some(true) have separate ranks"
+        let ranks = live_parameter_ranks(&domain, &layout, &[]).unwrap();
+        assert_eq!(ranks.len(), 3);
+        assert_eq!([0, 1, 2].map(|p| ranks.encoding(p).unwrap()), [1, 2, 3]);
+        let nested = NativeValueDomain::Optional {
+            inner: Box::new(domain),
+            depth: 2,
+        };
+        let ranks = live_parameter_ranks(&nested, &layout, &[]).unwrap();
+        assert_eq!(ranks.len(), 4);
+        assert_eq!(
+            [0, 1, 2, 3].map(|p| ranks.encoding(p).unwrap()),
+            [1, 3, 4, 5]
         );
     }
 

@@ -13,7 +13,6 @@ use super::{
 use crate::simulation::model::{
     NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeTransitionKeyOutcome,
 };
-use fsl_eval_kernel::row_view::RowRef;
 use crate::simulation::ExpansionFailure;
 use ix_trace_rs::implements;
 use std::sync::Arc;
@@ -253,12 +252,15 @@ impl NativeStoredParentSessionPage {
             .row(self.source_row)
             .map_err(NativeAdoptionError::Row)?
             .schema();
-        let row = RowRef::try_from_bytes(&padded, schema)
-            .map_err(ModelRowError::from)
-            .map_err(NativeAdoptionError::Row)?;
-        let row = arena
-            .intern(row)
-            .map_err(NativeAdoptionError::Row)?;
+        let layout = self
+            .packed_layout
+            .as_ref()
+            .filter(|layout| layout.row_schema() == schema)
+            .ok_or(NativeAdoptionError::Binding)?;
+        let row = layout
+            .checked_fixed_row(&padded)
+            .map_err(|_| NativeAdoptionError::Binding)?;
+        let row = arena.intern(row).map_err(NativeAdoptionError::Row)?;
         let origin_custody = custody
             .map(|(indices, writes)| {
                 triomphe::Arc::try_new(NativeStoredParentOriginCustody {

@@ -376,7 +376,7 @@ impl PackedModelState {
 
     /// Borrow the validated row view owned by this packed state.
     pub(crate) fn row_view(&self) -> Result<RowRef<'_>, fsl_eval_kernel::row_view::RowReadError> {
-        RowRef::try_from_bytes(&self._bytes, self.schema.row)
+        self.schema.payload_issuer.checked_fixed(&self._bytes)
     }
 
     /// Whether the retained row schema includes reference-bearing fields.
@@ -389,20 +389,15 @@ impl PackedModelState {
         &self,
         visit: impl FnOnce(RowRef<'_>) -> R,
     ) -> Result<R, ModelRowError> {
-        let row =
-            RowRef::try_from_bytes(&self._bytes, self.schema.row).map_err(|error| match error {
-                fsl_eval_kernel::row_view::RowReadError::InvalidSchema => {
-                    ModelRowError::InvalidSchema
-                }
-                fsl_eval_kernel::row_view::RowReadError::InvalidLength
-                | fsl_eval_kernel::row_view::RowReadError::OutOfBounds => {
-                    ModelRowError::InvalidLength
-                }
-                fsl_eval_kernel::row_view::RowReadError::NonCanonicalPadding => {
-                    ModelRowError::NonCanonicalPadding
-                }
-                fsl_eval_kernel::row_view::RowReadError::WrongSchema => ModelRowError::WrongSchema,
-            })?;
+        let row = self.row_view().map_err(|error| match error {
+            fsl_eval_kernel::row_view::RowReadError::InvalidSchema => ModelRowError::InvalidSchema,
+            fsl_eval_kernel::row_view::RowReadError::InvalidLength
+            | fsl_eval_kernel::row_view::RowReadError::OutOfBounds => ModelRowError::InvalidLength,
+            fsl_eval_kernel::row_view::RowReadError::NonCanonicalPadding => {
+                ModelRowError::NonCanonicalPadding
+            }
+            fsl_eval_kernel::row_view::RowReadError::WrongSchema => ModelRowError::WrongSchema,
+        })?;
         Ok(visit(row))
     }
 
@@ -1506,7 +1501,7 @@ impl PackedLayout {
         let row_bytes = packed_word_count(bit_len)
             .and_then(|words| words.checked_mul(8))
             .ok_or_else(invalid)?;
-        let (row, payload_issuer) = PayloadIssuer::try_new(row_bytes, bit_len)
+        let (row, payload_issuer) = PayloadIssuer::try_packed(row_bytes, bit_len)
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
         let count = system.types.composites().count();
         let composites = if count == 0 {
@@ -1793,23 +1788,57 @@ impl PackedLayout {
     ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
-        let admitted = value_type
-            .admits(value, bounds)
-            .map_err(RowLayoutError::stopped)?;
+        if !self
+            .admits_row_value(value_type, value, bounds)
+            .map_err(RowLayoutError::stopped)?
+        {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+        }
+        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
+    }
+
+    #[implements("FR-1097-AC-6", "FR-1097-AC-7")]
+    fn admits_row_value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+    ) -> Result<bool, Stop> {
+        if value_type.admits(value, bounds)? {
+            return Ok(true);
+        }
         // Exact checks limits even when the effective type differs. Only the
         // model's prepared conformance relation can authorize that difference.
-        let conforms = match (value_type, value) {
-            (ValueType::Reference(target), Value::Reference(reference)) if !admitted => {
+        Ok(match (value_type, value) {
+            (ValueType::Reference(target), Value::Reference(reference)) => {
                 self.schema.reference_universes.iter().any(|known| {
                     &known.declared == target && &known.target == reference.object_type()
                 })
             }
-            _ => admitted,
-        };
-        if !conforms {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
-        }
-        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
+            // Unlike options and collections, Exact recursively tests map entries
+            // for exact membership. Keep the declared shape and cardinality, then
+            // allow model conformance at each reference leaf.
+            (ValueType::Map(expected), Value::Map(map)) if &**expected == map.map_type() => {
+                let Ok(count) = u64::try_from(map.entries().len()) else {
+                    return Ok(false);
+                };
+                if expected
+                    .bound()
+                    .is_some_and(|bound| bound.violation(count).is_some())
+                {
+                    return Ok(false);
+                }
+                for (key, mapped) in map.entries() {
+                    if !self.admits_row_value(expected.key(), key, bounds)?
+                        || !self.admits_row_value(expected.values(), mapped, bounds)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            _ => false,
+        })
     }
 
     fn payload_for_value_in_context(
@@ -3363,7 +3392,10 @@ impl PackedLayout {
             if parent.schema() != self.schema.row {
                 return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
             }
-            parent.check_publication().map_err(Self::row_error)?;
+            // Raw fixed parents are checked in full by the update walk below.
+            if parent.payload_count() != 0 {
+                parent.check_publication().map_err(Self::row_error)?;
+            }
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(updates.len())
@@ -3983,6 +4015,9 @@ impl PackedLayout {
         })?;
         row.extend_from_slice(bytes);
         row.resize(row_bytes, 0);
+        if self.checked_fixed_row(&row).is_err() {
+            return Ok(None);
+        }
         Ok(Some(PackedModelState {
             _bytes: row,
             schema: SharedArc::clone(&self.schema),
@@ -4168,6 +4203,7 @@ impl PackedLayout {
     /// The kernel stop of copying a declared bound or payload type.
     #[implements("FR-101-AC-21")]
     pub(crate) fn new(
+        system: Option<&ModelSystem<'_>>,
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
@@ -4177,6 +4213,7 @@ impl PackedLayout {
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
         match Self::build(
+            system,
             populations,
             universes,
             fields,
@@ -4193,6 +4230,7 @@ impl PackedLayout {
     }
 
     fn build<E>(
+        system: Option<&ModelSystem<'_>>,
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
@@ -4294,9 +4332,27 @@ impl PackedLayout {
             })?;
         let mut population_references = BTreeMap::new();
         let mut reference_universes = Vec::<PreparedReferenceUniverse>::new();
+        if let Some(system) = system {
+            let mut declarations = Vec::new();
+            for field in fields.values().flat_map(|values| values.iter()) {
+                meter().map_err(PackedLayoutBuildError::Meter)?;
+                if let Err(error) = checked_type_owner_facts(
+                    &field.value_type,
+                    system,
+                    bounds,
+                    &mut declarations,
+                    &mut reference_universes,
+                ) {
+                    if let Some(stop) = error.stop {
+                        return Err(stop.into());
+                    }
+                    return Ok(None);
+                }
+            }
+        }
         for reference in references.values().flatten() {
             let root = reference.universe().root_type();
-            if !reference_universes.iter().any(|known| {
+            if system.is_none() && !reference_universes.iter().any(|known| {
                 &known.target == reference.object_type()
                     && matches!(&known.root, ReferenceUniverseRoot::Admitted(node) if node == root)
             }) {
@@ -4587,11 +4643,12 @@ impl PackedLayout {
                 })?,
             ));
         }
-        let (row, payload_issuer) = PayloadIssuer::try_new(row_bytes, bit_len).map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: std::mem::size_of::<RowSchema>(),
-            })
-        })?;
+        let (row, payload_issuer) =
+            PayloadIssuer::try_packed(row_bytes, bit_len).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: std::mem::size_of::<RowSchema>(),
+                })
+            })?;
         let schema = SharedArc::try_new(PackedSchema {
             populations: packed_populations,
             population_references,
@@ -4625,6 +4682,7 @@ impl PackedLayout {
     /// population, object, variant, field, and reference occurrence before it
     /// is visited. The bounded layout constructor remains the sole packer.
     pub(crate) fn new_metered<E>(
+        system: &ModelSystem<'_>,
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
@@ -4635,6 +4693,7 @@ impl PackedLayout {
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
         Self::build(
+            Some(system),
             populations,
             universes,
             fields,
@@ -4930,6 +4989,69 @@ impl PackedLayout {
 }
 
 impl PackedLayout {
+    #[implements("FR-1097-AC-7")]
+    pub(super) fn checked_fixed_row<'a>(
+        &self,
+        bytes: &'a [u8],
+    ) -> Result<RowRef<'a>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let row = RowRef::try_from_bytes(bytes, self.schema.row).map_err(Self::row_error)?;
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding);
+        let mut reader = BitReader::new(bytes, self.schema.bit_len).ok_or_else(invalid)?;
+        for object in self.schema.populations.iter().flat_map(|p| &p.objects) {
+            if !reader.read_bit().ok_or_else(invalid)? {
+                read_zero_bits(
+                    &mut reader,
+                    usize::from(object.type_bits) + object.payload_bits,
+                )
+                .ok_or_else(invalid)?;
+                continue;
+            }
+            let variant = reader
+                .read(object.type_bits)
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| object.variants.get(index))
+                .ok_or_else(invalid)?;
+            for field in &variant.fields {
+                let width = field.value.bit_len().ok_or_else(invalid)?;
+                if field.optional && !reader.read_bit().ok_or_else(invalid)? {
+                    read_zero_bits(&mut reader, width).ok_or_else(invalid)?;
+                } else {
+                    self.validate_fixed_value(row, &field.value, reader.bit_index)?;
+                    reader.skip(width).ok_or_else(invalid)?;
+                }
+            }
+            read_zero_bits(
+                &mut reader,
+                object
+                    .payload_bits
+                    .checked_sub(variant.bit_len)
+                    .ok_or_else(invalid)?,
+            )
+            .ok_or_else(invalid)?;
+        }
+        if reader.bit_index != self.schema.bit_len {
+            return Err(invalid());
+        }
+        self.schema
+            .payload_issuer
+            .checked_fixed(bytes)
+            .map_err(Self::row_error)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn checked_loan<'a>(
+        &self,
+        row: RowRef<'a>,
+    ) -> Result<RowRef<'a>, super::super::runtime_contract::RowLayoutError> {
+        if row.issued_by_layout() || row.payload_count() != 0 {
+            row.check_publication().map_err(Self::row_error)?;
+            Ok(row)
+        } else {
+            self.checked_fixed_row(row.bytes())
+        }
+    }
+
     fn read_fixed_value<'a>(
         &'a self,
         row: RowRef<'a>,
@@ -5436,6 +5558,13 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         self.schema.row
     }
 
+    fn validate<'a>(
+        &self,
+        bytes: &'a [u8],
+    ) -> Result<RowRef<'a>, super::super::runtime_contract::RowLayoutError> {
+        self.checked_fixed_row(bytes)
+    }
+
     fn encode_fields(
         &self,
         state: &Self::State<'_>,
@@ -5653,34 +5782,13 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
             return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
         }
-        row.check_publication().map_err(Self::row_error)?;
+        let row = self.checked_loan(row)?;
         let descriptor = self
             .object_descriptor(object.id())
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
         let present = read_row_bit(row.bytes(), descriptor.bit_offset)
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        if present || row.issued_by_layout() {
-            return Ok(present);
-        }
-        let packed_object = self
-            .schema
-            .populations
-            .get(descriptor.population)
-            .and_then(|population| population.objects.get(descriptor.object))
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-        let vacant_start = descriptor
-            .bit_offset
-            .checked_add(1)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        let vacant_width = usize::from(packed_object.type_bits)
-            .checked_add(packed_object.payload_bits)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        if !row_bits_are_zero(row.bytes(), vacant_start, vacant_width)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
-        {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
-        }
-        Ok(false)
+        Ok(present)
     }
 
     #[implements("FR-1097-AC-7")]
@@ -5744,7 +5852,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if row.schema() != self.schema.row {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
         }
-        row.check_publication().map_err(Self::row_error)?;
+        let row = self.checked_loan(row)?;
         if field.schema_id() != self.schema.row.id() {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
         }
@@ -5771,28 +5879,12 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
         )
         .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-        let selected = object
+        object
             .variants
             .get(selected_variant)
             .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
         if selected_variant != descriptor.variant {
             return Err(fail(RowLayoutErrorCode::UnknownTarget));
-        }
-        let payload_start = variant_offset
-            .checked_add(usize::from(object.type_bits))
-            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
-        let unused = object
-            .payload_bits
-            .checked_sub(selected.bit_len)
-            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
-        let unused_start = payload_start
-            .checked_add(selected.bit_len)
-            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
-        if !row.issued_by_layout()
-            && !row_bits_are_zero(row.bytes(), unused_start, unused)
-                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
-        {
-            return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
         }
         // A prepared scalar read validates the selected object and target
         // field only. Whole-row and sibling-field validation happens before
@@ -8094,6 +8186,27 @@ mod tests {
                 panic!("reference expected")
             };
             assert_eq!(loan.object_type(), actual.object_type());
+            let map_type = MapType::new(
+                ValueType::Boolean,
+                ValueType::Reference(declared.object_type().clone()),
+                None,
+            )
+            .unwrap();
+            let (_, storage) = crate::test_support::context();
+            let map = from_admitted_map(
+                map_type.checked_copy(bounds, &storage).unwrap(),
+                vec![(Value::Boolean(true), Value::Reference(actual.clone()))],
+                bounds,
+                &storage,
+            )
+            .unwrap();
+            let expected = ValueType::Map(admitted(map_type));
+            let encoded = layout
+                .payload_for_typed_value(&map, &expected, 0, bounds)
+                .unwrap();
+            layout
+                .validate_payload_tree(ClockLoans::default(), &encoded.bytes, &expected)
+                .unwrap();
             let foreign = ObjectReference::construct(
                 row_test_reference().universe().clone(),
                 actual.object_type().clone(),
@@ -8122,6 +8235,7 @@ mod tests {
         let (_, storage) = crate::test_support::context();
 
         let stop = PackedLayout::new(
+            None,
             &[],
             &BTreeMap::new(),
             &BTreeMap::new(),
@@ -8377,6 +8491,7 @@ mod tests {
         ];
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &populations,
                 &BTreeMap::from([
                     (declaration("first-population"), vec!["member".to_owned()]),
@@ -8444,6 +8559,7 @@ mod tests {
         ]);
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -9735,7 +9851,7 @@ mod tests {
         let identity = PackedObjectIdentity::of(&declaration("population"), &reference)
             .expect("dynamic test fixture uses the actual checked reference identity");
         let (row, payload_issuer) =
-            PayloadIssuer::try_new(24, 129).expect("two-field dynamic schema");
+            PayloadIssuer::try_packed(24, 129).expect("two-field dynamic schema");
         let schema = PackedSchema {
             populations: vec![PackedPopulation {
                 key: declaration("population"),
@@ -9830,7 +9946,7 @@ mod tests {
         )
         .expect("fixture declarations are admitted");
         let composites = CompositeDescriptors::Shared(Arc::new(environment));
-        let (row, payload_issuer) = PayloadIssuer::try_new(16, 65).expect("dynamic test schema");
+        let (row, payload_issuer) = PayloadIssuer::try_packed(16, 65).expect("dynamic test schema");
         let field = PackedField {
             key: declaration("field"),
             optional: false,
@@ -9954,6 +10070,7 @@ mod tests {
         )]);
         roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -10000,6 +10117,7 @@ mod tests {
         )]);
         roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -10112,7 +10230,7 @@ mod tests {
         assert!(!RowLayout::contains(&layout, absent, &object).expect("absence read"));
 
         let noncanonical_vacancy = [0b0000_0010, 0, 0, 0, 0, 0, 0, 0];
-        let vacant = RowLayout::validate(&layout, &noncanonical_vacancy)
+        let vacant = RowRef::try_from_bytes(&noncanonical_vacancy, layout.row_schema())
             .expect("row schema remains structurally valid");
         assert_eq!(
             RowLayout::contains(&layout, vacant, &object)
@@ -10122,7 +10240,7 @@ mod tests {
         );
 
         let wrong_rank = [0b0000_0111, 0, 0, 0, 0, 0, 0, 0];
-        let malformed = RowLayout::validate(&layout, &wrong_rank).expect("row shape validates");
+        let malformed = RowRef::try_from_bytes(&wrong_rank, layout.row_schema()).unwrap();
         assert_eq!(
             RowLayout::read(&layout, malformed, &field)
                 .expect_err("rank above checked interval is rejected")
@@ -10153,6 +10271,10 @@ mod tests {
             .expect("reserved payload bit fits");
         let malformed = RowRef::try_from_bytes(&absent_payload, optional_layout.row_schema())
             .expect("raw shape retains valid length");
+        assert!(RowLayout::validate(&optional_layout, &absent_payload).is_err());
+        assert!(fsl_eval_kernel::model_rows::ModelRowArena::new()
+            .intern(malformed)
+            .is_err());
         let present_sibling =
             RowLayout::field(&optional_layout, optional_layout.row_schema().field_id(1))
                 .expect("present sibling handle");
@@ -10198,6 +10320,7 @@ mod tests {
         ]);
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -10324,7 +10447,7 @@ mod tests {
         )
         .unwrap();
         let malformed_sequence =
-            RowLayout::validate(&sequence_layout, &malformed_sequence).unwrap();
+            RowRef::try_from_bytes(&malformed_sequence, sequence_layout.row_schema()).unwrap();
         let mut callbacks = 0;
         assert!(RowLayout::visit_children(
             &sequence_layout,
@@ -10466,6 +10589,7 @@ mod tests {
         )]);
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
@@ -11654,7 +11778,7 @@ mod tests {
             let parent = pack(&layout, &state(3)).expect("parent integer is in range");
             let fresh = pack(&layout, &state(3)).expect("fresh integer is in range");
             let schema = layout.row_schema();
-            let parent_row = RowRef::try_from_bytes(&parent._bytes, schema).expect("parent row");
+            let parent_row = parent.row_view().expect("parent row");
             let mut arena = ModelRowArena::new();
             let parent_id = arena.intern(parent_row).expect("retain parent row");
             let mut output = RowBuffer::new();
@@ -11676,7 +11800,7 @@ mod tests {
                 .intern(output.try_row(schema).expect("updated row is canonical"))
                 .expect("retain updated row");
             let fresh_id = arena
-                .intern(RowRef::try_from_bytes(&fresh._bytes, schema).expect("fresh row"))
+                .intern(fresh.row_view().expect("fresh row"))
                 .expect("retain fresh row");
             assert_eq!(updated_id, parent_id);
             assert_eq!(updated_id, fresh_id);
@@ -12519,6 +12643,7 @@ mod tests {
         }];
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(
                     declaration("population"),
@@ -12612,6 +12737,7 @@ mod tests {
         };
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
+                None,
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &BTreeMap::from([(declaration("object-type"), Arc::new(state_fields))]),
