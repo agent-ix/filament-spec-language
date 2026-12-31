@@ -728,3 +728,77 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
         })
         .is_err());
 }
+
+#[test]
+#[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
+fn canonical_keys_include_owned_payloads_and_preserve_writer_stops() {
+    use fsl_eval::simulation::model::ModelKeyError;
+
+    let world = World::with_profiles(
+        Model {
+            package: "test/borrowed-payload-keys",
+            alias: "M",
+            object: "Cell",
+            population: "Cells",
+            symmetric: false,
+            fields: vec![Field {
+                name: "v",
+                range: None,
+            }],
+            operations: vec![Operation {
+                name: "observe",
+                modifies: &[],
+            }],
+        },
+        "profile m = \"filament.model.complete/v1\";\n",
+        "invariant Live using m on M::Cell at current { self.v = self.v }\n",
+        &[
+            &[("x", &[("v", -1_048_576)])],
+            &[("x", &[("v", 1_048_576)])],
+        ],
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let mut stream = system.generated_initial();
+    let first = stream.pull(&ctx).unwrap().unwrap();
+    let second = stream.pull(&ctx).unwrap().unwrap();
+    let relation = system
+        .borrowed_relation(&first, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
+
+    let cancel = filament_exact::Cancel::new();
+    let cancelled = TestRoot::with_cancel(&cancel);
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let mut stopped = cancelled.exec();
+
+    let mut keys = Vec::new();
+    let mut fixed_rows = Vec::new();
+    for initial in [&first, &second] {
+        let expected = system
+            .state_key_bytes_with_budget(initial, system.identity_limits(), &ctx)
+            .unwrap();
+        relation
+            .with_admitted_root(initial, &mut ctx, |loan, ctx| {
+                let row = loan.row();
+                assert_eq!(row.payload_count(), 1);
+                fixed_rows.push(row.bytes().to_vec());
+
+                let mut bytes = Vec::new();
+                assert!(matches!(
+                    relation.write_canonical_key(row, &mut stopped, &mut bytes),
+                    Err(RowKeyExpansionError::Key(ModelKeyError::Stopped(_)))
+                ));
+                assert!(bytes.is_empty());
+
+                relation.write_canonical_key(row, ctx, &mut bytes).unwrap();
+                assert_eq!(bytes, expected);
+                keys.push(bytes);
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert_eq!(fixed_rows[0], fixed_rows[1]);
+    assert_ne!(keys[0], keys[1]);
+}
