@@ -1459,3 +1459,393 @@ fn lowered_action_keeps_a_producer_generated_map_reference_live_on_a_retained_pa
     check(fixture.system());
     fixture.with_package_system(check);
 }
+
+#[test]
+#[trace("FR-120-AC-23", "FR-1070-AC-1", "FR-1097-AC-9")]
+fn lowered_action_executes_a_compiled_enum_rank_in_source_and_package() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Debug, Default)]
+    struct Probe(AtomicBool);
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, compiled: bool) {
+            if compiled {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let model = Model {
+        package: "test/lowered-enum",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("flag", "ix://test/lowered-enum/Flag".to_owned())],
+        operations: vec![Operation {
+            name: "advance",
+            parameters: Vec::new(),
+            modifies: vec!["flag"],
+        }],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post SetFlag using v on M::Cell::advance {",
+            "(pre(self.flag) = M::Flag::Off and self.flag = M::Flag::On) or ",
+            "(pre(self.flag) = M::Flag::On and self.flag = M::Flag::Off) }"
+        )
+        .to_owned(),
+        initial: json!({"flag": {"variant": {"type": "ix://test/lowered-enum/Flag", "case": "Off"}}}),
+    };
+    let fixture =
+        World::with_population(&model, &[], |document| {
+            document["constructs"].as_array_mut().unwrap().push(json!({
+                "kind": {"module": model.package, "name": "variant_type"}, "moduleVersion": "1.0.0",
+                "construct": {"identity": "none", "shape": "enumeration",
+                    "members": {"variants": "required"}, "meaning": meaning::VARIANT_TYPE}
+            }));
+            let origin = document["types"][0]["origin"].clone();
+            let variants = ["Off", "On"].map(|name| json!({
+            "identity": model.ident(&format!("variant/Flag-{name}")), "name": name,
+            "origin": {"source": {"sourceIdentity": model.ident("spec"), "path": "spec.fspec",
+                "startLine": 1, "startColumn": 1}}
+        }));
+            document["types"].as_array_mut().unwrap().push(json!({
+                "identity": model.ident("Flag"), "displayName": "Flag",
+                "kind": {"module": model.package, "name": "variant_type"},
+                "roles": [], "origin": origin, "constraints": [], "extensions": [],
+                "unknownPolicy": "reject", "variants": variants
+            }));
+        });
+    #[derive(Default)]
+    struct EnumSink(Vec<u32>);
+    impl SuccessorSink for EnumSink {
+        type Error = ExpansionFailure;
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            match event {
+                ExpansionEvent::Enabled(step) => step.visit_effects(|effect| {
+                    let RowUpdate::Field {
+                        field,
+                        value: FieldValue::Present(Value::Enum(value)),
+                        ..
+                    } = effect
+                    else {
+                        panic!("the compiled action writes an enum field");
+                    };
+                    assert!(field.node.ends_with("/flag"));
+                    self.0.push(value.rank());
+                    Ok(())
+                }),
+                ExpansionEvent::Disabled { .. } => Ok(()),
+                other => panic!("unexpected enum event: {other:?}"),
+            }
+        }
+    }
+    let check = |input: ModelCheckInput<'_>| {
+        let probe = Arc::new(Probe::default());
+        let system = fixture
+            .admit_input(input.with_native_probe(probe.clone()), 16)
+            .unwrap();
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut sink = EnumSink::default();
+            relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert_eq!(sink.0, [1]);
+            assert!(
+                probe.0.load(Ordering::Relaxed),
+                "the checked enum arm executed"
+            );
+        });
+    };
+    check(ModelCheckInput::source(&fixture.package));
+    fixture.with_package_system(|system| check(system.input().clone()));
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-5")]
+fn lowered_action_refuses_an_unsolved_binary32_write_before_expansion() {
+    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
+
+    let model = Model {
+        package: "test/lowered-unsolved-float",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("signal", "ix://filament/native/Float32".to_owned())],
+        operations: vec![Operation {
+            name: "assign",
+            parameters: Vec::new(),
+            modifies: vec!["signal"],
+        }],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post Unrelated using v on M::Cell::assign { true }"
+        )
+        .to_owned(),
+        initial: json!({"signal": {"kind": "float32", "bits": "00000000"}}),
+    };
+    let fixture = World::new(&model);
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let result = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            let Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::Binary32,
+                locus,
+            }) = result
+            else {
+                panic!("the unrelated postcondition cannot provide a finite Binary32 assignment");
+            };
+            assert_eq!(locus.declaration.node, model.ident("Cell/assign"));
+            assert!(
+                matches!(locus.node, NativeIrNodeIdentity::Declaration(field)
+                if field.node == model.ident("Cell/signal"))
+            );
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_replays_a_live_choice_beyond_usize_after_an_inactive_wide_receiver() {
+    let model = Model {
+        package: "test/lowered-wide-position",
+        object: "Cell",
+        population: "cells",
+        key: "z",
+        integers: Vec::new(),
+        fields: vec![],
+        operations: vec![Operation {
+            name: "stay",
+            parameters: Vec::new(),
+            modifies: Vec::new(),
+        }],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let mut inactive = document["types"][0].clone();
+        inactive["identity"] = json!(model.ident("Wide"));
+        inactive["displayName"] = json!("Wide");
+        let operation = &mut inactive["operations"][0];
+        operation["identity"] = json!(model.ident("Wide/reserve"));
+        operation["name"] = json!("reserve");
+        operation["params"] = json!([{
+            "identity": model.ident("Wide/reserve/slot"), "name": "slot",
+            "typeRef": "ix://filament/native/Float64", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": {"generated": {"generatorIdentity": model.ident("Wide/reserve/slot"),
+                "generatorVersion": "1.0.0", "inputIdentities": [model.ident("Wide/reserve/slot")]}}
+        }]);
+        document["types"].as_array_mut().unwrap().push(inactive);
+        document["populations"][0]["members"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(model.ident("Wide")));
+    })
+    .with_universe_keys(&["a", "z"]);
+
+    #[derive(Default)]
+    struct LabelSink(Vec<(NativeRowOrdinal, Arc<[u8]>)>);
+    impl SuccessorSink for LabelSink {
+        type Error = RowKeyExpansionError;
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::EnabledSelfLoop(step) = event else {
+                panic!("only the live Cell's identity action may run: {event:?}");
+            };
+            assert!(step.operation().node.ends_with("/Cell/stay"));
+            assert_eq!(step.receiver().unwrap().object().as_str(), "z");
+            assert!(step.occurrence().ordinal().0 > usize::MAX as u128);
+            self.0
+                .push((step.occurrence().ordinal(), step.encode_transition(eval)?));
+            Ok(())
+        }
+    }
+
+    struct ReplaySink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        context: &'a ObservationContext<'a>,
+        labels: LabelSink,
+    }
+    impl SuccessorSink for ReplaySink<'_, '_, '_> {
+        type Error = RowKeyExpansionError;
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            self.labels.observe(event.clone(), eval)?;
+            let ExpansionEvent::EnabledSelfLoop(step) = event else {
+                unreachable!()
+            };
+            let parent = NativeParentOrdinal(0);
+            let retained = self
+                .relation
+                .retained_label(step.occurrence(), parent, eval)?;
+            assert_eq!(retained.key, self.labels.0[0].1);
+            let mut replay = LabelSink::default();
+            let summary = self.relation.execute_choice(
+                step.bound_choice(),
+                self.context,
+                eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut replay,
+            )?;
+            assert!(summary.enabled);
+            assert_eq!(replay.0, self.labels.0);
+            Ok(())
+        }
+    }
+
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut sink = ReplaySink {
+                relation: &relation,
+                context: &context,
+                labels: LabelSink::default(),
+            };
+            let summary = relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(summary.enabled);
+            assert_eq!(summary.candidates, 1);
+            assert_eq!(sink.labels.0.len(), 1);
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-2", "FR-1070-AC-13")]
+fn lowered_action_admits_only_live_nested_reference_arguments() {
+    let model = Model {
+        package: "test/lowered-argument-liveness",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![],
+        operations: vec![Operation {
+            name: "pick",
+            parameters: vec![(
+                "targets",
+                "ix://test/lowered-argument-liveness/Cell".to_owned(),
+            )],
+            modifies: Vec::new(),
+        }],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        document["types"][0]["operations"][0]["params"][0]["multiplicity"] =
+            json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+    })
+    .with_universe_keys(&["a", "b"]);
+
+    #[derive(Default)]
+    struct LiveArguments(Vec<Vec<String>>);
+    impl SuccessorSink for LiveArguments {
+        type Error = ExpansionFailure;
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::EnabledSelfLoop(step) = event else {
+                panic!("only live reference bindings may give identity steps: {event:?}");
+            };
+            let [(_, Value::Collection(targets))] = step.exact_arguments else {
+                panic!("the invocation retains the exact sequence argument");
+            };
+            self.0.push(
+                targets
+                    .elements()
+                    .iter()
+                    .map(|value| {
+                        let Value::Reference(reference) = value else {
+                            panic!("expected reference element");
+                        };
+                        reference.object().as_str().to_owned()
+                    })
+                    .collect(),
+            );
+            Ok(())
+        }
+    }
+
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            assert!(
+                system
+                    .borrowed_relation(&root, "Live", eval)
+                    .unwrap()
+                    .is_none(),
+                "ordinary C3 must keep declining the unsupported composite argument shape"
+            );
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut sink = LiveArguments::default();
+            relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            sink.0.sort();
+            assert_eq!(sink.0, [vec![], vec!["a"], vec!["a", "a"]]);
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
