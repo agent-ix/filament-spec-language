@@ -2,12 +2,12 @@
 //! C1 row ownership at the C2 exact discovery boundary.
 
 use fsl_engine_kernel::model_check::runtime_contract::{
-    Insertion, Predecessor, StoreError, StoreErrorCode, StoreProductStateId,
+    CandidateDiscovery, Insertion, Predecessor, StoreError, StoreErrorCode, StoreProductStateId,
 };
+use fsl_engine_kernel::model_check::store::ExactKeyView;
 use fsl_engine_kernel::model_check::store::ExactStateStore;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{BorrowedRelation, NativeKeyProjection, PackedLayout};
-use fsl_engine_kernel::model_check::store::ExactKeyView;
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
 };
@@ -118,27 +118,13 @@ impl ProductDiscoveryStore {
         predecessor: Predecessor,
         row: RowRef<'_>,
     ) -> Result<Insertion, StoreError> {
-        self.row_ids
-            .try_reserve(1)
-            .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
         let mut retained = None;
         let result = self.store.discover_bytes(projection, |_| {
+            self.row_ids
+                .try_reserve(1)
+                .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
             let row_id = self.rows.intern_row(row).map_err(row_store_error)?;
-            let length = usize::try_from(
-                projection
-                    .exact_len()
-                    .map_err(|_| StoreError::new(StoreErrorCode::UnknownId))?,
-            )
-            .map_err(|_| StoreError::new(StoreErrorCode::IdOverflow))?;
-            let mut key = Vec::new();
-            key.try_reserve_exact(length)
-                .map_err(|_| StoreError::allocation(length))?;
-            projection
-                .visit_chunks(&mut |chunk| {
-                    key.extend_from_slice(chunk);
-                    Ok(())
-                })
-                .map_err(|_| StoreError::new(StoreErrorCode::UnknownId))?;
+            let key = retained_projection(projection)?;
             retained = Some(row_id);
             Ok((key, predecessor))
         })?;
@@ -161,11 +147,11 @@ impl ProductDiscoveryStore {
         projection: &NativeKeyProjection,
         row: RowRef<'_>,
     ) -> Result<Insertion, StoreError> {
-        self.row_ids
-            .try_reserve(1)
-            .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
         let mut retained = None;
         let result = self.store.discover_root_bytes(projection, || {
+            self.row_ids
+                .try_reserve(1)
+                .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
             let row_id = self.rows.intern_row(row).map_err(row_store_error)?;
             retained = Some(row_id);
             retained_projection(projection).map(|key| key)
@@ -196,7 +182,10 @@ impl ProductDiscoveryStore {
         &self,
         projection: &NativeKeyProjection,
     ) -> Result<Option<StoreProductStateId>, StoreError> {
-        self.store.lookup_projection(projection)
+        CandidateDiscovery::<Vec<u8>, NativeKeyProjection>::lookup_projection(
+            &self.store,
+            projection,
+        )
     }
 
     fn record_row(
@@ -205,8 +194,8 @@ impl ProductDiscoveryStore {
         retained: Option<ModelRowId>,
     ) -> Result<(), StoreError> {
         let row_id = retained.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-        let expected = usize::try_from(id.index())
-            .map_err(|_| StoreError::new(StoreErrorCode::IdOverflow))?;
+        let expected =
+            usize::try_from(id.index()).map_err(|_| StoreError::new(StoreErrorCode::IdOverflow))?;
         if expected != self.row_ids.len() {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
