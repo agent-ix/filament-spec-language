@@ -5,6 +5,7 @@ use std::ops::Deref;
 
 use ix_trace_rs::implements;
 
+use super::super::super::domain::Space;
 pub(super) use super::super::super::native_ir::NativeIrUnsupported as Unsupported;
 use super::super::super::native_ir::{NativeIrNodeIdentity, NativeSourceLocus};
 use super::super::super::packed::checked_type_has_references;
@@ -649,6 +650,17 @@ pub(super) fn solve_arms(
                         .iter()
                         .position(|candidate| FrameScalar::from_value(candidate) == Some(value))
                     else {
+                        continue 'arms;
+                    };
+                    index as u128
+                }
+                (Domain::Space(space), FrameScalar::Enumeration(rank)) => {
+                    let Space::Enum(values) = &**space else {
+                        return Ok(None);
+                    };
+                    let Some(index) = values.iter().position(|candidate| {
+                        FrameScalar::from_value(candidate) == Some(FrameScalar::Enumeration(rank))
+                    }) else {
                         continue 'arms;
                     };
                     index as u128
