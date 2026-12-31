@@ -11,6 +11,7 @@ mod general;
 pub(in crate::simulation) use general::StagedStep;
 mod membership;
 mod observation;
+mod ordered;
 mod origins;
 mod results;
 mod root_loan;

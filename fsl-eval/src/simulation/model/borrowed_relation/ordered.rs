@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The canonical order of successful occurrences within one C3 visit.
+
+use std::{cmp::Ordering, sync::Arc};
+
+use filament_exact::StorageLease;
+use fsl_eval_kernel::exact_key_index::ExactKeyView;
+use ix_trace_rs::implements;
+
+use super::canonical::CanonicalKeyProjection;
+use super::{stop, EvalContext, ExpansionFailure, NativeRowOrdinal, BROKEN};
+
+pub(super) struct OrderedSuccessors<T> {
+    entries: Vec<Successor<T>>,
+}
+
+struct Successor<T> {
+    transition: Arc<[u8]>,
+    occurrence: NativeRowOrdinal,
+    original: usize,
+    post: Option<CanonicalKeyProjection>,
+    data: T,
+    _lease: StorageLease,
+}
+
+impl<T> OrderedSuccessors<T> {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    pub(super) fn push(
+        &mut self,
+        transition: Arc<[u8]>,
+        occurrence: NativeRowOrdinal,
+        retained_bytes: usize,
+        eval: &EvalContext<'_>,
+        prepare: impl FnOnce() -> Result<T, ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let bytes = std::mem::size_of::<Successor<T>>()
+            .checked_add(retained_bytes)
+            .ok_or_else(|| ExpansionFailure::allocation(retained_bytes))?;
+        let amount = u64::try_from(bytes).map_err(|_| ExpansionFailure::allocation(bytes))?;
+        let lease = eval
+            .builder()
+            .reserve(amount)
+            .map_err(ExpansionFailure::from_stop)?;
+        self.entries
+            .try_reserve(1)
+            .map_err(|_| ExpansionFailure::allocation(bytes))?;
+        self.entries.push(Successor {
+            transition,
+            occurrence,
+            original: self.entries.len(),
+            post: None,
+            data: prepare()?,
+            _lease: lease,
+        });
+        Ok(())
+    }
+
+    /// Resolve post-state ordering only among equal transition labels.
+    #[implements("FR-1097-AC-9", "FR-126-AC-26")]
+    pub(super) fn publish<E: From<ExpansionFailure>>(
+        mut self,
+        eval: &mut EvalContext<'_>,
+        mut project: impl FnMut(
+            &T,
+            &mut EvalContext<'_>,
+        ) -> Result<CanonicalKeyProjection, ExpansionFailure>,
+        mut emit: impl FnMut(T, &Arc<[u8]>, &mut EvalContext<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.entries
+            .sort_unstable_by(|left, right| left.transition.cmp(&right.transition));
+        for group in self
+            .entries
+            .chunk_by_mut(|left, right| left.transition == right.transition)
+        {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            if group.len() > 1 {
+                for item in group.iter_mut() {
+                    item.post = Some(project(&item.data, eval)?);
+                }
+                order_post_keys(group, eval)?;
+                for item in group {
+                    item.post = None;
+                }
+            }
+        }
+        for item in self.entries {
+            emit(item.data, &item.transition, eval)?;
+        }
+        Ok(())
+    }
+}
+
+/// Insert each tied label into the ordered prefix, propagating any comparison
+/// failure before lending a step to the sink.
+fn order_post_keys<T>(
+    items: &mut [Successor<T>],
+    eval: &EvalContext<'_>,
+) -> Result<(), ExpansionFailure> {
+    for next in 1..items.len() {
+        let item = &items[next];
+        let post = item.post.as_ref().ok_or_else(|| stop(BROKEN))?;
+        let (mut left, mut right) = (0, next);
+        while left < right {
+            let middle = left + (right - left) / 2;
+            let other = &items[middle];
+            let other_post = other.post.as_ref().ok_or_else(|| stop(BROKEN))?;
+            let order = compare_post_keys(post, other_post, eval)?
+                .then_with(|| item.occurrence.cmp(&other.occurrence))
+                .then_with(|| item.original.cmp(&other.original));
+            if order.is_lt() {
+                right = middle;
+            } else {
+                left = middle + 1;
+            }
+        }
+        items[left..=next].rotate_right(1);
+    }
+    Ok(())
+}
+
+/// Compare the shared projections through bounded read windows. The windows
+/// expire with each comparison, leaving the segmented projections as owners.
+fn compare_post_keys(
+    left: &CanonicalKeyProjection,
+    right: &CanonicalKeyProjection,
+    eval: &EvalContext<'_>,
+) -> Result<Ordering, ExpansionFailure> {
+    const WINDOW: usize = 256;
+    let left_len = left.exact_len().map_err(|_| stop(BROKEN))?;
+    let right_len = right.exact_len().map_err(|_| stop(BROKEN))?;
+    let common = left_len.min(right_len);
+    let mut left_bytes = [0; WINDOW];
+    let mut right_bytes = [0; WINDOW];
+    let mut offset = 0;
+    while offset < common {
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        let requested = (common - offset).min(WINDOW as u64);
+        let count = requested as usize;
+        let lhs = &mut left_bytes[..count];
+        let rhs = &mut right_bytes[..count];
+        if left.read_at(offset, lhs).map_err(|_| stop(BROKEN))? != count
+            || right.read_at(offset, rhs).map_err(|_| stop(BROKEN))? != count
+        {
+            return Err(stop(BROKEN));
+        }
+        let order = lhs[..].cmp(&rhs[..]);
+        if order != Ordering::Equal {
+            return Ok(order);
+        }
+        offset += requested;
+    }
+    Ok(left_len.cmp(&right_len))
+}

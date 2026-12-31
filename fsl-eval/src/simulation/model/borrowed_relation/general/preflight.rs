@@ -7,6 +7,7 @@ use fsl_eval_kernel::row_view::RetainedRow;
 use triomphe::Arc as TicketArc;
 
 use super::super::super::{retained, walk::ContractFinding, ModelFinding, SharedClauseOutcome};
+use super::super::{canonical, ordered::OrderedSuccessors};
 use super::*;
 
 #[derive(Default)]
@@ -152,6 +153,47 @@ impl Preflight {
         Ok(())
     }
 
+    pub(super) fn publish<S: SuccessorSink>(
+        mut self,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<bool, S::Error> {
+        let finding = self.publish_findings(eval, sink)?;
+        let mut successful = OrderedSuccessors::new();
+        for (event, lease) in self.events {
+            match event {
+                Event::Rejected(occurrence, reason) => {
+                    observe_rejection(occurrence, reason.as_deref(), eval, sink)?
+                }
+                Event::Enabled(step) => {
+                    let transition = step
+                        .label(relation)?
+                        .encode(eval)
+                        .map_err(|error| canonical::expansion_failure(error.into()))?;
+                    successful.push(transition, step.occurrence.ordinal(), 0, eval, || {
+                        Ok((step, lease))
+                    })?;
+                }
+                Event::CompleteGroup { .. } => {}
+            }
+        }
+        successful.publish(
+            eval,
+            |(step, _), eval| {
+                relation
+                    .project_canonical_key(step.post_row(parent)?, eval)
+                    .map_err(canonical::expansion_failure)
+            },
+            |(step, _lease), _, eval| {
+                StagedStep::publish(&step, relation, parent, context, eval, sink)
+            },
+        )?;
+        Ok(finding)
+    }
+
     pub(super) fn publish_findings<S: SuccessorSink>(
         &mut self,
         eval: &mut EvalContext<'_>,
@@ -187,14 +229,17 @@ pub(in crate::simulation) struct StagedStep {
     _lease: StorageLease,
 }
 
-enum Effect {
+pub(in crate::simulation::model::borrowed_relation) enum Effect {
     Field(DeclarationKey, ObjectReference, DeclarationKey, FieldValue),
     Create(DeclarationKey, ObjectReference),
     Remove(DeclarationKey, ObjectReference),
 }
 
 impl Effect {
-    fn copy(update: RowUpdate<'_>, ctx: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
+    pub(in crate::simulation::model::borrowed_relation) fn copy(
+        update: RowUpdate<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
         Ok(match update {
             RowUpdate::Field {
                 population,
@@ -224,7 +269,7 @@ impl Effect {
         })
     }
 
-    fn view(&self) -> RowUpdate<'_> {
+    pub(in crate::simulation::model::borrowed_relation) fn view(&self) -> RowUpdate<'_> {
         match self {
             Self::Field(population, object, field, value) => RowUpdate::Field {
                 population,
@@ -239,6 +284,29 @@ impl Effect {
 }
 
 impl StagedStep {
+    fn post_row<'loan>(
+        &'loan self,
+        parent: RowRef<'loan>,
+    ) -> Result<RowRef<'loan>, ExpansionFailure> {
+        self.post
+            .as_ref()
+            .map(|row| row.row().map_err(|_| stop(BROKEN)))
+            .transpose()
+            .map(|row| row.unwrap_or(parent))
+    }
+
+    fn label<'loan, 'model>(
+        &'loan self,
+        relation: &'loan BorrowedRelation<'_, 'model>,
+    ) -> Result<ActionLabel<'loan, 'model>, ExpansionFailure> {
+        let action = relation.general.action_at(self.binding)?;
+        Ok(ActionLabel {
+            system: relation.system,
+            action,
+            arguments: &self.arguments,
+        })
+    }
+
     pub(super) fn capture(
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
@@ -310,13 +378,9 @@ impl StagedStep {
         sink: &mut S,
     ) -> Result<(), S::Error> {
         let step = &**staged;
-        let action = relation.general.action_at(step.binding)?;
-        let post_state = step
-            .post
-            .as_ref()
-            .map(|row| row.row().map_err(|_| stop(BROKEN)))
-            .transpose()?
-            .unwrap_or(parent);
+        let label = step.label(relation)?;
+        let action = label.action;
+        let post_state = step.post_row(parent)?;
         let layout = &*relation.layout;
         let loans = try_collect(
             step.arguments
@@ -333,11 +397,6 @@ impl StagedStep {
             .transpose()?;
         let ranks = action.ranks(step.binding);
         let effects = try_collect(step.effects.iter().map(Effect::view))?;
-        let label = ActionLabel {
-            system: relation.system,
-            action,
-            arguments: &step.arguments,
-        };
         let loan = StepRef {
             parent,
             post_state,
@@ -444,6 +503,103 @@ mod tests {
         merge_verdict(&mut verdict, False, || panic!("false needs no name"), &ctx).unwrap();
         assert!(matches!(verdict, Verdict::False));
         assert!(ctx.builder().reserve(bytes).is_ok());
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-9", "FR-126-AC-26")]
+    fn enabled_steps_follow_transition_then_post_key_without_renumbering() {
+        let package = "test/ordered-successors";
+        let digit = format!("ix://{package}/Digit");
+        let fixture = World::new(&Model {
+            package,
+            object: "Node",
+            population: "nodes",
+            key: "x",
+            integers: vec![("Digit", 0, 10)],
+            fields: vec![("x", digit.clone())],
+            operations: vec![
+                Operation {
+                    name: "bind",
+                    parameters: vec![("n", digit)],
+                    modifies: Vec::new(),
+                },
+                Operation {
+                    name: "write",
+                    parameters: Vec::new(),
+                    modifies: vec!["x"],
+                },
+            ],
+            body: "invariant Live using v on M::Node at current { self.x = self.x }".to_owned(),
+            initial: json!({"x": {"integer": "0"}}),
+        });
+
+        #[derive(Default)]
+        struct Capture {
+            arguments: Vec<(u128, NativeRowOrdinal)>,
+            choices: Vec<(u128, NativeRowOrdinal)>,
+        }
+
+        impl SuccessorSink for Capture {
+            type Error = ExpansionFailure;
+
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
+                else {
+                    panic!("the fixture has only successful occurrences: {event:?}");
+                };
+                let ordinal = step.occurrence().ordinal();
+                match step.argument_ranks() {
+                    [NativeRank::Present(rank)] => self.arguments.push((*rank, ordinal)),
+                    [] => {
+                        let NativeRank::Present(rank) = step.choice() else {
+                            panic!("the write exposes its original frame choice");
+                        };
+                        self.choices.push((rank, ordinal));
+                    }
+                    _ => panic!("unexpected fixture argument ranks"),
+                }
+                Ok(())
+            }
+        }
+
+        let system = fixture.system();
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|ctx| {
+            for force_general in [false, true] {
+                let mut relation = system
+                    .borrowed_relation(&root, "Live", ctx)
+                    .unwrap()
+                    .unwrap();
+                if force_general {
+                    relation.prepare_general_for_test("Live", ctx).unwrap();
+                }
+                assert_eq!(relation.uses_general_for_test(), force_general);
+                let row = relation.root().row_view().unwrap();
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                let mut captured = Capture::default();
+                let summary = relation
+                    .expand(
+                        row,
+                        &context,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut captured,
+                    )
+                    .unwrap();
+                assert!(summary.enabled);
+                for sequence in [captured.arguments, captured.choices] {
+                    assert_eq!(
+                        sequence.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
+                        [0, 1, 10, 2, 3, 4, 5, 6, 7, 8, 9]
+                    );
+                    assert!(sequence[2].1 > sequence[3].1);
+                }
+            }
+        });
     }
 
     #[test]
