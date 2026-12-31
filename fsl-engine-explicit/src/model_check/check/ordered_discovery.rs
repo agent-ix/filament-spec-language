@@ -590,7 +590,7 @@ impl SuccessorSink for Successors<'_, '_, '_> {
         #[cfg(feature = "test-support")]
         fsl_eval::simulation::model::record_product_boundary(
             fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(
-                self.stats.product_edges,
+                usize::try_from(self.stats.product_edges).unwrap_or(usize::MAX),
             ),
         );
         if self.stats.product_edges >= widen(self.limits.max_transitions) {
