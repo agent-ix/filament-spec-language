@@ -116,9 +116,171 @@ fn equality_ranks(
                 *rank = rank.checked_add(prefix)?;
             }
         }
+        (Domain::Map { map, keys, values }, Value::Map(value)) if &**map == value.map_type() => {
+            return map_equality_ranks(map, keys, values, value.entries(), depth, origins);
+        }
         _ => return None,
     }
     Some(ranks)
+}
+
+#[implements("FR-1070-AC-1", "FR-120-AC-28")]
+fn map_equality_ranks(
+    map: &MapType,
+    keys: &Domain,
+    values: &Domain,
+    entries: &[(Value, Value)],
+    depth: u8,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<Vec<u128>> {
+    let count = u64::try_from(entries.len()).ok()?;
+    let bound = map.bound()?;
+    if count < bound.minimum() || count > bound.maximum() {
+        return Some(Vec::new());
+    }
+    if entries.is_empty() {
+        let mut ranks = value_capacity(origins, 1)?;
+        value_push(origins, &mut ranks, 0)?;
+        return Some(ranks);
+    }
+    let key_count = rank_radix(Counted::Domain(keys), origins)?;
+    let base = rank_radix(Counted::Domain(values), origins)?;
+    if u128::from(count) > key_count || base == 0 {
+        return Some(Vec::new());
+    }
+
+    let mut selected = value_capacity(origins, entries.len())?;
+    for (key, value) in entries {
+        let rank = exact_map_key_rank(keys, key, depth + 1, origins)?;
+        value_push(origins, &mut selected, (rank, value))?;
+    }
+    let mut ranks = selected_map_ranks(
+        &mut selected,
+        key_count,
+        base,
+        bound.minimum(),
+        depth,
+        origins,
+    )?;
+    if matches!(keys, Domain::Binary64) {
+        let sign = 1_u128 << 63;
+        let mut zeros = selected
+            .iter_mut()
+            .filter(|(rank, _)| matches!(*rank, 0) || *rank == sign);
+        if let (Some((rank, _)), None) = (zeros.next(), zeros.next()) {
+            // The two zeros are adjacent in Exact membership order. Switching
+            // a lone zero therefore preserves its pairing under map equality.
+            *rank ^= sign;
+            for rank in selected_map_ranks(
+                &mut selected,
+                key_count,
+                base,
+                bound.minimum(),
+                depth,
+                origins,
+            )? {
+                value_push(origins, &mut ranks, rank)?;
+            }
+            value_poll(origins)?;
+            ranks.sort_unstable();
+        }
+    }
+    Some(ranks)
+}
+
+fn selected_map_ranks(
+    selected: &mut [(u128, &Value)],
+    key_count: u128,
+    base: u128,
+    minimum: u64,
+    depth: u8,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<Vec<u128>> {
+    let count = u64::try_from(selected.len()).ok()?;
+    value_poll(origins)?;
+    selected.sort_unstable_by_key(|(rank, _)| *rank);
+
+    let mut ranks = value_capacity(origins, 1)?;
+    value_push(origins, &mut ranks, 0)?;
+    let mut combination = 0_u128;
+    let mut least = 0_u128;
+    for (position, &(key, value)) in selected.iter().enumerate() {
+        if key < least || key >= key_count {
+            return None;
+        }
+        let width = u128::from(count) - position as u128;
+        if least != key {
+            let total = finite_combinations(key_count - least, width, origins)?;
+            let tail = finite_combinations(key_count - key, width, origins)?;
+            combination = combination.checked_add(total.checked_sub(tail)?)?;
+        }
+        least = key.checked_add(1)?;
+        let digits = equality_ranks(values, value, depth + 1, origins)?;
+        ranks = append_digits(ranks, &digits, base, origins)?;
+        if ranks.is_empty() {
+            return Some(ranks);
+        }
+    }
+
+    let mut prefix = 0_u128;
+    for size in minimum..count {
+        value_poll(origins)?;
+        let key_space = finite_combinations(key_count, u128::from(size), origins)?;
+        prefix =
+            prefix.checked_add(key_space.checked_mul(base.checked_pow(size.try_into().ok()?)?)?)?;
+    }
+    if combination != 0 {
+        let value_space = base.checked_pow(count.try_into().ok()?)?;
+        prefix = prefix.checked_add(combination.checked_mul(value_space)?)?;
+    }
+    for rank in &mut ranks {
+        *rank = rank.checked_add(prefix)?;
+        if *rank == u128::MAX {
+            return None;
+        }
+    }
+    Some(ranks)
+}
+
+fn finite_combinations(
+    keys: u128,
+    count: u128,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<u128> {
+    let width = combinations_selected(keys, count, false, origins)?;
+    (width != u128::MAX).then_some(width)
+}
+
+fn exact_map_key_rank(
+    domain: &Domain,
+    key: &Value,
+    depth: u8,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
+) -> Option<u128> {
+    value_poll(origins)?;
+    match (domain, key) {
+        (Domain::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
+            let bits = value.bits();
+            // NaN keys have no match under Exact ordinary map equality.
+            let magnitude = bits & 0x7fff_ffff_ffff_ffff;
+            (magnitude <= 0x7ff0_0000_0000_0000).then_some(u128::from(bits))
+        }
+        (Domain::Boolean | Domain::Int { .. } | Domain::Reference(_), _) => {
+            let ranks = equality_ranks(domain, key, depth, origins)?;
+            let [rank] = ranks.as_slice() else {
+                return None;
+            };
+            Some(*rank)
+        }
+        (Domain::Space(space), _) if matches!(space.as_ref(), Space::Enum(_)) => {
+            let ranks = space_equality_ranks(space, key, depth, origins)?;
+            let [rank] = ranks.as_slice() else {
+                return None;
+            };
+            Some(*rank)
+        }
+        _ => None,
+    }
 }
 
 fn rank_radix(counted: Counted<'_>, origins: &mut ChoiceOrigins<'_, '_, '_>) -> Option<u128> {
@@ -406,6 +568,61 @@ mod tests {
             MapType::new(keys, values, Some(CardinalityBound::new(min, max).unwrap()))
                 .expect("leaf key"),
         )
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-120-AC-28")]
+    fn lowered_action_domain_inverts_signed_zero_map_values_at_original_ranks() {
+        let float = ValueType::Float(FloatType::exact(IeeeWidth::Binary64));
+        let ty = map_type(ValueType::Boolean, float, 0, 1);
+        roomy::run(|eval| {
+            let domain = qualified(&ty, eval).unwrap();
+            // Skip the empty map and the full false-key block.
+            let first = 1 + (1_u128 << 64);
+            let source = domain.nth(first, eval).unwrap().unwrap();
+            let ranks = domain
+                .lowered_equality_ranks(&source, eval)
+                .unwrap()
+                .unwrap();
+            assert_eq!(ranks, [first, first + (1_u128 << 63)]);
+            for (rank, expected) in ranks.into_iter().zip([0, 1_u64 << 63]) {
+                let Some(Value::Map(value)) = domain.nth(rank, eval).unwrap() else {
+                    panic!("expected one map");
+                };
+                assert!(
+                    matches!(value.entries(), [(Value::Boolean(true), Value::Float(value))]
+                    if value.bits() == expected)
+                );
+            }
+            let nan_rank = first + 0x7ff8_0000_0000_0001;
+            let nan = domain.nth(nan_rank, eval).unwrap().unwrap();
+            assert!(domain
+                .lowered_equality_ranks(&nan, eval)
+                .unwrap()
+                .unwrap()
+                .is_empty());
+        });
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-120-AC-28")]
+    fn lowered_action_domain_inverts_float_map_keys_with_numeric_equality() {
+        let float = ValueType::Float(FloatType::exact(IeeeWidth::Binary64));
+        let ty = map_type(float, ValueType::Boolean, 1, 1);
+        roomy::run(|eval| {
+            let domain = qualified(&ty, eval).unwrap();
+            let zero = domain.nth(0, eval).unwrap().unwrap();
+            assert_eq!(
+                domain.lowered_equality_ranks(&zero, eval).unwrap().unwrap(),
+                [0, 1_u128 << 64]
+            );
+            let rank = 2 * 0x3ff0_0000_0000_0000_u128;
+            let one = domain.nth(rank, eval).unwrap().unwrap();
+            assert_eq!(
+                domain.lowered_equality_ranks(&one, eval).unwrap().unwrap(),
+                [rank]
+            );
+        });
     }
 
     #[test]
