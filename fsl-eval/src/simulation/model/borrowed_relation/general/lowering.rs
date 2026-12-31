@@ -5,13 +5,14 @@ use std::ops::Deref;
 
 use ix_trace_rs::implements;
 
-use super::super::super::native_ir::{
-    NativeIrNodeIdentity, NativeIrUnsupported, NativeSourceLocus,
-};
+pub(super) use super::super::super::native_ir::NativeIrUnsupported as Unsupported;
+use super::super::super::native_ir::{NativeIrNodeIdentity, NativeSourceLocus};
 use super::super::super::packed::checked_type_has_references;
 use super::*;
 use crate::value::action_frame::{self, FrameOperand, FrameScalar, TotalFrameAlternatives};
 
+#[cfg(test)]
+mod surface_tests;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,54 @@ pub(super) struct LoweredFrame<'s> {
     delete_arguments: Vec<usize>,
     pub(super) narrow: bool,
     pub(super) alternatives: Option<TotalFrameAlternatives>,
+    pub(super) results: Option<frames::OrderedValues>,
+}
+
+pub(super) fn refusal(
+    application: &Application<'_>,
+    declaration: &DeclarationKey,
+    kind: Unsupported,
+) -> NativeIrExportError<ExpansionFailure> {
+    NativeIrExportError::Unsupported {
+        kind,
+        locus: NativeSourceLocus {
+            declaration: application.key.clone(),
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            artifact_id: None,
+            coordinates: None,
+        },
+    }
+}
+
+pub(super) fn decline_binding<T>(
+    system: &ModelSystem<'_>,
+    application: &Application<'_>,
+    parameter: Option<&str>,
+    lowered: bool,
+) -> Result<Option<T>, NativeIrExportError<ExpansionFailure>> {
+    if !lowered {
+        return Ok(None);
+    }
+    let declaration = parameter
+        .and_then(|name| {
+            system
+                .model
+                .operation_by_key(&application.key)?
+                .parameters
+                .iter()
+                .find(|parameter| {
+                    fsl_semantics::model::intake::member_identity_name(
+                        &application.key.node,
+                        &parameter.key.node,
+                    ) == Some(name)
+                })
+        })
+        .map_or(&application.key, |parameter| &parameter.key);
+    Err(refusal(
+        application,
+        declaration,
+        Unsupported::RequiresExplicitBound,
+    ))
 }
 
 pub(super) struct FrameType<'s> {
@@ -66,8 +115,8 @@ impl<'s> LoweredFrame<'s> {
         application: &'s Application<'s>,
         receiver_type: &DeclarationKey,
         references: &[ObjectReference],
-        ctx: &EvalContext<'_>,
-    ) -> Result<Option<Self>, ExpansionFailure> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, NativeIrExportError<ExpansionFailure>> {
         let effect = application.declaration.effect();
         let creatable = system
             .creatable_types(effect, ctx.bounds(), ctx.builder())
@@ -126,11 +175,17 @@ impl<'s> LoweredFrame<'s> {
                 if !(initialize || modify || modify_receiver) {
                     continue;
                 }
-                let domain = match system.field_domain(key, field, references, ctx)? {
+                let domain = match system.lowered_field_domain(key, field, references, ctx)? {
                     None if narrow && frames::can_solve_without_domain(field) => {
                         FieldDomain::Solved
                     }
-                    None => return Ok(None),
+                    None => {
+                        return Err(refusal(
+                            application,
+                            &field.key,
+                            Unsupported::RequiresExplicitBound,
+                        ))
+                    }
                     Some(_)
                         if checked_type_has_references(
                             &field.value_type,
@@ -163,13 +218,15 @@ impl<'s> LoweredFrame<'s> {
                 fields: writes,
             });
         }
-        Ok(Some(Self {
+        let results = result_constants(system, application, references, ctx)?;
+        Ok(Self {
             types,
             delete_receiver: effect.deletes_receiver,
             delete_arguments,
             narrow,
             alternatives,
-        }))
+            results,
+        })
     }
 
     pub(super) fn for_type(
@@ -194,6 +251,57 @@ impl<'s> LoweredFrame<'s> {
                 matches!(arguments.get(slot), Some((_, Value::Reference(bound))) if bound == reference)
             })
     }
+}
+
+fn result_constants(
+    system: &ModelSystem<'_>,
+    application: &Application<'_>,
+    references: &[ObjectReference],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<frames::OrderedValues>, NativeIrExportError<ExpansionFailure>> {
+    let Some(ty) = application.declaration.result() else {
+        return Ok(None);
+    };
+    let unsupported = || refusal(application, &application.key, Unsupported::OperationResult);
+    if !loan_type(ty) {
+        return Err(unsupported());
+    }
+    if let Some(domain) = system.value_domain(ty, references, ctx)? {
+        if domain.len(ctx).map_err(construction_stop)? <= frames::RESULT_ORDER_LIMIT {
+            return Ok(None);
+        }
+    }
+    let values = if let Some(package) = system.source_package() {
+        system.finite_native_result_values(
+            package,
+            &application.declaring,
+            &application.name,
+            ty,
+            ctx,
+        )?
+    } else {
+        use super::super::super::PendingPackageForm;
+        system
+            .finite_package_result_values(&application.declaring, &application.name, ty, ctx)
+            .map_err(|failure| match failure {
+                PendingPackageForm::Stopped(record) => {
+                    NativeIrExportError::Model(ExpansionFailure::Stopped(record))
+                }
+                PendingPackageForm::Allocation { requested_bytes } => {
+                    NativeIrExportError::Model(ExpansionFailure::allocation(requested_bytes))
+                }
+                _ => unsupported(),
+            })?
+    };
+    if let Some(values) = values {
+        return Ok(Some(values.into_ordered(system.typing(), ctx)?));
+    }
+    if let Some(domain) = system.lowered_value_domain(ty, references, ctx)? {
+        if domain.len(ctx).map_err(construction_stop)? <= frames::RESULT_ORDER_LIMIT {
+            return Ok(None);
+        }
+    }
+    Err(unsupported())
 }
 
 fn compile_alternatives(
@@ -280,7 +388,7 @@ pub(super) fn check_literal_roots(
                 return NativeIrExportError::UnrepresentableLayout;
             };
             NativeIrExportError::Unsupported {
-                kind: NativeIrUnsupported::Expression,
+                kind: Unsupported::Expression,
                 locus: NativeSourceLocus {
                     declaration,
                     node: NativeIrNodeIdentity::Clause(entry.identity.clone()),
@@ -484,7 +592,7 @@ impl FrameField<'_> {
                 let allowed = frames::allowed_write(domain, self.field, targets, created, scope)?;
                 return Ok((FrameDomain::Fixed(domain), allowed));
             }
-            FieldDomain::Live => system.field_domain(key, self.field, references, ctx)?,
+            FieldDomain::Live => system.lowered_field_domain(key, self.field, references, ctx)?,
             FieldDomain::Solved => None,
         };
         let (domain, allowed) = frames::narrow_write(domain, self.field, targets, created, scope)?;

@@ -146,6 +146,12 @@ pub enum NativeIrExportError<E> {
     UnrepresentableLayout,
 }
 
+impl<E> From<crate::simulation::ExpansionFailure> for NativeIrExportError<E> {
+    fn from(failure: crate::simulation::ExpansionFailure) -> Self {
+        Self::Model(failure)
+    }
+}
+
 /// Failure while metering or allocating the shared format-v1 packed view.
 #[derive(Debug)]
 pub enum NativePackedLayoutProjectionError<E> {

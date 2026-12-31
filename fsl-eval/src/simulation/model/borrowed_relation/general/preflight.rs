@@ -350,7 +350,7 @@ impl StagedStep {
         let loans = try_collect(
             step.arguments
                 .iter()
-                .map(|(_, value)| ValueLoan::new(layout, value, eval)),
+                .map(|(_, value)| ValueLoan::new(layout, relation.system.types, value, eval)),
         )?
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
@@ -358,7 +358,7 @@ impl StagedStep {
         let result = step
             .result
             .as_ref()
-            .map(|result| ValueLoan::new(layout, result, eval))
+            .map(|result| ValueLoan::new(layout, relation.system.types, result, eval))
             .transpose()?;
         let ranks = action.ranks(step.binding);
         let effects = try_collect(step.effects.iter().map(Effect::view))?;

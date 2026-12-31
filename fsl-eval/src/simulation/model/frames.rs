@@ -1121,7 +1121,8 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
         };
         values.push(value)?;
     }
-    Ok((!values.values.is_empty()).then_some(values.finish()))
+    let values = values.finish();
+    Ok((!values.is_empty()).then_some(values))
 }
 
 /// The stop a refused native allocation of `count` values of `T` reports.
@@ -2741,6 +2742,19 @@ impl Allowed {
                         if let Some(index) = index {
                             narrowing_room(scope, &mut positions, 1)?;
                             positions.push(index);
+                        }
+                    }
+                    (None, Value::Float(value)) if matches!(domain, Domain::Binary64) => {
+                        if value.width() == filament_exact::IeeeWidth::Binary64 {
+                            let bits = value.bits();
+                            narrowing_room(scope, &mut positions, 2)?;
+                            if bits & float_magnitude_mask(value.width()) == 0 {
+                                // Numeric equality admits both tagged zero values. Keep
+                                // the underlying domain's raw-rank order.
+                                positions.extend([0, 1_u128 << 63]);
+                            } else {
+                                positions.push(u128::from(bits));
+                            }
                         }
                     }
                     (None, _) => {

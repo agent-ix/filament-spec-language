@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Origin custody is attached to the loan that issued a row, not its key.
 
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{FieldValue, ObjectReference, Value};
 use filament_semantic_value::admission::PathStep;
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_semantics::model::object_environment::{
     ReferenceOccurrence, ReferenceOriginIndices, ReferenceOriginLocus, ReferenceOrigins,
 };
@@ -126,6 +127,102 @@ pub(super) fn optional_reference(mut value: &Value) -> Option<(&ObjectReference,
     }
 }
 
+pub(super) fn visit_references<'a>(
+    value: &'a Value,
+    types: &TypeEnvironment,
+    paths: bool,
+    ctx: &EvalContext<'_>,
+    mut visit: impl FnMut(&ObjectReference, Option<Vec<PathStep>>) -> Result<bool, ExpansionFailure>,
+) -> Result<bool, ExpansionFailure> {
+    type Pending<'a> = (&'a Value, Option<Vec<PathStep>>);
+    let mut pending = Vec::<Pending<'a>>::new();
+    pending
+        .try_reserve(1)
+        .map_err(|_| ExpansionFailure::allocation(std::mem::size_of::<Pending<'_>>()))?;
+    pending.push((value, paths.then(Vec::new)));
+    while let Some((value, path)) = pending.pop() {
+        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        let mut push = |child, step| -> Result<(), ExpansionFailure> {
+            pending
+                .try_reserve(1)
+                .map_err(|_| ExpansionFailure::allocation(std::mem::size_of::<Pending<'_>>()))?;
+            let child_path = path.as_ref().zip(step).map(|(parent, step)| {
+                let mut child_path = parent.clone();
+                child_path.push(step);
+                child_path
+            });
+            pending.push((child, child_path));
+            Ok(())
+        };
+        match value {
+            Value::Reference(reference) => {
+                if !visit(reference, path)? {
+                    return Ok(false);
+                }
+            }
+            Value::Option(option) => {
+                if let Some(payload) = option.payload() {
+                    push(payload, Some(PathStep::OptionValue))?;
+                }
+            }
+            Value::Composite(value) => {
+                let shape = types
+                    .composites()
+                    .find(|decl| &decl.key() == value.declaration())
+                    .ok_or_else(|| stop(BROKEN))?
+                    .shape();
+                for (index, slot) in value.slots().iter().enumerate().rev() {
+                    if let FieldValue::Present(payload) = slot {
+                        let step = if path.is_some() {
+                            Some(match shape {
+                                CompositeShape::Record(fields) => PathStep::Field(
+                                    fields
+                                        .get(index)
+                                        .ok_or_else(|| stop(BROKEN))?
+                                        .name()
+                                        .to_owned(),
+                                ),
+                                CompositeShape::Tuple(_) => PathStep::Index(index),
+                                CompositeShape::Union(_) => return Err(stop(BROKEN)),
+                            })
+                        } else {
+                            None
+                        };
+                        push(payload, step)?;
+                    }
+                }
+            }
+            Value::Union(value) => {
+                for (index, payload) in value.payload().iter().enumerate().rev() {
+                    push(payload, Some(PathStep::Index(index)))?;
+                }
+            }
+            Value::Collection(value) => {
+                for (index, element) in value.elements().iter().enumerate().rev() {
+                    push(
+                        element,
+                        value
+                            .collection_type()
+                            .kind()
+                            .is_ordered()
+                            .then_some(PathStep::Index(index)),
+                    )?;
+                }
+            }
+            Value::Map(value) => {
+                // The Exact path alphabet has no map key/value coordinate.
+                // Both children still participate in reference liveness.
+                for (key, mapped) in value.entries().iter().rev() {
+                    push(mapped, None)?;
+                    push(key, None)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
 /// The finite invocation ranks identify a reference selection only
 /// when that reference occupies one unambiguous live population.
 #[implements("FR-1070-AC-13", "FR-1097-AC-9")]
@@ -134,37 +231,55 @@ pub(super) fn value_origins(
     post: &Observation,
     arguments: &[(String, Value)],
     result: Option<&Value>,
-) -> AdmittedValueOrigins {
+    types: &TypeEnvironment,
+    ctx: &EvalContext<'_>,
+) -> Result<AdmittedValueOrigins, ExpansionFailure> {
     let reference_origin = |observation: &Observation, value: &Value, locus| {
-        let (reference, depth) = optional_reference(value)?;
-        let mut populations = observation.populations.keys().filter(|population| {
-            observation
-                .environment
-                .population_members(population)
-                .is_some_and(|members| members.contains(reference))
-        });
-        let selected = populations.next()?;
-        if populations.next().is_some() {
-            return None;
+        let mut occurrences = Vec::new();
+        visit_references(value, types, true, ctx, |reference, path| {
+            let Some(path) = path else { return Ok(true) };
+            let mut populations = observation.populations.keys().filter(|population| {
+                observation
+                    .environment
+                    .population_members(population)
+                    .is_some_and(|members| members.contains(reference))
+            });
+            if let Some(selected) = populations.next().filter(|_| populations.next().is_none()) {
+                if let Some(population) = observation.environment.population_node(selected) {
+                    occurrences.try_reserve(1).map_err(|_| {
+                        ExpansionFailure::allocation(std::mem::size_of::<ReferenceOccurrence>())
+                    })?;
+                    occurrences.push(ReferenceOccurrence {
+                        path,
+                        population: population.clone(),
+                    });
+                }
+            }
+            Ok(true)
+        })?;
+        if occurrences.is_empty() {
+            return Ok(None);
         }
-        let population = observation.environment.population_node(selected)?.clone();
-        Some(
-            ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
-                path: vec![PathStep::OptionValue; depth],
-                population,
-            }])
-            .with_locus(locus),
-        )
+        ReferenceOrigins::try_from_occurrences_with(occurrences, ctx.bounds(), ctx.builder())
+            .map(|origins| Some(origins.with_locus(locus)))
+            .map_err(|error| {
+                preparation_stop(
+                    fsl_semantics::model::observation::ObservationPreparationError::Origins(error),
+                )
+            })
     };
-    let parameters = arguments
-        .iter()
-        .filter_map(|(name, value)| {
-            reference_origin(pre, value, ReferenceOriginLocus::Parameter(name.clone()))
-                .map(|origin| (name.clone(), origin))
-        })
-        .collect();
+    let mut parameters = std::collections::BTreeMap::new();
+    for (name, value) in arguments {
+        if let Some(origin) =
+            reference_origin(pre, value, ReferenceOriginLocus::Parameter(name.clone()))?
+        {
+            parameters.insert(name.clone(), origin);
+        }
+    }
     let result = result
-        .and_then(|value| reference_origin(post, value, ReferenceOriginLocus::Result))
+        .map(|value| reference_origin(post, value, ReferenceOriginLocus::Result))
+        .transpose()?
+        .flatten()
         .unwrap_or_default();
-    AdmittedValueOrigins { parameters, result }
+    Ok(AdmittedValueOrigins { parameters, result })
 }

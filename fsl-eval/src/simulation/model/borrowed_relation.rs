@@ -226,12 +226,8 @@ impl<'m> ModelSystem<'m> {
             else {
                 return Ok(None);
             };
-            if lower_actions
-                && !actions
-                    .lower_frames(self, &layout, ctx)
-                    .map_err(NativeIrExportError::Model)?
-            {
-                return Ok(None);
+            if lower_actions {
+                actions.lower_frames(self, &layout, ctx)?;
             }
             Some(actions)
         };
