@@ -4788,7 +4788,8 @@ fn compare_borrowed_positions(
     struct Edges<'a, 'b> {
         ctx: &'a EvalContext<'b>,
         edges: Vec<(Vec<u8>, Vec<u8>)>,
-        positions: u128,
+        positions: BTreeSet<u128>,
+        enabled: Vec<u128>,
         disabled: Vec<fsl_eval::simulation::runtime_contract::ActionOccurrence>,
     }
     impl SuccessorSink for Edges<'_, '_> {
@@ -4819,12 +4820,12 @@ fn compare_borrowed_positions(
                         step.encode_transition(self.ctx).unwrap().to_vec(),
                         step.post_state().bytes().to_vec(),
                     ));
+                    self.enabled.push(step.occurrence().ordinal().0);
                     step.occurrence()
                 }
                 other => panic!("unexpected Commit event {other:?}"),
             };
-            assert_eq!(occurrence.ordinal().0, self.positions);
-            self.positions += 1;
+            assert!(self.positions.insert(occurrence.ordinal().0));
             Ok(())
         }
     }
@@ -4859,8 +4860,9 @@ fn compare_borrowed_positions(
         let mut actual = Edges {
             ctx: &keys,
             edges: Vec::new(),
+            enabled: Vec::new(),
             disabled: Vec::new(),
-            positions: 0,
+            positions: BTreeSet::new(),
         };
         packed
             .with_row_view(|row| {
@@ -4889,7 +4891,7 @@ fn compare_borrowed_positions(
                         })
                         .unwrap();
                 }
-                assert_eq!(actual.positions, 0);
+                assert!(actual.positions.is_empty());
                 let context = relation.context(ordinal, row).unwrap();
                 let mut choices = Vec::new();
                 relation
@@ -4905,15 +4907,22 @@ fn compare_borrowed_positions(
                     assert!(relation.retained_label(*disabled, ordinal, &keys).is_err());
                 }
                 assert_eq!(summary.candidates, positions as u64);
-                assert_eq!(actual.positions, positions as u128);
+                assert!(actual.positions.iter().copied().eq(0..positions as u128));
                 assert_eq!(summary.enabled, !oracle.successors.is_empty());
                 assert_eq!(choices.len(), actual.edges.len());
-                for (choice, expected) in choices.into_iter().zip(&actual.edges) {
+                for choice in choices {
+                    let original_position = choice.occurrence().ordinal().0;
+                    let expected = &actual.edges[actual
+                        .enabled
+                        .iter()
+                        .position(|position| *position == original_position)
+                        .expect("the original occurrence was published")];
                     let mut single = Edges {
                         ctx: &keys,
                         edges: Vec::new(),
+                        enabled: Vec::new(),
                         disabled: Vec::new(),
-                        positions: choice.occurrence().ordinal().0,
+                        positions: BTreeSet::new(),
                     };
                     let selected = relation
                         .execute_choice(
@@ -4925,6 +4934,7 @@ fn compare_borrowed_positions(
                         )
                         .unwrap();
                     assert_eq!(selected.candidates, 1);
+                    assert_eq!(single.positions, BTreeSet::from([original_position]));
                     assert_eq!(single.edges.as_slice(), std::slice::from_ref(expected));
                     let retained = relation
                         .retained_label(choice.occurrence(), ordinal, &keys)
@@ -4956,6 +4966,8 @@ fn compare_borrowed_positions(
         assert_eq!(actual.edges, expected);
     }
     assert_eq!(seen.len(), expected_states);
+    drop(relation);
+    drop(other);
 
     let original = system.initial_states(&ctx).unwrap()[0].clone();
     let independent =

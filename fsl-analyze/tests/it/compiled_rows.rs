@@ -75,7 +75,8 @@ struct Output<'a, 'b> {
     ctx: &'a EvalContext<'b>,
     edges: Vec<(Vec<u8>, Vec<u8>)>,
     writes: Vec<Vec<Write>>,
-    positions: u128,
+    positions: BTreeSet<u128>,
+    enabled: Vec<u128>,
 }
 impl SuccessorSink for Output<'_, '_> {
     type Error = ExpansionFailure;
@@ -116,12 +117,12 @@ impl SuccessorSink for Output<'_, '_> {
                     step.encode_transition(self.ctx).unwrap().to_vec(),
                     step.post_state().bytes().to_vec(),
                 ));
+                self.enabled.push(step.occurrence().ordinal().0);
                 step.occurrence()
             }
             other => panic!("unexpected transition {other:?}"),
         };
-        assert_eq!(occurrence.ordinal().0, self.positions);
-        self.positions += 1;
+        assert!(self.positions.insert(occurrence.ordinal().0));
         Ok(())
     }
 }
@@ -181,7 +182,8 @@ fn compare_with(
             ctx: &keys,
             edges: vec![],
             writes: vec![],
-            positions: 0,
+            positions: BTreeSet::new(),
+            enabled: vec![],
         };
         packed
             .with_row_view(|row| {
@@ -195,24 +197,33 @@ fn compare_with(
                         Ok(())
                     })
                     .unwrap();
-                relation
+                let summary = relation
                     .expand(row, &context, &mut ctx, &mut scratch, &mut output)
                     .unwrap();
+                assert_eq!(output.positions.len() as u64, summary.candidates);
                 assert_eq!(
                     relation.holds(row, &mut ctx).unwrap(),
                     oracle.findings.is_empty()
                 );
                 assert_eq!(choices.len(), output.edges.len());
-                for (choice, edge) in choices.into_iter().zip(&output.edges) {
+                for choice in choices {
+                    let ordinal = choice.occurrence().ordinal().0;
+                    let edge = &output.edges[output
+                        .enabled
+                        .iter()
+                        .position(|position| *position == ordinal)
+                        .expect("the original occurrence was published")];
                     let mut selected = Output {
                         ctx: &keys,
                         edges: vec![],
                         writes: vec![],
-                        positions: choice.occurrence().ordinal().0,
+                        positions: BTreeSet::new(),
+                        enabled: vec![],
                     };
                     relation
                         .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut selected)
                         .unwrap();
+                    assert_eq!(selected.positions, BTreeSet::from([ordinal]));
                     assert_eq!(selected.edges.as_slice(), std::slice::from_ref(edge));
                 }
                 if mixed && seen.len() == 1 {
@@ -223,7 +234,8 @@ fn compare_with(
                     ctx: &keys,
                     edges: vec![],
                     writes: vec![],
-                    positions: 0,
+                    positions: BTreeSet::new(),
+                    enabled: vec![],
                 };
                 let context = general
                     .context(NativeParentOrdinal(seen.len() as u128), row)
@@ -233,6 +245,7 @@ fn compare_with(
                     .unwrap();
                 assert_eq!(output.edges, reference.edges);
                 assert_eq!(output.writes, reference.writes);
+                assert_eq!(output.positions, reference.positions);
                 if model.operations.len() == 1 {
                     for writes in &output.writes {
                         let fields = &model.operations[0].modifies;
@@ -685,7 +698,8 @@ fn rejected_residual_never_publishes_an_oversized_value() {
                     ctx: &ctx,
                     edges: vec![],
                     writes: vec![],
-                    positions: 0,
+                    positions: BTreeSet::new(),
+                    enabled: vec![],
                 };
                 relation
                     .expand(
@@ -696,7 +710,8 @@ fn rejected_residual_never_publishes_an_oversized_value() {
                         &mut output,
                     )
                     .unwrap();
-                assert_eq!((choices, output.edges.len(), output.positions), (0, 0, 3));
+                assert_eq!((choices, output.edges.len()), (0, 0));
+                assert_eq!(output.positions, BTreeSet::from([0, 1, 2]));
                 output.edges
             })
             .unwrap()
