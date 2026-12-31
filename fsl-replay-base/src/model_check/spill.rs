@@ -1992,15 +1992,21 @@ fn seen_key_matches<Q: ExactKeyView + ?Sized>(
         .checked_add(16)
         .ok_or_else(|| invalid_segment("seen-set", "read"))?;
     identity.chunks(|chunk| {
-        inject("seen-set", "read", Some(segment))?;
-        keys.read_exact_at(&mut buffer[..chunk.len()], data_offset)
-            .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
-        data_offset = data_offset
-            .checked_add(
-                u64::try_from(chunk.len()).map_err(|_| invalid_segment("seen-set", "read"))?,
-            )
-            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
-        Ok(&buffer[..chunk.len()] == chunk)
+        for bytes in chunk.chunks(buffer.len()) {
+            inject("seen-set", "read", Some(segment))?;
+            keys.read_exact_at(&mut buffer[..bytes.len()], data_offset)
+                .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
+            data_offset = data_offset
+                .checked_add(
+                    u64::try_from(bytes.len())
+                        .map_err(|_| invalid_segment("seen-set", "read"))?,
+                )
+                .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+            if &buffer[..bytes.len()] != bytes {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     })
 }
 

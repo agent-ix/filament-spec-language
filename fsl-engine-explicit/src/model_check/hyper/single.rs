@@ -45,11 +45,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
-thread_local! {
-    static INJECT_CERTIFICATE_KEY_READ_FAILURE: std::cell::Cell<bool> = const {
-        std::cell::Cell::new(false)
-    };
-}
+static INJECT_CERTIFICATE_KEY_READ_FAILURE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
@@ -509,7 +506,7 @@ impl<'a> Run<'_, 'a, '_> {
                                 let state = product.state_at(id, ctx)?;
                                 #[cfg(test)]
                                 if INJECT_CERTIFICATE_KEY_READ_FAILURE
-                                    .with(|armed| armed.replace(false))
+                                    .swap(false, std::sync::atomic::Ordering::Relaxed)
                                 {
                                     fsl_replay_base::model_check::spill::inject_failure_once(
                                         "seen-set",
@@ -2194,7 +2191,8 @@ mod certificate_spill_tests {
                 .expect("the checked hyper letters are admitted");
             let mut limits = ModelCheckLimits::default();
             limits.witness_samples = 0;
-            INJECT_CERTIFICATE_KEY_READ_FAILURE.with(|armed| armed.set(true));
+            INJECT_CERTIFICATE_KEY_READ_FAILURE
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             check_single_existential(
                 SingleExistentialRequest {
                     clause,
@@ -2221,6 +2219,6 @@ mod certificate_spill_tests {
         assert_eq!(error.category, "other");
         assert_eq!(error.segment, Some(1), "the fault reaches the product spill segment");
         assert_eq!(error.requested_bytes, None);
-        assert!(!INJECT_CERTIFICATE_KEY_READ_FAILURE.with(std::cell::Cell::get));
+        assert!(!INJECT_CERTIFICATE_KEY_READ_FAILURE.load(std::sync::atomic::Ordering::Relaxed));
     }
 }
