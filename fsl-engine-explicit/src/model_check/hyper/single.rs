@@ -2192,6 +2192,8 @@ mod certificate_spill_tests {
                 .expect("the hyper letter system is admitted");
             let letters = CheckedHyperLetters::new(&package, clause, vec![&system], ctx)
                 .expect("the checked hyper letters are admitted");
+            let mut limits = ModelCheckLimits::default();
+            limits.witness_samples = 0;
             INJECT_CERTIFICATE_KEY_READ_FAILURE.with(|armed| armed.set(true));
             check_single_existential(
                 SingleExistentialRequest {
@@ -2199,7 +2201,7 @@ mod certificate_spill_tests {
                     evaluator_clause: clause,
                     subject,
                     letters: &letters,
-                    limits: ModelCheckLimits::default(),
+                    limits,
                     fingerprint: None,
                     spill_memory_ceiling_bytes: Some(1),
                     max_depth: None,

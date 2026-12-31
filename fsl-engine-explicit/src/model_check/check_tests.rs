@@ -278,8 +278,12 @@ mod worker_determinism_tests {
             )
         })
         .expect("the checked spill-backed product and certificate are admitted");
-        let ModelCheckOutcome::Holds { stats, .. } = outcome else {
-            panic!("the checked counter chain proves its invariant: {outcome:?}");
+        let stats = match outcome {
+            ModelCheckOutcome::Holds { stats, .. } => stats,
+            other => panic!(
+                "the checked counter chain must prove; got outcome {:?}",
+                std::mem::discriminant(&other)
+            ),
         };
         assert_eq!(stats.product_states, 4_096);
     }
