@@ -10,7 +10,7 @@ fn shared_minimum_is_charged_before_use_and_reservations_live_until_drop() {
     let short = Resident::new(Some(bytes - 1));
     assert!(!short.fits(0));
     assert!(short.try_reserve(0).is_none());
-    for ceiling in [bytes, bytes + 1, 1024] {
+    for ceiling in [bytes, bytes + 1] {
         let owner = Resident::new(Some(ceiling));
         let rest = ceiling - bytes;
         let held = owner.try_reserve(rest).unwrap();
@@ -20,6 +20,10 @@ fn shared_minimum_is_charged_before_use_and_reservations_live_until_drop() {
         assert!(owner.fits(rest));
         assert_eq!(owner.peak(), ceiling);
     }
+    let too_small = Resident::new(Some(1024));
+    assert!(bytes > 1024);
+    assert!(!too_small.fits(0));
+    assert_eq!(too_small.peak(), 0);
 }
 
 #[test]
@@ -123,6 +127,178 @@ fn many_spilled_key_ranges_share_one_open_segment_handle() {
 }
 
 #[test]
+#[trace("FR-126-AC-34")]
+#[ignore = "bounded diagnostic for spill-store hashing and probe scaling"]
+fn diagnostic_spilled_range_store_hashes_and_probes_scale_with_entry_count() {
+    const KEY_BYTES: usize = 256;
+    const SAMPLE_COUNT: usize = 3;
+    const CHILD_COUNT_ENV: &str = "FSL_QSL5117_DIAGNOSTIC_ENTRY_COUNT";
+
+    if let Some(count) = std::env::var_os(CHILD_COUNT_ENV) {
+        let count = count.to_string_lossy().parse::<usize>().unwrap();
+        let mut scratch = None;
+        let mut journal = Journal::new(&mut scratch).unwrap();
+        let mut seen = SeenSet::new();
+        let rss_start_kib = process_status_kib("VmRSS");
+        let started = std::time::Instant::now();
+
+        for handle in 0..count {
+            let mut key = [0_u8; KEY_BYTES];
+            key[..8].copy_from_slice(&(handle as u64).to_le_bytes());
+            for (index, byte) in key[8..].iter_mut().enumerate() {
+                *byte = ((handle.wrapping_mul(31).wrapping_add(index)) % 251) as u8;
+            }
+            let offset = journal.len();
+            journal.append(&key).unwrap();
+            assert_eq!(
+                seen.get_range(&mut journal, offset, KEY_BYTES as u64)
+                    .unwrap(),
+                None
+            );
+            seen.insert_range(&journal, offset, KEY_BYTES as u64, handle, &mut scratch)
+                .unwrap();
+        }
+
+        let elapsed_ns = started.elapsed().as_nanos();
+        let rss_end_kib = process_status_kib("VmRSS");
+        let hwm_kib = process_status_kib("VmHWM");
+        let diagnostics = seen.diagnostics.get();
+        let index_slots = seen.index_capacity();
+        let retained_capacity_bytes = seen.retained_capacity_bytes();
+        assert_eq!(seen.len(), count);
+        assert_eq!(diagnostics.hash_calls, (count * 2 - 1) as u64);
+        assert_eq!(diagnostics.hash_bytes, ((count * 2 - 1) * KEY_BYTES) as u64);
+        assert_eq!(diagnostics.journal_chunk_reads, (count * 3 - 1) as u64);
+        assert!(diagnostics.lookup_index_probes >= count.saturating_sub(1) as u64);
+        assert!(diagnostics.insert_index_probes >= count as u64);
+        eprintln!(
+            "seen-store sample: entries={count} key_bytes={KEY_BYTES} resident_minimum_bytes={} elapsed_ns={elapsed_ns} rss_start_kib={rss_start_kib} rss_end_kib={rss_end_kib} hwm_kib={hwm_kib} hash_calls={} hash_bytes={} journal_chunk_reads={} lookup_index_probes={} insert_index_probes={} index_slots={index_slots} retained_capacity_bytes={retained_capacity_bytes}",
+            Resident::minimum(),
+            diagnostics.hash_calls,
+            diagnostics.hash_bytes,
+            diagnostics.journal_chunk_reads,
+            diagnostics.lookup_index_probes,
+            diagnostics.insert_index_probes,
+        );
+        seen.close().unwrap();
+        journal.close().unwrap();
+        scratch.as_mut().unwrap().remove().unwrap();
+        return;
+    }
+
+    let executable = std::env::current_exe().unwrap();
+    for count in [4_096usize, 16_384] {
+        let mut samples = Vec::with_capacity(SAMPLE_COUNT);
+        for _ in 0..SAMPLE_COUNT {
+            let output = std::process::Command::new(&executable)
+                .args([
+                    "diagnostic_spilled_range_store_hashes_and_probes_scale_with_entry_count",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env(CHILD_COUNT_ENV, count.to_string())
+                .output()
+                .expect("spawn one diagnostic sample process");
+            assert!(
+                output.status.success(),
+                "diagnostic sample failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let output = String::from_utf8_lossy(&output.stderr);
+            let sample = output
+                .lines()
+                .find(|line| line.starts_with("seen-store sample:"))
+                .expect("child sample emits diagnostic metrics");
+            eprintln!("{sample}");
+            samples.push(parse_seen_sample(sample));
+        }
+        let mut elapsed_ns = samples
+            .iter()
+            .map(|sample| sample.elapsed_ns)
+            .collect::<Vec<_>>();
+        let mut rss_delta_kib = samples
+            .iter()
+            .map(|sample| sample.rss_end_kib.saturating_sub(sample.rss_start_kib))
+            .collect::<Vec<_>>();
+        let mut hwm_kib = samples
+            .iter()
+            .map(|sample| sample.hwm_kib)
+            .collect::<Vec<_>>();
+        elapsed_ns.sort_unstable();
+        rss_delta_kib.sort_unstable();
+        hwm_kib.sort_unstable();
+        let median = &samples[1];
+        eprintln!(
+            "seen-store median: entries={count} key_bytes={KEY_BYTES} resident_minimum_bytes={} elapsed_ms={} rss_delta_kib={} hwm_kib={} hash_calls={} hash_bytes={} journal_chunk_reads={} lookup_index_probes={} insert_index_probes={} index_slots={} retained_capacity_bytes={}",
+            Resident::minimum(),
+            elapsed_ns[1] / 1_000_000,
+            rss_delta_kib[1],
+            hwm_kib[1],
+            median.hash_calls,
+            median.hash_bytes,
+            median.journal_chunk_reads,
+            median.lookup_index_probes,
+            median.insert_index_probes,
+            median.index_slots,
+            median.retained_capacity_bytes,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SeenSample {
+    elapsed_ns: u128,
+    rss_start_kib: u64,
+    rss_end_kib: u64,
+    hwm_kib: u64,
+    hash_calls: u64,
+    hash_bytes: u64,
+    journal_chunk_reads: u64,
+    lookup_index_probes: u64,
+    insert_index_probes: u64,
+    index_slots: usize,
+    retained_capacity_bytes: usize,
+}
+
+fn process_status_kib(field: &str) -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix(field)
+                .and_then(|value| value.trim_start().strip_prefix(':'))
+                .and_then(|value| value.split_whitespace().next())
+                .and_then(|value| value.parse().ok())
+        })
+        .unwrap()
+}
+
+fn parse_seen_sample(line: &str) -> SeenSample {
+    let value = |key: &str| {
+        line.split_whitespace()
+            .find_map(|field| {
+                field
+                    .strip_prefix(key)
+                    .and_then(|value| value.strip_prefix('='))
+            })
+            .unwrap_or_else(|| panic!("missing {key} in sample: {line}"))
+    };
+    SeenSample {
+        elapsed_ns: value("elapsed_ns").parse().unwrap(),
+        rss_start_kib: value("rss_start_kib").parse().unwrap(),
+        rss_end_kib: value("rss_end_kib").parse().unwrap(),
+        hwm_kib: value("hwm_kib").parse().unwrap(),
+        hash_calls: value("hash_calls").parse().unwrap(),
+        hash_bytes: value("hash_bytes").parse().unwrap(),
+        journal_chunk_reads: value("journal_chunk_reads").parse().unwrap(),
+        lookup_index_probes: value("lookup_index_probes").parse().unwrap(),
+        insert_index_probes: value("insert_index_probes").parse().unwrap(),
+        index_slots: value("index_slots").parse().unwrap(),
+        retained_capacity_bytes: value("retained_capacity_bytes").parse().unwrap(),
+    }
+}
+
+#[test]
 #[trace("FR-1097-AC-8", "FR-126-AC-34")]
 fn c2_seen_backend_preserves_chunked_exact_reads_in_memory_and_spill_modes() {
     struct Split<'a>(&'a [&'a [u8]]);
@@ -167,7 +343,9 @@ fn c2_seen_backend_preserves_chunked_exact_reads_in_memory_and_spill_modes() {
 #[test]
 #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
 fn spilled_seen_membership_reads_identity_chunks_larger_than_the_io_buffer() {
-    let key = (0..1_335).map(|index| (index % 251) as u8).collect::<Vec<_>>();
+    let key = (0..9_321)
+        .map(|index| (index % 251) as u8)
+        .collect::<Vec<_>>();
     let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
     backend.insert(key.clone(), 0).unwrap();
     assert_eq!(backend.lookup(key.as_slice()).unwrap(), Some(0));
@@ -368,8 +546,10 @@ fn failed_staged_frontier_push_does_not_publish_a_queue_entry() {
 fn journal_and_both_stores_stream_long_keys_across_resizes_and_reverse_walks() {
     let journal_bytes = std::mem::size_of::<Journal>() as u64;
     let minimum = Resident::minimum() + journal_bytes;
+    assert!(Resident::minimum() > 1024);
+    assert!(!Resident::new(Some(1024)).fits(0));
     assert!(!Resident::new(Some(minimum - 1)).fits(journal_bytes));
-    for ceiling in [minimum, minimum + 1, 1024] {
+    for ceiling in [minimum, minimum + 1] {
         let owner = Resident::new(Some(ceiling));
         let _journal = owner.try_reserve(journal_bytes).unwrap();
         let mut scratch = None;
@@ -427,11 +607,14 @@ fn colliding_index_records_do_not_coalesce_distinct_keys() {
     // Plant a record for a different key under the query's full hash, so the
     // lookup must compare the key bytes before it reports the key as known.
     let query = b"second";
-    let hash = Identity::<[u8]>::Bytes(query).hash().unwrap();
+    let hash = Identity::<[u8]>::Bytes(query)
+        .hash(&seen.diagnostics)
+        .unwrap();
     let offset = append_seen_key(
         seen.key_segment_writer.as_mut().unwrap(),
         &Identity::<[u8]>::Bytes(b"first!"),
         0,
+        &seen.diagnostics,
     )
     .unwrap();
     seen.handle_segment
@@ -447,6 +630,7 @@ fn colliding_index_records_do_not_coalesce_distinct_keys() {
         offset,
         0,
         6,
+        &seen.diagnostics,
     )
     .unwrap();
     seen.entries = 1;

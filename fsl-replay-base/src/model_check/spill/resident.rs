@@ -4,9 +4,9 @@ use super::{Frontier, Scratch, SeenSet, StateKeyStore};
 use ix_trace_rs::implements;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Index probes, rehashes, range comparisons, journal I/O and FIFO transfers
-/// are serialized by the owner. The largest operation uses two 32-byte halves.
-const TRANSFER: usize = 64;
+/// A spilled range lookup holds the Journal read window while comparing it
+/// against a second window from the seen-key segment.
+const TRANSFER: usize = 2 * super::SEEN_KEY_IO_BYTES;
 
 /// A search's fixed store workspace and any additional live reservations.
 #[derive(Debug)]

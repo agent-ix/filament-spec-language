@@ -2,6 +2,8 @@
 //! Private per-run storage for model-check frontier and seen-set spill files.
 
 use ix_trace_rs::implements;
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::fs::{self, File, OpenOptions};
@@ -33,6 +35,7 @@ pub use resident::{Reservation, Resident};
 // Separator, prefix, 32 hexadecimal time digits, dash and 16 id digits.
 const DIRECTORY_BYTES: usize = 1 + "fsl-model-check-".len() + 32 + 1 + 16;
 const SEGMENT_BYTES: usize = 1 + "frontier-".len() + 16 + ".bin".len();
+const SEEN_KEY_IO_BYTES: usize = 4 * 1024;
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -111,6 +114,18 @@ pub struct SeenSet {
     poisoned: Option<SpillStorageError>,
     #[cfg(feature = "test-support")]
     fingerprint_override: Option<u64>,
+    #[cfg(test)]
+    diagnostics: Cell<SeenDiagnostics>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+struct SeenDiagnostics {
+    hash_calls: u64,
+    hash_bytes: u64,
+    journal_chunk_reads: u64,
+    lookup_index_probes: u64,
+    insert_index_probes: u64,
 }
 
 /// Backend adapter that gives the C2 store one exact membership/read owner
@@ -746,6 +761,8 @@ impl SeenSet {
             poisoned: None,
             #[cfg(feature = "test-support")]
             fingerprint_override: None,
+            #[cfg(test)]
+            diagnostics: Cell::new(SeenDiagnostics::default()),
         }
     }
 
@@ -775,6 +792,8 @@ impl SeenSet {
             poisoned: None,
             #[cfg(feature = "test-support")]
             fingerprint_override: None,
+            #[cfg(test)]
+            diagnostics: Cell::new(SeenDiagnostics::default()),
         })
     }
 
@@ -983,9 +1002,17 @@ impl SeenSet {
             return Err(error.clone());
         }
         if let (Some(keys), Some(index)) = (&self.key_segment, &self.index_segment) {
-            let hash = self.fingerprint_override().unwrap_or(identity.hash()?);
+            let hash = self.fingerprint_override().unwrap_or(identity.hash(
+                #[cfg(test)]
+                &self.diagnostics,
+            )?);
             let mut slot = hash % self.slots;
             for _ in 0..self.slots {
+                #[cfg(test)]
+                self.diagnostics.update(|mut counts| {
+                    counts.lookup_index_probes = counts.lookup_index_probes.saturating_add(1);
+                    counts
+                });
                 let record = read_seen_slot(index, slot, self.next_index_segment - 1)?;
                 let stored_hash = u64::from_le_bytes(record[..8].try_into().expect("8 bytes"));
                 if stored_hash == 0 {
@@ -996,7 +1023,14 @@ impl SeenSet {
                     let stored_index =
                         u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                     let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                    if seen_key_matches(keys, offset, len, &identity)? {
+                    if seen_key_matches(
+                        keys,
+                        offset,
+                        len,
+                        &identity,
+                        #[cfg(test)]
+                        &self.diagnostics,
+                    )? {
                         return usize::try_from(stored_index)
                             .map(Some)
                             .map_err(|_| invalid_segment("seen-set", "verify"));
@@ -1172,7 +1206,17 @@ impl SeenSet {
                 let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
                 let index = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                 let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                place_seen_index(&mut next, new_slots, segment, hash, offset, index, len)?;
+                place_seen_index(
+                    &mut next,
+                    new_slots,
+                    segment,
+                    hash,
+                    offset,
+                    index,
+                    len,
+                    #[cfg(test)]
+                    &self.diagnostics,
+                )?;
             }
         }
         verify_seen_index(&mut next, new_slots, segment)?;
@@ -1189,7 +1233,10 @@ impl SeenSet {
         identity: Identity<'_, Q>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
-        let hash = self.fingerprint_override().unwrap_or(identity.hash()?);
+        let hash = self.fingerprint_override().unwrap_or(identity.hash(
+            #[cfg(test)]
+            &self.diagnostics,
+        )?);
         let keys = self
             .key_segment_writer
             .as_mut()
@@ -1197,7 +1244,14 @@ impl SeenSet {
         let handles = self.handle_segment.as_mut().expect("handle segment exists");
         let index = self.index_segment.as_mut().expect("index segment exists");
         let segment = self.next_index_segment - 1;
-        let (slot, prior) = find_seen_slot(index, self.slots, segment, hash)?;
+        let (slot, prior) = find_seen_slot(
+            index,
+            self.slots,
+            segment,
+            hash,
+            #[cfg(test)]
+            &self.diagnostics,
+        )?;
         let key_start = keys
             .metadata()
             .map_err(|error| failure("seen-set", "verify", error, Some(0)))?
@@ -1207,7 +1261,13 @@ impl SeenSet {
             .map_err(|error| failure("seen-set", "verify", error, Some(1)))?
             .len();
         let write = (|| {
-            let offset = append_seen_key(keys, &identity, index_value)?;
+            let offset = append_seen_key(
+                keys,
+                &identity,
+                index_value,
+                #[cfg(test)]
+                &self.diagnostics,
+            )?;
             inject("seen-set", "write", Some(1))?;
             handles
                 .seek(SeekFrom::End(0))
@@ -1865,6 +1925,7 @@ impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
     fn chunks(
         &self,
         mut visit: impl FnMut(&[u8]) -> Result<bool, SpillStorageError>,
+        #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
     ) -> Result<bool, SpillStorageError> {
         match self {
             Self::Bytes(bytes) => {
@@ -1894,11 +1955,16 @@ impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
             } => {
                 let mut offset = *offset;
                 let mut len = *len;
-                let mut window = [0; 32];
+                let mut window = [0; SEEN_KEY_IO_BYTES];
                 while len != 0 {
-                    let count = len.min(32);
+                    let count = len.min(SEEN_KEY_IO_BYTES as u64);
                     let chunk = &mut window[..count as usize];
                     journal.read_at(offset, chunk)?;
+                    #[cfg(test)]
+                    diagnostics.update(|mut counts| {
+                        counts.journal_chunk_reads = counts.journal_chunk_reads.saturating_add(1);
+                        counts
+                    });
                     if !visit(chunk)? {
                         return Ok(false);
                     }
@@ -1910,14 +1976,27 @@ impl<Q: ExactKeyView + ?Sized> Identity<'_, Q> {
         Ok(true)
     }
 
-    fn hash(&self) -> Result<u64, SpillStorageError> {
+    fn hash(
+        &self,
+        #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
+    ) -> Result<u64, SpillStorageError> {
+        #[cfg(test)]
+        diagnostics.update(|mut counts| {
+            counts.hash_calls = counts.hash_calls.saturating_add(1);
+            counts.hash_bytes = counts.hash_bytes.saturating_add(self.len());
+            counts
+        });
         let mut fingerprint = ExactKeyFingerprintBuilder::default();
-        self.chunks(|chunk| {
-            fingerprint
-                .update(chunk)
-                .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
-            Ok(true)
-        })?;
+        self.chunks(
+            |chunk| {
+                fingerprint
+                    .update(chunk)
+                    .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
+                Ok(true)
+            },
+            #[cfg(test)]
+            diagnostics,
+        )?;
         Ok(fingerprint.finish())
     }
 }
@@ -1944,6 +2023,7 @@ fn append_seen_key<Q: ExactKeyView + ?Sized>(
     keys: &mut File,
     identity: &Identity<'_, Q>,
     value: usize,
+    #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
 ) -> Result<u64, SpillStorageError> {
     let segment = 0;
     let offset = keys
@@ -1961,11 +2041,15 @@ fn append_seen_key<Q: ExactKeyView + ?Sized>(
         .and_then(|_| keys.write_all(&len.to_le_bytes()))
         .and_then(|_| keys.write_all(&value.to_le_bytes()))
         .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
-    identity.chunks(|chunk| {
-        keys.write_all(chunk)
-            .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
-        Ok(true)
-    })?;
+    identity.chunks(
+        |chunk| {
+            keys.write_all(chunk)
+                .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
+            Ok(true)
+        },
+        #[cfg(test)]
+        diagnostics,
+    )?;
     Ok(offset)
 }
 
@@ -1974,6 +2058,7 @@ fn seen_key_matches<Q: ExactKeyView + ?Sized>(
     offset: u64,
     expected_len: u64,
     identity: &Identity<'_, Q>,
+    #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
 ) -> Result<bool, SpillStorageError> {
     let segment = 0;
     inject("seen-set", "read", Some(segment))?;
@@ -1987,27 +2072,33 @@ fn seen_key_matches<Q: ExactKeyView + ?Sized>(
     if stored_len != identity.len() {
         return Ok(false);
     }
-    let mut buffer = [0; 32];
+    let mut buffer = [0; SEEN_KEY_IO_BYTES];
+    #[cfg(feature = "test-support")]
+    roots::observe(std::mem::size_of_val(&buffer) + SEEN_KEY_IO_BYTES);
     let mut data_offset = offset
         .checked_add(16)
         .ok_or_else(|| invalid_segment("seen-set", "read"))?;
-    identity.chunks(|chunk| {
-        for bytes in chunk.chunks(buffer.len()) {
-            inject("seen-set", "read", Some(segment))?;
-            keys.read_exact_at(&mut buffer[..bytes.len()], data_offset)
-                .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
-            data_offset = data_offset
-                .checked_add(
-                    u64::try_from(bytes.len())
-                        .map_err(|_| invalid_segment("seen-set", "read"))?,
-                )
-                .ok_or_else(|| invalid_segment("seen-set", "read"))?;
-            if &buffer[..bytes.len()] != bytes {
-                return Ok(false);
+    identity.chunks(
+        |chunk| {
+            for bytes in chunk.chunks(buffer.len()) {
+                inject("seen-set", "read", Some(segment))?;
+                keys.read_exact_at(&mut buffer[..bytes.len()], data_offset)
+                    .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
+                data_offset = data_offset
+                    .checked_add(
+                        u64::try_from(bytes.len())
+                            .map_err(|_| invalid_segment("seen-set", "read"))?,
+                    )
+                    .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+                if &buffer[..bytes.len()] != bytes {
+                    return Ok(false);
+                }
             }
-        }
-        Ok(true)
-    })
+            Ok(true)
+        },
+        #[cfg(test)]
+        diagnostics,
+    )
 }
 
 fn read_seen_slot(index: &File, slot: u64, segment: u64) -> Result<[u8; 32], SpillStorageError> {
@@ -2033,12 +2124,18 @@ fn find_seen_slot(
     slots: u64,
     segment: u64,
     hash: u64,
+    #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
 ) -> Result<(u64, [u8; 32]), SpillStorageError> {
     if slots == 0 || hash == 0 {
         return Err(invalid_segment("seen-set", "verify"));
     }
     let mut slot = hash % slots;
     for _ in 0..slots {
+        #[cfg(test)]
+        diagnostics.update(|mut counts| {
+            counts.insert_index_probes = counts.insert_index_probes.saturating_add(1);
+            counts
+        });
         let existing = read_seen_slot(index, slot, segment)?;
         let existing_hash = u64::from_le_bytes(existing[..8].try_into().expect("8 bytes"));
         if existing_hash == 0 {
@@ -2101,8 +2198,16 @@ fn place_seen_index(
     offset: u64,
     value: u64,
     len: u64,
+    #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
 ) -> Result<(), SpillStorageError> {
-    let (slot, existing) = find_seen_slot(index, slots, segment, hash)?;
+    let (slot, existing) = find_seen_slot(
+        index,
+        slots,
+        segment,
+        hash,
+        #[cfg(test)]
+        diagnostics,
+    )?;
     #[cfg(feature = "test-support")]
     roots::observe(std::mem::size_of::<[u8; 32]>() * 2);
     write_seen_slot(
