@@ -24,10 +24,7 @@ fn counter_value(key: &fsl_eval::simulation::StateKey) -> String {
         .iter()
         .find(|field| field["name"] == "value")
         .expect("the fixture Counter.value field");
-    assert_eq!(
-        field["value"]["type"], "integer",
-        "canonical scalar type"
-    );
+    assert_eq!(field["value"]["type"], "integer", "canonical scalar type");
     field["value"]["value"]
         .as_str()
         .expect("canonical integer")
@@ -37,6 +34,7 @@ fn counter_value(key: &fsl_eval::simulation::StateKey) -> String {
 fn check_ordered<R>(
     roots: &[(&str, i64)],
     maximum: i64,
+    max_depth: Option<usize>,
     inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
 ) -> R {
     let document = counter::document(false);
@@ -73,7 +71,7 @@ fn check_ordered<R>(
             item: ModelCheckItem::Invariant {
                 clause: InvariantClause::of(clause),
             },
-            max_depth: None,
+            max_depth,
             limits: ModelCheckLimits::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -99,7 +97,7 @@ fn check_ordered<R>(
 }
 
 fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample {
-    check_ordered(roots, 2, |bound, receiver_text| {
+    check_ordered(roots, 2, None, |bound, receiver_text| {
         bound.with_parts(|_subject, _claim, _system, outcome, history| {
             assert!(matches!(
                 outcome,
@@ -156,10 +154,38 @@ fn explorer_handoff_keeps_the_selected_multiple_root() {
     );
 }
 
+#[trace("FR-1097-AC-9", "FR-127-AC-22")]
+#[test]
+fn explorer_handoff_settles_all_roots_before_their_children() {
+    assert_witness(
+        &ordered_witness(&[("first-child-would-fail", 2), ("second-root-fails", 3)]),
+        1,
+        &[],
+    );
+}
+
+#[trace("FR-126-AC-5", "FR-127-AC-22")]
+#[test]
+fn explorer_handoff_preserves_the_requested_depth_horizon() {
+    check_ordered(&[("root", 0)], 2, Some(1), |bound, _| {
+        bound.with_parts(|_, _, _, outcome, history| {
+            assert!(history.is_none());
+            let RuntimeOutcome::Exploration(ModelCheckOutcome::BoundReached { depth, stats }) =
+                outcome
+            else {
+                panic!("expected the requested horizon: {outcome:?}");
+            };
+            assert_eq!(depth, 1);
+            assert_eq!(stats.product_states, 2);
+            assert_eq!(stats.product_edges, 1);
+        });
+    });
+}
+
 #[trace("FR-951-AC-2", "FR-127-AC-22")]
 #[test]
 fn explorer_handoff_reports_ordinary_closure() {
-    check_ordered(&[("root", 0)], 3, |bound, _| {
+    check_ordered(&[("root", 0)], 3, None, |bound, _| {
         bound.with_parts(|_subject, claim, _system, outcome, history| {
             assert!(claim.is_some());
             assert!(history.is_none());
