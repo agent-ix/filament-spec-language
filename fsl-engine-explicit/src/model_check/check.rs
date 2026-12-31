@@ -1658,11 +1658,75 @@ fn check_safety<'a>(
         if let Some(cap) = cap {
             instances.truncate(cap);
         }
+        let monitor = Monitor::bad_prefix(automaton, max_automaton_states)
+            .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?;
+        let admission_stats = || RunStats {
+            automaton_states: widen(monitor.automaton().state_count()),
+            ..initial_admission_stats(&system)
+        };
+        if let Some(source) = root_cancelled {
+            return Ok(ModelCheckOutcome::Stopped {
+                stop: StopRecord::interruption(source),
+                stats: admission_stats(),
+            });
+        }
+        // A clause settles the typed empty claim here (FR-125-AC-13); an item
+        // with no `over` has no initial state or one implicit instance.
+        if let Some(empty) = empty {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: empty_cause(empty),
+                stats: admission_stats(),
+            });
+        }
+        if no_initial {
+            binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
+                RunSettlementBinding {
+                    subject: None,
+                    claim,
+                    history: None,
+                }
+            });
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: admission_stats(),
+            });
+        }
+        if item.instance_count() == 0 {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInstance,
+                stats: admission_stats(),
+            });
+        }
+        let native = native_prepare::prepare(request, &system, native_meter, ctx)
+            .map_err(native_preparation_refusal)?;
+        if request.workers == 1
+            && request.spill_memory_ceiling_bytes.is_none()
+            && request.fingerprint.is_none()
+            && !evidence.is_checked()
+        {
+            if let (Item::Invariant { name }, Some(claim)) =
+                (&item, ModelCheckRequest::check_item(&request.item, None))
+            {
+                if let Some((outcome, bound)) = ordered_discovery::decide(
+                    &system,
+                    claim,
+                    name,
+                    limits,
+                    request.max_depth,
+                    execution_class,
+                    ctx,
+                )? {
+                    binding = Some(bound);
+                    return Ok(outcome);
+                }
+            }
+        }
         let mut run = Run {
             accounting,
             evidence,
             system: &system,
-            native_expander: None,
+            native_expander: matches!(native, NativePreparationRoute::Native)
+                .then_some(ModelSystem::materialize_native_expansion),
             independent_evidence: system.input().independent_evidence_requested(),
             #[cfg(feature = "test-support")]
             initial_counts: None,
@@ -1696,8 +1760,7 @@ fn check_safety<'a>(
             first_bad: None,
             deferred_local: BTreeMap::new(),
             shared_names: BTreeSet::new(),
-            monitor: Monitor::bad_prefix(automaton, max_automaton_states)
-                .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+            monitor,
             lanes: LaneStore::default(),
             lane_limit: max_automaton_states,
             group: SymmetryGroup::default(),
@@ -1712,73 +1775,6 @@ fn check_safety<'a>(
             instance_bound: None,
             instance_limited: BTreeSet::new(),
         };
-        if let Some(source) = root_cancelled {
-            return Ok(ModelCheckOutcome::Stopped {
-                stop: StopRecord::interruption(source),
-                stats: run.stats(),
-            });
-        }
-        // A clause settles the typed empty claim here (FR-125-AC-13); an item
-        // with no `over` has no initial state or one implicit instance.
-        if let Some(empty) = empty {
-            return Ok(ModelCheckOutcome::Undecided {
-                cause: empty_cause(empty),
-                stats: run.stats(),
-            });
-        }
-        if no_initial {
-            binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
-                RunSettlementBinding {
-                    subject: None,
-                    claim,
-                    history: None,
-                }
-            });
-            return Ok(ModelCheckOutcome::Undecided {
-                cause: UndecidedCause::NoInitialState,
-                stats: run.stats(),
-            });
-        }
-        if item.instance_count() == 0 {
-            return Ok(ModelCheckOutcome::Undecided {
-                cause: UndecidedCause::NoInstance,
-                stats: run.stats(),
-            });
-        }
-        match native_prepare::prepare(request, &system, native_meter, ctx)
-            .map_err(native_preparation_refusal)?
-        {
-            NativePreparationRoute::Native => {
-                run.native_expander = Some(ModelSystem::materialize_native_expansion);
-            }
-            NativePreparationRoute::Unsupported { .. } | NativePreparationRoute::Reference => {
-                // Direct native preparation exposes the typed refusal. The
-                // EN-1 router instead selects the exact reference explorer for
-                // any model outside the admitted native profile.
-            }
-        }
-        if request.workers == 1
-            && request.spill_memory_ceiling_bytes.is_none()
-            && request.fingerprint.is_none()
-            && !evidence.is_checked()
-        {
-            if let (Item::Invariant { name }, Some(claim)) =
-                (&item, ModelCheckRequest::check_item(&request.item, None))
-            {
-                if let Some((outcome, bound)) = ordered_discovery::decide(
-                    &system,
-                    claim,
-                    name,
-                    limits,
-                    request.max_depth,
-                    execution_class,
-                    ctx,
-                )? {
-                    binding = Some(bound);
-                    return Ok(outcome);
-                }
-            }
-        }
         record_execution_class(execution_class, ExecutedRouteClass::General);
         run.decide(&instances, ctx)
     })();
