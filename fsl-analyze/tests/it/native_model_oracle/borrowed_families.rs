@@ -185,18 +185,15 @@ fn compare(
         );
         assert_eq!(capture.edges.len(), oracle.successors.len());
         total += capture.edges.len();
-        for edge in capture.edges {
+        for (edge, (transition, child)) in capture.edges.into_iter().zip(oracle.successors) {
             let label = relation
                 .retained_label(edge.occurrence, parent, &ctx)
                 .unwrap();
-            let matching = oracle
-                .successors
-                .iter()
-                .position(|(transition, _)| {
-                    system.shared_transition_key(transition).unwrap() == label.key
-                })
-                .expect("retained action must be enabled in the source model");
-            let (_, child) = oracle.successors.swap_remove(matching);
+            assert_eq!(
+                system.shared_transition_key(transition).unwrap(),
+                label.key,
+                "borrowed transition order must match the ordinary relation"
+            );
             let post = system.pack_state(&child, &ctx).unwrap().unwrap();
             assert!(post.with_row_bytes(|bytes| bytes == edge.row).unwrap());
             let reference = system.successors(&child, &mut ctx).unwrap();

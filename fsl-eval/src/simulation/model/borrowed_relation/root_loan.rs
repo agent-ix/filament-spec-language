@@ -81,7 +81,7 @@ impl BorrowedRelation<'_, '_> {
         publish: impl for<'loan> FnOnce(
             AdmittedRoot<'loan>,
             &mut EvalContext<'_>,
-        ) -> Result<R, ExpansionFailure>,
+        ) -> Result<R, RowKeyExpansionError>,
     ) -> Result<R, RowKeyExpansionError> {
         if !initial.admitted_by(&self.system.observation_owner) {
             return Err(super::stop(super::BROKEN).into());
