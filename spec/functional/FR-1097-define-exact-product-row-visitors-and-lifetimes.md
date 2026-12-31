@@ -404,9 +404,12 @@ the following operation, independently of compiler selection.
 fn with_admitted_root<R>(
     &self,
     initial: &ModelSimState,
-    ctx: &EvalContext<'_>,
-    publish: impl for<'loan> FnOnce(AdmittedRoot<'loan>) -> Result<R, ExpansionFailure>,
-) -> Result<R, ModelKeyExpansionError>;
+    ctx: &mut EvalContext<'_>,
+    publish: impl for<'loan> FnOnce(
+        AdmittedRoot<'loan>,
+        &mut EvalContext<'_>,
+    ) -> Result<R, ExpansionFailure>,
+) -> Result<R, RowKeyExpansionError>;
 ```
 
 C2 SHALL consume the original initial stream once in order, including its
@@ -420,11 +423,14 @@ publisher and preserve the typed error.
 Only C3 SHALL construct an `AdmittedRoot`. Its `discovery_key()` identifies
 the issuing relation. Its `row()` lends the complete C1 row for this call.
 C2 owns root ordinals, duplicate probes, retention and first predecessors.
-It MAY skip findings for a duplicate. On a new root, `visit_findings` consumes
-the loan and reports findings in their original order with that root's own
-anchor. The alternative `first_finding(invariant)` consumes the same loan and
-preserves the first matching violation or undetermined reading. A visitor or
-publisher failure SHALL propagate without retry or admission of a later root.
+It MAY skip findings for a duplicate. The publisher receives the original
+mutable request context for canonical key projection and predicate evaluation.
+On a new root, `visit_findings(ctx, visit)` consumes the loan and reports
+findings in their original order with that root's own anchor. The alternative
+`first_finding(invariant, ctx)` consumes the same loan and preserves the first
+matching violation or undetermined reading. Both finding operations SHALL use
+the original request context. A visitor or publisher failure SHALL propagate
+without retry or admission of a later root.
 Neither the row nor the deferred visitor may escape the callback.
 
 #### Selected step operations
