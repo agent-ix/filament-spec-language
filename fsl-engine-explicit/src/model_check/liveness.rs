@@ -734,7 +734,7 @@ fn model_state_retained_bytes(
                 bytes = bytes
                     .saturating_add(field.package.capacity())
                     .saturating_add(field.node.capacity())
-                    .saturating_add(value.checked_retained_bytes(ctx.bounds(), ctx.builder())?);
+                    .saturating_add(value.checked_retained_bytes(ctx.bounds())?);
             }
         }
     }
@@ -1202,7 +1202,7 @@ where
             .saturating_add(
                 state
                     .over()
-                    .checked_retained_bytes(ctx.bounds(), ctx.builder())
+                    .checked_retained_bytes(ctx.bounds())
                     .map_err(state_key_failure)?,
             )
             .saturating_add(model_state)
@@ -1399,7 +1399,7 @@ fn binder_record_bytes(
     ctx: &EvalContext<'_>,
 ) -> Result<usize, Stop> {
     match transition.binder_record() {
-        Some(value) => value.checked_retained_bytes(ctx.bounds(), ctx.builder()),
+        Some(value) => value.checked_retained_bytes(ctx.bounds()),
         None => Ok(0),
     }
 }
