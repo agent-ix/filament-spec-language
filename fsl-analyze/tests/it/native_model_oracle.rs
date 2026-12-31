@@ -4736,7 +4736,7 @@ fn borrowed_failed_guard_does_not_enter_the_frame() {
             let context = relation.context(NativeParentOrdinal(0), row).unwrap();
             let mut choices = Vec::new();
             relation
-                .visit_choices(&context, &ctx, |_, choice| {
+                .visit_choices(&context, &mut ctx, |_, choice| {
                     choices.push(choice.occurrence().ordinal().0);
                     Ok(())
                 })
@@ -4848,7 +4848,10 @@ fn compare_borrowed_positions(
         };
         packed
             .with_row_view(|row| {
-                assert_eq!(relation.holds(row).unwrap(), oracle.findings.is_empty());
+                assert_eq!(
+                    relation.holds(row, &mut ctx).unwrap(),
+                    oracle.findings.is_empty()
+                );
                 assert!(relation
                     .expand(
                         row,
@@ -4874,7 +4877,7 @@ fn compare_borrowed_positions(
                 let context = relation.context(ordinal, row).unwrap();
                 let mut choices = Vec::new();
                 relation
-                    .visit_choices(&context, &ctx, |_, choice| {
+                    .visit_choices(&context, &mut ctx, |_, choice| {
                         choices.push(choice);
                         Ok(())
                     })
@@ -4897,7 +4900,13 @@ fn compare_borrowed_positions(
                         positions: choice.occurrence().ordinal().0,
                     };
                     let selected = relation
-                        .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut single)
+                        .execute_choice(
+                            choice.clone(),
+                            &context,
+                            &mut ctx,
+                            &mut scratch,
+                            &mut single,
+                        )
                         .unwrap();
                     assert_eq!(selected.candidates, 1);
                     assert_eq!(single.edges.as_slice(), std::slice::from_ref(expected));
@@ -4959,7 +4968,7 @@ fn compare_borrowed_positions(
     let new_root = &replaced.initial_states(&ctx).unwrap()[0];
     assert!(replaced
         .borrowed_relation(new_root, "TypeSafety", &mut ctx)
-        .unwrap()
+        .unwrap_or_else(|error| panic!("replacement root preparation failed: {error:?}"))
         .is_some());
 }
 
@@ -4988,7 +4997,7 @@ fn borrowed_commit_detects_an_invalid_initial_participant() {
         .unwrap();
     assert!(!relation
         .root()
-        .with_row_view(|row| relation.holds(row))
+        .with_row_view(|row| relation.holds(row, &mut ctx))
         .unwrap()
         .unwrap());
     assert!(!bad
@@ -5026,12 +5035,12 @@ fn borrowed_selected_invariant_is_independent_of_ordered_findings() {
     assert_eq!(oracle.findings.len(), 4);
     assert!(relation
         .root()
-        .with_row_view(|row| relation.holds(row))
+        .with_row_view(|row| relation.holds(row, &mut ctx))
         .unwrap()
         .unwrap());
     let mut actual = Vec::new();
     relation
-        .visit_root_findings(|finding| {
+        .visit_root_findings(&mut ctx, |finding| {
             actual.push(finding);
             Ok(())
         })
@@ -5120,9 +5129,16 @@ fn discovery_rejects_a_step_from_another_relation_on_the_same_row() {
             let mut rejected = 0;
             let mut sink = Sink(|step: StepRef<'_>| {
                 let refusal = store
-                    .discover_step(root, row, step, || {
+                    .discover_step(
+                        root,
+                        row.bytes(),
+                        step.post_state().bytes(),
+                        row,
+                        step,
+                        || {
                         panic!("foreign step must refuse before retention")
-                    })
+                        },
+                    )
                     .unwrap_err();
                 assert_eq!(refusal.code, StoreErrorCode::UnknownId);
                 rejected += 1;

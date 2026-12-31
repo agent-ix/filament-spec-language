@@ -1614,7 +1614,7 @@ enum ModelShape {
 fn read_smt_model<'a>(
     bytes: &'a [u8],
     exec: &EvalContext<'_>,
-) -> Result<Result<(Vec<ScalarSexp<'a>>, StorageLease), ScalarSmtModelFailure>, Stop> {
+) -> Result<Result<Vec<ScalarSexp<'a>>, ScalarSmtModelFailure>, Stop> {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
         return Ok(Err(ScalarSmtModelFailure::TooManyBytes));
     }
@@ -1626,8 +1626,6 @@ fn read_smt_model<'a>(
     else {
         return Ok(Err(ScalarSmtModelFailure::TooComplex));
     };
-    let tree_bytes = node_bound.saturating_mul(std::mem::size_of::<ScalarSexp<'_>>() * 3);
-    let tree_storage = exec.builder().reserve(tree_bytes as u64)?;
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
@@ -1657,7 +1655,7 @@ fn read_smt_model<'a>(
     if matches!(entries.first(), Some(ScalarSexp::Atom("model"))) {
         entries.remove(0);
     }
-    Ok(Ok((entries, tree_storage)))
+    Ok(Ok(entries))
 }
 
 fn model_definition<'a, 'r>(
@@ -1683,7 +1681,7 @@ fn decode_parameter_model(
     shape: ModelShape,
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
-    let (entries, _tree_storage) = match read_smt_model(bytes, exec)? {
+    let entries = match read_smt_model(bytes, exec)? {
         Ok(model) => model,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -1691,7 +1689,6 @@ fn decode_parameter_model(
         .len()
         .saturating_mul(std::mem::size_of::<Value>());
     let assignment_storage = exec.builder().reserve(assignment_bytes as u64)?;
-    let _seen_storage = exec.builder().reserve(parameters.len() as u64)?;
     let mut assignment = Vec::with_capacity(parameters.len());
     let mut seen = vec![false; parameters.len()];
     for entry in &entries {
@@ -1784,7 +1781,6 @@ fn parse_scalar_integer(
         return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
     }
     let value = if negative {
-        let _spelling_storage = exec.builder().reserve((digits.len() + 1) as u64)?;
         let spelling = format!("-{digits}");
         filament_exact::Integer::parse_canonical(&spelling, exec.bounds())?
     } else {

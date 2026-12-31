@@ -26,6 +26,17 @@ pub struct NativeScalarRelation<'a> {
     bound: bind::Plan,
 }
 
+impl bind::Plan {
+    fn admits_all_live(&self, model: &NativeModelIr, row: RowRef<'_>) -> bool {
+        let required = model
+            .layout
+            .objects
+            .iter()
+            .fold(0u64, |bits, _| (bits << 1) | 1);
+        self.admits_row(model, row, Some(required))
+    }
+}
+
 impl ModelSystem<'_> {
     /// Prepare a scalar producer for relation-bound discovery. A capability
     /// miss declines before any root or successor has been published.
@@ -42,21 +53,34 @@ impl ModelSystem<'_> {
         let Some(plan) = self.native_scalar_plan(root, invariant, ctx)? else {
             return Ok(None);
         };
-        let model = &self
-            .native_successors
-            .get()
-            .ok_or_else(|| stop(BROKEN))?
-            .model;
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
-        let Some(mut bound) = bind::Plan::bind(model, &layout, invariant, &Default::default())
-        else {
+        let mut domains = super::super::native_export::ResultDomains::new();
+        let model = match self.export_relation(
+            ctx,
+            &mut || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
+            Some(&mut domains),
+        ) {
+            Ok(Some(model)) => model,
+            Ok(None) => return Ok(None),
+            Err(super::super::native_ir::NativeIrExportError::Model(error)) => {
+                return Err(error.into())
+            }
+            Err(super::super::native_ir::NativeIrExportError::Meter(error)) => {
+                return Err(error.into())
+            }
+            Err(_) => return Ok(None),
+        };
+        let Some(mut bound) = bind::Plan::bind(&model, &layout, &domains, ctx.bounds())? else {
             return Ok(None);
         };
-        if bound.dynamic_membership
+        if bound
+            .actions
+            .iter()
+            .any(|action| action.membership.is_some())
             || bound
                 .actions
                 .iter()
-                .any(|a| !a.arguments.is_empty() || a.result.is_some())
+                .any(|a| !a.arguments.is_empty() || a.signature.result.is_some())
         {
             return Ok(None);
         }
@@ -74,7 +98,7 @@ impl ModelSystem<'_> {
         })?;
         for action in bound.actions.drain(..) {
             ctx.bounds().poll()?;
-            let label = self.native_scalar_action(model, action.operation, action.object, ctx)?;
+            let label = self.native_scalar_action(&model, action.operation, action.object, ctx)?;
             ordered.push((label.key, action));
         }
         ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -96,13 +120,18 @@ impl ModelSystem<'_> {
         }
         let word = plan.root().to_le_bytes();
         let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
-        if !bound.admits_row(model, row) {
+        if !bound.admits_all_live(&model, row) {
             return Err(stop(BROKEN).into());
         }
         Ok(Some(NativeScalarRelation {
             binding: next_binding().ok_or_else(|| stop(BROKEN))?,
             owner: &self.observation_owner,
-            model,
+            model: self
+                .native_successors
+                .get()
+                .ok_or_else(|| stop(BROKEN))?
+                .model
+                .as_ref(),
             plan,
             layout,
             bound,
@@ -139,7 +168,8 @@ impl NativeScalarRelation<'_> {
         parent: NativeParentOrdinal,
         row: RowRef<'a>,
     ) -> Result<ObservationContext<'a>, ExpansionFailure> {
-        if row.schema() != self.layout.row_schema() || !self.bound.admits_row(self.model, row) {
+        if row.schema() != self.layout.row_schema() || !self.bound.admits_all_live(self.model, row)
+        {
             return Err(stop(BROKEN));
         }
         issue_context(self.owner, self.binding, parent, row, self.limit)
@@ -215,15 +245,15 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 .ok_or_else(|| stop(BROKEN))?;
             // The admitted parent supplies every untouched field, tag and membership bit.
             // read_results below validates each written rank, including unchanged writes.
-            if (word ^ post) & !action.frame_mask(self.model).ok_or_else(|| stop(BROKEN))? != 0 {
+            if (word ^ post) & !action.frame_mask(&self.bound).ok_or_else(|| stop(BROKEN))? != 0 {
                 return Err(stop(BROKEN).into());
             }
             let bytes = post.to_le_bytes();
             let post_state = RowRef::try_from_bytes(&bytes, self.layout.row_schema())
                 .map_err(|_| stop(BROKEN))?;
-            action.read_results(self.model, post, &mut effects.results)?;
+            action.read_results(&self.bound, post_state, &mut effects.results)?;
             let updates =
-                action.field_updates(self.model, &effects.results, &mut effects.values, eval)?;
+                action.field_updates(self.model, &effects.results, &mut effects.values)?;
             if eval.bounds().limits().integer_bits < 128 {
                 super::checked_write(
                     &self.layout,
@@ -243,10 +273,17 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 operation: &self.model.operations[action.operation].declaration,
                 receiver: Some(&self.model.layout.references[action.reference].reference),
                 arguments: &[],
+                exact_arguments: &[],
                 argument_ranks: &[],
                 choice: NativeRank::Absent,
                 result: None,
+                exact_result: None,
                 effects: updates.as_slice(),
+                prepared: None,
+                parent_origins: None,
+                origins: None,
+                history: &[],
+                clocks: &[],
                 label: self.retained_label(id, occurrence)?,
             };
             enabled = true;

@@ -157,7 +157,7 @@ fn call_stop(failure: filament_eval::CallFailure) -> Option<ExpansionFailure> {
 
 /// A failed clause evaluation as the expansion's stop: the stop it carries,
 /// else a broken invariant.
-fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionFailure {
+pub(super) fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionFailure {
     call_stop(failure).unwrap_or_else(|| stop(BROKEN))
 }
 
@@ -499,16 +499,7 @@ pub(super) fn operation_conjunction<
         if walk.candidate_visitor.is_none() {
             walk.system.check_replay_evaluation(&evaluation.outcome)?;
         }
-        let name = || {
-            format!(
-                "{:?} {:?}",
-                clause.operation(),
-                fsl_semantics::model::operation::operation_clause_member_fields(
-                    clause.kind(),
-                    clause.position(),
-                )
-            )
-        };
+        let name = || operation_clause_name(*clause);
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::True => {}
             ClauseEvaluationVerdict::False => {
@@ -551,6 +542,17 @@ pub(super) fn operation_conjunction<
     }
     walk.discard_diagnostic_selection();
     Ok(combined)
+}
+
+pub(super) fn operation_clause_name(clause: crate::value::OperationClause<'_>) -> String {
+    format!(
+        "{:?} {:?}",
+        clause.operation(),
+        fsl_semantics::model::operation::operation_clause_member_fields(
+            clause.kind(),
+            clause.position(),
+        )
+    )
 }
 
 /// Evaluate `clauses`, each over the observations `observe` builds for it,

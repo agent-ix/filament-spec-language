@@ -1238,7 +1238,8 @@ impl StateModel {
         &self,
         declaration: &DeclarationKey,
     ) -> Option<&PopulationDomain> {
-        self.population_domains.iter()
+        self.population_domains
+            .iter()
             .find(|entry| &entry.declaration == declaration)
             .map(|entry| &entry.domain)
     }
@@ -2116,6 +2117,44 @@ impl StateModel {
             bounds,
             storage,
         )
+    }
+
+    /// Prepare population evidence for a model reader whose fields are held
+    /// in a separate checked row. The observer supplies the live identities.
+    #[implements("FR-1097-AC-10")]
+    pub fn observation_membership(
+        &self,
+        listed: BTreeMap<crate::model::key::PopulationKey, Vec<ObjectReference>>,
+        identity: DocumentRef,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Observation, AdmissionFailure> {
+        use crate::model::object_environment::ObjectEnvironment;
+
+        let facts = self.cached_observation_facts(bounds, storage)?;
+        let populations: BTreeMap<_, _> = listed.keys().cloned().map(|key| (key, true)).collect();
+        let sizes = listed
+            .iter()
+            .map(|(key, members)| {
+                (
+                    key.clone(),
+                    u64::try_from(members.len()).unwrap_or(u64::MAX),
+                )
+            })
+            .collect();
+        let references = listed.values().flatten().cloned().collect();
+        let environment = ObjectEnvironment::default()
+            .with_references(references)
+            .with_population_sizes(sizes)
+            .with_population_members(listed)
+            .with_population_completeness(populations.clone())
+            .with_population_provenance(facts.population_provenance(bounds, storage)?);
+        Ok(Observation {
+            identity,
+            environment,
+            populations,
+            out_of_range: Vec::new(),
+        })
     }
 
     /// The model's observation facts, computed once and then shared. A kernel

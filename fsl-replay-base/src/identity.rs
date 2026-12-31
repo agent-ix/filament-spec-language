@@ -284,22 +284,19 @@ pub fn read_effective_chain<'a>(
     // nesting depth costs no call stack. The borrowed parts list is reserved
     // before it grows.
     let mut originals: Vec<(&str, &str)> = Vec::new();
-    let mut lease = storage.reserve(0).map_err(EffectiveChainError::Stopped)?;
     walk_effective_chain(
         form,
         &mut |package, node| {
             bounds.poll().map_err(EffectiveChainError::Stopped)?;
             if originals.len() == originals.capacity() {
                 let grown = originals.capacity().saturating_mul(2).max(4);
-                let bytes = u64::try_from(grown.saturating_mul(size_of::<(&str, &str)>()))
-                    .unwrap_or(u64::MAX);
-                lease.resize(bytes).map_err(EffectiveChainError::Stopped)?;
+                let bytes = grown.saturating_mul(size_of::<(&str, &str)>());
                 originals
                     .try_reserve_exact(grown - originals.len())
                     .map_err(|_| {
                         EffectiveChainError::Stopped(filament_exact::Stop::Physical(
                             filament_exact::PhysicalStop::Allocation {
-                                requested_bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
+                                requested_bytes: bytes,
                             },
                         ))
                     })?;

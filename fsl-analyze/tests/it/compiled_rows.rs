@@ -190,7 +190,7 @@ fn compare_with(
                     .unwrap();
                 let mut choices = Vec::new();
                 relation
-                    .visit_choices(&context, &ctx, |_, choice| {
+                    .visit_choices(&context, &mut ctx, |_, choice| {
                         choices.push(choice);
                         Ok(())
                     })
@@ -198,7 +198,10 @@ fn compare_with(
                 relation
                     .expand(row, &context, &mut ctx, &mut scratch, &mut output)
                     .unwrap();
-                assert_eq!(relation.holds(row).unwrap(), oracle.findings.is_empty());
+                assert_eq!(
+                    relation.holds(row, &mut ctx).unwrap(),
+                    oracle.findings.is_empty()
+                );
                 assert_eq!(choices.len(), output.edges.len());
                 for (choice, edge) in choices.into_iter().zip(&output.edges) {
                     let mut selected = Output {
@@ -560,7 +563,7 @@ fn a_declined_table_allocation_leaves_the_interpreter_installed() {
     );
     assert!(relation
         .root()
-        .with_row_view(|row| relation.holds(row))
+        .with_row_view(|row| relation.holds(row, &mut ctx))
         .unwrap()
         .unwrap());
 }
@@ -617,4 +620,90 @@ fn singleton_effect_at_word_end_is_an_unchanged_write() {
     let coverage = compare(source, 1, false);
     assert_eq!(coverage.writes, 0);
     assert!(coverage.predicates >= 2);
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn rejected_residual_never_publishes_an_oversized_value() {
+    // All three candidate ranks fail at zero. Rank two exceeds the tight
+    // limit, so any attempt to publish it before testing is observable.
+    let mut source = fsl_bench::mc::ring(1, 3, false, "");
+    source.body = concat!(
+        "post Step using v on M::Cell::step { self.v < pre(self.v) }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut request = world.simulation();
+    let observed = Arc::new(Executed::default());
+    request.input = request
+        .input
+        .with_native_probe(observed.clone())
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(request, &mut ctx).unwrap();
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let mut compiled = system
+        .borrowed_relation(initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let general = system
+        .borrowed_relation(initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        compiled.compile(&mut Meter).unwrap().unwrap(),
+        RowCoverage {
+            writes: 0,
+            predicates: 2
+        }
+    );
+    let tight = TestRoot::with_limits(
+        filament_exact::ValueLimits {
+            integer_bits: 1,
+            ..crate::route::value_limits()
+        },
+        &filament_exact::Cancel::new(),
+    );
+    let exercise = |relation: &fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
+                    mut eval: EvalContext<'_>| {
+        relation
+            .root()
+            .with_row_view(|row| {
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                let mut choices = 0;
+                relation
+                    .visit_choices(&context, &mut eval, |_, _| {
+                        choices += 1;
+                        Ok(())
+                    })
+                    .unwrap();
+                let mut output = Output {
+                    ctx: &ctx,
+                    edges: vec![],
+                    writes: vec![],
+                    positions: 0,
+                };
+                relation
+                    .expand(
+                        row,
+                        &context,
+                        &mut eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut output,
+                    )
+                    .unwrap();
+                assert_eq!((choices, output.edges.len(), output.positions), (0, 0, 3));
+                output.edges
+            })
+            .unwrap()
+    };
+    let expected = exercise(&general, tight.exec());
+    assert_eq!(exercise(&compiled, tight.exec()), expected);
+    assert_eq!(observed.compiled_test.load(Ordering::Relaxed), 0);
+    assert_eq!(exercise(&compiled, root.exec()), expected);
+    assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
 }

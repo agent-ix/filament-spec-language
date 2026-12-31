@@ -421,9 +421,8 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             let Some(id) = self.queued_at(ordinal)? else {
                 break;
             };
-            ids.try_reserve(1).map_err(|_| {
-                StoreError::allocation(std::mem::size_of::<StoreProductStateId>())
-            })?;
+            ids.try_reserve(1)
+                .map_err(|_| StoreError::allocation(std::mem::size_of::<StoreProductStateId>()))?;
             ids.push(id);
         }
         Ok(ids)
@@ -1027,6 +1026,8 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
     pub fn discover_step(
         &mut self,
         parent: StoreProductStateId,
+        parent_key: &[u8],
+        candidate_key: &[u8],
         parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
         step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
         build_key: impl FnOnce() -> Result<K, StoreError>,
@@ -1041,7 +1042,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         if self
             .backend
             .key_at(index)
-            .is_none_or(|key| key.borrow() != parent_row.bytes())
+            .is_none_or(|key| key.borrow() != parent_key)
             || !step.is_successor_of(
                 relation,
                 parent_row,
@@ -1050,7 +1051,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
-        self.discover(step.post_state().bytes(), |store| {
+        self.discover(candidate_key, |store| {
             let key = build_key()?;
             let predecessor =
                 store.step_predecessor(parent, step.occurrence(), step.choice(), None, None)?;

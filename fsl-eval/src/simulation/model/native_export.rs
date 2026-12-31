@@ -10,7 +10,8 @@ pub(super) type ResultDomains = BTreeMap<DeclarationKey, NativeValueDomain>;
 
 impl<'a> super::ModelSystem<'a> {
     fn fixed_specialization(&self) -> bool {
-        self.native_fixed_population_preflight()
+        self.single_initial_membership()
+            && self.native_fixed_population_preflight()
             && self.applications.values().flatten().all(|application| {
                 let effect = application.declaration.effect();
                 effect.creates.is_empty()
@@ -409,6 +410,7 @@ impl<'a> super::ModelSystem<'a> {
         &self,
         application: &Application<'a>,
         results: Option<&mut ResultDomains>,
+        invariant_count: usize,
         layout: &NativeStateLayout,
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
@@ -624,13 +626,6 @@ impl<'a> super::ModelSystem<'a> {
                     .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
             });
         }
-        let mut invariant_count = 0usize;
-        for entry in &self.input.state_clauses {
-            meter().map_err(NativeIrExportError::Meter)?;
-            if entry.invariant {
-                invariant_count += 1;
-            }
-        }
         for index in 0..invariant_count {
             meter().map_err(NativeIrExportError::Meter)?;
             candidate_order.push(native_ir::NativeCandidateStep::Clause {
@@ -679,7 +674,7 @@ impl<'a> super::ModelSystem<'a> {
         meter().map_err(NativeIrExportError::Meter)?;
         for entry in &self.input.state_clauses {
             meter().map_err(NativeIrExportError::Meter)?;
-            if !entry.invariant && entry.operation.is_none() {
+            if results.is_none() && !entry.invariant && entry.operation.is_none() {
                 let declaration = self
                     .model
                     .type_key(entry.context.clone())
@@ -701,7 +696,10 @@ impl<'a> super::ModelSystem<'a> {
         let mut invariant_entries = Vec::new();
         for entry in &self.input.state_clauses {
             meter().map_err(NativeIrExportError::Meter)?;
-            if entry.invariant {
+            // The borrowed relation binds the same current-state table as
+            // clauses_of, including constraints. Standalone native export
+            // retains its invariant-only capability check above.
+            if entry.invariant || (results.is_some() && entry.observation == Observation::Current) {
                 invariant_entries.push(entry);
             }
         }
@@ -709,14 +707,18 @@ impl<'a> super::ModelSystem<'a> {
         let mut invariants = Vec::new();
         for entry in invariant_entries {
             meter().map_err(NativeIrExportError::Meter)?;
-            invariants.push(self.native_state_clause(
+            match self.native_state_clause(
                 entry,
                 results.is_some() && self.fixed_specialization(),
                 &[],
                 &layout,
                 ctx,
                 meter,
-            )?);
+            ) {
+                Ok(invariant) => invariants.push(invariant),
+                Err(NativeIrExportError::Unsupported { .. }) if results.is_some() => {}
+                Err(error) => return Err(error),
+            }
         }
 
         let mut operations = Vec::new();
@@ -735,6 +737,7 @@ impl<'a> super::ModelSystem<'a> {
             native_operations.push(self.native_operation(
                 application,
                 results.as_deref_mut(),
+                invariants.len(),
                 &layout,
                 ctx,
                 meter,

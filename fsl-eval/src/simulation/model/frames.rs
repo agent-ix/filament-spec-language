@@ -24,7 +24,7 @@ use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::node::{Connective, NodeKind};
 use filament_exact::{
     Bounds, FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator,
-    Stop, StorageBudget, StorageLease, Value, ValueType,
+    Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
@@ -58,7 +58,7 @@ use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::Footprint;
 use crate::simulation::key;
-use crate::value::{PostField, PostTarget};
+use crate::value::{PostField, PostTarget, PostTargets};
 use crate::value::{Provenance, WrittenCollection};
 use filament_checked::model::timed::CheckedClockCollectionWrite;
 use filament_semantic_value::catalog::CatalogCode;
@@ -88,7 +88,6 @@ struct OrderedValues {
     inline: [Option<Value>; 4],
     inline_len: usize,
     entries: Vec<ResultOrderEntry>,
-    _lease: Option<StorageLease>,
 }
 
 impl OrderedValues {
@@ -107,13 +106,11 @@ impl OrderedValues {
     }
 }
 
-/// Finite authored constants and the backing capacity admitted while building
-/// them. The lease stays live while these candidates are ordered.
+/// Finite authored constants retained in their inline and vector slots.
 pub struct CandidateValues {
     inline: [Option<Value>; 4],
     inline_len: usize,
     values: Vec<Value>,
-    _lease: Option<StorageLease>,
 }
 
 impl CandidateValues {
@@ -142,8 +139,6 @@ struct CandidateBuffer {
     inline: [Option<Value>; 4],
     inline_len: usize,
     values: Vec<Value>,
-    lease: Option<StorageLease>,
-    reserved: u64,
 }
 
 impl CandidateBuffer {
@@ -152,64 +147,21 @@ impl CandidateBuffer {
             inline: std::array::from_fn(|_| None),
             inline_len: 0,
             values: Vec::new(),
-            lease: None,
-            reserved: 0,
         }
     }
 
-    fn push(&mut self, storage: &StorageBudget, value: Value) -> Result<(), Stop> {
+    fn push(&mut self, value: Value) -> Result<(), Stop> {
         if self.inline_len < self.inline.len() {
             self.inline[self.inline_len] = Some(value);
             self.inline_len += 1;
             return Ok(());
         }
         if self.values.len() == self.values.capacity() {
-            let old_capacity = self.values.capacity();
-            let capacity = old_capacity.saturating_mul(2).max(old_capacity + 1);
-            let new_bytes = capacity
-                .checked_mul(std::mem::size_of::<Value>())
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or_else(|| {
-                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: usize::MAX,
-                    })
-                })?;
-            let peak = self.reserved.checked_add(new_bytes).ok_or_else(|| {
+            self.values.try_reserve(1).map_err(|_| {
                 Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: usize::MAX,
+                    requested_bytes: std::mem::size_of::<Value>(),
                 })
             })?;
-            match self.lease.as_mut() {
-                Some(lease) => lease.resize(peak)?,
-                None => self.lease = Some(storage.reserve(peak)?),
-            }
-            self.values
-                .try_reserve_exact(capacity.saturating_sub(self.values.len()))
-                .map_err(|_| {
-                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: usize::try_from(new_bytes).unwrap_or(usize::MAX),
-                    })
-                })?;
-            let actual_growth = self
-                .values
-                .capacity()
-                .checked_sub(old_capacity)
-                .and_then(|elements| elements.checked_mul(std::mem::size_of::<Value>()))
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or_else(|| {
-                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: usize::MAX,
-                    })
-                })?;
-            let actual = self.reserved.checked_add(actual_growth).ok_or_else(|| {
-                Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: usize::MAX,
-                })
-            })?;
-            if let Some(lease) = self.lease.as_mut() {
-                lease.resize(actual)?;
-            }
-            self.reserved = actual;
         }
         self.values.push(value);
         Ok(())
@@ -220,26 +172,21 @@ impl CandidateBuffer {
             inline: self.inline,
             inline_len: self.inline_len,
             values: self.values,
-            _lease: self.lease,
         }
     }
 }
 
-/// One physical backing owner for every allocation used to order result keys:
-/// a reusable encoded-key scratch buffer, packed retained key bytes, compact
-/// result descriptors and the duplicate table. Each vector's capacity growth
-/// is admitted before its allocator is asked to grow it.
+/// Buffers used to order result keys: encoded-key scratch, packed retained key
+/// bytes, compact result descriptors and the duplicate table.
 struct ResultOrderWorkspace {
     scratch: KeyScratch,
     keys: Vec<u8>,
     entries: Vec<ResultOrderEntry>,
     slots: Vec<usize>,
-    lease: Option<StorageLease>,
-    reserved: u64,
 }
 
-/// Stack-local key scratch covers Boolean and safe-integer canonical tokens
-/// without a shared storage admission. Larger keys spill into an admitted Vec.
+/// Stack-local key scratch covers small canonical tokens. Larger keys spill
+/// into a fallibly grown Vec.
 const INLINE_KEY_BYTES: usize = 16;
 
 struct KeyScratch {
@@ -288,82 +235,33 @@ impl Default for ResultOrderWorkspace {
             keys: Vec::new(),
             entries: Vec::new(),
             slots: Vec::new(),
-            lease: None,
-            reserved: 0,
         }
     }
 }
 
 impl ResultOrderWorkspace {
-    fn ensure_capacity<T>(
-        storage: &StorageBudget,
-        lease: &mut Option<StorageLease>,
-        reserved: &mut u64,
-        buffer: &mut Vec<T>,
-        needed: usize,
-    ) -> Result<(), ExpansionFailure> {
+    fn ensure_capacity<T>(buffer: &mut Vec<T>, needed: usize) -> Result<(), ExpansionFailure> {
         if needed <= buffer.capacity() {
             return Ok(());
         }
-        let old_capacity = buffer.capacity();
-        let capacity = old_capacity.saturating_mul(2).max(needed).max(4);
-        let element_bytes = std::mem::size_of::<T>();
-        let new_bytes = capacity
-            .checked_mul(element_bytes)
-            .and_then(|bytes| u64::try_from(bytes).ok())
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        let peak_during_reallocation = reserved
-            .checked_add(new_bytes)
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        Self::admit(storage, lease, peak_during_reallocation)?;
+        let extra = needed
+            .checked_sub(buffer.len())
+            .ok_or_else(|| stop(BROKEN))?;
+        let requested = extra.saturating_mul(std::mem::size_of::<T>());
         buffer
-            .try_reserve_exact(capacity.saturating_sub(buffer.len()))
-            .map_err(|_| stop(EXHAUSTED))?;
-        let actual_growth = buffer
-            .capacity()
-            .checked_sub(old_capacity)
-            .and_then(|elements| elements.checked_mul(std::mem::size_of::<T>()))
-            .and_then(|bytes| u64::try_from(bytes).ok())
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        let actual = reserved
-            .checked_add(actual_growth)
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        Self::admit(storage, lease, actual)?;
-        *reserved = actual;
-        Ok(())
+            .try_reserve_exact(extra)
+            .map_err(|_| ExpansionFailure::allocation(requested))
     }
 
-    fn admit(
-        storage: &StorageBudget,
-        lease: &mut Option<StorageLease>,
-        bytes: u64,
-    ) -> Result<(), ExpansionFailure> {
-        match lease {
-            Some(held) if held.bytes() == bytes => Ok(()),
-            Some(held) => held.resize(bytes).map_err(ExpansionFailure::from_stop),
-            None => {
-                *lease = Some(
-                    storage
-                        .reserve(bytes)
-                        .map_err(ExpansionFailure::from_stop)?,
-                );
-                Ok(())
-            }
-        }
-    }
-
-    fn begin_key<'a>(&'a mut self, storage: &'a StorageBudget) -> KeySink<'a> {
+    fn begin_key(&mut self) -> KeySink<'_> {
         self.scratch.clear();
         KeySink {
-            storage,
             scratch: &mut self.scratch,
-            lease: &mut self.lease,
-            reserved: &mut self.reserved,
             failure: None,
         }
     }
 
-    fn insert(&mut self, storage: &StorageBudget, value: Value) -> Result<(), ExpansionFailure> {
+    fn insert(&mut self, value: Value) -> Result<(), ExpansionFailure> {
         let hash = result_key_hash(self.scratch.as_slice());
         if !self.slots.is_empty() {
             let mask = self.slots.len() - 1;
@@ -398,13 +296,7 @@ impl ResultOrderWorkspace {
                 .max(8)
                 .checked_next_power_of_two()
                 .ok_or_else(|| stop(EXHAUSTED))?;
-            Self::ensure_capacity(
-                storage,
-                &mut self.lease,
-                &mut self.reserved,
-                &mut self.slots,
-                slots,
-            )?;
+            Self::ensure_capacity(&mut self.slots, slots)?;
             self.slots.clear();
             self.slots.resize(slots, 0);
             for (index, entry) in self.entries.iter().enumerate() {
@@ -422,20 +314,8 @@ impl ResultOrderWorkspace {
             .len()
             .checked_add(self.scratch.len())
             .ok_or_else(|| stop(EXHAUSTED))?;
-        Self::ensure_capacity(
-            storage,
-            &mut self.lease,
-            &mut self.reserved,
-            &mut self.keys,
-            key_end,
-        )?;
-        Self::ensure_capacity(
-            storage,
-            &mut self.lease,
-            &mut self.reserved,
-            &mut self.entries,
-            next_len,
-        )?;
+        Self::ensure_capacity(&mut self.keys, key_end)?;
+        Self::ensure_capacity(&mut self.entries, next_len)?;
         let start = self.keys.len();
         let length = self.scratch.len();
         self.keys.extend_from_slice(self.scratch.as_slice());
@@ -456,15 +336,11 @@ impl ResultOrderWorkspace {
 }
 
 struct KeySink<'a> {
-    storage: &'a StorageBudget,
     scratch: &'a mut KeyScratch,
-    lease: &'a mut Option<StorageLease>,
-    reserved: &'a mut u64,
     failure: Option<ExpansionFailure>,
 }
 
-/// The key sink owns retained canonical bytes; the one-shot writer scratch is
-/// bounded by the existing value/input limits and is dropped after each key.
+/// The sink uses inline scratch before a fallible Vec growth.
 impl filament_canonical::Sink for KeySink<'_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         let needed = self.scratch.len().checked_add(bytes.len()).ok_or(
@@ -479,26 +355,18 @@ impl filament_canonical::Sink for KeySink<'_> {
             return Ok(());
         }
         if self.scratch.spill.capacity() == 0 {
-            if let Err(failure) = ResultOrderWorkspace::ensure_capacity(
-                self.storage,
-                self.lease,
-                self.reserved,
-                &mut self.scratch.spill,
-                needed,
-            ) {
+            if let Err(failure) =
+                ResultOrderWorkspace::ensure_capacity(&mut self.scratch.spill, needed)
+            {
                 self.failure = Some(failure);
                 return Err(filament_canonical::Error::Allocation { requested: needed });
             }
             self.scratch
                 .spill
                 .extend_from_slice(&self.scratch.inline[..self.scratch.inline_len]);
-        } else if let Err(failure) = ResultOrderWorkspace::ensure_capacity(
-            self.storage,
-            self.lease,
-            self.reserved,
-            &mut self.scratch.spill,
-            needed,
-        ) {
+        } else if let Err(failure) =
+            ResultOrderWorkspace::ensure_capacity(&mut self.scratch.spill, needed)
+        {
             self.failure = Some(failure);
             return Err(filament_canonical::Error::Allocation { requested: needed });
         }
@@ -535,7 +403,6 @@ fn order_result_candidates(
             inline,
             inline_len,
             entries: Vec::new(),
-            _lease: None,
         });
     };
     if let Some(first_scalar) = inline_scalar(&first) {
@@ -551,7 +418,6 @@ fn order_result_candidates(
                     inline,
                     inline_len,
                     entries: Vec::new(),
-                    _lease: None,
                 });
             };
             visited = visited.wrapping_add(1);
@@ -669,13 +535,11 @@ fn order_result_candidates_generic(
     ctx: &EvalContext<'_>,
 ) -> Result<OrderedValues, ExpansionFailure> {
     // Retain one packed key buffer, compact descriptors and an open-addressed
-    // duplicate index. The buffers grow only after their capacity increase is
-    // admitted by the same storage owner.
-    let storage = ctx.builder();
+    // duplicate index, with fallible allocation for each buffer.
     let mut workspace = ResultOrderWorkspace::default();
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        let mut sink = workspace.begin_key(storage);
+        let mut sink = workspace.begin_key();
         let encoded = encode::bounded::write_key_value_into(
             &value,
             typing,
@@ -697,7 +561,7 @@ fn order_result_candidates_generic(
             )) => return Err(ExpansionFailure::allocation(requested)),
             Err(_) => return Err(stop(BROKEN)),
         }
-        workspace.insert(storage, value)?;
+        workspace.insert(value)?;
     }
 
     let mut incomparable = false;
@@ -722,27 +586,10 @@ fn order_result_candidates_generic(
     }
 
     let entries = std::mem::take(&mut workspace.entries);
-    let mut lease = workspace.lease.take();
-    drop(workspace);
-    let output_bytes = entries
-        .capacity()
-        .checked_mul(std::mem::size_of::<ResultOrderEntry>())
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| stop(EXHAUSTED))?;
-    if let Some(lease) = lease.as_mut() {
-        if lease.bytes() != output_bytes {
-            lease
-                .resize(output_bytes)
-                .map_err(ExpansionFailure::from_stop)?;
-        }
-    } else if output_bytes != 0 {
-        return Err(stop(BROKEN));
-    }
     Ok(OrderedValues {
         inline: std::array::from_fn(|_| None),
         inline_len: 0,
         entries,
-        _lease: lease,
     })
 }
 
@@ -904,22 +751,15 @@ mod result_order_tests {
 
     #[trace("FSpec-FR-804-AC-9", "FR-255-AC-77")]
     #[test]
-    fn key_scratch_spill_stops_at_the_builder_storage_limit() {
-        let bounds = test_context::bounds();
-        let ctx = test_context::root_with_builder(&bounds, 0);
+    fn key_scratch_spill_grows_past_inline_capacity() {
         let mut workspace = super::ResultOrderWorkspace::default();
-        let mut sink = workspace.begin_key(ctx.builder());
+        let mut sink = workspace.begin_key();
         let inline = [b'x'; super::INLINE_KEY_BYTES];
         filament_canonical::Sink::write_bytes(&mut sink, &inline)
             .expect("the fixed inline prefix is local");
-        assert!(matches!(
-            filament_canonical::Sink::write_bytes(&mut sink, b"x"),
-            Err(filament_canonical::Error::Allocation { .. })
-        ));
-        let stopped = sink.failure.take().expect("the spill reports its stop");
-        assert!(matches!(stopped, ExpansionFailure::Stopped(ref stop)
-            if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                && stop.setting == Some("storage.builder_bytes")));
+        filament_canonical::Sink::write_bytes(&mut sink, b"x")
+            .expect("the spill uses fallible allocator growth");
+        assert_eq!(sink.scratch.as_slice(), b"xxxxxxxxxxxxxxxxx");
     }
 
     /// Distinct results past the limit stop the ordering as soon as the
@@ -1199,18 +1039,12 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
         }
         if let Some(values) = result_constant_disjunction(node, result_slot, bounds, storage)? {
             let mut admitted = CandidateBuffer::new();
-            let CandidateValues {
-                inline,
-                values,
-                _lease: source_lease,
-                ..
-            } = values;
+            let CandidateValues { inline, values, .. } = values;
             for value in inline.into_iter().flatten().chain(values) {
                 if result_type.admits(&value, bounds)? {
-                    admitted.push(storage, value)?;
+                    admitted.push(value)?;
                 }
             }
-            drop(source_lease);
             return Ok(Some(admitted.finish()));
         }
     }
@@ -1250,7 +1084,7 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
         let Some(value) = typed_literal(constant, bounds)? else {
             return Ok(None);
         };
-        values.push(storage, value)?;
+        values.push(value)?;
     }
     Ok((!values.values.is_empty()).then_some(values.finish()))
 }
@@ -1537,19 +1371,6 @@ fn arguments_of(
     Ok(arguments)
 }
 
-/// Reserve `bytes` from the builder budget; the bytes stay reserved until the
-/// lease drops.
-fn reserve_builder(
-    walk: &Walk<'_, '_, '_>,
-    bytes: usize,
-) -> Result<filament_exact::StorageLease, ExpansionFailure> {
-    let bytes = u64::try_from(bytes).map_err(|_| stop(EXHAUSTED))?;
-    walk.ctx()
-        .builder()
-        .reserve(bytes)
-        .map_err(ExpansionFailure::from_stop)
-}
-
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 fn diagnostic_arguments_of(
     walk: &Walk<'_, '_, '_>,
@@ -1558,16 +1379,6 @@ fn diagnostic_arguments_of(
     digits: &[u128],
 ) -> Result<DiagnosticArguments, ExpansionFailure> {
     let count = domains.len();
-    let bytes = count
-        .checked_mul(std::mem::size_of::<(String, Value)>())
-        .and_then(|bytes| {
-            count
-                .checked_mul(std::mem::size_of::<ReferenceOrigins>())
-                .and_then(|origins| bytes.checked_add(origins))
-        })
-        .ok_or_else(|| stop(EXHAUSTED))?;
-    let mut leases = Vec::new();
-    leases.push(reserve_builder(walk, bytes)?);
     let mut arguments = Vec::new();
     let mut origins = Vec::new();
     arguments
@@ -1583,11 +1394,15 @@ fn diagnostic_arguments_of(
         .zip(domains)
         .zip(digits)
     {
-        leases.push(reserve_builder(walk, name.len())?);
         let (value, origin) = walk
             .chosen_origins(domain, *index)?
             .ok_or_else(|| stop(BROKEN))?;
-        arguments.push((name.clone(), value));
+        let mut name_copy = String::new();
+        name_copy
+            .try_reserve_exact(name.len())
+            .map_err(|_| ExpansionFailure::allocation(name.len()))?;
+        name_copy.push_str(name);
+        arguments.push((name_copy, value));
         origins.push(origin);
     }
     Ok((arguments, origins))
@@ -2675,12 +2490,114 @@ struct Plan<'p> {
 
 /// FR-120 "Directly solved assignments" and FR-851 "Narrowing": what the
 /// postconditions of one application say about each object and field slot.
-type Narrowing = BTreeMap<ObjectReference, BTreeMap<DeclarationKey, FieldTargets>>;
+#[derive(Default)]
+pub(super) struct Narrowing(BTreeMap<ObjectReference, BTreeMap<DeclarationKey, FieldTargets>>);
+
+impl Narrowing {
+    /// Accumulate a checked clause's targets by effective field. A non-solving
+    /// clause sends the application back to ordinary enumeration.
+    pub(super) fn add_clause<'a>(
+        &mut self,
+        found: Result<PostTargets, filament_eval::CallFailure>,
+        slot: impl Fn(&PostField) -> Option<(&'a ObjectReference, &'a StateField)>,
+        mut equation: impl FnMut(&StateField, Option<&Value>) -> Result<(), ExpansionFailure>,
+        poll: impl FnOnce() -> Result<(), ExpansionFailure>,
+    ) -> Result<bool, ExpansionFailure> {
+        let found = match found {
+            Ok(found) => found,
+            Err(failure) => {
+                if let Some(stopped) = call_failure_stop(failure) {
+                    return Err(stopped);
+                }
+                poll()?;
+                return Ok(false);
+            }
+        };
+        if found.names_result {
+            return Ok(false);
+        }
+        for target in found.targets {
+            let field = match &target {
+                PostTarget::Equation { field, .. }
+                | PostTarget::OutsideDomain { field }
+                | PostTarget::Bound { field, .. } => field,
+            };
+            let Some((object, field)) = slot(field) else {
+                return Ok(false);
+            };
+            let accumulated = self
+                .0
+                .entry(object.clone())
+                .or_default()
+                .entry(field.key.clone())
+                .or_default();
+            match target {
+                PostTarget::Equation { value, .. } => {
+                    equation(field, value.as_ref())?;
+                    accumulated.equations.push(value);
+                }
+                PostTarget::OutsideDomain { .. } => accumulated.outside_domain = true,
+                PostTarget::Bound {
+                    operator, value, ..
+                } => accumulated.bounds.push((operator, value)),
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn targets(
+        &self,
+        object: &ObjectReference,
+        field: &StateField,
+    ) -> Option<&FieldTargets> {
+        self.0.get(object)?.get(&field.key)
+    }
+}
+
+pub(super) fn resolve_target_field<'a>(
+    system: &'a ModelSystem<'_>,
+    reference: &ObjectReference,
+    target: &PostField,
+) -> Option<&'a StateField> {
+    let attribute = system
+        .types
+        .attributes(reference.object_type().clone())?
+        .into_iter()
+        .find(|attribute| attribute.stands_for(&target.declaration))?;
+    let field = system
+        .fields
+        .get(system.type_key_of(reference)?)?
+        .iter()
+        .find(|field| field.name == attribute.field().name())?;
+    if target.argument.is_some() {
+        if field.optional {
+            return None;
+        }
+        let mut value_type = &*field.value_type;
+        while let ValueType::Option(option) = value_type {
+            value_type = option.payload();
+        }
+        match value_type {
+            ValueType::Boolean | ValueType::Enum(_) | ValueType::Int(_) => {}
+            ValueType::Reference(owner)
+                if !fsl_semantics::model::clock_reference::is_clock_type(owner) => {}
+            _ => return None,
+        }
+    }
+    Some(field)
+}
+
+pub(super) fn can_narrow(effect: &OperationEffect) -> bool {
+    effect.creates.is_empty()
+        && effect.deletes.is_empty()
+        && !effect.deletes_receiver
+        && effect.deletes_arguments.is_empty()
+}
 
 /// The equation and bound conjuncts on one field, each with its `e`'s
 /// value (`None` when it was not `Completed`).
 #[derive(Default)]
-struct FieldTargets {
+pub(super) struct FieldTargets {
     /// Each equation's value.
     equations: Vec<Option<Value>>,
     /// Each bound, the field as its left operand.
@@ -2692,7 +2609,7 @@ struct FieldTargets {
 
 /// Which positions of a field's domain a candidate takes, in ascending
 /// order.
-enum Allowed {
+pub(super) enum Allowed {
     /// Every position: the field is enumerated.
     All,
     /// The `len` positions from `start`: an integer field inside its bounds.
@@ -2702,6 +2619,30 @@ enum Allowed {
 }
 
 impl Allowed {
+    pub(super) fn radix(
+        &self,
+        domain: &Domain,
+        optional: bool,
+        scope: &NarrowScope<'_, '_, '_, '_>,
+    ) -> Result<u128, ExpansionFailure> {
+        match self {
+            Self::All => Ok(scope
+                .domain_len(domain)?
+                .saturating_add(u128::from(optional))),
+            Self::Range { len, .. } => Ok(*len),
+            Self::Listed(positions) => Ok(positions.len() as u128),
+        }
+    }
+
+    pub(super) fn domain_index(&self, index: u128, optional: bool) -> Option<Option<u128>> {
+        match self {
+            Self::All if optional => Some(index.checked_sub(1)),
+            Self::All => Some(Some(index)),
+            Self::Range { start, .. } => Some(Some(start.checked_add(index)?)),
+            Self::Listed(positions) => Some(Some(*positions.get(usize::try_from(index).ok()?)?)),
+        }
+    }
+
     /// The positions of `domain`, the domain of a required field the frame
     /// writes on an existing object, that `targets` admits; `None` when the
     /// application is enumerated instead: two equations assign the field,
@@ -2713,7 +2654,6 @@ impl Allowed {
         targets: &FieldTargets,
         scope: &NarrowScope<'_, '_, '_, '_>,
     ) -> Result<Option<Self>, ExpansionFailure> {
-        let walk = scope.walk();
         // FR-851: a bound narrows only an integer field with a finite range;
         // on any other field it is a conjunct like any other.
         let integers = match domain {
@@ -2771,17 +2711,9 @@ impl Allowed {
                     (None, _) => {
                         // An ordinary walk has no diagnostic constructor: its
                         // domain is counted under its own context.
-                        let length = if walk.diagnostic_value_constructor.is_some() {
-                            walk.diagnostic_domain_len(domain)?
-                        } else {
-                            domain.len(&walk.ctx()).map_err(construction_stop)?
-                        };
+                        let length = scope.domain_len(domain)?;
                         for index in 0..length {
-                            let candidate = if walk.diagnostic_value_constructor.is_some() {
-                                walk.chosen_origins(domain, index)?.map(|(value, _)| value)
-                            } else {
-                                domain.nth(index, &walk.ctx()).map_err(construction_stop)?
-                            };
+                            let candidate = scope.value_at(domain, index)?;
                             let Some(candidate) = candidate else { continue };
                             let accepted = match (equal, &candidate) {
                                 (Value::Float(target), Value::Float(value)) => {
@@ -3013,17 +2945,108 @@ fn narrowing_room<T>(
 /// Where narrowing takes its limits from: the walk's own context, borrowed
 /// only for the duration of one step so that the walk's domain operations may
 /// borrow it between steps.
-struct NarrowScope<'a, 's, 'w, 'c>(&'a Walk<'s, 'w, 'c>);
+pub(super) enum NarrowScope<'a, 's, 'w, 'c> {
+    Walk(&'a Walk<'s, 'w, 'c>),
+    Rows(&'a EvalContext<'c>),
+}
 
-impl<'a, 's, 'w, 'c> NarrowScope<'a, 's, 'w, 'c> {
-    /// The walk narrowing runs inside.
-    fn walk(&self) -> &'a Walk<'s, 'w, 'c> {
-        self.0
+impl NarrowScope<'_, '_, '_, '_> {
+    fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
+        match self {
+            Self::Walk(walk) => step(&walk.ctx()),
+            Self::Rows(ctx) => step(ctx),
+        }
     }
 
-    /// Run `step` under the context.
-    fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
-        step(&self.0.ctx())
+    fn domain_len(&self, domain: &Domain) -> Result<u128, ExpansionFailure> {
+        match self {
+            Self::Walk(walk) if walk.diagnostic_value_constructor.is_some() => {
+                walk.diagnostic_domain_len(domain)
+            }
+            _ => self.with(|ctx| domain.len(ctx)).map_err(construction_stop),
+        }
+    }
+
+    fn value_at(&self, domain: &Domain, index: u128) -> Result<Option<Value>, ExpansionFailure> {
+        match self {
+            Self::Walk(walk) if walk.diagnostic_value_constructor.is_some() => {
+                Ok(walk.chosen_origins(domain, index)?.map(|(value, _)| value))
+            }
+            _ => self
+                .with(|ctx| domain.nth(index, ctx))
+                .map_err(construction_stop),
+        }
+    }
+}
+
+/// Use the same solved values and ordered selection for either observation route.
+#[implements("FR-120-AC-44")]
+pub(super) fn narrow_write(
+    domain: Option<Domain>,
+    field: &StateField,
+    targets: Option<&FieldTargets>,
+    created: bool,
+    scope: &NarrowScope<'_, '_, '_, '_>,
+) -> Result<(Domain, Option<Allowed>), ExpansionFailure> {
+    let domain = match domain {
+        Some(domain) => domain,
+        None => scope
+            .with(|ctx| solved_domain(ctx, field, targets))?
+            .ok_or_else(|| stop(BROKEN))?,
+    };
+    let allowed = match targets {
+        Some(targets) if !created && !field.optional => {
+            Allowed::of_selected(&domain, targets, scope)?
+        }
+        _ => Some(Allowed::All),
+    };
+    Ok((domain, allowed))
+}
+
+/// A decimal or float field can be solved even when it has no enumerator.
+pub(super) fn can_solve_without_domain(field: &StateField) -> bool {
+    matches!(
+        &*field.value_type,
+        ValueType::Decimal(_) | ValueType::Float(_)
+    )
+}
+
+fn solved_domain(
+    ctx: &EvalContext<'_>,
+    field: &StateField,
+    targets: Option<&FieldTargets>,
+) -> Result<Option<Domain>, ExpansionFailure> {
+    let Some(targets) = targets else {
+        return Ok(None);
+    };
+    if targets.outside_domain && matches!(&*field.value_type, ValueType::Decimal(_)) {
+        return Ok(Some(Domain::Listed(Vec::new())));
+    }
+    match (&*field.value_type, targets.equations.as_slice()) {
+        (ValueType::Decimal(_), [Some(Value::Decimal(target))]) => {
+            let (bounds, storage) = (ctx.bounds(), ctx.builder());
+            let solved = Value::Decimal(
+                target
+                    .checked_copy(bounds, storage)
+                    .map_err(ExpansionFailure::from_stop)?,
+            );
+            let mut values = Vec::new();
+            if field
+                .value_type
+                .admits(&solved, bounds)
+                .map_err(ExpansionFailure::from_stop)?
+            {
+                values
+                    .try_reserve_exact(1)
+                    .map_err(|_| room_stop::<Value>(1))?;
+                values.push(solved);
+            }
+            Ok(Some(Domain::Listed(values)))
+        }
+        (ValueType::Float(float_type), [Some(Value::Float(target))]) => Ok((target.width()
+            == float_type.width())
+        .then(|| Domain::Listed(solved_float_values(*target)))),
+        _ => Ok(None),
     }
 }
 
@@ -3078,21 +3101,7 @@ impl Dimension<'_> {
     /// The value at `index`: `Some(None)` for an absent `?` field.
     #[implements("FR-120-AC-3", "FR-120-AC-11", "FR-226-AC-9")]
     fn domain_index(&self, index: u128) -> Option<Option<u128>> {
-        match &self.allowed {
-            Allowed::All => {}
-            Allowed::Range { start, .. } => {
-                return Some(Some(start.checked_add(index)?));
-            }
-            Allowed::Listed(positions) => {
-                let position = positions.get(usize::try_from(index).ok()?)?;
-                return Some(Some(*position));
-            }
-        }
-        if self.field.optional {
-            Some(index.checked_sub(1))
-        } else {
-            Some(Some(index))
-        }
+        self.allowed.domain_index(index, self.field.optional)
     }
 
     /// The value at `index` under the walk's bounds: `Some(None)` for an
@@ -3180,50 +3189,6 @@ impl Run<'_, '_, '_, '_> {
                 ctx.builder(),
             )
             .map_err(preparation_stop)
-    }
-
-    /// FR-120 "Directly solved assignments": the domain of a field with no
-    /// enumerable one, from its targets: a decimal field's one solved value
-    /// when its type admits it and none otherwise, and a float field's
-    /// solved values; `None` when its targets give it none.
-    fn solved_domain(
-        &self,
-        field: &StateField,
-        targets: Option<&FieldTargets>,
-    ) -> Result<Option<Domain>, ExpansionFailure> {
-        let Some(targets) = targets else {
-            return Ok(None);
-        };
-        if targets.outside_domain && matches!(&*field.value_type, ValueType::Decimal(_)) {
-            return Ok(Some(Domain::Listed(Vec::new())));
-        }
-        match (&*field.value_type, targets.equations.as_slice()) {
-            (ValueType::Decimal(_), [Some(Value::Decimal(target))]) => {
-                let ctx = self.walk.ctx();
-                let (bounds, storage) = (ctx.bounds(), ctx.builder());
-                let solved = Value::Decimal(
-                    target
-                        .checked_copy(bounds, storage)
-                        .map_err(ExpansionFailure::from_stop)?,
-                );
-                let mut values = Vec::new();
-                if field
-                    .value_type
-                    .admits(&solved, bounds)
-                    .map_err(ExpansionFailure::from_stop)?
-                {
-                    values
-                        .try_reserve_exact(1)
-                        .map_err(|_| room_stop::<Value>(1))?;
-                    values.push(solved);
-                }
-                Ok(Some(Domain::Listed(values)))
-            }
-            (ValueType::Float(float_type), [Some(Value::Float(target))]) => Ok((target.width()
-                == float_type.width())
-            .then(|| Domain::Listed(solved_float_values(*target)))),
-            _ => Ok(None),
-        }
     }
 
     fn effect(&self) -> &OperationEffect {
@@ -3336,13 +3301,7 @@ impl Run<'_, '_, '_, '_> {
     /// enumeration's.
     #[implements("FR-226-AC-13", "FR-120-AC-44")]
     fn narrowing(&self) -> Result<Option<Narrowing>, ExpansionFailure> {
-        let effect = self.effect();
-        if self.postconditions.is_empty()
-            || !effect.creates.is_empty()
-            || !effect.deletes.is_empty()
-            || effect.deletes_receiver
-            || !effect.deletes_arguments.is_empty()
-        {
+        if self.postconditions.is_empty() || !can_narrow(self.effect()) {
             return Ok(None);
         }
         // `e` reads no `result` and no post-state: the clause is bound over
@@ -3364,7 +3323,7 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         };
-        let mut narrowing = Narrowing::new();
+        let mut narrowing = Narrowing::default();
         for info in self.postconditions {
             let observations = AdmittedObservations {
                 usage: AdmissionUsage::default(),
@@ -3396,87 +3355,22 @@ impl Run<'_, '_, '_, '_> {
                 &info.qualified,
                 &observations,
                 &|field| self.target_slot(field).is_some(),
+                None,
                 &mut self.walk.ctx(),
             );
-            let found = match found {
-                Ok(found) => found,
-                // A stop of the route is the route's, never a reason to
-                // enumerate instead.
-                Err(failure) => {
-                    if let Some(stopped) = call_failure_stop(failure) {
-                        return Err(stopped);
-                    }
+            if !narrowing.add_clause(
+                found,
+                |field| self.target_slot(field),
+                |field, value| self.record_narrowed_equation(field, value),
+                || {
                     self.walk
                         .ctx()
                         .bounds()
                         .poll()
-                        .map_err(ExpansionFailure::from_stop)?;
-                    return Ok(None);
-                }
-            };
-            if found.names_result {
+                        .map_err(ExpansionFailure::from_stop)
+                },
+            )? {
                 return Ok(None);
-            }
-            for target in found.targets {
-                let field = match &target {
-                    PostTarget::Equation { field, .. }
-                    | PostTarget::OutsideDomain { field }
-                    | PostTarget::Bound { field, .. } => field,
-                };
-                let Some((object, field)) = self.target_slot(field) else {
-                    return Ok(None);
-                };
-                let accumulated = narrowing
-                    .entry(object.clone())
-                    .or_default()
-                    .entry(field.key.clone())
-                    .or_default();
-                match target {
-                    PostTarget::Equation { value, .. } => {
-                        let size_bits = self
-                            .walk
-                            .system
-                            .max_value_bits
-                            .load(std::sync::atomic::Ordering::Relaxed);
-                        if size_bits > 0 && matches!(&*field.value_type, ValueType::Integer) {
-                            let domain = self
-                                .walk
-                                .value_domain(&field.value_type, &self.walk.references())?;
-                            let cut = match (domain, value.as_ref()) {
-                                (Some(domain), Some(value @ Value::Integer(_))) => domain
-                                    .index_of(value, &self.walk.ctx())
-                                    .map_err(construction_stop)?
-                                    .is_none(),
-                                _ => false,
-                            };
-                            if cut {
-                                let (state_key, _) = self
-                                    .walk
-                                    .system
-                                    .state_key(
-                                        self.walk.state,
-                                        self.walk.system.identity_limits(),
-                                        &self.walk.ctx(),
-                                    )
-                                    .map_err(super::state_key_stop)?;
-                                self.walk.system.record_value_bound_cut(
-                                    &self.application.text,
-                                    &String::from_utf8_lossy(&state_key),
-                                    self.transition,
-                                );
-                            }
-                        }
-                        accumulated.equations.push(value);
-                    }
-                    PostTarget::OutsideDomain { .. } => {
-                        accumulated.outside_domain = true;
-                    }
-                    PostTarget::Bound {
-                        operator, value, ..
-                    } => {
-                        accumulated.bounds.push((operator, value));
-                    }
-                }
             }
         }
         Ok(Some(narrowing))
@@ -3491,32 +3385,47 @@ impl Run<'_, '_, '_, '_> {
             Some(object) => self.walk.rows.iter().find(|row| row.reference == *object)?,
             None => self.row,
         };
-        let attribute = system
-            .types
-            .attributes(row.type_id().clone())?
-            .into_iter()
-            .find(|attribute| attribute.stands_for(&target.declaration))?;
-        let field = system
-            .fields
-            .get(&row.type_key)?
-            .iter()
-            .find(|field| field.name == attribute.field().name())?;
-        if target.argument.is_some() {
-            if field.optional {
-                return None;
-            }
-            let mut value_type = &*field.value_type;
-            while let ValueType::Option(option) = value_type {
-                value_type = option.payload();
-            }
-            match value_type {
-                ValueType::Boolean | ValueType::Enum(_) | ValueType::Int(_) => {}
-                ValueType::Reference(owner)
-                    if !fsl_semantics::model::clock_reference::is_clock_type(owner) => {}
-                _ => return None,
+        Some((
+            &row.reference,
+            resolve_target_field(system, &row.reference, target)?,
+        ))
+    }
+
+    fn record_narrowed_equation(
+        &self,
+        field: &StateField,
+        value: Option<&Value>,
+    ) -> Result<(), ExpansionFailure> {
+        let system = self.walk.system;
+        if system
+            .max_value_bits
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 0
+            || !matches!(&*field.value_type, ValueType::Integer)
+        {
+            return Ok(());
+        }
+        let domain = self
+            .walk
+            .value_domain(&field.value_type, &self.walk.references())?;
+        if let (Some(domain), Some(value @ Value::Integer(_))) = (domain, value) {
+            let ctx = self.walk.ctx();
+            if domain
+                .index_of(value, &ctx)
+                .map_err(construction_stop)?
+                .is_none()
+            {
+                let (state_key, _) = system
+                    .state_key(self.walk.state, system.identity_limits(), &ctx)
+                    .map_err(super::state_key_stop)?;
+                system.record_value_bound_cut(
+                    &self.application.text,
+                    &String::from_utf8_lossy(&state_key),
+                    self.transition,
+                );
             }
         }
-        Some((&row.reference, field))
+        Ok(())
     }
 
     /// Generate every candidate post-state of this application, one at a
@@ -3605,12 +3514,14 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<bool, ExpansionFailure> {
         let initial = successors.len();
         let system = self.walk.system;
-        let mut leases = Vec::new();
         let mut members: Vec<FrameMember<'_>> = Vec::new();
         for row in &self.walk.rows {
             if deleted.contains(&(&row.population, row.key.as_str())) {
                 continue;
             }
+            members
+                .try_reserve(1)
+                .map_err(|_| room_stop::<FrameMember<'_>>(1))?;
             members.push(FrameMember {
                 population: &row.population,
                 key: &row.key,
@@ -3634,6 +3545,9 @@ impl Run<'_, '_, '_, '_> {
                     .object_reference(type_key, &slot.key, ctx.bounds(), ctx.builder())
                     .map_err(admission_stop)?
             };
+            members
+                .try_reserve(1)
+                .map_err(|_| room_stop::<FrameMember<'_>>(1))?;
             members.push(FrameMember {
                 population: &slot.population,
                 key: &slot.key,
@@ -3646,11 +3560,6 @@ impl Run<'_, '_, '_, '_> {
             (&left.population, &left.key).cmp(&(&right.population, &right.key))
         });
         let post_populations = if self.walk.diagnostic_origin_constructor.is_some() {
-            let bytes = members
-                .len()
-                .checked_mul(std::mem::size_of::<ObjectReference>())
-                .ok_or_else(|| stop(EXHAUSTED))?;
-            leases.push(reserve_builder(self.walk, bytes)?);
             Some(
                 self.walk
                     .population_choices(members.iter().map(|member| member.population))?,
@@ -3658,21 +3567,18 @@ impl Run<'_, '_, '_, '_> {
         } else {
             None
         };
-        let post_references: Vec<ObjectReference> = if post_populations.is_some() {
-            let mut references = Vec::new();
-            references
-                .try_reserve_exact(members.len())
-                .map_err(|_| stop(EXHAUSTED))?;
-            for member in &members {
-                references.push(self.walk.reference_choice(member.reference.as_ref())?);
-            }
-            references
-        } else {
-            members
-                .iter()
-                .map(|member| member.reference.as_ref().clone())
-                .collect()
-        };
+        let mut post_references = Vec::new();
+        post_references
+            .try_reserve_exact(members.len())
+            .map_err(|_| room_stop::<ObjectReference>(members.len()))?;
+        for member in &members {
+            let reference = if post_populations.is_some() {
+                self.walk.reference_choice(member.reference.as_ref())?
+            } else {
+                member.reference.as_ref().clone()
+            };
+            post_references.push(reference);
+        }
 
         let mut dimensions = Vec::new();
         let mut enumerated = false;
@@ -3692,8 +3598,7 @@ impl Run<'_, '_, '_, '_> {
                 }
                 let targets = plan
                     .narrowing
-                    .and_then(|narrowing| narrowing.get(member.reference.as_ref()))
-                    .and_then(|fields| fields.get(&field.key));
+                    .and_then(|narrowing| narrowing.targets(member.reference.as_ref(), field));
                 let domain = match &post_populations {
                     Some(populations) => self.walk.attributed_field_domain(
                         member.type_key,
@@ -3705,20 +3610,13 @@ impl Run<'_, '_, '_, '_> {
                         .walk
                         .field_domain(member.type_key, field, &post_references)?,
                 };
-                let domain = match domain {
-                    Some(domain) => domain,
-                    None => self
-                        .solved_domain(field, targets)?
-                        .ok_or_else(|| stop(BROKEN))?,
-                };
-                // `None` marks a field whose targets send the whole
-                // application back to enumeration.
-                let allowed = match targets {
-                    Some(targets) if !member.created && !field.optional => {
-                        Allowed::of_selected(&domain, targets, &NarrowScope(self.walk))?
-                    }
-                    _ => Some(Allowed::All),
-                };
+                let (domain, allowed) = narrow_write(
+                    domain,
+                    field,
+                    targets,
+                    member.created,
+                    &NarrowScope::Walk(self.walk),
+                )?;
                 enumerated |= allowed.is_none();
                 dimensions.push(Dimension {
                     population: member.population,
@@ -3815,21 +3713,11 @@ impl Run<'_, '_, '_, '_> {
         digits: &[u128],
     ) -> Result<(ModelState, Option<Vec<ChosenFieldOrigins<'f>>>), ExpansionFailure> {
         let state = self.walk.state.state();
-        let mut leases = Vec::new();
-        let mut field_origins = if self.walk.diagnostic_origin_constructor.is_some() {
-            let bytes = dimensions
-                .len()
-                .checked_mul(std::mem::size_of::<ChosenFieldOrigins<'_>>())
-                .ok_or_else(|| stop(EXHAUSTED))?;
-            leases.push(reserve_builder(self.walk, bytes)?);
-            let mut origins = Vec::new();
-            origins
-                .try_reserve_exact(dimensions.len())
-                .map_err(|_| stop(EXHAUSTED))?;
-            Some(origins)
-        } else {
-            Some(Vec::with_capacity(dimensions.len()))
-        };
+        let mut origins = Vec::new();
+        origins
+            .try_reserve_exact(dimensions.len())
+            .map_err(|_| room_stop::<ChosenFieldOrigins<'_>>(dimensions.len()))?;
+        let mut field_origins = Some(origins);
         let mut populations = state.populations.clone();
         for (population, key) in deleted {
             if let Some(objects) = populations.get_mut(*population) {
@@ -4270,18 +4158,12 @@ impl Run<'_, '_, '_, '_> {
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
-            let CandidateValues {
-                inline,
-                values,
-                _lease,
-                ..
-            } = values;
+            let CandidateValues { inline, values, .. } = values;
             let values = order_result_candidates(
                 inline.into_iter().flatten().chain(values),
                 self.walk.system.typing(),
                 &self.walk.ctx(),
             )?;
-            drop(_lease);
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -4298,7 +4180,6 @@ impl Run<'_, '_, '_, '_> {
         if count > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
-        let storage = self.walk.ctx().builder().clone();
         let mut candidates = CandidateBuffer::new();
         for index in 0..count {
             let candidate = domain
@@ -4306,13 +4187,12 @@ impl Run<'_, '_, '_, '_> {
                 .map_err(construction_stop)?
                 .ok_or_else(|| stop(BROKEN))?;
             candidates
-                .push(&storage, candidate)
+                .push(candidate)
                 .map_err(ExpansionFailure::from_stop)?;
         }
         let CandidateValues {
             inline,
             values: rest,
-            _lease,
             ..
         } = candidates.finish();
         let values = order_result_candidates(
@@ -4320,7 +4200,6 @@ impl Run<'_, '_, '_, '_> {
             self.walk.system.typing(),
             &self.walk.ctx(),
         )?;
-        drop(_lease);
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
@@ -4469,7 +4348,6 @@ impl Run<'_, '_, '_, '_> {
         field_origins: &mut Option<Vec<ChosenFieldOrigins<'f>>>,
     ) -> Result<(ModelState, Vec<WrittenSlots>), ExpansionFailure> {
         let system = self.walk.system;
-        let mut leases = Vec::new();
         let mut written: Vec<WrittenSlots> = Vec::new();
         for info in self.postconditions {
             let writes = system
@@ -4555,18 +4433,17 @@ impl Run<'_, '_, '_, '_> {
                     let ctx = self.walk.ctx();
                     filament_exact::StorageBox::admitted(provenance, ctx.bounds(), ctx.builder())?
                 };
+                written
+                    .try_reserve(1)
+                    .map_err(|_| room_stop::<WrittenSlots>(1))?;
                 written.push(WrittenSlots {
                     field: write.field().to_owned(),
                     provenance,
                 });
                 if let Some(fields) = field_origins {
-                    if self.walk.diagnostic_origin_constructor.is_some() {
-                        leases.push(reserve_builder(
-                            self.walk,
-                            std::mem::size_of::<ChosenFieldOrigins<'_>>(),
-                        )?);
-                        fields.try_reserve_exact(1).map_err(|_| stop(EXHAUSTED))?;
-                    }
+                    fields
+                        .try_reserve(1)
+                        .map_err(|_| room_stop::<ChosenFieldOrigins<'_>>(1))?;
                     fields.push(ChosenFieldOrigins {
                         population: &self.row.population,
                         key: &self.row.key,
@@ -5119,7 +4996,7 @@ fn float_probe_values(
             .try_reserve_exact(2)
             .map_err(|_| room_stop::<Value>(2))?;
         for coefficient in [decimal_type.lower(), decimal_type.upper()] {
-            let coefficient = narrowing_integer_copy(&NarrowScope(walk), coefficient)?;
+            let coefficient = narrowing_integer_copy(&NarrowScope::Walk(walk), coefficient)?;
             let ctx = walk.ctx();
             let value = Value::Decimal(
                 filament_exact::Decimal::from_coefficient(
@@ -5160,7 +5037,7 @@ fn float_probe_values(
 /// the occurrences retained so far accumulate over the invocation. Duplicate raw
 /// outcomes count until deduplication, so sorting cannot hide retained memory.
 fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), ExpansionFailure> {
-    let scope = NarrowScope(walk);
+    let scope = NarrowScope::Walk(walk);
     let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
     let occurrences_of = |value: &Value| -> Result<Integer, ExpansionFailure> {
         let ctx = walk.ctx();

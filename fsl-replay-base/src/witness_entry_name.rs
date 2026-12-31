@@ -20,7 +20,8 @@ fn transcript_separator(byte: u8) -> bool {
 ///
 /// # Errors
 ///
-/// The kernel stop when the caller's bounds or storage refuse the spelling.
+/// The kernel stop when the caller's bounds or native allocation refuse the
+/// spelling.
 pub fn witness_entry_name(
     node: &NodeKey,
     bounds: &Bounds,
@@ -38,11 +39,6 @@ pub fn witness_entry_name(
             }))?;
     }
 
-    let _lease = storage.reserve(u64::try_from(capacity).map_err(|_| {
-        Stop::Physical(PhysicalStop::Capacity {
-            requested: Needed::Unrepresentable,
-        })
-    })?)?;
     let mut name = String::new();
     name.try_reserve_exact(capacity).map_err(|_| {
         Stop::Physical(PhysicalStop::Allocation {

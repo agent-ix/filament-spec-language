@@ -354,7 +354,18 @@ impl ModelSystem<'_> {
 ///
 /// The kernel stop, with its observed cause, when the evaluation was stopped.
 fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionFailure> {
-    predicate_verdict(evaluation, |outcome| {
+    reading_from_verdict(
+        verdict(evaluation.outcome, evaluation.location.as_ref()),
+        evaluation.location,
+    )
+}
+
+#[implements("FR-1097-AC-10")]
+pub(super) fn reading_from_verdict(
+    verdict: ClauseEvaluationVerdict,
+    location: Option<Location>,
+) -> Result<PredicateReading, ExpansionFailure> {
+    predicate_verdict(verdict, location, |outcome| {
         if let Some(stop) = outcome.allocation_stop() {
             return Err(stop);
         }
@@ -367,7 +378,8 @@ fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading,
 
 #[implements("FR-1012-AC-19", "FR-262-AC-14")]
 fn timed_reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, TimedStop> {
-    predicate_verdict(evaluation, |original| {
+    let verdict = verdict(evaluation.outcome, evaluation.location.as_ref());
+    predicate_verdict(verdict, evaluation.location, |original| {
         Err(match original {
             ClauseOutcome::KernelStopped(record) => {
                 TimedStop::Expansion(ExpansionFailure::Stopped(record))
@@ -385,17 +397,15 @@ fn timed_reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateRe
 }
 
 fn predicate_verdict<E>(
-    evaluation: filament_eval::Evaluation,
+    verdict: ClauseEvaluationVerdict,
+    location: Option<Location>,
     refused: impl FnOnce(ClauseOutcome) -> Result<PredicateReading, E>,
 ) -> Result<PredicateReading, E> {
-    match verdict(evaluation.outcome, evaluation.location.as_ref()) {
+    match verdict {
         ClauseEvaluationVerdict::True => Ok(PredicateReading::True),
         ClauseEvaluationVerdict::False => Ok(PredicateReading::False),
         ClauseEvaluationVerdict::Undecided(outcome) => match outcome.undefined_cause() {
-            Some(cause) => Ok(PredicateReading::Undefined {
-                cause,
-                location: evaluation.location,
-            }),
+            Some(cause) => Ok(PredicateReading::Undefined { cause, location }),
             None => refused(outcome),
         },
     }

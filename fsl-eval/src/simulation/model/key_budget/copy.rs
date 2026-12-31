@@ -416,14 +416,12 @@ pub(crate) fn own_effective(
     scope: &OwnershipScope<'_>,
 ) -> Result<(), ModelKeyError> {
     scope.visit()?;
-    scope.owned(1)?; // owned chain container
     let mut chain = value.owner_chain().iter();
     loop {
         scope.visit()?;
         let Some(original) = chain.next() else {
             break;
         };
-        scope.owned(1)?;
         scope.text(|| original.package())?;
         scope.text(|| original.node())?;
     }
@@ -461,14 +459,12 @@ pub(crate) fn own_transition(
     scope.text(|| value.operation())?;
     scope.optional_text(|| value.receiver())?;
     scope.visit()?;
-    scope.owned(1)?; // argument container, getter borrows only after the visit
     let mut arguments = value.arguments().iter();
     loop {
         scope.visit()?;
         let Some(argument) = arguments.next() else {
             break;
         };
-        scope.owned(1)?;
         scope.text(|| argument)?;
     }
     Ok(())

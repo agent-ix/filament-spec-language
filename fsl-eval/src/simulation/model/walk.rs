@@ -123,10 +123,10 @@ pub(super) fn poll(ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
 /// (QSL-3573): it counts the candidates of ONE expansion and starts at zero
 /// for each, where the shared `Budget` is cumulative over a whole item; its
 /// stop is an [`ExpansionFailure`] that the expansion callers settle as an
-/// incomplete case (FR-752), not a `LimitExceeded`. Each count takes one
-/// dispatch of the route's step counter, which also polls cancellation. Its
-/// bound is the `expansion.max_candidates` the caller's limits give; it adds
-/// no limit of its own.
+/// incomplete case (FR-752), not a `LimitExceeded`. Its bound is the
+/// `expansion.max_candidates` the caller's limits give; it adds no limit of
+/// its own. Candidate counting does not poll cancellation; callers poll at
+/// loop boundaries. The route's step counter remains diagnostic-only.
 pub(crate) struct CandidateCount {
     used: u64,
     max: Option<u64>,

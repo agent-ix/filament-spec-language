@@ -2079,7 +2079,22 @@ fn evaluate_state_clause_observed(
 ) -> Result<ClauseEvaluation, CallFailure> {
     let clause = state_clause(package, name, observations, types, ctx)?;
     run_state_clause(package, &clause, observations, ctx, limits, |frame, ctx| {
-        interpret_state_clause(frame, types, session, ctx)
+        interpret_state_clause(frame, types, session, None, ctx)
+    })
+}
+
+pub(crate) fn evaluate_package_clause_on_rows(
+    package: &BarePackage<'_>,
+    name: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    row_field: &super::RowFieldRead<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ClauseEvaluation, CallFailure> {
+    let clause = state_clause(package, name, observations, types, ctx)?;
+    let session = ctx.session_limits();
+    run_state_clause(package, &clause, observations, ctx, None, |frame, ctx| {
+        interpret_state_clause(frame, types, session, Some(row_field), ctx)
     })
 }
 
@@ -2196,6 +2211,7 @@ fn interpret_state_clause(
     frame: BoundStateClause<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     session: SessionLimits,
+    row_field: Option<&super::RowFieldRead<'_>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(Evaluation, super::s6a::separation::Trail), CallFailure> {
     let BoundStateClause {
@@ -2218,6 +2234,7 @@ fn interpret_state_clause(
         ctx,
         &[],
     )
+    .with_row_field(row_field)
     .with_session_limits(session)
     .with_clock_declarations(declarations)
     .with_checked_population_bounds(Some(population_bounds))
@@ -2384,13 +2401,18 @@ pub(crate) fn post_targets(
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     admitted: &dyn Fn(&super::post_targets::PostField) -> bool,
+    row_read: Option<(
+        &filament_semantic_value::declaration::TypeEnvironment,
+        &super::RowFieldRead<'_>,
+    )>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    let clause = state_clause(package, name, observations, world.types(), ctx)?;
+    let types = row_read.map_or_else(|| world.types(), |(types, _)| types);
+    let clause = state_clause(package, name, observations, types, ctx)?;
     let names: Vec<String> = clause
         .parameters()
         .iter()
@@ -2423,13 +2445,20 @@ pub(crate) fn post_targets(
         |node| {
             let frame = copy_frame(ctx, &frame)?;
             Machine::with_world(
-                World::Bytes(&world),
+                match row_read {
+                    Some((types, _)) => World::BytesWithTypes {
+                        world: &world,
+                        types,
+                    },
+                    None => World::Bytes(&world),
+                },
                 binding.current,
                 binding.pre,
                 Some(&reads),
                 &mut *ctx,
                 &[],
             )
+            .with_row_field(row_read.map(|(_, read)| read))
             .run_frame(node, frame)
             .map(|evaluation| evaluation.outcome)
             .map_err(CallFailure::Fault)
@@ -3266,7 +3295,15 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let session = ctx.session_limits();
-        evaluate_state_clause_observed(self, clause, observations, world.types(), ctx, limits, session)
+        evaluate_state_clause_observed(
+            self,
+            clause,
+            observations,
+            world.types(),
+            ctx,
+            limits,
+            session,
+        )
     }
 
     fn evaluate_clause_set(

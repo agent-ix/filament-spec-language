@@ -23,8 +23,10 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod clock_size;
 mod packed_key;
+mod row_key;
 use clock_size::{has_sized_records, project_clock_map, project_sized_records};
 pub(super) use packed_key::project_packed_state;
+pub(super) use row_key::project_row_state;
 
 /// Source scalars have not been copied or formatted when the sink receives them.
 pub(super) enum Scalar<'a> {
@@ -353,9 +355,6 @@ impl<'w, 'a> Retained<'w, 'a> {
     }
 
     fn text_copy(&self, value: &str) -> Result<String, ModelKeyError> {
-        if let Some(funded) = self.funded {
-            funded.admission().reserve_growth(value.len())?;
-        }
         let mut text = String::new();
         text.try_reserve_exact(value.len())
             .map_err(|_| EncodingRefusal::Allocation {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Bounded storage for the shared borrowed model projection: every buffer
-//! growth reserves its bytes from the route's builder budget first, and every
-//! loop observes cancellation.
+//! Bounded identity encoding for the shared borrowed model projection. Output
+//! size is limited by the identity ceiling, allocations are fallible, and
+//! loops observe cancellation.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -12,6 +12,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{DecimalText, Integer, NodeKey, Value, VariantId};
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
@@ -56,20 +57,6 @@ impl<'a> Scope<'a> {
     #[implements("FR-226-AC-13")]
     fn reserve<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
         self.admission.grow(values, extra)
-    }
-
-    /// Keep retained fragment storage bounded by the original builder owner.
-    fn retain(&self, bytes: usize) -> Result<filament_exact::StorageLease, ModelKeyError> {
-        self.admission
-            .storage()
-            .reserve(u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)
-            .map_err(ModelKeyError::from)
-    }
-
-    /// Reserve `bytes` of builder storage for the scope's lifetime.
-    #[implements("FR-226-AC-13")]
-    fn admit(&self, bytes: usize) -> Result<(), ModelKeyError> {
-        self.admission.reserve_growth(bytes)
     }
 
     fn bytes(&self, size: usize) -> Result<(), ModelKeyError> {
@@ -132,7 +119,16 @@ impl<'a> Scope<'a> {
         ordered: bool,
         encode: impl FnOnce(&mut Writer<'_, S>) -> Result<(), Error>,
     ) -> Result<(), ModelKeyError> {
-        let mut reservation = Provision(self);
+        struct Unmetered;
+        impl filament_canonical::Reservation for Unmetered {
+            fn reserve(
+                &mut self,
+                _bytes: usize,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
+                Ok(())
+            }
+        }
+        let mut reservation = Unmetered;
         let mut writer = if ordered {
             Writer::in_order_with_reservation(
                 output,
@@ -140,11 +136,7 @@ impl<'a> Scope<'a> {
                 &mut reservation,
             )
         } else {
-            Writer::with_reservation(
-                output,
-                Limits::new(self.identity.input_bytes),
-                &mut reservation,
-            )
+            Writer::new(output, Limits::new(self.identity.input_bytes))
         };
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
         self.encoding_result(result, ordered)
@@ -192,12 +184,7 @@ impl<'a> Scope<'a> {
             scope: self,
             bytes: 0,
         };
-        let mut reservation = Provision(self);
-        let mut writer = Writer::with_reservation(
-            &mut count,
-            Limits::new(self.identity.input_bytes),
-            &mut reservation,
-        );
+        let mut writer = Writer::new(&mut count, Limits::new(self.identity.input_bytes));
         let result = writer
             .string(source)
             .and_then(|()| writer.finish().map(|_| ()));
@@ -262,17 +249,6 @@ impl<'a> Scope<'a> {
             && self.text_equal(&left.node, &right.node)?)
     }
 
-    #[implements("FR-120-AC-42")]
-    fn has_admission_or_allocation_refusal(&self) -> bool {
-        matches!(
-            self.refused.borrow().as_ref(),
-            Some(
-                ModelKeyError::Stopped(_)
-                    | ModelKeyError::Encoding(EncodingRefusal::Allocation { .. })
-            )
-        )
-    }
-
     /// Record the first failure and unwind the canonical writer, which can
     /// only be refused through its reservation.
     #[implements("FR-226-AC-13")]
@@ -282,17 +258,6 @@ impl<'a> Scope<'a> {
     }
 }
 
-/// The canonical writer's reservation seam: its growth is reserved from the
-/// route's builder budget, and a refusal is recorded on the scope.
-struct Provision<'s, 'a>(&'s Scope<'a>);
-impl filament_canonical::Reservation for Provision<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        self.0.admit(bytes).map_err(|error| {
-            self.0.refuse(error);
-            filament_canonical::ReservationDenied
-        })
-    }
-}
 struct Output<'s, 'a> {
     scope: &'s Scope<'a>,
     bytes: Vec<u8>,
@@ -445,7 +410,7 @@ struct Frame {
     order: ArrayOrder,
     name: Option<&'static str>,
 }
-struct Bounded<'s, 'a> {
+pub(super) struct Bounded<'s, 'a> {
     scope: &'s Scope<'a>,
     fragments: Option<&'s RefCell<Fragments>>,
     stack: Vec<Frame>,
@@ -709,7 +674,6 @@ impl StructuralSink for Bounded<'_, '_> {
         self.scope.poll()?;
         let mut text = String::new();
         if !source.is_empty() {
-            self.scope.admit(source.len())?;
             text.try_reserve_exact(source.len())
                 .map_err(|_| EncodingRefusal::Allocation {
                     requested: source.len(),
@@ -1024,29 +988,17 @@ impl ValueSink for Bounded<'_, '_> {
     }
 }
 
-/// Run canonical admission through the same reservation/cancellation bridge as encoding.
+/// Run canonical parsing under the original identity ceiling and cancellation scope.
 #[implements("FR-120-AC-42")]
-pub(crate) fn with_reservation<'k, T>(
+pub(crate) fn with_read<'k, T>(
     identity: IdentityLimits,
     ctx: &impl KeyRoute<'k>,
-    action: impl FnOnce(
-        &mut dyn filament_canonical::Reservation,
-    ) -> Result<T, filament_canonical::ReadError>,
+    action: impl FnOnce() -> Result<T, filament_canonical::ReadError>,
 ) -> Result<Result<T, filament_canonical::ReadError>, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     scope.poll()?;
-    let result = action(&mut Provision(&scope));
-    let native_allocation = scope.refused.borrow().is_none()
-        && matches!(
-            &result,
-            Err(filament_canonical::ReadError::Allocation { .. })
-        );
-    if !scope.has_admission_or_allocation_refusal() && !native_allocation {
-        scope.poll()?;
-    }
-    if let Some(error) = scope.refused.borrow_mut().take() {
-        return Err(error);
-    }
+    let result = action();
+    scope.poll()?;
     Ok(result)
 }
 
@@ -1369,7 +1321,7 @@ fn write_projected_arena<S: Sink + ?Sized>(
     let result = write_arena(scope, &sink.nodes, root, writer);
     let native_allocation =
         scope.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
-    if !scope.has_admission_or_allocation_refusal() && !native_allocation {
+    if !native_allocation {
         scope.poll()?;
     }
     if let Some(error) = scope.refused.borrow_mut().take() {
@@ -1398,6 +1350,67 @@ pub(in crate::simulation::model) fn packed_model_bytes(
     projection::project_packed_state(&mut sink, system, layout, bytes, ctx)?;
     scope.poll()?;
     sink.finish_post_key(candidate)
+}
+
+/// Project one complete checked C1 row with the original model key writer.
+#[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
+pub(in crate::simulation::model) fn write_row_key<S: Sink + ?Sized>(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    output: &mut S,
+) -> Result<(), super::super::RowKeyExpansionError> {
+    with_row_key(system, layout, prepared, row, ctx, |sink| {
+        finish_row_key(sink, output)
+    })
+}
+
+#[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
+pub(in crate::simulation::model) fn row_key_bytes(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<Vec<u8>, super::super::RowKeyExpansionError> {
+    with_row_key(system, layout, prepared, row, ctx, |sink| {
+        let mut output = Output {
+            scope: sink.scope,
+            bytes: Vec::new(),
+        };
+        finish_row_key(sink, &mut output)?;
+        Ok(output.bytes)
+    })
+}
+
+fn finish_row_key<S: Sink + ?Sized>(
+    sink: &Bounded<'_, '_>,
+    output: &mut S,
+) -> Result<(), ModelKeyError> {
+    let root = sink
+        .root
+        .ok_or(ModelKeyError::Unsupported("identity root"))?;
+    sink.scope.canonical_to(output, true, |writer| {
+        write_arena_using(sink.scope, &sink.nodes, root, writer, true)
+    })
+}
+
+fn with_row_key<T>(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
+) -> Result<T, super::super::RowKeyExpansionError> {
+    let scope = Scope::admitted(system.identity_limits(), ctx);
+    let mut sink = Bounded::new(&scope);
+    scope.poll()?;
+    projection::project_row_state(&mut sink, system, layout, prepared, row, ctx)?;
+    scope.poll()?;
+    Ok(finish(&sink)?)
 }
 
 #[implements("FR-120-AC-4")]
@@ -1469,11 +1482,7 @@ fn pending_document(
 ) -> Result<filament_canonical::Document, ModelKeyError> {
     scope.bytes(bytes.len())?;
     scope.poll()?;
-    let parsed = filament_canonical::read_with_reservation(
-        bytes,
-        scope.identity.input_bytes,
-        &mut Provision(scope),
-    );
+    let parsed = filament_canonical::read(bytes, scope.identity.input_bytes);
     scope.poll()?;
     if let Some(error) = scope.refused.borrow_mut().take() {
         return Err(error);

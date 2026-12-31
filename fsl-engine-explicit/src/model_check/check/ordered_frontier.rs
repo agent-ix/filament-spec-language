@@ -86,12 +86,16 @@ impl<K: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint + ExactKeyView> OrderedFr
     pub(super) fn admit_step(
         &mut self,
         parent: StoreProductStateId,
+        parent_key: &[u8],
+        candidate_key: &[u8],
         parent_row: RowRef<'_>,
         step: StepRef<'_>,
         retain: impl FnOnce() -> Result<K, StoreError>,
     ) -> Result<Insertion, FrontierError> {
-        self.reserve_if_new(step.post_state().bytes())?;
-        let result = self.store.discover_step(parent, parent_row, step, retain);
+        self.reserve_if_new(candidate_key)?;
+        let result =
+            self.store
+                .discover_step(parent, parent_key, candidate_key, parent_row, step, retain);
         self.publish(result)
     }
 

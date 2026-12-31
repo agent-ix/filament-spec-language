@@ -8,7 +8,7 @@
 //! each clause is the same conjunction compared with `true`, which is no
 //! equation and no bound, so it is enumerated.
 
-use filament_exact::{Integer, Value};
+use filament_exact::{FieldValue, Integer, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -22,6 +22,9 @@ use super::super::walk::{rows_of, CandidateCount};
 use super::super::{explore_model, ModelSimState, ModelSystem, StepEffect};
 use crate::simulation::expansion::ExpansionLimit;
 use crate::simulation::explore::{ExplorationLimits, Outcome};
+use crate::simulation::runtime_contract::{
+    ExpansionEvent, ExpansionScratch, RowUpdate, SuccessorSink,
+};
 use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
 use crate::simulation::TransitionSystem;
 use fsl_semantics::model::intake::meaning;
@@ -91,6 +94,149 @@ fn qsl5004_two_object_wide_frame_solves_both_objects() {
             (source, used)
         );
     }
+}
+
+#[trace("FR-120-AC-44", "FR-1097-AC-9")]
+#[test]
+fn borrowed_wide_frame_solves_both_objects() {
+    let fixture = two_object_world(false, PostForm::Direct);
+    let check = |mut system: ModelSystem<'_>| {
+        system.limits.max_candidates = 8;
+        let (candidates, writes) = borrowed_writes(&system);
+        assert_eq!(
+            candidates, 4,
+            "three disabled bindings and one solved frame"
+        );
+        assert_eq!(writes.len(), 20);
+        for (object, value) in writes {
+            let FieldValue::Present(Value::Enum(variant)) = value else {
+                panic!("one enumeration value per field");
+            };
+            let expected = if object == "source" {
+                "On"
+            } else {
+                assert_eq!(object, "target");
+                "Off"
+            };
+            assert_eq!(variant.variant().case(), expected);
+        }
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[trace("FR-120-AC-43", "FR-1097-AC-9")]
+#[test]
+fn borrowed_frame_solves_a_decimal_without_an_enumerator() {
+    let model = Model {
+        package: PACKAGE,
+        object: "Node",
+        population: "nodes",
+        key: "source",
+        integers: Vec::new(),
+        fields: vec![("rate", "ix://filament/native/Decimal".to_owned())],
+        operations: vec![Operation {
+            name: "step",
+            parameters: Vec::new(),
+            modifies: vec!["rate"],
+        }],
+        body: "invariant Live using v on M::Node at current { self.rate = self.rate }\n\
+               post Step using v on M::Node::step { self.rate = pre(self.rate) + decimal(1, 0) }"
+            .to_owned(),
+        initial: json!({"rate": {"kind": "decimal", "coefficient": "5", "scale": "0"}}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        document["types"][0]["fields"][0]["decimal"] = json!({"precision": 3, "scale": 2});
+    });
+    let check = |mut system: ModelSystem<'_>| {
+        system.limits.max_candidates = 2;
+        let (candidates, writes) = borrowed_writes(&system);
+        assert_eq!(candidates, 1);
+        let [(_, FieldValue::Present(Value::Decimal(rate)))] = writes.as_slice() else {
+            panic!("one solved decimal assignment");
+        };
+        assert_eq!(rate.normalized().coefficient(), &Integer::from(6_i64));
+        assert_eq!(rate.normalized().scale(), 0);
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+fn borrowed_writes(system: &ModelSystem<'_>) -> (u64, Vec<(String, FieldValue)>) {
+    use super::super::RowKeyExpansionError;
+    use crate::context::EvalContext;
+    use crate::simulation::runtime_contract::ActionKernel;
+    use crate::simulation::NativeParentOrdinal;
+
+    #[derive(Default)]
+    struct Writes {
+        enabled: usize,
+        fields: Vec<(String, FieldValue)>,
+    }
+
+    impl SuccessorSink for Writes {
+        type Error = RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                    self.enabled += 1;
+                    step.visit_effects(|effect| {
+                        let RowUpdate::Field { object, value, .. } = effect else {
+                            panic!("fixed membership");
+                        };
+                        self.fields.push((
+                            object.object().as_str().to_owned(),
+                            match value {
+                                FieldValue::Absent => FieldValue::Absent,
+                                FieldValue::Null => FieldValue::Null,
+                                FieldValue::Present(value) => FieldValue::Present(
+                                    value
+                                        .checked_copy(ctx.bounds())
+                                        .expect("bounded fixture value"),
+                                ),
+                            },
+                        ));
+                        Ok(())
+                    })?;
+                }
+                ExpansionEvent::Disabled { .. } => {}
+                unexpected => panic!("unexpected borrowed expansion event: {unexpected:?}"),
+            }
+            Ok(())
+        }
+    }
+
+    let start = initial(system);
+    crate::simulation::test_route::with_ctx(|ctx| {
+        let relation = system
+            .borrowed_relation(&start, "Live", ctx)
+            .expect("relation preparation")
+            .expect("general row admission");
+        assert!(relation.uses_general_for_test());
+        let mut sink = Writes::default();
+        let summary = relation
+            .with_admitted_root(&start, ctx, |root, ctx| {
+                let row = root.row();
+                let context = relation.context(NativeParentOrdinal(0), row)?;
+                relation.expand(
+                    row,
+                    &context,
+                    ctx,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+            })
+            .expect("borrowed frame fits the candidate limit");
+        assert_eq!(sink.enabled, 1);
+        assert!(summary.enabled);
+        assert!(!summary.finding);
+        (summary.candidates, sink.fields)
+    })
 }
 
 fn apply_pair(
@@ -239,7 +385,8 @@ fn two_object_world(receiver_only: bool, form: PostForm) -> World {
             modifies: FIELDS.to_vec(),
         }],
         body: format!(
-            "pre Pair using v on M::Node::step {{ self.role = M::Flag::Off and target.role = M::Flag::{target_role} }}\n\
+            "invariant Live using v on M::Node at current {{ self.role = self.role }}\n\
+             pre Pair using v on M::Node::step {{ self.role = M::Flag::Off and target.role = M::Flag::{target_role} }}\n\
              post Step using v on M::Node::step {{ {post} }}"
         ),
         initial: fields("Off"),
@@ -304,7 +451,7 @@ fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let mut ctx = super::test_context::root(&bounds);
     let (selected, excluded) = {
         let walk = super::super::walk::walk_of(&system, &state, None, &mut ctx).expect("walks");
-        let scope = super::NarrowScope(&walk);
+        let scope = super::NarrowScope::Walk(&walk);
         (
             Allowed::of_selected(&domain, &targets, &scope)
                 .expect("narrowing is within the limits"),

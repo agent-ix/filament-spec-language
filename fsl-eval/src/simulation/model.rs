@@ -60,6 +60,7 @@ pub use frames::CandidateValues;
 mod initial_domain;
 mod input;
 mod borrowed_relation;
+pub(super) use borrowed_relation::StagedStep;
 pub use borrowed_relation::{compiled_rows, AdmittedRoot, BorrowedRelation, NativeScalarRelation};
 mod native_expansion;
 mod native_scalar;
@@ -278,13 +279,15 @@ use crate::simulation::explore::{
 };
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand, sorted_initial, Expanded};
+use crate::simulation::order::{expand, sorted_initial, Expanded, InitialState};
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use crate::simulation::sample::{
-    sample_request, sample_request_from_initial_domain_using, sample_request_observed_using,
+    sample_request, sample_request_from_initial_domain_prevalidated_using,
+    sample_request_from_initial_domain_using, sample_request_observed_using,
+    sample_request_prevalidated_using, sample_request_prevalidated_with_initial_using,
     sample_request_until, sample_request_using, ObservedSample, ObserverDecision,
     SampleObservation, SampleRequest,
 };
@@ -1347,7 +1350,7 @@ pub struct ModelTrace {
     initial_context: TraceInitial,
     /// FR-181's transition identities, canonical state keys and findings.
     pub trace: Trace<ModelTransition, ModelFinding>,
-    /// One effect per step, derived by replaying the trace.
+    /// One native effect per step, from the sampled or replayed successor.
     pub effects: Vec<StepEffect>,
     /// A partition invocation that was checked but deliberately not applied.
     pub attempted: Option<ModelTransition>,
@@ -8480,6 +8483,47 @@ pub(super) fn draw_model_sample_with_memo<'s, 'a>(
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
+    draw_model_sample_with_roots_and_memo(
+        system,
+        position_limit,
+        sampler,
+        (seed, trace),
+        max_steps,
+        omitted_clause,
+        memo,
+        &roots,
+        None,
+        None,
+        ctx,
+    )
+}
+
+#[implements("FR-101-AC-9")]
+pub(super) fn prepare_model_initial_states(
+    system: &ModelSystem<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Vec<InitialState<ModelSimState>>, ModelSampleError> {
+    let view = ModelRunView::new(system, None);
+    sorted_initial(&view, identity_limits(), ctx).map_err(ModelSampleError::from)
+}
+
+/// Draw a walk with request-local rooted domains already prepared by the caller.
+/// Guided suites share the same root state across every candidate, so rebuilding
+/// those domains for each candidate adds repeated model evaluation to selection.
+#[implements("FR-101-AC-4", "FR-101-AC-10")]
+pub(super) fn draw_model_sample_with_roots_and_memo<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    position_limit: u64,
+    sampler: &DefinitionRef,
+    (seed, trace): (u64, u64),
+    max_steps: usize,
+    omitted_clause: Option<NodeKey>,
+    memo: Option<&WalkMemo>,
+    roots: &[(NodeKey, Vec<u32>, &ValueType)],
+    prepared_initial: Option<&[InitialState<ModelSimState>]>,
+    mut drawn_states: Option<&mut Vec<ModelSimState>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     let mut view = ModelRunView::new(system, omitted_clause);
     if system.initial_domain {
         if !crate::simulation::sample::is_pinned_sampler(sampler) {
@@ -8504,7 +8548,7 @@ pub(super) fn draw_model_sample_with_memo<'s, 'a>(
         );
     }
     let request = SampleRequest {
-        domains: &roots,
+        domains: roots,
         types: system.types,
         position_limit,
         sampler,
@@ -8513,24 +8557,36 @@ pub(super) fn draw_model_sample_with_memo<'s, 'a>(
         max_steps,
         identity: identity_limits(),
     };
-    let trace = match (system.initial_domain, memo) {
-        (true, Some(memo)) => sample_request_from_initial_domain_using(
+    let trace = match (system.initial_domain, memo, prepared_initial) {
+        (true, Some(memo), _) => sample_request_from_initial_domain_prevalidated_using(
             &view,
             request,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
             &mut *ctx,
         ),
-        (true, None) => {
+        (true, None, _) => {
             crate::simulation::sample::sample_request_from_initial_domain(&view, request, &mut *ctx)
         }
-        (false, Some(memo)) => sample_request_using(
+        (false, Some(memo), Some(initial)) => sample_request_prevalidated_with_initial_using(
+            &view,
+            request,
+            initial,
+            |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
+            |state| {
+                if let Some(states) = drawn_states.as_deref_mut() {
+                    states.push(state.clone());
+                }
+            },
+            &mut *ctx,
+        ),
+        (false, Some(memo), None) => sample_request_prevalidated_using(
             &view,
             request,
             |_, _| false,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
             &mut *ctx,
         ),
-        (false, None) => sample_request(
+        (false, None, _) => sample_request(
             &view,
             &roots,
             system.types,
@@ -9106,9 +9162,9 @@ impl<T: SampledRunObserver> SampledRunObserver for &mut T {
 
 /// The expansions of one run's sampled walks, kept so that a state the walks
 /// reach again is expanded once. A reusable entry is tied to its canonical
-/// key, anchor and complete provenance payload. The memo is request-local: its
-/// owner must keep it with one subject and evaluation context, and drop it at
-/// the end of that request.
+/// key and the provenance its expansion reads. The memo is request-local:
+/// its owner must keep it with one subject and evaluation context, and drop
+/// it at the end of that request.
 pub struct WalkMemo {
     expansions: std::cell::RefCell<
         BTreeMap<crate::simulation::StateKey, AnchoredExpansions<SharedModelExpansion>>,
@@ -9122,6 +9178,7 @@ pub struct WalkMemo {
     saturated: std::cell::Cell<bool>,
     counters: std::cell::Cell<WalkMemoCounters>,
     scope: std::cell::Cell<Option<(usize, usize)>>,
+    scalar_coverage: bool,
 }
 
 type AnchoredExpansions<E> = Vec<(Option<SelectedAnchor>, E)>;
@@ -9192,6 +9249,15 @@ impl WalkMemo {
             saturated: std::cell::Cell::new(false),
             counters: std::cell::Cell::default(),
             scope: std::cell::Cell::new(None),
+            scalar_coverage: false,
+        }
+    }
+
+    /// Only for coverage requests admitted by the explicit scalar profile.
+    fn for_scalar_coverage() -> Self {
+        Self {
+            scalar_coverage: true,
+            ..Self::default()
         }
     }
 
@@ -9207,14 +9273,33 @@ impl WalkMemo {
         self.scope.set(Some(scope));
     }
 
-    fn same_payload(entry: &OrderedMemoEntry, state: &ModelSimState) -> bool {
-        if entry.anchor.as_ref() != state.anchor() || &entry.provenance != state.provenance() {
+    fn same_payload(&self, entry: &OrderedMemoEntry, state: &ModelSimState) -> bool {
+        // The admitted untimed scalar walk expands the current fields and
+        // produces each successor's own effect. The incoming effect does
+        // not affect that expansion. The incoming anchor labels any
+        // findings, so a row carrying findings still needs the same anchor.
+        let same_scalar_input = self.scalar_coverage
+            && match (entry.anchor.as_ref(), state.anchor()) {
+                (Some(held), Some(actual)) => {
+                    held == actual
+                        || matches!(
+                            entry.expanded.as_ref(),
+                            Expanded::Successors { findings, .. } if findings.is_empty()
+                        )
+                }
+                _ => false,
+            };
+        if !same_scalar_input
+            && (entry.anchor.as_ref() != state.anchor() || &entry.provenance != state.provenance())
+        {
             return false;
         }
         match (state.origin_custody(), entry.origin_custody.as_ref()) {
             (None, None) => true,
             (Some((indices, writes)), Some((held_indices, held_writes))) => {
-                indices.shares_storage_with(held_indices)
+                (indices.shares_storage_with(held_indices)
+                    || (self.scalar_coverage
+                        && indices.same_empty_origin_assignments(held_indices)))
                     && match (writes, held_writes.as_ref()) {
                         (None, None) => true,
                         (Some(writes), Some(held)) => std::sync::Arc::ptr_eq(writes, held),
@@ -9328,11 +9413,11 @@ impl WalkMemo {
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         self.bind_scope(system, ctx);
         let hit = {
-            let mut ordered = self.ordered.borrow_mut();
-            ordered.get_mut(key).and_then(|entries| {
+            let ordered = self.ordered.borrow();
+            ordered.get(key).and_then(|entries| {
                 entries
-                    .iter_mut()
-                    .find(|entry| Self::same_payload(entry, state))
+                    .iter()
+                    .find(|entry| self.same_payload(entry, state))
                     .map(|entry| entry.expanded.clone())
             })
         };

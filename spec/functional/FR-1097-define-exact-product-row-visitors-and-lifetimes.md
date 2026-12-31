@@ -287,6 +287,14 @@ variants, and canonical padding. The production `PackedLayout` SHALL implement
 contents, resolving indirect values through each owner; it SHALL not compare
 owner-local segment or row indices.
 
+For canonical state identity, C3 SHALL bind the model's semantic key writer
+to the prepared C1 schema and original key policy. The writer SHALL read
+object membership, the active variant, and complete typed values through C1
+loans. Root admission, reached-row key limits, retained-key comparison and
+selected state-key materialization SHALL use this same projection. Projection
+to a caller's canonical sink SHALL preserve a C1 layout error or original
+request stop even if the sink has already observed unequal bytes.
+
 ### C2. Discovery
 
 The engine kernel SHALL look up a borrowed full key before any retained copy.
@@ -404,9 +412,12 @@ the following operation, independently of compiler selection.
 fn with_admitted_root<R>(
     &self,
     initial: &ModelSimState,
-    ctx: &EvalContext<'_>,
-    publish: impl for<'loan> FnOnce(AdmittedRoot<'loan>) -> Result<R, ExpansionFailure>,
-) -> Result<R, ModelKeyExpansionError>;
+    ctx: &mut EvalContext<'_>,
+    publish: impl for<'loan> FnOnce(
+        AdmittedRoot<'loan>,
+        &mut EvalContext<'_>,
+    ) -> Result<R, RowKeyExpansionError>,
+) -> Result<R, RowKeyExpansionError>;
 ```
 
 C2 SHALL consume the original initial stream once in order, including its
@@ -420,11 +431,16 @@ publisher and preserve the typed error.
 Only C3 SHALL construct an `AdmittedRoot`. Its `discovery_key()` identifies
 the issuing relation. Its `row()` lends the complete C1 row for this call.
 C2 owns root ordinals, duplicate probes, retention and first predecessors.
-It MAY skip findings for a duplicate. On a new root, `visit_findings` consumes
-the loan and reports findings in their original order with that root's own
-anchor. The alternative `first_finding(invariant)` consumes the same loan and
-preserves the first matching violation or undetermined reading. A visitor or
-publisher failure SHALL propagate without retry or admission of a later root.
+It MAY skip findings for a duplicate. The publisher receives the original
+mutable request context for canonical key projection and predicate evaluation.
+On a new root, `visit_findings(ctx, visit)` consumes the loan and reports
+findings in their original order with that root's own anchor. The alternative
+`first_finding(invariant, ctx)` consumes the same loan and preserves the first
+matching violation or undetermined reading. Both finding operations SHALL use
+the original request context. A visitor or publisher failure SHALL propagate
+without retry or admission of a later root. The publisher's error channel
+SHALL carry failures from canonical key projection, preserving the exact
+`RowLayoutError` code and original stop when present.
 Neither the row nor the deferred visitor may escape the callback.
 
 #### Selected step operations
@@ -494,6 +510,11 @@ Historical and clock selectors SHALL reject foreign occurrences and owners.
 Predicate visitation SHALL select every applicable clause and receiver over
 actual model membership in semantic order. Reuse of a reading SHALL require
 the same complete owner-bound context; equal row bytes alone are insufficient.
+When an untimed borrowed relation reads a selected historical occurrence, it
+SHALL use that occurrence's row, predecessor and original binding. The
+untimed borrowed relation SHALL decline models that require a timed
+valuation. Clock-dependent predicates SHALL use the timed predicate route
+with its checked clock valuation.
 
 ### C5. Products
 

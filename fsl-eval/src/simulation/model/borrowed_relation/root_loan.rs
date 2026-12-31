@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! C3 loan of an original admitted root to the C2 discovery publisher.
 
-use super::super::{ModelFinding, ModelKeyError};
-use super::{
-    BorrowedRelation, EvalContext, ExpansionFailure, ModelKeyExpansionError, ModelSimState, RowRef,
+use super::super::{ModelFinding, ModelKeyError, RowKeyExpansionError};
+use super::{BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState, RowRef};
+use crate::simulation::runtime_contract::{
+    BorrowedRelationKey, RetainedObservation, RowLayout, RowLayoutError,
 };
-use crate::simulation::runtime_contract::BorrowedRelationKey;
+use fsl_eval_kernel::row_view::RowBuffer;
+use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 
 type FindingSink<'a> = dyn FnMut(ModelFinding) -> Result<(), ExpansionFailure> + 'a;
-type RootFindings<'a> = dyn FnMut(&mut FindingSink<'_>) -> Result<(), ExpansionFailure> + 'a;
+type RootFindings<'a> =
+    dyn FnMut(&mut EvalContext<'_>, &mut FindingSink<'_>) -> Result<(), ExpansionFailure> + 'a;
 
 /// One producer-owned root. The row and the deferred findings share the
 /// original root's anchor, relation and callback lifetime. C2 may skip the
@@ -17,7 +20,9 @@ type RootFindings<'a> = dyn FnMut(&mut FindingSink<'_>) -> Result<(), ExpansionF
 pub struct AdmittedRoot<'loan> {
     owner: BorrowedRelationKey,
     row: RowRef<'loan>,
+    origins: Option<&'loan ReferenceOriginIndices>,
     findings: &'loan mut RootFindings<'loan>,
+    context: *const (),
 }
 
 impl<'loan> AdmittedRoot<'loan> {
@@ -31,19 +36,36 @@ impl<'loan> AdmittedRoot<'loan> {
         self.row
     }
 
+    /// Retain the original root row, including its exact reference origin custody.
+    pub fn retain_observation(&self) -> Result<RetainedObservation, RowLayoutError> {
+        Ok(RetainedObservation {
+            relation: self.owner,
+            row: self.row.retain().map_err(RowLayoutError::from)?,
+            origins: self.origins.cloned(),
+        })
+    }
+
     /// Consume the finding loan once, in the producer's original order.
     pub fn visit_findings(
         self,
+        ctx: &mut EvalContext<'_>,
         mut visit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        (self.findings)(&mut visit)
+        if self.context != std::ptr::from_ref(ctx).cast() {
+            return Err(super::stop(super::BROKEN));
+        }
+        (self.findings)(ctx, &mut visit)
     }
 
     /// Select the first finding for this invariant. Keep an undetermined
     /// reading distinct from a violation and propagate any traversal failure.
-    pub fn first_finding(self, invariant: &str) -> Result<Option<ModelFinding>, ExpansionFailure> {
+    pub fn first_finding(
+        self,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<ModelFinding>, ExpansionFailure> {
         let mut first = None;
-        self.visit_findings(|finding| {
+        self.visit_findings(ctx, |finding| {
             if first.is_none()
                 && matches!(&finding,
                 ModelFinding::InvariantViolated { clause, .. }
@@ -62,16 +84,68 @@ impl BorrowedRelation<'_, '_> {
     /// The publisher owns order, deduplication and retention. Its return value
     /// cannot borrow the temporary row or the deferred finding visitor.
     ///
-    /// Contract only until the C1 projection is available. An unavailable
-    /// producer never calls the publisher or reports a successful empty stream.
+    /// Owner, provenance, universe and field bounds are checked before
+    /// publication. Findings run only if the publisher requests them.
     #[implements("FR-1097-AC-9")]
     pub fn with_admitted_root<R>(
         &self,
-        _initial: &ModelSimState,
-        _ctx: &EvalContext<'_>,
-        _publish: impl for<'loan> FnOnce(AdmittedRoot<'loan>) -> Result<R, ExpansionFailure>,
-    ) -> Result<R, ModelKeyExpansionError> {
-        Err(ModelKeyError::Unsupported("C3 admitted root projection unavailable").into())
+        initial: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+        publish: impl for<'loan> FnOnce(
+            AdmittedRoot<'loan>,
+            &mut EvalContext<'_>,
+        ) -> Result<R, RowKeyExpansionError>,
+    ) -> Result<R, RowKeyExpansionError> {
+        if !initial.admitted_by(&self.system.observation_owner) {
+            return Err(super::stop(super::BROKEN).into());
+        }
+        let anchor = initial.required_anchor()?;
+        if anchor.kind != super::super::AnchorKind::Initialization {
+            return Err(super::stop(super::BROKEN).into());
+        }
+        ctx.bounds().poll().map_err(ModelKeyError::from)?;
+        for clause in &self.system.clauses.invariants {
+            self.system
+                .check_package_context_population_bound(initial, clause, ctx)?;
+        }
+        let mut packed;
+        let row = if self.root_source.matches(initial) && self.root_limits == *ctx.bounds().limits()
+        {
+            self.root
+                .row_view()
+                .map_err(|_| super::stop(super::BROKEN))?
+        } else {
+            packed = RowBuffer::new();
+            self.layout.encode(initial, &mut packed, ctx.bounds())?;
+            packed
+                .try_row(self.layout.schema())
+                .map_err(crate::simulation::runtime_contract::RowLayoutError::from)?
+        };
+        if !self.admits_row(row) {
+            return Err(
+                ModelKeyError::Unsupported("initial state outside the prepared relation").into(),
+            );
+        }
+        self.validate_canonical_key(row, ctx)?;
+        let origins = if self.layout.has_reference_fields() {
+            super::origins::root_origins(self.system, initial, ctx)?
+        } else {
+            None
+        };
+        let mut findings = |ctx: &mut EvalContext<'_>, emit: &mut FindingSink<'_>| {
+            self.visit_findings_with_origins(row, anchor, origins.as_ref(), ctx, emit)
+        };
+        let context = std::ptr::from_ref(ctx).cast();
+        Ok(publish(
+            AdmittedRoot {
+                owner: self.discovery_key(),
+                row,
+                origins: origins.as_ref(),
+                findings: &mut findings,
+                context,
+            },
+            ctx,
+        )?)
     }
 }
 
@@ -99,13 +173,13 @@ mod compile_controls {
         fn publish_original_root(
             relation: &BorrowedRelation<'_, '_>,
             initial: &ModelSimState,
-            ctx: &EvalContext<'_>,
+            ctx: &mut EvalContext<'_>,
             invariant: &str,
             publisher: &mut Publisher,
-        ) -> Result<(), ModelKeyExpansionError> {
-            relation.with_admitted_root(initial, ctx, |root| {
+        ) -> Result<(), RowKeyExpansionError> {
+            relation.with_admitted_root(initial, ctx, |root, ctx| {
                 assert_eq!(root.discovery_key(), relation.discovery_key());
-                publisher.observe(root.row(), || root.first_finding(invariant))
+                Ok(publisher.observe(root.row(), || root.first_finding(invariant, ctx))?)
             })
         }
         let _publish = publish_original_root;

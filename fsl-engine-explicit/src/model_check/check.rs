@@ -2192,32 +2192,25 @@ impl NativeScalarStoreSink<'_, '_, '_> {
         }
         let mut store_admission_failure = None;
         let (store, scratch) = (&mut self.store, &mut self.scratch);
-        let discovery =
-            <ExactStateStore<Vec<u8>> as CandidateDiscovery<Vec<u8>, [u8]>>::discover_checked_step(
-                store,
+        let insertion = store
+            .discover_step(
                 self.parent,
                 self.parent_row.bytes(),
                 post_state.bytes(),
                 self.parent_row,
                 step,
-                |key, row| Ok(key == row.bytes()),
-                |key, row| Ok(key == row.bytes()),
-                |_, _| {
+                || {
                     if let Err(refusal) = scratch.admit_store_capacity(next_states) {
                         store_admission_failure = Some(refusal);
                         return Err(StoreError::allocation(0));
                     }
-                    scalar_copy_key(post_state.bytes()).map(|key| (key, ()))
+                    scalar_copy_key(post_state.bytes())
                 },
             )
             .map_err(|error| match store_admission_failure.take() {
                 Some(refusal) => self.record_storage_failure(refusal),
                 None => self.expansion_for_store_error(error),
             })?;
-        let insertion = match discovery {
-            CheckedStepDiscovery::Existing(id) => Insertion::Existing(id),
-            CheckedStepDiscovery::New(id, ()) => Insertion::New(id),
-        };
         if let Insertion::New(id) = insertion {
             let index = self
                 .store
@@ -2699,14 +2692,14 @@ mod native_scalar_contract_tests {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::protocol::CheckedProtocolFairness;
     use fsl_eval::fairness::Constraint;
-    use fsl_eval::simulation::protocol::{AccessRecord, Conflict, EarlierKind, ThreadPath};
-    use fsl_eval::simulation::protocol::BlockedThread;
-    use fsl_eval::simulation::{ConstraintError, Plain, TransitionNumbering};
     use fsl_eval::simulation::model::TerminalClass;
+    use fsl_eval::simulation::protocol::BlockedThread;
+    use fsl_eval::simulation::protocol::{AccessRecord, Conflict, EarlierKind, ThreadPath};
+    use fsl_eval::simulation::{ConstraintError, Plain, TransitionNumbering};
     use fsl_eval::simulation::{Expansion, InitialStream, StateKey};
+    use ix_trace_rs::trace;
     use std::borrow::Cow;
     use std::convert::Infallible;
-    use ix_trace_rs::trace;
 
     #[derive(Clone, Debug, Eq, PartialEq)]
     struct RaceTestTransition {
@@ -3029,7 +3022,11 @@ mod native_scalar_contract_tests {
                 .unwrap_or_else(|_| panic!("race counterexample is reconstructed"));
             assert!(matches!(
                 counterexample.kind,
-                CounterexampleKind::Race(Race { earlier: 1, later: 2, .. })
+                CounterexampleKind::Race(Race {
+                    earlier: 1,
+                    later: 2,
+                    ..
+                })
             ));
             assert_eq!(counterexample.prefix.len(), 2);
             assert_eq!(counterexample.prefix[0].transition.id, 1);
@@ -3941,7 +3938,6 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
             ),
         }
     }
-
 }
 
 /// FR-126 and FR-212 for a liveness clause over a protocol subject

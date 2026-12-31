@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Use the product attachment entry while the original recording owner is live.
 
-use filament_exact::{StorageBudget, StorageClass};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_command::command::{self, RunLimits};
@@ -142,15 +141,10 @@ pub(super) fn execute(
                         &file.path,
                         &exec,
                     )?;
-                    let storage = exec
-                        .builder()
-                        .reserve(0)
-                        .map_err(|stop| super::kernel_stop_failure(&exec, stop))?;
                     let actual = Comparison {
                         output: &mut output,
                         exec: &exec,
                         path: &file.path,
-                        storage,
                     }
                     .claims(claims)?;
                     Ok(Execution {
@@ -183,7 +177,6 @@ struct Comparison<'a, 'b> {
     output: &'a mut OutputAdmission,
     exec: &'a fsl_eval::context::EvalContext<'b>,
     path: &'a str,
-    storage: filament_exact::StorageLease,
 }
 
 impl Comparison<'_, '_> {
@@ -210,27 +203,11 @@ impl Comparison<'_, '_> {
             .map_err(|error| self.denied(error))
     }
 
-    fn reserve_storage(&mut self, bytes: usize) -> Result<(), Failure> {
-        let total = self
-            .storage
-            .bytes()
-            .checked_add(filament_exact::length_amount(bytes))
-            .ok_or_else(|| Failure::decode(self.path, "attachment comparison storage size"))?;
-        self.storage
-            .resize(total)
-            .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
-        Ok(())
-    }
-
     fn array(&mut self, entries: usize) -> Result<Vec<Value>, Failure> {
         let projected_nodes = entries
             .checked_add(1)
             .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
-        let bytes = entries
-            .checked_mul(std::mem::size_of::<Value>())
-            .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
         self.admit(projected_nodes)?;
-        self.reserve_storage(bytes)?;
         let mut output = Vec::new();
         output
             .try_reserve_exact(entries)
@@ -240,8 +217,11 @@ impl Comparison<'_, '_> {
 
     fn text(&mut self, value: &'static str) -> Result<Value, Failure> {
         self.admit(1)?;
-        self.reserve_storage(value.len())?;
-        Ok(Value::String(value.to_owned()))
+        let mut text = String::new();
+        text.try_reserve_exact(value.len())
+            .map_err(|error| Failure::decode(self.path, error))?;
+        text.push_str(value);
+        Ok(Value::String(text))
     }
 
     fn object<const N: usize>(
@@ -249,14 +229,6 @@ impl Comparison<'_, '_> {
         fields: [(&'static str, Value); N],
     ) -> Result<Value, Failure> {
         self.admit(N + 1)?;
-        let bytes = fields
-            .iter()
-            .try_fold(
-                N * std::mem::size_of::<(String, Value)>(),
-                |bytes, (key, _)| bytes.checked_add(key.len()),
-            )
-            .ok_or_else(|| Failure::decode(self.path, "attachment comparison object size"))?;
-        self.reserve_storage(bytes)?;
         Ok(Value::Object(Map::from_iter(
             fields.map(|(key, value)| (key.to_owned(), value)),
         )))
@@ -420,7 +392,7 @@ mod tests {
 
     #[test]
     #[trace("FR-350-AC-43", "FSpec-FR-310-AC-4")]
-    fn qualification_dispatch_retains_canonical_attachment_and_funds_comparison() {
+    fn qualification_dispatch_retains_canonical_attachment_with_output_admission() {
         let graph = br#"{"edges":[],"format":"evidence-attachment/1","nodes":[{"kind":"claim","name":"c"}]}"#;
         let wire = br#"{"claims":[{"claim":{"kind":"claim","name":"c"},"reason":"no-independent-evidence","state":"unresolved"}],"format":"evidence-attachment-result/1"}"#;
         let accepted = dispatch(graph, None).expect("bound recording dispatched");
@@ -433,7 +405,10 @@ mod tests {
             .expect("empty fixture operands retain published defaults");
         let product_bounds =
             fsl_replay_spine::route::route_bounds(product_limits.value, &fsl_replay::Cancel::new());
-        let product_storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        let product_storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 20,
+        );
         let product = attach_evidence(
             graph,
             RawSourceRef::new("test", "attachment").unwrap(),

@@ -2759,7 +2759,6 @@ impl ProtocolTransition {
     ) -> Result<(), crate::simulation::model::ModelKeyError> {
         use crate::simulation::model::{own_reference, own_value};
         scope.visit()?;
-        scope.owned(1)?; // top-level transition row
         if let Some(thread) = &self.thread {
             thread.admit_prefix_ownership(scope)?;
         }

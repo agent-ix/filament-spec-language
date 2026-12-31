@@ -67,9 +67,24 @@ impl OperationClause<'_> {
         observations: &OperationContractObservations<O>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
+        self.evaluate_with_rows(observations, None, ctx)
+    }
+
+    pub(crate) fn evaluate_with_rows<O: Borrow<Observation>>(
+        self,
+        observations: &OperationContractObservations<O>,
+        row_field: Option<&super::RowFieldRead<'_>>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Evaluation, InternalFault> {
         let (clause, world, clocks) = match self {
             Self::Source(package, clause) => {
-                return super::evaluate_operation_contract(package, clause, observations, ctx);
+                return super::evaluate_operation_contract_with_rows(
+                    package,
+                    clause,
+                    observations,
+                    row_field,
+                    ctx,
+                );
             }
             Self::Package {
                 clause,
@@ -94,7 +109,8 @@ impl OperationClause<'_> {
                 .collect()
         });
         let machine =
-            Machine::with_world(World::Bytes(world), current, pre, reads.as_ref(), ctx, &[]);
+            Machine::with_world(World::Bytes(world), current, pre, reads.as_ref(), ctx, &[])
+                .with_row_field(row_field);
         let machine = match clocks {
             Some(table) => machine.with_clock_declarations(table.clone()),
             None => machine,

@@ -418,7 +418,7 @@ impl PayloadIssuer {
     }
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PayloadEntry {
     pub(crate) location: SegmentSlice,
     pub(crate) schema: Option<RowSchemaId>,
@@ -720,6 +720,42 @@ pub struct RowRef<'a> {
     payloads: &'a [PayloadEntry],
 }
 
+/// An owned C1 row snapshot, including its schema-issued payload directory.
+///
+/// The snapshot keeps the owner-scoped segment identities together with their
+/// bytes, so a reopened row preserves the exact value references issued by C1.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RetainedRow {
+    issued: bool,
+    bytes: Vec<u8>,
+    schema: RowSchema,
+    owner: Option<u64>,
+    segments: Vec<Vec<u8>>,
+    payloads: Vec<PayloadEntry>,
+}
+
+impl RetainedRow {
+    /// Make a fallible complete copy of this snapshot.
+    pub fn try_clone(&self) -> Result<Self, RowBufferError> {
+        self.row().map_err(|_| RowBufferError::WrongSchema)?.retain()
+    }
+
+    /// Reopen the complete snapshot as a checked row view.
+    pub fn row(&self) -> Result<RowRef<'_>, RowReadError> {
+        match self.owner {
+            Some(owner) => RowRef::try_from_parts(
+                &self.bytes,
+                self.schema,
+                owner,
+                &self.segments,
+                &self.payloads,
+                self.issued,
+            ),
+            None => RowRef::try_from_bytes(&self.bytes, self.schema),
+        }
+    }
+}
+
 impl<'a> RowRef<'a> {
     /// Validate schema identity, exact length, and canonical padding before borrowing bytes.
     #[implements("FR-1097-AC-7")]
@@ -733,6 +769,46 @@ impl<'a> RowRef<'a> {
             segments: &[],
             payloads: &[],
         })
+    }
+
+    /// Bytes of the complete snapshot arrays copied by `Self::retain`.
+    pub fn retention_bytes(self) -> Option<usize> {
+        let mut bytes = self.bytes.len().checked_add(
+            self.segments.len().checked_mul(std::mem::size_of::<Vec<u8>>())?,
+        )?.checked_add(
+            self.payloads.len().checked_mul(std::mem::size_of::<PayloadEntry>())?,
+        )?;
+        for segment in self.segments {
+            bytes = bytes.checked_add(segment.len())?;
+        }
+        for payload in self.payloads {
+            bytes = bytes.checked_add(std::mem::size_of_val(payload.clocks.as_slice()))?;
+        }
+        Some(bytes)
+    }
+
+    /// Retain the complete issued row, including every indirect payload.
+    pub fn retain(self) -> Result<RetainedRow, RowBufferError> {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(self.bytes.len()).map_err(|_| RowBufferError::Allocation)?;
+        bytes.extend_from_slice(self.bytes);
+        let mut segments = Vec::new();
+        segments.try_reserve_exact(self.segments.len()).map_err(|_| RowBufferError::Allocation)?;
+        for segment in self.segments {
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(segment.len()).map_err(|_| RowBufferError::Allocation)?;
+            copy.extend_from_slice(segment);
+            segments.push(copy);
+        }
+        let mut payloads = Vec::new();
+        payloads.try_reserve_exact(self.payloads.len()).map_err(|_| RowBufferError::Allocation)?;
+        for payload in self.payloads {
+            let mut clocks = Vec::new();
+            clocks.try_reserve_exact(payload.clocks.len()).map_err(|_| RowBufferError::Allocation)?;
+            clocks.extend(payload.clocks.iter().cloned());
+            payloads.push(PayloadEntry { location: payload.location, schema: payload.schema, clocks });
+        }
+        Ok(RetainedRow { issued: self.issued, bytes, schema: self.schema, owner: self.owner, segments, payloads })
     }
 
     /// Validate a row header and its owner-local payload directory.
@@ -1250,5 +1326,19 @@ mod tests {
             buffer.try_row(schema).unwrap().payload(stale),
             Err(RowReadError::InvalidSchema)
         );
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn retained_row_keeps_payload_directory_custody() {
+        let schema = RowSchema::try_new(1, 8).unwrap();
+        let mut buffer = RowBuffer::new();
+        buffer.try_extend_from_slice(&[0]).unwrap();
+        let location = buffer.try_push_payload(b"first value").unwrap();
+        let retained = buffer.try_row(schema).unwrap().retain().unwrap();
+        buffer.clear();
+        let row = retained.row().unwrap();
+        assert_eq!(row.payload(location).unwrap(), b"first value");
+        assert_eq!(row.payload_at(0).unwrap(), b"first value");
     }
 }
