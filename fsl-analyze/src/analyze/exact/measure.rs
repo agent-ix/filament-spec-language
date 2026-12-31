@@ -7,6 +7,7 @@ use super::*;
 use crate::exact_probabilistic::{
     backward_induction, decide_measure_exact, Dyadic, FhError, FhObjective,
 };
+use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_replay::{
     conditional_measure_probability_certificate, write_measure_probability_certificate,
@@ -183,15 +184,14 @@ pub(super) fn run<'item>(
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     };
-    let ordinary_complete = !exec.evidence_mode().is_checked()
-        && lower_product.is_none()
+    let ordinary_untimed = !exec.evidence_mode().is_checked()
         && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::EventPositionFalseExtension);
+    let ordinary_complete = ordinary_untimed && lower_product.is_none();
     let steps_or_reward_quantile = matches!(
         claim.form(),
         ProbForm::Quantile {
-            measure: filament_checked::model::probabilistic::BoundedMeasure::Steps { .. }
-                | filament_checked::model::probabilistic::BoundedMeasure::Accumulate { .. },
+            measure: BoundedMeasure::Steps { .. } | BoundedMeasure::Accumulate { .. },
             ..
         }
     );
@@ -482,6 +482,39 @@ pub(super) fn run<'item>(
         .into_iter()
         .take(product.states.len())
         .collect::<Vec<_>>();
+    if ordinary_untimed
+        && lower_product.is_some()
+        && claim.fairness().is_empty()
+        && product.initial.len() == 1
+        && matches!(kind, MeasurePayoffKind::Event | MeasurePayoffKind::Shifted)
+        && matches!(
+            claim.form(),
+            ProbForm::Probability {
+                event: Event::Compare {
+                    measure: BoundedMeasure::Steps { .. },
+                    ..
+                },
+                ..
+            } | ProbForm::Quantile {
+                measure: BoundedMeasure::Steps { .. },
+                ..
+            }
+        )
+    {
+        return match ordinary_partial_measure_basis(
+            claim,
+            &product,
+            values,
+            binding.as_ref(),
+            optimization,
+            &limits,
+            exec,
+        ) {
+            Ok(Some(basis)) => ordinary::proof(basis, &system, exec),
+            Ok(None) => max_states_limit(&limits, subject, exec),
+            Err(report) => *report,
+        };
+    }
     let ordinary_exact = ordinary_complete && interval.is_none();
     if ordinary_exact && steps_or_reward_quantile && kind == MeasurePayoffKind::Satisfied {
         let denominator = match activation_values(
@@ -944,6 +977,69 @@ pub(super) fn run<'item>(
         cancel,
         exec,
     )
+}
+
+/// The lower completion retained each omitted edge's mass at the least
+/// possible payoff. This proves a lower claim once its initial value holds.
+#[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+fn ordinary_partial_measure_basis(
+    claim: fsl_replay::ClaimRef<'_>,
+    product: &ProbProduct,
+    values: Vec<crate::exact_probabilistic::Q>,
+    binding: Option<&fsl_replay::ClaimBinding>,
+    optimization: ProbabilityObjective,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    exec: &ItemExec<'_>,
+) -> Step<Option<fsl_replay::ProofBasis>> {
+    let held = match &claim.form() {
+        ProbForm::Probability {
+            bound: Bound::AtLeast(value),
+            ..
+        } => arithmetic::owned_copy(exec, value),
+        ProbForm::Quantile {
+            threshold: Bound::AtMost(_),
+            ..
+        } => arithmetic::from_integer(exec, &filament_exact::Integer::zero())
+            .and_then(|zero| arithmetic::owned_copy(exec, &zero)),
+        _ => return Ok(None),
+    };
+    let bound = Bound::AtLeast(held.map_err(|failure| match failure {
+        Fail::Stopped(record) => Box::new(stopped(&record)),
+        Fail::Kernel(_) => Box::new(broken()),
+    })?);
+    let Some((_, _, state)) = single_initial(&product.initial) else {
+        return stop(broken());
+    };
+    let Some(value) = values.get(state.index()) else {
+        return stop(broken());
+    };
+    if !ordinary::holds(&bound, value, exec)? {
+        return Ok(None);
+    }
+    let upper = exec
+        .one()
+        .and_then(|one| match &claim.form() {
+            ProbForm::Quantile { q, .. } => exec.sub(&one, q),
+            _ => Ok(one),
+        })
+        .map_err(|failure| match failure {
+            Fail::Stopped(record) => Box::new(stopped(&record)),
+            Fail::Kernel(_) => Box::new(broken()),
+        })?;
+    let extremum = match optimization {
+        ProbabilityObjective::Minimum => Some(Extremum::Min),
+        ProbabilityObjective::Maximum => Some(Extremum::Max),
+        _ => None,
+    };
+    let values = values
+        .into_iter()
+        .map(ExtRational::Finite)
+        .collect::<Vec<_>>();
+    let basis = ordinary::product_value_basis(product, &values, binding, &bound, extremum, exec)?;
+    let method = fsl_replay::BoundsMethod::BackwardInduction {
+        precision_bits: limits.precision_bits,
+    };
+    ordinary::partial_lower_basis(basis, method, Some(&upper), exec).map(Some)
 }
 
 #[allow(clippy::too_many_arguments)]

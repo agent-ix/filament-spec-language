@@ -499,6 +499,48 @@ fn ordinary_partial_reachability_keeps_the_rejecting_completion_lower_bound() {
     assert!(terminal.exact_certificate_document().is_none());
 }
 
+#[trace("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_step_quantile_retains_shifted_bounds() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Partial using ev on M over (m: M::Msg) under every scheduler on origin \
+         { quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 4) <= 2 }",
+    ));
+    let limits = ModelCheckLimits {
+        limits: ExplorationLimits::default().with_max_states(3),
+        ..ModelCheckLimits::default()
+    };
+    let native = settle_with_evidence(&world, "Partial", limits, EvidenceMode::Off);
+    let checked = settle(&world, "Partial", limits);
+    let terminal = native.terminal().expect("the partial quantile settles");
+    let TerminalValue::Proved {
+        basis:
+            basis @ ProofBasis::ValueBounds {
+                upper: fsl_replay::ExactBound::Finite(upper),
+                exploration: fsl_replay::BoundsExploration::Partial,
+                ..
+            },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary partial step quantile: {terminal:?}");
+    };
+    let TerminalValue::Proved {
+        basis: checked_basis,
+        certification: Certification::Certified,
+    } = checked
+        .terminal()
+        .expect("the checked quantile settles")
+        .value()
+        .native_value()
+    else {
+        panic!("checked partial step quantile: {:?}", checked.terminal());
+    };
+    assert_eq!(upper.value(), &ratio(1, 2));
+    assert_eq!(basis, checked_basis);
+    assert!(terminal.exact_certificate_document().is_none());
+}
+
 #[trace("TC-763", "FR-281-AC-6")]
 #[test]
 fn a_state_budget_of_one_settles_incomplete() {
