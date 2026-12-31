@@ -62,15 +62,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(feature = "engine-probe"))]
     let result = run();
     let result = result?;
+    let exit_code = result.exit_code;
+    let (document, _) = result.into_document_and_sources();
+    serde_json::to_writer(std::io::stdout().lock(), &document)?;
+    println!();
+    if exit_code != 0 {
+        return Err(format!("the public Analyze command exited with code {exit_code}").into());
+    }
     #[cfg(feature = "engine-probe")]
-    if let Some(counts) = counts {
+    {
+        let counts = counts.ok_or("ordered discovery did not complete through Analyze")?;
+        if counts.scalar_specialized {
+            return Err("ordered discovery selected a scalar provider".into());
+        }
         eprintln!(
             "ordered-discovery scalar=off induction=off workers=1 states={} positions={} transitions={}",
             counts.states, counts.positions, counts.transitions,
         );
+        if (counts.states, counts.positions, counts.transitions) != (539_634, 21_585_360, 4_844_412)
+        {
+            return Err("the completed run did not match the Commit n=12 counts".into());
+        }
     }
-    let (document, _) = result.into_document_and_sources();
-    serde_json::to_writer(std::io::stdout().lock(), &document)?;
-    println!();
     Ok(())
 }
