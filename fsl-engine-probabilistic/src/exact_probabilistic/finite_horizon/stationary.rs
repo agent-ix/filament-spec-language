@@ -73,10 +73,11 @@ pub fn stationary_bounded_roots(
     let one = item.one()?;
     let zero = item.zero()?;
     let mass = stationary_mass.as_ref().unwrap_or(&one);
+    let unit_mass = super::is_one(mass);
     let bit_bound = max_rational_bits.min(item.bounds().limits().integer_bits);
     // Reduced parts remain coprime when powered. This upper bound covers
     // every layer, including a deepest layer whose value is not an output.
-    let required = if super::is_one(mass) {
+    let required = if unit_mass {
         1
     } else {
         mass.max_part_bits().saturating_mul(max_depth)
@@ -92,6 +93,7 @@ pub fn stationary_bounded_roots(
         let value = match layers[state.index()] {
             Layer::Unknown => return Err(FhError::InvalidState),
             Layer::Rejecting => zero.clone(),
+            Layer::Surviving(_) if unit_mass => one.clone(),
             Layer::Surviving(depth) => {
                 if let Some(value) = powers.get(&depth) {
                     value.clone()

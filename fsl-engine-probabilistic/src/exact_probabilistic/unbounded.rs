@@ -402,7 +402,7 @@ fn reachability(
     let zero = item.zero()?;
     let one = item.one()?;
     let fixed_zero = match (chain, objective) {
-        (true, _) => graph.dtmc_prob0(target)?,
+        (true, _) => graph.dtmc_prob0(target, item)?,
         (false, UnboundedObjective::Max) => graph.max_prob0(target)?,
         (false, UnboundedObjective::Min) => graph.safe_avoid_target(target, blocked, item)?,
     };
@@ -578,7 +578,7 @@ fn reachability_threshold(
     }
     let graph = Graph::build(product, &[], blocked.unwrap_or_default(), false, item)?;
     let fixed_zero = match (product.kind, objective) {
-        (ProductKind::Dtmc, _) => graph.dtmc_prob0(target)?,
+        (ProductKind::Dtmc, _) => graph.dtmc_prob0(target, item)?,
         (ProductKind::Mdp, UnboundedObjective::Max) => graph.max_prob0(target)?,
         (ProductKind::Mdp, UnboundedObjective::Min) => {
             graph.safe_avoid_target(target, blocked, item)?
@@ -1522,6 +1522,7 @@ impl<'a> Graph<'a> {
         }
         let mut choices = Vec::with_capacity(count);
         for state in product.ids() {
+            poll(item)?;
             let index = state.index();
             let is_blocked = blocked.get(index).copied().unwrap_or(false);
             decided[index] |= is_blocked;
@@ -1535,6 +1536,7 @@ impl<'a> Graph<'a> {
             let edges = product.outgoing(state);
             let mut groups: Vec<Choice<'a>> = Vec::new();
             for edge in edges {
+                poll(item)?;
                 if edge.from.index() >= product.states.len()
                     || edge.to.index() >= product.states.len()
                 {
@@ -1583,11 +1585,16 @@ impl<'a> Graph<'a> {
     }
 
     #[implements("FR-198-AC-1", "FR-198-AC-3")]
-    fn dtmc_prob0(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
+    fn dtmc_prob0(
+        &self,
+        target: &[bool],
+        item: &ItemExec<'_>,
+    ) -> Result<Vec<bool>, UnboundedError> {
         let mut reaches_target = target.to_vec();
         let decided = self.decision_mask()?;
         let mut predecessors = vec![Vec::new(); reaches_target.len()];
         for state in self.product.ids() {
+            poll(item)?;
             let source = state.index();
             if decided[source] {
                 continue;
@@ -1605,6 +1612,7 @@ impl<'a> Graph<'a> {
             .collect::<Vec<_>>();
         let mut cursor = 0;
         while let Some(destination) = frontier.get(cursor).copied() {
+            poll(item)?;
             cursor += 1;
             for source in &predecessors[destination] {
                 if !reaches_target[*source] {
@@ -2035,17 +2043,13 @@ fn evaluate_reward_policy(
 ) -> Result<Vec<ExtRational>, UnboundedError> {
     let policy_infinite = policy_infinite_states(graph, target, infinite, policy, item)?;
     let zero = item.zero()?;
-    let boundary = fixed
-        .iter()
-        .zip(&policy_infinite)
-        .map(|(value, infinite)| {
-            if *infinite {
-                Some(zero.clone())
-            } else {
-                value.clone()
-            }
-        })
-        .collect::<Vec<_>>();
+    let boundary = fixed.iter().zip(&policy_infinite).map(|(value, infinite)| {
+        if *infinite {
+            Some(zero.clone())
+        } else {
+            value.clone()
+        }
+    });
     let values = solve_policy_components(graph, boundary, policy, Some(reward), dense, item)?;
     Ok(values
         .into_iter()
@@ -2181,7 +2185,7 @@ fn evaluate_policy(
     dense: Dense,
     item: &ItemExec<'_>,
 ) -> Result<Vec<Q>, UnboundedError> {
-    solve_policy_components(graph, fixed.to_vec(), policy, None, dense, item)
+    solve_policy_components(graph, fixed.iter().cloned(), policy, None, dense, item)
 }
 
 /// Evaluate a selected action per state. The condensation order makes all
@@ -2190,7 +2194,7 @@ fn evaluate_policy(
 #[implements("FR-198-AC-2", "FR-198-AC-3", "FR-203-AC-28")]
 fn solve_policy_components(
     graph: &Graph<'_>,
-    mut values: Vec<Option<Q>>,
+    boundary: impl ExactSizeIterator<Item = Option<Q>>,
     policy: &[Option<usize>],
     reward: Option<&str>,
     dense: Dense,
@@ -2199,12 +2203,31 @@ fn solve_policy_components(
     #[cfg(feature = "test-support")]
     let _solving = SolveScope::enter();
     let count = graph.choices.len();
-    let bytes = count
-        .checked_mul(std::mem::size_of::<Option<&Choice<'_>>>() + std::mem::size_of::<usize>())
-        .and_then(|bytes| u64::try_from(bytes).ok());
-    if bytes.is_none_or(|bytes| bytes > dense.max_bytes) {
-        return Err(UnboundedError::MaxWorkingBytes);
+    if boundary.len() != count || policy.len() != count {
+        return Err(UnboundedError::InvalidState);
     }
+    // The boundary and solved values live alongside the selected rows and
+    // local indices throughout the component walk.
+    let bytes = count
+        .checked_mul(
+            std::mem::size_of::<Option<Q>>()
+                + std::mem::size_of::<Option<&Choice<'_>>>()
+                + std::mem::size_of::<usize>(),
+        )
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(UnboundedError::MaxWorkingBytes)?;
+    let dense = Dense {
+        max_bytes: dense
+            .max_bytes
+            .checked_sub(bytes)
+            .ok_or(UnboundedError::MaxWorkingBytes)?,
+        ..dense
+    };
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+    values.extend(boundary);
     let mut selected = Vec::new();
     selected
         .try_reserve_exact(count)
@@ -2224,7 +2247,11 @@ fn solve_policy_components(
         |state, next| Some(selected[state]?.edges.get(next)?.to.index()),
         &mut || poll(item),
     )?;
-    let mut local = vec![usize::MAX; count];
+    let mut local = Vec::new();
+    local
+        .try_reserve_exact(count)
+        .map_err(|_| UnboundedError::MaxWorkingBytes)?;
+    local.resize(count, usize::MAX);
     let one = item.one()?;
     for group in groups.into_iter().rev() {
         if let [state] = group.as_slice() {

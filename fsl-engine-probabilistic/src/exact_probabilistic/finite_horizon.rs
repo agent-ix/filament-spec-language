@@ -2427,6 +2427,13 @@ mod tests {
             stationary_bounded_roots(&product, 64, kit.item),
             Err(FhError::InvalidProbability)
         ));
+
+        product.edges = vec![edge(0, 1, 1, 1), edge(1, 2, 1, 1)];
+        let single_bit = fixture::shared_with(Cancel::new(), u64::MAX, 1);
+        let unit_roots = stationary_bounded_roots(&product, 1, single_bit)
+            .expect("unit mass needs no exponent value")
+            .expect("constant unit mass");
+        assert_eq!(unit_roots, vec![kit.rational(1, 1); 3]);
     }
 
     /// Trace: TC-632
