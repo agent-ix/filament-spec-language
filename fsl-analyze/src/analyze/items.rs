@@ -23,8 +23,8 @@ use fsl_replay::{
     ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
-    ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ProtocolCertificateRequest, SubjectIdentity, SubjectPackage,
+    ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProtocolCertificateRequest,
+    SubjectIdentity, SubjectPackage,
 };
 use fsl_replay_base::model_check::outcome::{BoundRuntimeOutcome, IndependentWork, RuntimeOutcome};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -47,7 +47,8 @@ use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::model_check::{
-    check_model_retaining_system_with_accounting_and_route, manifest as en1, ModelCheckRequest,
+    check_model_retaining_system_with_accounting_and_route,
+    manifest as en1, ModelCheckRequest,
     ProtocolCheckRequest, ProtocolFinalizer,
 };
 use crate::statistical::{
@@ -55,9 +56,9 @@ use crate::statistical::{
     StatisticalRequest,
 };
 use crate::zone_check::{
-    check_timed_refinement_retaining_systems, manifest as en6, TimedLivenessHalf,
-    TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome, ZoneCheckItem,
-    ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
+    check_timed_refinement_retaining_systems, manifest as en6,
+    TimedLivenessHalf, TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome,
+    ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
 };
 
 /// The FR-396/FR-399 negotiation seam for a routed hyper item. HP-4 calls
@@ -180,11 +181,9 @@ fn ordinary_settlement_selected(
     !confirm_finding
         && (!mode.is_checked()
             || matches!(
-                work,
-                IndependentWork::Disabled
-                    | IndependentWork::Inapplicable
-                    | IndependentWork::Unavailable
-            ))
+            work,
+            IndependentWork::Disabled | IndependentWork::Inapplicable | IndependentWork::Unavailable
+        ))
 }
 
 impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
@@ -201,10 +200,7 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
             RuntimeOutcome::Exploration(outcome) => outcome,
             RuntimeOutcome::Exhaustive { stats } => ModelCheckOutcome::HoldsUnchecked { stats },
             RuntimeOutcome::FiniteInduction { depth } => {
-                return Ok(fsl_replay::settle_model_check_induction(
-                    depth,
-                    &self.limits,
-                ));
+                return Ok(fsl_replay::settle_model_check_induction(depth, &self.limits));
             }
         };
 
@@ -252,10 +248,8 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
         let Some(subject) = subject else {
             return Err(bound_outcome_fault("checked-result-missing-bound-subject"));
         };
-        let universe_selectors =
-            std::mem::take(&mut certificate.subject.binding.universe_selectors);
-        let Some(mut subject) =
-            fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds)
+        let universe_selectors = std::mem::take(&mut certificate.subject.binding.universe_selectors);
+        let Some(mut subject) = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds)
         else {
             return Err(bound_outcome_fault("checked-result-subject-binding-failed"));
         };
@@ -321,10 +315,15 @@ mod runtime_settlement_tests {
     use fsl_foundation::evidence::EvidenceMode;
     use ix_trace_rs::trace;
 
-    fn settle_outcome(outcome: RuntimeOutcome, mode: EvidenceMode) -> fsl_replay::ModelCheckRecord {
+    fn settle_outcome(
+        outcome: RuntimeOutcome,
+        mode: EvidenceMode,
+    ) -> fsl_replay::ModelCheckRecord {
         let cancel = Cancel::new();
-        let root =
-            super::super::RouteRoot::new(fsl_replay_base::test_support::scalar_limits(), &cancel);
+        let root = super::super::RouteRoot::new(
+            fsl_replay_base::test_support::scalar_limits(),
+            &cancel,
+        );
         let mut exec = root.exec();
         let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: u64::MAX,
@@ -452,16 +451,7 @@ pub(super) fn run_model_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel, engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(
-                index,
-                item,
-                engine,
-                owner,
-                cancel,
-                Some(claim),
-                true,
-                phases,
-            )
+            settle_model_item_inner(index, item, engine, owner, cancel, Some(claim), true, phases)
         },
     )
 }
@@ -568,16 +558,7 @@ pub(super) fn settle_model_item(
     claim_context: Option<Option<&OccurrenceKey>>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(
-        index,
-        item,
-        engine,
-        owner,
-        cancel,
-        claim_context,
-        false,
-        phases,
-    )
+    settle_model_item_inner(index, item, engine, owner, cancel, claim_context, false, phases)
 }
 
 #[implements("FR-940-AC-61")]
@@ -1828,9 +1809,7 @@ pub(super) fn settle_zone_item_with_claim(
     } = item;
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
-    let certificate_limits = evidence
-        .as_ref()
-        .map(|evidence| evidence.certificate_limits);
+    let certificate_limits = evidence.as_ref().map(|evidence| evidence.certificate_limits);
     let settlement = evidence.map(|evidence| ZoneSettlementRequest {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         exploration,
@@ -1858,128 +1837,122 @@ pub(super) fn settle_zone_item_with_claim(
         _ => None,
     };
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(
-            match fsl_engine_zone::zone_check::check_timed_model_with_evidence(
-                request,
-                evidence_mode,
-                &mut exec,
-            ) {
-                Ok(outcome) => {
-                    let item = ZoneItem::Outcome(&outcome);
-                    let settled = match settlement {
-                        Some(settlement) => settle_zone_check(item, settlement, owner, &mut exec),
-                        None => settle_zone_check_unchecked(item, &mut exec),
-                    };
-                    let record = match settled {
-                        Ok(record) => record,
-                        Err(refusal) => {
-                            return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
+        Ok(match fsl_engine_zone::zone_check::check_timed_model_with_evidence(
+            request,
+            evidence_mode,
+            &mut exec,
+        ) {
+            Ok(outcome) => {
+                let item = ZoneItem::Outcome(&outcome);
+                let settled = match settlement {
+                    Some(settlement) => settle_zone_check(item, settlement, owner, &mut exec),
+                    None => settle_zone_check_unchecked(item, &mut exec),
+                };
+                let record = match settled {
+                    Ok(record) => record,
+                    Err(refusal) => {
+                        return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
+                    }
+                };
+                checked.set(record.certificate_checked());
+                let bound = record
+                    .counterexample()
+                    .and_then(|found| found.over_binding.as_ref())
+                    .zip(clause);
+                let over = match bound {
+                    Some((instance, clause)) => {
+                        match bound_over(subject.system(), clause, instance, &exec) {
+                            Ok(over) => over,
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(kernel_stop_refusal(stop)))
+                            }
                         }
-                    };
-                    checked.set(record.certificate_checked());
-                    let bound = record
-                        .counterexample()
-                        .and_then(|found| found.over_binding.as_ref())
-                        .zip(clause);
-                    let over = match bound {
-                        Some((instance, clause)) => {
-                            match bound_over(subject.system(), clause, instance, &exec) {
-                                Ok(over) => over,
+                    }
+                    None => None,
+                };
+                let output = match record.counterexample() {
+                    Some(found) if subject.system().input().reference_budget().is_some() => {
+                        // An initial terminal state has no preceding model
+                        // step from which the counterexample writer can
+                        // recover the stutter's post-state. Supply the exact
+                        // initial model key retained by this subject so the
+                        // terminal loop is serialized as a complete witness.
+                        let initial_terminal = found.prefix.is_empty()
+                            && found
+                                .lasso
+                                .as_ref()
+                                .is_some_and(|lasso| lasso.terminal_stutter);
+                        let initial_key = if initial_terminal {
+                            let states = match subject.system().initial_states(&exec) {
+                                Ok(states) => states,
                                 Err(stop) => {
+                                    return Ok(EngineReport::Refused(native_construction(stop)))
+                                }
+                            };
+                            let Some(initial) = states.get(found.initial_state) else {
+                                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                            };
+                            let (_, key) = match subject
+                                .system()
+                                .state_key_of(initial.state(), &exec)
+                            {
+                                Ok(key) => key,
+                                Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
                                     return Ok(EngineReport::Refused(kernel_stop_refusal(stop)))
                                 }
-                            }
-                        }
-                        None => None,
-                    };
-                    let output = match record.counterexample() {
-                        Some(found) if subject.system().input().reference_budget().is_some() => {
-                            // An initial terminal state has no preceding model
-                            // step from which the counterexample writer can
-                            // recover the stutter's post-state. Supply the exact
-                            // initial model key retained by this subject so the
-                            // terminal loop is serialized as a complete witness.
-                            let initial_terminal = found.prefix.is_empty()
-                                && found
-                                    .lasso
-                                    .as_ref()
-                                    .is_some_and(|lasso| lasso.terminal_stutter);
-                            let initial_key = if initial_terminal {
-                                let states = match subject.system().initial_states(&exec) {
-                                    Ok(states) => states,
-                                    Err(stop) => {
-                                        return Ok(EngineReport::Refused(native_construction(stop)))
-                                    }
-                                };
-                                let Some(initial) = states.get(found.initial_state) else {
-                                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                                };
-                                let (_, key) = match subject
-                                    .system()
-                                    .state_key_of(initial.state(), &exec)
-                                {
-                                    Ok(key) => key,
-                                    Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
-                                        return Ok(EngineReport::Refused(kernel_stop_refusal(stop)))
-                                    }
-                                    Err(fsl_eval::simulation::StateKeyError::NotAStop(stop)) => {
-                                        return Ok(EngineReport::Refused(kernel_stop_refusal(
-                                            fsl_eval::simulation::ExpansionFailure::from_stop(
-                                                stop.0,
-                                            ),
-                                        )))
-                                    }
-                                    Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
-                                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
-                                    }
-                                };
-                                Some(key)
-                            } else {
-                                None
-                            };
-                            let serialized = match initial_key.as_ref() {
-                                Some(initial) => fsl_replay::temporal_wire_from_initial(
-                                    found,
-                                    over.as_ref(),
-                                    claim,
-                                    initial,
-                                ),
-                                None => fsl_replay::temporal_wire(found, over.as_ref(), claim),
-                            };
-                            let wire = match serialized {
-                                Ok(wire) => wire,
-                                Err(error) => {
-                                    return Ok(EngineReport::Refused(counterexample_wire_refusal(
-                                        error,
+                                Err(fsl_eval::simulation::StateKeyError::NotAStop(stop)) => {
+                                    return Ok(EngineReport::Refused(kernel_stop_refusal(
+                                        fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
                                     )))
                                 }
-                            };
-                            match super::reference_output::with_system(
-                                subject.system(),
-                                exec.bounds(),
-                                exec.builder(),
-                                |scope| {
-                                    scope.retain_output(
-                                        &wire,
-                                        fsl_replay::ReferenceOutputKind::Temporal,
-                                    )
-                                },
-                            ) {
-                                Ok(output) => output,
-                                Err(cause) => {
-                                    return Ok(EngineReport::Refused(Refusal::ReferenceOutput(
-                                        Box::new(cause),
-                                    )))
+                                Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
+                                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
                                 }
+                            };
+                            Some(key)
+                        } else {
+                            None
+                        };
+                        let serialized = match initial_key.as_ref() {
+                            Some(initial) => fsl_replay::temporal_wire_from_initial(
+                                found,
+                                over.as_ref(),
+                                claim,
+                                initial,
+                            ),
+                            None => fsl_replay::temporal_wire(found, over.as_ref(), claim),
+                        };
+                        let wire = match serialized {
+                            Ok(wire) => wire,
+                            Err(error) => {
+                                return Ok(EngineReport::Refused(counterexample_wire_refusal(
+                                    error,
+                                )))
+                            }
+                        };
+                        match super::reference_output::with_system(
+                            subject.system(),
+                            exec.bounds(),
+                            exec.builder(),
+                            |scope| {
+                                scope
+                                    .retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
+                            },
+                        ) {
+                            Ok(output) => output,
+                            Err(cause) => {
+                                return Ok(EngineReport::Refused(Refusal::ReferenceOutput(
+                                    Box::new(cause),
+                                )))
                             }
                         }
-                        _ => None,
-                    };
-                    EngineReport::Zone(Box::new(record), over, output)
-                }
-                Err(refusal) => EngineReport::Refused(zone_refusal(refusal)?),
-            },
-        )
+                    }
+                    _ => None,
+                };
+                EngineReport::Zone(Box::new(record), over, output)
+            }
+            Err(refusal) => EngineReport::Refused(zone_refusal(refusal)?),
+        })
     })()?;
     if let Some(certificate_limits) = certificate_limits.filter(|_| checked.get()) {
         super::accounting::update(&mut accounting, |record| {
@@ -2203,12 +2176,10 @@ pub(super) fn joined_replay<'a>(
     replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     expected: TerminalKeys,
 ) -> Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>> {
-    replay.map(|replay| {
-        replay.map(|mut data| {
-            data.terminals = Some(expected);
-            data
-        })
-    })
+    replay.map(|replay| replay.map(|mut data| {
+        data.terminals = Some(expected);
+        data
+    }))
 }
 
 /// The run's limits under a derived item's caller settings (FSpec FR-368
@@ -2277,23 +2248,24 @@ pub fn derived_model_item<'a>(
             })
     };
     let checked = match item.certificate.as_ref() {
-        Some(certificate) => {
-            match crate::model_check::smt::certificate_model_subject(&certificate.subject, exec) {
-                Ok(checked) => Some(checked),
-                Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-                    return Err(DerivedItemMismatch::Stopped {
-                        index,
-                        stop: Box::new(stop),
-                    })
-                }
-                Err(_) => {
-                    return Err(DerivedItemMismatch::OtherItem {
-                        index,
-                        kind: ItemKind::DeadlockFreedom,
-                    })
-                }
+        Some(certificate) => match crate::model_check::smt::certificate_model_subject(
+            &certificate.subject,
+            exec,
+        ) {
+            Ok(checked) => Some(checked),
+            Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
+                return Err(DerivedItemMismatch::Stopped {
+                    index,
+                    stop: Box::new(stop),
+                })
             }
-        }
+            Err(_) => {
+                return Err(DerivedItemMismatch::OtherItem {
+                    index,
+                    kind: ItemKind::DeadlockFreedom,
+                })
+            }
+        },
         None if !item.evidence_mode.is_checked() => None,
         None => {
             return Err(DerivedItemMismatch::OtherItem {
@@ -2378,8 +2350,7 @@ pub fn derived_protocol_item<'a, S>(
         (ObligationKind::ProtocolDeadlockFreedom { models, .. }, ItemKind::DeadlockFreedom)
         | (ObligationKind::RaceFreedom { models, .. }, ItemKind::RaceFreedom) => models,
         (ObligationKind::ProtocolLoopInvariant { models, repeat, .. }, ItemKind::LoopInvariant) => {
-            if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-            {
+            if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat) {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
             models
@@ -2388,8 +2359,7 @@ pub fn derived_protocol_item<'a, S>(
             ObligationKind::ProtocolLoopTermination { models, repeat, .. },
             ItemKind::LoopTermination,
         ) => {
-            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
-            {
+            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat) {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
             models
@@ -2406,24 +2376,22 @@ pub fn derived_protocol_item<'a, S>(
                     resolved.parallel == *parallel && resolved.model == *model
                 })
     };
-    let certificate_decides = item.certificate.as_ref().is_some_and(|certificate| {
-        matches!(
-            (&certificate.item, kind),
-            (
-                fsl_replay::CheckItemData::DeadlockFreedom,
-                ItemKind::DeadlockFreedom
-            ) | (
-                fsl_replay::CheckItemData::RaceFreedom,
-                ItemKind::RaceFreedom
-            ) | (
-                fsl_replay::CheckItemData::LoopInvariant { .. },
-                ItemKind::LoopInvariant
-            ) | (
-                fsl_replay::CheckItemData::LoopTermination { .. },
-                ItemKind::LoopTermination
-            )
+    let certificate_decides = item.certificate.as_ref().is_some_and(|certificate| matches!(
+        (&certificate.item, kind),
+        (
+            fsl_replay::CheckItemData::DeadlockFreedom,
+            ItemKind::DeadlockFreedom
+        ) | (
+            fsl_replay::CheckItemData::RaceFreedom,
+            ItemKind::RaceFreedom
+        ) | (
+            fsl_replay::CheckItemData::LoopInvariant { .. },
+            ItemKind::LoopInvariant
+        ) | (
+            fsl_replay::CheckItemData::LoopTermination { .. },
+            ItemKind::LoopTermination
         )
-    });
+    ));
     let certificate_over = item
         .certificate
         .as_ref()
@@ -2533,9 +2501,7 @@ pub fn derived_zone_item<'a>(
     // adapter checks it rather than setting it.
     let expected = derived_limit(limits, DerivedLimit::MaxClocks, DEFAULT_MAX_CLOCKS.get());
     for run in std::iter::once(item.request.subject.max_clocks().get()).chain(
-        item.evidence
-            .iter()
-            .map(|evidence| evidence.certificate.max_clocks.get()),
+        item.evidence.iter().map(|evidence| evidence.certificate.max_clocks.get()),
     ) {
         if run != expected {
             return Err(DerivedItemMismatch::ClockBound {

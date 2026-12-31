@@ -706,8 +706,9 @@ fn decide_bindings<S: LiveSubject>(
         certify: bound.certify,
     };
     if let Some(execution_class) = execution_class {
-        *execution_class =
-            Some(fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General);
+        *execution_class = Some(
+            fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General,
+        );
     }
     run.decide(totals, accounting, ctx)
 }

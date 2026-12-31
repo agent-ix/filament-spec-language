@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::hash::Hash;
 
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_engine_kernel::model_check::graph::drive_fifo;
 use fsl_engine_kernel::model_check::runtime_contract::{
     Insertion, RootOrdinal, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
 };
@@ -612,6 +613,12 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
             *self.horizon_cut = true;
             return Ok(());
         }
+        #[cfg(feature = "test-support")]
+        fsl_eval::simulation::model::record_product_boundary(
+            fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(
+                self.stats.product_edges,
+            ),
+        );
         if self.stats.product_edges >= widen(self.limits.max_transitions) {
             return Err(ExpansionFailure::Stopped(
                 ModelCheckLimit::MaxTransitions
@@ -738,16 +745,23 @@ fn search<K: RetainedKey>(
     let mut horizon_cut = false;
     #[cfg(feature = "engine-probe")]
     let mut positions = super::super::probe::ordered_discovery_requested().then_some(0_u64);
-    while let Some(parent) = frontier.pop().map_err(product_store_error)? {
+    drive_fifo(|| -> Result<bool, ModelCheckRefusal> {
+        let Some(parent) = frontier.pop().map_err(product_store_error)? else {
+            return Ok(false);
+        };
         if selected
             .as_ref()
             .is_some_and(|pending| pending.end == parent)
         {
-            break;
+            return Ok(false);
         }
         parent_key.clear();
         read_key(frontier.store(), parent.id, &mut parent_key).map_err(product_store_error)?;
         let index = parent.id.index();
+        #[cfg(feature = "test-support")]
+        fsl_eval::simulation::model::record_product_boundary(
+            fsl_eval::simulation::model::ProductRouteBoundary::BeforeExpansion(index),
+        );
         let observation = custody
             .get_mut(index)
             .and_then(Option::take)
@@ -785,7 +799,7 @@ fn search<K: RetainedKey>(
                     .as_ref()
                     .is_some_and(|pending| pending.end == parent)
                 {
-                    break;
+                    return Ok(false);
                 }
             }
             Err(error) => match expansion_error(error)? {
@@ -793,12 +807,13 @@ fn search<K: RetainedKey>(
                     if selected.is_none() || fsl_foundation::stop_record::is_interruption(&stop) {
                         exit = DiscoveryExit::Stopped(stop);
                     }
-                    break;
+                    return Ok(false);
                 }
                 error => return Err(ModelCheckRefusal::StateUnobservable(error)),
             },
         }
-    }
+        Ok(true)
+    })?;
     if matches!(exit, DiscoveryExit::Exhausted) {
         if let Some(selection) = selected {
             exit = match ctx.bounds().poll() {
