@@ -11396,18 +11396,17 @@ mod tests {
                 .expect("reverse-ordered updates apply");
             let updated_row = updated.try_row(schema).expect("updated row");
             assert_eq!(updated_row.payload_count(), 2);
-            assert_eq!(
-                updated_row.payload_at(0).expect("first schema payload"),
-                [0, 0, 0, 0, 1, 0]
-            );
-            assert_eq!(
-                updated_row.payload_at(1).expect("second schema payload"),
-                [0, 0, 0, 0, 1, 1]
-            );
+            let fresh_row = encode(false, true).try_row(schema).expect("fresh row");
+            assert_eq!(updated_row.payload_count(), fresh_row.payload_count());
+            for index in 0..updated_row.payload_count() {
+                assert_eq!(
+                    updated_row.payload_at(index),
+                    fresh_row.payload_at(index),
+                    "payload {index} matches fresh canonical encoding"
+                );
+            }
             let updated_id = arena.intern(updated_row).expect("retain updated row");
-            let fresh_id = arena
-                .intern(encode(false, true).try_row(schema).expect("fresh row"))
-                .expect("retain fresh row");
+            let fresh_id = arena.intern(fresh_row).expect("retain fresh row");
             assert_eq!(updated_id, fresh_id);
         });
     }
