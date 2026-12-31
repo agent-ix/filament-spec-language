@@ -231,7 +231,7 @@ fn creation_slots(
             let mut variants = Vec::new();
             for ty in &admitted {
                 let Some(reference) = references.iter().find(|reference| reference.object().as_str() == key
-                    && reference.object_type() == *ty) else { return Ok(None); };
+                    && reference.object_type() == ty) else { return Ok(None); };
                 variants.push(reference.clone());
             }
             slots.push(CreationSlot { population: population.clone(), variants });

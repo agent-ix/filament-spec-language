@@ -54,7 +54,7 @@ impl ModelSystem<'_> {
             return Ok(None);
         };
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
-        let mut domains = super::native_export::ResultDomains::new();
+        let mut domains = super::super::native_export::ResultDomains::new();
         let model = match self.export_relation(
             ctx,
             &mut || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
@@ -62,8 +62,8 @@ impl ModelSystem<'_> {
         ) {
             Ok(Some(model)) => model,
             Ok(None) => return Ok(None),
-            Err(super::NativeIrExportError::Model(error)) => return Err(error.into()),
-            Err(super::NativeIrExportError::Meter(error)) => return Err(error.into()),
+            Err(super::super::NativeIrExportError::Model(error)) => return Err(error.into()),
+            Err(super::super::NativeIrExportError::Meter(error)) => return Err(error.into()),
             Err(_) => return Ok(None),
         };
         let Some(mut bound) = bind::Plan::bind(&model, &layout, &domains, ctx.bounds())? else {
