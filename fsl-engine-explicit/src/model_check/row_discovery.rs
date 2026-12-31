@@ -9,12 +9,15 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     AdmittedRoot, BorrowedRelation, PackedLayout, RowKeyExpansionError,
 };
-use fsl_eval::simulation::runtime_contract::{BorrowedRelationKey, StepRef};
-use fsl_eval_kernel::exact_key_index::{exact_key_views_equal, ExactKeyAccessError};
+use fsl_eval::simulation::runtime_contract::{
+    BorrowedRelationKey, ObservationContext, RetainedRowOrigins, StepRef,
+};
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema, SegmentSlice, ValueRef};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
 
 /// Failure from row projection, exact discovery, or a caller's miss hook.
 #[derive(Debug)]
@@ -29,17 +32,14 @@ pub enum DiscoveryError<E> {
     Callback(E),
 }
 
-#[derive(Debug)]
-enum StepProjectionError {
-    Store(StoreError),
-}
-
 /// One layout-bound owner for product rows. Row equality remains the C1
 /// layout's semantic comparison, including resolution through each arena's
 /// own canonical payload segments.
 pub struct ProductRows {
     layout: triomphe::Arc<PackedLayout>,
-    arena: ModelRowArena,
+    arenas: Mutex<Vec<Arc<RwLock<ModelRowArena>>>>,
+    row_arenas: Mutex<HashMap<ModelRowId, Arc<RwLock<ModelRowArena>>>>,
+    segment_arenas: Mutex<HashMap<u64, Arc<RwLock<ModelRowArena>>>>,
 }
 
 impl ProductRows {
@@ -47,17 +47,133 @@ impl ProductRows {
     pub fn new(layout: triomphe::Arc<PackedLayout>) -> Self {
         Self {
             layout,
-            arena: ModelRowArena::new(),
+            arenas: Mutex::new(Vec::new()),
+            row_arenas: Mutex::new(HashMap::new()),
+            segment_arenas: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn arena_for_row(&self, id: ModelRowId) -> Result<Arc<RwLock<ModelRowArena>>, ModelRowError> {
+        self.row_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .get(&id)
+            .cloned()
+            .ok_or(ModelRowError::UnknownRow)
+    }
+
+    fn register_row(
+        &self,
+        id: ModelRowId,
+        arena: Arc<RwLock<ModelRowArena>>,
+    ) -> Result<(), ModelRowError> {
+        let segment_owner = id_owner_hint(&arena)?;
+        let mut rows = self
+            .row_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?;
+        let mut segments = self
+            .segment_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?;
+        rows.try_reserve(1).map_err(|_| ModelRowError::Allocation)?;
+        segments
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        rows.insert(id, Arc::clone(&arena));
+        segments.insert(segment_owner, arena);
+        Ok(())
+    }
+
+    fn reserve_registration(&self) -> Result<(), ModelRowError> {
+        self.row_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        self.segment_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)
+    }
+
+    fn intern_append(&self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
+        let arenas = self
+            .arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .clone();
+        for arena in &arenas {
+            if let Ok(owner) = arena.try_read() {
+                if let Some(id) = owner.find(row)? {
+                    drop(owner);
+                    self.register_row(id, Arc::clone(arena))?;
+                    return Ok(id);
+                }
+            }
+        }
+        for arena in arenas {
+            if let Ok(mut owner) = arena.try_write() {
+                self.reserve_registration()?;
+                let id = owner.intern(row)?;
+                drop(owner);
+                self.register_row(id, Arc::clone(&arena))?;
+                return Ok(id);
+            }
+        }
+
+        let mut owner = ModelRowArena::try_new()?;
+        self.reserve_registration()?;
+        self.arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        let id = owner.intern(row)?;
+        let arena = Arc::new(RwLock::new(owner));
+        self.register_row(id, arena)?;
+        let arena = self.arena_for_row(id)?;
+        self.arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .push(arena);
+        Ok(id)
+    }
+
+    fn with_row<R>(
+        &self,
+        id: ModelRowId,
+        visit: impl FnOnce(RowRef<'_>) -> R,
+    ) -> Result<R, ModelRowError> {
+        let arena = self.arena_for_row(id)?;
+        let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
+        owner.row(id).map(visit)
+    }
+
+    fn with_pinned_row<R>(
+        &self,
+        id: ModelRowId,
+        visit: impl FnOnce(&ModelRowArena, RowRef<'_>) -> R,
+    ) -> Result<R, ModelRowError> {
+        let arena = self.arena_for_row(id)?;
+        let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
+        let row = owner.row(id)?;
+        Ok(visit(&owner, row))
     }
 
     /// Check a producer loan against the row already attached to this ID.
     fn matches_row(&self, id: &ModelRowId, row: RowRef<'_>) -> Result<bool, ModelRowError> {
-        let retained = self.arena.row(*id)?;
-        self.layout
-            .equivalent_rows(retained, &self.layout, row)
-            .map_err(|_| ModelRowError::WrongSchema)
+        self.with_row(*id, |retained| {
+            self.layout.equivalent_rows(retained, &self.layout, row)
+        })?
+        .map_err(|_| ModelRowError::WrongSchema)
     }
+}
+
+fn id_owner_hint(arena: &Arc<RwLock<ModelRowArena>>) -> Result<u64, ModelRowError> {
+    let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
+    Ok(owner.owner_id())
 }
 
 impl CanonicalSegments for ProductRows {
@@ -66,11 +182,72 @@ impl CanonicalSegments for ProductRows {
         location: SegmentSlice,
         visit: impl FnOnce(&[u8]) -> R,
     ) -> Result<R, ModelRowError> {
-        self.arena.with_segment(location, visit)
+        let arena = self
+            .segment_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .get(&location.segment().owner())
+            .cloned()
+            .ok_or(ModelRowError::WrongOwner)?;
+        let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
+        owner.with_segment(location, visit)
     }
 
     fn intern_value(&mut self, value: ValueRef<'_>) -> Result<SegmentSlice, ModelRowError> {
-        self.arena.intern_value(value)
+        let arenas = self
+            .arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .clone();
+        for arena in arenas {
+            if let Ok(mut owner) = arena.try_write() {
+                self.segment_arenas
+                    .lock()
+                    .map_err(|_| ModelRowError::UnknownRow)?
+                    .try_reserve(1)
+                    .map_err(|_| ModelRowError::Allocation)?;
+                let location = owner.intern_value(value)?;
+                let owner_id = owner.owner_id();
+                drop(owner);
+                self.segment_arenas
+                    .lock()
+                    .map_err(|_| ModelRowError::UnknownRow)?
+                    .insert(owner_id, arena);
+                return Ok(location);
+            }
+        }
+        let mut owner = ModelRowArena::try_new()?;
+        self.segment_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        self.arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        let location = owner.intern_value(value)?;
+        let owner_id = owner.owner_id();
+        let arena = Arc::new(RwLock::new(owner));
+        self.segment_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .insert(owner_id, arena);
+        // Registration is complete before the arena becomes visible to row
+        // insertion, so no retained value can be orphaned by a later reserve.
+        let arena = self
+            .segment_arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .get(&owner_id)
+            .cloned()
+            .ok_or(ModelRowError::WrongOwner)?;
+        self.arenas
+            .lock()
+            .map_err(|_| ModelRowError::UnknownRow)?
+            .push(arena);
+        Ok(location)
     }
 }
 
@@ -83,7 +260,7 @@ impl SchemaRows for ProductRows {
         if row.schema() != self.schema() {
             return Err(ModelRowError::WrongSchema);
         }
-        self.arena.intern(row)
+        self.intern_append(row)
     }
 
     fn with_row_view<R>(
@@ -91,7 +268,7 @@ impl SchemaRows for ProductRows {
         id: &ModelRowId,
         visit: impl FnOnce(RowRef<'_>) -> R,
     ) -> Result<R, ModelRowError> {
-        self.arena.row(*id).map(visit)
+        self.with_row(*id, visit)
     }
 
     fn equivalent(
@@ -100,11 +277,12 @@ impl SchemaRows for ProductRows {
         other: &Self,
         right: &ModelRowId,
     ) -> Result<bool, ModelRowError> {
-        let left = self.arena.row(*left)?;
-        let right = other.arena.row(*right)?;
-        self.layout
-            .equivalent_rows(left, &other.layout, right)
-            .map_err(|_| ModelRowError::WrongSchema)
+        self.with_row(*left, |left| {
+            other.with_row(*right, |right| {
+                self.layout.equivalent_rows(left, &other.layout, right)
+            })
+        })??
+        .map_err(|_| ModelRowError::WrongSchema)
     }
 }
 
@@ -114,6 +292,7 @@ pub struct ProductDiscoveryStore<'relation, 'system, 'model> {
     store: ExactStateStore<Vec<u8>>,
     rows: ProductRows,
     row_ids: Vec<ModelRowId>,
+    origins: Vec<RetainedRowOrigins>,
     relation: BorrowedRelationKey,
     producer: &'relation BorrowedRelation<'system, 'model>,
 }
@@ -126,6 +305,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
             store: ExactStateStore::for_relation(max_states, relation),
             rows: ProductRows::new(producer.packed_layout().clone()),
             row_ids: Vec::new(),
+            origins: Vec::new(),
             relation,
             producer,
         }
@@ -148,17 +328,20 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         let row = root.row();
         let key = self
             .producer
-            .canonical_key_bytes(row, ctx)
+            .project_canonical_key(row, ctx)
             .map_err(DiscoveryError::Projection)?;
         let mut root = Some(root);
         let mut retained = None;
         let mut payload = None;
+        let mut origins = None;
         let mut callback_error = None;
         let mut row_error = None;
+        let mut projection_error = None;
         let result = self.store.discover_root_bytes(&key, || {
             let loan = root
                 .take()
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+            let root_origins = loan.retain_origins();
             let data = match retain(loan, ctx) {
                 Ok(data) => data,
                 Err(error) => {
@@ -169,7 +352,17 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
             self.row_ids
                 .try_reserve(1)
                 .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
-            let row_id = match self.rows.intern_row(row) {
+            self.origins.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
+            })?;
+            let retained_key = match key.try_to_vec() {
+                Ok(retained_key) => retained_key,
+                Err(error) => {
+                    projection_error = Some(error);
+                    return Err(StoreError::new(StoreErrorCode::UnknownId));
+                }
+            };
+            let row_id = match self.rows.intern_append(row) {
                 Ok(row_id) => row_id,
                 Err(error) => {
                     row_error = Some(error);
@@ -177,8 +370,9 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
                 }
             };
             retained = Some(row_id);
+            origins = Some(root_origins);
             payload = Some(data);
-            Ok(key.clone())
+            Ok(retained_key)
         });
         if let Some(error) = callback_error {
             return Err(DiscoveryError::Callback(error));
@@ -186,9 +380,12 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         if let Some(error) = row_error {
             return Err(DiscoveryError::Row(error));
         }
+        if let Some(error) = projection_error {
+            return Err(DiscoveryError::Projection(error));
+        }
         let result = result.map_err(DiscoveryError::Store)?;
         if let fsl_engine_kernel::model_check::runtime_contract::Insertion::New(id) = result {
-            self.record_row(id, retained)
+            self.record_row(id, retained, origins)
                 .map_err(DiscoveryError::Store)?;
             let payload = payload
                 .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId)))?;
@@ -201,98 +398,58 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         Ok(CheckedStepDiscovery::Existing(id))
     }
 
-    /// Discover a successful producer step. The parent loan must match the
-    /// stored C1 row and C2 key; the candidate key is written from the same
-    /// indivisible step loan that supplies the retained candidate row.
-    pub fn discover_checked_step<T, E>(
+    /// Lend one retained parent row, its producer context and a publisher
+    /// scoped to that exact parent. The three loans expire together.
+    pub fn with_parent<T, E>(
         &mut self,
         parent: StoreProductStateId,
-        parent_row: RowRef<'_>,
-        step: StepRef<'_>,
-        ctx: &mut EvalContext<'_>,
-        retain: impl FnOnce(StepRef<'_>, &mut EvalContext<'_>) -> Result<T, E>,
-    ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
-        let parent_row_id = self.row_id(parent).map_err(DiscoveryError::Store)?;
-        if !self
-            .rows
-            .matches_row(&parent_row_id, parent_row)
-            .map_err(DiscoveryError::Row)?
-        {
-            return Err(DiscoveryError::Store(StoreError::new(
-                StoreErrorCode::KeyMismatch,
-            )));
-        }
-        let parent_key = self
-            .producer
-            .canonical_key_bytes(parent_row, ctx)
-            .map_err(DiscoveryError::Projection)?;
-        let candidate_row = step.post_state();
-        let candidate_key = self
-            .producer
-            .canonical_key_bytes(candidate_row, ctx)
-            .map_err(DiscoveryError::Projection)?;
-        let mut retained = None;
-        let mut callback_error = None;
-        let mut row_error = None;
-        let result = self.store.discover_checked_step(
-            parent,
-            &parent_key,
-            candidate_key.as_slice(),
-            parent_row,
-            step,
-            |projection, row| {
-                Ok(std::ptr::eq(row.bytes(), parent_row.bytes())
-                    && exact_key_views_equal(projection, parent_key.as_slice())
-                        .map_err(exact_key_store_error)
-                        .map_err(StepProjectionError::Store)?)
-            },
-            |projection, row| {
-                Ok(std::ptr::eq(row.bytes(), candidate_row.bytes())
-                    && exact_key_views_equal(projection, candidate_key.as_slice())
-                        .map_err(exact_key_store_error)
-                        .map_err(StepProjectionError::Store)?)
-            },
-            |_, _| {
-                self.row_ids
-                    .try_reserve(1)
-                    .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
-                let payload = match retain(step, ctx) {
-                    Ok(payload) => payload,
-                    Err(error) => {
-                        callback_error = Some(error);
-                        return Err(StoreError::new(StoreErrorCode::UnknownId));
-                    }
+        visit: impl for<'p> FnOnce(
+            RowRef<'p>,
+            ObservationContext<'p>,
+            &mut ParentPublisher<'p, 'relation, 'system, 'model>,
+        ) -> Result<T, E>,
+    ) -> Result<T, DiscoveryError<E>> {
+        let ordinal = self
+            .store
+            .discovery_ordinal(parent)
+            .map_err(DiscoveryError::Store)?;
+        let row_id = self.row_id(parent).map_err(DiscoveryError::Store)?;
+        let origins = self
+            .origins
+            .get(ordinal)
+            .cloned()
+            .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId)))?;
+        let ProductDiscoveryStore {
+            store,
+            rows,
+            row_ids,
+            origins: retained_origins,
+            relation: relation_key,
+            producer: relation,
+        } = self;
+        let result = rows
+            .with_pinned_row(row_id, |_, parent_row| {
+                let context = relation
+                    .context_with_origins(
+                        fsl_eval::simulation::NativeParentOrdinal(ordinal as u128),
+                        parent_row,
+                        origins.as_ref(),
+                    )
+                    .map_err(DiscoveryError::Projection)?;
+                let mut publisher = ParentPublisher {
+                    store,
+                    rows,
+                    row_ids,
+                    origins: retained_origins,
+                    relation: *relation_key,
+                    producer: relation,
+                    parent,
+                    parent_row,
                 };
-                let row_id = match self.rows.intern_row(candidate_row) {
-                    Ok(row_id) => row_id,
-                    Err(error) => {
-                        row_error = Some(error);
-                        return Err(row_store_error(error));
-                    }
-                };
-                retained = Some(row_id);
-                Ok((candidate_key.clone(), (row_id, payload)))
-            },
-        );
-        if let Some(error) = callback_error {
-            return Err(DiscoveryError::Callback(error));
-        }
-        if let Some(error) = row_error {
-            return Err(DiscoveryError::Row(error));
-        }
-        let result = result.map_err(|error| match error {
-            ExactStoreError::Projection(StepProjectionError::Store(error))
-            | ExactStoreError::Store(error) => DiscoveryError::Store(error),
-        })?;
-        match result {
-            CheckedStepDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
-            CheckedStepDiscovery::New(id, (row_id, payload)) => {
-                debug_assert_eq!(retained, Some(row_id));
-                self.record_row(id, retained)
-                    .map_err(DiscoveryError::Store)?;
-                Ok(CheckedStepDiscovery::New(id, payload))
-            }
-        }
+                visit(parent_row, context, &mut publisher)
+            })
+            .map_err(DiscoveryError::Row)?;
+        result
     }
 
     /// Resolve a C2 product ID to its owner-scoped C1 row handle.
@@ -313,13 +470,169 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         &mut self,
         id: StoreProductStateId,
         retained: Option<ModelRowId>,
+        origins: Option<RetainedRowOrigins>,
     ) -> Result<(), StoreError> {
         let ordinal = self.store.discovery_ordinal(id)?;
         if ordinal != self.row_ids.len() {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
         let row_id = retained.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+        let origins = origins.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
         self.row_ids.push(row_id);
+        self.origins.push(origins);
+        Ok(())
+    }
+}
+
+/// Publication capability bound to one pinned parent row and C3 visit.
+pub struct ParentPublisher<'p, 'r, 's, 'm> {
+    store: &'p mut ExactStateStore<Vec<u8>>,
+    rows: &'p ProductRows,
+    row_ids: &'p mut Vec<ModelRowId>,
+    origins: &'p mut Vec<RetainedRowOrigins>,
+    relation: BorrowedRelationKey,
+    producer: &'r BorrowedRelation<'s, 'm>,
+    parent: StoreProductStateId,
+    parent_row: RowRef<'p>,
+}
+
+impl<'p, 'r, 's, 'm> ParentPublisher<'p, 'r, 's, 'm> {
+    /// Publish one successful step issued by the scoped parent visit.
+    pub fn discover_checked_step<T, E>(
+        &mut self,
+        step: StepRef<'_>,
+        ctx: &mut EvalContext<'_>,
+        on_miss: impl FnOnce(StepRef<'_>, &mut EvalContext<'_>) -> Result<T, E>,
+    ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
+        let candidate_row = step.post_state();
+        let callback_step = step.clone();
+        let origin_step = step.clone();
+        let parent_key = self
+            .producer
+            .project_canonical_key(self.parent_row, ctx)
+            .map_err(DiscoveryError::Projection)?;
+        let candidate_key = self
+            .producer
+            .project_canonical_key(candidate_row, ctx)
+            .map_err(DiscoveryError::Projection)?;
+        if !parent_key.belongs_to(self.relation) || !candidate_key.belongs_to(self.relation) {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::UnknownId,
+            )));
+        }
+        let mut retained = None;
+        let mut retained_origins = None;
+        let mut callback_error = None;
+        let mut row_error = None;
+        let mut projection_error = None;
+        let mut origin_error = None;
+        let result = self.store.discover_checked_step(
+            self.parent,
+            &parent_key,
+            &candidate_key,
+            self.parent_row,
+            step,
+            |_, row| {
+                Ok::<_, std::convert::Infallible>(std::ptr::eq(
+                    row.bytes(),
+                    self.parent_row.bytes(),
+                ))
+            },
+            |projection, row| {
+                Ok::<_, std::convert::Infallible>(
+                    projection.belongs_to(self.relation)
+                        && std::ptr::eq(row.bytes(), candidate_row.bytes()),
+                )
+            },
+            |_, _| {
+                self.row_ids
+                    .try_reserve(1)
+                    .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
+                self.origins.try_reserve(1).map_err(|_| {
+                    StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
+                })?;
+                let payload = match on_miss(callback_step, ctx) {
+                    Ok(payload) => payload,
+                    Err(error) => {
+                        callback_error = Some(error);
+                        return Err(StoreError::new(StoreErrorCode::UnknownId));
+                    }
+                };
+                let key = match candidate_key.try_to_vec() {
+                    Ok(key) => key,
+                    Err(error) => {
+                        projection_error = Some(error);
+                        return Err(StoreError::new(StoreErrorCode::UnknownId));
+                    }
+                };
+                let candidate_origins = match origin_step.retain_origins() {
+                    Ok(origins) => origins,
+                    Err(error) => {
+                        origin_error = Some(RowKeyExpansionError::from(error));
+                        return Err(StoreError::new(StoreErrorCode::UnknownId));
+                    }
+                };
+                let row_id = match self.rows.intern_append(candidate_row) {
+                    Ok(row_id) => row_id,
+                    Err(error) => {
+                        row_error = Some(error);
+                        return Err(row_store_error(error));
+                    }
+                };
+                retained = Some(row_id);
+                retained_origins = Some(candidate_origins);
+                Ok((key, (row_id, payload)))
+            },
+        );
+        if let Some(error) = callback_error {
+            return Err(DiscoveryError::Callback(error));
+        }
+        if let Some(error) = row_error {
+            return Err(DiscoveryError::Row(error));
+        }
+        if let Some(error) = projection_error {
+            return Err(DiscoveryError::Projection(error));
+        }
+        if let Some(error) = origin_error {
+            return Err(DiscoveryError::Projection(error));
+        }
+        let result = result.map_err(|error| match error {
+            ExactStoreError::Projection(never) => match never {},
+            ExactStoreError::Store(error) => DiscoveryError::Store(error),
+        })?;
+        match result {
+            CheckedStepDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
+            CheckedStepDiscovery::New(id, (row_id, payload)) => {
+                if retained != Some(row_id) {
+                    return Err(DiscoveryError::Store(StoreError::new(
+                        StoreErrorCode::UnknownId,
+                    )));
+                }
+                self.record_row(id, row_id, retained_origins)?;
+                Ok(CheckedStepDiscovery::New(id, payload))
+            }
+        }
+    }
+
+    fn record_row<E>(
+        &mut self,
+        id: StoreProductStateId,
+        row_id: ModelRowId,
+        origins: Option<RetainedRowOrigins>,
+    ) -> Result<(), DiscoveryError<E>> {
+        let ordinal = self
+            .store
+            .discovery_ordinal(id)
+            .map_err(DiscoveryError::Store)?;
+        if ordinal != self.row_ids.len() {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::UnknownId,
+            )));
+        }
+        let origins = origins
+            .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId)))?;
+        self.row_ids.push(row_id);
+        self.origins.push(origins);
         Ok(())
     }
 }
@@ -329,16 +642,6 @@ fn row_store_error(error: ModelRowError) -> StoreError {
         ModelRowError::Allocation => StoreError::allocation(0),
         ModelRowError::OffsetOverflow => StoreError::new(StoreErrorCode::IdOverflow),
         _ => StoreError::new(StoreErrorCode::UnknownId),
-    }
-}
-
-fn exact_key_store_error(error: ExactKeyAccessError) -> StoreError {
-    match error {
-        ExactKeyAccessError::Allocation { requested_bytes } => {
-            StoreError::allocation(requested_bytes)
-        }
-        ExactKeyAccessError::Storage(failure) => StoreError::storage(failure),
-        _ => StoreError::new(StoreErrorCode::KeyMismatch),
     }
 }
 
@@ -355,12 +658,10 @@ mod tests {
     use fsl_eval::simulation::TransitionSystem;
     use ix_trace_rs::trace;
 
-    struct PublishDuplicates<'store, 'row, 'r, 's, 'm> {
-        store: &'store mut ProductDiscoveryStore<'r, 's, 'm>,
-        parent: StoreProductStateId,
-        parent_row: RowRef<'row>,
+    struct PublishDuplicates<'publisher, 'p, 'r, 's, 'm> {
+        publisher: &'publisher mut ParentPublisher<'p, 'r, 's, 'm>,
         misses: usize,
-        published: Option<StoreProductStateId>,
+        published: Vec<StoreProductStateId>,
     }
 
     impl SuccessorSink for PublishDuplicates<'_, '_, '_, '_, '_> {
@@ -375,13 +676,10 @@ mod tests {
                 ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
                 _ => return Ok(()),
             };
-            let store = &mut *self.store;
-            let parent = self.parent;
-            let parent_row = self.parent_row;
             let misses = &mut self.misses;
             let mut publish = |step: StepRef<'_>| {
-                store
-                    .discover_checked_step(parent, parent_row, step, ctx, |_, _| {
+                self.publisher
+                    .discover_checked_step(step, ctx, |_, _| {
                         *misses += 1;
                         Ok::<_, ()>(())
                     })
@@ -393,7 +691,7 @@ mod tests {
                 panic!("first producer step is a miss")
             };
             assert_eq!(duplicate, CheckedStepDiscovery::Existing(id));
-            self.published = Some(id);
+            self.published.push(id);
             Ok(())
         }
     }
@@ -408,8 +706,8 @@ mod tests {
         );
         let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
-        let initial = vec![documents.start("initial", &[("a", 0)])];
-        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        let initial = vec![documents.start("initial", &[("a", 0), ("b", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a", "b"]);
         let system = with_ctx(|ctx| {
             ModelSystem::new(subject.simulation, ctx).expect("counter system admits")
         });
@@ -424,11 +722,22 @@ mod tests {
                 .borrowed_relation(&root_state, "Safe", ctx)
                 .expect("borrowed relation prepares")
                 .expect("counter rows are admissible");
-            let mut store = ProductDiscoveryStore::new(&relation, 8);
+            let mut store = ProductDiscoveryStore {
+                store: ExactStateStore::for_relation_with_dense_domain(
+                    8,
+                    1,
+                    relation.discovery_key(),
+                )
+                .expect("collision test store allocates"),
+                rows: ProductRows::new(relation.packed_layout().clone()),
+                row_ids: Vec::new(),
+                origins: Vec::new(),
+                relation: relation.discovery_key(),
+                producer: &relation,
+            };
             let mut root_misses = 0;
-            let (root_id, step_misses, step_id) = relation
+            let root_id = relation
                 .with_admitted_root(&root_state, ctx, |root, ctx| {
-                    let row = root.row();
                     let discovery = store
                         .discover_root(root, ctx, |_, _| {
                             root_misses += 1;
@@ -438,14 +747,18 @@ mod tests {
                     let CheckedStepDiscovery::New(id, ()) = discovery else {
                         panic!("first root is a miss")
                     };
-                    let context =
-                        relation.context(fsl_eval::simulation::NativeParentOrdinal(0), row)?;
+                    Ok::<_, RowKeyExpansionError>(id)
+                })
+                .expect("first root loan completes");
+            assert_eq!(root_misses, 1);
+            let mut step_misses = 0;
+            let mut step_ids = Vec::new();
+            store
+                .with_parent(root_id, |row, context, publisher| {
                     let mut sink = PublishDuplicates {
-                        store: &mut store,
-                        parent: id,
-                        parent_row: row,
+                        publisher,
                         misses: 0,
-                        published: None,
+                        published: Vec::new(),
                     };
                     relation.expand(
                         row,
@@ -454,12 +767,15 @@ mod tests {
                         &mut ExpansionScratch::new(&mut []),
                         &mut sink,
                     )?;
-                    Ok::<_, RowKeyExpansionError>((id, sink.misses, sink.published))
+                    step_misses = sink.misses;
+                    step_ids.extend(sink.published);
+                    Ok::<_, RowKeyExpansionError>(())
                 })
-                .expect("first root loan completes");
-            assert_eq!(root_misses, 1);
-            assert_eq!(step_misses, 1);
-            let step_id = step_id.expect("one successful counter step was published");
+                .expect("retained parent reopens after root loan ends");
+            assert_eq!(step_misses, 2);
+            assert_eq!(step_ids.len(), 2);
+            assert_ne!(step_ids[0], step_ids[1]);
+            let step_id = step_ids[0];
             let duplicate = relation
                 .with_admitted_root(&root_state, ctx, |root, ctx| {
                     let discovery = store
@@ -483,6 +799,36 @@ mod tests {
             assert_eq!(
                 store.store().id_at(1).expect("second discovery id"),
                 step_id
+            );
+            assert_eq!(
+                store.store().id_at(2).expect("third discovery id"),
+                step_ids[1]
+            );
+            let first_key_len = {
+                let mut length = 0;
+                store
+                    .store()
+                    .with_key(step_ids[0], |key| {
+                        length = key.len();
+                        Ok(())
+                    })
+                    .expect("first colliding key retained");
+                length
+            };
+            let second_key_len = {
+                let mut length = 0;
+                store
+                    .store()
+                    .with_key(step_ids[1], |key| {
+                        length = key.len();
+                        Ok(())
+                    })
+                    .expect("second colliding key retained");
+                length
+            };
+            assert_eq!(
+                first_key_len, second_key_len,
+                "collision keys are equal length"
             );
             let selected_parent = store
                 .store()

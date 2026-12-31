@@ -4,7 +4,7 @@
 use super::super::{ModelFinding, ModelKeyError, RowKeyExpansionError};
 use super::{BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState, RowRef};
 use crate::simulation::runtime_contract::{
-    BorrowedRelationKey, RetainedObservation, RowLayout, RowLayoutError,
+    BorrowedRelationKey, RetainedObservation, RetainedRowOrigins, RowLayout, RowLayoutError,
 };
 use fsl_eval_kernel::row_view::RowBuffer;
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
@@ -43,6 +43,14 @@ impl<'loan> AdmittedRoot<'loan> {
             row: self.row.retain().map_err(RowLayoutError::from)?,
             origins: self.origins.cloned(),
         })
+    }
+
+    /// Retain only this producer-issued root's reference-origin custody.
+    pub fn retain_origins(&self) -> RetainedRowOrigins {
+        RetainedRowOrigins {
+            relation: self.owner,
+            origins: self.origins.cloned().map(std::sync::Arc::new),
+        }
     }
 
     /// Consume the finding loan once, in the producer's original order.

@@ -212,6 +212,12 @@ impl ModelRowArena {
         Self::default()
     }
 
+    /// Stable owner identity used by scoped adapters to resolve segment loans.
+    #[must_use]
+    pub const fn owner_id(&self) -> u64 {
+        self.owner
+    }
+
     /// Create an empty owner-scoped arena without panicking on owner exhaustion.
     pub fn try_new() -> Result<Self, ModelRowError> {
         Self::try_with_hash(hash_row)
@@ -246,13 +252,7 @@ impl ModelRowArena {
         row.check_publication()?;
         let schema = row.schema();
         let hash = self.row_hash(row);
-        if let Some(index) = self.buckets.get(&hash).and_then(|indices| {
-            indices.iter().copied().find(|index| {
-                self.rows.get(*index as usize).is_some_and(|stored| {
-                    stored.schema == schema && self.record_matches(stored, row)
-                })
-            })
-        }) {
+        if let Some(index) = self.find_index(row, schema, hash) {
             return Ok(ModelRowId {
                 owner: self.owner,
                 index,
@@ -297,6 +297,27 @@ impl ModelRowArena {
         Ok(ModelRowId {
             owner: self.owner,
             index,
+        })
+    }
+
+    /// Find an equal row using this owner's existing schema-aware index.
+    #[implements("FR-1097-AC-7")]
+    pub fn find(&self, row: RowRef<'_>) -> Result<Option<ModelRowId>, ModelRowError> {
+        row.check_publication()?;
+        let index = self.find_index(row, row.schema(), self.row_hash(row));
+        Ok(index.map(|index| ModelRowId {
+            owner: self.owner,
+            index,
+        }))
+    }
+
+    fn find_index(&self, row: RowRef<'_>, schema: RowSchema, hash: u64) -> Option<u64> {
+        self.buckets.get(&hash).and_then(|indices| {
+            indices.iter().copied().find(|index| {
+                self.rows.get(*index as usize).is_some_and(|stored| {
+                    stored.schema == schema && self.record_matches(stored, row)
+                })
+            })
         })
     }
 

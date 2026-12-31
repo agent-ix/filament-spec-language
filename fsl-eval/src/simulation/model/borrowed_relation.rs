@@ -4,6 +4,7 @@
 
 mod bind;
 mod canonical;
+pub use canonical::CanonicalKeyProjection;
 pub mod compiled_rows;
 mod conditions;
 mod general;
@@ -355,6 +356,29 @@ impl BorrowedRelation<'_, '_> {
             observation.row().map_err(observation::read_failure)?,
         )?;
         context.parent_origins = observation.origins.as_ref();
+        Ok(context)
+    }
+
+    /// Build a scoped parent context from a pinned C1 row and the origin-only
+    /// custody retained for that exact discovery.
+    pub fn context_with_origins<'a>(
+        &'a self,
+        parent: NativeParentOrdinal,
+        row: RowRef<'a>,
+        origins: &'a crate::simulation::runtime_contract::RetainedRowOrigins,
+    ) -> Result<ObservationContext<'a>, RowKeyExpansionError> {
+        if origins.relation != self.discovery_key() || !self.admits_row(row) {
+            return Err(stop(BROKEN).into());
+        }
+        let mut context = issue_context(
+            &self.system.observation_owner,
+            self.binding,
+            parent,
+            row,
+            self.system.native_candidate_meter().limit(),
+        )
+        .map_err(RowKeyExpansionError::from)?;
+        context.parent_origins = origins.origins.as_deref();
         Ok(context)
     }
 }

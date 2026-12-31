@@ -723,6 +723,16 @@ pub struct RetainedObservation {
     pub(super) origins: Option<ReferenceOriginIndices>,
 }
 
+/// Producer-issued reference-origin custody without a copied model row.
+///
+/// This token is scoped to one admitted root or successful step and may be
+/// paired with the row retained by a separate C1 owner.
+#[derive(Clone)]
+pub struct RetainedRowOrigins {
+    pub(super) relation: BorrowedRelationKey,
+    pub(super) origins: Option<std::sync::Arc<ReferenceOriginIndices>>,
+}
+
 impl RetainedObservation {
     /// Copy the retained row while sharing the original origin indices.
     pub fn try_clone(&self) -> Result<Self, RowLayoutError> {
@@ -821,6 +831,22 @@ impl<'a> StepRef<'a> {
             row: owner.intern_row(self.post_state)?,
             occurrence: self.occurrence,
             origins: self.origins.cloned(),
+        })
+    }
+
+    /// Retain only this successful step's producer-issued reference origins.
+    pub fn retain_origins(self) -> Result<RetainedRowOrigins, RowLayoutError> {
+        let OccurrenceSource::General {
+            relation,
+            enabled: true,
+            ..
+        } = self.occurrence.0
+        else {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        };
+        Ok(RetainedRowOrigins {
+            relation: BorrowedRelationKey(relation),
+            origins: self.origins.cloned().map(std::sync::Arc::new),
         })
     }
 
