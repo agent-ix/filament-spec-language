@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Request and outcome encoding for the staged packed explorer checkpoint.
+//! Public Analyze command path for the ordered explorer checkpoint.
 
 use std::path::Path;
 
@@ -39,13 +39,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let request = args.next().ok_or("expected the native analyze request")?;
     let mut limits = CommandLimits::analyze();
     limits.set(Setting::EvaluationDeadlineMs, 600_000)?;
-    let result = analyze_with_limits(
-        Path::new(&request),
-        RunLimits::default(),
-        &limits,
-        &mut Linked,
-        &Cancel::new(),
-    )?;
+    let run = || {
+        analyze_with_limits(
+            Path::new(&request),
+            RunLimits::default(),
+            &limits,
+            &mut Linked,
+            &Cancel::new(),
+        )
+    };
+    #[cfg(feature = "engine-probe")]
+    let (result, counts) = fsl_engine_explicit::model_check::probe_ordered_discovery(run);
+    #[cfg(not(feature = "engine-probe"))]
+    let result = run();
+    let result = result?;
+    #[cfg(feature = "engine-probe")]
+    if let Some(counts) = counts {
+        eprintln!(
+            "ordered-discovery states={} positions={} transitions={}",
+            counts.states, counts.positions, counts.transitions,
+        );
+    }
     let (document, _) = result.into_document_and_sources();
     serde_json::to_writer(std::io::stdout().lock(), &document)?;
     println!();
