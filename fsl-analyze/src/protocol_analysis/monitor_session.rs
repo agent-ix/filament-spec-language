@@ -30,10 +30,11 @@ pub struct ProtocolMonitorLimits {
 }
 
 impl Default for ProtocolMonitorLimits {
+    #[implements("FR-895-AC-69")]
     fn default() -> Self {
         Self {
             retained_positions: 1 << 20,
-            observation_input_bytes: 1_048_576,
+            observation_input_bytes: fsl_foundation::setting::DEFAULT_OBSERVATION_INPUT_BYTES,
         }
     }
 }

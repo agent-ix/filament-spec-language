@@ -1,0 +1,18 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "example/measurement/dispatch-frontier";
+
+pre Free using v on M::Dispatch::reserve { self.bay = 0 and requestedBay > 0 }
+post Reserved using v on M::Dispatch::reserve { self.bay = requestedBay }
+
+pre Priority using v on M::Dispatch::reschedule {
+  self.bay >= 1 and self.bay <= 4 and self.rerouteTier = 0 and requestedTier > 0
+}
+post Rescheduled using v on M::Dispatch::reschedule { self.rerouteTier = requestedTier }
+
+pre Occupied using v on M::Dispatch::clearReservation { self.bay > 0 }
+post Released using v on M::Dispatch::clearReservation { self.bay = 0 and self.rerouteTier = 0 }
+
+invariant RetryOwnsBay using v on M::Dispatch at current {
+  self.rerouteTier > 0 implies (self.bay >= 1 and self.bay <= 4)
+}

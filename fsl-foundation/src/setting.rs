@@ -30,6 +30,8 @@ pub const DEFAULT_EMIT_USE_LOCATION_STORAGE: u64 = 16_777_216;
 /// The published per-request projected-node allowance of checked authoring
 /// output admission (FR-255).
 pub const DEFAULT_OUTPUT_PROJECTED_NODES: u64 = 1_048_576;
+/// The published byte ceiling of one observation document (FR-106, FR-255).
+pub const DEFAULT_OBSERVATION_INPUT_BYTES: u64 = 2_097_152;
 /// The published checked-package byte ceiling of every package read (FR-255).
 pub const DEFAULT_I2_INPUT_BYTES: u64 = 16_777_216;
 /// The published strict I2 read heap-byte allowance (FR-255).
@@ -155,7 +157,7 @@ settings! {
     AdmissionPopulationMembers => "admission.population_members", "population admission", NodeCount, Some(100_000);
     AdmissionSteps => "admission.steps", "population admission", StepBudget, Some(16_777_216);
     AdmissionAncestorSteps => "admission.ancestor_steps", "population admission", EdgeCount, Some(16_777_216);
-    ObservationInputBytes => "observation.input_bytes", "observation admission", InputBytes, Some(1_048_576);
+    ObservationInputBytes => "observation.input_bytes", "observation admission", InputBytes, Some(DEFAULT_OBSERVATION_INPUT_BYTES);
     ObservationObjects => "observation.objects", "observation admission", NodeCount, Some(10_000);
     ObservationValues => "observation.values", "observation admission", NodeCount, Some(100_000);
     DependencyLibraries => "dependency.libraries", "S4 source resolution", NodeCount, Some(4096);
@@ -687,7 +689,7 @@ mod tests {
             ("admission.population_members", Some(100000)),
             ("admission.steps", Some(16777216)),
             ("admission.ancestor_steps", Some(16777216)),
-            ("observation.input_bytes", Some(1048576)),
+            ("observation.input_bytes", Some(2097152)),
             ("observation.objects", Some(10000)),
             ("observation.values", Some(100000)),
             ("dependency.libraries", Some(4096)),

@@ -1,0 +1,12 @@
+language "ix:native" edition "1-draft";
+profile w = "filament.temporal.timestamped-event.finite-window/v1";
+
+record Reading { temperature: Int[-500, 500]; }
+
+temporal KeepsCool using w over (r: Reading) clock "log-ms" on each (a: Reading) {
+  always[0,0] holds(r.temperature <= 80)
+}
+
+temporal SensorRange using w over (r: Reading) clock "log-ms" on each (a: Reading) {
+  always[0,0] holds(r.temperature >= -400)
+}

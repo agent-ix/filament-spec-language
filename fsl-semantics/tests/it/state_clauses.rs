@@ -3689,24 +3689,24 @@ fn tc465_row1_missing_document_is_incomplete() {
     );
 }
 
-/// Row 2 (check 1.2): a snapshot of 1 MiB + 1 byte.
+/// Row 2 (check 1.2): a snapshot of 2 MiB + 1 byte.
 #[trace("TC-465", "FR-106-AC-3")]
 #[trace("TC-720", "FR-255-AC-1")]
 #[test]
 fn tc465_row2_oversized_document_refuses_input_bytes_exceeded() {
+    const LIMIT: usize = 2_097_152;
     let document = tc465_document();
     let result = run_tc465_current(&document, |value| {
-        value["padding"] = json!("x".repeat(1_048_576));
+        value["padding"] = json!("");
+        let padded_size = LIMIT + 1 - value.to_string().len();
+        value["padding"] = json!("x".repeat(padded_size));
     });
     let record = assert_tc465_refused(result, "stage_limit_exceeded", "input-bytes-exceeded");
     assert_eq!(
         record.fields.get("setting").map(String::as_str),
         Some("observation.input_bytes")
     );
-    assert_eq!(
-        record.fields.get("bound").map(String::as_str),
-        Some("1048576")
-    );
+    assert_eq!(record.fields.get("bound"), Some(&LIMIT.to_string()));
 }
 
 /// FR-261 B4, FR-255: `objects_per_document` is charged as the reader walks

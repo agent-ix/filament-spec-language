@@ -754,3 +754,30 @@ Save the gate decision alongside the declaration, requests and referenced
 inputs, and raw campaign reports in the run's immutable artifact store. The
 decision records the SHA-256 digests of the declaration and each report it
 read, including failed rows.
+
+### Field workload inputs
+
+Build `fsl-bench-field-inputs` from this revision and give it a new directory.
+It writes the public request packages under that directory, with relative
+paths to the authored source and generated documents. These are deterministic
+synthetic workloads with the same inputs on every host.
+
+| Row | Public invocation | Expected ordinary result |
+| --- | --- | --- |
+| Warehouse catalog | `fsl run <dir>/warehouse-catalog/run.json --format json` | The rule holds for `bin-00-000`. Admission validates 4,048 storage bins in 32 uneven aisles, two references per bin, and one dispatch desk. The rule follows the adjacent and backup links. |
+| Dispatch frontier | `fsl analyze <dir>/dispatch-frontier/analyze.json --format json` | `RetryOwnsBay` is proved by complete exploration of 433 states and 864 transitions. One parent reserves any of 384 bays. Only four bays can reschedule, each to 12 distinct retry tiers. |
+| Cold-chain log | `fsl run <dir>/cold-chain/monitor.json --format json` | Check all 2,016 five-minute readings, report four missing-valuation gaps and first reject `KeepsCool` at position 1,548. `SensorRange` is indeterminate. Exit 10 reports the expected violation. |
+
+The catalog snapshot is 1,456,711 bytes. Its SHA-256 is
+`d16e575a749988de55625e40f4f9fceb0c3cf712cb8448299e12ee3569aab71e`.
+The byte ceiling is 2 MiB per
+observation document. The fixture uses the ordinary object and value bounds.
+`warehouse-catalog/analyze.json` also supplies a full-catalog exploration
+probe. Report its disposition separately from the snapshot admission row.
+
+The monitor log uses tenths of a degree Celsius and marks valuations missing
+at positions 383, 384, 981 and 1,620. A 20-minute temperature excursion starts
+at position 1,548. The log terminates after a closed watermark at 604,500,000
+ms. Run and Monitor output keep these results separate from Analyze route
+receipts. For an Analyze scorecard row, retain the executed route sidecar
+when the Driver provides it.

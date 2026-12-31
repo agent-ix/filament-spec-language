@@ -1,0 +1,19 @@
+language "ix:native" edition "1-draft";
+domain "example/measurement/warehouse-catalog";
+
+object Bin {
+  aisle: Int[0, 31];
+  binCapacity: Int[1, 9];
+  adjacent: Bin;
+  backup: Bin;
+}
+
+object Dispatch {
+  front: Bin;
+  active: Boolean;
+  operation startDispatch() modifies self.active;
+  operation stopDispatch() modifies self.active;
+}
+
+population bins: Bin;
+population dispatches: Dispatch;

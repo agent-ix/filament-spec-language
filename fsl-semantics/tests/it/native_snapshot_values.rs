@@ -1727,7 +1727,7 @@ fn the_document_edge_refuses_before_any_value_is_read() {
             (Code::InvalidRuntimeInput, "invalid-value")
         );
     }
-    let huge = text.replace("\"ready\"", &format!("\"{}\"", "a".repeat(1_048_576)));
+    let huge = text.replace("\"ready\"", &format!("\"{}\"", "a".repeat(2_097_152)));
     let Err(AdmissionFailure::Refused(record)) = admit_bytes(huge.into_bytes()) else {
         panic!("a refusal");
     };
@@ -2156,7 +2156,7 @@ fn the_document_edge_refuses_a_title_before_any_value_is_read() {
             (Code::InvalidRuntimeInput, "invalid-value")
         );
     }
-    let huge = text_of.replace("\"Ready\"", &format!("\"{}\"", "a".repeat(1_048_576)));
+    let huge = text_of.replace("\"Ready\"", &format!("\"{}\"", "a".repeat(2_097_152)));
     let Err(AdmissionFailure::Refused(record)) = admit_bytes(huge.into_bytes()) else {
         panic!("a refusal");
     };

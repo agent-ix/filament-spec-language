@@ -116,7 +116,7 @@ pub struct ClauseFacts {
 /// any depth is read under its byte, object and value limits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ObservationLimits {
-    /// The document byte ceiling, `observation.input_bytes` (default 1 MiB).
+    /// The document byte ceiling, `observation.input_bytes` (default 2 MiB).
     pub document_bytes: u64,
     /// The objects-per-document ceiling, `observation.objects` (default
     /// 10,000).
@@ -182,9 +182,10 @@ pub struct OutOfRange {
 }
 
 impl Default for ObservationLimits {
+    #[implements("NFR-141-AC-34")]
     fn default() -> Self {
         Self {
-            document_bytes: 1_048_576,
+            document_bytes: fsl_foundation::setting::DEFAULT_OBSERVATION_INPUT_BYTES,
             objects_per_document: 10_000,
             values_per_document: 100_000,
             post_state: PostStateRange::Refuse,

@@ -1,0 +1,11 @@
+language "ix:native" edition "1-draft";
+domain "example/measurement/dispatch-frontier";
+
+object Dispatch {
+  bay: Int[0, 384];
+  rerouteTier: Int[0, 12];
+  operation reserve(requestedBay: Int[0, 384]) modifies self.bay;
+  operation reschedule(requestedTier: Int[0, 12]) modifies self.rerouteTier;
+  operation clearReservation() modifies self.bay, self.rerouteTier;
+}
+population dispatches: Dispatch;

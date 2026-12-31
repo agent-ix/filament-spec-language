@@ -1,0 +1,21 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {"source": {
+      "file": "program.fsl", "authority": "example",
+      "identity": "measurement:dispatch-frontier:rules", "document": "DispatchRules",
+      "formal_revision": 1
+    }},
+    "models": [{"format": "native-model-unit/1", "source": {
+      "file": "model.fsl", "authority": "example",
+      "identity": "measurement:dispatch-frontier:domain", "document": "DispatchDomain",
+      "formal_revision": 1
+    }}],
+    "documents": [{"file": "initial.json"}],
+    "subject": {
+      "initial_states": [{"authority": "example", "identity": "ix://example/measurement/dispatch-frontier/initial"}],
+      "universes": [{"authority": "example", "identity": "ix://example/measurement/dispatch-frontier/initial"}]
+    },
+    "items": [{"claim": "RetryOwnsBay"}]
+  }
+}

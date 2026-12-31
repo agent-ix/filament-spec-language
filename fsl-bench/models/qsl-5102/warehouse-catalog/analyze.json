@@ -1,0 +1,21 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {"source": {
+      "file": "program.fsl", "authority": "example",
+      "identity": "measurement:warehouse-catalog:rules", "document": "WarehouseRules",
+      "formal_revision": 1
+    }},
+    "models": [{"format": "native-model-unit/1", "source": {
+      "file": "model.fsl", "authority": "example",
+      "identity": "measurement:warehouse-catalog:domain", "document": "WarehouseDomain",
+      "formal_revision": 1
+    }}],
+    "documents": [{"file": "initial.json"}],
+    "subject": {
+      "initial_states": [{"authority": "example", "identity": "ix://example/measurement/warehouse-catalog/initial"}],
+      "universes": [{"authority": "example", "identity": "ix://example/measurement/warehouse-catalog/initial"}]
+    },
+    "items": [{"claim": "RoutedBins"}]
+  }
+}
