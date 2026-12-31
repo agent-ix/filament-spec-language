@@ -154,7 +154,7 @@ pub(crate) fn copy_step(
             draw.iter()
                 .map(|value| {
                     value
-                        .checked_copy(bounds, storage)
+                        .checked_copy(bounds)
                         .expect("the drawn value copies within fixture limits")
                 })
                 .collect()
@@ -241,6 +241,5 @@ fn copy_reference(
         storage,
     )
     .expect("the fixture object identifier fits the route bounds");
-    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
-        .expect("the fixture reference fits the route bounds")
+    filament_exact::ObjectReference::construct(universe, object_type, object)
 }

@@ -629,10 +629,7 @@ pub(crate) fn reference(
         universe,
         effective,
         ObjectId::construct(object.to_owned(), context.bounds(), context.storage()).expect("an id"),
-        context.bounds(),
-        context.storage(),
     )
-    .expect("the reference fits")
 }
 
 /// The `value` of the counter `object` at `state`.

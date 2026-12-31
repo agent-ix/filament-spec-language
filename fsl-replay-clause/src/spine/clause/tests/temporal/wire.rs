@@ -161,8 +161,7 @@ fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let limits = WireLimits::new(fixture.bounds(), fixture.storage());
     let node = fixture_node(1);
     let location = |role, ordinal| {
-        Location::construct(node.clone(), fixture_origin(role, ordinal), fixture.bounds(), fixture.storage())
-            .unwrap()
+        Location::construct(node.clone(), fixture_origin(role, ordinal))
     };
     let mut expected = StopRecord::named_limit(
         StopCause::SearchLimit,

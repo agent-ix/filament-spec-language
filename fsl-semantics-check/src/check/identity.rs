@@ -829,13 +829,12 @@ mod tests {
         assert_eq!(rank_of(shape, &closed_id), Some(1));
         let member = |variant: filament_exact::VariantId, rank: u32| {
             Value::Enum(
-                filament_exact::EnumMember::construct(variant, rank, bounds(), storage())
-                    .expect("within the fixture limits"),
+                filament_exact::EnumMember::construct(variant, rank),
             )
         };
         let admits = |value: &Value| {
             converted
-                .admits(value, bounds(), storage())
+                .admits(value, bounds())
                 .expect("within the fixture limits")
         };
         assert!(admits(&member(active_id.clone(), 0)));

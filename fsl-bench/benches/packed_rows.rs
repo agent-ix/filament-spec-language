@@ -172,6 +172,7 @@ fn measured_production_rows(
 ) -> (Vec<(usize, usize)>, Vec<Vec<u8>>) {
     let storage = route::root(bounds);
     let mut states = Vec::new();
+    let mut arena = ModelRowArena::new();
     let mut estimates = Vec::new();
     estimates
         .try_reserve_exact(count)
@@ -191,12 +192,17 @@ fn measured_production_rows(
                 .with_row_bytes(<[u8]>::to_vec)
                 .expect("packed row remains live"),
         );
-        states.push(packed);
+        states.push(
+            packed
+                .with_row_view(|row| arena.intern(row))
+                .unwrap()
+                .unwrap(),
+        );
         estimates.push((
-            layout.estimated_row_storage_bytes(),
+            arena.retained_capacity_bytes(),
             states
                 .capacity()
-                .saturating_mul(std::mem::size_of::<PackedModelState>()),
+                .saturating_mul(std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>()),
         ));
     }
     (estimates, row_bytes)
@@ -305,19 +311,26 @@ fn dense_assigned_id(rows: &[Vec<u8>]) -> (usize, usize) {
 }
 
 fn sparse_full_key(rows: &[Vec<u8>]) -> (usize, usize) {
-    let arena = ModelRowArena::new();
+    use fsl_eval_kernel::row_view::{RowRef, RowSchema};
+    let width = rows.first().map_or(0, Vec::len);
+    let schema = RowSchema::try_new(width, width * 8).unwrap();
+    let mut arena = ModelRowArena::new();
     let ids = rows
         .iter()
-        .map(|row| arena.intern(row).expect("row intern succeeds"))
+        .map(|row| {
+            arena
+                .intern(RowRef::try_from_bytes(row, schema).unwrap())
+                .expect("row intern succeeds")
+        })
         .collect::<Vec<_>>();
     let hits = rows
         .iter()
-        .filter(|row| arena.contains(row).is_ok_and(|present| present))
+        .filter(|row| arena.contains(RowRef::try_from_bytes(row, schema).unwrap()))
         .count();
     assert_eq!(hits, rows.len());
     // Read actual arena capacities and retained payload sizes; include the
     // separate occurrence-to-row handle vector retained by the caller.
-    let estimate = arena.estimated_resident_bytes()
+    let estimate = arena.retained_capacity_bytes()
         + ids.capacity() * std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>();
     (hits, estimate)
 }

@@ -168,7 +168,7 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
         assert!(equal(&kernel, &fixture::tree(10_000)));
         let context = FixtureContext::new();
         let copied = kernel
-            .checked_copy(context.bounds(), context.storage())
+            .checked_copy(context.bounds())
             .expect("the fixture value copies within bounds");
         assert!(equal(&kernel, &copied));
 

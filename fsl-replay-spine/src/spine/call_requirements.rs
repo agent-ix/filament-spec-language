@@ -462,10 +462,7 @@ mod tests {
         let population = |fill| {
             let id = PopulationId::construct(
                 crate::fixture_node(fill),
-                exec.bounds(),
-                exec.storage().budget(),
-            )
-            .expect("a fixture population id is well formed");
+            );
             Value::Population(id)
         };
         assert!(same_value(&population(1), &population(1), &exec).unwrap());

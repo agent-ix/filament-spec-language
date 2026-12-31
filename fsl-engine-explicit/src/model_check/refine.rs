@@ -1099,8 +1099,6 @@ impl Run<'_, '_> {
         at: usize,
         use_state: impl FnOnce(&ModelSimState) -> R,
     ) -> R {
-        #[cfg(feature = "test-support")]
-        fsl_eval::simulation::model::record_native_product_state(&self.nodes[at].state);
         use_state(&self.nodes[at].state)
     }
 
@@ -3048,8 +3046,8 @@ impl Run<'_, '_> {
         for (_, key, transition, state) in edges {
             let (state, candidate) = state.split();
             #[cfg(feature = "test-support")]
-            fsl_eval::simulation::model::record_product_charge(
-                fsl_eval::simulation::model::ProductRouteCharge::Transition(self.transitions),
+            fsl_eval::simulation::model::record_product_boundary(
+                fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(self.transitions),
             );
             if self.transitions >= self.limits.limits.max_transitions {
                 return Err(Self::stopped(

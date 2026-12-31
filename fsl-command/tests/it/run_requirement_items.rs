@@ -650,7 +650,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                                 .iter()
                                 .map(|value| {
                                     value
-                                        .checked_copy(fixture.bounds(), fixture.storage())
+                                        .checked_copy(fixture.bounds())
                                         .expect("the fixture provider's assignment fits")
                                 })
                                 .collect(),

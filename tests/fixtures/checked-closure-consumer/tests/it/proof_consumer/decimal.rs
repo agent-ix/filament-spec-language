@@ -28,7 +28,7 @@ fn evaluate(
                 let index = parameters.iter().position(|parameter| {
                 matches!(parameter, CheckedTerm::Reference { target } if target == binding.target())
             }).expect("the original binding is in the source parameter list");
-                Eval::Val(values[index].checked_copy(bounds, storage).unwrap(), ())
+                Eval::Val(values[index].checked_copy(bounds).unwrap(), ())
             },
             |site, observation| {
                 observed.push((site, observation));

@@ -848,10 +848,7 @@ impl World {
             effective,
             filament_exact::ObjectId::construct(key.to_owned(), ctx.bounds(), ctx.builder())
                 .unwrap_or_else(|stop| std::panic::panic_any(stop)),
-            ctx.bounds(),
-            ctx.builder(),
         )
-        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     }
 
     /// The model system over the world's universe.

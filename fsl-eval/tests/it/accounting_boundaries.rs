@@ -565,7 +565,7 @@ fn a_hundred_thousand_record_deep_input_completes_on_a_512_kib_stack() {
             deep = link(filament_exact::FieldValue::Present(deep));
         }
         let copy = deep
-            .checked_copy(&bounds, &storage)
+            .checked_copy(&bounds)
             .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let first = call(&package, "head_above", vec![copy], route::LIMITS);
         assert!(

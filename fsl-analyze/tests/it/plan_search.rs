@@ -374,7 +374,7 @@ fn copy_arguments(arguments: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Valu
     for argument in arguments {
         retained.push(
             argument
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(|stop| RuleStop::from_stop(ctx, stop))?,
         );
     }
@@ -2938,7 +2938,7 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
     let mut historical = None;
     system.visit_plan_candidates(&initial,&native_order(&system,&["choose"]),&mut |event| {
         if let Event::Completed { arguments, .. }=event {
-            if matches!(&arguments[0],Value::Reference(reference) if reference.object().as_str()=="n2") { historical=Some(arguments[0].checked_copy(fixture_bounds(), fixture_storage()).unwrap()); }
+            if matches!(&arguments[0],Value::Reference(reference) if reference.object().as_str()=="n2") { historical=Some(arguments[0].checked_copy(fixture_bounds()).unwrap()); }
         }
         Control::Continue
     },&mut TestRoot::new().exec()).unwrap();

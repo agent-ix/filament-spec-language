@@ -52,6 +52,6 @@ pub fn copy_values(
 ) -> Result<Vec<Value>, Stop> {
     values
         .iter()
-        .map(|value| value.checked_copy(bounds, storage))
+        .map(|value| value.checked_copy(bounds))
         .collect()
 }

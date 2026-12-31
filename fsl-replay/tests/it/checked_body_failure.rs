@@ -429,7 +429,7 @@ fn run(fixture: &Fixture, action: Action) -> Result<Evaluation, CallFailure> {
             &fixture.selection,
             vec![fixture
                 .argument
-                .checked_copy(fixture_bounds(), fixture_storage())
+                .checked_copy(fixture_bounds())
                 .expect("the argument copies")],
             &environment,
             ctx.exec_mut(),

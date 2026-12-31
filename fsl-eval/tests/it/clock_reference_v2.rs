@@ -663,8 +663,7 @@ fn assert_value(actual: &Value, expected: &Value) {
         filament_exact::compare_keys_bounded(
             actual,
             expected,
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES)
+            &route::bounds()
         ),
         Ok(Some(std::cmp::Ordering::Equal)),
         "actual {actual:?}; expected {expected:?}"
@@ -726,6 +725,7 @@ fn assert_producer_clause(
             },
             ObservationLimits::default(),
             &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("raw clause admission retains explicit owner population");
         assert!(

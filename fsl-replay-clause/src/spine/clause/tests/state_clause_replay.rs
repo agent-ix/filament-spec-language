@@ -95,10 +95,7 @@ fn next_ordinal(occurrence: &OccurrenceKey) -> OccurrenceKey {
         filament_exact::Origin::construct(
             origin.role().clone(),
             origin.ordinal() + 1,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("the next occurrence origin is admitted"),
+        ),
     )
 }
 

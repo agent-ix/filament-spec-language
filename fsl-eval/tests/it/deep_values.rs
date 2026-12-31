@@ -250,7 +250,7 @@ pub(super) fn a_100_000_long_list_evaluates_compares_clones_and_drops() {
         assert_eq!(chain_length(&value), DEPTH);
         let cloned = value.route_copy();
         assert!(matches!(
-            filament_exact::planned_equality(&value, &cloned, &bounds, &storage),
+            filament_exact::planned_equality(&value, &cloned, &bounds),
             Outcome::Completed(true)
         ));
         // A list one link shorter is not equal: the comparison is not
@@ -261,7 +261,7 @@ pub(super) fn a_100_000_long_list_evaluates_compares_clones_and_drops() {
             panic!("the shorter list evaluates");
         };
         assert!(matches!(
-            filament_exact::planned_equality(&value, &shorter, &bounds, &storage),
+            filament_exact::planned_equality(&value, &shorter, &bounds),
             Outcome::Completed(false)
         ));
         drop(cloned);

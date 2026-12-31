@@ -850,14 +850,7 @@ pub(super) mod fixture {
                 item.storage(),
             ))
             .expect("a fixture object identity");
-        item.kernel(filament_exact::ObjectReference::construct(
-            universe,
-            effective,
-            object,
-            item.bounds(),
-            item.storage(),
-        ))
-        .expect("a fixture object reference")
+        filament_exact::ObjectReference::construct(universe, effective, object)
     }
 
     /// A leaked item no scenario exhausts, stopped only by `cancel`.

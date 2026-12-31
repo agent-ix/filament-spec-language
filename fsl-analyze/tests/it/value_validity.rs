@@ -422,7 +422,7 @@ fn copy_assignment(assignment: &[Value]) -> Vec<Value> {
         .iter()
         .map(|value| {
             value
-                .checked_copy(fixture_bounds(), fixture_storage())
+                .checked_copy(fixture_bounds())
                 .expect("bounded fixture assignment")
         })
         .collect()

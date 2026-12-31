@@ -1216,10 +1216,7 @@ fn check_state_graph_library(cases: &[Case]) {
                     universe,
                     object_type,
                     object,
-                    exec.bounds(),
-                    exec.builder(),
                 )
-                .expect("the bounded instance reference copies")
             }),
                 },
                 certificate,

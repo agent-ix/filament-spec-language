@@ -67,10 +67,7 @@ fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> Negotiate
     let origin = filament_exact::Origin::construct(
         role,
         node.claim().ordinal(),
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("fixture claim origin copies within bounds");
+    );
     let candidate = Candidate::new(BackendId::new(backend));
     NegotiatedItem {
         item: ClaimItem {

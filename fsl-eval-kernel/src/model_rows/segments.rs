@@ -125,7 +125,17 @@ impl ModelRowArena {
     fn append_contents(&mut self, row: RowRef<'_>) -> Result<SegmentSlice, ModelRowError> {
         for ordinal in 0..row.payload_count() {
             let location = self.intern_value(row.payload_value(ordinal)?)?;
-            self.payloads.push(location);
+            let bindings = row.payload_clocks(ordinal)?;
+            let mut clocks = Vec::new();
+            clocks
+                .try_reserve_exact(bindings.len())
+                .map_err(|_| ModelRowError::Allocation)?;
+            clocks.extend_from_slice(bindings);
+            self.payloads.push(crate::row_view::PayloadEntry {
+                location,
+                schema: Some(row.schema_id()),
+                clocks,
+            });
         }
         self.append_bytes(row.bytes())
     }

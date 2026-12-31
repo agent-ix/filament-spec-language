@@ -135,10 +135,7 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
         let origin = filament_exact::Origin::construct(
             role,
             occurrence.origin().ordinal(),
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("the requirement origin copies within fixture bounds");
+        );
         filament_semantic_value::provenance::OccurrenceKey::new(
             fsl_foundation::node_wire::node_key_from_view(
                 occurrence.node().view(),

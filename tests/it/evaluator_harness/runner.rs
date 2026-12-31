@@ -165,7 +165,7 @@ fn copy_arguments(
         .iter()
         .map(|argument| {
             argument
-                .checked_copy(bounds, storage)
+                .checked_copy(bounds)
                 .map_err(|stop| NoRecord {
                     reason: format!("an admitted argument remains bounded: {stop:?}"),
                 })

@@ -6740,8 +6740,8 @@ where
                     .into_iter();
                 for (order, key, transition, state, permutation) in steps {
                     #[cfg(feature = "test-support")]
-                    fsl_eval::simulation::model::record_product_charge(
-                        fsl_eval::simulation::model::ProductRouteCharge::Transition(self.edges),
+                    fsl_eval::simulation::model::record_product_boundary(
+                        fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(self.edges),
                     );
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(

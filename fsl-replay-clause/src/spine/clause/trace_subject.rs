@@ -877,7 +877,6 @@ mod tests {
                 value
                     .checked_copy(
                         fsl_replay_base::test_support::fixture_bounds(),
-                        fsl_replay_base::test_support::fixture_storage(),
                     )
                     .expect("the fixture value copies within its bounds")
             })

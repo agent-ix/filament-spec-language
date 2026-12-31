@@ -1908,7 +1908,7 @@ fn e31_uuid_and_timestamp_never_compare_with_another_kind() {
         (native_timestamp("0"), native_uuid(NATIVE_UUID)),
     ] {
         assert_eq!(
-            filament_exact::planned_equality(&left, &right, &bounds(), &storage()),
+            filament_exact::planned_equality(&left, &right, &bounds()),
             Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(invariant.clone())))
         );
     }

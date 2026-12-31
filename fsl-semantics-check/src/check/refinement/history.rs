@@ -593,9 +593,7 @@ mod stack_safe_history_tests {
                 Ok(Value::Enum(EnumMember::construct(
                     variant.clone(),
                     rank,
-                    bounds,
-                    storage,
-                )?))
+                )))
             }
             (HistoryLiteralForm::Integer(integer), ValueType::Int(_)) => {
                 Ok(Value::Integer(integer.to_integer(bounds, storage)?))
@@ -737,7 +735,7 @@ mod stack_safe_history_tests {
         use crate::check::test_exact::{bounds, storage};
         match (new, old) {
             (Ok(new), Ok(old)) => matches!(
-                filament_exact::member_equal(new, old, bounds(), storage()),
+                filament_exact::member_equal(new, old, bounds()),
                 filament_exact::Outcome::Completed(true)
             ),
             (Err(new), Err(old)) => format!("{new:?}") == format!("{old:?}"),

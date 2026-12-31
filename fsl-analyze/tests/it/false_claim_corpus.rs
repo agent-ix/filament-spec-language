@@ -528,7 +528,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         graph,
         "toss",
         "b",
-        &[receiver.checked_copy(fixture_bounds(), fixture_storage())
+        &[receiver.checked_copy(fixture_bounds())
             .expect("the fixture receiver is admitted"), Value::Integer(Integer::zero())],
         states.iter().map(|state| state.try_copy().expect("the finite state is admitted")).collect(),
     )
@@ -1174,7 +1174,7 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
         graph,
         "toss",
         "b",
-        &[receiver.checked_copy(fixture_bounds(), fixture_storage())
+        &[receiver.checked_copy(fixture_bounds())
             .expect("the fixture receiver is admitted"), Value::Integer(Integer::zero())],
         states.iter().map(|state| state.try_copy().expect("the finite state is admitted")).collect(),
     )

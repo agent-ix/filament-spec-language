@@ -162,10 +162,7 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                     Role::construct("claim".to_owned(), fixture_bounds(), fixture_storage())
                         .unwrap(),
                     named.occurrence,
-                    fixture_bounds(),
-                    fixture_storage(),
-                )
-                .unwrap(),
+                ),
             );
             let clause = input
                 .temporal_run_clause(&claim, 100_000, fixture_bounds(), fixture_storage())

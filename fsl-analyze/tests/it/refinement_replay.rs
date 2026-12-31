@@ -1082,7 +1082,6 @@ fn tuple_reference_refinement_settles_with_its_mapped_components() {
                             [&ring_key(package, field_key)],
                         &expected,
                         exec.bounds(),
-                        exec.builder(),
                     ),
                     filament_exact::Outcome::Completed(true)
                 ));
@@ -1172,7 +1171,6 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                             [&ring_key(package, field_key)],
                         &expected,
                         exec.bounds(),
-                        exec.builder(),
                     ),
                     filament_exact::Outcome::Completed(true)
                 ));

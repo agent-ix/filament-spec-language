@@ -187,7 +187,7 @@ pub fn copied(arguments: &[Value]) -> Vec<Value> {
         .iter()
         .map(|argument| {
             argument
-                .checked_copy(&FIXTURES.bounds, &FIXTURES.storage)
+                .checked_copy(&FIXTURES.bounds)
                 .expect("an argument copies")
         })
         .collect()
@@ -253,7 +253,7 @@ impl std::fmt::Display for Rendered {
 /// of another kind, or an equality that stops, is not.
 pub fn same_value(left: &Value, right: &Value) -> bool {
     matches!(
-        planned_equality(left, right, &FIXTURES.bounds, &FIXTURES.storage),
+        planned_equality(left, right, &FIXTURES.bounds),
         Outcome::Completed(true)
     )
 }

@@ -422,8 +422,7 @@ fn aot_reader_child_preserves_malformed_conversion_reason() {
         &storage,
     )
     .expect("function declaration role");
-    let origin = Origin::construct(role, function.declaration.ordinal, &value_bounds, &storage)
-        .expect("function declaration origin");
+    let origin = Origin::construct(role, function.declaration.ordinal);
     let occurrence = OccurrenceKey::new(node, origin);
     let input = ReaderInput::new(
         read.canonical_binding(),
@@ -1033,8 +1032,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         &storage,
     )
     .expect("declaration role");
-    let origin = Origin::construct(role, function.declaration.ordinal, &value_bounds, &storage)
-        .expect("declaration origin");
+    let origin = Origin::construct(role, function.declaration.ordinal);
     let occurrence = OccurrenceKey::new(key, origin);
     let prepare = PrepareLimits::default();
     let cancel = Cancel::new();

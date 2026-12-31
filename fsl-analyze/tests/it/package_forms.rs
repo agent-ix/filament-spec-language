@@ -586,13 +586,12 @@ fn copy_reference(reference: &filament_exact::ObjectReference) -> filament_exact
         storage,
     )
     .expect("the fixture object identity fits route bounds");
-    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
-        .expect("the fixture object reference fits route bounds")
+    filament_exact::ObjectReference::construct(universe, object_type, object)
 }
 
 fn copy_value(value: &Value) -> Value {
     value
-        .checked_copy(fixture_bounds(), fixture_storage())
+        .checked_copy(fixture_bounds())
         .expect("bounded fixture value")
 }
 

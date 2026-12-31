@@ -264,7 +264,7 @@ fn original_timestamp_equality_matches_native_nanoseconds() {
         "0",
         "1",
         |value, bounds, storage| {
-            Value::Timestamp(Timestamp::from_canonical_text(value, bounds, storage).unwrap())
+            Value::Timestamp(Timestamp::from_canonical_text(value, bounds).unwrap())
         },
     );
 }

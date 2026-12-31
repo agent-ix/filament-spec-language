@@ -176,6 +176,7 @@ impl ExactSizeIterator for RowTiles<'_> {}
 
 #[derive(Debug)]
 struct RowRecord {
+    issued: bool,
     schema: RowSchema,
     header: crate::row_view::SegmentSlice,
     payload_start: usize,
@@ -192,7 +193,7 @@ pub struct ModelRowArena {
     rows: Vec<RowRecord>,
     segments: Vec<Vec<u8>>,
     values: segments::ValueIndex,
-    payloads: Vec<crate::row_view::SegmentSlice>,
+    payloads: Vec<crate::row_view::PayloadEntry>,
     buckets: HashMap<u64, Vec<u64>>,
     hash: fn(&[u8]) -> u64,
 }
@@ -283,6 +284,7 @@ impl ModelRowArena {
         };
         let header = self.append_row(row)?;
         self.rows.push(RowRecord {
+            issued: row.issued_by_layout(),
             schema,
             header,
             payload_start,
@@ -323,7 +325,7 @@ impl ModelRowArena {
             self.owner,
             &self.segments,
             payloads,
-            true,
+            record.issued,
         )
         .map_err(Into::into)
     }
@@ -411,10 +413,13 @@ impl ModelRowArena {
                         .saturating_mul(std::mem::size_of::<u64>()),
                 )
             }))
+            .saturating_add(self.payloads.iter().fold(0usize, |n, entry| {
+                n.saturating_add(entry.clock_capacity_bytes())
+            }))
             .saturating_add(
                 self.payloads
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<crate::row_view::SegmentSlice>()),
+                    .saturating_mul(std::mem::size_of::<crate::row_view::PayloadEntry>()),
             )
     }
 
@@ -444,6 +449,7 @@ impl ModelRowArena {
         };
         payloads.iter().enumerate().all(|(ordinal, stored)| {
             stored
+                .location
                 .resolve(self.owner, &self.segments)
                 .is_ok_and(|bytes| row.payload_at(ordinal) == Ok(bytes))
         })

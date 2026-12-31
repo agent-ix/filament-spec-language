@@ -87,8 +87,7 @@ fn copied_origin(origin: &filament_exact::Origin) -> filament_exact::Origin {
     let storage = fsl_replay_base::test_support::fixture_storage();
     let role = filament_exact::Role::construct(origin.role().as_str().to_owned(), bounds, storage)
         .expect("fixture occurrence role copies within its bounds");
-    filament_exact::Origin::construct(role, origin.ordinal(), bounds, storage)
-        .expect("fixture occurrence copies within its bounds")
+    filament_exact::Origin::construct(role, origin.ordinal())
 }
 
 fn fixture_option_type(payload: filament_exact::ValueType) -> filament_exact::ValueType {
@@ -4281,10 +4280,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
                 filament_exact::EnumMember::construct(
                     variant(9),
                     1,
-                    fixture.bounds(),
-                    fixture.storage(),
-                )
-                .expect("fixture enum member admits"),
+                ),
             ),
         ),
         (
@@ -4352,10 +4348,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
                     object_type,
                     ObjectId::construct("root".to_owned(), fixture.bounds(), fixture.storage())
                         .expect("fixture object id admits"),
-                    fixture.bounds(),
-                    fixture.storage(),
-                )
-                .expect("fixture reference admits"),
+                ),
             ),
         ),
     ];
@@ -4778,10 +4771,7 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         crate::fixture_ids::effective(3),
         filament_exact::ObjectId::construct(long, fixture.bounds(), fixture.storage())
             .expect("the long fixture identity is admitted"),
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the long fixture reference is admitted");
+    );
     let mut object_record = all_below_record(&unit);
     object_record.value_path.subject = ValuePathSubject::Object(object);
     for record in [text_record, object_record] {

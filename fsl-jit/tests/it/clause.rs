@@ -344,13 +344,11 @@ fn navigation_observations_with_levels_and_parent(
         )?;
         let universe = UniverseId::construct(root, ctx.bounds(), ctx.builder())?;
         let reference = |object_type: &EffectiveId, name: &str| {
-            ObjectReference::construct(
+            Ok::<_, filament_exact::Stop>(ObjectReference::construct(
                 universe.clone(),
                 object_type.clone(),
                 ObjectId::construct(name.to_owned(), ctx.bounds(), ctx.builder())?,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+            ))
         };
         let levels = match filament_exact::form(
             &filament_exact::CollectionType::new(
@@ -442,7 +440,7 @@ fn navigation_observations_with_levels_and_parent(
     .expect("relationship extents are admitted");
     let parent_levels = with_parent.then(|| {
         levels
-            .checked_copy(&bounds, crate::common::fixture_storage())
+            .checked_copy(&bounds)
             .expect("parent levels copy within the fixture budget")
     });
     let mut objects = vec![
@@ -663,13 +661,11 @@ fn reach_observations(package: &CheckedPackage, cycle: bool) -> AdmittedObservat
         )?;
         let universe = UniverseId::construct(root, ctx.bounds(), ctx.builder())?;
         let reference = |name: &str| {
-            ObjectReference::construct(
+            Ok::<_, filament_exact::Stop>(ObjectReference::construct(
                 universe.clone(),
                 node_type.clone(),
                 ObjectId::construct(name.to_owned(), ctx.bounds(), ctx.builder())?,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+            ))
         };
         Ok::<_, filament_exact::Stop>((reference("first")?, reference("second")?))
     })
@@ -1631,13 +1627,11 @@ fn compare_population_rows(body: &str, complete: bool, rows: usize) {
         let make_reference = |position: usize| {
             let object =
                 ObjectId::construct(format!("p{position:06}"), ctx.bounds(), ctx.builder())?;
-            ObjectReference::construct(
+            Ok::<_, filament_exact::Stop>(ObjectReference::construct(
                 universe.clone(),
                 object_type.clone(),
                 object,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+            ))
         };
         let clause_identity = fsl_foundation::node_wire::node_key_from_view(
             clause.identity().view(),

@@ -200,10 +200,7 @@ fn population(seed: u8) -> filament_exact::PopulationId {
     let exec = crate::route::route_exec(&bounds);
     filament_exact::PopulationId::construct(
         crate::spine::fixture_ids::node(seed),
-        exec.bounds(),
-        exec.storage().budget(),
     )
-    .expect("a fixture population id is well formed")
 }
 
 fn call(function: &str, arguments: Vec<CallArgument>) -> Call {

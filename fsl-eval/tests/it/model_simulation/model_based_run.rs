@@ -1630,7 +1630,7 @@ fn root_admission_disagreement_is_a_failed_result_record() {
         ) -> Result<bool, filament_exact::Stop> {
             Ok(
                 matches!(value, Value::Integer(value) if value == &filament_exact::Integer::from(7_i64))
-                    || value_type.admits(value, bounds, storage)?,
+                    || value_type.admits(value, bounds)?,
             )
         }
 
@@ -1641,7 +1641,7 @@ fn root_admission_disagreement_is_a_failed_result_record() {
             bounds: &filament_exact::Bounds,
             storage: &filament_exact::StorageBudget,
         ) -> Result<bool, filament_exact::Stop> {
-            value_type.admits(value, bounds, storage)
+            value_type.admits(value, bounds)
         }
     }
 

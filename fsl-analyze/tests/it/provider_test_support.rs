@@ -17,7 +17,7 @@ pub(crate) fn copy_verdict(verdict: &ProviderVerdict) -> ProviderVerdict {
             counterexample: counterexample
                 .iter()
                 .map(|value| {
-                    value.checked_copy(fixture_bounds(), fixture_storage())
+                    value.checked_copy(fixture_bounds())
                         .expect("the fixture assignment fits")
                 })
                 .collect(),

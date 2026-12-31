@@ -1903,7 +1903,7 @@ mod option_tag_tests {
             inner: Box::new(bool_domain.clone()),
             depth: 1,
         };
-        let clause = |source_domain, expression, result_domain| NativeClause {
+        let clause = |source_domain: NativeValueDomain, expression, result_domain| NativeClause {
             name: "option rank operation".to_owned(),
             identity: node_key("option-rank-operation"),
             locus: locus.clone(),

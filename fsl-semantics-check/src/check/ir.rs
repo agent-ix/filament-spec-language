@@ -706,7 +706,7 @@ mod tests {
             .expect("the payload fits its type")
         };
         let same = |left: &CheckedLiteral, right: &CheckedLiteral| {
-            left.equals(right, bounds(), storage())
+            left.equals(right, bounds())
                 .expect("within the fixture limits")
         };
         let no_key = |literal: &CheckedLiteral| {
@@ -738,10 +738,7 @@ mod tests {
                         0,
                     )
                     .expect("a fixture key"),
-                    bounds(),
-                    storage(),
-                )
-                .expect("a fixture population"),
+                ),
             )
         };
         let one = CheckedLiteral(population(1));

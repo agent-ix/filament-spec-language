@@ -8,7 +8,7 @@ use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError};
 use fsl_eval_kernel::row_view::{RowBuffer, RowField, RowReadError, ValueRef, ValueSelector};
 use ix_trace_rs::trace;
 
-fn first_state(system: &ModelSystem<'_>) -> fsl_eval::simulation::model::ModelSimState {
+fn initial_model_state(system: &ModelSystem<'_>) -> fsl_eval::simulation::model::ModelSimState {
     system
         .initial_states(&route::root(&route::bounds()))
         .expect("the fixture's initial state is admitted")
@@ -123,8 +123,8 @@ fn equal_models_reject_foreign_row_and_field_handles() {
     );
     assert_ne!(first_layout.schema(), second_layout.schema());
 
-    let first_state = first_state(&first_system);
-    let second_state = first_state(&second_system);
+    let first_state = initial_model_state(&first_system);
+    let second_state = initial_model_state(&second_system);
     let mut first_bytes = RowBuffer::new();
     let mut second_bytes = RowBuffer::new();
     first_layout
@@ -275,11 +275,15 @@ fn unequal_layouts_with_equal_byte_length_reject_foreign_rows() {
     let mut bytes = RowBuffer::new();
     let mut second_bytes = RowBuffer::new();
     first_layout
-        .encode(&first_state(&first_system), &mut bytes, &route::bounds())
+        .encode(
+            &initial_model_state(&first_system),
+            &mut bytes,
+            &route::bounds(),
+        )
         .expect("first row encodes");
     second_layout
         .encode(
-            &first_state(&second_system),
+            &initial_model_state(&second_system),
             &mut second_bytes,
             &route::bounds(),
         )
@@ -320,7 +324,7 @@ fn ordinary_collection_model_encodes_and_visits_compound_values() {
     );
     let system = system(&world, vec![snapshot], &["c1"]);
     let layout = prepared_layout(&system);
-    let state = first_state(&system);
+    let state = initial_model_state(&system);
     let field = field_view(&layout, &world, "levels");
     let mut bytes = RowBuffer::new();
     layout
@@ -331,7 +335,10 @@ fn ordinary_collection_model_encodes_and_visits_compound_values() {
         .expect("the encoded collection row validates");
     assert!(matches!(
         layout.read(row, &field).expect("the collection reads"),
-        ValueRef::Set(_)
+        ValueRef::Collection {
+            kind: filament_exact::CollectionKind::Set,
+            length: 2
+        }
     ));
 
     let mut children = Vec::new();
@@ -361,7 +368,7 @@ fn ordinary_reference_model_encodes_a_checked_target() {
     );
     let system = system(&world, vec![snapshot], &["c1", "c2"]);
     let layout = prepared_layout(&system);
-    let state = first_state(&system);
+    let state = initial_model_state(&system);
     let field = field_view(&layout, &world, "next");
     let mut bytes = RowBuffer::new();
     layout
@@ -375,7 +382,7 @@ fn ordinary_reference_model_encodes_a_checked_target() {
     else {
         panic!("the reference is exposed as a canonical reference value");
     };
-    assert_eq!(reference_bytes, b"c2");
+    assert_eq!(reference_bytes.object(), "c2");
 }
 
 #[test]
@@ -388,7 +395,7 @@ fn ordinary_enum_model_reads_the_checked_variant_ordinal() {
     let field = field_view(&layout, &world, "mode");
     let mut bytes = RowBuffer::new();
     layout
-        .encode(&first_state(&system), &mut bytes, &route::bounds())
+        .encode(&initial_model_state(&system), &mut bytes, &route::bounds())
         .expect("enum row encodes");
     let row = bytes
         .try_row(layout.schema())
@@ -411,7 +418,7 @@ fn ordinary_exact_integer_model_retains_unbounded_integer_payload() {
     let snapshot = store_counter_snapshot(&mut world, "row-exact-integer", object);
     let system = system(&world, vec![snapshot], &["c1"]);
     let layout = prepared_layout(&system);
-    let state = first_state(&system);
+    let state = initial_model_state(&system);
     let field = field_view(&layout, &world, "id");
     let mut bytes = RowBuffer::new();
     layout
@@ -454,14 +461,14 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
     let mut second_bytes = RowBuffer::new();
     first_layout
         .encode(
-            &first_state(&first_system),
+            &initial_model_state(&first_system),
             &mut first_bytes,
             &route::bounds(),
         )
         .expect("first record row encodes");
     second_layout
         .encode(
-            &first_state(&second_system),
+            &initial_model_state(&second_system),
             &mut second_bytes,
             &route::bounds(),
         )
@@ -490,6 +497,13 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
             ValueRef::Integer(b"0"),
             ValueRef::Bool(true),
         ]
+    );
+    assert_eq!(
+        first_children
+            .iter()
+            .map(|child| child.member.unwrap().name())
+            .collect::<Vec<_>>(),
+        ["left", "right", "active"]
     );
     let ValueSelector::Field(foreign_nested_field) = first_children[0].selector else {
         panic!("record members use schema-bound field selectors");
@@ -572,21 +586,21 @@ fn retained_row_ids_are_owner_scoped_and_compare_semantically() {
     let mut unequal_buffer = RowBuffer::new();
     first_layout
         .encode(
-            &first_state(&first_system),
+            &initial_model_state(&first_system),
             &mut first_buffer,
             &route::bounds(),
         )
         .expect("first prepared model encodes its row");
     second_layout
         .encode(
-            &first_state(&second_system),
+            &initial_model_state(&second_system),
             &mut second_buffer,
             &route::bounds(),
         )
         .expect("second prepared model encodes its row");
     unequal_layout
         .encode(
-            &first_state(&unequal_system),
+            &initial_model_state(&unequal_system),
             &mut unequal_buffer,
             &route::bounds(),
         )
@@ -678,14 +692,14 @@ fn indirect_payload_locations_cannot_cross_row_buffer_owners() {
     let mut second_bytes = RowBuffer::new();
     first_layout
         .encode(
-            &first_state(&first_system),
+            &initial_model_state(&first_system),
             &mut first_bytes,
             &route::bounds(),
         )
         .expect("first dynamic row encodes");
     second_layout
         .encode(
-            &first_state(&second_system),
+            &initial_model_state(&second_system),
             &mut second_bytes,
             &route::bounds(),
         )
@@ -704,8 +718,8 @@ fn indirect_payload_locations_cannot_cross_row_buffer_owners() {
         .payload_locator(0)
         .expect("the second row carries a dynamic payload");
     assert_eq!(
-        first_location.segment.index(),
-        second_location.segment.index()
+        first_location.segment().index(),
+        second_location.segment().index()
     );
     assert_eq!(
         first_row
@@ -753,21 +767,21 @@ fn equivalent_rows_compare_equal_and_unequal_indirect_values() {
     let mut different_bytes = RowBuffer::new();
     first_layout
         .encode(
-            &first_state(&first_system),
+            &initial_model_state(&first_system),
             &mut first_bytes,
             &route::bounds(),
         )
         .expect("first exact row encodes");
     equal_layout
         .encode(
-            &first_state(&equal_system),
+            &initial_model_state(&equal_system),
             &mut equal_bytes,
             &route::bounds(),
         )
         .expect("equal exact row encodes");
     different_layout
         .encode(
-            &first_state(&different_system),
+            &initial_model_state(&different_system),
             &mut different_bytes,
             &route::bounds(),
         )
@@ -785,24 +799,24 @@ fn equivalent_rows_compare_equal_and_unequal_indirect_values() {
         first_row
             .payload_locator(0)
             .expect("first row has local payload zero")
-            .segment
+            .segment()
             .index(),
         equal_row
             .payload_locator(0)
             .expect("equal row has local payload zero")
-            .segment
+            .segment()
             .index()
     );
     assert_eq!(
         first_row
             .payload_locator(0)
             .expect("first row has local payload zero")
-            .segment
+            .segment()
             .index(),
         different_row
             .payload_locator(0)
             .expect("different row has local payload zero")
-            .segment
+            .segment()
             .index()
     );
 
@@ -836,7 +850,7 @@ fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
     object["fields"]["id"] = json!({"integer": exact_integer});
     let snapshot = store_counter_snapshot(&mut world, "row-exact-add", object);
     let system = system(&world, vec![snapshot], &["c1"]);
-    let state = first_state(&system);
+    let state = initial_model_state(&system);
     let expansion = system
         .successors(&state, &mut route::root(&route::bounds()))
         .expect("the authored exact increment action evaluates");

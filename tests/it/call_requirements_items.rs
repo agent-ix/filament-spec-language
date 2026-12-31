@@ -1213,7 +1213,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         )
         .expect("the fixture function name is an identifier");
         let input = empty
-            .checked_copy(value_fixture.bounds(), value_fixture.storage())
+            .checked_copy(value_fixture.bounds())
             .expect("the empty sequence copies within fixture bounds");
         let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
             fsl_eval::value::CheckedPackageEvaluation::call(
@@ -1358,7 +1358,7 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
             checked.package().call(
                 &name,
                 vec![input
-                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .checked_copy(fixture.bounds())
                     .expect("fixture input copies within bounds")],
                 &ObjectEnvironment::default(),
                 ctx,
@@ -1537,7 +1537,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         .expect("the declared sequence type builds within fixture bounds");
     assert!(
         !declared_type
-            .admits(&invalid_last_value, fixture.bounds(), fixture.storage())
+            .admits(&invalid_last_value, fixture.bounds())
             .expect("sequence admission completes within fixture bounds"),
         "the final occurrence is outside the declared scalar bound"
     );

@@ -7010,8 +7010,7 @@ mod tests {
             ctx.builder(),
         )
         .expect("a variant has a name");
-        let enum_member = EnumMember::construct(variant, 1, ctx.bounds(), ctx.builder())
-            .expect("the enum member is admitted");
+        let enum_member = EnumMember::construct(variant, 1);
         let decimal = Decimal::from_coefficient(
             Integer::from(-1250_i64),
             2,
@@ -7022,7 +7021,7 @@ mod tests {
             Value::Enum(enum_member),
             Value::Decimal(decimal),
             Value::Timestamp(
-                Timestamp::from_canonical_text("1700000000000000123", ctx.bounds(), ctx.builder())
+                Timestamp::from_canonical_text("1700000000000000123", ctx.bounds())
                     .expect("canonical"),
             ),
             Value::Boolean(true),

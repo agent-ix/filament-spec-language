@@ -1110,10 +1110,7 @@ mod tests {
                 universe.clone(),
                 object_type.clone(),
                 object,
-                &bounds,
-                &storage,
-            )
-            .expect("a test reference"),
+            ),
         )
     }
 

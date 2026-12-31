@@ -514,9 +514,7 @@ impl ReplayProbeArtifact {
                 .map_err(|error| format!("rebuild replay probe qualified name: {error:?}"))?;
         let role = filament_exact::Role::construct(self.occurrence.role, &bounds, &storage)
             .map_err(|stop| format!("rebuild replay occurrence role: {stop:?}"))?;
-        let origin =
-            filament_exact::Origin::construct(role, self.occurrence.ordinal, &bounds, &storage)
-                .map_err(|stop| format!("rebuild replay occurrence origin: {stop:?}"))?;
+        let origin = filament_exact::Origin::construct(role, self.occurrence.ordinal);
         let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             self.occurrence
                 .node

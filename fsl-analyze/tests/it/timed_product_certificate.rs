@@ -92,8 +92,7 @@ pub(super) fn copy_object_reference(
         storage,
     )
     .unwrap_or_else(|stop| std::panic::panic_any(stop));
-    ObjectReference::construct(universe, object_type, object, bounds, storage)
-        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+    ObjectReference::construct(universe, object_type, object)
 }
 
 fn copy_identity_text(

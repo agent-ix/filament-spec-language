@@ -142,10 +142,7 @@ fn with_clockless_subject(
         Origin::construct(
             Role::construct("claim".to_owned(), fixture_bounds(), fixture_storage()).unwrap(),
             named.occurrence,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .unwrap(),
+        ),
     );
     let simulation = world.concrete_request();
     let subject = CheckedSubject {

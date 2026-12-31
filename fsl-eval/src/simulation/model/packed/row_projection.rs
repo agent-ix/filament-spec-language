@@ -47,14 +47,14 @@ impl PackedLayout {
 }
 
 /// Consume canonical writer output against borrowed chunks of another key.
-struct CanonicalKeyMatch<'key, I> {
+pub(super) struct CanonicalKeyMatch<'key, I> {
     chunks: I,
     remaining: &'key [u8],
     equal: bool,
 }
 
 impl<'key, I: Iterator<Item = &'key [u8]>> CanonicalKeyMatch<'key, I> {
-    fn new(chunks: I) -> Self {
+    pub(super) fn new(chunks: I) -> Self {
         Self {
             chunks,
             remaining: &[],
@@ -62,7 +62,7 @@ impl<'key, I: Iterator<Item = &'key [u8]>> CanonicalKeyMatch<'key, I> {
         }
     }
 
-    fn finish(mut self) -> bool {
+    pub(super) fn finish(mut self) -> bool {
         self.equal && self.remaining.is_empty() && self.chunks.all(<[u8]>::is_empty)
     }
 }

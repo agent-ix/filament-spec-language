@@ -114,7 +114,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         .iter()
         .map(|value| {
             value
-                .checked_copy(fixture_bounds(), fixture_storage())
+                .checked_copy(fixture_bounds())
                 .expect("a draw copies within fixture limits")
         })
         .collect::<Vec<_>>();

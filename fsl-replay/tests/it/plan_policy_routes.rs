@@ -314,8 +314,7 @@ fn check_event_window_routes(
             .expect("the exact emitted policy declaration");
         let role = Role::construct("claim".to_owned(), &bounds, &storage)
             .expect("the claim role admits");
-        let origin = Origin::construct(role, row.occurrence, &bounds, &storage)
-            .expect("the original claim occurrence admits");
+        let origin = Origin::construct(role, row.occurrence);
         let occurrence = OccurrenceKey::new(key, origin);
         let package_policies = [(&row.declaration, occurrence)];
         let package_selection = PlanCertificateSelection::Package {

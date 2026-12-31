@@ -88,7 +88,7 @@ fn option_of(payload: ValueType) -> ValueType {
 }
 
 fn admits(value_type: &ValueType, value: &Value) -> bool {
-    built(value_type.admits(value, &bounds(), &storage()))
+    built(value_type.admits(value, &bounds()))
 }
 
 /// The environment over `composites` and `objects`.

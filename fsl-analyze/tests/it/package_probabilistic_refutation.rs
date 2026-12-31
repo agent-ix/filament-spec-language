@@ -49,8 +49,7 @@ fn copy_reference(reference: &filament_exact::ObjectReference) -> filament_exact
         storage,
     )
     .expect("the fixture object identity fits route bounds");
-    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
-        .expect("the fixture object reference fits route bounds")
+    filament_exact::ObjectReference::construct(universe, object_type, object)
 }
 
 /// EN-5 refutes 99/100 because the exact probability is 391/400. Its

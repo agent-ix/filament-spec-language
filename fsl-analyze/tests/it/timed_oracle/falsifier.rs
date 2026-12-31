@@ -234,7 +234,7 @@ fn copy_rewards(rewards: &[(Identifier, Value)]) -> Vec<(Identifier, Value)> {
             (
                 name.clone(),
                 value
-                    .checked_copy(fixture_bounds(), fixture_storage())
+                    .checked_copy(fixture_bounds())
                     .expect("fixture reward fits"),
             )
         })

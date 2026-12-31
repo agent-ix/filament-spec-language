@@ -76,8 +76,73 @@ struct PackedSchema {
     model_owner: Arc<()>,
 }
 
+#[derive(Default)]
+struct EncodedPayload {
+    bytes: Vec<u8>,
+    clocks: Vec<(usize, filament_exact::UniverseId)>,
+}
+
+impl EncodedPayload {
+    #[implements("FR-1097-AC-7")]
+    fn append_child(
+        &mut self,
+        child: Self,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let allocation = |_| RowLayoutError::new(RowLayoutErrorCode::Allocation);
+        let length = u64::try_from(child.bytes.len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        self.bytes
+            .try_reserve(child.bytes.len().saturating_add(8))
+            .map_err(allocation)?;
+        self.clocks
+            .try_reserve(child.clocks.len())
+            .map_err(allocation)?;
+        self.bytes.extend_from_slice(&length.to_le_bytes());
+        let start = self.bytes.len();
+        self.bytes.extend_from_slice(&child.bytes);
+        self.clocks.extend(
+            child
+                .clocks
+                .into_iter()
+                .map(|(offset, id)| (start + offset, id)),
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ClockLoans<'a> {
+    root: &'a [u8],
+    clocks: &'a [(usize, filament_exact::UniverseId)],
+}
+
+impl<'a> ClockLoans<'a> {
+    #[implements("FR-1097-AC-7")]
+    fn resolve(self, payload: &[u8], identity: &[u8]) -> Option<&'a filament_exact::UniverseId> {
+        let offset = payload
+            .as_ptr()
+            .addr()
+            .checked_sub(self.root.as_ptr().addr())?;
+        let index = self
+            .clocks
+            .binary_search_by_key(&offset, |(offset, _)| *offset)
+            .ok()?;
+        let universe = &self.clocks[index].1;
+        let mut comparison = row_projection::CanonicalKeyMatch::new(std::iter::once(identity));
+        let mut writer = filament_canonical::Writer::new(
+            &mut comparison,
+            filament_canonical::Limits::new(identity.len().try_into().ok()?),
+        );
+        fsl_foundation::node_wire::encode_node_key(universe.root_type(), &mut writer).ok()?;
+        writer.finish().ok()?;
+        comparison.finish().then_some(universe)
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 struct PreparedReferenceUniverse {
+    declared: EffectiveId,
     target: EffectiveId,
     root: ReferenceUniverseRoot,
     bytes: Vec<u8>,
@@ -90,6 +155,7 @@ impl PreparedReferenceUniverse {
     ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
         let root = reference.universe().root_type();
         Ok(Self {
+            declared: reference.object_type().clone(),
             target: reference.object_type().clone(),
             root: ReferenceUniverseRoot::Admitted(root.clone()),
             bytes: PackedLayout::node_identity_bytes(root, bounds)?,
@@ -1132,7 +1198,7 @@ fn checked_type_owner_facts(
                     .root_types
                     .first()
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                if let Some(existing) = references.iter().find(|known| &known.target == target) {
+                if let Some(existing) = references.iter().find(|known| &known.declared == target) {
                     if !matches!(&existing.root, ReferenceUniverseRoot::Model(known) if known == root.original())
                     {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
@@ -1150,10 +1216,48 @@ fn checked_type_owner_facts(
                         .try_reserve(1)
                         .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                     references.push(PreparedReferenceUniverse {
+                        declared: target.clone(),
                         target: target.clone(),
                         root: ReferenceUniverseRoot::Model(root.original().clone()),
                         bytes,
                     });
+                    for candidate in system.types.object_types() {
+                        let actual = candidate.key_ref();
+                        if actual == target
+                            || !system
+                                .types
+                                .conforms_bounded(actual, target, bounds)
+                                .map_err(RowLayoutError::stopped)?
+                        {
+                            continue;
+                        }
+                        let Some(key) = system.declaration_key_of_type(actual) else {
+                            continue;
+                        };
+                        let Some((effective, actual_universe)) =
+                            system.model.reference_components(&key)
+                        else {
+                            continue;
+                        };
+                        if effective != actual || actual_universe != universe {
+                            continue;
+                        }
+                        references
+                            .try_reserve(1)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                        references.push(PreparedReferenceUniverse {
+                            declared: target.clone(),
+                            target: actual.clone(),
+                            root: ReferenceUniverseRoot::Model(root.original().clone()),
+                            bytes: PackedLayout::model_universe_identity_bytes(
+                                universe.identity_view().map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?,
+                                root.original(),
+                                bounds,
+                            )?,
+                        });
+                    }
                 }
             }
             ValueType::Composite(key) if !visited.contains(key) => {
@@ -1668,6 +1772,7 @@ impl PackedLayout {
         Ok((cursor, identity))
     }
 
+    #[cfg(test)]
     fn payload_for_value(
         &self,
         value: &Value,
@@ -1675,24 +1780,36 @@ impl PackedLayout {
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
         self.payload_for_value_in_context(value, field_ordinal, bounds, false)
+            .map(|encoded| encoded.bytes)
     }
 
+    #[implements("FR-1097-AC-6", "FR-1097-AC-7")]
     fn payload_for_typed_value(
         &self,
         value: &Value,
         value_type: &ValueType,
         field_ordinal: u32,
         bounds: &Bounds,
-    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+    ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
         let admitted = value_type
             .admits(value, bounds)
             .map_err(RowLayoutError::stopped)?;
-        if !admitted {
+        // Exact checks limits even when the effective type differs. Only the
+        // model's prepared conformance relation can authorize that difference.
+        let conforms = match (value_type, value) {
+            (ValueType::Reference(target), Value::Reference(reference)) if !admitted => {
+                self.schema.reference_universes.iter().any(|known| {
+                    &known.declared == target && &known.target == reference.object_type()
+                })
+            }
+            _ => admitted,
+        };
+        if !conforms {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
         }
-        self.payload_for_value(value, field_ordinal, bounds)
+        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
     }
 
     fn payload_for_value_in_context(
@@ -1701,7 +1818,7 @@ impl PackedLayout {
         field_ordinal: u32,
         bounds: &Bounds,
         normalize_decimal: bool,
-    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+    ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
         bounds
@@ -1750,20 +1867,6 @@ impl PackedLayout {
                     needed: filament_exact::Needed::Exact(bytes),
                 }));
             }
-            let scalars = u64::try_from(text.chars().count()).map_err(|_| {
-                RowLayoutError::stopped(Stop::ValueLimit {
-                    limit: filament_exact::LimitKind::TextScalars,
-                    bound: limits.text_scalars,
-                    needed: filament_exact::Needed::Unrepresentable,
-                })
-            })?;
-            if scalars > limits.text_scalars {
-                return Err(RowLayoutError::stopped(Stop::ValueLimit {
-                    limit: filament_exact::LimitKind::TextScalars,
-                    bound: limits.text_scalars,
-                    needed: filament_exact::Needed::Exact(scalars),
-                }));
-            }
             Ok(())
         }
 
@@ -1793,36 +1896,36 @@ impl PackedLayout {
             sized(bytes, &identity)
         }
 
-        let mut bytes = Vec::new();
-        append(&mut bytes, &field_ordinal.to_le_bytes())?;
+        let mut encoded = EncodedPayload::default();
+        append(&mut encoded.bytes, &field_ordinal.to_le_bytes())?;
         match value {
             Value::Boolean(value) => {
-                byte(&mut bytes, 1)?;
-                byte(&mut bytes, u8::from(*value))?;
+                byte(&mut encoded.bytes, 1)?;
+                byte(&mut encoded.bytes, u8::from(*value))?;
             }
             Value::Float(value) => {
-                byte(&mut bytes, 2)?;
+                byte(&mut encoded.bytes, 2)?;
                 match value.width() {
                     IeeeWidth::Binary32 => {
-                        byte(&mut bytes, 4)?;
+                        byte(&mut encoded.bytes, 4)?;
                         let bits = u32::try_from(value.bits())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                        append(&mut bytes, &bits.to_le_bytes())?;
+                        append(&mut encoded.bytes, &bits.to_le_bytes())?;
                     }
                     IeeeWidth::Binary64 => {
-                        byte(&mut bytes, 8)?;
-                        append(&mut bytes, &value.bits().to_le_bytes())?;
+                        byte(&mut encoded.bytes, 8)?;
+                        append(&mut encoded.bytes, &value.bits().to_le_bytes())?;
                     }
                 }
             }
             Value::Integer(value) => {
-                byte(&mut bytes, 3)?;
-                integer(&mut bytes, value, bounds)?;
+                byte(&mut encoded.bytes, 3)?;
+                integer(&mut encoded.bytes, value, bounds)?;
             }
             Value::Rational(value) => {
-                byte(&mut bytes, 4)?;
-                integer(&mut bytes, value.numerator(), bounds)?;
-                integer(&mut bytes, value.denominator(), bounds)?;
+                byte(&mut encoded.bytes, 4)?;
+                integer(&mut encoded.bytes, value.numerator(), bounds)?;
+                integer(&mut encoded.bytes, value.denominator(), bounds)?;
             }
             Value::Decimal(value) => {
                 let representation = if normalize_decimal {
@@ -1830,94 +1933,87 @@ impl PackedLayout {
                 } else {
                     value.representation()
                 };
-                byte(&mut bytes, 5)?;
-                integer(&mut bytes, representation.coefficient(), bounds)?;
-                append(&mut bytes, &representation.scale().to_le_bytes())?;
+                byte(&mut encoded.bytes, 5)?;
+                integer(&mut encoded.bytes, representation.coefficient(), bounds)?;
+                append(&mut encoded.bytes, &representation.scale().to_le_bytes())?;
             }
             Value::Quantity(value) => {
-                byte(&mut bytes, 6)?;
-                integer(&mut bytes, value.magnitude().numerator(), bounds)?;
-                integer(&mut bytes, value.magnitude().denominator(), bounds)?;
-                match value.unit().declared_key() {
-                    Some(unit) => {
-                        byte(&mut bytes, 0)?;
-                        node(&mut bytes, unit, bounds)?;
-                    }
-                    None => {
-                        byte(&mut bytes, 1)?;
-                        let terms = value.unit().compound_terms().ok_or_else(|| {
-                            RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
-                        })?;
-                        let count = u64::try_from(terms.len())
-                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                        append(&mut bytes, &count.to_le_bytes())?;
-                        for (unit, exponent) in terms {
-                            node(&mut bytes, unit, bounds)?;
-                            integer(&mut bytes, exponent, bounds)?;
-                        }
-                    }
-                }
+                byte(&mut encoded.bytes, 6)?;
+                integer(&mut encoded.bytes, value.magnitude().numerator(), bounds)?;
+                integer(&mut encoded.bytes, value.magnitude().denominator(), bounds)?;
+                // The checked dynamic descriptor owns the exact UnitId. The
+                // type admission above has already matched the value's unit;
+                // retaining it again in payload bytes would erase the typed
+                // loan at read time and duplicate the same identity.
             }
             Value::Text(value) => {
-                check_text_bounds(bounds, value.retained())?;
-                byte(&mut bytes, 7)?;
-                sized(&mut bytes, value.retained().as_bytes())?;
+                // Exact admission measures the source and normalized text separately.
+                byte(&mut encoded.bytes, 7)?;
+                sized(&mut encoded.bytes, value.retained().as_bytes())?;
             }
             Value::String(value) => {
                 check_text_bounds(bounds, value.as_str())?;
-                byte(&mut bytes, 8)?;
-                sized(&mut bytes, value.as_str().as_bytes())?;
+                byte(&mut encoded.bytes, 8)?;
+                sized(&mut encoded.bytes, value.as_str().as_bytes())?;
             }
             Value::Bytes(value) => {
-                byte(&mut bytes, 18)?;
-                sized(&mut bytes, value.as_slice())?;
+                byte(&mut encoded.bytes, 18)?;
+                sized(&mut encoded.bytes, value.as_slice())?;
             }
             Value::JsonObject(value) => {
                 check_text_bounds(bounds, value.canonical_text())?;
-                byte(&mut bytes, 19)?;
-                sized(&mut bytes, value.canonical_text().as_bytes())?;
+                byte(&mut encoded.bytes, 19)?;
+                sized(&mut encoded.bytes, value.canonical_text().as_bytes())?;
             }
             Value::ClockReference(value) => {
+                encoded
+                    .clocks
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                encoded.clocks.push((0, value.universe().clone()));
                 check_text_bounds(bounds, value.text())?;
-                byte(&mut bytes, 20)?;
-                node(&mut bytes, value.universe().root_type(), bounds)?;
-                sized(&mut bytes, value.text().as_bytes())?;
+                byte(&mut encoded.bytes, 20)?;
+                node(&mut encoded.bytes, value.universe().root_type(), bounds)?;
+                sized(&mut encoded.bytes, value.text().as_bytes())?;
             }
             Value::Uuid(value) => {
-                byte(&mut bytes, 9)?;
-                append(&mut bytes, &value.octets())?;
+                byte(&mut encoded.bytes, 9)?;
+                append(&mut encoded.bytes, &value.octets())?;
             }
             Value::Timestamp(value) => {
-                byte(&mut bytes, 10)?;
-                append(&mut bytes, &value.nanoseconds().to_le_bytes())?;
+                byte(&mut encoded.bytes, 10)?;
+                append(&mut encoded.bytes, &value.nanoseconds().to_le_bytes())?;
             }
             Value::Enum(value) => {
-                byte(&mut bytes, 11)?;
-                append(&mut bytes, &value.rank().to_le_bytes())?;
+                byte(&mut encoded.bytes, 11)?;
+                append(&mut encoded.bytes, &value.rank().to_le_bytes())?;
                 let family = self
                     .enum_family_bytes(value.variant().owner())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                sized(&mut bytes, &family)?;
-                sized(&mut bytes, value.variant().case().as_bytes())?;
+                sized(&mut encoded.bytes, &family)?;
+                sized(&mut encoded.bytes, value.variant().case().as_bytes())?;
             }
             Value::Reference(value) => {
-                byte(&mut bytes, 12)?;
-                append(&mut bytes, &Self::reference_identity_bytes(value, bounds)?)?;
+                byte(&mut encoded.bytes, 12)?;
+                append(
+                    &mut encoded.bytes,
+                    &Self::reference_identity_bytes(value, bounds)?,
+                )?;
             }
             Value::Option(value) => {
-                byte(&mut bytes, 13)?;
+                byte(&mut encoded.bytes, 13)?;
                 match value.payload() {
                     Some(payload) => {
-                        byte(&mut bytes, 1)?;
+                        byte(&mut encoded.bytes, 1)?;
                         let nested = self.payload_for_value_in_context(
                             payload,
                             field_ordinal,
                             bounds,
                             normalize_decimal,
                         )?;
-                        sized(&mut bytes, &nested)?;
+                        encoded.append_child(nested)?;
                     }
-                    None => byte(&mut bytes, 0)?,
+                    None => byte(&mut encoded.bytes, 0)?,
                 }
             }
             Value::Composite(value) => {
@@ -1936,24 +2032,24 @@ impl PackedLayout {
                                 return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                             }
                         }
-                        byte(&mut bytes, 14)?;
-                        node(&mut bytes, value.declaration(), bounds)?;
+                        byte(&mut encoded.bytes, 14)?;
+                        node(&mut encoded.bytes, value.declaration(), bounds)?;
                         let count = u64::try_from(value.slots().len())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                        append(&mut bytes, &count.to_le_bytes())?;
+                        append(&mut encoded.bytes, &count.to_le_bytes())?;
                         for slot in value.slots() {
                             match slot {
-                                FieldValue::Absent => byte(&mut bytes, 0)?,
-                                FieldValue::Null => byte(&mut bytes, 1)?,
+                                FieldValue::Absent => byte(&mut encoded.bytes, 0)?,
+                                FieldValue::Null => byte(&mut encoded.bytes, 1)?,
                                 FieldValue::Present(payload) => {
-                                    byte(&mut bytes, 2)?;
+                                    byte(&mut encoded.bytes, 2)?;
                                     let nested = self.payload_for_value_in_context(
                                         payload,
                                         field_ordinal,
                                         bounds,
                                         normalize_decimal,
                                     )?;
-                                    sized(&mut bytes, &nested)?;
+                                    encoded.append_child(nested)?;
                                 }
                             }
                         }
@@ -1967,22 +2063,22 @@ impl PackedLayout {
                         {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                         }
-                        byte(&mut bytes, 17)?;
-                        node(&mut bytes, value.declaration(), bounds)?;
+                        byte(&mut encoded.bytes, 17)?;
+                        node(&mut encoded.bytes, value.declaration(), bounds)?;
                         let count = u64::try_from(value.slots().len())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                        append(&mut bytes, &count.to_le_bytes())?;
+                        append(&mut encoded.bytes, &count.to_le_bytes())?;
                         for slot in value.slots() {
                             match slot {
                                 FieldValue::Present(payload) => {
-                                    byte(&mut bytes, 2)?;
+                                    byte(&mut encoded.bytes, 2)?;
                                     let nested = self.payload_for_value_in_context(
                                         payload,
                                         field_ordinal,
                                         bounds,
                                         normalize_decimal,
                                     )?;
-                                    sized(&mut bytes, &nested)?;
+                                    encoded.append_child(nested)?;
                                 }
                                 FieldValue::Absent | FieldValue::Null => {
                                     return Err(RowLayoutError::new(
@@ -1998,8 +2094,8 @@ impl PackedLayout {
                 }
             }
             Value::Union(value) => {
-                byte(&mut bytes, 15)?;
-                node(&mut bytes, value.declaration(), bounds)?;
+                byte(&mut encoded.bytes, 15)?;
+                node(&mut encoded.bytes, value.declaration(), bounds)?;
                 let shape = self
                     .composite_shape(value.declaration())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
@@ -2015,10 +2111,10 @@ impl PackedLayout {
                 }
                 let member_ordinal = u64::try_from(member_ordinal)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                append(&mut bytes, &member_ordinal.to_le_bytes())?;
+                append(&mut encoded.bytes, &member_ordinal.to_le_bytes())?;
                 let count = u64::try_from(value.payload().len())
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                append(&mut bytes, &count.to_le_bytes())?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
                 for payload in value.payload() {
                     let nested = self.payload_for_value_in_context(
                         payload,
@@ -2026,14 +2122,14 @@ impl PackedLayout {
                         bounds,
                         normalize_decimal,
                     )?;
-                    sized(&mut bytes, &nested)?;
+                    encoded.append_child(nested)?;
                 }
             }
             Value::Collection(value) => {
-                byte(&mut bytes, 16)?;
+                byte(&mut encoded.bytes, 16)?;
                 let kind = value.collection_type().kind();
                 byte(
-                    &mut bytes,
+                    &mut encoded.bytes,
                     match kind {
                         CollectionKind::Sequence => 0,
                         CollectionKind::Set => 1,
@@ -2048,7 +2144,7 @@ impl PackedLayout {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                     }
                 }
-                append(&mut bytes, &count.to_le_bytes())?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
                 // The ordinary canonical key normalizes unordered element values.
                 let normalize_elements = normalize_decimal || !kind.is_ordered();
                 for element in value.elements() {
@@ -2058,11 +2154,11 @@ impl PackedLayout {
                         bounds,
                         normalize_elements,
                     )?;
-                    sized(&mut bytes, &nested)?;
+                    encoded.append_child(nested)?;
                 }
             }
             Value::Map(value) => {
-                byte(&mut bytes, 21)?;
+                byte(&mut encoded.bytes, 21)?;
                 let entries = value.entries();
                 if let Some(bound) = value.map_type().bound() {
                     let count = u64::try_from(entries.len())
@@ -2096,7 +2192,7 @@ impl PackedLayout {
                 }
                 let count = u64::try_from(order.len())
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                append(&mut bytes, &count.to_le_bytes())?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
                 for index in order {
                     let (key, value) = &entries[index];
                     let key =
@@ -2107,8 +2203,8 @@ impl PackedLayout {
                         bounds,
                         normalize_decimal,
                     )?;
-                    sized(&mut bytes, &key)?;
-                    sized(&mut bytes, &value)?;
+                    encoded.append_child(key)?;
+                    encoded.append_child(value)?;
                 }
             }
             Value::UnavailableSequenceOccurrence => {
@@ -2118,7 +2214,7 @@ impl PackedLayout {
                 return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
             }
         }
-        Ok(bytes)
+        Ok(encoded)
     }
 
     fn read_u64(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
@@ -2145,6 +2241,7 @@ impl PackedLayout {
         Some(cursor)
     }
 
+    #[implements("FR-1097-AC-7")]
     fn read_reference_payload<'a>(
         &'a self,
         body: &'a [u8],
@@ -2160,27 +2257,31 @@ impl PackedLayout {
             .schema
             .reference_universes
             .iter()
-            .find(|known| &known.target == target && known.bytes.as_slice() == universe)?;
-        let package = Self::read_sized(body, &mut cursor)?;
-        let node = Self::read_sized(body, &mut cursor)?;
-        let original = known.target.original();
-        if package != original.package().as_bytes() || node != original.node().as_bytes() {
-            return None;
-        }
-        let owner_count = usize::try_from(Self::read_u64(body, &mut cursor)?).ok()?;
-        if owner_count != known.target.owner_chain().len() {
-            return None;
-        }
-        for owner in known.target.owner_chain() {
-            let package = Self::read_sized(body, &mut cursor)?;
-            let node = Self::read_sized(body, &mut cursor)?;
-            if package != owner.package().as_bytes() || node != owner.node().as_bytes() {
-                return None;
-            }
-        }
-        if cursor != body.len() {
-            return None;
-        }
+            .filter(|known| &known.declared == target && known.bytes.as_slice() == universe)
+            .find_map(|known| {
+                let mut cursor = cursor;
+                let package = Self::read_sized(body, &mut cursor)?;
+                let node = Self::read_sized(body, &mut cursor)?;
+                let original = known.target.original();
+                if package != original.package().as_bytes() || node != original.node().as_bytes() {
+                    return None;
+                }
+                let owner_count = usize::try_from(Self::read_u64(body, &mut cursor)?).ok()?;
+                if owner_count != known.target.owner_chain().len() {
+                    return None;
+                }
+                for owner in known.target.owner_chain() {
+                    let package = Self::read_sized(body, &mut cursor)?;
+                    let node = Self::read_sized(body, &mut cursor)?;
+                    if package != owner.package().as_bytes() || node != owner.node().as_bytes() {
+                        return None;
+                    }
+                }
+                if cursor != body.len() {
+                    return None;
+                }
+                Some(known)
+            })?;
         let universe = known.root.borrow()?;
         Some(
             self.schema
@@ -2219,8 +2320,9 @@ impl PackedLayout {
 
     fn payload_value<'a>(
         &'a self,
+        loans: ClockLoans<'a>,
         payload: &'a [u8],
-        expected: &ValueType,
+        expected: &'a ValueType,
     ) -> Result<
         fsl_eval_kernel::row_view::ValueRef<'a>,
         super::super::runtime_contract::RowLayoutError,
@@ -2231,7 +2333,7 @@ impl PackedLayout {
         let body = payload.get(4..).ok_or_else(fail)?;
         let (tag, body) = body.split_first().ok_or_else(fail)?;
         match (*tag, expected) {
-            (22, _) if body.is_empty() => Ok(ValueRef::Null),
+            (22, ValueType::Option(_)) if body.is_empty() => Ok(ValueRef::Null),
             (1, ValueType::Boolean) => match body.first() {
                 Some(0) if body.len() == 1 => Ok(ValueRef::Bool(false)),
                 Some(1) if body.len() == 1 => Ok(ValueRef::Bool(true)),
@@ -2273,6 +2375,12 @@ impl PackedLayout {
                 if cursor != body.len() {
                     return Err(fail());
                 }
+                let spelling = std::str::from_utf8(integer).map_err(|_| fail())?;
+                if !canonical_integer_spelling(spelling) {
+                    return Err(fail());
+                }
+                // Exact checked the interval under the writer’s bounds before publication.
+                // Reconstructing an arbitrary-precision integer here would allocate on read.
                 Ok(ValueRef::Integer(integer))
             }
             (4, ValueType::Rational(_)) => {
@@ -2311,10 +2419,19 @@ impl PackedLayout {
                 let mut cursor = 0usize;
                 let numerator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
                 let denominator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                if cursor != body.len() {
+                    return Err(fail());
+                }
+                let unit_identity = match expected {
+                    ValueType::Quantity(unit) => unit,
+                    ValueType::BoundedQuantity(quantity) => quantity.unit(),
+                    ValueType::CarriedQuantity(quantity) => quantity.unit(),
+                    _ => return Err(fail()),
+                };
                 Ok(ValueRef::Quantity {
                     numerator,
                     denominator,
-                    unit_identity: body.get(cursor..).ok_or_else(fail)?,
+                    unit_identity,
                 })
             }
             (7, ValueType::Text(_)) | (8, ValueType::String) => {
@@ -2480,7 +2597,9 @@ impl PackedLayout {
                 }
                 let text = std::str::from_utf8(text).map_err(|_| fail())?;
                 Ok(ValueRef::ClockReference {
-                    universe: body.get(..end).ok_or_else(fail)?,
+                    universe: loans
+                        .resolve(payload, Self::read_sized(body, &mut 0).ok_or_else(fail)?)
+                        .ok_or_else(fail)?,
                     text,
                 })
             }
@@ -2494,9 +2613,10 @@ impl PackedLayout {
 
     fn visit_payload_children<'a>(
         &'a self,
+        loans: ClockLoans<'a>,
         value: fsl_eval_kernel::row_view::ValueRef<'a>,
         encoded: &'a [u8],
-        expected: &ValueType,
+        expected: &'a ValueType,
         path: &[fsl_eval_kernel::row_view::ValueSelector],
         visit: &mut impl FnMut(
             fsl_eval_kernel::row_view::ValueChild<'a>,
@@ -2531,17 +2651,25 @@ impl PackedLayout {
                 if cursor != body.len() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 }
-                let child = self.payload_value(payload, inner.payload())?;
+                let child = self.payload_value(loans, payload, inner.payload())?;
                 let selector = ValueSelector::Payload;
                 if path.is_empty() {
-                    self.validate_payload_tree(payload, inner.payload())?;
+                    self.validate_payload_tree(loans, payload, inner.payload())?;
                     visit(ValueChild {
                         selector,
                         value: child,
+                        member: None,
                         multiplicity: None,
                     })
                 } else if path.first() == Some(&selector) {
-                    self.visit_payload_children(child, payload, inner.payload(), &path[1..], visit)
+                    self.visit_payload_children(
+                        loans,
+                        child,
+                        payload,
+                        inner.payload(),
+                        &path[1..],
+                        visit,
+                    )
                 } else {
                     Err(invalid())
                 }
@@ -2582,8 +2710,11 @@ impl PackedLayout {
                         2 => {
                             let nested =
                                 Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
-                            self.validate_payload_tree(nested, field.value_type())?;
-                            (self.payload_value(nested, field.value_type())?, nested)
+                            self.validate_payload_tree(loans, nested, field.value_type())?;
+                            (
+                                self.payload_value(loans, nested, field.value_type())?,
+                                nested,
+                            )
                         }
                         _ => return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)),
                     };
@@ -2595,10 +2726,12 @@ impl PackedLayout {
                         visit(ValueChild {
                             selector,
                             value: child,
+                            member: Some(field),
                             multiplicity: None,
                         })?;
                     } else if path.first() == Some(&selector) {
                         self.visit_payload_children(
+                            loans,
                             child,
                             child_encoded,
                             field.value_type(),
@@ -2650,18 +2783,26 @@ impl PackedLayout {
                     }
                     cursor = cursor.checked_add(1).ok_or_else(invalid)?;
                     let nested = Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
-                    self.validate_payload_tree(nested, expected)?;
-                    let child = self.payload_value(nested, expected)?;
+                    self.validate_payload_tree(loans, nested, expected)?;
+                    let child = self.payload_value(loans, nested, expected)?;
                     let selector =
                         ValueSelector::Element(u64::try_from(index).map_err(|_| invalid())?);
                     if path.is_empty() {
                         visit(ValueChild {
                             selector,
                             value: child,
+                            member: None,
                             multiplicity: None,
                         })?;
                     } else if path.first() == Some(&selector) {
-                        self.visit_payload_children(child, nested, expected, &path[1..], visit)?;
+                        self.visit_payload_children(
+                            loans,
+                            child,
+                            nested,
+                            expected,
+                            &path[1..],
+                            visit,
+                        )?;
                     }
                 }
                 if cursor != bytes.len() {
@@ -2711,18 +2852,26 @@ impl PackedLayout {
                 }
                 for (index, expected) in positions.iter().enumerate() {
                     let nested = Self::read_sized(payload, &mut cursor).ok_or_else(invalid)?;
-                    self.validate_payload_tree(nested, expected)?;
-                    let child = self.payload_value(nested, expected)?;
+                    self.validate_payload_tree(loans, nested, expected)?;
+                    let child = self.payload_value(loans, nested, expected)?;
                     let selector =
                         ValueSelector::Element(u64::try_from(index).map_err(|_| invalid())?);
                     if path.is_empty() {
                         visit(ValueChild {
                             selector,
                             value: child,
+                            member: None,
                             multiplicity: None,
                         })?;
                     } else if path.first() == Some(&selector) {
-                        self.visit_payload_children(child, nested, expected, &path[1..], visit)?;
+                        self.visit_payload_children(
+                            loans,
+                            child,
+                            nested,
+                            expected,
+                            &path[1..],
+                            visit,
+                        )?;
                     }
                 }
                 if cursor != payload.len() {
@@ -2753,10 +2902,10 @@ impl PackedLayout {
                 for ordinal in 0..count {
                     let key_bytes = Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
                     let value_bytes = Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
-                    let key = self.payload_value(key_bytes, map.key())?;
-                    let value = self.payload_value(value_bytes, map.values())?;
-                    self.validate_payload_tree(key_bytes, map.key())?;
-                    self.validate_payload_tree(value_bytes, map.values())?;
+                    let key = self.payload_value(loans, key_bytes, map.key())?;
+                    let value = self.payload_value(loans, value_bytes, map.values())?;
+                    self.validate_payload_tree(loans, key_bytes, map.key())?;
+                    self.validate_payload_tree(loans, value_bytes, map.values())?;
                     let index = u64::try_from(ordinal).map_err(|_| invalid())?;
                     let key_selector = ValueSelector::Key(index);
                     let value_selector = ValueSelector::Mapped(index);
@@ -2764,17 +2913,27 @@ impl PackedLayout {
                         visit(ValueChild {
                             selector: key_selector,
                             value: key,
+                            member: None,
                             multiplicity: None,
                         })?;
                         visit(ValueChild {
                             selector: value_selector,
                             value,
+                            member: None,
                             multiplicity: None,
                         })?;
                     } else if path.first() == Some(&key_selector) {
-                        self.visit_payload_children(key, key_bytes, map.key(), &path[1..], visit)?;
+                        self.visit_payload_children(
+                            loans,
+                            key,
+                            key_bytes,
+                            map.key(),
+                            &path[1..],
+                            visit,
+                        )?;
                     } else if path.first() == Some(&value_selector) {
                         self.visit_payload_children(
+                            loans,
                             value,
                             value_bytes,
                             map.values(),
@@ -2835,8 +2994,8 @@ impl PackedLayout {
                         usize::try_from(u64::from_le_bytes(length_bytes)).map_err(|_| invalid())?;
                     let end = cursor.checked_add(length).ok_or_else(invalid)?;
                     let nested = bytes.get(cursor..end).ok_or_else(invalid)?;
-                    let child = self.payload_value(nested, collection.element())?;
-                    self.validate_payload_tree(nested, collection.element())?;
+                    let child = self.payload_value(loans, nested, collection.element())?;
+                    self.validate_payload_tree(loans, nested, collection.element())?;
                     let selector =
                         ValueSelector::Element(u64::try_from(ordinal).map_err(|_| invalid())?);
                     let mut multiplicity = 1u64;
@@ -2871,11 +3030,13 @@ impl PackedLayout {
                         visit(ValueChild {
                             selector,
                             value: child,
+                            member: None,
                             multiplicity: child_multiplicity,
                         })?;
                     } else if path.first() == Some(&selector) {
                         selected = true;
                         self.visit_payload_children(
+                            loans,
                             child,
                             nested,
                             collection.element(),
@@ -2901,11 +3062,12 @@ impl PackedLayout {
 
     fn validate_payload_tree(
         &self,
+        loans: ClockLoans<'_>,
         encoded: &[u8],
         expected: &ValueType,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        let value = self.payload_value(encoded, expected)?;
-        self.visit_payload_children(value, encoded, expected, &[], &mut |_| Ok(()))
+        let value = self.payload_value(loans, encoded, expected)?;
+        self.visit_payload_children(loans, value, encoded, expected, &[], &mut |_| Ok(()))
     }
 
     /// Return this layout's fixed canonical row schema.
@@ -3051,7 +3213,7 @@ impl PackedLayout {
                                 let payload_ordinal = u64::try_from(old_ordinal).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?;
-                                let payload = if let Some((_, pending_ordinal)) = changed_payloads
+                                let source = if let Some((_, pending_ordinal)) = changed_payloads
                                     .iter()
                                     .find(|(changed_offset, _)| *changed_offset == value_offset)
                                 {
@@ -3060,14 +3222,28 @@ impl PackedLayout {
                                             RowLayoutErrorCode::InvalidSchema,
                                         ));
                                     }
-                                    pending.payload_at(old_ordinal).map_err(Self::row_error)?
+                                    pending
                                 } else {
-                                    parent.payload_at(old_ordinal).map_err(Self::row_error)?
+                                    parent
                                 };
-                                self.payload_value(payload, value_type)?;
-                                self.validate_payload_tree(payload, value_type)?;
-                                let location =
-                                    canonical.try_push_payload(payload).map_err(|_| {
+                                let payload =
+                                    source.payload_at(old_ordinal).map_err(Self::row_error)?;
+                                let clocks = source
+                                    .payload_clocks(old_ordinal)
+                                    .map_err(Self::row_error)?;
+                                self.validate_payload_tree(
+                                    ClockLoans {
+                                        root: payload,
+                                        clocks,
+                                    },
+                                    payload,
+                                    value_type,
+                                )?;
+                                let location = self
+                                    .schema
+                                    .payload_issuer
+                                    .push_checked_payload(&mut canonical, payload, clocks)
+                                    .map_err(|_| {
                                         RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                     })?;
                                 set_row_bits(
@@ -3296,10 +3472,16 @@ impl PackedLayout {
                                 })?;
                                 let payload =
                                     parent.payload_at(ordinal).map_err(Self::row_error)?;
-                                match self.payload_value(payload, value_type) {
-                                    Ok(_) => {
-                                        self.validate_payload_tree(payload, value_type).is_ok()
-                                    }
+                                let loans = ClockLoans {
+                                    root: payload,
+                                    clocks: parent
+                                        .payload_clocks(ordinal)
+                                        .map_err(Self::row_error)?,
+                                };
+                                match self.payload_value(loans, payload, value_type) {
+                                    Ok(_) => self
+                                        .validate_payload_tree(loans, payload, value_type)
+                                        .is_ok(),
                                     Err(_) => false,
                                 }
                             }
@@ -3607,9 +3789,13 @@ impl PackedLayout {
                                 })?;
                                 let encoded = self
                                     .payload_for_typed_value(value, value_type, ordinal, bounds)?;
-                                let location = out.try_push_payload(&encoded).map_err(|_| {
-                                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
-                                })?;
+                                let location = self
+                                    .schema
+                                    .payload_issuer
+                                    .push_checked_payload(out, &encoded.bytes, &encoded.clocks)
+                                    .map_err(|_| {
+                                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                    })?;
                                 changed_payloads.push((payload_offset, location.segment().index()));
                                 set_row_bits(
                                     &mut bytes,
@@ -5074,6 +5260,7 @@ impl PackedLayout {
                     visit(ValueChild {
                         selector: ValueSelector::Payload,
                         value: child,
+                        member: None,
                         multiplicity: None,
                     })
                 } else if path.first() == Some(&ValueSelector::Payload) {
@@ -5151,6 +5338,7 @@ impl PackedLayout {
                         visit(ValueChild {
                             selector,
                             value: child,
+                            member: None,
                             multiplicity,
                         })?;
                     } else if path.first() == Some(&selector) {
@@ -5204,11 +5392,13 @@ impl PackedLayout {
                         visit(ValueChild {
                             selector: key_selector,
                             value: self.read_fixed_value(row, key, key_offset)?,
+                            member: None,
                             multiplicity: None,
                         })?;
                         visit(ValueChild {
                             selector: value_selector,
                             value: self.read_fixed_value(row, value, value_offset)?,
+                            member: None,
                             multiplicity: None,
                         })?;
                     } else if path.first() == Some(&key_selector) {
@@ -5364,10 +5554,15 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
                             let payload =
                                 self.payload_for_typed_value(value, value_type, ordinal, bounds)?;
-                            self.payload_value(&payload, value_type)?;
-                            self.validate_payload_tree(&payload, value_type)?;
-                            let location = out
-                                .try_push_payload(&payload)
+                            let loans = ClockLoans {
+                                root: &payload.bytes,
+                                clocks: &payload.clocks,
+                            };
+                            self.validate_payload_tree(loans, &payload.bytes, value_type)?;
+                            let location = self
+                                .schema
+                                .payload_issuer
+                                .push_checked_payload(out, &payload.bytes, &payload.clocks)
                                 .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
                             writer.write(location.segment().index(), 64);
                         }
@@ -5458,13 +5653,14 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
             return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
         }
+        row.check_publication().map_err(Self::row_error)?;
         let descriptor = self
             .object_descriptor(object.id())
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
         let present = read_row_bit(row.bytes(), descriptor.bit_offset)
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        if present {
-            return Ok(true);
+        if present || row.issued_by_layout() {
+            return Ok(present);
         }
         let packed_object = self
             .schema
@@ -5548,6 +5744,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if row.schema() != self.schema.row {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
         }
+        row.check_publication().map_err(Self::row_error)?;
         if field.schema_id() != self.schema.row.id() {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
         }
@@ -5591,8 +5788,9 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         let unused_start = payload_start
             .checked_add(selected.bit_len)
             .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
-        if !row_bits_are_zero(row.bytes(), unused_start, unused)
-            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
+        if !row.issued_by_layout()
+            && !row_bits_are_zero(row.bytes(), unused_start, unused)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?
         {
             return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
         }
@@ -5711,8 +5909,12 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 {
                     return Err(fail(RowLayoutErrorCode::InvalidSchema));
                 }
-                let value = self.payload_value(payload, value_type)?;
-                self.validate_payload_tree(payload, value_type)?;
+                let loans = ClockLoans {
+                    root: payload,
+                    clocks: row.payload_clocks(ordinal).map_err(Self::row_error)?,
+                };
+                let value = self.payload_value(loans, payload, value_type)?;
+                self.validate_payload_tree(loans, payload, value_type)?;
                 Ok(value)
             }
             PackedValueType::Option { .. }
@@ -5761,7 +5963,17 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 )
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let payload = row.payload_at(ordinal).map_err(Self::row_error)?;
-                self.visit_payload_children(value, payload, value_type, path, &mut visit)
+                self.visit_payload_children(
+                    ClockLoans {
+                        root: payload,
+                        clocks: row.payload_clocks(ordinal).map_err(Self::row_error)?,
+                    },
+                    value,
+                    payload,
+                    value_type,
+                    path,
+                    &mut visit,
+                )
             }
             PackedValueType::Option { .. }
             | PackedValueType::Collection { .. }
@@ -5816,11 +6028,33 @@ impl PackedSchema {
             }
         }
         bytes
+            .saturating_add(
+                self.reference_universes
+                    .capacity()
+                    .saturating_mul(size_of::<PreparedReferenceUniverse>()),
+            )
+            .saturating_add(
+                self.reference_universes
+                    .iter()
+                    .fold(0usize, |total, entry| {
+                        total.saturating_add(entry.bytes.capacity())
+                    }),
+            )
     }
 }
 
 fn declaration_text_bytes(key: &DeclarationKey) -> usize {
     key.package.capacity().saturating_add(key.node.capacity())
+}
+
+fn canonical_integer_spelling(spelling: &str) -> bool {
+    let digits = spelling.strip_prefix('-').unwrap_or(spelling);
+    !digits.is_empty()
+        && (digits == "0"
+            || (digits.as_bytes()[0].is_ascii_digit()
+                && digits.as_bytes()[0] != b'0'
+                && digits.as_bytes().iter().all(u8::is_ascii_digit)))
+        && !(spelling.starts_with('-') && digits == "0")
 }
 
 #[implements("FR-101-AC-21")]
@@ -7751,13 +7985,13 @@ mod tests {
                 .payload_for_value(&other_value, 0, bounds)
                 .expect("other enum payload");
             let first = layout
-                .payload_value(&first_bytes, &enum_type)
+                .payload_value(ClockLoans::default(), &first_bytes, &enum_type)
                 .expect("first typed enum view");
             let second = layout
-                .payload_value(&second_bytes, &enum_type)
+                .payload_value(ClockLoans::default(), &second_bytes, &enum_type)
                 .expect("second typed enum view");
             let other = layout
-                .payload_value(&other_bytes, &enum_type)
+                .payload_value(ClockLoans::default(), &other_bytes, &enum_type)
                 .expect("other typed enum view");
             let (
                 fsl_eval_kernel::row_view::ValueRef::Enumeration {
@@ -7782,7 +8016,9 @@ mod tests {
 
             let mut mismatched_case = first_bytes;
             mismatched_case[..4].copy_from_slice(&1u32.to_le_bytes());
-            assert!(layout.payload_value(&mismatched_case, &enum_type).is_err());
+            assert!(layout
+                .payload_value(ClockLoans::default(), &mismatched_case, &enum_type)
+                .is_err());
         });
     }
 
@@ -7802,16 +8038,75 @@ mod tests {
                     .object_type()
                     .clone();
                 assert!(matches!(
-                    layout.payload_value(&payload, &expected_type),
+                    layout.payload_value(ClockLoans::default(), &payload, &expected_type),
                     Ok(ValueRef::Reference(_))
                 ));
                 assert!(layout
-                    .payload_value(&payload, &ValueType::Reference(wrong_type))
+                    .payload_value(
+                        ClockLoans::default(),
+                        &payload,
+                        &ValueType::Reference(wrong_type)
+                    )
                     .is_err());
 
                 let truncated = &payload[..payload.len() - 1];
-                assert!(layout.payload_value(truncated, &expected_type).is_err());
+                assert!(layout
+                    .payload_value(ClockLoans::default(), truncated, &expected_type)
+                    .is_err());
             });
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn dynamic_reference_preserves_admitted_subtype_and_rejects_foreign_universe() {
+        roomy(|bounds, _| {
+            let declared = object_reference();
+            let actual = object_reference_to("derived");
+            let ty = ValueType::Reference(declared.object_type().clone());
+            let mut layout = layout_with_references(
+                ty,
+                &BTreeMap::from([(declared.object_type().clone(), vec![declared.clone()])]),
+            );
+            let mut subtype = PreparedReferenceUniverse::from_admitted(&actual, bounds).unwrap();
+            subtype.declared = declared.object_type().clone();
+            SharedArc::get_mut(&mut layout.schema)
+                .unwrap()
+                .reference_universes
+                .push(subtype);
+            let mut buffer = RowBuffer::new();
+            let state = |reference| {
+                ModelSimState::new(
+                    state_with_value(Value::Reference(reference)),
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                )
+            };
+            layout
+                .encode(&state(actual.clone()), &mut buffer, bounds)
+                .unwrap();
+            let field = layout.field(layout.schema().field_id(0)).unwrap();
+            let mut arena = ModelRowArena::new();
+            let id = arena
+                .intern(buffer.try_row(layout.schema()).unwrap())
+                .unwrap();
+            let row = arena.row(id).unwrap();
+            let ValueRef::Reference(loan) = layout.read(row, &field).unwrap() else {
+                panic!("reference expected")
+            };
+            assert_eq!(loan.object_type(), actual.object_type());
+            let foreign = ObjectReference::construct(
+                row_test_reference().universe().clone(),
+                actual.object_type().clone(),
+                actual.object().clone(),
+            );
+            assert!(layout.encode(&state(foreign), &mut buffer, bounds).is_err());
+            assert!(layout
+                .encode(
+                    &state(object_reference_to("unrelated")),
+                    &mut buffer,
+                    bounds
+                )
+                .is_err());
         });
     }
 
@@ -8408,6 +8703,11 @@ mod tests {
             .unwrap();
             parent_buffer.try_extend_from_slice(&parent_bytes).unwrap();
             parent_buffer.try_push_payload(&parent_payload).unwrap();
+            option_layout
+                .schema
+                .payload_issuer
+                .finish(&mut parent_buffer)
+                .unwrap();
             let parent = parent_buffer
                 .try_row(option_layout.row_schema())
                 .expect("parent row has a valid payload owner");
@@ -8480,6 +8780,11 @@ mod tests {
             .unwrap();
             parent_buffer.try_extend_from_slice(&parent_bytes).unwrap();
             parent_buffer.try_push_payload(&parent_payload).unwrap();
+            collection_layout
+                .schema
+                .payload_issuer
+                .finish(&mut parent_buffer)
+                .unwrap();
             let parent = parent_buffer
                 .try_row(collection_layout.row_schema())
                 .expect("parent row has a valid payload owner");
@@ -8983,12 +9288,13 @@ mod tests {
                     .expect("retained map type copies"),
             ));
             let map_view = map_layout
-                .payload_value(&retained_map, &retained_map_type)
+                .payload_value(ClockLoans::default(), &retained_map, &retained_map_type)
                 .expect("map payload lends a typed view");
             assert_eq!(map_view, ValueRef::Map { length: 2 });
             let mut map_children = Vec::new();
             map_layout
                 .visit_payload_children(
+                    ClockLoans::default(),
                     map_view,
                     &retained_map,
                     &retained_map_type,
@@ -10372,7 +10678,7 @@ mod tests {
                 .expect("checked Boolean payload encodes");
             assert!(matches!(
                 layout
-                    .payload_value(&encoded, &ValueType::Boolean)
+                    .payload_value(ClockLoans::default(), &encoded, &ValueType::Boolean)
                     .expect("Boolean payload decodes"),
                 ValueRef::Bool(true)
             ));
@@ -10380,7 +10686,7 @@ mod tests {
             let mut malformed = encoded;
             malformed.push(0);
             assert_eq!(
-                layout.payload_value(&malformed, &ValueType::Boolean),
+                layout.payload_value(ClockLoans::default(), &malformed, &ValueType::Boolean),
                 Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::InvalidSchema
                 ))
@@ -10811,12 +11117,12 @@ mod tests {
             assert_ne!(absent, present);
             assert!(matches!(
                 layout
-                    .payload_value(&absent, &option_type)
+                    .payload_value(ClockLoans::default(), &absent, &option_type)
                     .expect("none decodes"),
                 ValueRef::Optional { has_value: false }
             ));
             let ValueRef::Optional { has_value } = layout
-                .payload_value(&present, &option_type)
+                .payload_value(ClockLoans::default(), &present, &option_type)
                 .expect("some decodes")
             else {
                 panic!("present option has a typed optional view");
@@ -10825,6 +11131,7 @@ mod tests {
             let mut children = Vec::new();
             layout
                 .visit_payload_children(
+                    ClockLoans::default(),
                     ValueRef::Optional { has_value },
                     &present,
                     &option_type,
@@ -10853,6 +11160,7 @@ mod tests {
             assert!(matches!(
                 layout
                     .payload_value(
+                        ClockLoans::default(),
                         &encoded,
                         &ValueType::Float(FloatType::exact(IeeeWidth::Binary32)),
                     )
@@ -10916,7 +11224,7 @@ mod tests {
                     .expect("native value payload encodes");
                 assert_eq!(encoded.get(4), Some(&tag));
                 let decoded = layout
-                    .payload_value(&encoded, &expected)
+                    .payload_value(ClockLoans::default(), &encoded, &expected)
                     .expect("native value payload decodes");
                 match decoded {
                     ValueRef::String(text) => assert_eq!(text, "a string"),
@@ -10941,11 +11249,9 @@ mod tests {
                 let reference_bytes = reference_layout
                     .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
                     .expect("reference payload encodes its checked identity");
+                let reference_type = ValueType::Reference(reference.object_type().clone());
                 let ValueRef::Reference(reference_bytes_view) = reference_layout
-                    .payload_value(
-                        &reference_bytes,
-                        &ValueType::Reference(reference.object_type().clone()),
-                    )
+                    .payload_value(ClockLoans::default(), &reference_bytes, &reference_type)
                     .expect("reference payload decodes")
                 else {
                     panic!("reference retains its typed view");
@@ -10959,11 +11265,11 @@ mod tests {
                 panic!("clock fixture is a clock reference");
             };
             let clock_bytes = layout
-                .payload_for_value(&clock, 0, bounds)
+                .payload_for_typed_value(&clock, &ValueType::ClockReference, 0, bounds)
                 .expect("clock reference payload encodes");
             assert!(matches!(
                 layout
-                    .payload_value(&clock_bytes, &ValueType::ClockReference)
+                    .payload_value(ClockLoans {root:&clock_bytes.bytes,clocks:&clock_bytes.clocks}, &clock_bytes.bytes, &ValueType::ClockReference)
                     .expect("clock reference payload decodes"),
                 ValueRef::ClockReference { text, .. } if text == clock_value.text()
             ));
@@ -11004,6 +11310,10 @@ mod tests {
             valid
                 .try_push_payload(&[0, 0, 0, 0, 1, 1])
                 .expect("Boolean payload reserve");
+            assert!(layout
+                .read(valid.try_row(layout.schema()).unwrap(), &field)
+                .is_err());
+            layout.schema.payload_issuer.finish(&mut valid).unwrap();
             let valid_row = valid.try_row(layout.schema()).expect("valid test row");
             assert!(matches!(
                 layout.read(valid_row, &field).expect("valid payload reads"),
@@ -11100,6 +11410,7 @@ mod tests {
             buffer
                 .try_push_payload(&first_payload)
                 .expect("first field payload reserves");
+            layout.schema.payload_issuer.finish(&mut buffer).unwrap();
             let row = buffer
                 .try_row(layout.row_schema())
                 .expect("row shape is admitted; payload references are checked on use");
@@ -11116,9 +11427,159 @@ mod tests {
             );
             assert_eq!(
                 layout.read(row, &second).unwrap_err().code,
-                RowLayoutErrorCode::InvalidLength,
+                RowLayoutErrorCode::InvalidSchema,
                 "the malformed selected payload is still refused"
             );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn retained_quantity_lends_its_checked_unit_and_rational_parts() {
+        use filament_exact::{Quantity, Rational, UnitId};
+        roomy(|bounds, _| {
+            let unit = UnitId::Declared(crate::test_ids::node_key("metre"));
+            let magnitude =
+                Rational::from_parts(&Integer::one(), &Integer::from(3_i64), bounds).unwrap();
+            let layout = layout(ValueType::Quantity(unit.clone()));
+            let state = ModelSimState::new(
+                state_with_value(Value::Quantity(Quantity::new(magnitude, unit.clone()))),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let mut buffer = RowBuffer::new();
+            layout.encode(&state, &mut buffer, bounds).unwrap();
+            let mut arena = ModelRowArena::new();
+            let id = arena
+                .intern(buffer.try_row(layout.schema()).unwrap())
+                .unwrap();
+            let field = layout.field(layout.schema().field_id(0)).unwrap();
+            assert_eq!(
+                layout.read(arena.row(id).unwrap(), &field).unwrap(),
+                ValueRef::Quantity {
+                    numerator: b"1",
+                    denominator: b"3",
+                    unit_identity: &unit
+                }
+            );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn nested_clock_loans_follow_the_occurrence_across_owners_and_updates() {
+        use filament_exact::{ClockPlaceReference, NodeKey, PathSegment, UniverseId};
+        use fsl_eval_kernel::row_view::ValueRef;
+        roomy(|bounds, storage| {
+            let Value::ClockReference(first) = crate::test_clock_reference::clock_reference()
+            else {
+                unreachable!()
+            };
+            let key = NodeKey::construct(
+                "fixture".into(),
+                vec![PathSegment::Text("other".into())],
+                1,
+                bounds,
+                storage,
+            )
+            .unwrap();
+            let other = UniverseId::construct(key, bounds, storage).unwrap();
+            let text = first.text().to_owned();
+            let expected = [first.universe().clone(), other.clone()];
+            let second = ClockPlaceReference::new(other, &text, bounds, storage).unwrap();
+            let ty = CollectionType::new(CollectionKind::Sequence, ValueType::ClockReference, None);
+            let sequence = completed(form_collection(
+                &ty,
+                vec![Value::ClockReference(first), Value::ClockReference(second)],
+                bounds,
+                storage,
+            ))
+            .unwrap();
+            let layout = layout(ValueType::Collection(admitted(ty)));
+            let schema = layout.row_schema();
+            let field = layout.field(schema.field_id(0)).unwrap();
+            let state = ModelSimState::new(
+                state_with_value(sequence),
+                ModelStateProvenance::RestoredFromKey { effect: None },
+            );
+            let mut buffer = RowBuffer::new();
+            layout.encode(&state, &mut buffer, bounds).unwrap();
+            let mut left = ModelRowArena::new();
+            let id = left.intern(buffer.try_row(schema).unwrap()).unwrap();
+            buffer.clear();
+            let row = left.row(id).unwrap();
+            layout.apply_updates(row, &[], &mut buffer, bounds).unwrap();
+            let mut right = ModelRowArena::new();
+            let copy = right.intern(buffer.try_row(schema).unwrap()).unwrap();
+            assert!(left.structurally_eq(&id, &right, &copy).unwrap());
+            for row in [row, right.row(copy).unwrap()] {
+                let mut seen = Vec::new();
+                layout
+                    .visit_children(row, &field, &[], |child| {
+                        let ValueRef::ClockReference {
+                            universe,
+                            text: place,
+                        } = child.value
+                        else {
+                            panic!("expected clock")
+                        };
+                        assert_eq!(place, text);
+                        seen.push(universe.clone());
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(seen, expected);
+                let bytes = row.payload_at(0).unwrap();
+                let mut clocks = row.payload_clocks(0).unwrap().to_vec();
+                clocks[0].1 = expected[1].clone();
+                for bad in [&[][..], &clocks[..]] {
+                    let mut corrupt = RowBuffer::new();
+                    corrupt.try_extend_from_slice(row.bytes()).unwrap();
+                    layout
+                        .schema
+                        .payload_issuer
+                        .push_checked_payload(&mut corrupt, bytes, bad)
+                        .unwrap();
+                    layout.schema.payload_issuer.finish(&mut corrupt).unwrap();
+                    assert!(layout
+                        .read(corrupt.try_row(schema).unwrap(), &field)
+                        .is_err());
+                }
+            }
+        });
+    }
+
+    #[trace("FR-1097-AC-7", "FR-1097-AC-6")]
+    #[test]
+    fn normalized_text_observes_input_and_normalized_limits_separately() {
+        use filament_exact::{admit_text, TextPayload, TextProfile, TextType};
+        roomy(|bounds, storage| {
+            let ty = TextType::new(0, 10, TextProfile::Nfc).unwrap();
+            let layout = semantic_dynamic_layout(bounds);
+            let mut limits = crate::test_support::value_limits();
+            limits.text_scalars = 1;
+            limits.normalized_scalars = 2;
+            let narrow = Bounds::new(limits, filament_exact::Cancel::new());
+            for (source, accepted) in [("\u{344}", true), ("e\u{301}", false)] {
+                let input = TextPayload::construct(source, None, bounds, storage).unwrap();
+                let value =
+                    Value::Text(completed(admit_text(&input, &ty, bounds, storage)).unwrap());
+                let result = layout.payload_for_typed_value(
+                    &value,
+                    &ValueType::Text(ty.clone()),
+                    0,
+                    &narrow,
+                );
+                assert_eq!(result.is_ok(), accepted);
+                if let Err(error) = result {
+                    assert!(matches!(
+                        error.stop,
+                        Some(Stop::ValueLimit {
+                            limit: filament_exact::LimitKind::TextScalars,
+                            ..
+                        })
+                    ));
+                }
+            }
         });
     }
 
@@ -11446,14 +11907,21 @@ mod tests {
             malformed[6..14].copy_from_slice(&2u64.to_le_bytes());
             let mut visits = 0;
             let decoded = layout
-                .payload_value(&malformed, &expected)
+                .payload_value(ClockLoans::default(), &malformed, &expected)
                 .expect("typed view");
             let mut visitor = |_| {
                 visits += 1;
                 Ok(())
             };
             assert!(layout
-                .visit_payload_children(decoded, &malformed, &expected, &[], &mut visitor)
+                .visit_payload_children(
+                    ClockLoans::default(),
+                    decoded,
+                    &malformed,
+                    &expected,
+                    &[],
+                    &mut visitor
+                )
                 .is_err());
             assert_eq!(
                 visits, 0,
@@ -11499,7 +11967,7 @@ mod tests {
                     .payload_for_value(&value, 0, bounds)
                     .expect("collection payload encodes");
                 let decoded = layout
-                    .payload_value(&encoded, &expected)
+                    .payload_value(ClockLoans::default(), &encoded, &expected)
                     .expect("collection payload has the declared kind");
                 assert!(matches!(
                     decoded,
@@ -11507,10 +11975,17 @@ mod tests {
                 ));
                 let mut children = Vec::new();
                 layout
-                    .visit_payload_children(decoded, &encoded, &expected, &[], &mut |child| {
-                        children.push((child.selector, child.value, child.multiplicity));
-                        Ok(())
-                    })
+                    .visit_payload_children(
+                        ClockLoans::default(),
+                        decoded,
+                        &encoded,
+                        &expected,
+                        &[],
+                        &mut |child| {
+                            children.push((child.selector, child.value, child.multiplicity));
+                            Ok(())
+                        },
+                    )
                     .expect("all checked collection children visit");
                 if kind == CollectionKind::Bag {
                     assert_eq!(children.len(), 1);
@@ -11519,6 +11994,7 @@ mod tests {
                     assert_eq!(
                         layout
                             .visit_payload_children(
+                                ClockLoans::default(),
                                 decoded,
                                 &encoded,
                                 &expected,
@@ -11715,7 +12191,7 @@ mod tests {
                     .payload_for_value(&value, 0, bounds)
                     .expect("composite payload encodes");
                 let decoded = layout
-                    .payload_value(&encoded, &expected)
+                    .payload_value(ClockLoans::default(), &encoded, &expected)
                     .expect("composite payload keeps declaration identity");
                 match shape_kind {
                     0 => assert!(matches!(
@@ -11736,10 +12212,17 @@ mod tests {
                 }
                 let mut children = Vec::new();
                 layout
-                    .visit_payload_children(decoded, &encoded, &expected, &[], &mut |child| {
-                        children.push((child.selector, child.value));
-                        Ok(())
-                    })
+                    .visit_payload_children(
+                        ClockLoans::default(),
+                        decoded,
+                        &encoded,
+                        &expected,
+                        &[],
+                        &mut |child| {
+                            children.push((child.selector, child.value));
+                            Ok(())
+                        },
+                    )
                     .expect("composite children visit");
                 assert_eq!(children.len(), 1);
                 assert_eq!(children[0].0, selector);
@@ -11771,7 +12254,11 @@ mod tests {
                 .payload_for_value(&value, 0, bounds)
                 .expect("source record payload encodes");
             assert_eq!(
-                layout.payload_value(&encoded, &ValueType::Composite(expected_key)),
+                layout.payload_value(
+                    ClockLoans::default(),
+                    &encoded,
+                    &ValueType::Composite(expected_key)
+                ),
                 Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::InvalidSchema
                 )),

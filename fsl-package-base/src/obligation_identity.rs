@@ -481,7 +481,7 @@ mod tests {
     fn origin(role: &str, ordinal: u64) -> Origin {
         let (bounds, storage) = limits();
         let role = Role::construct(role.to_owned(), &bounds, &storage).unwrap();
-        Origin::construct(role, ordinal, &bounds, &storage).unwrap()
+        Origin::construct(role, ordinal)
     }
 
     fn decode<'de, D: Deserializer<'de>>(source: D) -> Result<ObligationIdentity, D::Error> {

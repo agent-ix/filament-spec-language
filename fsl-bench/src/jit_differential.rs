@@ -197,7 +197,7 @@ fn run(
         .iter()
         .map(|value| {
             value
-                .checked_copy(&bounds, &storage)
+                .checked_copy(&bounds)
                 .expect("argument copies")
         })
         .collect();

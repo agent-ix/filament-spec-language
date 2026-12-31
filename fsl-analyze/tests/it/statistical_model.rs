@@ -5680,7 +5680,7 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
         (
             fsl_replay_base::test_support::fixture_identifier(name.as_str()),
             value
-                .checked_copy(fixture_bounds(), fixture_storage())
+                .checked_copy(fixture_bounds())
                 .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         )
     };

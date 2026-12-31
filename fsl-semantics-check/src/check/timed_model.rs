@@ -6700,7 +6700,7 @@ mod tests {
         let exact = crate::check::test_exact::exact();
         for (old, new) in old_values.iter().zip(&new_values) {
             assert!(matches!(
-                filament_exact::member_equal(old, new, exact.bounds(), exact.storage()),
+                filament_exact::member_equal(old, new, exact.bounds()),
                 filament_exact::Outcome::Completed(true)
             ));
         }

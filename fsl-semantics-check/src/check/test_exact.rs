@@ -102,8 +102,7 @@ pub(crate) fn retained<T>(value: T) -> StorageBox<T> {
 pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     let role = filament_exact::Role::construct(role.to_owned(), bounds(), storage())
         .expect("an admissible fixture role");
-    filament_exact::Origin::construct(role, ordinal, bounds(), storage())
-        .expect("an admissible fixture origin")
+    filament_exact::Origin::construct(role, ordinal)
 }
 
 /// The original declaration key `(package, node)`, admitted under the roomy

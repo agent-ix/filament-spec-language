@@ -96,10 +96,7 @@ mod tests {
                         Origin::construct(
                             Role::construct("expression".to_owned(), &bounds, &storage).unwrap(),
                             0,
-                            &bounds,
-                            &storage,
-                        )
-                        .unwrap(),
+                        ),
                     ),
                     index % 2 == 0,
                 )
@@ -120,10 +117,7 @@ mod tests {
                     Origin::construct(
                         Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
                         0,
-                        &bounds,
-                        &storage,
-                    )
-                    .unwrap(),
+                    ),
                 )
             })
             .collect();

@@ -1027,7 +1027,6 @@ impl<'u> World<'u> {
                                                     value
                                                         .checked_copy(
                                                             fixture.bounds(),
-                                                            fixture.storage(),
                                                         )
                                                         .expect("the fixture field copies"),
                                                     fixture.bounds(),

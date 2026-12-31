@@ -2062,9 +2062,9 @@ mod tests {
             references: Vec::new(),
             bit_len: 0,
         };
-        assert_eq!(
+        assert!(matches!(
             live_parameter_ranks(&domain, &layout, &[]).expect("finite option ranks"),
-            ParameterRanks::Dense(4),
+            ParameterRanks::Dense(4)),
             "Null, None, Some(false), and Some(true) have separate ranks"
         );
     }

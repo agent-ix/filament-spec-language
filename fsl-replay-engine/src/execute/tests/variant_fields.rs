@@ -145,9 +145,7 @@ fn member_of(declaration: &fsl_semantics::check::VariantTypeDeclaration, case: &
     Value::Enum(EnumMember::construct(
         declaration.cases()[rank].variant(),
         u32::try_from(rank).unwrap(),
-        &bounds,
-        exec.storage().budget(),
-    ).unwrap())
+    ))
 }
 
 /// A witness enum value naming the variant type's checked node and a declared

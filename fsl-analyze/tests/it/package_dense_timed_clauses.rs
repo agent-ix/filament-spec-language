@@ -23,8 +23,7 @@ fn copied_occurrence(
     )
     .expect("fixture occurrence role copies within bounds");
     let origin =
-        filament_exact::Origin::construct(role, occurrence.origin().ordinal(), bounds, storage)
-            .expect("fixture occurrence origin copies within bounds");
+        filament_exact::Origin::construct(role, occurrence.origin().ordinal());
     filament_semantic_value::provenance::OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(occurrence.node().view(), bounds, storage)
             .expect("fixture occurrence node copies within bounds"),

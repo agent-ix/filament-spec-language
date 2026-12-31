@@ -235,6 +235,29 @@ impl RowObject {
 pub struct PayloadIssuer(RowSchema);
 
 impl PayloadIssuer {
+    /// Attach the checked universe of each clock at its payload-relative value offset.
+    #[implements("FR-1097-AC-7")]
+    pub fn push_checked_payload(
+        &self,
+        buffer: &mut RowBuffer,
+        bytes: &[u8],
+        clocks: &[(usize, filament_exact::UniverseId)],
+    ) -> Result<SegmentSlice, RowBufferError> {
+        let mut retained = Vec::new();
+        retained
+            .try_reserve_exact(clocks.len())
+            .map_err(|_| RowBufferError::Allocation)?;
+        retained.extend_from_slice(clocks);
+        let location = buffer.try_push_payload(bytes)?;
+        let entry = buffer
+            .payload_locations
+            .last_mut()
+            .ok_or(RowBufferError::InvalidOrder)?;
+        entry.clocks = retained;
+        entry.schema = Some(self.0.id());
+        Ok(location)
+    }
+
     /// Prepare a fresh schema and its unique payload issuer together.
     pub fn try_new(byte_len: usize, bit_len: usize) -> Result<(RowSchema, Self), RowSchemaError> {
         Self::try_with_components(byte_len, bit_len, 0)
@@ -362,9 +385,31 @@ impl PayloadIssuer {
         if buffer.last_component.map_or(0, |id| id.ordinal + 1) != self.0.components {
             return Err(RowReadError::InvalidSchema);
         }
+        if buffer
+            .payload_locations
+            .iter()
+            .any(|entry| entry.schema.is_some_and(|schema| schema != self.0.id()))
+        {
+            return Err(RowReadError::WrongSchema);
+        }
         self.0.validate(&buffer.bytes)?;
         buffer.issued_for = Some(self.0.id());
         Ok(())
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct PayloadEntry {
+    pub(crate) location: SegmentSlice,
+    pub(crate) schema: Option<RowSchemaId>,
+    pub(crate) clocks: Vec<(usize, filament_exact::UniverseId)>,
+}
+
+impl PayloadEntry {
+    pub(crate) fn clock_capacity_bytes(&self) -> usize {
+        self.clocks
+            .capacity()
+            .saturating_mul(size_of::<(usize, filament_exact::UniverseId)>())
     }
 }
 
@@ -376,7 +421,7 @@ pub struct RowBuffer {
     owner: Option<u64>,
     bytes: Vec<u8>,
     payloads: Vec<Vec<u8>>,
-    payload_locations: Vec<SegmentSlice>,
+    payload_locations: Vec<PayloadEntry>,
 }
 
 impl Default for RowBuffer {
@@ -450,7 +495,11 @@ impl RowBuffer {
         };
         self.issued_for = None;
         self.payloads.push(retained);
-        self.payload_locations.push(location);
+        self.payload_locations.push(PayloadEntry {
+            location,
+            schema: None,
+            clocks: Vec::new(),
+        });
         Ok(location)
     }
 
@@ -645,7 +694,7 @@ pub struct RowRef<'a> {
     schema: RowSchema,
     owner: Option<u64>,
     segments: &'a [Vec<u8>],
-    payloads: &'a [SegmentSlice],
+    payloads: &'a [PayloadEntry],
 }
 
 impl<'a> RowRef<'a> {
@@ -669,12 +718,12 @@ impl<'a> RowRef<'a> {
         schema: RowSchema,
         owner: u64,
         segments: &'a [Vec<u8>],
-        payloads: &'a [SegmentSlice],
+        payloads: &'a [PayloadEntry],
         issued: bool,
     ) -> Result<Self, RowReadError> {
         schema.validate(bytes)?;
         for payload in payloads {
-            payload.resolve(owner, segments)?;
+            payload.location.resolve(owner, segments)?;
         }
         Ok(Self {
             bytes,
@@ -717,15 +766,25 @@ impl<'a> RowRef<'a> {
         self.payloads
             .iter()
             .find(|payload| {
-                payload.segment == location.segment
-                    && location.offset >= payload.offset
-                    && requested_end <= payload.offset.saturating_add(payload.length)
+                payload.location.segment == location.segment
+                    && location.offset >= payload.location.offset
+                    && requested_end
+                        <= payload
+                            .location
+                            .offset
+                            .saturating_add(payload.location.length)
             })
             .ok_or(RowReadError::InvalidSchema)?;
         location.resolve(
             self.owner.ok_or(RowReadError::InvalidSchema)?,
             self.segments,
         )
+    }
+
+    /// True only when the owning layout finished the complete encoding.
+    #[must_use]
+    pub const fn issued_by_layout(self) -> bool {
+        self.issued
     }
 
     /// Raw pending buffers may be inspected for validation. Only a completed
@@ -777,13 +836,29 @@ impl<'a> RowRef<'a> {
         self.payloads.len()
     }
 
+    /// Checked clock occurrences belonging to this payload, including pending updates.
+    #[implements("FR-1097-AC-7")]
+    pub fn payload_clocks(
+        self,
+        ordinal: usize,
+    ) -> Result<&'a [(usize, filament_exact::UniverseId)], RowReadError> {
+        let entry = self
+            .payloads
+            .get(ordinal)
+            .ok_or(RowReadError::InvalidSchema)?;
+        if entry.schema.is_some_and(|id| id != self.schema.id()) {
+            return Err(RowReadError::WrongSchema);
+        }
+        Ok(&entry.clocks)
+    }
+
     /// Borrow one ordered payload by its row-local ordinal.
     pub fn payload_at(self, ordinal: usize) -> Result<&'a [u8], RowReadError> {
         let payload = self
             .payloads
             .get(ordinal)
             .ok_or(RowReadError::InvalidSchema)?;
-        payload.resolve(
+        payload.location.resolve(
             self.owner.ok_or(RowReadError::InvalidSchema)?,
             self.segments,
         )
@@ -793,7 +868,7 @@ impl<'a> RowRef<'a> {
     pub fn payload_locator(self, ordinal: usize) -> Result<SegmentSlice, RowReadError> {
         self.payloads
             .get(ordinal)
-            .copied()
+            .map(|entry| entry.location)
             .ok_or(RowReadError::InvalidSchema)
     }
 
@@ -919,12 +994,12 @@ pub enum ValueRef<'a> {
         /// Positive rational denominator in canonical integer bytes.
         denominator: &'a [u8],
         /// Canonical checked unit identity.
-        unit_identity: &'a [u8],
+        unit_identity: &'a filament_exact::UnitId,
     },
     /// A reference to a checked model clock, including its owning universe.
     ClockReference {
         /// Canonical identity of the clock universe.
-        universe: &'a [u8],
+        universe: &'a filament_exact::UniverseId,
         /// Clock's retained text identity.
         text: &'a str,
     },
@@ -1049,6 +1124,9 @@ pub struct ValueChild<'a> {
     pub selector: ValueSelector,
     /// Checked value at the selected position.
     pub value: ValueRef<'a>,
+    /// Original checked record field declaration for a `Field` selector.
+    /// This is present for required, absent, and null field values.
+    pub member: Option<&'a filament_semantic_value::declaration::FieldDeclaration>,
     /// Positive count for a bag member, absent for every other member.
     pub multiplicity: Option<std::num::NonZeroU64>,
 }
