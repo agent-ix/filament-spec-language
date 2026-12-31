@@ -7,6 +7,7 @@ use std::{
 };
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowBuffer, RowObject, ValueRef};
@@ -56,7 +57,32 @@ struct PreparedApplication<'s> {
     radices: Vec<u128>,
     binding_count: usize,
     creation_slots: Vec<CreationSlot>,
-    implementation: PreparedAction<(), lowering::LoweredFrame<'s>>,
+    implementation: PreparedAction<InterpretedFrame<'s>, lowering::LoweredFrame<'s>>,
+}
+
+#[derive(Clone, Copy)]
+struct InterpretedFrame<'s> {
+    effect: &'s OperationEffect,
+    narrow: bool,
+}
+
+impl<'s> InterpretedFrame<'s> {
+    fn bind(application: &'s Application<'_>) -> Self {
+        let effect = application.declaration.effect();
+        Self {
+            effect,
+            narrow: !application.clauses.post.is_empty() && frames::can_narrow(effect),
+        }
+    }
+}
+
+// These are the two executable frame implementations, selected under the
+// current evaluation limits. The outer C3 kernel owns their joint occurrence
+// space, preflight and canonical emission order.
+#[derive(Clone, Copy)]
+enum InvocationFrame<'a> {
+    Interpreted(InterpretedFrame<'a>),
+    Compiled(&'a lowering::LoweredFrame<'a>),
 }
 
 struct CreationSlot {
@@ -68,7 +94,7 @@ impl<'s> PreparedActions<'s> {
     pub(super) fn compiled_count(&self) -> usize {
         self.actions
             .iter()
-            .filter(|action| action.lowered().is_some())
+            .filter(|action| matches!(action.implementation, PreparedAction::Compiled(_)))
             .count()
     }
 
@@ -250,14 +276,13 @@ impl<'s> PreparedApplication<'s> {
             Self::select(system, application, receiver_type, references, ctx)?
         } else {
             PreparedAction::Interpreted {
-                kernel: (),
+                kernel: InterpretedFrame::bind(application),
                 decline: None,
             }
         };
-        if matches!(implementation, PreparedAction::Interpreted { .. }) && binding_count != 0 {
+        if let PreparedAction::Interpreted { kernel, .. } = &implementation {
             // The interpreter still needs an exact row domain for every write
             // or a checked defining assignment that supplies its value.
-            let narrow = !application.clauses.post.is_empty() && frames::can_narrow(effect);
             for candidate in references {
                 let ty = system.type_key_of(candidate).ok_or_else(|| stop(BROKEN))?;
                 let fields = system.fields.get(ty).ok_or_else(|| stop(BROKEN))?;
@@ -265,8 +290,9 @@ impl<'s> PreparedApplication<'s> {
                     let changed = creatable.contains(ty)
                         || effect.modifies.contains(&field.key)
                         || (ty == receiver_type && effect.receiver_modifies.contains(&field.key));
-                    if changed
-                        && !(narrow && frames::can_solve_without_domain(field))
+                    if binding_count != 0
+                        && changed
+                        && !(kernel.narrow && frames::can_solve_without_domain(field))
                         && system.field_domain(ty, field, references, ctx)?.is_none()
                     {
                         return Ok(None);
@@ -291,7 +317,8 @@ impl<'s> PreparedApplication<'s> {
         receiver_type: &DeclarationKey,
         references: &[ObjectReference],
         ctx: &EvalContext<'_>,
-    ) -> Result<PreparedAction<(), lowering::LoweredFrame<'s>>, ExpansionFailure> {
+    ) -> Result<PreparedAction<InterpretedFrame<'s>, lowering::LoweredFrame<'s>>, ExpansionFailure>
+    {
         let kind = if application.declaration.effect().is_empty() {
             NativeIrUnsupported::NoActionFrame
         } else {
@@ -307,7 +334,7 @@ impl<'s> PreparedApplication<'s> {
             NativeIrUnsupported::Frame
         };
         Ok(PreparedAction::Interpreted {
-            kernel: (),
+            kernel: InterpretedFrame::bind(application),
             decline: Some((
                 kind,
                 NativeSourceLocus {
@@ -320,10 +347,13 @@ impl<'s> PreparedApplication<'s> {
         })
     }
 
-    fn lowered(&self) -> Option<&lowering::LoweredFrame<'s>> {
+    fn frame(&self, original_limits: bool) -> InvocationFrame<'_> {
         match &self.implementation {
-            PreparedAction::Compiled(frame) => Some(frame),
-            PreparedAction::Interpreted { .. } => None,
+            PreparedAction::Compiled(frame) if original_limits => InvocationFrame::Compiled(frame),
+            PreparedAction::Compiled(_) => {
+                InvocationFrame::Interpreted(InterpretedFrame::bind(self.application))
+            }
+            PreparedAction::Interpreted { kernel, .. } => InvocationFrame::Interpreted(*kernel),
         }
     }
 }
@@ -763,6 +793,7 @@ impl BorrowedRelation<'_, '_> {
                 traversal.candidates.advance(eval)?;
                 let invocation = Invocation {
                     action,
+                    frame: action.frame(self.root_limits == *eval.bounds().limits()),
                     rank,
                     arguments: &arguments,
                     observations: &observations,
@@ -785,6 +816,7 @@ impl BorrowedRelation<'_, '_> {
 
 struct Invocation<'a> {
     action: &'a ActionBinding<'a>,
+    frame: InvocationFrame<'a>,
     rank: usize,
     arguments: &'a [(String, Value)],
     observations: &'a RowObservations<'a>,
@@ -799,13 +831,10 @@ impl Invocation<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<frames::Narrowing>, ExpansionFailure> {
         let application = self.action.application;
-        let narrow = self.action.lowered().map_or_else(
-            || {
-                !application.clauses.post.is_empty()
-                    && frames::can_narrow(application.declaration.effect())
-            },
-            |lowered| lowered.narrow,
-        );
+        let narrow = match self.frame {
+            InvocationFrame::Interpreted(frame) => frame.narrow,
+            InvocationFrame::Compiled(frame) => frame.narrow,
+        };
         if !narrow {
             return Ok(None);
         }
@@ -929,13 +958,12 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let system = self.relation.system;
-        let action = invocation.action;
-        let lowered = action.lowered();
-        if lowered.is_some() && self.relation.root_limits != *eval.bounds().limits() {
-            return Err(stop(BROKEN).into());
-        }
         let start = invocation.rank * self.stride;
         let selected = self.distribution.ordinal().map(|ordinal| ordinal - start);
+        let (compiled, alternatives) = match invocation.frame {
+            InvocationFrame::Interpreted(_) => (false, None),
+            InvocationFrame::Compiled(frame) => (true, frame.alternatives.as_ref()),
+        };
         let verdict = evaluate(
             self.relation,
             &invocation,
@@ -959,11 +987,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             }
         }
         if let Some(probe) = system.input().native_probe() {
-            probe.borrowed_operation(lowered.is_some());
+            probe.borrowed_operation(compiled);
         }
         let narrowing = invocation.narrowing(system, live, eval)?;
         let mut local = 0usize;
-        let membership = Membership::of(system, action, invocation.arguments, live, eval)?;
+        let membership = Membership::of(system, &invocation, live, eval)?;
         let mut deletion_radices = Scratch::default();
         let mut deletion_digits = Scratch::default();
         deletion_radices.resize(membership.deletions.len(), 2, eval)?;
@@ -1013,7 +1041,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 )?;
                 let frame = Frame::of(
                     system,
-                    action,
+                    &invocation,
                     live,
                     &removed,
                     &created,
@@ -1031,7 +1059,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 } else {
                     None
                 };
-                let alternatives = lowered.and_then(|plan| plan.alternatives.as_ref());
                 let layout = &*self.relation.layout;
                 let arms = if let Some(alternatives) = alternatives {
                     lowering::solve_arms(
@@ -1047,7 +1074,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     None
                 };
                 let mut choices =
-                    frame.choices(lowered.is_some(), selected_frame, &mut frame_digits, eval)?;
+                    frame.choices(compiled, selected_frame, &mut frame_digits, eval)?;
                 while let Some(choice_ranks) = choices.next() {
                     // A seek supplies digits at the selected rank, while
                     // local still counts the preceding membership frames.
@@ -1414,16 +1441,21 @@ fn evaluate(
     };
     let mut verdict = Verdict::True;
     for &index in indices {
-        let next = match relation.predicates.read_operation(
-            system,
-            &relation.layout,
-            index,
-            action.object,
-            &action.receiver,
-            observations,
-            pre,
-            eval,
-        )? {
+        let prepared = if invocation.arguments.is_empty() && result.is_none() {
+            relation.predicates.read_operation(
+                system,
+                &relation.layout,
+                index,
+                action.object,
+                &action.receiver,
+                observations,
+                pre,
+                eval,
+            )?
+        } else {
+            None
+        };
+        let next = match prepared {
             Some(verdict) => verdict,
             None => {
                 let value = observations.evaluate_clause(
@@ -1520,34 +1552,34 @@ struct Membership<'a> {
 impl<'a> Membership<'a> {
     fn of(
         system: &ModelSystem<'_>,
-        action: &'a ActionBinding<'_>,
-        arguments: &[(String, Value)],
+        invocation: &Invocation<'a>,
         live: &[Member<'a>],
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
-        let effect = action.application.declaration.effect();
+        let action = invocation.action;
+        let arguments = invocation.arguments;
         let mut deletions = Scratch::default();
         let mut creations = Scratch::default();
         for &(population, reference) in live {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            if let Some(lowered) = action.lowered() {
-                let receiver = *population == action.population && *reference == action.receiver;
-                let key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
-                if lowered.for_type(key)?.delete
-                    || lowered.deletes_selected(receiver, reference, arguments)
-                {
-                    deletions.push((population, reference), ctx)?;
+            let receiver = *population == action.population && *reference == action.receiver;
+            let effect = match invocation.frame {
+                InvocationFrame::Interpreted(frame) => frame.effect,
+                InvocationFrame::Compiled(lowered) => {
+                    let key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
+                    if lowered.for_type(key)?.delete
+                        || lowered.deletes_selected(receiver, reference, arguments)
+                    {
+                        deletions.push((population, reference), ctx)?;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            let receiver = effect.deletes_receiver
-                && *population == action.population
-                && *reference == action.receiver;
+            };
             let argument = arguments.iter().any(|(name, value)| {
                 effect.deletes_arguments.contains(name)
                     && matches!(value, Value::Reference(bound) if bound == reference)
             });
-            let mut granted = receiver || argument;
+            let mut granted = (effect.deletes_receiver && receiver) || argument;
             for grant in &effect.deletes {
                 if let Some(target) = system.model.type_identity(grant) {
                     granted |= system
@@ -1635,7 +1667,7 @@ impl FrameChoices<'_> {
 impl<'a> Frame<'a> {
     fn of(
         system: &'a ModelSystem<'_>,
-        action: &'a ActionBinding<'_>,
+        invocation: &Invocation<'a>,
         live: &[Member<'a>],
         removed: &[Member<'a>],
         created: &[Member<'a>],
@@ -1659,7 +1691,7 @@ impl<'a> Frame<'a> {
             members.iter().map(|(_, reference)| (*reference).clone()),
             ctx,
         )?;
-        let effect = action.application.declaration.effect();
+        let action = invocation.action;
         let mut dimensions = Scratch::default();
         let mut enumerate = false;
         let scope = frames::NarrowScope::Rows(ctx);
@@ -1667,28 +1699,39 @@ impl<'a> Frame<'a> {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let member = (population, reference);
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
-            if let Some(lowered) = action.lowered() {
-                let created = created.contains(&member);
-                let receiver = *population == action.population && *reference == action.receiver;
-                for write in lowered.for_type(type_key)?.writes(created, receiver) {
-                    let field = write.field;
-                    let targets =
-                        narrowing.and_then(|narrowing| narrowing.targets(reference, field));
-                    let (values, allowed) =
-                        write.bind(system, type_key, &references, targets, created, &scope, ctx)?;
-                    enumerate |= allowed.is_none();
-                    dimensions.push(
-                        Dimension {
-                            member,
-                            field,
-                            values,
-                            allowed: allowed.unwrap_or(frames::Allowed::All),
-                        },
-                        ctx,
-                    )?;
+            let effect = match invocation.frame {
+                InvocationFrame::Interpreted(frame) => frame.effect,
+                InvocationFrame::Compiled(lowered) => {
+                    let created = created.contains(&member);
+                    let receiver =
+                        *population == action.population && *reference == action.receiver;
+                    for write in lowered.for_type(type_key)?.writes(created, receiver) {
+                        let field = write.field;
+                        let targets =
+                            narrowing.and_then(|narrowing| narrowing.targets(reference, field));
+                        let (values, allowed) = write.bind(
+                            system,
+                            type_key,
+                            &references,
+                            targets,
+                            created,
+                            &scope,
+                            ctx,
+                        )?;
+                        enumerate |= allowed.is_none();
+                        dimensions.push(
+                            Dimension {
+                                member,
+                                field,
+                                values,
+                                allowed: allowed.unwrap_or(frames::Allowed::All),
+                            },
+                            ctx,
+                        )?;
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
             for field in fields.iter() {
                 if !created.contains(&member)
