@@ -28,7 +28,7 @@ use super::catalog::{CatalogEdgeId, CatalogPairId, CoverageIndex, PreparedTransi
 use super::supports_explicit_snapshots;
 use super::{
     assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
-    BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, ModelSystem,
+    BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, CoverageWalk, ModelSystem,
 };
 use crate::context::EvalContext;
 use crate::execution::walk::SampledWalkBackend;
@@ -314,7 +314,9 @@ fn run_guided(
     if worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps) {
         return Err(BoundedCoverageError::SuiteStepLimit);
     }
-    let (coverage, mut remaining) = assess_with_remaining(system, &[], request.coverage, ctx)?;
+    let mut walk = CoverageWalk::new();
+    let (coverage, mut remaining) =
+        assess_with_remaining(system, &[], request.coverage, &mut walk, ctx)?;
     let mut suite = GuidedModelSuite {
         stopped: match coverage.closure {
             BoundedCoverageClosure::ClosedWithinBound => None,
@@ -342,20 +344,16 @@ fn run_guided(
     } else {
         None
     };
-    let prepared_initial = if root_domains.is_some()
-        && !system.initial_domain
-        && request.candidate_cases > 0
-    {
+    // A zero-horizon closure has not admitted roots. Otherwise the sampler
+    // starts from the very states that produced the cached closure rows.
+    if walk.initial.is_none() && root_domains.is_some() && !system.initial_domain {
         match prepare_model_initial_states(system, ctx) {
-            Ok(initial) => Some(initial),
+            Ok(initial) => walk.initial = Some(initial),
             Err(cause) => {
                 suite.stopped = Some(preparation_stop(ctx, cause));
-                None
             }
         }
-    } else {
-        None
-    };
+    }
     let roots = root_domains
         .as_ref()
         .map(|root_domains| {
@@ -368,7 +366,6 @@ fn run_guided(
     if let Some(started) = preparation_started {
         timings.selection += started.elapsed();
     }
-    let memo = WalkMemo::new();
     let catalog = PreparedTransitionCatalog::from_parts(
         &suite.coverage.feasible_edges,
         &suite.coverage.feasible_pairs,
@@ -390,14 +387,14 @@ fn run_guided(
             system,
             &request,
             &roots,
-            prepared_initial.as_deref(),
+            walk.initial.as_deref(),
             range,
             count,
             &suite.coverage,
             &catalog,
             &coverage_index,
             verification,
-            &memo,
+            &walk.memo,
             &mut timings,
             measure_timings,
             ctx,
@@ -430,10 +427,7 @@ fn run_guided(
     Ok((suite, timings))
 }
 
-fn preparation_stop(
-    ctx: &EvalContext<'_>,
-    cause: impl Into<ModelSampleError>,
-) -> GuidedSuiteStop {
+fn preparation_stop(ctx: &EvalContext<'_>, cause: impl Into<ModelSampleError>) -> GuidedSuiteStop {
     ctx.bounds().cancel().cause().map_or_else(
         || GuidedSuiteStop::Replay {
             ordinal: 0,
@@ -618,17 +612,8 @@ impl CandidateScore {
         let mut extra_edge_bytes = 0usize;
         let mut previous_catalog_edge = None::<CatalogEdgeId>;
         for step in &trace.steps {
-            let source = steps
-                .last()
-                .map_or(&trace.initial, |edge| &edge.target)
-                .clone();
-            let edge = ConcreteModelEdge {
-                source: source.clone(),
-                transition: step.transition.clone(),
-                ordinal: step.ordinal,
-                target: step.key.clone(),
-            };
-            let known = catalog.successor_id(&source, &edge);
+            let source = steps.last().map_or(&trace.initial, |edge| &edge.target);
+            let known = catalog.successor_id(source, step);
             let edge = match known {
                 Some(edge_id) => {
                     if !coverage_index.has_edge(edge_id) {
@@ -649,21 +634,26 @@ impl CandidateScore {
                 }
                 None => {
                     if matches!(&snapshot.closure, BoundedCoverageClosure::ClosedWithinBound)
-                        && catalog.contains_source(&edge.source)
+                        && catalog.contains_source(source)
                     {
                         return Err(GuidedSuiteStop::InconsistentCase(ordinal));
                     }
                     extra_edge_bytes = extra_edge_bytes
                         .checked_add(size_of::<ConcreteModelEdge>())
-                        .and_then(|bytes| bytes.checked_add(edge.source.as_bytes().len()))
-                        .and_then(|bytes| bytes.checked_add(edge.target.as_bytes().len()))
-                        .and_then(|bytes| bytes.checked_add(edge.transition.retained_bytes()))
+                        .and_then(|bytes| bytes.checked_add(source.as_bytes().len()))
+                        .and_then(|bytes| bytes.checked_add(step.key.as_bytes().len()))
+                        .and_then(|bytes| bytes.checked_add(step.transition.retained_bytes()))
                         .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?;
                     previous_catalog_edge = None;
-                    Arc::new(edge)
+                    Arc::new(ConcreteModelEdge {
+                        source: source.clone(),
+                        transition: step.transition.clone(),
+                        ordinal: step.ordinal,
+                        target: step.key.clone(),
+                    })
                 }
             };
-            steps.push(edge.clone());
+            steps.push(edge);
         }
         Ok(Self {
             ordinal,

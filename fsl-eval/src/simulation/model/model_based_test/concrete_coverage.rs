@@ -11,8 +11,8 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 use super::super::{
-    check_model_bounds, identity_limits, rebuild_model_trace, ModelRunView, ModelShrinkError,
-    ModelSimState, ModelSystem, TraceInitial, WalkMemo,
+    check_model_bounds, identity_limits, rebuild_model_trace, InitialState, ModelRunView,
+    ModelShrinkError, ModelSimState, ModelSystem, TraceInitial, WalkMemo,
 };
 use crate::context::EvalContext;
 use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceStep, StateKey};
@@ -287,10 +287,14 @@ impl OutgoingRows {
     }
 
     fn choices(&self, state: &StateKey) -> Option<&[Arc<ConcreteModelEdge>]> {
+        self.edges.get(self.row_range(state)?)
+    }
+
+    fn row_range(&self, state: &StateKey) -> Option<std::ops::Range<usize>> {
         let index = self.states.iter().position(|existing| existing == state)?;
         let start = *self.offsets.get(index)?;
         let end = *self.offsets.get(index + 1)?;
-        self.edges.get(start..end)
+        Some(start..end)
     }
 
     fn append(&mut self, edge: Arc<ConcreteModelEdge>, remaining: &mut usize) -> Option<()> {
@@ -348,6 +352,16 @@ impl CoverageSet {
                 edge
             }
         };
+        self.record_pair(previous, &edge, remaining)?;
+        Some(edge)
+    }
+
+    fn record_pair(
+        &mut self,
+        previous: Option<&Arc<ConcreteModelEdge>>,
+        edge: &Arc<ConcreteModelEdge>,
+        remaining: &mut usize,
+    ) -> Option<()> {
         if let Some(first) = previous {
             let pair = ConcreteModelPair {
                 first: first.clone(),
@@ -358,7 +372,7 @@ impl CoverageSet {
                 self.pairs.insert(pair);
             }
         }
-        Some(edge)
+        Some(())
     }
 }
 
@@ -377,13 +391,29 @@ pub fn assess_bounded_model_coverage(
     limits: BoundedCoverageLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<BoundedCoverageReport, BoundedCoverageError> {
-    assess_with_remaining(system, suite, limits, ctx).map(|(report, _)| report)
+    assess_with_remaining(system, suite, limits, &mut CoverageWalk::new(), ctx)
+        .map(|(report, _)| report)
+}
+
+struct CoverageWalk {
+    memo: WalkMemo,
+    initial: Option<Vec<InitialState<ModelSimState>>>,
+}
+
+impl CoverageWalk {
+    fn new() -> Self {
+        Self {
+            memo: WalkMemo::for_scalar_coverage(),
+            initial: None,
+        }
+    }
 }
 
 fn assess_with_remaining(
     system: &ModelSystem<'_>,
     suite: &[CoverageReplayPath<'_>],
     limits: BoundedCoverageLimits,
+    walk: &mut CoverageWalk,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(BoundedCoverageReport, usize), BoundedCoverageError> {
     if !supports_guided_subject(system, ctx).map_err(BoundedCoverageError::Admission)? {
@@ -441,7 +471,7 @@ fn assess_with_remaining(
     }
 
     let mut feasible = CoverageSet::default();
-    let closure = match close(system, limits, &mut feasible, &mut remaining, ctx) {
+    let closure = match close(system, limits, &mut feasible, &mut remaining, walk, ctx) {
         Ok(())
             if observed.edges.is_subset(&feasible.edges)
                 && observed.pairs.is_subset(&feasible.pairs) =>
@@ -478,6 +508,7 @@ fn close(
     limits: BoundedCoverageLimits,
     feasible: &mut CoverageSet,
     bytes: &mut usize,
+    walk: &mut CoverageWalk,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), BoundedCoverageStop> {
     let cancelled = |ctx: &EvalContext<'_>| match ctx.bounds().cancel().cause() {
@@ -492,20 +523,21 @@ fn close(
         return Err(BoundedCoverageStop::ContextLimit(limits.max_contexts));
     }
     let view = ModelRunView::new(system, None);
-    let roots = order::sorted_initial(&view, identity_limits(), ctx)
-        .map_err(|cause| BoundedCoverageStop::Initial(Box::new(cause)))?;
+    let roots = walk.initial.insert(
+        order::sorted_initial(&view, identity_limits(), ctx)
+            .map_err(|cause| BoundedCoverageStop::Initial(Box::new(cause)))?,
+    );
     let mut contexts = roots.len();
     let mut pending: VecDeque<_> = roots
-        .into_iter()
+        .iter()
         .map(|root| Continuation {
-            state: root.state,
-            key: root.key,
+            state: root.state.clone(),
+            key: root.key.clone(),
             incoming: None,
             remaining: limits.horizon,
         })
         .collect();
     let mut visits = 0usize;
-    let memo = WalkMemo::new();
     // Retaining each actual continuation keeps root and setup provenance in
     // the native state. A shared state key alone cannot merge two paths.
     while let Some(current) = pending.pop_front() {
@@ -514,7 +546,8 @@ fn close(
             .outgoing
             .begin(&current.key, bytes)
             .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
-        let expansion = memo
+        let expansion = walk
+            .memo
             .ordered_expansion(system, &current.state, &current.key, ctx)
             .map_err(BoundedCoverageStop::Ordering)?;
         let successors = match expansion.as_ref() {

@@ -9171,6 +9171,7 @@ pub struct WalkMemo {
     saturated: std::cell::Cell<bool>,
     counters: std::cell::Cell<WalkMemoCounters>,
     scope: std::cell::Cell<Option<(usize, usize)>>,
+    scalar_coverage: bool,
 }
 
 type AnchoredExpansions<E> = Vec<(Option<SelectedAnchor>, E)>;
@@ -9241,6 +9242,15 @@ impl WalkMemo {
             saturated: std::cell::Cell::new(false),
             counters: std::cell::Cell::default(),
             scope: std::cell::Cell::new(None),
+            scalar_coverage: false,
+        }
+    }
+
+    /// Only for coverage requests admitted by the explicit scalar profile.
+    fn for_scalar_coverage() -> Self {
+        Self {
+            scalar_coverage: true,
+            ..Self::default()
         }
     }
 
@@ -9256,14 +9266,16 @@ impl WalkMemo {
         self.scope.set(Some(scope));
     }
 
-    fn same_payload(entry: &OrderedMemoEntry, state: &ModelSimState) -> bool {
+    fn same_payload(&self, entry: &OrderedMemoEntry, state: &ModelSimState) -> bool {
         if entry.anchor.as_ref() != state.anchor() || &entry.provenance != state.provenance() {
             return false;
         }
         match (state.origin_custody(), entry.origin_custody.as_ref()) {
             (None, None) => true,
             (Some((indices, writes)), Some((held_indices, held_writes))) => {
-                indices.shares_storage_with(held_indices)
+                (indices.shares_storage_with(held_indices)
+                    || (self.scalar_coverage
+                        && indices.same_empty_origin_assignments(held_indices)))
                     && match (writes, held_writes.as_ref()) {
                         (None, None) => true,
                         (Some(writes), Some(held)) => std::sync::Arc::ptr_eq(writes, held),
@@ -9377,11 +9389,11 @@ impl WalkMemo {
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         self.bind_scope(system, ctx);
         let hit = {
-            let mut ordered = self.ordered.borrow_mut();
-            ordered.get_mut(key).and_then(|entries| {
+            let ordered = self.ordered.borrow();
+            ordered.get(key).and_then(|entries| {
                 entries
-                    .iter_mut()
-                    .find(|entry| Self::same_payload(entry, state))
+                    .iter()
+                    .find(|entry| self.same_payload(entry, state))
                     .map(|entry| entry.expanded.clone())
             })
         };
