@@ -168,12 +168,10 @@ fn c2_seen_backend_preserves_chunked_exact_reads_in_memory_and_spill_modes() {
 #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
 fn spilled_seen_membership_reads_identity_chunks_larger_than_the_io_buffer() {
     let key = (0..1_335).map(|index| (index % 251) as u8).collect::<Vec<_>>();
-    for ceiling in [None, Some(0)] {
-        let mut backend = SeenSetBackend::<Vec<u8>>::new(ceiling);
-        backend.insert(key.clone(), 0).unwrap();
-        assert_eq!(backend.lookup(key.as_slice()).unwrap(), Some(0));
-        backend.close().unwrap();
-    }
+    let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
+    backend.insert(key.clone(), 0).unwrap();
+    assert_eq!(backend.lookup(key.as_slice()).unwrap(), Some(0));
+    backend.close().unwrap();
 }
 
 #[test]
