@@ -184,6 +184,17 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         self.backend.len()
     }
 
+    /// Maximum number of distinct states accepted by this store.
+    #[must_use]
+    pub const fn max_states(&self) -> usize {
+        self.max_states
+    }
+
+    /// Stable discovery position after checking that this store owns the ID.
+    pub fn discovery_ordinal(&self, id: StoreProductStateId) -> Result<usize, StoreError> {
+        self.validate_id(id)
+    }
+
     /// Current capacity of the primary membership index for any backend.
     #[must_use]
     pub fn index_capacity(&self) -> usize {
@@ -977,12 +988,6 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         self.backend.len() == 0
     }
 
-    /// Maximum number of distinct states accepted by this store.
-    #[must_use]
-    pub const fn max_states(&self) -> usize {
-        self.max_states
-    }
-
     /// Estimate the core arrays needed to retain `max_states` exact entries.
     /// Key payload allocations are excluded; callers with owned heap-backed
     /// keys add their bounded payload size to this preflight.
@@ -1025,11 +1030,6 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         };
         Self::planned_retained_capacity_bytes(max_states)?
             .checked_add(capacity.checked_mul(payload_bytes_per_entry)?)
-    }
-
-    /// Stable discovery position after checking that this store owns the ID.
-    pub fn discovery_ordinal(&self, id: StoreProductStateId) -> Result<usize, StoreError> {
-        self.validate_id(id)
     }
 
     /// Discover a successful checked model step. The borrowed parent must be
