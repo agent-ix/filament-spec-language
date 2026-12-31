@@ -596,14 +596,23 @@ mod tests {
                 ("x", "ix://test/ordered-parent-findings/Digit".to_owned()),
                 ("marker", "ix://filament/native/Integer".to_owned()),
             ],
-            operations: vec![Operation {
-                name: "step",
-                parameters: Vec::new(),
-                modifies: vec!["x"],
-            }],
+            operations: vec![
+                Operation {
+                    name: "step",
+                    parameters: Vec::new(),
+                    modifies: vec!["x"],
+                },
+                Operation {
+                    name: "probe",
+                    parameters: Vec::new(),
+                    modifies: Vec::new(),
+                },
+            ],
             body: "invariant Live using v on M::Node at current { self.x = self.x }\n\
                 post Z using v on M::Node::step { self.x = 0 or (2 div (self.x - 1)) = 2 }\n\
-                post A using v on M::Node::step { self.x = 0 or (3 div (self.x - 1)) = 3 }"
+                post A using v on M::Node::step { self.x = 0 or (3 div (self.x - 1)) = 3 }\n\
+                pre BeforeShortCircuit using v on M::Node::probe { (2 div self.x) = 2 }\n\
+                pre Unreached using v on M::Node::probe { false }"
                 .to_owned(),
             initial: json!({"x": {"integer": "0"}, "marker": {"integer": "123"}}),
         };
@@ -621,11 +630,19 @@ mod tests {
                 assert_eq!(
                     expected
                         .iter()
+                        .filter(|(_, candidate, _)| candidate.is_some())
                         .map(|(_, _, clause)| clause.as_str())
                         .collect::<Vec<_>>(),
                     ["A", "Z"]
                 );
-                assert!(expected.iter().all(|(_, candidate, _)| candidate.is_some()));
+                assert_eq!(
+                    expected
+                        .iter()
+                        .filter(|(_, candidate, _)| candidate.is_none())
+                        .map(|(_, _, clause)| clause.as_str())
+                        .collect::<Vec<_>>(),
+                    ["BeforeShortCircuit"]
+                );
 
                 struct FirstEdge<'a> {
                     expected: &'a [Finding],
@@ -658,6 +675,16 @@ mod tests {
                             ExpansionEvent::EnabledSelfLoop(_) => {
                                 assert!(self.complete);
                                 Err(ExpansionFailure::allocation(123))
+                            }
+                            ExpansionEvent::Undefined { cause, .. } => {
+                                assert!(self.complete);
+                                assert!(matches!(
+                                    cause,
+                                    crate::temporal::UndefinedCause::Kernel(
+                                        filament_exact::Undefined::DivisionByZero
+                                    )
+                                ));
+                                Ok(())
                             }
                             other => {
                                 panic!("unexpected event before the first candidate: {other:?}")
