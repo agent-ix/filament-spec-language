@@ -2,8 +2,8 @@
 //! C1 row ownership at the C2 exact discovery boundary.
 
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CandidateDiscovery, CheckedStepDiscovery, Insertion, StoreError, StoreErrorCode,
-    StoreProductStateId,
+    CandidateDiscovery, CheckedStepDiscovery, Insertion, PredecessorView, StoreError,
+    StoreErrorCode, StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::ExactStateStore;
 use fsl_eval::context::EvalContext;
@@ -120,9 +120,22 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     /// as its row. The row is interned only on a C2 miss.
     pub fn discover_root(
         &mut self,
-        root: &AdmittedRoot<'_>,
+        root: AdmittedRoot<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Insertion, StoreError> {
+        self.discover_root_with(root, ctx, |_, _| Ok(()))
+            .map(|(insertion, _)| insertion)
+    }
+
+    /// Discover a root and prepare typed caller data only on an exact miss.
+    /// The callback runs before C2 publication; its payload is returned only
+    /// when the root is newly published, so the caller can commit sidecars.
+    pub fn discover_root_with<T>(
+        &mut self,
+        root: AdmittedRoot<'_>,
+        ctx: &mut EvalContext<'_>,
+        retain: impl FnOnce(AdmittedRoot<'_>, &mut EvalContext<'_>) -> Result<T, StoreError>,
+    ) -> Result<(Insertion, Option<(StoreProductStateId, T)>), StoreError> {
         if root.discovery_key() != self.relation {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
@@ -131,19 +144,29 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
             .producer
             .canonical_key_bytes(row, ctx)
             .map_err(|_| StoreError::new(StoreErrorCode::KeyMismatch))?;
+        let mut root = Some(root);
         let mut retained = None;
+        let mut payload = None;
         let result = self.store.discover_root_bytes(&key, || {
+            let data = retain(
+                root.take()
+                    .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?,
+                ctx,
+            )?;
             self.row_ids
                 .try_reserve(1)
                 .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
             let row_id = self.rows.intern_row(row).map_err(row_store_error)?;
             retained = Some(row_id);
+            payload = Some(data);
             Ok(key.clone())
         })?;
         if let Insertion::New(id) = result {
             self.record_row(id, retained)?;
+            let payload = payload.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+            return Ok((result, Some((id, payload))));
         }
-        Ok(result)
+        Ok((result, None))
     }
 
     /// Discover a successful producer step. The parent loan must match the
@@ -156,6 +179,27 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
         parent_row: RowRef<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<CheckedStepDiscovery<StoreProductStateId>, StoreError> {
+        self.discover_checked_step_with(parent, step, parent_row, ctx, |_, _, _| Ok(()))
+            .map(|result| match result {
+                CheckedStepDiscovery::Existing(id) => CheckedStepDiscovery::Existing(id),
+                CheckedStepDiscovery::New(id, (published, ())) => {
+                    debug_assert_eq!(id, published);
+                    CheckedStepDiscovery::New(id, published)
+                }
+            })
+    }
+
+    /// Discover a producer step and prepare typed caller data only on an
+    /// exact miss. The callback sees the checked parent, original step, and
+    /// newly interned C1 row before C2 publishes the first predecessor.
+    pub fn discover_checked_step_with<T>(
+        &mut self,
+        parent: StoreProductStateId,
+        step: StepRef<'_>,
+        parent_row: RowRef<'_>,
+        ctx: &mut EvalContext<'_>,
+        retain: impl FnOnce(StoreProductStateId, StepRef<'_>, ModelRowId) -> Result<T, StoreError>,
+    ) -> Result<CheckedStepDiscovery<(StoreProductStateId, T)>, StoreError> {
         let parent_row_id = self.row_id(parent)?;
         if !self
             .rows
@@ -191,7 +235,7 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
                     && exact_key_views_equal(projection, candidate_key.as_slice())
                         .map_err(exact_key_store_error)?)
             },
-            |_, _| {
+            |_, checked_parent| {
                 self.row_ids
                     .try_reserve(1)
                     .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
@@ -199,15 +243,17 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
                     .rows
                     .intern_row(candidate_row)
                     .map_err(row_store_error)?;
+                let payload = retain(checked_parent, step, row_id)?;
                 retained = Some(row_id);
-                Ok((candidate_key.clone(), row_id))
+                Ok((candidate_key.clone(), (row_id, payload)))
             },
         )?;
         match result {
             CheckedStepDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
-            CheckedStepDiscovery::New(id, _) => {
+            CheckedStepDiscovery::New(id, (row_id, payload)) => {
+                debug_assert_eq!(retained, Some(row_id));
                 self.record_row(id, retained)?;
-                Ok(CheckedStepDiscovery::New(id, id))
+                Ok(CheckedStepDiscovery::New(id, (id, payload)))
             }
         }
     }
@@ -224,6 +270,25 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     /// Borrow the row owner for exact cross-owner checks.
     pub fn rows(&self) -> &ProductRows {
         &self.rows
+    }
+
+    /// Resolve one FIFO ordinal to its owner-scoped product ID.
+    pub fn queued_at(&self, ordinal: usize) -> Result<Option<StoreProductStateId>, StoreError> {
+        self.store.queued_at(ordinal)
+    }
+
+    /// Resolve one discovery ordinal to its owner-scoped product ID.
+    pub fn id_at(&self, ordinal: usize) -> Result<StoreProductStateId, StoreError> {
+        self.store.id_at(ordinal)
+    }
+
+    /// Visit the C2 predecessor and selected history attached to one product.
+    pub fn with_predecessor<R>(
+        &self,
+        id: StoreProductStateId,
+        visit: impl FnOnce(&PredecessorView<'_>) -> R,
+    ) -> Result<R, StoreError> {
+        self.store.with_predecessor(id, visit)
     }
 
     /// Return the exact C2 store ID for a producer row after canonical writing.
