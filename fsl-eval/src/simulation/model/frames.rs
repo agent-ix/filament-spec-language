@@ -84,18 +84,18 @@ struct ResultOrderEntry {
 
 /// The sorted result entries and the storage admission for their backing array.
 #[derive(Debug)]
-struct OrderedValues {
+pub(super) struct OrderedValues {
     inline: [Option<Value>; 4],
     inline_len: usize,
     entries: Vec<ResultOrderEntry>,
 }
 
 impl OrderedValues {
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.inline_len + self.entries.len()
     }
 
-    fn get(&self, index: usize) -> Option<&Value> {
+    pub(super) fn get(&self, index: usize) -> Option<&Value> {
         if index < self.inline_len {
             self.inline[index].as_ref()
         } else {
@@ -114,6 +114,18 @@ pub struct CandidateValues {
 }
 
 impl CandidateValues {
+    pub(super) fn into_ordered(
+        self,
+        typing: Typing<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<OrderedValues, ExpansionFailure> {
+        order_result_candidates(
+            self.inline.into_iter().flatten().chain(self.values),
+            typing,
+            ctx,
+        )
+    }
+
     /// Number of retained finite candidates.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -386,6 +398,29 @@ fn result_key_hash(bytes: &[u8]) -> u64 {
 enum OrderedResults {
     Ordinary(OrderedValues),
     Diagnostic(Box<Domain>, Vec<u128>),
+}
+
+#[implements("FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
+pub(super) fn ordered_domain_results(
+    domain: &Domain,
+    typing: Typing<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<OrderedValues, ExpansionFailure> {
+    let count = domain.len(ctx).map_err(construction_stop)?;
+    if count > RESULT_ORDER_LIMIT {
+        return Err(stop(EXHAUSTED));
+    }
+    let mut candidates = CandidateBuffer::new();
+    for index in 0..count {
+        let candidate = domain
+            .nth(index, ctx)
+            .map_err(construction_stop)?
+            .ok_or_else(|| stop(BROKEN))?;
+        candidates
+            .push(candidate)
+            .map_err(ExpansionFailure::from_stop)?;
+    }
+    candidates.finish().into_ordered(typing, ctx)
 }
 
 #[implements("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
@@ -4168,12 +4203,7 @@ impl Run<'_, '_, '_, '_> {
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
-            let CandidateValues { inline, values, .. } = values;
-            let values = order_result_candidates(
-                inline.into_iter().flatten().chain(values),
-                self.walk.system.typing(),
-                &self.walk.ctx(),
-            )?;
+            let values = values.into_ordered(self.walk.system.typing(), &self.walk.ctx())?;
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -4186,30 +4216,7 @@ impl Run<'_, '_, '_, '_> {
             let order = self.walk.diagnostic_result_order(&domain, count)?;
             return Ok(Some(OrderedResults::Diagnostic(Box::new(domain), order)));
         }
-        let count = domain.len(&self.walk.ctx()).map_err(construction_stop)?;
-        if count > RESULT_ORDER_LIMIT {
-            return Err(stop(EXHAUSTED));
-        }
-        let mut candidates = CandidateBuffer::new();
-        for index in 0..count {
-            let candidate = domain
-                .nth(index, &self.walk.ctx())
-                .map_err(construction_stop)?
-                .ok_or_else(|| stop(BROKEN))?;
-            candidates
-                .push(candidate)
-                .map_err(ExpansionFailure::from_stop)?;
-        }
-        let CandidateValues {
-            inline,
-            values: rest,
-            ..
-        } = candidates.finish();
-        let values = order_result_candidates(
-            inline.into_iter().flatten().chain(rest),
-            self.walk.system.typing(),
-            &self.walk.ctx(),
-        )?;
+        let values = ordered_domain_results(&domain, self.walk.system.typing(), &self.walk.ctx())?;
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 

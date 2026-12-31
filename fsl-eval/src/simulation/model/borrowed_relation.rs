@@ -153,6 +153,22 @@ impl<'m> ModelSystem<'m> {
         if root_anchor.kind != super::AnchorKind::Initialization {
             return Ok(None);
         }
+        if lower_actions {
+            if let Some(extent) = root.state().extents.first() {
+                let declaration = extent.relationship.clone();
+                return Err(NativeIrExportError::Unsupported {
+                    kind: super::native_ir::NativeIrUnsupported::RelationshipExtent,
+                    locus: super::native_ir::NativeSourceLocus {
+                        node: super::native_ir::NativeIrNodeIdentity::Declaration(
+                            declaration.clone(),
+                        ),
+                        declaration,
+                        artifact_id: None,
+                        coordinates: None,
+                    },
+                });
+            }
+        }
         let Some(layout) = self
             .packed_layout(ctx)
             .map_err(NativeIrExportError::Model)?
@@ -460,7 +476,7 @@ impl BorrowedRelation<'_, '_> {
         let (binding, parent, visit, row) = context.relation.ok_or_else(|| stop(BROKEN))?;
         let index = choice
             .occurrence
-            .index_in(binding, parent)
+            .position_in(binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
         if binding != self.binding
             || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
@@ -512,10 +528,10 @@ impl BorrowedRelation<'_, '_> {
         ctx: &EvalContext<'_>,
     ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
         let index = occurrence
-            .index_in(self.binding, parent)
+            .position_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
         if let Some(optimized) = &self.optimized {
-            return optimized.label(index, ctx);
+            return optimized.label(usize::try_from(index).map_err(|_| stop(BROKEN))?, ctx);
         }
         self.general
             .as_ref()

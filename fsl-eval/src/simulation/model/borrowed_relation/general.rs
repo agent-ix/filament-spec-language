@@ -34,7 +34,7 @@ pub(in crate::simulation) use preflight::StagedStep;
 
 pub(super) struct PreparedActions<'s> {
     actions: Vec<PreparedAction<'s>>,
-    frame_stride: usize,
+    frame_stride: u128,
     lowered_limits: Option<filament_exact::ValueLimits>,
 }
 
@@ -45,7 +45,7 @@ struct PreparedAction<'s> {
     application: &'s Application<'s>,
     arguments: Vec<Domain>,
     radices: Vec<u128>,
-    bindings: Range<usize>,
+    bindings: Range<u128>,
     creation_slots: Vec<CreationSlot>,
     lowered: Option<triomphe::Arc<lowering::LoweredFrame<'s>>>,
 }
@@ -190,14 +190,9 @@ impl<'s> PreparedActions<'s> {
                 .then_with(|| r.object_type().cmp(s.object_type()))
         });
         let references = try_collect(slots.iter().map(|(_, reference)| (*reference).clone()))?;
-        let Some(frame_stride) = usize::try_from(system.native_candidate_meter().limit())
-            .ok()
-            .and_then(|limit| limit.checked_add(1))
-        else {
-            return Ok(None);
-        };
+        let frame_stride = u128::from(system.native_candidate_meter().limit()) + 1;
         let mut actions = Vec::new();
-        let mut next = 0usize;
+        let mut next = 0_u128;
         for (population, reference) in slots {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let Some(applications) = system.applications.get(reference.object_type()) else {
@@ -213,7 +208,7 @@ impl<'s> PreparedActions<'s> {
             for application in applications {
                 let mut arguments = Vec::new();
                 let mut radices = Vec::new();
-                let mut count = 1usize;
+                let mut count = 1_u128;
                 for (_, ty) in application.declaration.parameters() {
                     if !loan_type(ty) {
                         return Ok(None);
@@ -222,10 +217,7 @@ impl<'s> PreparedActions<'s> {
                         return Ok(None);
                     };
                     let radix = domain.len(ctx).map_err(construction_stop)?;
-                    let Some(product) = usize::try_from(radix)
-                        .ok()
-                        .and_then(|radix| count.checked_mul(radix))
-                    else {
+                    let Some(product) = count.checked_mul(radix) else {
                         return Ok(None);
                     };
                     count = product;
@@ -351,7 +343,7 @@ impl<'s> PreparedActions<'s> {
     pub(super) fn label(
         &self,
         system: &ModelSystem<'_>,
-        index: usize,
+        index: u128,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, ModelKeyExpansionError> {
         let binding = index / self.frame_stride;
@@ -365,7 +357,7 @@ impl<'s> PreparedActions<'s> {
         .resolve(ctx)
     }
 
-    fn action_at(&self, binding: usize) -> Result<&PreparedAction<'_>, ExpansionFailure> {
+    fn action_at(&self, binding: u128) -> Result<&PreparedAction<'_>, ExpansionFailure> {
         self.actions
             .get(
                 self.actions
@@ -529,10 +521,10 @@ impl PreparedAction<'_> {
 
     fn arguments_at(
         &self,
-        binding: usize,
+        binding: u128,
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<(String, Value)>, ExpansionFailure> {
-        let mut rank = (binding - self.bindings.start) as u128;
+        let mut rank = binding - self.bindings.start;
         let mut arguments = Vec::new();
         for (((name, _), domain), radix) in self
             .application
@@ -554,8 +546,8 @@ impl PreparedAction<'_> {
         Ok(arguments)
     }
 
-    fn ranks(&self, binding: usize) -> Vec<NativeRank> {
-        let mut rank = (binding - self.bindings.start) as u128;
+    fn ranks(&self, binding: u128) -> Vec<NativeRank> {
+        let mut rank = binding - self.bindings.start;
         let mut ranks: Vec<_> = self
             .radices
             .iter()
@@ -778,7 +770,7 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         out: &mut RowBuffer,
         sink: &mut S,
-        ordinal: usize,
+        ordinal: u128,
     ) -> Result<ExpansionSummary, S::Error> {
         if self.root_limits != *eval.bounds().limits() {
             return Err(stop(BROKEN).into());
@@ -795,7 +787,7 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         out: &mut RowBuffer,
         sink: &mut S,
-        ordinal: usize,
+        ordinal: u128,
         expected: Option<&order::EdgeKey>,
     ) -> Result<ExpansionSummary, S::Error> {
         let summary = self.traverse_general(
@@ -929,7 +921,7 @@ impl BorrowedRelation<'_, '_> {
 
 struct Invocation<'a> {
     action: &'a PreparedAction<'a>,
-    rank: usize,
+    rank: u128,
     arguments: &'a [(String, Value)],
     observations: &'a RowObservations<'a>,
 }
@@ -1014,7 +1006,7 @@ enum Distribution<'a, S> {
     Replay {
         sink: &'a mut S,
         context: &'a ObservationContext<'a>,
-        ordinal: usize,
+        ordinal: u128,
         expected: Option<&'a order::EdgeKey>,
     },
 }
@@ -1024,7 +1016,7 @@ impl<S> Distribution<'_, S> {
         matches!(self, Self::Findings(_))
     }
 
-    fn ordinal(&self) -> Option<usize> {
+    fn ordinal(&self) -> Option<u128> {
         match self {
             Self::Replay { ordinal, .. } => Some(*ordinal),
             _ => None,
@@ -1055,16 +1047,16 @@ struct Traversal<'a, 's, 'm, 'output, S> {
     candidates: NativeCandidateMeter,
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
-    stride: usize,
+    stride: u128,
 }
 
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
-    fn occurrence(&self, ordinal: usize) -> ActionOccurrence {
+    fn occurrence(&self, ordinal: u128) -> ActionOccurrence {
         ActionOccurrence::general(
             self.relation.binding,
             self.parent_id,
             self.visit,
-            NativeRowOrdinal(ordinal as u128),
+            NativeRowOrdinal(ordinal),
         )
     }
 
@@ -1105,7 +1097,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             probe.borrowed_operation(false);
         }
         let narrowing = invocation.narrowing(system, live, eval)?;
-        let mut local = 0usize;
+        let mut local = 0_u128;
         let membership = Membership::of(system, action, invocation.arguments, live, eval)?;
         let mut deletion_radices = Scratch::default();
         let mut deletion_digits = Scratch::default();
@@ -1166,8 +1158,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 let selected_frame = if let Some(choice) = selected {
                     let rank = choice - local;
                     let width = frame.width();
-                    if width <= rank as u128 {
-                        local += width as usize;
+                    if width <= rank {
+                        local += width;
                         continue;
                     }
                     Some(rank)
@@ -1282,8 +1274,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         post: RowRef<'_>,
         effects: FrameEffects<'_>,
         references: &[ObjectReference],
-        ordinal: usize,
-        choice: usize,
+        ordinal: u128,
+        choice: u128,
         transition: &mut Option<Arc<[u8]>>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
@@ -1294,24 +1286,42 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             .map(|result| system.value_domain(result, references, eval))
             .transpose()?
             .flatten();
-        let count = results
-            .as_ref()
-            .map(|domain| domain.len(eval))
-            .transpose()
-            .map_err(construction_stop)?
-            .unwrap_or(u128::from(result.is_none()));
+        let ordered = if action.lowered.is_some() {
+            results
+                .as_ref()
+                .map(|domain| frames::ordered_domain_results(domain, system.typing(), eval))
+                .transpose()?
+        } else {
+            None
+        };
+        let count = match &ordered {
+            Some(values) => values.len() as u128,
+            None => results
+                .as_ref()
+                .map(|domain| domain.len(eval))
+                .transpose()
+                .map_err(construction_stop)?
+                .unwrap_or(u128::from(result.is_none())),
+        };
         let occurrence = self.occurrence(ordinal);
         let mut rejected = None;
         for rank in 0..count {
             if result.is_some() {
                 self.candidates.advance(eval)?;
             }
-            let selected_result = results
-                .as_ref()
-                .map(|domain| domain.nth(rank, eval))
-                .transpose()
-                .map_err(construction_stop)?
-                .flatten();
+            let selected_result = match &ordered {
+                Some(values) => values
+                    .get(rank as usize)
+                    .map(|value| value.checked_copy(eval.bounds()))
+                    .transpose()
+                    .map_err(ExpansionFailure::from_stop)?,
+                None => results
+                    .as_ref()
+                    .map(|domain| domain.nth(rank, eval))
+                    .transpose()
+                    .map_err(construction_stop)?
+                    .flatten(),
+            };
             let verdict = evaluate(
                 system,
                 invocation,
@@ -1898,7 +1908,7 @@ impl<'a> Frame<'a> {
     fn choices<'b>(
         &'b self,
         lowered: bool,
-        selected: Option<usize>,
+        selected: Option<u128>,
         digits: &'b mut Scratch<u128>,
         ctx: &EvalContext<'_>,
     ) -> Result<FrameChoices<'b>, ExpansionFailure> {
@@ -1912,7 +1922,7 @@ impl<'a> Frame<'a> {
         }
         digits.resize(self.radices.len(), 0, ctx)?;
         if let Some(rank) = selected {
-            let mut rank = rank as u128;
+            let mut rank = rank;
             for (digit, radix) in digits
                 .as_mut_slice()
                 .iter_mut()
@@ -2024,7 +2034,7 @@ struct StepLoan<'a> {
     post: RowRef<'a>,
     effects: FrameEffects<'a>,
     occurrence: ActionOccurrence,
-    choice: usize,
+    choice: u128,
     result: Option<&'a Value>,
     origins: Option<&'a fsl_semantics::model::object_environment::ReferenceOriginIndices>,
 }
@@ -2066,7 +2076,7 @@ impl StepLoan<'_> {
             exact_arguments,
             argument_ranks: &ranks,
             occurrence: self.occurrence,
-            choice: NativeRank::Present(self.choice as u128),
+            choice: NativeRank::Present(self.choice),
             result: result.as_ref().map(ValueLoan::view),
             exact_result: self.result,
             effects: &effects,
