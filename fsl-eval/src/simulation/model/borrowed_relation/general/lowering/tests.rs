@@ -549,7 +549,7 @@ fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
 #[test]
 #[trace("FR-1070-AC-2")]
 fn lowered_action_preserves_the_checked_expression_refusal_locus() {
-    use crate::simulation::model::{NativeIrNodeIdentity, NativeIrUnsupported};
+    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
     let fixture = integer_frame_fixture(
         2,
         "post Branch using v on M::Cell::advance { if self.x = 0 then true else false }",
@@ -703,7 +703,7 @@ fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() 
 #[test]
 #[trace("FR-1070-AC-2", "FR-1097-AC-9")]
 fn lowered_action_declines_an_absent_literal_in_a_mixed_layout() {
-    use crate::simulation::model::{NativeIrNodeIdentity, NativeIrUnsupported};
+    use crate::simulation::{NativeIrNodeIdentity, NativeIrUnsupported};
     let fixture = mixed_frame_fixture("self = M::Cell#\"b\"");
     let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
@@ -713,6 +713,159 @@ fn lowered_action_declines_an_absent_literal_in_a_mixed_layout() {
                 matches!(refused, Err(NativeIrExportError::Unsupported { kind: NativeIrUnsupported::Expression, locus })
                 if matches!(locus.node, NativeIrNodeIdentity::Clause(_)))
             );
+        });
+    };
+    check(fixture.system());
+    fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
+    use crate::simulation::NativeValueDomain;
+    use filament_semantic_value::admission::PathStep;
+    use fsl_semantics::model::observation::Observation;
+
+    let model = Model {
+        package: "test/lowered-option",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("marker", BOOLEAN.to_owned())],
+        operations: vec![
+            Operation {
+                name: "advance",
+                parameters: vec![("peer", "ix://test/lowered-option/Cell".to_owned())],
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "grow",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+        ],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"marker": {"boolean": true}}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let cell = &mut document["types"][0];
+        cell["operations"][0]["params"][0]["presence"] = json!("optional");
+        cell["operations"][0]["params"][0]["nullable"] = json!(true);
+        cell["operations"][1]["frame"]["creates"] = json!([model.ident("Cell")]);
+    })
+    .with_universe_keys(&["a", "b"]);
+
+    struct OptionalSink<'a> {
+        parent: &'a Observation,
+        arguments: Vec<Option<String>>,
+        labels: Vec<Arc<[u8]>>,
+    }
+
+    impl SuccessorSink for OptionalSink<'_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("these actions have no refusing contracts: {other:?}"),
+            };
+            if !step.operation().node.ends_with("/advance") {
+                return Ok(());
+            }
+            let [(name, exact)] = step.exact_arguments else {
+                panic!("one exact optional argument");
+            };
+            let Value::Option(option) = exact else {
+                panic!("the producer must retain the option wrapper");
+            };
+            assert_eq!(name, "peer");
+            assert_eq!(
+                step.arguments(),
+                &[ValueRef::Optional {
+                    has_value: option.payload().is_some(),
+                }]
+            );
+            let origins = super::super::super::origins::value_origins(
+                self.parent,
+                self.parent,
+                step.exact_arguments,
+                None,
+            );
+            let reference = match option.payload() {
+                None => {
+                    assert!(origins.parameters.is_empty());
+                    None
+                }
+                Some(Value::Reference(reference)) => {
+                    let population = self.parent.populations.keys().next().unwrap();
+                    let selected = self.parent.environment.population_node(population);
+                    assert!(selected.is_some());
+                    assert_eq!(
+                        origins.parameters["peer"].population_at_path(&[PathStep::OptionValue]),
+                        selected,
+                    );
+                    Some(reference.object().as_str().to_owned())
+                }
+                Some(_) => panic!("the option payload must retain its reference type"),
+            };
+            self.arguments.push(reference);
+            self.labels
+                .push(step.encode_transition(eval).map_err(construction_stop)?);
+            Ok(())
+        }
+    }
+
+    let check = |system: ModelSystem<'_>| {
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let ir = system
+                .native_model_ir(eval, &mut || Ok::<(), ExpansionFailure>(()))
+                .unwrap()
+                .unwrap();
+            let action = ir
+                .operations
+                .iter()
+                .find(|operation| operation.declaration.node.ends_with("/advance"))
+                .unwrap();
+            let NativeValueDomain::Optional { inner, .. } = &action.parameters[0].domain else {
+                panic!("the existing native profile must admit the optional argument");
+            };
+            let NativeValueDomain::Reference { identities, .. } = &**inner else {
+                panic!("the existing native profile must retain the reference domain");
+            };
+            assert!(identities
+                .iter()
+                .any(|identity| identity.reference.object().as_str() == "b"));
+
+            let relation = system
+                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let row = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let observation =
+                crate::simulation::model::origin_custody_tests::observe(&system, &root);
+            let mut sink = OptionalSink {
+                parent: &observation,
+                arguments: Vec::new(),
+                labels: Vec::new(),
+            };
+            relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert_eq!(sink.arguments, [None, Some("a".to_owned())]);
+            assert_ne!(sink.labels[0], sink.labels[1]);
         });
     };
     check(fixture.system());

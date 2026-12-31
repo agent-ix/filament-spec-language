@@ -2,10 +2,12 @@
 //! Origin custody is attached to the loan that issued a row, not its key.
 
 use filament_exact::{ObjectReference, Value};
+use filament_semantic_value::admission::PathStep;
 use fsl_semantics::model::object_environment::{
     ReferenceOccurrence, ReferenceOriginIndices, ReferenceOriginLocus, ReferenceOrigins,
 };
 use fsl_semantics::model::observation::{AdmittedValueOrigins, Observation};
+use ix_trace_rs::implements;
 
 use super::super::frames::preparation_stop;
 use super::{stop, EvalContext, ExpansionFailure, ModelSimState, ModelSystem, RowUpdate, BROKEN};
@@ -111,15 +113,30 @@ pub(super) fn successor_origins<'a>(
         .map_err(preparation_stop)
 }
 
-/// The finite invocation ranks identify a direct reference selection only
+/// Peel the admitted option wrappers, retaining the reference's exact path.
+pub(super) fn optional_reference(mut value: &Value) -> Option<(&ObjectReference, usize)> {
+    let mut depth = 0;
+    while let Value::Option(option) = value {
+        value = option.payload()?;
+        depth += 1;
+    }
+    match value {
+        Value::Reference(reference) => Some((reference, depth)),
+        _ => None,
+    }
+}
+
+/// The finite invocation ranks identify a reference selection only
 /// when that reference occupies one unambiguous live population.
+#[implements("FR-1070-AC-13", "FR-1097-AC-9")]
 pub(super) fn value_origins(
     pre: &Observation,
     post: &Observation,
     arguments: &[(String, Value)],
     result: Option<&Value>,
 ) -> AdmittedValueOrigins {
-    let reference_origin = |observation: &Observation, reference: &ObjectReference, locus| {
+    let reference_origin = |observation: &Observation, value: &Value, locus| {
+        let (reference, depth) = optional_reference(value)?;
         let mut populations = observation.populations.keys().filter(|population| {
             observation
                 .environment
@@ -133,7 +150,7 @@ pub(super) fn value_origins(
         let population = observation.environment.population_node(selected)?.clone();
         Some(
             ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
-                path: Vec::new(),
+                path: vec![PathStep::OptionValue; depth],
                 population,
             }])
             .with_locus(locus),
@@ -142,22 +159,12 @@ pub(super) fn value_origins(
     let parameters = arguments
         .iter()
         .filter_map(|(name, value)| {
-            let Value::Reference(reference) = value else {
-                return None;
-            };
-            reference_origin(
-                pre,
-                reference,
-                ReferenceOriginLocus::Parameter(name.clone()),
-            )
-            .map(|origin| (name.clone(), origin))
+            reference_origin(pre, value, ReferenceOriginLocus::Parameter(name.clone()))
+                .map(|origin| (name.clone(), origin))
         })
         .collect();
-    let result = match result {
-        Some(Value::Reference(reference)) => {
-            reference_origin(post, reference, ReferenceOriginLocus::Result).unwrap_or_default()
-        }
-        _ => ReferenceOrigins::default(),
-    };
+    let result = result
+        .and_then(|value| reference_origin(post, value, ReferenceOriginLocus::Result))
+        .unwrap_or_default();
     AdmittedValueOrigins { parameters, result }
 }

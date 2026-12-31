@@ -388,17 +388,23 @@ fn has_reference_values(system: &ModelSystem<'_>) -> bool {
         .fields
         .values()
         .flat_map(|fields| fields.iter())
-        .any(|field| matches!(&*field.value_type, ValueType::Reference(_)))
+        .any(|field| {
+            matches!(
+                loan_payload_type(&field.value_type),
+                ValueType::Reference(_)
+            )
+        })
         || system.applications.values().flatten().any(|application| {
             application
                 .declaration
                 .parameters()
                 .iter()
-                .any(|(_, value_type)| matches!(&*value_type, ValueType::Reference(_)))
-                || application
-                    .declaration
-                    .result()
-                    .is_some_and(|value_type| matches!(&*value_type, ValueType::Reference(_)))
+                .any(|(_, value_type)| {
+                    matches!(loan_payload_type(value_type), ValueType::Reference(_))
+                })
+                || application.declaration.result().is_some_and(|value_type| {
+                    matches!(loan_payload_type(value_type), ValueType::Reference(_))
+                })
         })
 }
 
@@ -478,7 +484,7 @@ fn creation_slots(
 
 fn loan_type(ty: &ValueType) -> bool {
     matches!(
-        ty,
+        loan_payload_type(ty),
         ValueType::Boolean
             | ValueType::Integer
             | ValueType::Int(_)
@@ -489,6 +495,13 @@ fn loan_type(ty: &ValueType) -> bool {
             | ValueType::Text(_)
             | ValueType::Bytes
     )
+}
+
+fn loan_payload_type(mut ty: &ValueType) -> &ValueType {
+    while let ValueType::Option(option) = ty {
+        ty = option.payload();
+    }
+    ty
 }
 
 fn allocation<T>() -> ExpansionFailure {
@@ -772,8 +785,9 @@ impl BorrowedRelation<'_, '_> {
             for rank in action.bindings.clone() {
                 let arguments = action.arguments_at(rank, eval)?;
                 if arguments.iter().any(|(_, value)| {
-                    matches!(value, Value::Reference(reference)
-                    if !members.iter().any(|(_, member)| *member == reference))
+                    super::origins::optional_reference(value).is_some_and(|(reference, _)| {
+                        !members.iter().any(|(_, member)| *member == reference)
+                    })
                 }) {
                     continue;
                 }
@@ -1276,7 +1290,10 @@ fn surviving_references_are_live(
             let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
             for field in fields.iter() {
-                if !matches!(&*field.value_type, ValueType::Reference(_)) {
+                if !matches!(
+                    loan_payload_type(&field.value_type),
+                    ValueType::Reference(_)
+                ) {
                     continue;
                 }
                 let id = layout
@@ -1285,11 +1302,14 @@ fn surviving_references_are_live(
                 let value = layout
                     .materialize_field(row, &layout.field(id).map_err(read_failure)?, ctx)
                     .map_err(read_failure)?;
-                if let FieldValue::Present(Value::Reference(target)) = value {
+                if let FieldValue::Present(value) = value {
+                    let Some((target, _)) = super::origins::optional_reference(&value) else {
+                        continue;
+                    };
                     let mut target_is_live = false;
                     for (target_population, candidates) in layout.population_references() {
                         for candidate in candidates {
-                            if candidate == &target
+                            if candidate == target
                                 && super::observation::active(
                                     layout,
                                     row,
@@ -1769,6 +1789,7 @@ enum ValueLoan<'a> {
 }
 
 impl<'a> ValueLoan<'a> {
+    #[implements("FR-1070-AC-13", "FR-1097-AC-9")]
     fn new(
         layout: &'a PackedLayout,
         value: &'a Value,
@@ -1799,6 +1820,9 @@ impl<'a> ValueLoan<'a> {
                         .map_err(read_failure)?,
                 ))
             }
+            Value::Option(option) => ValueRef::Optional {
+                has_value: option.payload().is_some(),
+            },
             Value::String(value) => ValueRef::String(value.as_str()),
             Value::Text(value) => ValueRef::Text(value.retained()),
             Value::Bytes(value) => ValueRef::Bytes(value.as_slice()),
