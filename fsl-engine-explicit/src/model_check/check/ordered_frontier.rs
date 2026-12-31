@@ -1,21 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FIFO publication over the shared discovery store (FR-1097-AC-8, FR-126-AC-26).
+//! FIFO positions in the shared discovery store (FR-1097-AC-8, FR-126-AC-26).
 
-use std::borrow::Borrow;
-use std::hash::Hash;
-
-use fsl_engine_kernel::model_check::runtime_contract::{
-    Insertion, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
-};
-use fsl_engine_kernel::model_check::store::{ExactKeyFingerprint, ExactKeyView, ExactStateStore};
-use fsl_eval::simulation::runtime_contract::StepRef;
-use fsl_eval_kernel::row_view::RowRef;
-use fsl_foundation::stop_record::StopRecord;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_engine_kernel::model_check::runtime_contract::{StoreError, StoreProductStateId};
 use ix_trace_rs::implements;
-use thiserror::Error;
-
-use super::widen;
 
 /// One published state awaiting expansion at its first discovery depth.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,173 +11,99 @@ pub(super) struct PendingState {
     pub(super) depth: usize,
 }
 
-/// Why ordered publication could not admit a candidate.
-#[derive(Debug, Error)]
-pub(super) enum FrontierError {
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    #[error("the maximum number of discovered states was reached")]
-    Stopped(StopRecord),
-}
-
-/// One serial frontier. A depth boundary is kept once per level rather than
-/// in each queued state. Roots are admitted before entering the first level.
-pub(super) struct OrderedFrontier<K> {
-    store: ExactStateStore<K>,
+/// Cursor over the C2 publication order. The store owns every ID and
+/// predecessor. Only the current level boundary is tracked here.
+#[derive(Default)]
+pub(super) struct OrderedFrontier {
     next: usize,
     depth: usize,
     level_end: usize,
 }
 
-impl<K: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint + ExactKeyView> OrderedFrontier<K> {
-    #[cfg(test)]
-    pub(super) fn new(max_states: usize) -> Self {
-        Self::with_store(ExactStateStore::new(max_states))
-    }
-
-    pub(super) fn for_relation(
-        max_states: usize,
-        relation: fsl_eval::simulation::runtime_contract::BorrowedRelationKey,
-    ) -> Self {
-        Self::with_store(ExactStateStore::for_relation(max_states, relation))
-    }
-
-    fn with_store(store: ExactStateStore<K>) -> Self {
+impl OrderedFrontier {
+    pub(super) fn after_roots(count: usize) -> Self {
         Self {
-            store,
-            next: 0,
-            depth: 0,
-            level_end: 0,
+            level_end: count,
+            ..Self::default()
         }
     }
 
-    pub(super) fn admit_root(
+    #[implements("FR-126-AC-26")]
+    pub(super) fn next_parent(
         &mut self,
-        bytes: &[u8],
-        retain: impl FnOnce() -> Result<K, StoreError>,
-    ) -> Result<Insertion, FrontierError> {
-        let result = self.store.discover_root(bytes, retain);
-        let insertion = self.publish(result);
-        if matches!(&insertion, Ok(Insertion::New(_))) {
-            self.level_end += 1;
-        }
-        insertion
-    }
-
-    /// Admit a checked step from a state previously removed from this frontier.
-    #[implements("FR-1097-AC-8", "FR-126-AC-26")]
-    pub(super) fn admit_step(
-        &mut self,
-        parent: StoreProductStateId,
-        parent_key: &[u8],
-        candidate_key: &[u8],
-        parent_row: RowRef<'_>,
-        step: StepRef<'_>,
-        retain: impl FnOnce() -> Result<K, StoreError>,
-    ) -> Result<Insertion, FrontierError> {
-        let result =
-            self.store
-                .discover_step(parent, parent_key, candidate_key, parent_row, step, retain);
-        self.publish(result)
-    }
-
-    fn publish(
-        &mut self,
-        result: Result<Insertion, StoreError>,
-    ) -> Result<Insertion, FrontierError> {
-        result.map_err(|error| match error.code {
-            StoreErrorCode::Bound => FrontierError::Stopped(
-                ModelCheckLimit::MaxStates.stop_record(widen(self.store.max_states()), None),
-            ),
-            _ => FrontierError::Store(error),
-        })
-    }
-
-    pub(super) fn pop(&mut self) -> Result<Option<PendingState>, StoreError> {
-        let len = self.store.backend_len();
-        if self.next == len {
+        count: usize,
+        id_at: impl FnOnce(usize) -> Result<StoreProductStateId, StoreError>,
+    ) -> Result<Option<PendingState>, StoreError> {
+        if self.next == count {
             return Ok(None);
         }
+        let id = id_at(self.next)?;
         if self.next == self.level_end {
-            self.level_end = len;
+            self.level_end = count;
             self.depth += 1;
         }
-        let id = self.store.id_at(self.next)?;
         self.next += 1;
         Ok(Some(PendingState {
             id,
             depth: self.depth,
         }))
     }
-
-    pub(super) fn discovered(&self) -> usize {
-        self.store.len()
-    }
-
-    pub(super) fn store(&self) -> &ExactStateStore<K> {
-        &self.store
-    }
-
-    /// Transfer retained history without keeping the pending queue alive.
-    pub(super) fn into_store(self) -> ExactStateStore<K> {
-        self.store
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_engine_kernel::model_check::runtime_contract::RootOrdinal;
+    use fsl_engine_kernel::model_check::runtime_contract::{Insertion, RootOrdinal, StateStore};
+    use fsl_engine_kernel::model_check::store::ExactStateStore;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-1097-AC-8", "FR-126-AC-26")]
     fn roots_keep_first_ordinal_and_failed_retention_does_not_queue() {
-        let mut frontier = OrderedFrontier::<Box<[u8]>>::new(2);
-        let Insertion::New(first) = frontier
-            .admit_root(b"a", || Ok(Box::from(&b"a"[..])))
-            .unwrap()
+        let mut store = ExactStateStore::<[u8; 1]>::new(2);
+        let Insertion::New(first) = store.discover_root(b"a".as_slice(), || Ok(*b"a")).unwrap()
         else {
             panic!("first root must publish");
         };
         assert_eq!(
-            frontier
-                .admit_root(b"a", || panic!("duplicate root is borrowed"))
+            store
+                .discover_root(b"a".as_slice(), || panic!("duplicate root is borrowed"))
                 .unwrap(),
             Insertion::Existing(first)
         );
-        let failed = StoreError::new(StoreErrorCode::Allocation);
-        assert!(matches!(
-            frontier.admit_root(b"b", || Err(failed)),
-            Err(FrontierError::Store(error)) if error == failed
-        ));
-        let Insertion::New(second) = frontier
-            .admit_root(b"b", || Ok(Box::from(&b"b"[..])))
-            .unwrap()
+        let failed = StoreError::allocation(1);
+        assert_eq!(
+            store.discover_root(b"b".as_slice(), || Err(failed)),
+            Err(failed)
+        );
+        let Insertion::New(second) = store.discover_root(b"b".as_slice(), || Ok(*b"b")).unwrap()
         else {
             panic!("second distinct root must publish");
         };
         assert_eq!(
-            frontier
-                .store()
-                .with_predecessor(second, |p| p.root_ordinal())
-                .unwrap(),
+            StateStore::with_predecessor(&store, second, |p| p.root_ordinal()).unwrap(),
             Some(RootOrdinal(2))
         );
+        let mut frontier = OrderedFrontier::after_roots(store.len());
+        let mut next = || {
+            frontier
+                .next_parent(store.len(), |index| store.id_at(index))
+                .unwrap()
+        };
         assert_eq!(
-            frontier.pop().unwrap(),
+            next(),
             Some(PendingState {
                 id: first,
                 depth: 0
             })
         );
         assert_eq!(
-            frontier.pop().unwrap(),
+            next(),
             Some(PendingState {
                 id: second,
                 depth: 0
             })
         );
-        assert_eq!(frontier.pop().unwrap(), None);
+        assert_eq!(next(), None);
     }
 }
