@@ -159,7 +159,7 @@ mod worker_determinism_tests {
         let ModelCheckOutcome::Stopped { stop, .. } = outcome else {
             panic!("the ordinary ProductSearch route must stop at its state bound: {outcome:?}");
         };
-        assert_eq!(stop.setting, Some(fsl_foundation::Setting::ModelCheckMaxStates));
+        assert_eq!(stop.setting, Some("model_check.max_states"));
         assert_eq!(stop.bound, Some(524_289));
         assert_eq!(stop.needed, None);
         let checkpoints = EN1_RESIDENT_CHECKPOINTS

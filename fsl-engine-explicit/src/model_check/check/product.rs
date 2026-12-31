@@ -249,13 +249,13 @@ where
         .try_into()
         .map_err(|_| StoreError::new(StoreErrorCode::KeyMismatch))?;
     let model_len = usize::try_from(u64::from_le_bytes(encoded_len))
-        .map_err(|_| spill_key_read_error(Some(0), "corrupt"))?;
+        .map_err(|_| StoreError::new(StoreErrorCode::KeyMismatch))?;
     if model_len > len.saturating_sub(header_len) {
         return Err(StoreError::new(StoreErrorCode::KeyMismatch));
     }
     let model_offset = offset
         .checked_add(u64::try_from(header_len).map_err(|_| StoreError::new(StoreErrorCode::Read))?)
-        .ok_or_else(|| spill_key_read_error(Some(0), "corrupt"))?;
+        .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?;
     StateKey::from_file_range(file, model_offset, model_len)
         .map(Some)
         .map_err(|error| spill_key_read_error(Some(0), error))
