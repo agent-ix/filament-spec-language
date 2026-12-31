@@ -1384,15 +1384,67 @@ where
     }
 
     fn insert(&mut self, key: K, predecessor: Predecessor) -> Result<Insertion, StoreError> {
-        self.validate_predecessor(&predecessor)?;
+        if predecessor.owner() != self.owner {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        let next_root = match predecessor.record() {
+            PredecessorRecord::Root(ordinal) => {
+                if ordinal.0 != self.next_root_ordinal {
+                    return Err(StoreError::new(StoreErrorCode::UnknownId));
+                }
+                Some(
+                    self.next_root_ordinal
+                        .checked_add(1)
+                        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?,
+                )
+            }
+            PredecessorRecord::Step { parent, .. }
+            | PredecessorRecord::GeneralStep { parent, .. }
+            | PredecessorRecord::RetainedStep { parent, .. }
+                if *parent >= self.backend.len() =>
+            {
+                return Err(StoreError::new(StoreErrorCode::UnknownId));
+            }
+            _ => None,
+        };
         if let Some(id) = self.lookup_bytes(&key)? {
-            self.advance_root(predecessor.record());
+            if let Some(next_root) = next_root {
+                self.next_root_ordinal = next_root;
+            }
             return Ok(Insertion::Existing(id));
         }
-        let record = predecessor.record().clone();
-        let insertion = self.insert_new(key, predecessor)?;
-        self.advance_root(&record);
-        Ok(insertion)
+        if self.backend.len() >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound));
+        }
+        let next_len = self
+            .backend
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+        self.backend
+            .reserve_insert(1)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        if predecessor.details.is_some() {
+            self.predecessor_details.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+            })?;
+        }
+        let id = StoreProductStateId::new(self.owner, self.backend.len());
+        self.backend
+            .insert(key, id.index())
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors.push(predecessor.record);
+        if let Some(details) = predecessor.details {
+            self.predecessor_details.push((id.index(), details));
+        }
+        debug_assert_eq!(self.backend.len(), next_len);
+        if let Some(next_root) = next_root {
+            self.next_root_ordinal = next_root;
+        }
+        Ok(Insertion::New(id))
     }
 
     fn visit_key(
@@ -1408,7 +1460,7 @@ where
         id: StoreProductStateId,
         visit: impl FnOnce(&PredecessorView<'_>) -> R,
     ) -> Result<R, StoreError> {
-        let index = self.validate_id(id)?;
+        let index = self.validate_backend_id(id)?;
         let record = self
             .predecessors
             .get(index)
@@ -1431,7 +1483,7 @@ where
                 .get(index)
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             visit(
-                self.id(index),
+                StoreProductStateId::new(self.owner, index),
                 &PredecessorView {
                     owner: self.owner,
                     record: predecessor,
@@ -1460,6 +1512,43 @@ where
 
     fn lookup_projection(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError> {
         self.lookup_bytes(key)
+    }
+
+    fn discover_checked_step<ParentKey, T>(
+        &mut self,
+        parent: StoreProductStateId,
+        parent_key: &ParentKey,
+        candidate: &Q,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        parent_names_row: impl FnOnce(
+            &ParentKey,
+            fsl_eval_kernel::row_view::RowRef<'_>,
+        ) -> Result<bool, StoreError>,
+        candidate_names_row: impl FnOnce(
+            &Q,
+            fsl_eval_kernel::row_view::RowRef<'_>,
+        ) -> Result<bool, StoreError>,
+        retain: impl FnOnce(&Self, StoreProductStateId) -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, StoreError>
+    where
+        K: ExactKeyFingerprint + ExactKeyView,
+        ParentKey: ExactKeyView + ?Sized,
+    {
+        ExactStateStore::discover_checked_step(
+            self,
+            parent,
+            parent_key,
+            candidate,
+            parent_row,
+            step,
+            parent_names_row,
+            candidate_names_row,
+            retain,
+        )
+        .map_err(|error| match error {
+            ExactStoreError::Store(error) | ExactStoreError::Projection(error) => error,
+        })
     }
 }
 
@@ -1609,11 +1698,16 @@ mod tests {
 
         let mut visited = Vec::new();
         store
-            .visit(|id, key, predecessor| {
+            .visit(|id, predecessor| {
                 let Some(ordinal) = predecessor.root_ordinal() else {
                     return Err(StoreError::new(StoreErrorCode::UnknownId));
                 };
-                visited.push((id, key.clone(), ordinal.0));
+                let mut key = Vec::new();
+                StateStore::visit_key(&store, id, |chunk| {
+                    key.extend_from_slice(chunk);
+                    Ok(())
+                })?;
+                visited.push((id, key, ordinal.0));
                 Ok(())
             })
             .unwrap();
@@ -2067,23 +2161,25 @@ mod tests {
             4,
             fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
         );
-        let root_predecessor = store.root_predecessor();
+        let root_predecessor = Predecessor {
+            owner: store.owner,
+            record: PredecessorRecord::Root(RootOrdinal(0)),
+            details: None,
+        };
         let Insertion::New(root) =
             StateStore::insert(&mut store, b"root".to_vec(), root_predecessor).unwrap()
         else {
             panic!("root insert is new");
         };
-        let predecessor = store
-            .step_predecessor(
-                root,
-                fsl_eval::simulation::runtime_contract::ActionOccurrence::store_fixture(
-                    fsl_eval::simulation::NativeRowOrdinal(0),
-                ),
-                fsl_eval::simulation::model::native_ir::NativeRank::Absent,
-                None,
-                None,
-            )
-            .unwrap();
+        let predecessor = Predecessor {
+            owner: store.owner,
+            record: PredecessorRecord::RetainedStep {
+                parent: root.index(),
+                occurrence: 0,
+                choice: None,
+            },
+            details: None,
+        };
         let Insertion::New(child) = CandidateDiscovery::discover(&mut store, &b"child"[..], || {
             Ok((b"child".to_vec(), predecessor))
         })
@@ -2272,12 +2368,17 @@ mod tests {
             }
             let mut rows = Vec::new();
             store
-                .visit(|_, key, predecessor| {
+                .visit(|id, predecessor| {
+                    let mut key = Vec::new();
+                    StateStore::visit_key(&store, id, |chunk| {
+                        key.extend_from_slice(chunk);
+                        Ok(())
+                    })?;
                     let root = predecessor.root_ordinal().map(|ordinal| ordinal.0);
                     let parent = predecessor
                         .step()
                         .map(|step| store.discovery_ordinal(step.parent).unwrap());
-                    rows.push((key.clone(), root, parent));
+                    rows.push((key, root, parent));
                     Ok(())
                 })
                 .unwrap();

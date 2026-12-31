@@ -369,6 +369,31 @@ pub trait CandidateDiscovery<K, Q: ExactKeyFingerprint + ExactKeyView + ?Sized>:
     /// store may use NativeKeyProjection directly. Products include their residual.
     #[implements("FR-1097-AC-8")]
     fn lookup_projection(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>;
+
+    /// Discover one producer-issued successful step against a streamed exact store.
+    /// The parent and candidate projection checks run before retention; duplicates
+    /// preserve the original first predecessor.
+    #[implements("FR-1097-AC-8")]
+    fn discover_checked_step<ParentKey, T>(
+        &mut self,
+        parent: StoreProductStateId,
+        parent_key: &ParentKey,
+        candidate: &Q,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: StepRef<'_>,
+        parent_names_row: impl FnOnce(
+            &ParentKey,
+            fsl_eval_kernel::row_view::RowRef<'_>,
+        ) -> Result<bool, StoreError>,
+        candidate_names_row: impl FnOnce(
+            &Q,
+            fsl_eval_kernel::row_view::RowRef<'_>,
+        ) -> Result<bool, StoreError>,
+        retain: impl FnOnce(&Self, StoreProductStateId) -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, StoreError>
+    where
+        K: ExactKeyFingerprint + ExactKeyView,
+        ParentKey: ExactKeyView + ?Sized;
 }
 
 /// Ordered edge retention is optional for products that only need discovery.
