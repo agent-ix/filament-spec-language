@@ -729,43 +729,35 @@ pub fn ordered_timestamped_positions<'a>(
 #[doc(hidden)]
 pub struct OrderedTimestampedReadPositions<'view, 'source> {
     input: &'view TimestampedReadView<'source>,
-    indices: Option<Vec<(usize, usize)>>,
-    len: usize,
+    sorted: Option<Vec<(usize, TimestampedObservationRef<'source>)>>,
 }
 
 impl<'view, 'source> OrderedTimestampedReadPositions<'view, 'source> {
-    /// Number of valid positions in canonical read order.
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Whether this source has no valid positions.
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     /// Read positions in canonical order without copying observation metadata.
     pub fn iter(&self) -> OrderedTimestampedReadPositionIter<'_, 'source> {
-        let indices = match self.indices.as_ref() {
-            Some(indices) => ReadPositionIndices::Sorted(indices.iter()),
-            None => ReadPositionIndices::Listed(0..self.input.len()),
+        let positions = match self.sorted.as_ref() {
+            Some(positions) => ReadPositionItems::Sorted(positions.iter()),
+            None => ReadPositionItems::Listed {
+                input: self.input,
+                indices: 0..self.input.len(),
+            },
         };
-        OrderedTimestampedReadPositionIter {
-            input: self.input,
-            indices,
-        }
+        OrderedTimestampedReadPositionIter { positions }
     }
 }
 
-enum ReadPositionIndices<'a> {
-    Listed(std::ops::Range<usize>),
-    Sorted(std::slice::Iter<'a, (usize, usize)>),
+enum ReadPositionItems<'view, 'source> {
+    Listed {
+        input: &'view TimestampedReadView<'source>,
+        indices: std::ops::Range<usize>,
+    },
+    Sorted(std::slice::Iter<'view, (usize, TimestampedObservationRef<'source>)>),
 }
 
 /// Iterator over source-owned timestamped rows in canonical order.
+#[doc(hidden)]
 pub struct OrderedTimestampedReadPositionIter<'view, 'source> {
-    input: &'view TimestampedReadView<'source>,
-    indices: ReadPositionIndices<'view>,
+    positions: ReadPositionItems<'view, 'source>,
 }
 
 impl<'view, 'source> Iterator for OrderedTimestampedReadPositionIter<'view, 'source> {
@@ -773,24 +765,17 @@ impl<'view, 'source> Iterator for OrderedTimestampedReadPositionIter<'view, 'sou
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            let (read_index, known_source_index) = match &mut self.indices {
-                ReadPositionIndices::Listed(indices) => (indices.next()?, None),
-                ReadPositionIndices::Sorted(indices) => {
-                    let (source_index, read_index) = indices.next()?;
-                    (*read_index, Some(*source_index))
-                }
-            };
-            let source_index = match known_source_index {
-                Some(source_index) => source_index,
-                None => {
-                    let Some(source_index) = self.input.source_index(read_index) else {
+            match &mut self.positions {
+                ReadPositionItems::Sorted(indices) => return indices.next().copied(),
+                ReadPositionItems::Listed { input, indices } => {
+                    let read_index = indices.next()?;
+                    let Some(source_index) = input.source_index(read_index) else {
                         continue;
                     };
-                    source_index
+                    if let Some(observation) = input.get(read_index) {
+                        return Some((source_index, observation));
+                    }
                 }
-            };
-            if let Some(observation) = self.input.get(read_index) {
-                return Some((source_index, observation));
             }
         }
     }
@@ -831,8 +816,6 @@ pub fn ordered_timestamped_read_positions<'view, 'source>(
     };
 
     let mut previous: Option<(usize, TimestampedObservationRef<'source>)> = None;
-    let mut len = 0;
-    let mut listed_is_ordered = true;
     for read_index in 0..input.len() {
         let Some(source_index) = input.source_index(read_index) else {
             continue;
@@ -840,48 +823,23 @@ pub fn ordered_timestamped_read_positions<'view, 'source>(
         let Some(observation) = input.get(read_index) else {
             continue;
         };
-        len += 1;
         if previous.is_some_and(|previous| compare(previous, (source_index, observation)).is_gt()) {
-            listed_is_ordered = false;
-            break;
+            let mut sorted: Vec<_> = (0..input.len())
+                .filter_map(|read_index| {
+                    Some((input.source_index(read_index)?, input.get(read_index)?))
+                })
+                .collect();
+            sorted.sort_by(|left, right| compare(*left, *right));
+            return OrderedTimestampedReadPositions {
+                input,
+                sorted: Some(sorted),
+            };
         }
         previous = Some((source_index, observation));
     }
-    if listed_is_ordered {
-        return OrderedTimestampedReadPositions {
-            input,
-            indices: None,
-            len,
-        };
-    }
-
-    let mut indices = Vec::with_capacity(input.len());
-    for read_index in 0..input.len() {
-        if let (Some(source_index), Some(_)) =
-            (input.source_index(read_index), input.get(read_index))
-        {
-            indices.push((source_index, read_index));
-        }
-    }
-    indices.sort_by(
-        |(left_source_index, left_read_index), (right_source_index, right_read_index)| {
-            let left = input.get(*left_read_index);
-            let right = input.get(*right_read_index);
-            match (left, right) {
-                (Some(left), Some(right)) => {
-                    compare((*left_source_index, left), (*right_source_index, right))
-                }
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            }
-        },
-    );
-    len = indices.len();
     OrderedTimestampedReadPositions {
         input,
-        indices: Some(indices),
-        len,
+        sorted: None,
     }
 }
 
@@ -950,9 +908,8 @@ mod ordered_read_position_tests {
         let input = view(&observations, &window);
 
         let ordered = ordered_timestamped_read_positions(&input);
-        assert_eq!(ordered.len(), observations.len());
         assert_eq!(ordered.iter().count(), observations.len());
-        assert!(ordered.indices.is_none());
+        assert!(ordered.sorted.is_none());
     }
 
     #[trace("FR-501-AC-18", "FR-501-AC-21")]
@@ -968,7 +925,7 @@ mod ordered_read_position_tests {
         let input = view(&observations, &window);
         let ordered = ordered_timestamped_read_positions(&input);
 
-        assert!(ordered.indices.is_some());
+        assert!(ordered.sorted.is_some());
         assert_eq!(
             ordered
                 .iter()
