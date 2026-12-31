@@ -1200,6 +1200,7 @@ impl EngineBounds {
         use fsl_foundation::native_execution_limits::{
             NativeExecutionLimit, NativeExecutionLimitsV1,
         };
+        use fsl_foundation::SettingLimits;
         let mut limits = NativeExecutionLimitsV1::default();
         for setting in NativeExecutionLimit::SETTINGS {
             if let Some(bound) = self.get(setting) {
