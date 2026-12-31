@@ -238,7 +238,7 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         let exec = self.state.exec();
         self.state
             .value(self.result)
-            .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
+            .map(|value| value.checked_copy(exec.bounds()))
             .transpose()
     }
 

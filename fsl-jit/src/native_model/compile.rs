@@ -811,9 +811,8 @@ fn lower_field_write(
         let tag = builder.ins().uextend(types::I64, present);
         write_bits_if(builder, output, nested_offset, 1, tag, guard)?;
         let one = wide_constant(builder, 1);
-        rank = builder
-            .ins()
-            .select(present, builder.ins().isub(rank, one), zero);
+        let present_rank = builder.ins().isub(rank, one);
+        rank = builder.ins().select(present, present_rank, zero);
         ancestor_present = builder.ins().uextend(types::I8, present);
         nested_offset = nested_offset
             .checked_add(1)
@@ -1627,7 +1626,7 @@ fn lower_field(
             let mut encoded = builder.ins().uextend(types::I128, raw);
             let zero = wide_constant(builder, 0);
             let one = wide_constant(builder, 1);
-            let invalid = wide_constant(builder, i128::MAX);
+            let invalid = wide_constant(builder, i128::MAX as u128);
             for layer in (0..options).rev() {
                 let tag_offset = field
                     .bit_offset
