@@ -8,10 +8,52 @@ mod worker_determinism_tests {
     use fsl_eval::simulation::test_route::with_ctx;
     use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+    use fsl_replay_base::model_check::item::InvariantClause;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static EN1_RESIDENT_CHECKPOINTS: RefCell<Vec<(usize, usize, usize, usize, usize, Option<u64>, Option<u64>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn read_rss_kib(field: &str) -> Option<u64> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        status.lines().find_map(|line| {
+            let rest = line.strip_prefix(field)?;
+            rest.split_whitespace().next()?.parse().ok()
+        })
+    }
+
+    fn observe_en1_resident_checkpoint(
+        states: usize,
+        index_capacity: usize,
+        store_bytes: usize,
+        predecessor_record_bytes: usize,
+        nodes_capacity: usize,
+    ) {
+        if !matches!(states, 32_768 | 65_536 | 100_000 | 524_288 | 524_289) {
+            return;
+        }
+        let rss_kib = read_rss_kib("VmRSS:");
+        let peak_rss_kib = read_rss_kib("VmHWM:");
+        eprintln!(
+            "QSL-5117 EN1 resident states={states} index_capacity={index_capacity} store_bytes={store_bytes} predecessor_record_bytes={predecessor_record_bytes} nodes_capacity={nodes_capacity} rss_kib={rss_kib:?} peak_rss_kib={peak_rss_kib:?}"
+        );
+        EN1_RESIDENT_CHECKPOINTS.with(|checkpoints| {
+            checkpoints.borrow_mut().push((
+                states,
+                index_capacity,
+                store_bytes,
+                predecessor_record_bytes,
+                nodes_capacity,
+                rss_kib,
+                peak_rss_kib,
+            ));
+        });
+    }
 
     fn cancellation_stop() -> StopRecord {
         StopRecord {
@@ -56,6 +98,79 @@ mod worker_determinism_tests {
         .expect_err("zero cannot start an EN-1 run");
 
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
+    }
+
+    #[test]
+    #[ignore = "integrated EN-1 resident measurement at 524,289 retained states"]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-126-AC-35")]
+    fn integrated_en1_store_resident_measurement() {
+        // Each of ten bounded counters has values 0 through 3, so the
+        // production request can reach 4^10 distinct product states.
+        const KEYS: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Nonnegative using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let invariant = package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name() == "Nonnegative")
+            .expect("the measurement request has a nonrefuting invariant");
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let objects = KEYS.iter().map(|key| (*key, 0)).collect::<Vec<_>>();
+        let initial = vec![documents.start("initial", &objects)];
+        let subject = counter::subject(&package, &documents, initial, &KEYS);
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 524_289;
+        limits.limits.max_transitions = 10_000_000;
+        EN1_RESIDENT_CHECKPOINTS.with(|checkpoints| checkpoints.borrow_mut().clear());
+        observe_store_measurements_for_test(Some(observe_en1_resident_checkpoint));
+        let outcome = with_ctx(|ctx| {
+            check_model(
+                ModelCheckRequest {
+                    subject,
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::Invariant {
+                        clause: InvariantClause::of(invariant),
+                    },
+                    max_depth: None,
+                    limits,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                ctx,
+            )
+        });
+        observe_store_measurements_for_test(None);
+        let outcome = outcome.expect("the integrated EN-1 request reaches the state bound");
+        assert!(
+            matches!(outcome, ModelCheckOutcome::Stopped { .. }),
+            "{outcome:?}"
+        );
+        EN1_RESIDENT_CHECKPOINTS.with(|checkpoints| {
+            let checkpoints = checkpoints.borrow();
+            for expected in [32_768, 65_536, 100_000, 524_288, 524_289] {
+                assert!(
+                    checkpoints
+                        .iter()
+                        .any(|checkpoint| checkpoint.0 == expected),
+                    "the request must retain checkpoint {expected}: {checkpoints:?}"
+                );
+            }
+            for checkpoint in checkpoints.iter() {
+                assert!(checkpoint.1 > 0, "the exact key index is live");
+                assert!(checkpoint.2 > 0, "the exact store arrays are live");
+                assert!(checkpoint.3 > 0, "predecessor records are live");
+                assert!(checkpoint.4 >= checkpoint.0, "EN-1 nodes remain retained");
+            }
+        });
     }
 
     #[test]

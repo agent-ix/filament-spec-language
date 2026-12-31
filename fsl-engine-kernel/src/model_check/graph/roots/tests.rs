@@ -249,6 +249,33 @@ fn colliding_fingerprints_keep_the_first_canonical_root() {
     }
 }
 
+#[test]
+#[trace("FR-126-AC-26", "FR-126-AC-34")]
+fn spilled_root_lookup_keeps_nonordinal_journal_handles_across_resize() {
+    let mut seeds = Seeds::new(Some(Resident::minimum()));
+    let mut roots = Vec::new();
+    let keys = (0_u64..96)
+        .map(u64::to_le_bytes)
+        .map(Vec::from)
+        .collect::<Vec<_>>();
+    for (index, key) in keys.iter().enumerate() {
+        seeds
+            .stage(&mut roots, index, key.clone(), None)
+            .expect("root stages");
+    }
+
+    let before_duplicate = roots.len();
+    seeds
+        .stage(&mut roots, 96, keys[95].clone(), None)
+        .expect("the repeated root is found by its nonordinal handle");
+    assert_eq!(roots.len(), before_duplicate);
+    assert_eq!(seeds.known.get(&keys[95]).unwrap(), Some(95 * 16));
+    assert!(matches!(
+        seeds.finish(Ok(None)).unwrap(),
+        Seeded::Done(_, _)
+    ));
+}
+
 #[cfg(feature = "test-support")]
 #[test]
 #[trace("TC-3245", "FR-126-AC-35")]

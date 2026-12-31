@@ -43,7 +43,9 @@ fn unbounded_breadth_first_storage_never_creates_scratch() {
 #[test]
 #[trace("FR-1097-AC-8", "FR-126-AC-34")]
 fn spill_memory_backend_uses_shared_exact_index_for_full_collision_checks() {
-    let fingerprint = b"left".exact_key_fingerprint();
+    let fingerprint = fsl_eval_kernel::exact_key_index::ExactKeyFingerprint::exact_key_fingerprint(
+        b"left".as_slice(),
+    );
     let keys = b"leftright".to_vec();
     let ranges = [
         MemorySeenKey {
@@ -126,12 +128,37 @@ fn c2_seen_backend_preserves_chunked_exact_reads_in_memory_and_spill_modes() {
         backend.insert(b"retained key".to_vec(), 0).unwrap();
         let query = Split(&[b"retained", b" ", b"key"]);
         assert_eq!(backend.lookup(&query).unwrap(), Some(0));
-        assert!(backend
-            .with_key(0, |stored| exact_key_views_equal(stored, &query).unwrap())
-            .unwrap());
+        let mut stored = Vec::new();
+        backend
+            .visit_key(0, &mut |chunk| {
+                stored.extend_from_slice(chunk);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(stored, b"retained key");
         assert_eq!(backend.lookup(&b"retained ke"[..]).unwrap(), None);
         backend.close().unwrap();
     }
+}
+
+#[test]
+#[trace("FR-126-AC-34", "FR-126-AC-35")]
+fn spilled_seen_membership_keeps_nonordinal_handles_across_resize() {
+    let mut scratch = None;
+    let mut seen = SeenSet::new();
+    let handles = (0_usize..96)
+        .map(|index| 1_000_000 + index * 37)
+        .collect::<Vec<_>>();
+    for (index, handle) in handles.iter().copied().enumerate() {
+        seen.insert(&index.to_le_bytes(), handle, Some(0), &mut scratch)
+            .unwrap();
+    }
+    assert!(seen.next_index_segment > 3, "the disk index was resized");
+    for (index, handle) in handles.iter().copied().enumerate() {
+        assert_eq!(seen.get(&index.to_le_bytes()).unwrap(), Some(handle));
+    }
+    seen.close().unwrap();
+    scratch.as_mut().unwrap().remove().unwrap();
 }
 
 #[cfg(feature = "test-support")]
@@ -169,14 +196,16 @@ fn failed_spill_flush_rolls_back_key_handle_and_index_for_retry() {
     assert_eq!(backend.lookup(&b"prefix"[..]).unwrap(), Some(0));
     assert_eq!(backend.lookup(&b"rejected"[..]).unwrap(), None);
     assert_eq!(backend.lookup(&b"accepted"[..]).unwrap(), Some(1));
-    assert!(backend
-        .with_key(0, |stored| exact_key_views_equal(stored, &b"prefix"[..])
-            .unwrap())
-        .unwrap());
-    assert!(backend
-        .with_key(1, |stored| exact_key_views_equal(stored, &b"accepted"[..])
-            .unwrap())
-        .unwrap());
+    for (handle, expected) in [(0, &b"prefix"[..]), (1, &b"accepted"[..])] {
+        let mut stored = Vec::new();
+        backend
+            .visit_key(handle, &mut |chunk| {
+                stored.extend_from_slice(chunk);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(stored, expected);
+    }
     backend.close().unwrap();
 }
 
@@ -365,10 +394,10 @@ fn colliding_index_records_do_not_coalesce_distinct_keys() {
     // Plant a record for a different key under the query's full hash, so the
     // lookup must compare the key bytes before it reports the key as known.
     let query = b"second";
-    let hash = Identity::Bytes(query).hash().unwrap();
+    let hash = Identity::<[u8]>::Bytes(query).hash().unwrap();
     let offset = append_seen_key(
         seen.key_segment.as_mut().unwrap(),
-        Identity::Bytes(b"first!"),
+        &Identity::<[u8]>::Bytes(b"first!"),
         0,
     )
     .unwrap();

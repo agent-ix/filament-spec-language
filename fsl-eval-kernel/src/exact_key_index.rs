@@ -2,7 +2,9 @@
 //! Collision-safe exact membership indexes shared by state-store owners.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use crate::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
@@ -229,6 +231,11 @@ pub trait ExactKeyBackend<K> {
     /// Number of retained exact keys.
     fn len(&self) -> usize;
 
+    /// Current capacity of the primary membership index.
+    fn index_capacity(&self) -> usize {
+        0
+    }
+
     /// Look up an exact borrowed byte projection.
     fn lookup<Q: ExactKeyView + ?Sized>(
         &self,
@@ -246,6 +253,16 @@ pub trait ExactKeyBackend<K> {
     fn visit_key<V>(&self, handle: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
     where
         V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>;
+
+    /// Return a retained file-backed view when the key already lives in a
+    /// stable spill segment. The range borrows the existing backing file and
+    /// must not create another key spool.
+    fn retained_file_range(
+        &self,
+        _handle: usize,
+    ) -> Result<Option<(Arc<File>, u64, usize)>, ExactKeyAccessError> {
+        Ok(None)
+    }
 
     /// Resident bytes held by this backend's arrays and indexes.
     fn retained_capacity_bytes(&self) -> usize;
@@ -389,6 +406,10 @@ impl ExactKeyFingerprint for ViewFingerprint {
 impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend<K> {
     fn len(&self) -> usize {
         self.keys.len()
+    }
+
+    fn index_capacity(&self) -> usize {
+        self.index.capacity()
     }
 
     fn lookup<Q: ExactKeyView + ?Sized>(

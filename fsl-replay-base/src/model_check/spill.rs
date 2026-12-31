@@ -194,6 +194,19 @@ impl<K: AsRef<[u8]>> fsl_eval_kernel::exact_key_index::ExactKeyBackend<K> for Se
             .map_err(spill_access_error)?
     }
 
+    fn retained_file_range(
+        &self,
+        handle: usize,
+    ) -> Result<Option<(Arc<File>, u64, usize)>, ExactKeyAccessError> {
+        self.seen
+            .retained_file_range(handle)
+            .map_err(spill_access_error)
+    }
+
+    fn index_capacity(&self) -> usize {
+        self.seen.index_capacity()
+    }
+
     fn retained_capacity_bytes(&self) -> usize {
         self.seen.retained_capacity_bytes()
     }
@@ -802,6 +815,15 @@ impl SeenSet {
         }
     }
 
+    /// Current primary index capacity, in memory slots or disk slots.
+    pub fn index_capacity(&self) -> usize {
+        if self.key_segment.is_some() {
+            usize::try_from(self.slots).unwrap_or(usize::MAX)
+        } else {
+            self.memory.index.capacity()
+        }
+    }
+
     /// Resident exact-key and index capacity used by the in-memory strategy.
     pub fn retained_capacity_bytes(&self) -> usize {
         if self.key_segment.is_some() {
@@ -860,10 +882,7 @@ impl SeenSet {
             let end = value_offset
                 .checked_add(len)
                 .ok_or_else(|| invalid_segment("seen-set", "read"))?;
-            if end > file_len
-                || found >= self.entries
-                || usize::try_from(found).ok() != Some(handle)
-            {
+            if end > file_len || usize::try_from(found).ok() != Some(handle) {
                 return Err(invalid_segment("seen-set", "read"));
             }
             return Ok(visit(SeenKeyView::File(FileKeyView {
@@ -888,6 +907,55 @@ impl SeenSet {
             .get(range.offset..end)
             .ok_or_else(|| invalid_segment("seen-set", "read"))?;
         Ok(visit(SeenKeyView::Memory(bytes)))
+    }
+
+    /// Share one existing spilled key range with a persistent StateKey view.
+    /// The returned descriptor refers to the same C2 key segment; it does not
+    /// copy key bytes or create a second spool.
+    fn retained_file_range(
+        &self,
+        handle: usize,
+    ) -> Result<Option<(Arc<File>, u64, usize)>, SpillStorageError> {
+        let (Some(keys), Some(handles)) = (&self.key_segment, &self.handle_segment) else {
+            return Ok(None);
+        };
+        let handle_offset = u64::try_from(handle)
+            .ok()
+            .and_then(|handle| handle.checked_mul(8))
+            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+        let mut encoded_offset = [0; 8];
+        inject("seen-set", "read", Some(1))?;
+        handles
+            .read_exact_at(&mut encoded_offset, handle_offset)
+            .map_err(|error| failure("seen-set", "read", error, Some(1)))?;
+        let record_offset = u64::from_le_bytes(encoded_offset);
+        let mut header = [0; 16];
+        inject("seen-set", "read", Some(0))?;
+        keys.read_exact_at(&mut header, record_offset)
+            .map_err(|error| failure("seen-set", "read", error, Some(0)))?;
+        let len = u64::from_le_bytes(header[..8].try_into().expect("eight bytes"));
+        let len = usize::try_from(len).map_err(|_| invalid_segment("seen-set", "read"))?;
+        let offset = record_offset
+            .checked_add(16)
+            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+        let end = offset
+            .checked_add(u64::try_from(len).map_err(|_| invalid_segment("seen-set", "read"))?)
+            .ok_or_else(|| invalid_segment("seen-set", "read"))?;
+        let file_len = keys
+            .metadata()
+            .map_err(|error| failure("seen-set", "read", error, Some(0)))?
+            .len();
+        if end > file_len {
+            return Err(invalid_segment("seen-set", "read"));
+        }
+        Ok(Some((
+            Arc::new(
+                keys.try_clone()
+                    .map_err(|error| failure("seen-set", "read", error, Some(0)))?,
+            ),
+            offset,
+            len,
+        )))
     }
 
     /// Look up a variable-length identity without materializing the range.
@@ -920,10 +988,6 @@ impl SeenSet {
                 let record = read_seen_slot(index, slot, self.next_index_segment - 1)?;
                 let stored_hash = u64::from_le_bytes(record[..8].try_into().expect("8 bytes"));
                 if stored_hash == 0 {
-                    return Ok(None);
-                }
-                let stored_index = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
-                if stored_index >= self.entries {
                     return Ok(None);
                 }
                 if stored_hash == hash {
@@ -1102,18 +1166,7 @@ impl SeenSet {
                 let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
                 let index = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                 let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                if index < self.entries {
-                    place_seen_index(
-                        &mut next,
-                        new_slots,
-                        segment,
-                        hash,
-                        offset,
-                        index,
-                        len,
-                        self.entries,
-                    )?;
-                }
+                place_seen_index(&mut next, new_slots, segment, hash, offset, index, len)?;
             }
         }
         verify_seen_index(&mut next, new_slots, segment)?;
@@ -1135,7 +1188,7 @@ impl SeenSet {
         let handles = self.handle_segment.as_mut().expect("handle segment exists");
         let index = self.index_segment.as_mut().expect("index segment exists");
         let segment = self.next_index_segment - 1;
-        let (slot, prior) = find_seen_slot(index, self.slots, segment, hash, self.entries)?;
+        let (slot, prior) = find_seen_slot(index, self.slots, segment, hash)?;
         let key_start = keys
             .metadata()
             .map_err(|error| failure("seen-set", "verify", error, Some(0)))?
@@ -1952,7 +2005,6 @@ fn find_seen_slot(
     slots: u64,
     segment: u64,
     hash: u64,
-    published_entries: u64,
 ) -> Result<(u64, [u8; 32]), SpillStorageError> {
     if slots == 0 || hash == 0 {
         return Err(invalid_segment("seen-set", "verify"));
@@ -1961,8 +2013,7 @@ fn find_seen_slot(
     for _ in 0..slots {
         let existing = read_seen_slot(index, slot, segment)?;
         let existing_hash = u64::from_le_bytes(existing[..8].try_into().expect("8 bytes"));
-        let existing_index = u64::from_le_bytes(existing[16..24].try_into().expect("8 bytes"));
-        if existing_hash == 0 || existing_index >= published_entries {
+        if existing_hash == 0 {
             return Ok((slot, existing));
         }
         slot = (slot + 1) % slots;
@@ -2022,9 +2073,8 @@ fn place_seen_index(
     offset: u64,
     value: u64,
     len: u64,
-    published_entries: u64,
 ) -> Result<(), SpillStorageError> {
-    let (slot, existing) = find_seen_slot(index, slots, segment, hash, published_entries)?;
+    let (slot, existing) = find_seen_slot(index, slots, segment, hash)?;
     #[cfg(feature = "test-support")]
     roots::observe(std::mem::size_of::<[u8; 32]>() * 2);
     write_seen_slot(

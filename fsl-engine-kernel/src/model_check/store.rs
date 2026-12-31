@@ -3,6 +3,8 @@
 
 use std::borrow::Borrow;
 use std::convert::Infallible;
+use std::fs::File;
+use std::sync::Arc;
 
 pub use fsl_eval_kernel::exact_key_index::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyBackend,
@@ -180,6 +182,37 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
     #[must_use]
     pub fn backend_len(&self) -> usize {
         self.backend.len()
+    }
+
+    /// Current capacity of the primary membership index for any backend.
+    #[must_use]
+    pub fn index_capacity(&self) -> usize {
+        self.backend.index_capacity()
+    }
+
+    /// Bytes held by the backend and C2 predecessor arrays.
+    #[must_use]
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.predecessors
+            .capacity()
+            .saturating_mul(std::mem::size_of::<PredecessorRecord>())
+            .saturating_add(
+                self.predecessor_details
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(usize, PredecessorDetails)>()),
+            )
+            .saturating_add(self.backend.retained_capacity_bytes())
+    }
+
+    /// Allocated bytes per retained state, including spare capacity.
+    #[must_use]
+    pub fn retained_capacity_bytes_per_state(&self) -> Option<usize> {
+        (self.backend.len() != 0).then(|| self.retained_capacity_bytes() / self.backend.len())
+    }
+
+    /// Inline predecessor bytes for each allocated position.
+    pub const fn predecessor_record_bytes(&self) -> usize {
+        std::mem::size_of::<PredecessorRecord>()
     }
 
     /// Issue the owner-scoped ID at one published discovery position.
@@ -407,6 +440,21 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         let index = self.validate_backend_id(id)?;
         self.backend
             .visit_key(index, &mut visitor)
+            .map_err(exact_key_error_to_store)
+    }
+
+    /// Return a persistent view into the existing spill segment when this
+    /// backend already stores the key on disk. No key bytes are copied.
+    pub fn retained_file_range(
+        &self,
+        id: StoreProductStateId,
+    ) -> Result<Option<(Arc<File>, u64, usize)>, StoreError>
+    where
+        B: ExactKeyBackend<K>,
+    {
+        let index = self.validate_backend_id(id)?;
+        self.backend
+            .retained_file_range(index)
             .map_err(exact_key_error_to_store)
     }
 
@@ -920,37 +968,10 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         self.backend.len() == 0
     }
 
-    /// Current capacity of the in-memory exact-key index.
-    #[must_use]
-    pub fn index_capacity(&self) -> usize {
-        self.backend.index_capacity()
-    }
-
     /// Maximum number of distinct states accepted by this store.
     #[must_use]
     pub const fn max_states(&self) -> usize {
         self.max_states
-    }
-
-    /// Bytes held by the store's allocated arrays, excluding allocations
-    /// owned by key payloads and allocator metadata.
-    #[must_use]
-    pub fn retained_capacity_bytes(&self) -> usize {
-        self.predecessors
-            .capacity()
-            .saturating_mul(std::mem::size_of::<PredecessorRecord>())
-            .saturating_add(
-                self.predecessor_details
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<(usize, PredecessorDetails)>()),
-            )
-            .saturating_add(self.backend.retained_capacity_bytes())
-    }
-
-    /// Allocated bytes per retained state, including spare capacity.
-    #[must_use]
-    pub fn retained_capacity_bytes_per_state(&self) -> Option<usize> {
-        (self.backend.len() != 0).then(|| self.retained_capacity_bytes() / self.backend.len())
     }
 
     /// Estimate the core arrays needed to retain `max_states` exact entries.
@@ -995,12 +1016,6 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         };
         Self::planned_retained_capacity_bytes(max_states)?
             .checked_add(capacity.checked_mul(payload_bytes_per_entry)?)
-    }
-
-    /// Inline predecessor bytes for each allocated position. Exceptional
-    /// provenance and noncompact occurrences are measured in the sidecar.
-    pub const fn predecessor_record_bytes(&self) -> usize {
-        std::mem::size_of::<PredecessorRecord>()
     }
 
     /// Stable discovery position after checking that this store owns the ID.

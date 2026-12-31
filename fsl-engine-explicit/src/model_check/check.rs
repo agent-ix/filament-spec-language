@@ -620,7 +620,17 @@ fn new_product_store(max_states: usize, spill_memory_ceiling_bytes: Option<u64>)
     store
 }
 
-fn product_store_error(error: StoreError) -> ModelCheckRefusal {
+fn preserve_existing_uncounted_edge<T>(
+    edges: &mut Vec<(usize, usize, T)>,
+    edge: Option<(usize, T)>,
+    target: usize,
+) {
+    if let Some((parent, transition)) = edge {
+        edges.push((parent, target, transition));
+    }
+}
+
+pub(super) fn product_store_error(error: StoreError) -> ModelCheckRefusal {
     if let Some(storage) = error.storage {
         return ModelCheckRefusal::SpillStorage(
             fsl_replay_base::model_check::spill::SpillStorageError {
@@ -2689,6 +2699,36 @@ mod native_scalar_contract_tests {
     use super::*;
 
     #[test]
+    fn product_store_error_preserves_spill_details() {
+        for operation in ["read", "close"] {
+            let refusal = product_store_error(StoreError::storage(
+                fsl_eval_kernel::exact_key_index::ExactKeyStorageFailure {
+                    store: "seen-set",
+                    operation,
+                    category: "io",
+                    segment: Some(2),
+                    requested_bytes: None,
+                },
+            ));
+            assert!(matches!(
+                refusal,
+                ModelCheckRefusal::SpillStorage(error)
+                    if error.store == "seen-set"
+                        && error.operation == operation
+                        && error.category == "io"
+                        && error.segment == Some(2)
+            ));
+        }
+    }
+
+    #[test]
+    fn known_uncounted_target_keeps_its_closing_edge() {
+        let mut edges = vec![(0, 1, "first")];
+        preserve_existing_uncounted_edge(&mut edges, Some((1, "cycle")), 0);
+        assert_eq!(edges, [(0, 1, "first"), (1, 0, "cycle")]);
+    }
+
+    #[test]
     fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
         let cancel = filament_exact::Cancel::new();
         let bounds = filament_exact::Bounds::new(
@@ -4590,9 +4630,17 @@ thread_local! {
 #[cfg(feature = "test-support")]
 type DiscoveryObserver = fn(&[u8], usize, Option<usize>, usize);
 
+#[cfg(test)]
+type StoreMeasurementObserver = fn(usize, usize, usize, usize, usize);
+
 #[cfg(feature = "test-support")]
 thread_local! {
     static DISCOVERY: std::cell::Cell<Option<DiscoveryObserver>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static STORE_MEASUREMENT: std::cell::Cell<Option<StoreMeasurementObserver>> = const { std::cell::Cell::new(None) };
 }
 
 /// Observe the original key, root ordinal, first parent and depth at admission
@@ -4600,6 +4648,11 @@ thread_local! {
 #[cfg(feature = "test-support")]
 pub fn observe_discoveries_for_test(observer: Option<DiscoveryObserver>) {
     DISCOVERY.with(|slot| slot.set(observer));
+}
+
+#[cfg(test)]
+fn observe_store_measurements_for_test(observer: Option<StoreMeasurementObserver>) {
+    STORE_MEASUREMENT.with(|slot| slot.set(observer));
 }
 
 pub(super) fn parallel_map<State, Output>(
@@ -7244,23 +7297,29 @@ where
                 || key == bytes.as_slice(),
                 |fp| fingerprint(fp, key).as_slice() == bytes.as_slice(),
             )),
-            NodeIdentity::Store(id) => {
-                let retained = product::retained_model_key(&self.product_store, *id)
-                    .map_err(product_store_error)?;
-                Ok(self.fingerprint.map_or_else(
-                    || key == retained.as_slice(),
-                    |fp| fingerprint(fp, key).as_slice() == retained.as_slice(),
-                ))
-            }
+            NodeIdentity::Store(id) => product::retained_model_key_matches_identity(
+                &self.product_store,
+                *id,
+                key,
+                self.fingerprint,
+            )
+            .map_err(product_store_error),
         }
     }
 
     fn identity_key(&self, identity: &NodeIdentity) -> Result<StateKey, ModelCheckRefusal> {
         match identity {
             NodeIdentity::Memory(bytes) => Ok(StateKey::from_canonical_bytes(bytes.clone())),
-            NodeIdentity::Store(id) => product::retained_model_key(&self.product_store, *id)
-                .map(StateKey::from_canonical_bytes)
-                .map_err(product_store_error),
+            NodeIdentity::Store(id) => {
+                match product::retained_model_key_ref(&self.product_store, *id)
+                    .map_err(product_store_error)?
+                {
+                    Some(key) => Ok(key),
+                    None => product::retained_model_key(&self.product_store, *id)
+                        .map(StateKey::from_canonical_bytes)
+                        .map_err(product_store_error),
+                }
+            }
         }
     }
 
@@ -7412,8 +7471,13 @@ where
                 )
             })?;
         }
+        let path_specific_violation = matches!(
+            &admission,
+            CandidateAdmission::ExistingAndNew(_, _) if bad.is_some()
+        );
         let (mut node, _add_known) = match admission {
-            CandidateAdmission::Existing(_target) if bad.is_none() => {
+            CandidateAdmission::Existing(target) if bad.is_none() => {
+                preserve_existing_uncounted_edge(&mut self.uncounted_edges, uncounted_edge, target);
                 return Ok(());
             }
             CandidateAdmission::ExistingAndNew(_, node) => (node, false),
@@ -7542,9 +7606,10 @@ where
             probe.product_state();
             probe.model_key(&key);
         }
-        let query = product::ProductKeyView::new(
+        let query = product::ProductKeyView::new_with_violation(
             self.product(&key, &node.monitor, node.distance, &canonical),
             self.fingerprint,
+            path_specific_violation.then_some(u64::try_from(at).unwrap_or(u64::MAX)),
         );
         let store_id = match node.parent {
             Some(parent) => {
@@ -7589,6 +7654,16 @@ where
         self.reconstructions.push(reconstruction);
         if has_canonical {
             self.canonical.push(canonical);
+        }
+        #[cfg(test)]
+        if let Some(observe) = STORE_MEASUREMENT.with(std::cell::Cell::get) {
+            observe(
+                self.nodes.len(),
+                self.product_store.index_capacity(),
+                self.product_store.retained_capacity_bytes(),
+                self.product_store.predecessor_record_bytes(),
+                self.nodes.capacity(),
+            );
         }
         if let Some(violation) = pending_violation {
             self.first_bad = Some((at, violation));
