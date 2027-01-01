@@ -911,7 +911,7 @@ impl BorrowedRelation<'_, '_> {
             );
         }
         scratch.frame_arms.prepare(self, eval)?;
-        let mut window = order::EdgeWindow::default();
+        let mut order = order::CheckedOrder::default();
         let summary = if self.general.can_report_findings {
             let mut findings = preflight::Preflight::default();
             let mut rejections = preflight::RejectionWindow::default();
@@ -923,30 +923,14 @@ impl BorrowedRelation<'_, '_> {
                 Distribution::Stage {
                     sink,
                     observes_disabled,
-                    window: Some(&mut window),
+                    order: &mut order,
                     findings: Some(&mut findings),
                     rejected: Rejections::Deferred(&mut rejections),
-                    reselection: false,
                 },
             )?;
             summary.finding = findings.publish_findings(eval, sink)?;
             drop(findings);
-            while rejections.publish(eval, sink)? {
-                self.traverse_general::<S>(
-                    parent,
-                    context,
-                    eval,
-                    scratch,
-                    Distribution::Stage {
-                        sink,
-                        observes_disabled,
-                        window: None,
-                        findings: None,
-                        rejected: Rejections::Deferred(&mut rejections),
-                        reselection: true,
-                    },
-                )?;
-            }
+            rejections.publish(eval, sink)?;
             summary
         } else {
             sink.preflight_complete(eval)?;
@@ -958,55 +942,13 @@ impl BorrowedRelation<'_, '_> {
                 Distribution::Stage {
                     sink,
                     observes_disabled,
-                    window: Some(&mut window),
+                    order: &mut order,
                     findings: None,
                     rejected: Rejections::Immediate,
-                    reselection: false,
                 },
             )?
         };
-        loop {
-            let (mut edges, more) = window.drain();
-            let Some(last) = edges.pop_last() else { break };
-            for edge in edges {
-                StagedStep::publish_labeled(
-                    edge.staged.as_ref().ok_or_else(|| stop(BROKEN))?,
-                    self,
-                    parent,
-                    context,
-                    &edge,
-                    eval,
-                    sink,
-                )?;
-            }
-            StagedStep::publish_labeled(
-                last.staged.as_ref().ok_or_else(|| stop(BROKEN))?,
-                self,
-                parent,
-                context,
-                &last,
-                eval,
-                sink,
-            )?;
-            if !more {
-                break;
-            }
-            window.advance(last);
-            self.traverse_general::<S>(
-                parent,
-                context,
-                eval,
-                scratch,
-                Distribution::Stage {
-                    sink,
-                    observes_disabled,
-                    window: Some(&mut window),
-                    findings: None,
-                    rejected: Rejections::Ignore,
-                    reselection: true,
-                },
-            )?;
-        }
+        order.publish(self, parent, context, eval, sink)?;
         Ok(summary)
     }
 
@@ -1195,7 +1137,7 @@ impl BorrowedRelation<'_, '_> {
                 }
             }
         }
-        if traversal.packed_executed && !traversal.distribution.reselecting() {
+        if traversal.packed_executed {
             self.action_execution
                 .fetch_or(PACKED_STAGED, std::sync::atomic::Ordering::Relaxed);
         }
@@ -1301,10 +1243,9 @@ enum Distribution<'a, S> {
     Stage {
         sink: &'a mut S,
         observes_disabled: bool,
-        window: Option<&'a mut order::EdgeWindow>,
+        order: &'a mut order::CheckedOrder,
         findings: Option<&'a mut preflight::Preflight>,
         rejected: Rejections<'a>,
-        reselection: bool,
     },
     Selected {
         sink: &'a mut S,
@@ -1316,7 +1257,6 @@ enum Distribution<'a, S> {
 enum Rejections<'a> {
     Immediate,
     Deferred(&'a mut preflight::RejectionWindow),
-    Ignore,
 }
 
 impl<S> Distribution<'_, S> {
@@ -1325,16 +1265,6 @@ impl<S> Distribution<'_, S> {
             self,
             Self::Stage {
                 observes_disabled: true,
-                ..
-            }
-        )
-    }
-
-    fn reselecting(&self) -> bool {
-        matches!(
-            self,
-            Self::Stage {
-                reselection: true,
                 ..
             }
         )
@@ -1494,11 +1424,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     }
 
     fn charge_attempt(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
-        if self.distribution.reselecting() {
-            eval.bounds().poll().map_err(ExpansionFailure::from_stop)
-        } else {
-            self.candidates.advance(eval)
-        }
+        self.candidates.advance(eval)
     }
 
     fn charge_disabled_range(
@@ -1508,9 +1434,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     ) -> Result<(), ExpansionFailure> {
         if count == 0 {
             return Ok(());
-        }
-        if self.distribution.reselecting() {
-            return eval.bounds().poll().map_err(ExpansionFailure::from_stop);
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let limit = self.candidates.limit();
@@ -1973,48 +1896,25 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         triomphe::Arc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
                     preflight.event(preflight::Event::Enabled(step), eval)?;
                 }
-                Distribution::Stage {
-                    window: Some(window),
-                    ..
-                } => {
+                Distribution::Stage { order, .. } => {
                     if transition.is_none() {
                         *transition =
                             Some(action_label(system, invocation).encode(eval).map_err(
                                 |error| super::canonical::expansion_failure(error.into()),
                             )?);
                     }
-                    let key = self
-                        .relation
-                        .canonical_key_bytes(post, eval)
-                        .map_err(super::canonical::expansion_failure)?;
-                    let parent = self.parent;
-                    let bytes = StagedStep::capture_bytes(invocation, parent, post, &effects)?;
-                    window.insert_with(
+                    order.stage(
+                        self.relation,
+                        invocation,
+                        occurrence,
+                        choice,
+                        self.parent,
+                        post,
                         transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
-                        key,
-                        ordinal,
-                        bytes,
+                        selected_result,
+                        effects,
+                        observations.origins.as_ref(),
                         eval,
-                        || {
-                            let unchanged = layout
-                                .equivalent_rows(parent, layout, post)
-                                .map_err(read_failure)?;
-                            let step = StagedStep::capture(
-                                invocation,
-                                occurrence,
-                                choice,
-                                parent,
-                                post,
-                                unchanged,
-                                selected_result,
-                                effects,
-                                observations.origins.as_ref(),
-                                eval,
-                            )?;
-                            triomphe::Arc::try_new(step)
-                                .map(Some)
-                                .map_err(|_| allocation::<StagedStep>())
-                        },
                     )?;
                 }
                 Distribution::Selected { sink, context, .. } => {
@@ -2045,7 +1945,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         *sink,
                     )?;
                 }
-                Distribution::Stage { window: None, .. } => {}
                 Distribution::Direct { .. } => return Err(stop(BROKEN).into()),
             }
             self.summary.enabled = true;
@@ -2077,10 +1976,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 rejected: Rejections::Deferred(window),
                 ..
             } => Ok(window.stage(occurrence, reason, eval)?),
-            Distribution::Stage {
-                rejected: Rejections::Ignore,
-                ..
-            } => Ok(()),
         }
     }
 
@@ -2159,12 +2054,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             } => {
                 return Ok(partials.drain().next().map(|(_, reason)| Arc::new(reason)));
             }
-            Distribution::Stage {
-                rejected: Rejections::Ignore,
-                ..
-            }
-            | Distribution::Selected { .. }
-            | Distribution::Direct { .. } => return Ok(None),
+            Distribution::Selected { .. } | Distribution::Direct { .. } => return Ok(None),
         };
         let label = action_label(self.relation.system, invocation)
             .resolve(eval)

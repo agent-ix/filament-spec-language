@@ -19,8 +19,6 @@ pub(super) struct Preflight {
 #[derive(Default)]
 pub(super) struct RejectionWindow {
     events: Scratch<StagedRejection>,
-    after: Option<NativeRowOrdinal>,
-    more: bool,
 }
 
 struct StagedRejection {
@@ -36,16 +34,6 @@ impl RejectionWindow {
         reason: Option<Arc<ClauseOutcome>>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        if self
-            .after
-            .is_some_and(|after| occurrence.ordinal().0 <= after.0)
-        {
-            return Ok(());
-        }
-        if self.events.len() == order::WINDOW_EDGES {
-            self.more = true;
-            return Ok(());
-        }
         let lease = reason
             .as_deref()
             .map(|reason| reserve(retained::arc_allocation(reason), eval))
@@ -64,12 +52,12 @@ impl RejectionWindow {
         &mut self,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
-    ) -> Result<bool, S::Error> {
+    ) -> Result<(), S::Error> {
         for event in self.events.drain() {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             observe_rejection(event.occurrence, event.reason.as_deref(), eval, sink)?;
-            self.after = Some(event.occurrence.ordinal());
         }
-        Ok(std::mem::take(&mut self.more))
+        Ok(())
     }
 }
 
@@ -245,7 +233,7 @@ pub(in crate::simulation) struct StagedStep {
     _lease: StorageLease,
 }
 
-enum Effect {
+pub(super) enum Effect {
     Field(DeclarationKey, ObjectReference, DeclarationKey, FieldValue),
     Create(DeclarationKey, ObjectReference),
     Remove(DeclarationKey, ObjectReference),
@@ -297,6 +285,52 @@ impl Effect {
 }
 
 impl StagedStep {
+    pub(super) fn capture_compact(
+        occurrence: ActionOccurrence,
+        binding: u128,
+        choice: u128,
+        arguments: Vec<(String, Value)>,
+        parent: RowRef<'_>,
+        post: RowRef<'_>,
+        effects: impl ExactSizeIterator<Item = Result<Effect, ExpansionFailure>>,
+        eval: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let unchanged = parent.bytes() == post.bytes();
+        let bytes = std::mem::size_of::<Self>()
+            .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
+            .saturating_add(std::mem::size_of_val(arguments.as_slice()))
+            .saturating_add(post.bytes().len());
+        let _lease = reserve(bytes, eval)?;
+        let post = if unchanged {
+            None
+        } else {
+            Some(
+                post.retain()
+                    .map_err(|_| ExpansionFailure::allocation(bytes))?,
+            )
+        };
+        let mut copied = Vec::new();
+        copied
+            .try_reserve_exact(effects.len())
+            .map_err(|_| allocation::<Effect>())?;
+        for effect in effects {
+            copied.push(effect?);
+        }
+        Ok(Self {
+            occurrence,
+            binding,
+            choice,
+            arguments,
+            result: None,
+            post,
+            unchanged,
+            limits: *eval.bounds().limits(),
+            effects: copied,
+            origins: None,
+            _lease,
+        })
+    }
+
     pub(super) fn capture_bytes(
         invocation: &Invocation<'_>,
         parent: RowRef<'_>,

@@ -1,342 +1,363 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Bounded delivery of checked occurrences in one parent's canonical order.
+//! Builder-bounded checked occurrences awaiting canonical delivery.
 
-use std::cmp::Ordering;
-use std::collections::BinaryHeap;
-use std::sync::Arc;
+use super::*;
+use filament_exact::StorageLease;
+use fsl_eval_kernel::row_view::RowField;
+use triomphe::Arc as TicketArc;
 
-use filament_exact::{length_amount, StorageLease};
-use ix_trace_rs::implements;
-
-use super::StagedStep;
-use super::{allocation, EvalContext, ExpansionFailure, ModelKeyExpansionError, TransitionLabel};
-
+// Exercise fanouts around the former rescan boundary.
+#[cfg(test)]
 pub(super) const WINDOW_EDGES: usize = 256;
-const SLOT_BYTES: u64 = std::mem::size_of::<EdgeKey>() as u64;
 
-pub(super) struct EdgeKey {
+#[derive(Default)]
+pub(super) struct CheckedOrder {
+    entries: Scratch<Entry>,
+    groups: Scratch<Group>,
+    compact: Scratch<CompactStep>,
+    retained: Scratch<Option<TicketArc<StagedStep>>>,
+    anchor: Option<(Vec<u8>, StorageLease)>,
+    key_bytes: Scratch<u8>,
+}
+
+struct Entry {
+    group: u32,
+    saved: u32,
+    source: u32,
+    key: KeySlice,
+    compact: bool,
+}
+
+struct KeySlice {
+    prefix: u32,
+    suffix: u32,
+    start: u32,
+    end: u32,
+}
+
+impl KeySlice {
+    fn bytes<'a>(&self, anchor: &'a [u8], middle: &'a [u8]) -> impl Iterator<Item = u8> + 'a {
+        anchor[..self.prefix as usize]
+            .iter()
+            .chain(&middle[self.start as usize..self.end as usize])
+            .chain(&anchor[anchor.len() - self.suffix as usize..])
+            .copied()
+    }
+}
+
+struct Group {
+    binding: u128,
     transition: Arc<[u8]>,
-    post: Vec<u8>,
-    ordinal: u128,
-    pub(super) staged: Option<triomphe::Arc<StagedStep>>,
-    _lease: StorageLease,
+    fields: Option<Scratch<Field>>,
+    _key_lease: StorageLease,
 }
 
-impl EdgeKey {
-    fn order(&self) -> (&[u8], &[u8], u128) {
-        (&self.transition, &self.post, self.ordinal)
-    }
+struct Field {
+    population: DeclarationKey,
+    object: ObjectReference,
+    declaration: DeclarationKey,
+    handle: RowField,
 }
 
-impl Ord for EdgeKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.order().cmp(&other.order())
-    }
+struct CompactStep {
+    choice: u64,
+    post: [u8; 8],
 }
 
-impl PartialOrd for EdgeKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for EdgeKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.order() == other.order()
-    }
-}
-
-impl Eq for EdgeKey {}
-
-impl TransitionLabel for EdgeKey {
+impl TransitionLabel for Group {
     fn encode(&self, _: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
         Ok(self.transition.clone())
     }
 }
 
-#[derive(Default)]
-pub(super) struct EdgeWindow {
-    after: Option<EdgeKey>,
-    heap: BinaryHeap<EdgeKey>,
-    backing: Option<StorageLease>,
-    more: bool,
-}
-
-pub(super) struct OrderedEdges {
-    edges: std::vec::IntoIter<EdgeKey>,
-    _backing: Option<StorageLease>,
-}
-
-impl OrderedEdges {
-    pub(super) fn pop_last(&mut self) -> Option<EdgeKey> {
-        self.edges.next_back()
-    }
-}
-
-impl Iterator for OrderedEdges {
-    type Item = EdgeKey;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.edges.next()
-    }
-}
-
-fn available(eval: &EvalContext<'_>) -> u64 {
-    eval.builder().bound().saturating_sub(eval.builder().live())
-}
-
-impl EdgeWindow {
-    #[cfg(test)]
-    pub(super) fn insert(
-        &mut self,
-        transition: Arc<[u8]>,
-        post: Vec<u8>,
-        ordinal: u128,
-        eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        self.insert_with(transition, post, ordinal, 0, eval, || Ok(None))
-    }
-
-    // Equal transition/post bytes remain separate occurrences by original position.
+impl CheckedOrder {
     #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
-    pub(super) fn insert_with(
+    pub(super) fn stage(
         &mut self,
+        relation: &BorrowedRelation<'_, '_>,
+        invocation: &Invocation<'_>,
+        occurrence: ActionOccurrence,
+        choice: u128,
+        parent: RowRef<'_>,
+        post: RowRef<'_>,
         transition: Arc<[u8]>,
-        post: Vec<u8>,
-        ordinal: u128,
-        staged_bytes: usize,
+        result: Option<Value>,
+        effects: FrameEffects<'_>,
+        origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         eval: &EvalContext<'_>,
-        stage: impl FnOnce() -> Result<Option<triomphe::Arc<StagedStep>>, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        let order = (transition.as_ref(), post.as_slice(), ordinal);
-        if self
-            .after
-            .as_ref()
-            .is_some_and(|after| order <= after.order())
-        {
-            return Ok(());
-        }
-        // Once a key is omitted, the retained maximum must never increase:
-        // a later, cheaper key could otherwise follow an omitted predecessor.
-        if self.more && self.heap.peek().is_some_and(|last| order >= last.order()) {
-            return Ok(());
-        }
-        let bytes = length_amount(transition.len().saturating_add(post.capacity()));
-        let required = bytes.saturating_add(length_amount(staged_bytes));
-        loop {
-            let full = self.heap.len() == WINDOW_EDGES;
-            if !full {
-                if self.fits(required, eval) {
-                    break;
+        let key = relation
+            .canonical_key_bytes(post, eval)
+            .map_err(super::super::canonical::expansion_failure)?;
+        let key = self.store_key(key, eval)?;
+        let group = self.group(invocation.rank, transition, eval)?;
+        let layout = &*relation.layout;
+        let effect = invocation.action.application.declaration.effect();
+        let small = result.is_none()
+            && origins.is_none()
+            && !layout.has_reference_fields()
+            && effect.creates.is_empty()
+            && effect.deletes.is_empty()
+            && effect.deletes_arguments.is_empty()
+            && !effect.deletes_receiver
+            && post.bytes().len() <= 8
+            && post.retention_bytes() == Some(post.bytes().len());
+        let choice_word = u64::try_from(choice).ok().filter(|_| small);
+        let (saved, compact) = if let Some(choice) = choice_word {
+            let group = &mut self.groups.as_mut_slice()[group as usize];
+            if group.fields.is_none() {
+                let mut fields = Scratch::default();
+                for update in effects.updates() {
+                    let RowUpdate::Field {
+                        population,
+                        object,
+                        field,
+                        ..
+                    } = update
+                    else {
+                        return Err(stop(BROKEN));
+                    };
+                    let id = layout
+                        .field_id(population, object, field)
+                        .map_err(read_failure)?;
+                    let handle = layout.field(id).map_err(read_failure)?;
+                    fields.push(
+                        Field {
+                            population: population.clone(),
+                            object: object.clone(),
+                            declaration: field.clone(),
+                            handle,
+                        },
+                        eval,
+                    )?;
                 }
-                if self.heap.capacity() > self.heap.len() + 1 {
-                    self.heap.shrink_to(self.heap.len() + 1);
-                    self.charge_backing(self.heap.capacity(), eval)?;
-                    if self.fits(required, eval) {
-                        break;
-                    }
-                }
+                group.fields = Some(fields);
             }
-            let Some(last) = self.heap.peek() else {
-                // A single key must fit even in an otherwise empty window.
-                break;
-            };
-            self.more = true;
-            if order >= last.order() {
-                return Ok(());
-            }
-            self.heap.pop();
-        }
-        let lease = eval
-            .builder()
-            .reserve(bytes)
-            .map_err(ExpansionFailure::from_stop)?;
-        let staged = stage()?;
-        if self.heap.len() == self.heap.capacity() {
-            self.grow_backing(eval)?;
-        }
-        self.heap.push(EdgeKey {
-            transition,
-            post,
-            ordinal,
-            staged,
-            _lease: lease,
-        });
-        Ok(())
-    }
-
-    fn fits(&self, bytes: u64, eval: &EvalContext<'_>) -> bool {
-        let slot = if self.heap.len() == self.heap.capacity() {
-            SLOT_BYTES
+            let mut bytes = [0; 8];
+            bytes[..post.bytes().len()].copy_from_slice(post.bytes());
+            let saved = index(self.compact.len())?;
+            self.compact.push(
+                CompactStep {
+                    choice,
+                    post: bytes,
+                },
+                eval,
+            )?;
+            (saved, true)
         } else {
-            0
+            let unchanged = layout
+                .equivalent_rows(parent, layout, post)
+                .map_err(read_failure)?;
+            let step = StagedStep::capture(
+                invocation, occurrence, choice, parent, post, unchanged, result, effects, origins,
+                eval,
+            )?;
+            let saved = index(self.retained.len())?;
+            self.retained.push(
+                Some(TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?),
+                eval,
+            )?;
+            (saved, false)
         };
-        bytes.saturating_add(slot) <= available(eval)
-    }
-
-    fn grow_backing(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
-        let capacity = self.heap.capacity();
-        let affordable = usize::try_from(available(eval) / SLOT_BYTES).unwrap_or(usize::MAX);
-        let growth = capacity
-            .max(4)
-            .min(WINDOW_EDGES - capacity)
-            .min(affordable)
-            .max(1);
-        self.charge_backing(capacity + growth, eval)?;
-        if self.heap.try_reserve_exact(growth).is_err() {
-            self.charge_backing(capacity, eval)?;
-            return Err(allocation::<EdgeKey>());
-        }
-        if self.heap.capacity() != capacity + growth {
-            self.charge_backing(self.heap.capacity(), eval)?;
-        }
-        Ok(())
-    }
-
-    fn charge_backing(
-        &mut self,
-        capacity: usize,
-        eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let bytes = length_amount(capacity).saturating_mul(SLOT_BYTES);
-        match &mut self.backing {
-            Some(lease) => lease.resize(bytes).map_err(ExpansionFailure::from_stop),
-            None => {
-                self.backing = Some(
-                    eval.builder()
-                        .reserve(bytes)
-                        .map_err(ExpansionFailure::from_stop)?,
-                );
-                Ok(())
-            }
-        }
-    }
-
-    pub(super) fn drain(&mut self) -> (OrderedEdges, bool) {
-        let edges = std::mem::take(&mut self.heap).into_sorted_vec().into_iter();
-        let more = std::mem::take(&mut self.more);
-        (
-            OrderedEdges {
-                edges,
-                _backing: self.backing.take(),
+        let source = index(self.entries.len())?;
+        self.entries.push(
+            Entry {
+                group,
+                saved,
+                source,
+                key,
+                compact,
             },
-            more,
+            eval,
         )
     }
 
-    pub(super) fn advance(&mut self, mut after: EdgeKey) {
-        after.staged = None;
-        self.after = Some(after);
+    fn group(
+        &mut self,
+        binding: u128,
+        transition: Arc<[u8]>,
+        eval: &EvalContext<'_>,
+    ) -> Result<u32, ExpansionFailure> {
+        if let Some(last) = self.groups.last() {
+            if binding == last.binding {
+                return index(self.groups.len() - 1);
+            }
+            if binding < last.binding {
+                return Err(stop(BROKEN));
+            }
+        }
+        let group = index(self.groups.len())?;
+        let _key_lease = eval
+            .builder()
+            .reserve(transition.len() as u64)
+            .map_err(ExpansionFailure::from_stop)?;
+        self.groups.push(
+            Group {
+                binding,
+                transition,
+                fields: None,
+                _key_lease,
+            },
+            eval,
+        )?;
+        Ok(group)
     }
+
+    // Keep common state-key bytes once. Comparison still sees the original
+    // unsigned serialization, even when one key is a prefix of another.
+    fn store_key(
+        &mut self,
+        key: Vec<u8>,
+        eval: &EvalContext<'_>,
+    ) -> Result<KeySlice, ExpansionFailure> {
+        let Some((anchor, _)) = self.anchor.as_ref() else {
+            let prefix = index(key.len())?;
+            let lease = eval
+                .builder()
+                .reserve(key.capacity() as u64)
+                .map_err(ExpansionFailure::from_stop)?;
+            self.anchor = Some((key, lease));
+            return Ok(KeySlice {
+                prefix,
+                suffix: 0,
+                start: 0,
+                end: 0,
+            });
+        };
+        let prefix = anchor.iter().zip(&key).take_while(|(a, b)| a == b).count();
+        let suffix = anchor[prefix..]
+            .iter()
+            .rev()
+            .zip(key[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let start = index(self.key_bytes.len())?;
+        let differing = &key[prefix..key.len() - suffix];
+        self.key_bytes
+            .reserve(self.key_bytes.len().saturating_add(differing.len()), eval)?;
+        for &byte in differing {
+            self.key_bytes.push(byte, eval)?;
+        }
+        Ok(KeySlice {
+            prefix: index(prefix)?,
+            suffix: index(suffix)?,
+            start,
+            end: index(self.key_bytes.len())?,
+        })
+    }
+
+    pub(super) fn publish<S: SuccessorSink>(
+        &mut self,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<(), S::Error> {
+        let Some((anchor, _)) = self.anchor.as_ref() else {
+            return Ok(());
+        };
+        let groups = &self.groups;
+        let bytes = &self.key_bytes;
+        self.entries.as_mut_slice().sort_unstable_by(|left, right| {
+            groups[left.group as usize]
+                .transition
+                .cmp(&groups[right.group as usize].transition)
+                .then_with(|| {
+                    left.key
+                        .bytes(anchor, bytes)
+                        .cmp(right.key.bytes(anchor, bytes))
+                })
+                .then_with(|| left.source.cmp(&right.source))
+        });
+        self.anchor = None;
+        self.key_bytes = Scratch::default();
+        let (binding, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        for entry in self.entries.drain() {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let group = &groups[entry.group as usize];
+            let step = if entry.compact {
+                let saved = &self.compact[entry.saved as usize];
+                let choice = u128::from(saved.choice);
+                let ordinal = group
+                    .binding
+                    .checked_mul(relation.general.frame_stride)
+                    .and_then(|rank| rank.checked_add(choice))
+                    .ok_or_else(|| stop(BROKEN))?;
+                let occurrence =
+                    ActionOccurrence::general(binding, parent_id, visit, NativeRowOrdinal(ordinal));
+                let post = relation
+                    .layout
+                    .validate(&saved.post[..parent.bytes().len()])
+                    .map_err(read_failure)?;
+                let action = relation.general.action_at(group.binding)?;
+                let arguments = action.arguments_at(group.binding, eval)?;
+                let fields = group.fields.as_ref().ok_or_else(|| stop(BROKEN))?;
+                let step = StagedStep::capture_compact(
+                    occurrence,
+                    group.binding,
+                    choice,
+                    arguments,
+                    parent,
+                    post,
+                    fields.iter().map(|write| {
+                        let value = relation
+                            .layout
+                            .materialize_field(post, &write.handle, eval)
+                            .map_err(read_failure)?;
+                        Ok(preflight::Effect::Field(
+                            write.population.clone(),
+                            write.object.clone(),
+                            write.declaration.clone(),
+                            value,
+                        ))
+                    }),
+                    eval,
+                )?;
+                TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?
+            } else {
+                self.retained.as_mut_slice()[entry.saved as usize]
+                    .take()
+                    .ok_or_else(|| stop(BROKEN))?
+            };
+            StagedStep::publish_labeled(&step, relation, parent, context, group, eval, sink)?;
+        }
+        Ok(())
+    }
+}
+
+fn index(len: usize) -> Result<u32, ExpansionFailure> {
+    u32::try_from(len).map_err(|_| ExpansionFailure::allocation(len))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use ix_trace_rs::trace;
 
-    use super::*;
-
     #[test]
-    #[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
-    fn lowered_action_window_preserves_edges_with_equal_transition_and_post_keys() {
-        let count = WINDOW_EDGES as u128 + 3;
-        let transition: Arc<[u8]> = Arc::from([0xc3, 0xa9]);
-        let mut window = EdgeWindow::default();
-        let mut seen = Vec::new();
-        crate::simulation::test_route::with_ctx(|eval| {
-            for expected_more in [true, false] {
-                for ordinal in (0..count).rev() {
-                    window
-                        .insert(transition.clone(), vec![b'0'], ordinal, eval)
-                        .unwrap();
+    #[trace("FR-101-AC-1", "FR-1097-AC-9")]
+    fn compressed_keys_preserve_unsigned_order_and_prefix_ties() {
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let mut order = CheckedOrder::default();
+            let keys: [&[u8]; 5] = [b"aabbzz", b"aab", b"\xffzz", b"aabczz", b"aabbzz"];
+            let slices: Vec<_> = keys
+                .iter()
+                .map(|key| order.store_key(key.to_vec(), ctx).unwrap())
+                .collect();
+            let anchor = &order.anchor.as_ref().unwrap().0;
+            for (left, expected) in slices.iter().zip(keys) {
+                assert!(left
+                    .bytes(anchor, &order.key_bytes)
+                    .eq(expected.iter().copied()));
+                for (right, other) in slices.iter().zip(keys) {
+                    assert_eq!(
+                        left.bytes(anchor, &order.key_bytes)
+                            .cmp(right.bytes(anchor, &order.key_bytes)),
+                        expected.cmp(other)
+                    );
                 }
-                let (mut edges, more) = window.drain();
-                assert_eq!(more, expected_more);
-                let last = edges.pop_last().unwrap();
-                seen.extend(edges.into_iter().map(|edge| edge.ordinal));
-                seen.push(last.ordinal);
-                window.advance(last);
             }
         });
-        assert_eq!(seen, (0..count).collect::<Vec<_>>());
-    }
-
-    #[test]
-    #[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
-    fn ordered_window_shortens_under_variable_key_pressure_and_charges_drained_capacity() {
-        use filament_exact::{StorageBudget, StorageClass};
-
-        use crate::simulation::expansion::ExpansionLimit;
-        use crate::simulation::test_route;
-
-        let bounds = test_route::bounds();
-        let storage = StorageBudget::new(StorageClass::Builder, 4 * SLOT_BYTES + 768);
-        let eval = EvalContext::route_root_with_owner(&bounds, storage.clone());
-        let label: Arc<[u8]> = Arc::from([b't']);
-        let sizes = [1, 256, 73, 220, 201, 130, 64, 88, 42, 257, 8, 253];
-        let input = [5, 9, 10, 7, 1, 6, 0, 8, 11, 3, 2, 4];
-        let mut seen = Vec::new();
-        let mut window = EdgeWindow::default();
-        loop {
-            let previous = seen.len();
-            for (index, ordinal) in input.into_iter().enumerate() {
-                window
-                    .insert(
-                        label.clone(),
-                        vec![ordinal as u8; sizes[ordinal]],
-                        ordinal as u128,
-                        &eval,
-                    )
-                    .unwrap();
-                let held = window
-                    .heap
-                    .iter()
-                    .map(|key| key._lease.bytes())
-                    .sum::<u64>();
-                let cursor = window.after.as_ref().map_or(0, |key| key._lease.bytes());
-                assert_eq!(
-                    storage.live(),
-                    held + cursor + SLOT_BYTES * window.heap.capacity() as u64
-                );
-                if previous == 0 && index == 0 {
-                    assert!(window.heap.capacity() > window.heap.len());
-                }
-            }
-            let backing = SLOT_BYTES * window.heap.capacity() as u64;
-            let live = storage.live();
-            let (mut edges, more) = window.drain();
-            assert_eq!(storage.live(), live);
-            let last = edges.pop_last().unwrap();
-            for edge in edges.by_ref() {
-                seen.push(edge.ordinal);
-            }
-            seen.push(last.ordinal);
-            assert_eq!(seen, (0..seen.len() as u128).collect::<Vec<_>>());
-            if previous == 0 {
-                assert!(more);
-                assert!(seen.len() < sizes.len());
-            }
-            let live = storage.live();
-            drop(edges);
-            assert_eq!(storage.live(), live - backing);
-            if !more {
-                break;
-            }
-            window.advance(last);
-        }
-        assert_eq!(seen.len(), sizes.len());
-        drop(window);
-        assert_eq!(storage.live(), 0);
-
-        let tiny = StorageBudget::new(StorageClass::Builder, SLOT_BYTES + 1);
-        let eval = EvalContext::route_root_with_owner(&bounds, tiny.clone());
-        let error = EdgeWindow::default()
-            .insert(label, vec![b'p'], 0, &eval)
-            .unwrap_err();
-        assert_eq!(
-            error.limit(),
-            Some(ExpansionLimit::Storage(StorageClass::Builder))
-        );
-        assert_eq!(tiny.live(), 0);
     }
 }
