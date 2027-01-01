@@ -208,9 +208,9 @@ and a plan's own fields cannot act as the trust root for that binding.
 - The scalar plan SHALL report whether it implements the selected invariant
   through `NativeScalarPlan::supports_invariant(&self) -> bool`. The scalar
   plan SHALL answer this capability query without evaluating the invariant.
-  Before execution, a whole-plan scalar consumer SHALL require both this
-  capability and complete action coverage. Complete scalar plans default to
-  reporting invariant support.
+  The whole-plan scalar consumer SHALL require both this capability and
+  complete action coverage during preparation. Complete scalar plans default
+  to reporting invariant support.
 - While native-kernel preparation is active, the EN-1 router SHALL charge
   `code_bytes` for the
   exact output bytes before retaining generated executable code or immutable
