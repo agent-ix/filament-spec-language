@@ -1186,7 +1186,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn target(&mut self, arrival: Arrival, model: &ModelSimState, pending: usize) -> Step<Target> {
-        self.target_owned(arrival, model.clone(), pending)
+        self.target_from(arrival, || model.clone(), pending)
     }
 
     /// Admit a target while transferring a newly produced model state into
@@ -1197,11 +1197,20 @@ impl Builder<'_, '_, '_, '_> {
         model: ModelSimState,
         pending: usize,
     ) -> Step<Target> {
+        self.target_from(arrival, || model, pending)
+    }
+
+    fn target_from(
+        &mut self,
+        arrival: Arrival,
+        model: impl FnOnce() -> ModelSimState,
+        pending: usize,
+    ) -> Step<Target> {
         self.admit_edge(pending)?;
         let state = self.admit_partial_state(&arrival.key)?.then(|| {
             super::observe_target_construction();
             TargetState {
-                model,
+                model: model(),
                 truths: arrival.truths,
                 resolution: None,
             }
