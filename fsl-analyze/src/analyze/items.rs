@@ -398,7 +398,7 @@ mod runtime_settlement_tests {
         RuntimeOutcome::NativeFiniteInduction {
             rounds: NonZeroU64::new(2).unwrap(),
             final_obligations: NonZeroU64::new(5).unwrap(),
-            preservation_obligations: NonZeroU64::new(3).unwrap(),
+            preservation_obligations: 3,
         }
     }
 
