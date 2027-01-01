@@ -847,8 +847,8 @@ impl std::fmt::Debug for StepRef<'_> {
 }
 
 impl<'a> StepRef<'a> {
-    /// Check that this emission came from the exact borrowed parent visit at
-    /// the store's checked publication ordinal.
+    /// Check the enabled emission's relation, borrowed parent row and ordinal.
+    /// Use `is_successor_of_context` to also authenticate its sealed parent visit.
     pub fn is_successor_of(
         self,
         owner: BorrowedRelationKey,
@@ -862,6 +862,18 @@ impl<'a> StepRef<'a> {
                 OccurrenceSource::General { relation, parent, enabled: true, .. }
                     if relation == owner.0 && parent == ordinal
             )
+    }
+
+    /// Authenticate this emission against the producer's exact parent visit.
+    #[implements("FR-1097-AC-9")]
+    pub fn is_successor_of_context(self, context: &ObservationContext<'_>) -> bool {
+        let Some((relation, parent, visit, row)) = context.relation else {
+            return false;
+        };
+        context.phase() == ObservationPhase::Parent
+            && self.occurrence.issued_for(visit)
+            && self.is_successor_of(BorrowedRelationKey(relation), row, parent)
+            && self.parent == row
     }
 
     /// Select this legal occurrence without exposing a constructor for arbitrary choices.
