@@ -3124,8 +3124,8 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
         "on-each-late-undecided-root",
         claim,
         &[
-            link_start(&[("a", true)]),
-            link_start(&[("z", false)]),
+            link_start(&[("a", true), ("z", true)]),
+            link_start(&[("a", true), ("z", false)]),
         ],
         json!([{"claim": "AllTrue"}]),
     )["items"][0];
