@@ -139,6 +139,7 @@ impl ModelSystem<'_> {
                 return Err(stop(BROKEN).into());
             }
             if plan.action_binding(0).is_some() {
+                verify_fused_action_order(self, model, plan.as_ref(), ctx)?;
                 bind_action_order(plan.as_ref(), &mut bound.actions, ctx)?;
             } else {
                 self.bind_legacy_scalar_order(model, plan.as_ref(), &mut bound.actions, ctx)?;
@@ -601,12 +602,16 @@ impl ActionKernel for NativeScalarRelation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::model::FusedPrepareError;
     use crate::simulation::sampled::world::{Model, Operation, World};
-    use crate::simulation::NativeKernelProviderFailure;
+    use crate::simulation::{
+        NativeKernelCompileError, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+        NativeKernelProviderFailure, NativeModelPreparationError,
+    };
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    struct Actions(Vec<(usize, NativeScalarAction)>);
+    struct Actions(Vec<(usize, NativeScalarAction)>, Option<u64>);
 
     impl NativeScalarPlan for Actions {
         fn root(&self) -> u64 {
@@ -644,10 +649,30 @@ mod tests {
         fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
             self.0.get(index as usize).map(|(tuple, _)| (0, 0, *tuple))
         }
+
+        fn retained_fused_bytes(&self) -> Option<u64> {
+            self.1
+        }
+    }
+
+    struct ByteCeiling(u64);
+
+    impl NativeKernelPreparationMeter for ByteCeiling {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Ok(())
+        }
+
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            self.0 = self
+                .0
+                .checked_sub(bytes)
+                .ok_or(NativeKernelPreparationStopped)?;
+            Ok(())
+        }
     }
 
     #[test]
-    #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+    #[trace("FR-1070-AC-1", "FR-1070-AC-7", "FR-1097-AC-9")]
     fn fused_order_requires_every_typed_argument_tuple_once() {
         let digit = "ix://test/scalar-arguments/Digit".to_owned();
         let fixture = World::new(&Model {
@@ -690,8 +715,30 @@ mod tests {
                 .native_scalar_bound_action(&model, 0, 0, &[3], ctx)
                 .is_err());
             actions.sort_unstable_by(|(_, a), (_, b)| a.key.cmp(&b.key));
-            let mut plan = Actions(actions);
+            let mut plan = Actions(actions, None);
             verify_fused_action_order(&system, &model, &plan, ctx).unwrap();
+            assert!(!system
+                .retain_fused_plan(&plan, &mut ByteCeiling(0))
+                .unwrap());
+            plan.1 = Some(128);
+            let mut bytes = 128;
+            for (_, action) in &mut plan.0 {
+                action.key = Arc::from(action.key.as_ref());
+                let header = std::mem::size_of::<[usize; 2]>();
+                let alignment = std::mem::align_of::<usize>();
+                bytes += (header + action.key.len()).next_multiple_of(alignment) as u64;
+            }
+            let mut exact = ByteCeiling(bytes);
+            assert!(system.retain_fused_plan(&plan, &mut exact).unwrap());
+            assert_eq!(exact.0, 0);
+            assert!(matches!(
+                system.retain_fused_plan(&plan, &mut ByteCeiling(bytes - 1)),
+                Err(FusedPrepareError::Preparation(
+                    NativeModelPreparationError::Compile(
+                        NativeKernelCompileError::PreparationStopped
+                    )
+                ))
+            ));
             plan.0.swap(0, 1);
             assert!(verify_fused_action_order(&system, &model, &plan, ctx).is_err());
             plan.0.swap(0, 1);

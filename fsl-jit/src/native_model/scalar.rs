@@ -146,6 +146,32 @@ impl NativeScalarPlan for Plan<'_> {
             .get(index as usize)
             .map(|action| action.binding)
     }
+
+    fn retained_fused_bytes(&self) -> Option<u64> {
+        let mut bytes = std::mem::size_of_val(self);
+        add_table_bytes(&mut bytes, &self.actions)?;
+        for action in &self.actions {
+            add_table_bytes(&mut bytes, &action.copies)?;
+            add_table_bytes(&mut bytes, &action.predicates)?;
+            for predicate in &action.predicates {
+                add_table_bytes(&mut bytes, &predicate.locals)?;
+            }
+        }
+        add_table_bytes(&mut bytes, &self.locals)?;
+        for locals in &self.locals {
+            add_table_bytes(&mut bytes, locals)?;
+        }
+        add_table_bytes(&mut bytes, &self.labels)?;
+        for label in &self.labels {
+            bytes = bytes.checked_add(label.transition.retained_bytes())?;
+        }
+        u64::try_from(bytes).ok()
+    }
+}
+
+fn add_table_bytes<T>(bytes: &mut usize, table: &Vec<T>) -> Option<()> {
+    *bytes = bytes.checked_add(table.capacity().checked_mul(std::mem::size_of::<T>())?)?;
+    Some(())
 }
 
 fn interval(domain: &Domain) -> Option<(i128, i128)> {
@@ -639,6 +665,11 @@ pub(super) fn prepare<'a>(
     invariant: &str,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+    // The synthetic largest-row check proves a bound for the whole profile.
+    // A smaller caller limit must be enforced at the real row that reaches it.
+    if system.identity_limits() != Default::default() {
+        return Ok(None);
+    }
     let Some(shape) = shape(model, root, invariant) else {
         return Ok(None);
     };

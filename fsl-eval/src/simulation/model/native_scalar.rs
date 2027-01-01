@@ -69,6 +69,12 @@ pub trait NativeScalarPlan: Send + Sync {
     fn action_binding(&self, _index: u32) -> Option<(usize, usize, usize)> {
         None
     }
+    /// Bytes retained by the plan and its immutable tables, excluding code
+    /// and IR already owned by the provider, and shared action key buffers.
+    /// An unreported allocation cannot be admitted to fused preparation.
+    fn retained_fused_bytes(&self) -> Option<u64> {
+        None
+    }
 }
 
 // Optional measurement is outside the production action loop.
@@ -121,6 +127,12 @@ impl NativeScalarPlan for Observed<'_> {
 
     fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
         self.inner.action_binding(index)
+    }
+
+    fn retained_fused_bytes(&self) -> Option<u64> {
+        self.inner
+            .retained_fused_bytes()?
+            .checked_add(u64::try_from(std::mem::size_of::<Self>()).ok()?)
     }
 }
 
@@ -183,6 +195,7 @@ impl ModelSystem<'_> {
             || !self.member_bounds.is_empty()
             || !self.native_fixed_population_preflight()
             || *ctx.bounds().limits() != fsl_foundation::setting::default_value_limits()
+            || self.identity_limits() != Default::default()
         {
             return Ok(None);
         }
@@ -237,7 +250,57 @@ impl ModelSystem<'_> {
         }
         let relation = self.native_scalar_relation_ordered(root, invariant, ctx);
         check(preparation)?;
-        relation.map_err(FusedPrepareError::Binding)
+        let Some(relation) = relation.map_err(FusedPrepareError::Binding)? else {
+            return Ok(None);
+        };
+        if !self.retain_fused_plan(relation.plan(), preparation)? {
+            return Ok(None);
+        }
+        check(preparation)?;
+        Ok(Some(relation))
+    }
+
+    #[implements("FR-1070-AC-7")]
+    pub(super) fn retain_fused_plan(
+        &self,
+        plan: &dyn NativeScalarPlan,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<bool, FusedPrepareError> {
+        let Some(mut bytes) = plan.retained_fused_bytes() else {
+            return Ok(false);
+        };
+        let overflow = || FusedPrepareError::Binding(super::ModelKeyError::SizeOverflow.into());
+        for index in 0..plan.action_count() {
+            let action = plan.action(index).ok_or_else(|| {
+                FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into())
+            })?;
+            // Each canonical label is unique. Its byte buffer is already
+            // retained if the original model cache holds the same Arc.
+            let cached = self
+                .transition_keys
+                .lock()
+                .expect("transition key cache lock")
+                .entries
+                .get(&action.transition)
+                .is_some_and(|key| Arc::ptr_eq(key, &action.key));
+            if cached {
+                continue;
+            }
+            let allocation = action
+                .key
+                .len()
+                .checked_add(2 * std::mem::size_of::<usize>())
+                .and_then(|size| size.checked_next_multiple_of(std::mem::align_of::<usize>()))
+                .and_then(|size| u64::try_from(size).ok())
+                .ok_or_else(overflow)?;
+            bytes = bytes.checked_add(allocation).ok_or_else(overflow)?;
+        }
+        meter.retain_code(bytes).map_err(|_| {
+            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                super::NativeKernelCompileError::PreparationStopped,
+            ))
+        })?;
+        Ok(true)
     }
 
     /// Prepare before starting search. None retains ordinary expansion.
