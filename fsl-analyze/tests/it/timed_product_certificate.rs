@@ -2848,6 +2848,45 @@ fn ordinary_elapsed_quantile_finite_witnesses_refute_both_bound_directions() {
     }
 }
 
+#[trace("FR-203-AC-42", "FR-877-AC-9", "FR-877-AC-20")]
+#[test]
+fn ordinary_given_elapsed_quantile_refutes_with_zero_steps() {
+    let world = retx(
+        GUARD,
+        true,
+        TWO_DELAYS,
+        "probabilistic Probe using ev on M over (c: M::Call) under every scheduler on origin \
+         { quantile 0.5 of (elapsed from holds(true) until holds(c.late) within 4 ms) >= 1 ms }",
+    )
+    .with_initial_states(&[(0, false, true, false)]);
+    let mut analysis = request(&world, "Probe");
+    analysis.limits.document.bytes = 1;
+    let ordinary = settle_in_mode(analysis, EvidenceMode::Off);
+    assert!(is_refuted(&ordinary), "{ordinary:#?}");
+    assert!(!ordinary.probabilistic_replay_completed());
+    let finding = ordinary
+        .native_probabilistic_witness()
+        .expect("the initial measurement refutes the claim");
+    assert!(matches!(finding.paths.as_slice(), [path] if path.steps.is_empty()));
+    assert!(finding.scheduler.is_empty());
+    assert!(finding.subsystem.is_none());
+    assert!(ordinary
+        .terminal()
+        .unwrap()
+        .exact_certificate_document()
+        .is_none());
+
+    let checked = settle(&world, "Probe");
+    assert!(is_refuted(&checked), "{checked:#?}");
+    let independent = checked
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("checked subsystem refutation");
+    assert_eq!(independent.evidence().initial_key, finding.initial_key);
+    assert_eq!(independent.evidence().binding, finding.binding);
+    assert!(independent.evidence().subsystem.is_some());
+}
+
 /// FR-877-AC-3: `>= 1 ms` is proved by a region `upper` document of `-1/2`.
 #[trace("TC-2494", "FR-877-AC-3")]
 #[trace("FSpec-TC-1820", "FSpec-FR-753-AC-5")]
