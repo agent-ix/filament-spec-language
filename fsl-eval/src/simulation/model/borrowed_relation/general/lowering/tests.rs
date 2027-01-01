@@ -1285,3 +1285,166 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
     check(fixture.system());
     fixture.with_package_system(check);
 }
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_frame_pages_preserve_conditional_results_across_bindings() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, _: bool) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let bound = (2 * super::super::order::WINDOW_EDGES) as i64;
+    let model = Model {
+        package: "test/checked-pages-results",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![
+            ("x", "ix://test/checked-pages-results/Digit".to_owned()),
+            ("ready", BOOLEAN.to_owned()),
+        ],
+        operations: vec![
+            Operation {
+                name: "offer",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["x", "ready"],
+            },
+        ],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post Pick using v on M::Cell::write { ",
+            "self.ready = pre(self.ready) and (if self.x = 0 then not result else result) }",
+        )
+        .to_owned(),
+        initial: json!({"x": {"integer": bound.to_string()}, "ready": {"boolean": false}}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let write = document["types"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|operation| operation["name"] == "write")
+            .unwrap();
+        write["returns"] = json!({
+            "typeRef": BOOLEAN, "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+        });
+    });
+
+    struct Sink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        keys: Vec<(Vec<u8>, Vec<u8>, u128)>,
+        writes: Vec<i128>,
+        offers: usize,
+    }
+
+    impl SuccessorSink for Sink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("total clauses yield only accepted rows here: {other:?}"),
+            };
+            self.keys.push((
+                step.encode_transition(eval).unwrap().to_vec(),
+                self.relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                step.occurrence().ordinal().0,
+            ));
+            if step.operation().node.ends_with("/offer") {
+                assert!(step.result().is_none());
+                self.offers += 1;
+                return Ok(());
+            }
+            assert!(step.operation().node.ends_with("/write"));
+            let mut value = None;
+            let mut writes = 0;
+            step.visit_effects(|write| {
+                let RowUpdate::Field {
+                    value: FieldValue::Present(payload),
+                    ..
+                } = write
+                else {
+                    panic!("unexpected checked frame effect");
+                };
+                match payload {
+                    Value::Integer(integer) => value = Some(integer.to_i128().unwrap()),
+                    Value::Boolean(ready) => assert!(!ready),
+                    _ => panic!("unexpected frame payload"),
+                }
+                writes += 1;
+                Ok(())
+            })?;
+            assert_eq!(writes, 2);
+            let value = value.unwrap();
+            assert_eq!(step.result(), Some(ValueRef::Bool(value != 0)));
+            self.writes.push(value);
+            Ok(())
+        }
+    }
+
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, 10_000).unwrap();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = Sink {
+        relation: &relation,
+        keys: Vec::new(),
+        writes: Vec::new(),
+        offers: 0,
+    };
+    relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(probe.0.load(Ordering::Relaxed), 2);
+    assert_eq!(sink.offers, 1);
+    assert_eq!(sink.keys.len(), bound as usize + 2);
+    assert!(sink.keys.windows(2).all(|keys| keys[0] < keys[1]));
+    sink.writes.sort_unstable();
+    assert_eq!(sink.writes, (0..=i128::from(bound)).collect::<Vec<_>>());
+}
