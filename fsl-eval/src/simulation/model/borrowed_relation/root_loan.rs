@@ -254,4 +254,90 @@ mod compile_controls {
         }
         let _publish = publish_original_root;
     }
+
+    #[test]
+    #[trace("FR-1097-AC-10")]
+    fn admitted_root_reads_the_selected_undefined_site_once() {
+        use crate::simulation::model::{ClauseOutcome, ModelCheckInput, NativeExecutionProbe};
+        use crate::simulation::sampled::world::{initial, Model, World};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        #[derive(Debug, Default)]
+        struct Reads(AtomicUsize);
+
+        impl NativeExecutionProbe for Reads {
+            fn preparing(&self) {}
+            fn prepared(&self, _: &str, _: u64, _: u64) {}
+            fn expanded(&self, _: u64, _: usize) {}
+            fn borrowed_predicate(&self, _: bool) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let fixture = World::with_check_mode(
+            &Model {
+                package: "test/selected-root-predicate",
+                object: "Cell",
+                population: "cells",
+                key: "a",
+                integers: vec![("Digit", 0, 1)],
+                fields: vec![("x", "ix://test/selected-root-predicate/Digit".to_owned())],
+                operations: Vec::new(),
+                body: concat!(
+                    "function quotient using v(divisor: Integer): Integer pure { 2 div divisor }\n",
+                    "invariant Other using v on M::Cell at current { false }\n",
+                    "invariant Selected using v on M::Cell at current { quotient(self.x) = 2 }\n",
+                )
+                .to_owned(),
+                initial: serde_json::json!({"x": {"integer": "0"}}),
+            },
+            &[("d", "filament.value.integer-division.truncating/v1")],
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
+        let reads = Arc::new(Reads::default());
+        let input = ModelCheckInput::source(&fixture.package).with_native_probe(reads.clone());
+        let system = fixture.admit_input(input, 10).unwrap();
+        let initial = initial(&system);
+        let entry = system
+            .input()
+            .state_clauses
+            .iter()
+            .find(|entry| entry.name == "Selected")
+            .unwrap();
+        let occurrence = OccurrenceKey::new(entry.identity.clone(), entry.claim.clone());
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let relation = system
+                .borrowed_relation(&initial, "Selected", ctx)
+                .unwrap()
+                .unwrap();
+            assert_eq!(reads.0.load(Ordering::Relaxed), 0);
+            let selected = relation
+                .with_admitted_root(&initial, ctx, |loan, ctx| {
+                    Ok(loan.selected_invariant_finding(ctx)?)
+                })
+                .unwrap()
+                .expect("division by zero is an observed selected finding");
+            assert_eq!(reads.0.load(Ordering::Relaxed), 1);
+            assert_eq!(selected.occurrence, occurrence);
+            let ModelFinding::InvariantUndetermined {
+                clause,
+                self_object,
+                anchor,
+                evaluation,
+            } = selected.finding
+            else {
+                panic!("the selected reading must remain undefined");
+            };
+            assert_eq!(clause, "Selected");
+            assert_eq!(self_object.object().as_str(), "a");
+            assert_eq!(&anchor, initial.required_anchor().unwrap());
+            assert!(matches!(
+                evaluation.as_ref(),
+                ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero)
+            ));
+        });
+    }
 }
