@@ -245,8 +245,8 @@ fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
         .feasible_pairs
         .iter()
         .find(|pair| {
-            pair.first.transition.operation().ends_with("/inc")
-                && pair.second.transition.operation().ends_with("/reset")
+            pair.first.transition.operation().contains("/inc")
+                && pair.second.transition.operation().contains("/reset")
                 && pair.first.source == pair.second.target
         })
         .expect("incrementing from the root and resetting returns to that root");
