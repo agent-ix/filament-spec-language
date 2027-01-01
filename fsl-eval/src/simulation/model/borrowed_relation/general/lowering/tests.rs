@@ -1724,7 +1724,7 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
         operations: vec![Operation {
             name: "assign",
             parameters: Vec::new(),
-            modifies: vec!["x"],
+            modifies: Vec::new(),
         }],
         body: concat!(
             "invariant Live using v on M::Cell at current { true }\n",
@@ -1734,7 +1734,9 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
         initial: json!({"x": {"integer": "0"}}),
     };
     let fixture = World::with_population(&model, &[("b", model.initial.clone())], |document| {
-        fixture_object(document, &model)["operations"][0]["returns"] = json!({
+        let assign = &mut fixture_object(document, &model)["operations"][0];
+        assign["frame"]["modifies_receiver"] = json!([model.ident("Cell/x")]);
+        assign["returns"] = json!({
             "typeRef": model.ident("Cell"), "nullable": false,
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
         });
