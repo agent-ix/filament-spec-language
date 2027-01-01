@@ -3154,6 +3154,7 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 #[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-24", "FR-203-AC-42")]
 fn run_timed_mean<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
@@ -3367,22 +3368,44 @@ fn run_timed_mean<'a>(
             exec,
         );
     }
-    if !exec.evidence_mode().is_checked()
-        && lower_product.is_some()
+    let ordinary_holding = !exec.evidence_mode().is_checked()
         && !fair
         && !workload
         && !region
         && holds
-        && matches!(bound, Bound::AtLeast(_))
         && starts.iter().all(|start| {
             matches!(
                 solved.values.get(start.index()),
                 Some(ExtRational::Finite(_))
             )
-        })
-    {
-        // Continuing an omitted edge with zero future time can only lower
-        // the hitting time. The completion retained that edge's own cost.
+        });
+    let native_holding = if !ordinary_holding {
+        false
+    } else if lower_product.is_some() {
+        matches!(bound, Bound::AtLeast(_))
+    } else {
+        // The finite absorbing digital profile prices every admitted action
+        // until the target. An idle-tail action needs the separate TS-5
+        // continuation contract.
+        single_initial(&product.initial).is_some()
+            && !fsl_semantics::check::claim_reads_clock(claim.claim())
+            && crate::exact_probabilistic::every_delay_free(&system, claim)
+            && solved.values.len() == product.states.len()
+            && solved
+                .values
+                .iter()
+                .all(|value| matches!(value, ExtRational::Finite(_)))
+            && !product.edges.iter().any(|edge| {
+                matches!(
+                    edge.choice,
+                    crate::exact_probabilistic::ProductAction::EnterIdleDelay
+                        | crate::exact_probabilistic::ProductAction::EnterIdleTail
+                        | crate::exact_probabilistic::ProductAction::IdleDelay
+                        | crate::exact_probabilistic::ProductAction::IdleObserve
+                ) && !target[edge.from.index()]
+            })
+    };
+    if native_holding {
         let binding = match claim_binding(&system, claim, exec) {
             Ok(binding) => binding,
             Err(error) => {
@@ -3408,6 +3431,11 @@ fn run_timed_mean<'a>(
             Ok(basis) => basis,
             Err(report) => return *report,
         };
+        if lower_product.is_none() {
+            return ordinary::proof(basis, &system, exec);
+        }
+        // Continuing an omitted edge with zero future time can only lower
+        // the hitting time. The completion retained that edge's own cost.
         let method = fsl_replay::BoundsMethod::IntervalIteration {
             precision_bits: limits.max_precision_bits,
             sweeps: 0,

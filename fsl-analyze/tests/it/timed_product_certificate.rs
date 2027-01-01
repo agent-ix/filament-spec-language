@@ -1205,6 +1205,57 @@ fn every_scheduler_infinite_mean_time_is_certified() {
     assert_eq!(rejected_item_rule(&tampered), CertificateRule::Malformed);
 }
 
+#[trace("TC-639", "FR-203-AC-24", "FR-203-AC-42", "FR-204-AC-2")]
+#[test]
+fn ordinary_complete_mean_time_retains_the_digital_extrema() {
+    let claims = format!(
+        "{}{}",
+        mean_claim("MeanLow", false, ">= 1 ms"),
+        mean_claim("MeanHigh", false, "<= 3 ms")
+    );
+    let world = retx(GUARD, true, "", &claims);
+    for (claim, expected, extremum) in [
+        ("MeanLow", ratio(10, 9), fsl_replay::Extremum::Min),
+        ("MeanHigh", ratio(20, 9), fsl_replay::Extremum::Max),
+    ] {
+        let mut request = request(&world, claim);
+        request.limits.document.bytes = 1;
+        let ordinary = settle_in_mode(request, EvidenceMode::Off);
+        let checked = settle(&world, claim);
+        let TerminalValue::Proved {
+            basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+            certification: Certification::Uncertified,
+        } = ordinary
+            .terminal()
+            .expect("ordinary terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: ordinary settlement {ordinary:?}");
+        };
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked
+            .terminal()
+            .expect("checked terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: checked settlement {checked:?}");
+        };
+        assert_eq!(value.value(), &expected);
+        assert_eq!(basis, checked_basis);
+        assert!(matches!(
+            entries.as_slice(),
+            [entry] if entry.initial == 0 && entry.binding.is_some()
+                && entry.extremum == Some(extremum)
+        ));
+        assert_eq!(document(&checked)["objective"]["timed"]["route"], "digital");
+        assert!(ordinary.exact_probabilistic.is_none());
+    }
+}
+
 /// The omitted clock successor retains the cost of reaching its horizon.
 #[trace("TC-639", "FR-1042-AC-11", "FR-201-AC-88")]
 #[test]
