@@ -124,9 +124,7 @@ impl FixedStageWorkspace {
         // Allow for the spare row and geometric buffer growth while leaving
         // room for discovery to reserve a newly admitted row.
         let allowance = usize::try_from(available / 4).unwrap_or(usize::MAX);
-        let mut capacity = (allowance.saturating_sub(stride) / per_position)
-            .max(1)
-            .min(positions);
+        let mut capacity = (allowance.saturating_sub(stride) / per_position).min(positions);
         if retained > available / 2 {
             self.rows = Scratch::default();
             self.occurrences = Scratch::default();
@@ -146,7 +144,7 @@ impl FixedStageWorkspace {
                     self.page_capacity = capacity;
                     return Ok(());
                 }
-                Err(failure) if capacity > 1 && reselection::builder_pressure(&failure) => {
+                Err(failure) if capacity > 0 && reselection::builder_pressure(&failure) => {
                     self.rows = Scratch::default();
                     self.occurrences = Scratch::default();
                     capacity /= 2;
@@ -1904,6 +1902,23 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             if let Some(probe) = self.relation.system.input().native_probe() {
                 probe.borrowed_reselection();
             }
+        }
+        if stage.page_capacity == 0 {
+            if let Some(start) = resume {
+                let row = &mut stage.rows.as_mut_slice()[..stride];
+                for &binding in &order[start..] {
+                    let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
+                    if let Some((choice, _)) =
+                        self.check_prepared_position(plan, position, binding, row, false, eval)?
+                    {
+                        let action = self.relation.general.action_at(binding)?;
+                        self.emit_prepared_position(
+                            plan, position, action, binding, choice, row, builder, eval,
+                        )?;
+                    }
+                }
+            }
+            return Ok(());
         }
         // Overflow is exceptional. The first scan settled every position and
         // charged it exactly once. Resume at the first output outside the
