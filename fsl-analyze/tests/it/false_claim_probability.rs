@@ -359,17 +359,16 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
                             .all(|path| path.steps.iter().any(|step| step.draw.is_some())),
                         "each emitted branch carries its random draw"
                     );
-                    let branch_keys = witness
+                    let destination_keys = witness
                         .paths
                         .iter()
-                        .map(|path| {
-                            path.steps
-                                .iter()
-                                .map(|step| step.post_key.as_bytes().to_vec())
-                                .collect::<Vec<_>>()
-                        })
+                        .flat_map(|path| path.steps.iter())
+                        .map(|step| step.post_key.as_bytes().to_vec())
                         .collect::<std::collections::BTreeSet<_>>();
-                    assert!(branch_keys.len() > 1, "draw branches retain distinct destinations");
+                    assert!(
+                        destination_keys.len() > 1,
+                        "draw branches retain distinct destinations"
+                    );
                     eprintln!(
                         "QSL-5142 production-on-each instance_present={} branches={} emitted_path_steps={}",
                         witness.instance.is_some(),
