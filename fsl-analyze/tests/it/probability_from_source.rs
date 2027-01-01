@@ -1839,6 +1839,76 @@ fn statistical_refusals_and_budgets_from_source() {
     );
 }
 
+#[trace("FR-1055-AC-2")]
+#[test]
+fn statistical_interpreter_audit_setting_from_source() {
+    let mut selection = json!({"claim": "Delivered", "probabilistic": {
+        "evidence": "statistical", "method": {"type": "sprt"}, "seed": "7"}});
+    let reference = run("interpreter-audit-absent", DELIVERED, json!([selection]));
+    selection["probabilistic"]["audit_samples"] = json!(1_000_000);
+    let positive = run("interpreter-audit-positive", DELIVERED, json!([selection]));
+    let reference = &reference["items"][0];
+    let positive = &positive["items"][0];
+    assert_eq!(label(reference), "measured", "{reference}");
+    assert_eq!(positive["verdict"], reference["verdict"], "{positive}");
+    assert_eq!(
+        positive["request"]["probabilistic"]["audit_samples"],
+        1_000_000
+    );
+
+    selection["probabilistic"]["audit_samples"] = json!(0);
+    let invalid = run("interpreter-audit-zero", DELIVERED, json!([selection]));
+    let item = &invalid["items"][0];
+    assert_eq!(label(item), "declined", "{item}");
+    assert!(
+        item.to_string().contains("statistical.audit_samples"),
+        "{item}"
+    );
+    assert!(item.get("verdict").is_none(), "{item}");
+}
+
+#[trace("FR-1055-AC-3")]
+#[test]
+fn statistical_interpreter_audit_fault_keeps_its_coordinates_and_evaluations() {
+    use fsl_replay::settle::{settle_statistical_refusal, UnsettledRefusal};
+    use fsl_replay_base::statistical::vocabulary::{
+        AuditDifference, AuditFault, AuditSample, StatisticalRefusal,
+    };
+    use fsl_replay_base::test_support::FixtureContext;
+
+    let evaluation = |value| filament_eval::Evaluation {
+        outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+            filament_exact::Value::Boolean(value),
+        )),
+        location: None,
+        losses: Vec::new(),
+        stop: None,
+        peak_live_occurrences: 0,
+    };
+    let sample = AuditSample {
+        seed: 7,
+        test: 2,
+        trace: 11,
+    };
+    let fault = Box::new(AuditFault {
+        sample,
+        difference: AuditDifference {
+            primary: Ok(evaluation(false)),
+            interpreter: Ok(evaluation(true)),
+        },
+    });
+    let original = std::ptr::from_ref(fault.as_ref());
+    let result = settle_statistical_refusal(
+        StatisticalRefusal::AuditFault(fault),
+        &FixtureContext::new().exec(),
+    );
+    let Err(UnsettledRefusal::AuditFault(fault)) = result else {
+        panic!("an audit fault must retain its original typed evidence without settling a record");
+    };
+    assert_eq!(fault.sample, sample);
+    assert!(std::ptr::eq(original, fault.as_ref()));
+}
+
 /// FR-741-AC-4, FR-191-AC-1: a claim whose indifference region (0.00005)
 /// makes the fixed sample count about 9.2e8, far above the default
 /// `max_samples`, settles `incomplete` before any sample, naming the limit,
@@ -2001,6 +2071,7 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
                 RequestIndex::new(0),
                 StatisticalRequest {
                     workers: 1,
+                    audit_samples: None,
                     subject: world.subject(),
                     claim: world.claim("Delivered"),
                     method: StatisticalMethod::Okamoto,
@@ -2063,6 +2134,7 @@ fn a_statistical_item_samples_under_the_request_value_limits() {
         RequestIndex::new(0),
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("Delivered"),
             method: StatisticalMethod::Okamoto,
@@ -2672,6 +2744,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         check_statistical(
             StatisticalRequest {
                 workers: 1,
+                audit_samples: None,
                 subject: world.subject(),
                 claim: world.claim("Late"),
                 method: StatisticalMethod::Okamoto,
@@ -3470,6 +3543,7 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
     let cancel = fixture.bounds().cancel();
     let analysis_request = StatisticalRequest {
         workers: 1,
+        audit_samples: None,
         subject: world.subject(),
         claim: world.claim("Sampled"),
         method: StatisticalMethod::Okamoto,
@@ -3527,6 +3601,7 @@ fn on_each_statistical_evidence_builds_no_product() {
         RequestIndex::new(0),
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("Sampled"),
             method: StatisticalMethod::Okamoto,

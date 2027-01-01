@@ -114,6 +114,8 @@ pub struct StatisticalRequest<'a> {
     /// Number of concurrent sample workers requested (FR-191); zero is
     /// refused before admission or sampling.
     pub workers: usize,
+    /// Caller-selected interpreter recheck count (FR-1055).
+    pub audit_samples: Option<u64>,
     /// The sampler, checked by identity: `filament.simulation.sampler/v1`.
     pub sampler: DefinitionRef,
     /// The budgets (FR-191).
@@ -364,7 +366,7 @@ fn storage_limits(ctx: &EvalContext<'_>) -> StorageLimits {
     }
 }
 
-#[implements("FR-191-AC-8")]
+#[implements("FR-191-AC-8", "FR-1055-AC-2")]
 fn check_statistical_inner<'b>(
     request: StatisticalRequest<'_>,
     ctx: &mut EvalContext<'b>,
@@ -377,6 +379,7 @@ fn check_statistical_inner<'b>(
         method,
         seed,
         workers,
+        audit_samples,
         sampler,
         limits,
         max_witnesses,
@@ -393,6 +396,8 @@ fn check_statistical_inner<'b>(
     if workers == 0 {
         return Err(StatisticalRefusal::Workers);
     }
+    // The current model evaluator is the interpreter itself.
+    super::audit::audit_count(audit_samples, false)?;
     require_statistical(claim)?;
     let builder = ctx.builder().clone();
     let numbers = Numbers::under(bounds, &builder);

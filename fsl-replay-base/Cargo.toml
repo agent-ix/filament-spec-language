@@ -26,6 +26,7 @@ fsl-semantics = { path = "../fsl-semantics" }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }
@@ -38,7 +39,6 @@ thiserror = "2.0.20"
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
-filament-eval = { workspace = true }
 filament-specification = { workspace = true }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package-base = { workspace = true, features = ["test-support"] }

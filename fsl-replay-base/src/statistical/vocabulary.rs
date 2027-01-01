@@ -107,6 +107,15 @@ pub enum OnEachRead {
 /// Why EN-4 refuses a request with no outcome (FR-189 `StatisticalRefusal`).
 #[derive(Debug, thiserror::Error)]
 pub enum StatisticalRefusal {
+    /// Missing or out-of-range request count for an interpreter audit.
+    #[error(transparent)]
+    AuditCount(AuditSampleCount),
+    /// A backend selected a statistical method with no qualified audit route.
+    #[error("interpreter auditing does not support {0:?} on the selected backend")]
+    AuditMethod(StatisticalMethod),
+    /// The interpreter recheck disagreed with the selected backend.
+    #[error(transparent)]
+    AuditFault(Box<AuditFault>),
     /// The original native model constructor stopped before a value existed.
     #[error("native model construction stopped: {0:?}")]
     NativeConstruction(fsl_eval::simulation::ExpansionFailure),
@@ -196,4 +205,51 @@ pub enum StatisticalRefusal {
     /// fraction for a Bernoulli test.
     #[error("the sampler returned a fraction for a Bernoulli test")]
     FractionForEvent,
+}
+
+/// FR-1055's invalid `statistical.audit_samples` setting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error(
+    "invalid statistical.audit_samples: {requested:?} requested, {available:?} samples available"
+)]
+pub struct AuditSampleCount {
+    /// The explicit count the caller supplied.
+    pub requested: Option<u64>,
+    /// The count of eligible samples when the engine has established it.
+    pub available: Option<u64>,
+}
+
+/// The FR-188 coordinates of a logically merged sample audited by FR-1055.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AuditSample {
+    /// The request's original seed.
+    pub seed: u64,
+    /// The index of the test within the request.
+    pub test: u32,
+    /// The sample's interleaved trace index.
+    pub trace: u64,
+}
+
+/// The differing evaluation of one committed sample.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "statistical interpreter audit disagreed for seed {}, test {}, sample {}",
+    .sample.seed,
+    .sample.test,
+    .sample.trace
+)]
+pub struct AuditFault {
+    /// The rechecked sample's coordinates.
+    pub sample: AuditSample,
+    /// The two evaluations of the same checked entry and inputs.
+    pub difference: AuditDifference,
+}
+
+/// Raw evaluations retained when the interpreter and primary backend disagree.
+#[derive(Debug)]
+pub struct AuditDifference {
+    /// The original selected-backend evaluation.
+    pub primary: Result<filament_eval::Evaluation, filament_eval::CallFailure>,
+    /// The evaluation on the same recorded inputs through the interpreter.
+    pub interpreter: Result<filament_eval::Evaluation, filament_eval::CallFailure>,
 }

@@ -67,6 +67,7 @@ fn decide(world: &World, seed: u64) -> StatisticalVerdict {
     let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("CoinGone"),
             method: StatisticalMethod::ClopperPearson,
@@ -90,6 +91,7 @@ fn completed_decision(world: &World, seed: u64, method: StatisticalMethod) -> St
     let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("CoinGone"),
             method,

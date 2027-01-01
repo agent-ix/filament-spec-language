@@ -1411,6 +1411,7 @@ fn probabilistic(
         },
         max_witnesses: None,
         workers: None,
+        audit_samples: None,
         symmetry: Vec::new(),
         timed_sampling: None,
     })

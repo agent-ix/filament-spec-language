@@ -125,6 +125,7 @@ pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdl
     check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim,
             method: StatisticalMethod::Okamoto,

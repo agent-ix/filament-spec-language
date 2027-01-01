@@ -1119,6 +1119,7 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
     let outcome = check_statistical(
         StatisticalRequest {
             workers,
+            audit_samples: None,
             subject: world.subject(),
             claim,
             method: StatisticalMethod::Okamoto,

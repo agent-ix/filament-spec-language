@@ -1198,6 +1198,7 @@ pub(super) fn decode_item_selection(
 /// objects are retained as an item-level typed refusal rather than failing
 /// the enclosing request.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1055-AC-2")]
 pub(super) fn decode_probabilistic(
     value: &serde_json::Value,
 ) -> fsl_analyze::analyze::document::ProbabilisticSelectionInput {
@@ -1287,6 +1288,7 @@ pub(super) fn decode_probabilistic(
                 seed: selection.seed,
                 max_witnesses: selection.max_witnesses,
                 workers: selection.workers,
+                audit_samples: selection.audit_samples,
                 timed_sampling: selection.timed_sampling.map(Into::into),
                 limits,
             }
@@ -1311,6 +1313,8 @@ struct ProbabilisticSelectionWire {
     max_witnesses: Option<u32>,
     #[serde(default)]
     workers: Option<NonZeroU32>,
+    #[serde(default)]
+    audit_samples: Option<u64>,
     #[serde(default)]
     timed_sampling: Option<TimedSamplingSelectionWire>,
     /// The evidence kind's engine budgets, read after claim resolution.

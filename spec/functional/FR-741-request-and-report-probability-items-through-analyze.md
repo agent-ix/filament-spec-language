@@ -75,7 +75,12 @@ contract, this requirement is.
   long-run fraction (FR-189, FR-190); `probabilistic.seed`, a decimal string,
   absent meaning `"0"`; `max_witnesses`, absent meaning 8; `workers` (default 1); over a timed subject the grid exponent
   `q` and `max_sample_steps` (FR-254); and `probabilistic.limits`, the
-  `StatisticalLimits` members (FR-191).
+  `StatisticalLimits` members (FR-191). The native request may also carry
+  `probabilistic.audit_samples`, the optional `statistical.audit_samples`
+  setting of FR-1055. Omitting this setting on the interpreter supplies no
+  count. A positive count on the interpreter entails no duplicate
+  evaluation. A zero count declines the item with a diagnostic naming
+  `statistical.audit_samples`.
 - For `exact`: `probabilistic.limits`, the `ExactProbLimits` members
   (FR-203).
 - FSL writes every member FSpec FR-331 requires of the item that the caller

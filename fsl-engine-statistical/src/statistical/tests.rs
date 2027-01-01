@@ -555,6 +555,277 @@ fn a_reversed_later_sample_error_is_discarded_after_the_decision() {
     assert_eq!(actual, reference);
 }
 
+#[derive(Default)]
+struct BooleanAudit {
+    committed: Vec<(AuditSample, bool)>,
+    rechecked: Vec<AuditSample>,
+    inactive_trace: Option<u64>,
+    cancel_on_recheck: bool,
+}
+
+fn boolean_evaluation(value: bool) -> filament_eval::Evaluation {
+    filament_eval::Evaluation {
+        outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+            filament_exact::Value::Boolean(value),
+        )),
+        location: None,
+        losses: Vec::new(),
+        stop: None,
+        peak_live_occurrences: 0,
+    }
+}
+
+impl InterpreterAudit for BooleanAudit {
+    fn record_committed(
+        &mut self,
+        sample: AuditSample,
+        drawn: &Drawn,
+        _numbers: &Numbers<'_>,
+    ) -> Result<(), Stop> {
+        let primary = match drawn.sample {
+            Sample::Event(holds) | Sample::Measured { holds, .. } => holds,
+            Sample::NotActivated => false,
+            _ => panic!("expected an activation or Boolean sample"),
+        };
+        self.committed.push((sample, primary));
+        Ok(())
+    }
+
+    fn recheck(
+        &mut self,
+        sample: AuditSample,
+        numbers: &Numbers<'_>,
+    ) -> Result<(), AuditReplayFailure> {
+        self.rechecked.push(sample);
+        if self.cancel_on_recheck {
+            let cause = CancelCause::Requested;
+            numbers.bounds().cancel().cancel(cause);
+            return Err(AuditReplayFailure::Stopped(Stop::Cancelled { cause }));
+        }
+        let (_, primary) = self
+            .committed
+            .iter()
+            .find(|(recorded, _)| *recorded == sample)
+            .expect("recheck names an admitted sample");
+        let interpreter = self.inactive_trace != Some(sample.trace);
+        if *primary == interpreter {
+            return Ok(());
+        }
+        Err(AuditReplayFailure::Different(Box::new(AuditDifference {
+            primary: Ok(boolean_evaluation(*primary)),
+            interpreter: Ok(boolean_evaluation(interpreter)),
+        })))
+    }
+}
+
+#[trace("FR-1055-AC-2", "FR-1055-AC-3")]
+#[test]
+fn interpreter_audit_preserves_the_verdict_and_selects_the_committed_prefix() {
+    let claim = p95();
+    let tests = two_tests();
+    let sampler = sampler_ref();
+    let request = request(&claim, &tests, StatisticalMethod::Sprt, &sampler);
+    let reference = completed(run(request, &mut fixed(Ok(Sample::Event(true)))));
+    let last = reference.provenance.tests[0].traces.count;
+    let width = usize::try_from(last + 1).expect("small deterministic batch");
+    let mut primary = ReversedBatch {
+        width,
+        fail_trace: Some(last * 2),
+        failed: false,
+        sample: Sample::Event(true),
+    };
+    let mut audit = BooleanAudit::default();
+    let actual = completed(
+        check_sampled_audited(
+            SampledRequest {
+                workers: width,
+                ..request
+            },
+            &mut primary,
+            Some(3),
+            &mut audit,
+            &num(),
+        )
+        .expect("the audit agrees"),
+    );
+    assert!(primary.failed, "a discarded trace completed first");
+    assert_eq!(actual, reference);
+
+    let mut committed = Vec::new();
+    let mut rechecked = Vec::new();
+    for test in &reference.provenance.tests {
+        let mut available: Vec<_> = (0..test.traces.count)
+            .map(|index| AuditSample {
+                seed: request.seed,
+                test: test.index,
+                trace: test.traces.first + index * test.traces.step,
+            })
+            .collect();
+        committed.extend_from_slice(&available);
+        let mut chosen = Vec::new();
+        for step in 0..3 {
+            let weights = weights(&vec![1; available.len()]);
+            let rank = draw(request.seed, u64::from(test.index), step, 0, &weights);
+            chosen.push(available.remove(rank));
+        }
+        chosen.sort_by_key(|sample| sample.trace);
+        rechecked.extend(chosen);
+    }
+    assert_eq!(
+        audit
+            .committed
+            .iter()
+            .map(|(sample, _)| *sample)
+            .collect::<Vec<_>>(),
+        committed
+    );
+    assert_eq!(audit.rechecked, rechecked);
+}
+
+#[trace("FR-1055-AC-2", "FR-1055-AC-3")]
+#[test]
+fn interpreter_audit_rejects_invalid_counts_and_faults_on_wrong_primary_result() {
+    let claim = half_claim();
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let request = request(&claim, &tests, StatisticalMethod::Okamoto, &sampler);
+    for invalid in [None, Some(0), Some(1_000)] {
+        let mut primary = fixed(Ok(Sample::Event(true)));
+        let mut audit = BooleanAudit::default();
+        assert!(matches!(
+            check_sampled_audited(request, &mut primary, invalid, &mut audit, &num()),
+            Err(StatisticalRefusal::AuditCount(count)) if count.requested == invalid
+        ));
+        assert_eq!(primary.calls, 0);
+        assert!(audit.committed.is_empty());
+    }
+
+    let mut primary = fixed(Ok(Sample::Event(true)));
+    let mut audit = BooleanAudit::default();
+    let adaptive = SampledRequest {
+        method: StatisticalMethod::Sprt,
+        ..request
+    };
+    assert!(matches!(
+        check_sampled_audited(adaptive, &mut primary, Some(1_000), &mut audit, &num()),
+        Err(StatisticalRefusal::AuditCount(count))
+            if count.requested == Some(1_000) && count.available == Some(primary.calls)
+    ));
+    assert!(primary.calls > 0);
+    assert!(audit.rechecked.is_empty());
+
+    let mut wrong = fixed(Ok(Sample::Event(false)));
+    let mut audit = BooleanAudit::default();
+    let Err(StatisticalRefusal::AuditFault(fault)) =
+        check_sampled_audited(request, &mut wrong, Some(3), &mut audit, &num())
+    else {
+        panic!("the wrong primary result must end in a fault");
+    };
+    assert_eq!(audit.rechecked, [fault.sample]);
+    assert_eq!(fault.sample.seed, request.seed);
+    assert_eq!(fault.sample.test, 0);
+    assert!(matches!(
+        fault
+            .difference
+            .primary
+            .expect("Boolean evaluation")
+            .outcome,
+        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+            filament_exact::Value::Boolean(false)
+        ))
+    ));
+    assert!(matches!(
+        fault
+            .difference
+            .interpreter
+            .expect("Boolean evaluation")
+            .outcome,
+        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+            filament_exact::Value::Boolean(true)
+        ))
+    ));
+}
+
+#[trace("FR-1055-AC-2")]
+#[test]
+fn interpreter_audit_includes_inactive_quantile_draws_past_the_counted_target() {
+    let claim = four_sample_claim(
+        ClaimForm::Quantile,
+        3,
+        ratio(1, 2),
+        ratio(3, 10),
+        ratio(2, 5),
+    );
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let request = request(&claim, &tests, StatisticalMethod::Okamoto, &sampler);
+    let mut primary = ByInitial(|_, trace| {
+        if trace == 0 {
+            Sample::NotActivated
+        } else {
+            Sample::Measured {
+                holds: true,
+                value: MeasureValue::Value(int(1)),
+            }
+        }
+    });
+    let mut audit = BooleanAudit {
+        inactive_trace: Some(0),
+        ..BooleanAudit::default()
+    };
+    let verdict = completed(
+        check_sampled_audited(request, &mut primary, Some(5), &mut audit, &num())
+            .expect("there are five eligible draws"),
+    );
+    assert_eq!((verdict.basis.samples, verdict.basis.draws), (4, 5));
+    assert_eq!(
+        audit
+            .rechecked
+            .iter()
+            .map(|sample| sample.trace)
+            .collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4]
+    );
+}
+
+#[trace("FR-1055-AC-3")]
+#[test]
+fn interpreter_audit_cancellation_stops_before_the_next_recheck_or_a_verdict() {
+    let claim = half_claim();
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let request = request(&claim, &tests, StatisticalMethod::Okamoto, &sampler);
+    let mut primary = fixed(Ok(Sample::Event(true)));
+    let mut audit = BooleanAudit {
+        cancel_on_recheck: true,
+        ..BooleanAudit::default()
+    };
+    let fixture = Fixture::new();
+    let outcome = check_sampled_audited(
+        request,
+        &mut primary,
+        Some(3),
+        &mut audit,
+        &fixture.numbers(),
+    )
+    .expect("a cancelled recheck is a stop");
+    let StatisticalOutcome::Stopped {
+        stop: StatisticalStop::Stopped(stop),
+        partial,
+        provenance,
+    } = outcome
+    else {
+        panic!("the cancelled audit must end without a verdict, got {outcome:?}");
+    };
+    assert_eq!(stop.cause, StopCause::Cancelled);
+    assert_eq!(
+        (partial.samples, partial.draws),
+        (primary.calls, primary.calls)
+    );
+    assert_eq!(provenance.tests[0].traces.count, primary.calls);
+    assert_eq!(audit.rechecked.len(), 1);
+}
+
 /// FR-191-AC-6: witnesses belong to the committed trace prefix at each
 /// logical width, even when each batch completes in reverse order.
 #[trace("FR-191-AC-6")]

@@ -3377,6 +3377,7 @@ fn preparation_stop_refusal(stop: &filament_exact::Stop) -> Refusal {
 
 /// An EN-4 refusal: FR-192's map settles most; the rest are the "Engine
 /// refusals" rows.
+#[implements("FR-1055-AC-2")]
 pub(super) fn statistical_refusal(
     refusal: fsl_replay::statistical::StatisticalRefusal,
     exec: &fsl_foundation::exec::Exec<'_>,
@@ -3389,6 +3390,23 @@ pub(super) fn statistical_refusal(
         R::Admission(failure) => admission(&failure),
         R::Symmetry(_) => symmetry(),
         R::Workers => named_decline(INVALID_VALUE, "workers", "0".to_owned()),
+        R::AuditCount(count) => {
+            let mut detail = serde_json::Map::new();
+            detail.insert(
+                "member".to_owned(),
+                serde_json::json!("statistical.audit_samples"),
+            );
+            detail.insert("requested".to_owned(), serde_json::json!(count.requested));
+            if let Some(available) = count.available {
+                detail.insert("available".to_owned(), serde_json::json!(available));
+            }
+            Refusal::declined_with_detail(
+                ProofRefusalCause::InvalidInput,
+                DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                INVALID_VALUE,
+                detail,
+            )
+        }
         R::RequiresBound(_) => Refusal::RequiresBound,
         R::NotStatistical { .. } => Refusal::NotStatistical,
         R::PredicateRefused(outcome) if matches!(&outcome, ClauseOutcome::Allocation { .. }) => {

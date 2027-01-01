@@ -1485,6 +1485,8 @@ pub struct ProbabilisticSelection {
     pub max_witnesses: Option<u32>,
     /// Worker count.
     pub workers: Option<NonZeroU32>,
+    /// The interpreter recheck count for statistical evidence (FR-1055).
+    pub audit_samples: Option<u64>,
     /// Timed-sampling selection.
     pub timed_sampling: Option<TimedSamplingSelection>,
     /// Limits parsed independently under both evidence-specific schemas.
@@ -1646,6 +1648,7 @@ impl ExactLimitsSelection {
 /// budgets, each absent member at its published default. `long_run` selects
 /// the default method of a long-run fraction, `regenerative` with
 /// `min_cycles` 100 (FR-190).
+#[implements("FR-1055-AC-2")]
 fn probabilistic_item(
     input: &ProbabilisticSelectionInput,
     default_evidence: EvidenceKind,
@@ -1663,7 +1666,11 @@ fn probabilistic_item(
         .map(TimedSamplingSelection::resolve);
     let (method, seed, sampler, limits) = match evidence {
         EvidenceKind::Exact => {
-            if selection.method.is_some() || selection.seed.is_some() || timed_sampling.is_some() {
+            if selection.method.is_some()
+                || selection.seed.is_some()
+                || timed_sampling.is_some()
+                || selection.audit_samples.is_some()
+            {
                 return Err(());
             }
             let limits = match selection.limits.as_ref() {
@@ -1725,6 +1732,7 @@ fn probabilistic_item(
         sampler,
         max_witnesses: selection.max_witnesses,
         workers: selection.workers,
+        audit_samples: selection.audit_samples,
         symmetry: Vec::new(),
         timed_sampling,
     })
@@ -5038,6 +5046,9 @@ impl ClaimItem {
                         "workers".to_owned(),
                         json!(probabilistic.workers.map_or(1, NonZeroU32::get)),
                     );
+                    if let Some(audit_samples) = probabilistic.audit_samples {
+                        member.insert("audit_samples".to_owned(), json!(audit_samples));
+                    }
                     let timed_sampling = probabilistic.timed_sampling.unwrap_or_default();
                     member.insert(
                         "timed_sampling".to_owned(),

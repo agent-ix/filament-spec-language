@@ -22,6 +22,7 @@
 //! refuses a checked claim only exact evidence decides, so no sample is drawn
 //! for it.
 
+mod audit;
 mod bounds;
 mod claim;
 pub mod manifest;
@@ -57,6 +58,7 @@ use fsl_replay_base::statistical::vocabulary::{
 };
 use ix_trace_rs::implements;
 
+pub use audit::{AuditDifference, AuditReplayFailure, AuditSample, InterpreterAudit};
 pub use claim::{
     reduce_quantile, require_statistical, ClaimBound, ClaimRefusal, Comparison, MeasureEvent,
     QuantileComparison, StatisticalClaim,
@@ -76,6 +78,7 @@ pub use model::{check_statistical_with_worker_observer, ModelSampleEvent};
 
 pub use numbers::Numbers;
 
+use audit::Audit;
 use bounds::{normal_quantile_upper, quotient, BoundsFailure, QuantileFailure};
 use claim::Comparison as Cmp;
 use method::{
@@ -1164,7 +1167,7 @@ impl Plan<'_> {
 
     /// One Okamoto or SPRT test (FR-189 "Methods"): sample `i` at trace
     /// index `i · m + j`, until the method decides or a budget is reached.
-    #[implements("FR-191-AC-8", "FR-254-AC-3")]
+    #[implements("FR-191-AC-8", "FR-254-AC-3", "FR-1055-AC-2")]
     fn sampled_test<S: BehaviourSampler>(
         &self,
         index: u32,
@@ -1172,6 +1175,7 @@ impl Plan<'_> {
         sampler: &mut S,
         tally: &mut Tally,
         witnesses: &mut Witnesses,
+        mut audit: Option<&mut Audit<'_>>,
     ) -> Result<TestEnd, Flow> {
         let n = self.num;
         let claim = self.request.claim;
@@ -1217,6 +1221,13 @@ impl Plan<'_> {
                     )));
                 }
             }
+        }
+        // A quantile can commit draws that do not activate. Its counted
+        // target does not bound the eligible draws in the finished prefix.
+        if let (Some(audit), Some(fixed), ClaimForm::Probability | ClaimForm::MeanOfFraction) =
+            (&audit, fixed, claim.form())
+        {
+            audit.admit(fixed)?;
         }
         let stride = u64::from(self.tests);
         loop {
@@ -1387,6 +1398,17 @@ impl Plan<'_> {
                             Ok(()) => {}
                         }
                         tally.draws += 1;
+                        if let (Some(audit), Ok(drawn)) = (audit.as_deref_mut(), &drawn) {
+                            let sample = AuditSample {
+                                seed: self.request.seed,
+                                test: index,
+                                trace: sample_trace,
+                            };
+                            if let Err(stop) = audit.record(sample, drawn, &n) {
+                                failure = Some(stop.into());
+                                return false;
+                            }
+                        }
                         let counted_before = tally.counted;
                         let sample_end = match merge_sample(
                             index,
@@ -1846,6 +1868,7 @@ fn claim_decision(tests: &[TestResult]) -> Decision {
 /// The outcome is a function of the claim, the tests, the method, the
 /// seed, the sampler's behaviours and the limits (FR-191
 /// "Reproduction").
+/// A selected non-interpreter backend uses [`check_sampled_audited`].
 ///
 /// # Errors
 ///
@@ -1865,6 +1888,37 @@ fn claim_decision(tests: &[TestResult]) -> Decision {
 pub fn check_sampled<S: BehaviourSampler>(
     request: SampledRequest<'_>,
     sampler: &mut S,
+    numbers: &Numbers<'_>,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    check_sampled_inner(request, sampler, None, numbers)
+}
+
+/// Decide from the primary sampler and certify its committed samples using
+/// the independent interpreter replay owner before publishing a verdict.
+///
+/// # Errors
+///
+/// The primary sampling refusals, an invalid `statistical.audit_samples`
+/// setting, an audit mismatch, or a method without per-sample replay.
+#[implements("FR-1055-AC-2", "FR-1055-AC-3")]
+pub fn check_sampled_audited<S: BehaviourSampler>(
+    request: SampledRequest<'_>,
+    sampler: &mut S,
+    audit_samples: Option<u64>,
+    interpreter: &mut dyn InterpreterAudit,
+    numbers: &Numbers<'_>,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    let mut audit = Audit::new(audit_samples, interpreter)?;
+    if matches!(request.method, StatisticalMethod::Regenerative { .. }) {
+        return Err(StatisticalRefusal::AuditMethod(request.method));
+    }
+    check_sampled_inner(request, sampler, Some(&mut audit), numbers)
+}
+
+fn check_sampled_inner<S: BehaviourSampler>(
+    request: SampledRequest<'_>,
+    sampler: &mut S,
+    mut audit: Option<&mut Audit<'_>>,
     numbers: &Numbers<'_>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     if request.workers == 0 {
@@ -1970,7 +2024,14 @@ pub fn check_sampled<S: BehaviourSampler>(
                 &mut tally,
                 &mut witnesses,
             ),
-            None => plan.sampled_test(index, subject, sampler, &mut tally, &mut witnesses),
+            None => plan.sampled_test(
+                index,
+                subject,
+                sampler,
+                &mut tally,
+                &mut witnesses,
+                audit.as_deref_mut(),
+            ),
         };
         let end = flow.or_else(Flow::into_end)?;
         let used = match regenerative {
@@ -2045,6 +2106,19 @@ pub fn check_sampled<S: BehaviourSampler>(
             Ok((bound, values))
         })
         .map_err(setup_kernel_stop)?;
+    if let Some(audit) = audit {
+        match audit.recheck(request.seed, &provenance, &n) {
+            Ok(()) => {}
+            Err(Flow::Refused(refusal)) => return Err(refusal),
+            Err(Flow::Stopped(stop)) => {
+                return Ok(StatisticalOutcome::Stopped {
+                    stop: stopped(stop),
+                    partial: Box::new(plan.basis(samples, draws).map_err(Flow::into_refusal)?),
+                    provenance: plan.provenance(provenance).map_err(Flow::into_refusal)?,
+                });
+            }
+        }
+    }
     let (estimate, interval, quantile) = chosen_values;
     let witnesses_found = witnesses.found();
     Ok(StatisticalOutcome::Completed(Box::new(

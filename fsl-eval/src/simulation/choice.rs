@@ -636,6 +636,27 @@ pub fn weighted_choice(
     weighted_choice_counted(at, weights, bounds, storage).0
 }
 
+/// The sampler's index for `count` unit weights, without allocating the
+/// weight list. A single item selects index zero without a draw.
+///
+/// # Errors
+///
+/// A stop from the caller's bounds or storage owner.
+#[implements("FR-188-AC-2", "FR-1055-AC-2")]
+pub fn uniform_choice(
+    at: ChoicePoint,
+    count: std::num::NonZeroUsize,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<usize, WeightsRefusal> {
+    if count.get() == 1 {
+        bounds.poll()?;
+        return Ok(0);
+    }
+    let weights = Weights::uniform(count.get(), bounds, storage)?;
+    Ok(choose(at, &weights, bounds, storage)?.0)
+}
+
 #[cfg(test)]
 mod tests {
     use filament_exact::{Cancel, StorageClass, ValueLimits};

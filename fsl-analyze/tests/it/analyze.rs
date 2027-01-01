@@ -852,6 +852,7 @@ fn service_request<'w>(
 ) -> fsl_analyze::statistical::StatisticalRequest<'w> {
     fsl_analyze::statistical::StatisticalRequest {
         workers: 1,
+        audit_samples: None,
         subject: world.subject(),
         claim: world.claim("Two"),
         method: fsl_replay::statistical::StatisticalMethod::Okamoto,
@@ -898,6 +899,7 @@ pub(crate) fn routed_service_item(world: &crate::prob_world::World) -> Negotiate
                 limits: ProbabilisticLimits::Statistical(request.limits),
                 max_witnesses: Some(request.max_witnesses),
                 workers: None,
+                audit_samples: None,
                 symmetry: request.symmetry,
                 timed_sampling: Some(request.timed_sampling),
             })),

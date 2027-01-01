@@ -100,7 +100,9 @@ pub use test_probe::{
 pub mod test_route;
 mod trace;
 
-pub use choice::{weighted_choice, ChoicePoint, TotalAboveDrawRange, Weights, WeightsRefusal};
+pub use choice::{
+    uniform_choice, weighted_choice, ChoicePoint, TotalAboveDrawRange, Weights, WeightsRefusal,
+};
 pub use discovery::{
     enumerate_request, sampled_coverage, Coverage, Discovered, Enumeration, EnumerationBounds,
     EnumerationEnd, EnumerationRequest, FrontierPosition,

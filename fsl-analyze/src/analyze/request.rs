@@ -518,6 +518,8 @@ pub struct ProbabilisticItem {
     pub max_witnesses: Option<u32>,
     /// Number of workers requested for a statistical run (FR-331), when set.
     pub workers: Option<std::num::NonZeroU32>,
+    /// Caller-selected interpreter recheck count for statistical evidence (FR-1055).
+    pub audit_samples: Option<u64>,
     /// Declared statistical symmetries.
     pub symmetry: Vec<fsl_route::reductions::SymmetryDeclaration>,
     /// Timed statistical sampling settings.
@@ -1480,6 +1482,7 @@ enum ProbabilityWork<'a> {
     Statistical(crate::statistical::StatisticalRequest<'a>),
 }
 
+#[implements("FR-1055-AC-2")]
 fn probability_work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1520,6 +1523,7 @@ fn probability_work<'a>(
                         method,
                         seed,
                         workers: form.workers.map_or(1, |workers| workers.get() as usize),
+                        audit_samples: form.audit_samples,
                         sampler: sampler.clone(),
                         limits: statistical,
                         max_witnesses: form
@@ -3084,6 +3088,7 @@ mod tests {
                 ),
                 max_witnesses: None,
                 workers: std::num::NonZeroU32::new(4),
+                audit_samples: None,
                 symmetry: Vec::new(),
                 timed_sampling: None,
             };

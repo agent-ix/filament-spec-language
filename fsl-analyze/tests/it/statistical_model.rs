@@ -232,6 +232,7 @@ fn run_workers(
     check_statistical(
         StatisticalRequest {
             workers,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim(claim),
             method,
@@ -925,6 +926,7 @@ fn a_worker_error_beyond_the_decision_is_discarded() {
                     method: StatisticalMethod::Sprt,
                     seed: 7,
                     workers: width,
+                    audit_samples: None,
                     sampler: sampler(),
                     limits,
                     max_witnesses: DEFAULT_MAX_WITNESSES,
@@ -1023,6 +1025,7 @@ fn warm_model_sample_finishes_while_earlier_result_is_held() {
             method: StatisticalMethod::Sprt,
             seed: 7,
             workers: 2,
+            audit_samples: None,
             sampler: sampler(),
             limits: StatisticalLimits {
                 max_samples: 2,
@@ -1116,6 +1119,7 @@ fn warm_model_sample_observes_cancellation_before_its_cached_read() {
             method: StatisticalMethod::Sprt,
             seed: 7,
             workers: 1,
+            audit_samples: None,
             sampler: sampler(),
             limits: StatisticalLimits {
                 max_samples: 8,
@@ -1182,6 +1186,7 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
         check_statistical(
             StatisticalRequest {
                 workers,
+                audit_samples: None,
                 subject: ModelSubject {
                     simulation: world.request(),
                     proof_bounds: Vec::new(),
@@ -1225,6 +1230,7 @@ fn model_worker_request_is_capped_to_available_parallelism() {
             method: StatisticalMethod::Sprt,
             seed: 7,
             workers: usize::MAX,
+            audit_samples: None,
             sampler: sampler(),
             limits: StatisticalLimits {
                 max_samples: 128,
@@ -1281,6 +1287,7 @@ fn model_route_overlaps_four_owned_sample_evaluators() {
             method: StatisticalMethod::Sprt,
             seed: 7,
             workers: 4,
+            audit_samples: None,
             sampler: sampler(),
             limits: StatisticalLimits {
                 max_samples: 4,
@@ -1332,6 +1339,7 @@ fn parallel_model_workers_are_reused_across_sample_batches() {
             method: StatisticalMethod::Sprt,
             seed: 7,
             workers: 4,
+            audit_samples: None,
             sampler: sampler(),
             limits: StatisticalLimits {
                 max_samples: 100,
@@ -1378,6 +1386,7 @@ fn model_worker_panic_terminates_the_ordered_batch() {
                 method: StatisticalMethod::Sprt,
                 seed: 7,
                 workers: 4,
+                audit_samples: None,
                 sampler: sampler(),
                 limits: StatisticalLimits {
                     max_samples: 16,
@@ -1450,6 +1459,7 @@ fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
                 method: StatisticalMethod::Sprt,
                 seed: 7,
                 workers: width,
+                audit_samples: None,
                 sampler: sampler(),
                 limits,
                 max_witnesses: 0,
@@ -1507,6 +1517,7 @@ fn model_worker_cancellation_keeps_the_one_worker_prefix() {
                 method: StatisticalMethod::Sprt,
                 seed: 7,
                 workers,
+                audit_samples: None,
                 sampler: sampler(),
                 limits: StatisticalLimits {
                     max_samples: 20,
@@ -1857,6 +1868,7 @@ fn run_timed_method_with_limits(
     check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: ModelSubject {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),
@@ -2101,6 +2113,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
     let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: ModelSubject {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),
@@ -3298,6 +3311,7 @@ fn two_symmetric_servers_run_one_test() {
     fn request(world: &World, symmetry: Vec<SymmetryDeclaration>) -> StatisticalRequest<'_> {
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("Busy"),
             method: StatisticalMethod::Okamoto,
@@ -3365,6 +3379,7 @@ fn two_symmetric_servers_run_one_test_under_any_operation_weights() {
         let verdict = completed(check_statistical(
             StatisticalRequest {
                 workers: 1,
+                audit_samples: None,
                 subject: world.subject(),
                 claim: world.claim("Busy"),
                 method: StatisticalMethod::Okamoto,
@@ -3403,6 +3418,7 @@ fn mirrored_initial_states_merge_into_two_orbits() {
         completed(check_statistical(
             StatisticalRequest {
                 workers: 1,
+                audit_samples: None,
                 subject: world.subject(),
                 claim: world.claim("Busy"),
                 method: StatisticalMethod::Okamoto,
@@ -3441,6 +3457,7 @@ fn another_sampler_is_refused() {
     let refusal = check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("P95"),
             method: StatisticalMethod::Okamoto,
@@ -4859,6 +4876,7 @@ fn served_over(
     fsl_analyze::statistical::provider::serve_request(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: ModelSubject {
                 simulation,
                 proof_bounds: Vec::new(),
