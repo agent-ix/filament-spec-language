@@ -31,7 +31,13 @@ pub enum FusedPrepareError {
 /// Execute one checked action binding against immutable predecessor bytes.
 /// C3 owns the action's occurrence, label, effects and row publication.
 pub trait NativeScalarPositionExecutor: Send + Sync {
+    /// Report cold capability for a checked canonical plan index.
+    fn supports_position(&self, _canonical_index: u32) -> bool {
+        true
+    }
+
     /// Evaluate one canonical plan index and write its complete row if enabled.
+    /// The caller prepares and verifies that this position is supported first.
     fn execute_position(
         &self,
         index: u32,
@@ -60,7 +66,7 @@ pub trait NativeScalarPlan: Send + Sync {
     fn key_bits(&self) -> u32;
     /// Exact variable bits. Narrow only after checking the dense table width.
     fn scalar_key(&self, row: u64) -> u64;
-    /// Number of prepared, distinct canonical labels.
+    /// Number of distinct canonical labels, including positions that need exact execution.
     fn action_count(&self) -> u32;
     /// Emit (action index, post-state) in canonical order until false.
     /// Return the number of guard positions actually reached.
@@ -76,8 +82,9 @@ pub trait NativeScalarPlan: Send + Sync {
             post.is_none_or(|row| emit(index, row))
         })
     }
-    /// Visit each position in order, with None for a disabled action. Stop
-    /// before evaluating the next guard when the visitor returns false.
+    /// Visit a complete plan in order, with None for a disabled action. Stop
+    /// before evaluating the next guard when the visitor returns false. Callers
+    /// using the whole-plan visitor must preflight any exposed position executor.
     fn visit_positions(
         &self,
         parent: u64,
@@ -104,6 +111,21 @@ pub trait NativeScalarPlan: Send + Sync {
     fn retained_fused_bytes(&self) -> Option<u64> {
         None
     }
+}
+
+pub(super) fn covers_all_scalar_positions(
+    plan: &dyn NativeScalarPlan,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, ModelKeyExpansionError> {
+    if let Some(executor) = plan.position_executor() {
+        for index in 0..plan.action_count() {
+            ctx.bounds().poll()?;
+            if !executor.supports_position(index) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 // Optional measurement is outside the production action loop.
@@ -216,6 +238,16 @@ impl ModelSystem<'_> {
         if !self.prepare_packed_provider(root, invariant, ctx, preparation)? {
             return Ok(None);
         }
+        let broken = || FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into());
+        let installed = self.native_successors.get().ok_or_else(broken)?;
+        let index = self
+            .native_scalar_invariant_index(&installed.model, invariant)
+            .ok_or_else(broken)?;
+        let arithmetic_free = fused_predicates_without_arithmetic(&installed.model, index);
+        check_fused_preparation(preparation)?;
+        if !arithmetic_free {
+            return Ok(None);
+        }
         let relation = self.native_scalar_relation_ordered(root, invariant, ctx);
         check_fused_preparation(preparation)?;
         let Some(relation) = relation.map_err(FusedPrepareError::Binding)? else {
@@ -287,12 +319,15 @@ impl ModelSystem<'_> {
             .native_successors
             .get()
             .ok_or_else(|| FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into()))?;
-        let index = self
+        if self
             .native_scalar_invariant_index(&installed.model, invariant)
-            .ok_or_else(|| FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into()))?;
-        let arithmetic_free = fused_predicates_without_arithmetic(&installed.model, index);
-        check_fused_preparation(preparation)?;
-        Ok(arithmetic_free)
+            .is_none()
+        {
+            return Err(FusedPrepareError::Binding(
+                super::walk::stop(super::BROKEN).into(),
+            ));
+        }
+        Ok(true)
     }
 
     #[implements("FR-1070-AC-7")]
@@ -335,7 +370,13 @@ impl ModelSystem<'_> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
-        self.prepare_scalar_plan(root, invariant, ctx, false)
+        let Some(plan) = self.prepare_scalar_plan(root, invariant, ctx, false)? else {
+            return Ok(None);
+        };
+        if !covers_all_scalar_positions(plan.as_ref(), ctx)? {
+            return Ok(None);
+        }
+        Ok(Some(plan))
     }
 
     pub(super) fn prepare_scalar_plan(

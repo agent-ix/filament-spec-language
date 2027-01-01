@@ -3,8 +3,8 @@
 //! as every other C3 expansion. Only the provider enumerates the actions.
 
 use super::super::{
-    frames, NativeCandidateMeter, NativeScalarAction, NativeScalarPlan, SelectedAnchor,
-    StateClauseEntry,
+    frames, native_scalar::covers_all_scalar_positions, NativeCandidateMeter, NativeScalarAction,
+    NativeScalarPlan, SelectedAnchor, StateClauseEntry,
 };
 use super::conditions::RegisterRange;
 use super::{
@@ -79,6 +79,9 @@ impl ModelSystem<'_> {
         let Some(plan) = self.prepare_scalar_plan(root, invariant, ctx, require_ordered)? else {
             return Ok(None);
         };
+        if !covers_all_scalar_positions(plan.as_ref(), ctx)? {
+            return Ok(None);
+        }
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
         // Bind row effects against the exact IR already owned by the installed
         // provider. That export admits no operation results.
