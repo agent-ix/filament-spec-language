@@ -263,7 +263,7 @@ fn a_strong_abstract_fairness_refinement_settles_the_library_result() {
     assert_eq!(label(&item), "proved", "{item}");
 }
 
-fn strong_fairness_request(ws: &Workspace, program: &str) -> std::path::PathBuf {
+fn native_fairness_regression_request(ws: &Workspace, program: &str) -> std::path::PathBuf {
     let spec = include_str!("native_model_oracle/fixtures/tank.semantic-ir.json")
         .replace("example/tank", "example/tank-spec");
     ws.write("tank-spec.semantic-ir.json", spec.as_bytes());
@@ -275,7 +275,7 @@ fn strong_fairness_request(ws: &Workspace, program: &str) -> std::path::PathBuf 
         "tank-0.json",
         include_str!("native_model_oracle/fixtures/tank-0.json").as_bytes(),
     );
-    ws.write("refine-strong.fsl", program.as_bytes());
+    ws.write("native-refinement-finding.fsl", program.as_bytes());
     ws.write(
         "analyze.json",
         json!({"format": "native-analyze/1", "request": {
@@ -287,8 +287,8 @@ fn strong_fairness_request(ws: &Workspace, program: &str) -> std::path::PathBuf 
                     "authority": "example", "identity": "example:engines/tank",
                     "document": "model", "formal_revision": 1}}
             ],
-            "program": {"source": {"file": "refine-strong.fsl", "authority": "example",
-                "identity": "example:engines/refine-strong", "document": "refinestrong",
+            "program": {"source": {"file": "native-refinement-finding.fsl", "authority": "example",
+                "identity": "example:tests/native-refinement-finding", "document": "nativefinding",
                 "formal_revision": 1}},
             "documents": [{"file": "tank-0.json"}],
             "items": [{"claim": "TankRefinesSpec", "kind": "refinement",
@@ -298,7 +298,8 @@ fn strong_fairness_request(ws: &Workspace, program: &str) -> std::path::PathBuf 
     )
 }
 
-const STRONG_FAIRNESS_RULE: &str = r#"language "ix:native" edition "1-draft";
+// Focused and independently authored to exercise native refinement finding retention.
+const NATIVE_FAIRNESS_REGRESSION_RULE: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile inf = "filament.temporal.infinite-trace/v1";
 model Spec = "example/tank-spec";
@@ -316,20 +317,24 @@ refinement TankRefinesSpec using inf abstract Spec concrete K {
   object Spec::Tank from K::Tank { level = self.level; }
   step K::Tank::fill -> Spec::Tank::fill(self);
   step K::Tank::drain -> Spec::Tank::drain(self);
-  assume fair weak each K::Tank::fill;
-  ensure fair strong each Spec::Tank::fill;
+  assume fair weak each K::Tank::drain;
+  ensure fair strong each Spec::Tank::drain;
 }
 "#;
 
-#[trace("TC-1590", "FR-630-AC-1")]
+#[trace("TC-1590", "FR-286-AC-14")]
 #[test]
-fn the_published_strong_fairness_refinement_settles_a_safety_counterexample() {
-    let ws = Workspace::new("family-refinement-strong-fairness-published");
-    let run = analyze(&strong_fairness_request(&ws, STRONG_FAIRNESS_RULE));
+fn native_strong_fairness_refinement_finding_is_retained_at_the_public_entry() {
+    let ws = Workspace::new("family-refinement-strong-fairness-native-finding");
+    let run = analyze(&native_fairness_regression_request(
+        &ws,
+        NATIVE_FAIRNESS_REGRESSION_RULE,
+    ));
     let document = run.document();
     assert_eq!(run.exit, 10, "{document}");
     let item = &document["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(item["record"]["settled_by"], "result", "{item}");
     assert_eq!(
         item["counterexample"]["refinement_failure"]["kind"],
         "AbstractStepRejected",
@@ -345,6 +350,11 @@ fn the_published_strong_fairness_refinement_settles_a_safety_counterexample() {
         Some(1),
         "{item}"
     );
+    assert_eq!(
+        item["counterexample"]["prefix"][0]["transition"]["operation"],
+        "ix://example/tank/Tank/drain",
+        "the native finding must retain the concrete drain operation: {item}"
+    );
     let post = crate::analyze_cli_support::decoded_state(
         &item["counterexample"]["prefix"][0]["post_state"],
     );
@@ -356,14 +366,14 @@ fn the_published_strong_fairness_refinement_settles_a_safety_counterexample() {
     );
 }
 
-#[trace("TC-1590", "FR-630-AC-1")]
+#[trace("TC-1590", "FR-286-AC-14")]
 #[test]
 fn strong_fairness_refinement_controls_separate_fairness_from_drain_mapping() {
-    let no_fairness = STRONG_FAIRNESS_RULE
-        .replace("  assume fair weak each K::Tank::fill;\n", "")
-        .replace("  ensure fair strong each Spec::Tank::fill;\n", "");
+    let no_fairness = NATIVE_FAIRNESS_REGRESSION_RULE
+        .replace("  assume fair weak each K::Tank::drain;\n", "")
+        .replace("  ensure fair strong each Spec::Tank::drain;\n", "");
     let bad_drain_without_fairness = Workspace::new("family-refinement-no-fairness-bad-drain");
-    let run = analyze(&strong_fairness_request(
+    let run = analyze(&native_fairness_regression_request(
         &bad_drain_without_fairness,
         &no_fairness,
     ));
@@ -376,7 +386,7 @@ fn strong_fairness_refinement_controls_separate_fairness_from_drain_mapping() {
         "{item}"
     );
 
-    let matched_drain = STRONG_FAIRNESS_RULE
+    let matched_drain = NATIVE_FAIRNESS_REGRESSION_RULE
         .replace(
             "pre DrainAlways using v on K::Tank::drain { true }",
             "pre DrainAboveZero using v on K::Tank::drain { self.level > 0 }",
@@ -386,7 +396,7 @@ fn strong_fairness_refinement_controls_separate_fairness_from_drain_mapping() {
             "post DrainSubtractsOne using v on K::Tank::drain { self.level = pre(self.level) - 1 }",
         );
     let matched_with_fairness = Workspace::new("family-refinement-matched-drain-fairness");
-    let run = analyze(&strong_fairness_request(
+    let run = analyze(&native_fairness_regression_request(
         &matched_with_fairness,
         &matched_drain,
     ));
@@ -394,11 +404,11 @@ fn strong_fairness_refinement_controls_separate_fairness_from_drain_mapping() {
     assert_eq!(label(&run.document()["items"][0]), "proved");
 
     let matched_without_fairness = Workspace::new("family-refinement-matched-drain-no-fairness");
-    let run = analyze(&strong_fairness_request(
+    let run = analyze(&native_fairness_regression_request(
         &matched_without_fairness,
         &matched_drain
-            .replace("  assume fair weak each K::Tank::fill;\n", "")
-            .replace("  ensure fair strong each Spec::Tank::fill;\n", ""),
+            .replace("  assume fair weak each K::Tank::drain;\n", "")
+            .replace("  ensure fair strong each Spec::Tank::drain;\n", ""),
     ));
     assert_eq!(run.exit, 0, "{}", run.document());
     assert_eq!(label(&run.document()["items"][0]), "proved");
