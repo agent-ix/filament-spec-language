@@ -231,9 +231,9 @@ and a plan's own fields cannot act as the trust root for that binding.
   refusals and search-bound stops, and
   ADR-018's verdict-strength rules.
 - Independent checking and evidence writing SHALL be opt-in and disabled by
-  default. When enabled, they may check semantic results; they SHALL NOT
-  require matching route-local charges, dispatch counts, poll positions, or
-  time, cancellation, memory, or capacity stop points.
+  default. An enabled checker MAY validate semantic results.
+  Checks SHALL NOT require matching route-local charges, dispatch counts,
+  poll positions, or time, cancellation, memory, or capacity stop points.
 - If the native engine cannot preserve an exact FR-101 result, then the engine SHALL return a typed refusal or failure.
 - The native explorer SHALL verify exact state equality before using a
   fingerprint match to suppress a state.
