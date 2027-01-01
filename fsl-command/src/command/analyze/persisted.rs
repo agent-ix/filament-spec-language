@@ -998,7 +998,7 @@ impl<'a> AnalyzeReadContext<'a> {
     ) -> Result<(), AnalyzeReadError> {
         let bounds = self.bounds();
         let mut ctx = read_ctx(&bounds);
-        for (item, record) in settled.items.iter().zip(&settled.records) {
+        for (item, record) in settled.items().iter().zip(&settled.records) {
             if item["request"]["kind"] != "value-validity"
                 || !matches!(
                     record.value(),

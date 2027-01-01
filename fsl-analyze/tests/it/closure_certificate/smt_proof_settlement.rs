@@ -90,11 +90,15 @@ fn counter_refutation(query: &[u8]) -> String {
 }
 
 fn assert_item_round_trip(settled: &SettledRun, item_index: usize) {
+    assert!(std::ptr::eq(
+        &settled.items()[item_index],
+        &settled.document["items"][item_index],
+    ));
     let serialized = settled_bytes(settled);
     let read_back = settled
         .read_outcome(&serialized)
         .expect("the serialized FR-621 document reads back strictly");
-    assert_eq!(read_back.items()[item_index], settled.items[item_index]);
+    assert_eq!(read_back.items()[item_index], settled.items()[item_index]);
 }
 
 fn settled_bytes(settled: &SettledRun) -> Vec<u8> {
@@ -767,7 +771,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 )
             ));
         }
-        let item = &settled.items[0];
+        let item = &settled.items()[0];
         assert_eq!(item["record"]["result"], "inconclusive");
         if verdict == fsl_replay::CrossCheckVerdict::Inconclusive {
             assert_eq!(item["record"]["cause"]["kind"], "solver-inconclusive");
@@ -812,9 +816,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                     fsl_replay::InconclusiveCause::SolverInconclusive { .. }
                 )
             ));
-            assert!(settled.items[0]["record"].get("cross_check").is_none());
+            assert!(settled.items()[0]["record"].get("cross_check").is_none());
             assert_eq!(
-                settled.items[0]["record"]["cause"]["kind"],
+                settled.items()[0]["record"]["cause"]["kind"],
                 "solver-inconclusive"
             );
         } else {
@@ -828,11 +832,11 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 )
             ));
             assert_eq!(
-                settled.items[0]["record"]["cause"]["kind"],
+                settled.items()[0]["record"]["cause"]["kind"],
                 "cross-check-disagreement"
             );
             assert_eq!(
-                settled.items[0]["record"]["cause"]["primary"],
+                settled.items()[0]["record"]["cause"]["primary"],
                 "inconclusive"
             );
             let expected_cross_check = match verdict {
@@ -843,7 +847,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 }
             };
             assert_eq!(
-                settled.items[0]["record"]["cause"]["cross_check"],
+                settled.items()[0]["record"]["cause"]["cross_check"],
                 expected_cross_check
             );
         }
@@ -867,7 +871,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     .expect("NonProof(Unknown) keeps the FR-290 absent warning");
     assert_item_round_trip(&settled, 0);
     assert_eq!(
-        settled.items[0]["record"]["warnings"],
+        settled.items()[0]["record"]["warnings"],
         serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
     );
 
@@ -926,7 +930,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     let absent_evidence = vec![absent_evidence];
-    let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
+    let mut settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
         &mut crate::analyze_cli_support::Fr290,
         &cancel,
@@ -949,7 +953,12 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         read.items()[0]["record"]["warnings"],
         serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
     );
-    assert_eq!(read.items()[0], settled.items[0]);
+    assert_eq!(read.items()[0], settled.items()[0]);
+    let items_ptr = settled.items().as_ptr();
+    let items = settled.take_items();
+    assert_eq!(items_ptr, items.as_ptr());
+    assert!(settled.items().is_empty());
+    assert_eq!(read.items()[0], items[0]);
 
     let mut foreign_query = expected_query.clone();
     foreign_query.push(b' ');
@@ -1046,5 +1055,5 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             ..
         })
     ));
-    assert!(agreement.items[0].get("notes").is_none());
+    assert!(agreement.items()[0].get("notes").is_none());
 }

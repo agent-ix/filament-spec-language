@@ -1918,7 +1918,7 @@ fn settled_items(
         &mut crate::analyze_cli_support::Fr290,
         &Cancel::new(),
     )
-    .map(|settled| settled.items)
+    .map(|mut settled| settled.take_items())
     .expect("a settled run")
 }
 

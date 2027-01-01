@@ -3256,13 +3256,13 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         native.records[0].value().certification(),
         Some(fsl_replay::Certification::Certified),
         "{:?}",
-        native.items
+        native.items()
     );
     assert_eq!(
         admitted.records[0].value().certification(),
         Some(fsl_replay::Certification::Certified),
         "{:?}",
-        admitted.items
+        admitted.items()
     );
     let premises = [
         (&refinement_key, &native.records[0]),
@@ -3838,7 +3838,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         unrelated.records[0].value().certification(),
         Some(fsl_replay::Certification::Certified),
         "{:?}",
-        unrelated.items
+        unrelated.items()
     );
     assert!(
         settle_transfer(
@@ -3908,7 +3908,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         substituted.records[0].value().certification(),
         Some(fsl_replay::Certification::Certified),
         "{:?}",
-        substituted.items
+        substituted.items()
     );
     assert!(settle(package, [premises[0], (&claim_key, &substituted.records[0])], None).is_err(),
         "equal document refs cannot bind an abstract claim checked from different initial snapshot contents");

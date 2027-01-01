@@ -314,10 +314,10 @@ pub(super) struct SpineRunReport<'a> {
     /// FR-963: one FR-621 entry per settled requirement item, present
     /// exactly when the call carried `requirements`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub requirements: Option<Vec<serde_json::Value>>,
+    pub requirements: Option<&'a [serde_json::Value]>,
     /// FR-963: FR-635's registry the items were negotiated against.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub registry: Option<serde_json::Value>,
+    pub registry: Option<&'a serde_json::Value>,
 }
 
 #[derive(Serialize)]

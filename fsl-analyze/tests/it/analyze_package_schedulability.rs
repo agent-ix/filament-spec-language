@@ -420,7 +420,7 @@ fn package_release_backing_admits_task_product_candidates() {
         fixture.bounds().cancel(),
     );
     let settled = match &result {
-        Ok(run) => format!("settled exit={} items={:?}", run.exit_code, run.items),
+        Ok(run) => format!("settled exit={} items={:?}", run.exit_code, run.items()),
         Err(error) => format!("refused {error:?}"),
     };
     assert_eq!(
@@ -436,10 +436,10 @@ fn package_release_backing_admits_task_product_candidates() {
     assert_eq!(source_document["diagnostics"], json!([]));
     assert_eq!(
         source_document["items"].as_array().expect("source items"),
-        &run.items,
+        run.items(),
         "complete source and package items retain the same limits and outcome"
     );
-    let [item] = run.items.as_slice() else {
+    let [item] = run.items() else {
         panic!("one named task-product item: {settled}");
     };
     assert_eq!(item["category"], "incomplete", "{item}");

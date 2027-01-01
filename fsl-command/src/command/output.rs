@@ -1693,9 +1693,10 @@ fn cancelled_call(
 /// when the run was called, over the `settled` requirement items.
 #[implements("FR-961-AC-5")]
 pub(super) fn stopped_call_publication(
-    settled: fsl_analyze::analyze::document::SettledRun,
+    mut settled: fsl_analyze::analyze::document::SettledRun,
     cause: filament_exact::CancelCause,
 ) -> RunCause {
+    let items = settled.take_items();
     let registry = serde_json::Value::Array(
         settled
             .registry
@@ -1709,7 +1710,7 @@ pub(super) fn stopped_call_publication(
             counterexamples: settled.counterexamples,
             registry: settled.registry,
         },
-        settled.items,
+        items,
         registry,
         cause,
     )

@@ -1045,7 +1045,7 @@ fn an_interrupt_before_a_simulation_keeps_the_settled_claim() {
             if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(
-        run.items
+        run.items()
             .iter()
             .map(|item| item["request_index"].as_u64())
             .collect::<Vec<_>>(),

@@ -228,7 +228,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
                     .first()
                     .expect("a retained finite settlement has its original item"),
                 limit: None,
-                item: settled.items.first(),
+                item: settled.items().first(),
             };
         }
         ProtocolSummary {

@@ -79,7 +79,7 @@ mod unlisted_rejection_route_tests {
             assert_eq!(listed.category, Category::Inconclusive);
             assert_eq!(listed.exit_code, Category::Inconclusive.exit_code());
             assert_eq!(listed.document["category"], "inconclusive");
-            assert_eq!(listed.items[0]["record"]["result"], "inconclusive");
+            assert_eq!(listed.items()[0]["record"]["result"], "inconclusive");
             assert_eq!(listed.document["aggregate"]["status"], "incomplete");
         }
     }

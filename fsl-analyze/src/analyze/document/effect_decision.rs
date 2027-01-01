@@ -739,7 +739,10 @@ impl SettledRun {
             .map(|record| (record.request_index(), record))
             .collect();
         let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
-        for item in &mut self.items {
+        let items = self.document["items"]
+            .as_array_mut()
+            .ok_or(super::AnalyzeDocumentError::Fault)?;
+        for item in items {
             let Some(index) = item["request_index"]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
@@ -785,7 +788,6 @@ impl SettledRun {
                 None,
             )?;
         }
-        self.document["items"] = Value::Array(self.items.clone());
         let diagnostics = self.document["diagnostics"]
             .as_array_mut()
             .ok_or(super::AnalyzeDocumentError::Fault)?;

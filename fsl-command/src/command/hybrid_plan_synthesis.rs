@@ -268,7 +268,7 @@ struct IncompleteResultInput<'a> {
 
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
 fn sound_proof_certification(settled: &SettledRun) -> Option<&'static str> {
-    let item = settled.items.first()?;
+    let item = settled.items().first()?;
     if item.get("certificate")?.get("accepted")? != true {
         return None;
     }
@@ -313,7 +313,7 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
         PlanDisposition::Feasible => "feasible",
         PlanDisposition::Infeasible => "infeasible",
     };
-    let item = settled.items.first().cloned().unwrap_or(Value::Null);
+    let item = settled.items().first().unwrap_or(&Value::Null);
     let certificate = item.get("certificate").cloned().unwrap_or(Value::Null);
     let objective_value = if let Some(steps) = schedule {
         let mut elapsed = crate::bounded::rational(

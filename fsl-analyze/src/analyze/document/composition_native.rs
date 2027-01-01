@@ -759,11 +759,10 @@ impl super::SettledRun {
     /// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
     #[implements("FR-1044-AC-18")]
     pub fn bind_run(&mut self, request: &[u8]) -> Result<(), AnalyzeDocumentError> {
-        bind_run_digest(&mut self.items, request)?;
-        if let Some(items) = self.document.get_mut("items").and_then(Value::as_array_mut) {
-            bind_run_digest(items, request)?;
-        }
-        Ok(())
+        let items = self.document["items"]
+            .as_array_mut()
+            .ok_or(AnalyzeDocumentError::Fault)?;
+        bind_run_digest(items, request)
     }
 }
 
