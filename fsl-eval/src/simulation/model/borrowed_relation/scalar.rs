@@ -10,7 +10,7 @@ use super::{
     NativeRank, NativeRowOrdinal, ObservationContext, RowRef, StepRef, SuccessorSink,
     TransitionLabel, BROKEN,
 };
-use crate::simulation::runtime_contract::BorrowedRelationKey;
+use crate::simulation::runtime_contract::{BorrowedRelationKey, RowLayout};
 use fsl_eval_kernel::row_view::RowSchema;
 use ix_trace_rs::implements;
 
@@ -275,8 +275,10 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 return Err(stop(BROKEN).into());
             }
             let bytes = post.to_le_bytes();
-            let post_state = RowRef::try_from_bytes(&bytes, self.layout.row_schema())
-                .map_err(|_| stop(BROKEN))?;
+            let post_state = self
+                .layout
+                .validate(&bytes)
+                .map_err(super::observation::read_failure)?;
             action.read_results(&self.bound, post_state, &mut effects.results)?;
             let updates =
                 action.field_updates(self.model, &effects.results, &mut effects.values)?;

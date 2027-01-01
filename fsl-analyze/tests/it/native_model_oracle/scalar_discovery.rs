@@ -38,6 +38,14 @@ impl SuccessorSink for Discover<'_> {
         };
         assert!(self.insertion.is_none());
         assert!(step.receiver().is_some());
+        let mut rows = fsl_eval::simulation::ModelRowArena::new();
+        let retained = rows
+            .intern(step.post_state())
+            .expect("C1 retains the scalar row");
+        assert_eq!(
+            rows.row(retained).unwrap().bytes(),
+            step.post_state().bytes()
+        );
         let mut fields = 0;
         step.visit_effects(|update| {
             let RowUpdate::Field { object, value, .. } = update else {
@@ -101,7 +109,7 @@ impl SuccessorSink for Reject {
 }
 
 #[test]
-#[trace("FR-1097-AC-9", "FR-1097-AC-8", "FR-1070-AC-1")]
+#[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-8", "FR-1070-AC-1")]
 fn scalar_discovery_retains_only_the_issuing_relations_checked_step() {
     let mut source = fsl_bench::mc::ring(1, 4, false, "");
     source
