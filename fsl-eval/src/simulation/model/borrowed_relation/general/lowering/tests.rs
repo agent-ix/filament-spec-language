@@ -751,7 +751,7 @@ fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
     }
     let fixture = integer_frame_fixture(
         10,
-        "post Ends using v on M::Cell::advance { self.x = 0 or self.x = 10 or self.x = 0 }",
+        "post Ends using v on M::Cell::advance { self.x = 0 or self.x = pre(self.x) or self.x = 0 }",
     );
     let probe = Arc::new(Probe::default());
     let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
