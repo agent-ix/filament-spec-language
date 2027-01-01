@@ -335,9 +335,28 @@ impl Sink for Discard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::StateKey;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::Setting;
     use ix_trace_rs::trace;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-126-AC-32")]
+    fn owned_state_key_reuses_its_canonical_buffer() {
+        let bytes = b"{\"value\":1}".to_vec();
+        let buffer = bytes.as_ptr();
+        let owned = StateKey::from_owned_canonical_bytes(bytes);
+        assert_eq!(owned.as_bytes().as_ptr(), buffer);
+        let shared = StateKey::from_canonical_bytes(owned.as_bytes().to_vec());
+        assert_eq!(owned, shared);
+        let hash = |key: &StateKey| {
+            let mut hasher = DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&owned), hash(&shared));
+    }
 
     #[test]
     #[trace("FR-1070-AC-14", "FR-1097-AC-9")]

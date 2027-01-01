@@ -609,23 +609,6 @@ mod tests {
         assert_eq!(key.as_bytes(), clone.as_bytes());
     }
 
-    #[test]
-    #[trace("FR-1070-AC-14", "FR-126-AC-32")]
-    fn owned_state_key_reuses_its_canonical_buffer() {
-        let bytes = b"{\"value\":1}".to_vec();
-        let buffer = bytes.as_ptr();
-        let owned = StateKey::from_owned_canonical_bytes(bytes);
-        assert_eq!(owned.as_bytes().as_ptr(), buffer);
-        let shared = StateKey::from_canonical_bytes(owned.as_bytes().to_vec());
-        assert_eq!(owned, shared);
-        let hash = |key: &StateKey| {
-            let mut hasher = std::hash::DefaultHasher::new();
-            key.hash(&mut hasher);
-            hasher.finish()
-        };
-        assert_eq!(hash(&owned), hash(&shared));
-    }
-
     /// FR-126-AC-34/35: an exact certificate key can compare and hash through
     /// its retained file range without materializing the canonical bytes.
     #[test]
