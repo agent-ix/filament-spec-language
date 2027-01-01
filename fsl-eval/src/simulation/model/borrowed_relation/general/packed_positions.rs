@@ -731,7 +731,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[trace("FR-1097-AC-9")]
     fn fixed_provider_fault_precedes_preflight_and_publication() {
         use crate::simulation::model::NativeScalarPositionExecutor;
         use std::sync::{Arc, Mutex};

@@ -544,6 +544,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
         });
         Ok(())
     }
+    #[implements("FR-120-AC-42")]
     fn end(&mut self) -> Result<(), ModelKeyError> {
         let mut frame = self
             .stack
