@@ -21,7 +21,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval_kernel::exact_key_index::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyFingerprint,
     ExactKeyFingerprintBuilder, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
-    ExactKeyView,
+    ExactKeyProbeError, ExactKeyView,
 };
 
 mod journal;
@@ -191,6 +191,17 @@ impl<K: AsRef<[u8]>> fsl_eval_kernel::exact_key_index::ExactKeyBackend<K> for Se
         self.seen.get_view(query).map_err(spill_access_error)
     }
 
+    fn lookup_by<E>(
+        &self,
+        fingerprint: u64,
+        equals_retained: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Option<usize>, ExactKeyProbeError<E>> {
+        self.seen
+            .lookup_by(fingerprint, equals_retained)
+            .map_err(|error| ExactKeyProbeError::Access(spill_access_error(error)))?
+            .map_err(ExactKeyProbeError::Comparison)
+    }
+
     fn reserve_insert(&mut self, _additional: usize) -> Result<(), ExactKeyAccessError> {
         Ok(())
     }
@@ -202,6 +213,29 @@ impl<K: AsRef<[u8]>> fsl_eval_kernel::exact_key_index::ExactKeyBackend<K> for Se
         self.seen
             .insert(
                 key.as_ref(),
+                handle,
+                self.memory_ceiling_bytes,
+                &mut self.scratch,
+            )
+            .map_err(spill_access_error)
+    }
+
+    fn insert_by_fingerprint(
+        &mut self,
+        key: K,
+        fingerprint: u64,
+        handle: usize,
+    ) -> Result<(), ExactKeyAccessError>
+    where
+        K: ExactKeyFingerprint,
+    {
+        if handle != self.seen.len() || key.exact_key_fingerprint() != fingerprint {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
+        self.seen
+            .insert_by_fingerprint(
+                key.as_ref(),
+                fingerprint,
                 handle,
                 self.memory_ceiling_bytes,
                 &mut self.scratch,
@@ -437,6 +471,22 @@ impl MemorySeenSet {
         }
     }
 
+    fn lookup_by<E>(
+        &self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Option<usize>, E> {
+        let retained_fingerprint =
+            |handle: usize| self.ranges.get(handle).map(|range| range.fingerprint);
+        self.index
+            .get_by_handle(fingerprint, retained_fingerprint, |handle| {
+                match self.ranges.get(handle) {
+                    Some(range) if range.fingerprint == fingerprint => equals_retained(range.index),
+                    _ => Ok(false),
+                }
+            })
+    }
+
     fn find_slot(&self, identity: &[u8]) -> Option<usize> {
         let query = MemoryQuery::new(identity, self.fingerprint_override());
         match self.index.get_by(
@@ -484,36 +534,24 @@ impl MemorySeenSet {
                 }
                 return Err(MemoryReserveFailure::Allocation(requested));
             }
-            for handle in 0..self.ranges.len() {
-                let range = self.ranges[handle];
-                let end = range
+            for (handle, range) in self.ranges.iter().enumerate() {
+                if range
                     .offset
                     .checked_add(range.len)
-                    .ok_or(MemoryReserveFailure::Capacity)?;
-                let Some(key) = self.keys.get(range.offset..end) else {
+                    .and_then(|end| self.keys.get(range.offset..end))
+                    .is_none()
+                {
                     if let Some(owner) = resident {
                         owner.release_capacity(requested);
                     }
                     return Err(MemoryReserveFailure::Capacity);
-                };
-                let query = MemoryQuery {
-                    bytes: key,
-                    fingerprint: range.fingerprint,
-                };
+                }
+                // Each range already represents an admitted exact identity.
                 let inserted = replacement.try_insert_by(
-                    &query,
+                    &range.fingerprint,
                     handle,
-                    |candidate| {
-                        (candidate < handle)
-                            .then(|| self.ranges.get(candidate))
-                            .flatten()
-                    },
-                    |stored, query| {
-                        Ok::<_, Infallible>(
-                            stored.fingerprint == query.fingerprint
-                                && memory_key_matches(&self.keys, stored, query),
-                        )
-                    },
+                    |_| None::<&MemorySeenKey>,
+                    |_, _| Ok::<_, Infallible>(false),
                 );
                 match inserted {
                     Ok(true) => {}
@@ -693,49 +731,44 @@ impl MemorySeenSet {
                 .index = index;
             return Ok(());
         }
+        let fingerprint = MemoryQuery::new(identity, self.fingerprint_override()).fingerprint;
+        self.append_reserved(identity, fingerprint, index)
+    }
+
+    fn append_reserved(
+        &mut self,
+        identity: &[u8],
+        fingerprint: u64,
+        index: usize,
+    ) -> Result<(), MemoryReserveFailure> {
         debug_assert!(self.keys.capacity().saturating_sub(self.keys.len()) >= identity.len());
         let offset = self.keys.len();
-        self.keys.extend_from_slice(identity);
         let handle = self.ranges.len();
-        let query = MemoryQuery::new(identity, self.fingerprint_override());
-        self.ranges.push(MemorySeenKey {
-            offset,
-            len: identity.len(),
-            index,
-            fingerprint: query.fingerprint,
-        });
-        let keys = &self.keys;
-        let ranges = &self.ranges;
+        // The caller already performed the exact lookup for this identity.
         match self.index.try_insert_by(
-            &query,
+            &fingerprint,
             handle,
-            |candidate| ranges.get(candidate),
-            |stored, query| {
-                Ok::<_, Infallible>(
-                    stored.fingerprint == query.fingerprint
-                        && memory_key_matches(keys, stored, query),
-                )
-            },
+            |_| None::<&MemorySeenKey>,
+            |_, _| Ok::<_, Infallible>(false),
         ) {
-            Ok(true) => Ok(()),
-            Ok(false) => {
-                self.keys.truncate(offset);
-                self.ranges.pop();
-                Err(MemoryReserveFailure::Capacity)
+            Ok(true) => {
+                self.keys.extend_from_slice(identity);
+                self.ranges.push(MemorySeenKey {
+                    offset,
+                    len: identity.len(),
+                    index,
+                    fingerprint,
+                });
+                Ok(())
             }
+            Ok(false) => Err(MemoryReserveFailure::Capacity),
             Err(ExactKeyIndexInsertError::Projection(never)) => match never {},
             Err(ExactKeyIndexInsertError::Index(ExactKeyIndexError::Allocation {
                 requested_bytes,
-            })) => {
-                self.keys.truncate(offset);
-                self.ranges.pop();
-                Err(MemoryReserveFailure::Allocation(
-                    u64::try_from(requested_bytes).unwrap_or(u64::MAX),
-                ))
-            }
+            })) => Err(MemoryReserveFailure::Allocation(
+                u64::try_from(requested_bytes).unwrap_or(u64::MAX),
+            )),
             Err(ExactKeyIndexInsertError::Index(ExactKeyIndexError::InvalidDomain)) => {
-                self.keys.truncate(offset);
-                self.ranges.pop();
                 Err(MemoryReserveFailure::Capacity)
             }
         }
@@ -847,6 +880,23 @@ impl SeenSet {
             .exact_len()
             .map_err(|_| invalid_segment("seen-set", "read"))?;
         self.lookup(Identity::<Q>::View { view, len })
+    }
+
+    fn lookup_by<E>(
+        &self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Result<Option<usize>, E>, SpillStorageError> {
+        if let Some(error) = &self.poisoned {
+            return Err(error.clone());
+        }
+        // Zero marks an empty disk slot. Equality resolves the additional collision.
+        let fingerprint = self.fingerprint_override().unwrap_or(fingerprint.max(1));
+        if let Some(index) = &self.index_segment {
+            self.lookup_disk_by(index, fingerprint, |handle, _, _| equals_retained(handle))
+        } else {
+            Ok(self.memory.lookup_by(fingerprint, equals_retained))
+        }
     }
 
     /// Number of retained C2 handles.
@@ -1035,39 +1085,16 @@ impl SeenSet {
                     #[cfg(test)]
                     &self.diagnostics,
                 )?);
-            let mut slot = hash % self.slots;
-            for _ in 0..self.slots {
-                #[cfg(test)]
-                self.diagnostics.update(|mut counts| {
-                    counts.lookup_index_probes = counts.lookup_index_probes.saturating_add(1);
-                    counts
-                });
-                let record = read_seen_slot(index, slot, self.next_index_segment - 1)?;
-                let stored_hash = u64::from_le_bytes(record[..8].try_into().expect("8 bytes"));
-                if stored_hash == 0 {
-                    return Ok(None);
-                }
-                if stored_hash == hash {
-                    let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
-                    let stored_index =
-                        u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
-                    let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                    if seen_key_matches::<WINDOW, Q>(
-                        keys,
-                        offset,
-                        len,
-                        &identity,
-                        #[cfg(test)]
-                        &self.diagnostics,
-                    )? {
-                        return usize::try_from(stored_index)
-                            .map(Some)
-                            .map_err(|_| invalid_segment("seen-set", "verify"));
-                    }
-                }
-                slot = (slot + 1) % self.slots;
-            }
-            return Err(invalid_segment("seen-set", "verify"));
+            return self.lookup_disk_by(index, hash, |_, offset, len| {
+                seen_key_matches::<WINDOW, Q>(
+                    keys,
+                    offset,
+                    len,
+                    &identity,
+                    #[cfg(test)]
+                    &self.diagnostics,
+                )
+            })?;
         }
         match identity {
             Identity::Bytes(bytes) => Ok(self.memory.get(bytes)),
@@ -1078,6 +1105,41 @@ impl SeenSet {
             Identity::Range { .. } if self.memory.is_empty() => Ok(None),
             Identity::Range { .. } => Err(invalid_segment("seen-set", "verify")),
         }
+    }
+
+    fn lookup_disk_by<E>(
+        &self,
+        index: &File,
+        hash: u64,
+        mut equals_retained: impl FnMut(usize, u64, u64) -> Result<bool, E>,
+    ) -> Result<Result<Option<usize>, E>, SpillStorageError> {
+        let mut slot = hash % self.slots;
+        for _ in 0..self.slots {
+            #[cfg(test)]
+            self.diagnostics.update(|mut counts| {
+                counts.lookup_index_probes = counts.lookup_index_probes.saturating_add(1);
+                counts
+            });
+            let record = read_seen_slot(index, slot, self.next_index_segment - 1)?;
+            let stored_hash = u64::from_le_bytes(record[..8].try_into().expect("8 bytes"));
+            if stored_hash == 0 {
+                return Ok(Ok(None));
+            }
+            if stored_hash == hash {
+                let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
+                let handle = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
+                let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
+                let handle =
+                    usize::try_from(handle).map_err(|_| invalid_segment("seen-set", "verify"))?;
+                match equals_retained(handle, offset, len) {
+                    Ok(true) => return Ok(Ok(Some(handle))),
+                    Ok(false) => {}
+                    Err(error) => return Ok(Err(error)),
+                }
+            }
+            slot = (slot + 1) % self.slots;
+        }
+        Err(invalid_segment("seen-set", "verify"))
     }
 
     /// Store a new identity under the search's chosen strategy.
@@ -1094,7 +1156,7 @@ impl SeenSet {
         }
         self.select_range_window(memory_ceiling_bytes);
         if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
-            self.store(Identity::<[u8]>::Bytes(identity), index, scratch)?;
+            self.store(Identity::<[u8]>::Bytes(identity), None, index, scratch)?;
         } else if self.memory.find_slot(identity).is_some() {
             self.memory
                 .insert_reserved(identity, index)
@@ -1108,6 +1170,36 @@ impl SeenSet {
                 .map_err(memory_reserve_error)?;
         }
         Ok(())
+    }
+
+    fn insert_by_fingerprint(
+        &mut self,
+        identity: &[u8],
+        fingerprint: u64,
+        index: usize,
+        memory_ceiling_bytes: Option<u64>,
+        scratch: &mut Option<Scratch>,
+    ) -> Result<(), SpillStorageError> {
+        if let Some(error) = &self.poisoned {
+            return Err(error.clone());
+        }
+        self.select_range_window(memory_ceiling_bytes);
+        let fingerprint = self.fingerprint_override().unwrap_or(fingerprint.max(1));
+        if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
+            self.store(
+                Identity::<[u8]>::Bytes(identity),
+                Some(fingerprint),
+                index,
+                scratch,
+            )
+        } else {
+            self.memory
+                .reserve_insert(identity.len(), None)
+                .map_err(memory_reserve_error)?;
+            self.memory
+                .append_reserved(identity, fingerprint, index)
+                .map_err(memory_reserve_error)
+        }
     }
 
     /// Reserve the in-memory index, range table and key arena before a retained
@@ -1145,6 +1237,7 @@ impl SeenSet {
                 offset,
                 len,
             },
+            None,
             index,
             scratch,
         )
@@ -1153,6 +1246,7 @@ impl SeenSet {
     fn store<Q: ExactKeyView + ?Sized>(
         &mut self,
         identity: Identity<'_, Q>,
+        fingerprint: Option<u64>,
         index: usize,
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
@@ -1168,9 +1262,9 @@ impl SeenSet {
         }
         self.ensure_index_capacity(scratch)?;
         if self.large_range_windows {
-            self.insert_disk::<SEEN_KEY_LARGE_IO_BYTES, Q>(identity, index)?;
+            self.insert_disk::<SEEN_KEY_LARGE_IO_BYTES, Q>(identity, fingerprint, index)?;
         } else {
-            self.insert_disk::<SEEN_KEY_SMALL_IO_BYTES, Q>(identity, index)?;
+            self.insert_disk::<SEEN_KEY_SMALL_IO_BYTES, Q>(identity, fingerprint, index)?;
         }
         self.entries = entries;
         Ok(())
@@ -1265,14 +1359,18 @@ impl SeenSet {
     fn insert_disk<const WINDOW: usize, Q: ExactKeyView + ?Sized>(
         &mut self,
         identity: Identity<'_, Q>,
+        fingerprint: Option<u64>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
-        let hash = self
-            .fingerprint_override()
-            .unwrap_or(identity.hash::<WINDOW>(
-                #[cfg(test)]
-                &self.diagnostics,
-            )?);
+        let hash = match fingerprint {
+            Some(fingerprint) => fingerprint,
+            None => self
+                .fingerprint_override()
+                .unwrap_or(identity.hash::<WINDOW>(
+                    #[cfg(test)]
+                    &self.diagnostics,
+                )?),
+        };
         let keys = self
             .key_segment_writer
             .as_mut()

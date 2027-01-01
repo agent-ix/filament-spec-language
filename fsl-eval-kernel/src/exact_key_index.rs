@@ -2,6 +2,7 @@
 //! Collision-safe exact membership indexes shared by state-store owners.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::fs::File;
 use std::hash::Hash;
 use std::sync::Arc;
@@ -59,6 +60,15 @@ pub enum ExactKeyAccessError {
     /// A spill-backed key owner failed with a structured storage cause.
     #[error("exact key backing storage failed")]
     Storage(ExactKeyStorageFailure),
+}
+
+/// Failure while probing retained handles by a caller-owned identity.
+#[derive(Debug)]
+pub enum ExactKeyProbeError<E> {
+    /// The selected backend could not read its index.
+    Access(ExactKeyAccessError),
+    /// The caller could not compare a retained identity.
+    Comparison(E),
 }
 
 /// Borrowed exact-key bytes that may be visited in arbitrary chunk boundaries.
@@ -264,12 +274,34 @@ pub trait ExactKeyBackend<K> {
         query: &Q,
     ) -> Result<Option<usize>, ExactKeyAccessError>;
 
+    /// Probe this index with a fingerprint, resolving collisions by full
+    /// borrowed equality against each retained handle.
+    #[implements("FR-1097-AC-8")]
+    fn lookup_by<E>(
+        &self,
+        fingerprint: u64,
+        equals_retained: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Option<usize>, ExactKeyProbeError<E>>;
+
     /// Reserve index and key-entry capacity before publication.
     fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError>;
 
     /// Publish a key at its C2-assigned discovery handle. On error, the
     /// handle must remain absent from lookup and `len` must remain unchanged.
     fn insert(&mut self, key: K, handle: usize) -> Result<(), ExactKeyAccessError>;
+
+    /// Publish a handle after an exact miss with the fingerprint used for the
+    /// probe. `key` supplies backend metadata, while the caller retains the
+    /// complete semantic identity for later comparisons.
+    #[implements("FR-1097-AC-8")]
+    fn insert_by_fingerprint(
+        &mut self,
+        key: K,
+        fingerprint: u64,
+        handle: usize,
+    ) -> Result<(), ExactKeyAccessError>
+    where
+        K: ExactKeyFingerprint;
 
     /// Visit a retained key's bytes without exposing a disk offset as a state ID.
     fn visit_key<V>(&self, handle: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
@@ -446,6 +478,27 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         )
     }
 
+    fn lookup_by<E>(
+        &self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Option<usize>, ExactKeyProbeError<E>> {
+        let retained_fingerprint = |handle| {
+            self.keys
+                .get(handle)
+                .map(ExactKeyFingerprint::exact_key_fingerprint)
+        };
+        self.index
+            .get_by_handle(fingerprint, retained_fingerprint, |handle| {
+                if retained_fingerprint(handle) == Some(fingerprint) {
+                    equals_retained(handle)
+                } else {
+                    Ok(false)
+                }
+            })
+            .map_err(ExactKeyProbeError::Comparison)
+    }
+
     fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError> {
         let requested_bytes = self
             .keys
@@ -492,6 +545,23 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         }
         self.keys.push(key);
         Ok(())
+    }
+
+    fn insert_by_fingerprint(
+        &mut self,
+        key: K,
+        fingerprint: u64,
+        handle: usize,
+    ) -> Result<(), ExactKeyAccessError> {
+        if ExactKeyFingerprint::exact_key_fingerprint(&key) != fingerprint {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
+        match self.insert_by(&fingerprint, key, handle, |_, _| Ok::<_, Infallible>(false)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(ExactKeyAccessError::KeyMismatch),
+            Err(ExactKeyIndexInsertError::Index(error)) => Err(index_access_error(error)),
+            Err(ExactKeyIndexInsertError::Projection(never)) => match never {},
+        }
     }
 
     fn visit_key<V>(&self, handle: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
@@ -789,15 +859,26 @@ impl ExactKeyIndex {
         key_at: impl Fn(usize) -> Option<&'a K>,
         mut matches: impl FnMut(&K, &Q) -> Result<bool, E>,
     ) -> Result<Option<usize>, E> {
+        self.get_by_handle(
+            query.exact_key_fingerprint(),
+            |handle| key_at(handle).map(ExactKeyFingerprint::exact_key_fingerprint),
+            |handle| key_at(handle).map_or(Ok(false), |stored| matches(stored, query)),
+        )
+    }
+
+    /// Probe the existing index by its held fingerprint and lend candidates
+    /// to a comparator that owns the complete identity behind each handle.
+    pub fn get_by_handle<E>(
+        &self,
+        fingerprint: u64,
+        retained_fingerprint: impl Fn(usize) -> Option<u64>,
+        mut matches: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Option<usize>, E> {
         match &self.backend {
             ExactKeyIndexBackend::Sparse(index) => {
-                let fingerprint = Fingerprint(query.exact_key_fingerprint());
                 let mut projection_error = None;
-                let found = index.get_by(&fingerprint, |handle, _| {
-                    let Some(stored) = key_at(handle) else {
-                        return false;
-                    };
-                    match matches(stored, query) {
+                let found = index.get_by(&Fingerprint(fingerprint), |handle, _| {
+                    match matches(handle) {
                         Ok(equal) => equal,
                         Err(error) => {
                             projection_error = Some(error);
@@ -811,32 +892,22 @@ impl ExactKeyIndex {
                 }
             }
             ExactKeyIndexBackend::Dense { slots, overflow } => {
-                let query_fingerprint = query.exact_key_fingerprint();
-                let Some(slot) = dense_slot(query_fingerprint, slots.len()) else {
+                let Some(slot) = dense_slot(fingerprint, slots.len()) else {
                     return Ok(None);
                 };
                 let slot_entry = slots.get(slot).copied().filter(|handle| *handle != 0);
-                let fingerprint = Fingerprint(query_fingerprint);
                 if let Some(index) = slot_entry.map(|handle| handle - 1) {
-                    if let Some(stored) = key_at(index) {
-                        if stored.exact_key_fingerprint() == query_fingerprint
-                            && matches(stored, query)?
-                        {
-                            return Ok(Some(index));
-                        }
+                    if retained_fingerprint(index) == Some(fingerprint) && matches(index)? {
+                        return Ok(Some(index));
                     }
                 }
                 for index in overflow
-                    .get(&fingerprint)
+                    .get(&Fingerprint(fingerprint))
                     .into_iter()
                     .flat_map(|bucket| bucket.iter().copied())
                 {
-                    if let Some(stored) = key_at(index) {
-                        if stored.exact_key_fingerprint() == query_fingerprint
-                            && matches(stored, query)?
-                        {
-                            return Ok(Some(index));
-                        }
+                    if retained_fingerprint(index) == Some(fingerprint) && matches(index)? {
+                        return Ok(Some(index));
                     }
                 }
                 Ok(None)

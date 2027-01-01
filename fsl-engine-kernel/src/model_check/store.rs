@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub use fsl_eval_kernel::exact_key_index::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyBackend,
     ExactKeyFingerprint, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
-    ExactKeyStorageFailure, ExactKeyView, MemoryBackend,
+    ExactKeyProbeError, ExactKeyStorageFailure, ExactKeyView, MemoryBackend,
 };
 use fsl_eval_kernel::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
@@ -128,7 +128,7 @@ fn into_store_error(error: ExactKeyIndexInsertError<Infallible>) -> StoreError {
     }
 }
 
-/// In-memory exact state store with stable discovery-order identifiers.
+/// Exact state store with stable discovery-order identifiers.
 ///
 /// Keys and first predecessors are retained once in parallel compact arrays.
 /// The index stores only hashes and handles; exact borrowed key equality
@@ -488,6 +488,142 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             .lookup(key)
             .map(|index| index.map(|index| StoreProductStateId::new(self.owner, index)))
             .map_err(exact_key_error_to_store)
+    }
+
+    /// Probe the shared memory or spill index and lend candidate IDs to the
+    /// caller's complete borrowed identity comparison.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+    pub fn lookup_by<E>(
+        &self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+    ) -> Result<Option<StoreProductStateId>, ExactStoreError<E>> {
+        self.backend
+            .lookup_by(fingerprint, |index| {
+                let id = self.id_at(index).map_err(ExactStoreError::Store)?;
+                equals_retained(id).map_err(ExactStoreError::Projection)
+            })
+            .map(|index| index.map(|index| StoreProductStateId::new(self.owner, index)))
+            .map_err(|error| match error {
+                ExactKeyProbeError::Access(error) => {
+                    ExactStoreError::Store(exact_key_error_to_store(error))
+                }
+                ExactKeyProbeError::Comparison(error) => error,
+            })
+    }
+
+    /// Discover a typed successor from a successful C3 visit. The parent
+    /// comparator authenticates the exact retained position before successor
+    /// admission, and the backend retains the original occurrence and choice.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+    pub fn discover_checked_step_by<T, E>(
+        &mut self,
+        parent: StoreProductStateId,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        parent_matches: impl FnOnce(
+            StoreProductStateId,
+            fsl_eval_kernel::row_view::RowRef<'_>,
+        ) -> Result<bool, E>,
+        fingerprint: u64,
+        equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        retain: impl FnOnce() -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+    {
+        let parent_index = self.checked_parent_index(parent, parent_row, step)?;
+        if !parent_matches(parent, parent_row).map_err(ExactStoreError::Projection)? {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
+        }
+        let predecessor = Predecessor {
+            owner: self.owner,
+            record: PredecessorRecord::Step {
+                parent: parent_index,
+                action: None,
+            },
+            details: Some(PredecessorDetails {
+                occurrence: step.occurrence(),
+                choice: step.choice(),
+                origin_delta: None,
+                permutation: None,
+            }),
+        };
+        self.discover_fingerprint(fingerprint, equals_retained, predecessor, retain)
+    }
+
+    /// Discover a typed synthetic successor while keeping its C2 predecessor
+    /// and publishing no model occurrence.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+    pub fn discover_synthetic_step_by<T, E>(
+        &mut self,
+        parent: StoreProductStateId,
+        fingerprint: u64,
+        equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        retain: impl FnOnce() -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+    {
+        let predecessor = Predecessor {
+            owner: self.owner,
+            record: PredecessorRecord::Step {
+                parent: self.validate_backend_id(parent)?,
+                action: None,
+            },
+            details: None,
+        };
+        self.discover_fingerprint(fingerprint, equals_retained, predecessor, retain)
+    }
+
+    fn discover_fingerprint<T, E>(
+        &mut self,
+        fingerprint: u64,
+        equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        predecessor: Predecessor,
+        retain: impl FnOnce() -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+    {
+        if let Some(id) = self.lookup_by(fingerprint, equals_retained)? {
+            return Ok(CheckedStepDiscovery::Existing(id));
+        }
+        let index = self.backend.len();
+        if index >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound).into());
+        }
+        self.backend
+            .reserve_insert(1)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        if predecessor.details.is_some() {
+            self.predecessor_details.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+            })?;
+        }
+        let queue_push = self
+            .queue
+            .as_mut()
+            .map(|queue| queue.prepare(index))
+            .transpose()?;
+        let (key, payload) = retain()?;
+        self.backend
+            .insert_by_fingerprint(key, fingerprint, index)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors.push(predecessor.record);
+        if let Some(details) = predecessor.details {
+            self.predecessor_details.push((index, details));
+        }
+        if let (Some(queue), Some(prepared)) = (&mut self.queue, queue_push) {
+            queue.commit(prepared);
+        }
+        Ok(CheckedStepDiscovery::New(
+            StoreProductStateId::new(self.owner, index),
+            payload,
+        ))
     }
 
     /// Discover a projected successor from a producer-issued checked step.
@@ -1153,7 +1289,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
     /// retained keys through the caller-owned complete-identity predicate.
     /// The projection stays borrowed; it is never materialized for lookup.
     #[implements("FR-1097-AC-8")]
-    pub fn lookup_by<Q: ExactKeyFingerprint + ?Sized, E>(
+    pub fn lookup_projected<Q: ExactKeyFingerprint + ?Sized, E>(
         &self,
         query: &Q,
         mut matches: impl FnMut(&K, &Q) -> Result<bool, E>,
@@ -1642,6 +1778,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::model_check::spill::SeenSetBackend;
     use ix_trace_rs::trace;
     use std::hash::Hash;
 
@@ -1656,6 +1793,25 @@ mod tests {
         }
     }
 
+    impl ExactKeyView for FingerprintedKey {
+        fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+        where
+            V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+        {
+            self.bytes.visit_chunks(visitor)
+        }
+
+        fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+            self.bytes.exact_len()
+        }
+    }
+
+    impl AsRef<[u8]> for FingerprintedKey {
+        fn as_ref(&self) -> &[u8] {
+            &self.bytes
+        }
+    }
+
     struct FingerprintedProbe<'a> {
         bytes: &'a [u8],
         fingerprint: u64,
@@ -1664,6 +1820,115 @@ mod tests {
     impl ExactKeyFingerprint for FingerprintedProbe<'_> {
         fn exact_key_fingerprint(&self) -> u64 {
             self.fingerprint
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-126-AC-34")]
+    fn typed_membership_compares_colliding_payloads_in_memory_and_spill() {
+        const LAST_STATE: usize = 48;
+
+        fn exercise<B: ExactKeyBackend<FingerprintedKey>>(
+            mut store: ExactStateStore<FingerprintedKey, B>,
+            expect_growth: bool,
+        ) {
+            store.start_queue(None);
+            let Insertion::New(root) = store
+                .discover_root_bytes(b"root", || {
+                    Ok(FingerprintedKey {
+                        bytes: b"root".to_vec(),
+                        fingerprint: ExactKeyFingerprint::exact_key_fingerprint(b"root"),
+                    })
+                })
+                .unwrap()
+            else {
+                panic!("initial state must publish");
+            };
+            let fingerprint = 0;
+            let mut held = vec![0];
+            let initial_capacity = store.index_capacity();
+            for state in 1..=LAST_STATE {
+                let CheckedStepDiscovery::New(id, value) = store
+                    .discover_synthetic_step_by(
+                        root,
+                        fingerprint,
+                        |id| Ok::<_, Infallible>(held[id.index()] == state),
+                        || {
+                            Ok((
+                                FingerprintedKey {
+                                    bytes: Vec::new(),
+                                    fingerprint,
+                                },
+                                state,
+                            ))
+                        },
+                    )
+                    .unwrap()
+                else {
+                    panic!("different property states sharing a fingerprint must publish");
+                };
+                assert_eq!(id.index(), held.len());
+                held.push(value);
+            }
+            if expect_growth {
+                assert!(store.index_capacity() > initial_capacity);
+            }
+            assert_eq!(store.lookup_bytes(b"root").unwrap(), Some(root));
+            let last = store.id_at(LAST_STATE).unwrap();
+            let repeated = store
+                .discover_synthetic_step_by(
+                    root,
+                    fingerprint,
+                    |id| Ok::<_, Infallible>(held[id.index()] == LAST_STATE),
+                    || -> Result<(FingerprintedKey, usize), StoreError> {
+                        panic!("exact hits must skip retention even at capacity");
+                    },
+                )
+                .unwrap();
+            assert!(matches!(repeated, CheckedStepDiscovery::Existing(id) if id == last));
+            assert_eq!(store.queued_at(LAST_STATE).unwrap(), Some(last));
+            assert_eq!(
+                store.with_predecessor(last, |p| p.parent()).unwrap(),
+                Some(root)
+            );
+            let failed = store.discover_synthetic_step_by(
+                root,
+                fingerprint,
+                |_| Err("failed equality"),
+                || -> Result<(FingerprintedKey, ()), StoreError> {
+                    panic!("comparison failure must skip retention");
+                },
+            );
+            assert!(matches!(
+                failed,
+                Err(ExactStoreError::Projection("failed equality"))
+            ));
+            let denied = store.discover_synthetic_step_by(
+                root,
+                fingerprint,
+                |_| Ok::<_, Infallible>(false),
+                || -> Result<(FingerprintedKey, ()), StoreError> {
+                    panic!("a distinct state over the bound must skip retention");
+                },
+            );
+            assert!(
+                matches!(denied, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Bound)
+            );
+            assert_eq!(store.backend_len(), held.len());
+            assert_eq!(store.queued_at(LAST_STATE + 1).unwrap(), None);
+            store.close().unwrap();
+        }
+
+        exercise(ExactStateStore::new(LAST_STATE + 1), true);
+        exercise(
+            ExactStateStore::with_dense_domain(LAST_STATE + 1, 1).unwrap(),
+            false,
+        );
+        for ceiling in [None, Some(0)] {
+            exercise(
+                ExactStateStore::with_backend(LAST_STATE + 1, SeenSetBackend::new(ceiling)),
+                true,
+            );
         }
     }
 
@@ -2159,7 +2424,7 @@ mod tests {
             panic!()
         };
         assert_eq!(
-            store.lookup_by(&probe, |stored, query| Ok::<_, Infallible>(
+            store.lookup_projected(&probe, |stored, query| Ok::<_, Infallible>(
                 stored.as_slice() == query.0
             )),
             Ok(Some(child))
@@ -2404,13 +2669,13 @@ mod tests {
         };
         assert_ne!(first_id, second_id);
         assert_eq!(
-            store.lookup_by(&first[..], |stored, query| Ok::<_, Infallible>(
+            store.lookup_projected(&first[..], |stored, query| Ok::<_, Infallible>(
                 stored.as_slice() == query
             )),
             Ok(Some(first_id))
         );
         assert_eq!(
-            store.lookup_by(&second[..], |stored, query| Ok::<_, Infallible>(
+            store.lookup_projected(&second[..], |stored, query| Ok::<_, Infallible>(
                 stored.as_slice() == query
             )),
             Ok(Some(second_id))
