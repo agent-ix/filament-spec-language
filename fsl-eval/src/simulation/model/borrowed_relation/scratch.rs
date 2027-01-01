@@ -31,6 +31,10 @@ impl<T> Deref for Scratch<T> {
 }
 
 impl<T> Scratch<T> {
+    pub(super) fn retained_bytes(&self) -> u64 {
+        self.lease.as_ref().map_or(0, StorageLease::bytes)
+    }
+
     pub(super) fn as_mut_slice(&mut self) -> &mut [T] {
         &mut self.values
     }

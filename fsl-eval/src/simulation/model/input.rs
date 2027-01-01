@@ -426,6 +426,9 @@ pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
     /// Actual C3 operation execution. Direct writes and compiled candidate
     /// filters both count as compiled. Preparation alone never calls this.
     fn borrowed_operation(&self, _compiled: bool) {}
+    /// A completed prepared scan needed bounded replay before publishing its
+    /// remaining candidates. Candidate charges still belong to the first scan.
+    fn borrowed_reselection(&self) {}
     /// Actual C4 predicate execution, distinct from preparation coverage.
     fn borrowed_predicate(&self, _compiled: bool) {}
 }
