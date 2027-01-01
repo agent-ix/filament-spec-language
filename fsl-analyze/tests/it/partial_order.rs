@@ -87,10 +87,9 @@ fn ordered_discovery_uses_c2_fifo_for_an_applied_reduction() {
     use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
     use std::{cell::RefCell, rc::Rc};
 
-    let world = bumps(&[Clause {
-        profile: INFINITE,
-        formula: "always holds(x.v <= 2)",
-    }]);
+    // Use the same nontrivial claim as the independent ample-set control.
+    // The counter's declared range already proves `always holds(x.v <= 2)`.
+    let world = reaches_two();
     let boundaries = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&boundaries);
     let result = observe_product_boundaries(
@@ -98,7 +97,7 @@ fn ordered_discovery_uses_c2_fifo_for_an_applied_reduction() {
         || {
             world.run(
                 Some(0),
-                vec![atom(|v| Some(v <= 2))],
+                vec![atom(|v| Some(v == 2))],
                 reduced(),
                 None,
                 ModelCheckLimits::default(),
