@@ -13,11 +13,11 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::model::{en5_admission, Admission, DelayClass, ModelSystem};
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    ExactEntry, ExactOrBounds, ExactProbBuildIssue, ExactProbabilityCertificate,
-    ExactProbabilityValue, OnEachOutcome,
-    OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy,
-    OnEachWindowRoot, ProbabilisticCounterexample, ProbabilityDocumentLimits,
-    ProbabilityUndefinedWitness, ProbabilityWitnessReplay, ProofBasis,
+    BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds, ExactProbBuildIssue,
+    ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
+    ProbabilisticCounterexample, ProbabilityDocumentLimits, ProbabilityUndefinedWitness,
+    ProbabilityWitnessReplay, ProofBasis,
 };
 
 use ix_trace_rs::implements;
@@ -771,7 +771,7 @@ fn ordinary_window_basis(
         if root
             .activations
             .iter()
-            .any(|(_, activation)| !activation.exact)
+            .any(|(_, activation)| activation.post_upper.is_some())
         {
             return Ok(None);
         }
@@ -823,12 +823,69 @@ fn ordinary_window_basis(
     }))
 }
 
+/// The sole root already activates. Its entire conditioned payoff is the
+/// value of the inner window, with the same extrema and outward endpoints.
+#[implements(
+    "FR-197-AC-3",
+    "FR-197-AC-4",
+    "FR-203-AC-42",
+    "FR-204-AC-57",
+    "FR-204-AC-59"
+)]
+fn ordinary_initial_window_bounds(
+    solved: &super::SolvedOnEachWindow,
+    claim: fsl_replay::ClaimRef<'_>,
+    instance: &filament_exact::ObjectReference,
+    exec: &ItemExec<'_>,
+) -> Step<Option<ProofBasis>> {
+    let Some((upper, precision_bits)) = &solved.post_upper else {
+        return Ok(None);
+    };
+    let (ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. }) = claim.form()
+    else {
+        return stop(broken());
+    };
+    let upper = upper.rational(exec).map_err(|error| {
+        Box::new(match error {
+            crate::exact_probabilistic::FhError::Stopped(record) => super::stopped(&record.0),
+            _ => broken(),
+        })
+    })?;
+    let lower = &solved.post_value;
+    let adverse = match bound {
+        Bound::AtLeast(_) => lower,
+        Bound::AtMost(_) => &upper,
+    };
+    if !ordinary::holds(bound, adverse, exec)? {
+        return Ok(None);
+    }
+    Ok(Some(ProofBasis::ValueBounds {
+        lower: ordinary::rational(lower, exec)?,
+        upper: ExactBound::Finite(ordinary::rational(&upper, exec)?),
+        method: BoundsMethod::BackwardInduction {
+            precision_bits: *precision_bits,
+        },
+        exploration: BoundsExploration::Complete,
+        entries: vec![ExactEntry {
+            initial: 0,
+            binding: None,
+            instance: Some(instance.clone()),
+            value: ExactOrBounds::Bounds {
+                lower: ordinary::rational(lower, exec)?,
+                upper: ExactBound::Finite(ordinary::rational(&upper, exec)?),
+            },
+            extremum: None,
+        }],
+        reductions: Vec::new(),
+    }))
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
-#[implements("FR-203-AC-42", "FR-204-AC-59")]
+#[implements("FR-197-AC-3", "FR-197-AC-4", "FR-203-AC-42", "FR-204-AC-59")]
 fn on_each_window_outcome<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -910,6 +967,7 @@ fn on_each_window_outcome<'a>(
     if ordinary && instances.is_empty() {
         return Ok(WindowOutcome::NoInstance);
     }
+    let single_delay_root = ordinary && delay_window && initials.len() == 1 && instances.len() == 1;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
@@ -969,6 +1027,8 @@ fn on_each_window_outcome<'a>(
             let mut window_activations = Vec::with_capacity(activations.len());
             let mut documents = Vec::new();
             let mut post_values = Vec::with_capacity(activations.len());
+            let immediate_activation = single_delay_root
+                && matches!(activations.as_slice(), [activation] if activation.id == *initial_id);
             for activation in activations {
                 let timed = fsl_eval::simulation::model::TimedSystem::new(
                     system,
@@ -991,6 +1051,13 @@ fn on_each_window_outcome<'a>(
                     accounting,
                 )
                 .map_err(WindowDocumentFailure::Document)?;
+                if immediate_activation {
+                    match ordinary_initial_window_bounds(&solved, claim, reference, exec) {
+                        Ok(Some(basis)) => return Ok(WindowOutcome::Native(basis)),
+                        Ok(None) => {}
+                        Err(report) => return Ok(WindowOutcome::Stopped(report)),
+                    }
+                }
                 let post_value = exec.copy(&solved.post_value).map_err(|fail| {
                     WindowDocumentFailure::Document(match fail {
                         crate::exact_probabilistic::Fail::Stopped(stop) => {

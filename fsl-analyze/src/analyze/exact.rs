@@ -2448,6 +2448,7 @@ fn run_timed<'a>(
 #[implements("FR-204-AC-57")]
 #[implements("FR-204-AC-59")]
 #[implements("FR-203-AC-42")]
+#[implements("FR-197-AC-3", "FR-197-AC-4")]
 #[allow(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
@@ -2547,19 +2548,28 @@ fn solve_on_each_window<'item>(
     }
     .inspect_err(|error| accounting::bounded_stop(accounting, limits, error))
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let exact = matches!(&solved, crate::exact_probabilistic::FhResult::Exact { .. });
-    let values = match solved {
-        crate::exact_probabilistic::FhResult::Exact { values, .. } => values,
-        crate::exact_probabilistic::FhResult::Bounds { lower, .. } => lower
-            .iter()
-            .map(|end| end.rational(exec))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| match error {
-                crate::exact_probabilistic::FhError::Stopped(stop) => {
-                    ProbabilityDocumentError::Stopped(stop.0)
-                }
-                _ => ProbabilityDocumentError::Unsupported,
-            })?,
+    let (values, post_upper) = match solved {
+        FhResult::Exact { values, .. } => (values, None),
+        FhResult::Bounds {
+            lower,
+            upper,
+            precision_bits,
+            ..
+        } => {
+            let upper = upper
+                .into_iter()
+                .nth(initial.index())
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let values = lower
+                .iter()
+                .map(|end| end.rational(exec))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| match error {
+                    FhError::Stopped(stop) => ProbabilityDocumentError::Stopped(stop.0),
+                    _ => ProbabilityDocumentError::Unsupported,
+                })?;
+            (values, Some((upper, precision_bits)))
+        }
         crate::exact_probabilistic::FhResult::PrecisionBudget { .. } => {
             return Err(ProbabilityDocumentError::Unsupported);
         }
@@ -2582,7 +2592,7 @@ fn solve_on_each_window<'item>(
         post_value,
         unit,
         scale,
-        exact,
+        post_upper,
     })
 }
 
@@ -2593,7 +2603,9 @@ struct SolvedOnEachWindow {
     post_value: Rational,
     unit: filament_exact::NodeKey,
     scale: u64,
-    exact: bool,
+    /// The second endpoint and its computation precision for an inexact
+    /// initial payoff. The existing document still uses the lower rows.
+    post_upper: Option<(crate::exact_probabilistic::Dyadic, u32)>,
 }
 
 #[implements("FR-203-AC-42", "FR-204-AC-57", "FR-204-AC-59", "FR-621-AC-37")]

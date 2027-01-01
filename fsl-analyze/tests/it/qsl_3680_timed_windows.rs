@@ -79,11 +79,13 @@ fn timed_world_with(operations: &[(&str, &[&str])], declarations: &str) -> timed
     )
 }
 
+#[trace("FR-204-AC-57")]
 fn on_each_window_world(claim: &str) -> timed_world::World {
-    on_each_window_world_for(claim)
+    on_each_window_world_for(claim, "c.phase = 1")
 }
 
-fn on_each_window_world_for(claim: &str) -> timed_world::World {
+#[trace("FR-204-AC-57", "FR-204-AC-59")]
+fn on_each_window_world_for(claim: &str, guard: &str) -> timed_world::World {
     timed_world_with(
         &[("send", &["phase"]), ("reply", &["phase"])],
         &format!(
@@ -96,7 +98,7 @@ fn on_each_window_world_for(claim: &str) -> timed_world::World {
              reward cost on M::Call::send = 1;\n\
              reward cost on M::Call::reply = 3;\n\
              workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; }}\n\
-             probabilistic Probe using ev on M under Even on each (c: M::Call) when (c.phase = 1)\n\
+             probabilistic Probe using ev on M under Even on each (c: M::Call) when ({guard})\n\
                  with alpha 0.4, beta 0.4, indifference 0.05 {{ {claim} }}\n"
         ),
     )
@@ -174,7 +176,19 @@ fn settle_with_evidence(
     world: &timed_world::World,
     mode: EvidenceMode,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
-    let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    settle_with_window_limits(
+        world,
+        mode,
+        fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+    )
+}
+
+#[trace("FR-203-AC-42", "FR-204-AC-57")]
+fn settle_with_window_limits(
+    world: &timed_world::World,
+    mode: EvidenceMode,
+    mut limits: fsl_analyze::exact_probabilistic::ExactProbLimits,
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     if !mode.is_checked() {
         limits.document.bytes = 1;
     }
@@ -486,6 +500,81 @@ fn ordinary_on_each_delay_weighted_windows_settle_without_certificate_bytes() {
         assert!(ordinary.exact_probabilistic.is_none());
         assert!(checked.exact_probabilistic.is_some());
     }
+}
+
+#[trace(
+    "FR-197-AC-3",
+    "FR-197-AC-4",
+    "FR-203-AC-42",
+    "FR-204-AC-57",
+    "FR-204-AC-59"
+)]
+#[test]
+fn ordinary_initial_delay_weighted_window_retains_both_rounded_bounds() {
+    use fsl_replay::{BoundsExploration, BoundsMethod, ExactBound, ExactOrBounds};
+
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits {
+        max_rational_bits: 1,
+        precision_bits: 4,
+        max_precision_bits: 4,
+        ..fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+    };
+    let world = |bound| {
+        let claim = format!(
+            "mean of (fraction holds(c.phase = 1) over [0, 3 ms] weighted by delay) {bound}"
+        );
+        on_each_window_world_for(&claim, "c.phase = 0")
+    };
+    // Immediate activation precedes send's 2 ms delay, so exactly 1 ms
+    // of the 3 ms window holds the predicate.
+    for bound in [">= 0.25", "<= 0.4"] {
+        let world = world(bound);
+        let (ordinary, _) = settle_with_window_limits(&world, EvidenceMode::Off, limits);
+        let TerminalValue::Proved {
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
+                    lower,
+                    upper: ExactBound::Finite(upper),
+                    method: BoundsMethod::BackwardInduction { precision_bits: 4 },
+                    exploration: BoundsExploration::Complete,
+                    entries,
+                    ..
+                },
+            certification: fsl_replay::Certification::Uncertified,
+        } = ordinary
+            .terminal()
+            .expect("ordinary terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{bound}: ordinary settlement {ordinary:?}");
+        };
+        assert_eq!(lower.value(), &ratio(5, 16));
+        assert_eq!(upper.value(), &ratio(3, 8));
+        let [entry] = entries.as_slice() else {
+            panic!("{bound}: expected the one activated root");
+        };
+        assert_eq!(entry.initial, 0);
+        assert!(entry.instance.is_some());
+        assert!(matches!(
+            &entry.value,
+            ExactOrBounds::Bounds { lower: lo, upper: ExactBound::Finite(hi) }
+                if lo == lower && hi == upper
+        ));
+        assert!(ordinary.exact_probabilistic.is_none());
+        assert_eq!(
+            exact_settled(&world, bound, EvidenceMode::Checked),
+            proved(ratio(1, 3))
+        );
+    }
+    let (straddling, _) =
+        settle_with_window_limits(&world("<= rational(1, 3)"), EvidenceMode::Off, limits);
+    assert!(!matches!(
+        straddling
+            .terminal()
+            .map(|terminal| terminal.value().native_value()),
+        Some(TerminalValue::Proved { .. })
+    ));
 }
 
 #[trace("TC-709", "FR-203-AC-42", "FR-204-AC-57")]
