@@ -49,6 +49,19 @@ pub enum TypedRootDiscovery<T> {
     New(StoreProductStateId, RootOrdinal, T),
 }
 
+/// A product-owned sidecar staged before C2 publication.
+///
+/// Implementations reserve every resource they need while being constructed;
+/// `commit` must be infallible so C2 can publish the same ID to the typed
+/// index, predecessor history, FIFO and product graph as one operation.
+pub trait PreparedProductCommit {
+    /// Value returned to the product caller after the shared ID is committed.
+    type Output;
+
+    /// Commit this already-staged sidecar under the C2-issued identity.
+    fn commit(self, id: StoreProductStateId) -> Self::Output;
+}
+
 impl StoreQueue {
     fn prepare(&mut self, index: usize) -> Result<PreparedFrontierPush, StoreError> {
         self.frontier
@@ -1127,11 +1140,32 @@ where
         mut equals_retained: impl FnMut(StoreProductStateId) -> bool,
         retain: impl FnOnce(StoreProductStateId, RootOrdinal) -> Result<T, StoreError>,
     ) -> Result<TypedRootDiscovery<T>, StoreError> {
+        let ordinal = self.begin_root_batch()?;
+        self.discover_root_branch_by_fingerprint(ordinal, fingerprint, equals_retained, retain)
+    }
+
+    /// Begin one source-root batch. Every product branch admitted from the
+    /// source root must use the returned ordinal, including branches that
+    /// deduplicate to an existing product identity.
+    pub fn begin_root_batch(&mut self) -> Result<RootOrdinal, StoreError> {
         let ordinal = RootOrdinal(self.next_root_ordinal);
         self.next_root_ordinal = self
             .next_root_ordinal
             .checked_add(1)
             .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+        Ok(ordinal)
+    }
+
+    /// Admit one typed product branch for a previously reserved source-root
+    /// ordinal. Repeated calls with the same ordinal represent distinct
+    /// product branches from one producer root, not additional source roots.
+    pub fn discover_root_branch_by_fingerprint<T>(
+        &mut self,
+        ordinal: RootOrdinal,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> bool,
+        retain: impl FnOnce(StoreProductStateId, RootOrdinal) -> Result<T, StoreError>,
+    ) -> Result<TypedRootDiscovery<T>, StoreError> {
         if let Some(id) = self.lookup_by_fingerprint(fingerprint, &mut equals_retained)? {
             return Ok(TypedRootDiscovery::Existing(id));
         }
@@ -1159,6 +1193,53 @@ where
             queue.commit(prepared);
         }
         Ok(TypedRootDiscovery::New(id, ordinal, staged))
+    }
+
+    /// Discover one root branch and commit its pre-reserved product sidecar
+    /// under the same C2-issued ID. The source-root ordinal is supplied by a
+    /// single preceding `begin_root_batch` call and can be shared by every
+    /// branch emitted from that source root.
+    pub fn discover_root_branch_prepared_by_fingerprint<P, E>(
+        &mut self,
+        ordinal: RootOrdinal,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        retain: impl FnOnce(StoreProductStateId, RootOrdinal) -> Result<P, ExactStoreError<E>>,
+    ) -> Result<TypedRootDiscovery<P::Output>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+        P: PreparedProductCommit,
+    {
+        if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
+            on_existing(id)?.commit(id);
+            return Ok(TypedRootDiscovery::Existing(id));
+        }
+        let index = self.backend.typed_len();
+        if index >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound).into());
+        }
+        let id = StoreProductStateId::new(self.owner, index);
+        self.backend
+            .reserve_typed_insert(fingerprint)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        let queued = self
+            .queue
+            .as_mut()
+            .map(|queue| queue.prepare(index))
+            .transpose()?;
+        let prepared = retain(id, ordinal)?;
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors.push(PredecessorRecord::Root(ordinal));
+        if let (Some(queue), Some(prepared_queue)) = (&mut self.queue, queued) {
+            queue.commit(prepared_queue);
+        }
+        let output = prepared.commit(id);
+        Ok(TypedRootDiscovery::New(id, ordinal, output))
     }
 
     /// Discover one checked successor. C2 authenticates the pinned parent and
@@ -1221,6 +1302,75 @@ where
             queue.commit(prepared);
         }
         Ok(TypedDiscovery::New(id, staged))
+    }
+
+    /// Discover one checked typed successor and commit its product-owned
+    /// sidecar only after C2 has reserved publication capacity. Existing
+    /// identities still run `on_existing`, allowing callers to stage every
+    /// requested ordered edge occurrence without retaining another state.
+    pub fn discover_step_prepared_by_fingerprint<P, E>(
+        &mut self,
+        fingerprint: u64,
+        parent: StoreProductStateId,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        retain: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+    ) -> Result<TypedDiscovery<P::Output>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+        P: PreparedProductCommit,
+    {
+        let parent_index = self.checked_parent_index(parent, parent_row, step)?;
+        if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
+            on_existing(id)?.commit(id);
+            return Ok(TypedDiscovery::Existing(id));
+        }
+        let index = self.backend.typed_len();
+        if index >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound).into());
+        }
+        let id = StoreProductStateId::new(self.owner, index);
+        self.backend
+            .reserve_typed_insert(fingerprint)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        self.predecessor_details.try_reserve(1).map_err(|_| {
+            StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+        })?;
+        let queued = self
+            .queue
+            .as_mut()
+            .map(|queue| queue.prepare(index))
+            .transpose()?;
+        let prepared = retain(id)?;
+        let predecessor = Predecessor {
+            owner: self.owner,
+            record: PredecessorRecord::Step {
+                parent: parent_index,
+                action: None,
+            },
+            details: Some(PredecessorDetails {
+                occurrence: step.occurrence(),
+                choice: step.choice(),
+                origin_delta: None,
+                permutation: None,
+            }),
+        };
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors.push(predecessor.record);
+        if let Some(details) = predecessor.details {
+            self.predecessor_details.push((index, details));
+        }
+        if let (Some(queue), Some(prepared_queue)) = (&mut self.queue, queued) {
+            queue.commit(prepared_queue);
+        }
+        let output = prepared.commit(id);
+        Ok(TypedDiscovery::New(id, output))
     }
 }
 
@@ -1971,6 +2121,75 @@ mod tests {
                 .unwrap(),
             Some(RootOrdinal(2))
         );
+    }
+
+    #[test]
+    fn typed_root_batch_shares_source_ordinal_and_commits_prepared_payloads() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CommitProbe(Arc<AtomicUsize>);
+
+        impl PreparedProductCommit for CommitProbe {
+            type Output = usize;
+
+            fn commit(self, _id: StoreProductStateId) -> Self::Output {
+                self.0.fetch_add(1, Ordering::SeqCst)
+            }
+        }
+
+        let commits = Arc::new(AtomicUsize::new(0));
+        let mut store = ExactStateStore::with_backend(4, MemoryBackend::<Vec<u8>>::new());
+        let source_ordinal = store.begin_root_batch().unwrap();
+        let TypedRootDiscovery::New(first, first_ordinal, first_commit) = store
+            .discover_root_branch_prepared_by_fingerprint(
+                source_ordinal,
+                101,
+                |_| Ok(false),
+                |_| -> Result<CommitProbe, ExactStoreError<Infallible>> {
+                    panic!("first root branch is new")
+                },
+                |_, ordinal| {
+                    assert_eq!(ordinal, source_ordinal);
+                    Ok(CommitProbe(Arc::clone(&commits)))
+                },
+            )
+            .unwrap()
+        else {
+            panic!("first branch must be new");
+        };
+        assert_eq!(first_ordinal, source_ordinal);
+        assert_eq!(first_commit, 0);
+
+        let TypedRootDiscovery::New(second, second_ordinal, second_commit) = store
+            .discover_root_branch_prepared_by_fingerprint(
+                source_ordinal,
+                202,
+                |_| Ok(false),
+                |_| -> Result<CommitProbe, ExactStoreError<Infallible>> {
+                    panic!("second root branch is new")
+                },
+                |_, ordinal| {
+                    assert_eq!(ordinal, source_ordinal);
+                    Ok(CommitProbe(Arc::clone(&commits)))
+                },
+            )
+            .unwrap()
+        else {
+            panic!("second branch must be new");
+        };
+        assert_eq!(second_ordinal, source_ordinal);
+        assert_eq!(second_commit, 1);
+        assert_eq!(first.index(), 0);
+        assert_eq!(second.index(), 1);
+        assert_eq!(commits.load(Ordering::SeqCst), 2);
+        for id in [first, second] {
+            assert_eq!(
+                store
+                    .with_predecessor(id, |view| view.root_ordinal())
+                    .unwrap(),
+                Some(source_ordinal)
+            );
+        }
     }
 
     struct FingerprintedKey {

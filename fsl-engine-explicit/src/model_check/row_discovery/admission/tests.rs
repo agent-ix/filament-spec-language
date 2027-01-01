@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    ActionKernel, ExpansionEvent, ExpansionScratch, RowLayout, SuccessorSink,
 };
 use fsl_eval::simulation::{
     test_route::with_ctx, ExpansionFailure, NativeParentOrdinal, TransitionSystem,
@@ -45,6 +45,60 @@ fn empty_composite_remainder_uses_the_same_exact_row_bytes() {
     })
     .unwrap();
     assert_eq!(visited.as_slice(), bytes);
+}
+
+#[test]
+#[trace("FR-1097-AC-7")]
+fn packed_row_lookup_and_retention_require_layout_issuance() {
+    let document = counter::document(false);
+    let source = format!(
+        "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+        counter::CONTRACT
+    );
+    let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("initial", &[("a", 0)])];
+    let subject = counter::subject(&package, &documents, initial, &["a"]);
+    with_ctx(|ctx| {
+        let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+        let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+        let relation = system
+            .borrowed_relation(&start, "Safe", ctx)
+            .unwrap()
+            .unwrap();
+        let layout = relation.packed_layout();
+        let rows = ProductRows::new(layout.clone());
+
+        relation
+            .with_admitted_root(&start, ctx, |root, _| {
+                let original = root.row();
+                assert_eq!(original.payload_count(), 0);
+                let raw = RowRef::try_from_bytes(original.bytes(), layout.row_schema()).unwrap();
+                assert!(!raw.issued_by_layout());
+                assert_eq!(rows.lookup(raw), Err(ModelRowError::InvalidSchema));
+                let denied: Result<Result<(), ()>, _> = rows.reserve_admitted(raw, |_| {
+                    panic!("an unissued row cannot enter the retention callback")
+                });
+                assert_eq!(denied, Err(ModelRowError::InvalidSchema));
+                assert!(rows.row_arenas.lock().unwrap().is_empty());
+                assert!(rows.arenas.lock().unwrap().is_empty());
+
+                let issued = layout.validate(raw.bytes()).unwrap();
+                assert!(issued.issued_by_layout());
+                assert!(std::ptr::eq(issued.bytes(), raw.bytes()));
+                assert_eq!(rows.lookup(issued), Ok(None));
+                let id = rows.intern_admitted(issued).unwrap();
+                assert_eq!(rows.lookup(issued), Ok(Some(id)));
+                assert_eq!(rows.lookup(raw), Err(ModelRowError::InvalidSchema));
+                rows.with_row(id, |retained| {
+                    assert!(retained.issued_by_layout());
+                    assert_eq!(retained.bytes(), issued.bytes());
+                })
+                .unwrap();
+                Ok(())
+            })
+            .unwrap();
+    });
 }
 
 struct RejectWrongVisit<'a, 'p, 'r, 's, 'm> {
