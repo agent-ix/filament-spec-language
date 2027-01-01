@@ -897,12 +897,30 @@ pub(super) struct RetainedOriginBinding {
 
 /// Origin custody for the novel positions of one C2 graph store.
 ///
-/// The store keeps this capability private and supplies the original token
-/// and exact row ID only after committing a novel position.
+/// The store keeps this capability private and stages custody with the
+/// original token and exact row ID as part of its miss transaction.
 pub struct RetainedOriginPublisher {
     relation: BorrowedRelationKey,
     identity: Arc<()>,
     next_ordinal: u128,
+}
+
+/// Origin custody staged for one new C2 position.
+///
+/// Dropping this loan releases the reservation without advancing the publisher.
+pub struct PreparedOriginReservation<'publisher> {
+    next_ordinal: &'publisher mut u128,
+    following_ordinal: u128,
+    origins: RetainedRowOrigins,
+}
+
+impl PreparedOriginReservation<'_> {
+    /// Attach this custody after successful C1 and C2 publication.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn commit(self) -> RetainedRowOrigins {
+        *self.next_ordinal = self.following_ordinal;
+        self.origins
+    }
 }
 
 impl RetainedOriginPublisher {
@@ -914,16 +932,16 @@ impl RetainedOriginPublisher {
         }
     }
 
-    /// Bind origin custody to this store's next committed position.
+    /// Prepare origin custody for this store's next committed position.
     ///
     /// A previously bound token is accepted only as an alias of the same
     /// committed row from an earlier position in this publisher.
     #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
-    pub fn publish_new(
+    pub fn prepare_new(
         &mut self,
         row_id: ModelRowId,
         mut origins: RetainedRowOrigins,
-    ) -> Result<RetainedRowOrigins, ExpansionFailure> {
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
         let broken = || ExpansionFailure::fault(super::model::BROKEN);
         if origins.relation != self.relation || !origins.authenticated {
             return Err(broken());
@@ -936,14 +954,17 @@ impl RetainedOriginPublisher {
                 return Err(broken());
             }
         }
-        let next = self.next_ordinal.checked_add(1).ok_or_else(broken)?;
+        let following_ordinal = self.next_ordinal.checked_add(1).ok_or_else(broken)?;
         origins.committed = Some(RetainedOriginBinding {
             publisher: Arc::clone(&self.identity),
             row: row_id,
             ordinal: NativeParentOrdinal(self.next_ordinal),
         });
-        self.next_ordinal = next;
-        Ok(origins)
+        Ok(PreparedOriginReservation {
+            next_ordinal: &mut self.next_ordinal,
+            following_ordinal,
+            origins,
+        })
     }
 
     pub(super) fn owns(

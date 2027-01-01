@@ -161,11 +161,11 @@ mod materialized_tests {
                             &publisher,
                         )
                         .is_err());
-                    let root_origins = publisher.publish_new(root, raw_origins.clone())?;
+                    let root_origins = publisher.prepare_new(root, raw_origins.clone())?.commit();
                     assert!(other_publisher
-                        .publish_new(root, root_origins.clone())
+                        .prepare_new(root, root_origins.clone())
                         .is_err());
-                    let other_origins = other_publisher.publish_new(root, raw_origins.clone())?;
+                    let other_origins = other_publisher.prepare_new(root, raw_origins)?.commit();
                     assert!(relation
                         .context_with_bound_origins(
                             root_ordinal,
@@ -201,8 +201,12 @@ mod materialized_tests {
                         &mut sink,
                     )?;
                     let (child, child_origins) = sink.retained.take().unwrap();
-                    assert!(publisher.publish_new(child, root_origins.clone()).is_err());
-                    let alias = publisher.publish_new(root, root_origins.clone())?;
+                    assert!(publisher.prepare_new(child, root_origins.clone()).is_err());
+                    {
+                        // Simulate a C2 refusal after the origin reservation.
+                        let _aborted = publisher.prepare_new(root, root_origins.clone())?;
+                    }
+                    let alias = publisher.prepare_new(root, root_origins.clone())?.commit();
                     assert!(std::sync::Arc::ptr_eq(
                         root_origins.origins.as_ref().unwrap(),
                         alias.origins.as_ref().unwrap(),
@@ -289,7 +293,7 @@ mod materialized_tests {
                         &mut rejected,
                     )?;
                     assert!(rejected.observed);
-                    let next = publisher.publish_new(root, alias)?;
+                    let next = publisher.prepare_new(root, alias)?.commit();
                     assert!(relation
                         .context_with_bound_origins(
                             NativeParentOrdinal(3),
@@ -331,7 +335,10 @@ mod materialized_tests {
             let snapshot = step.retain_observation()?;
             let unregistered = self.relation.retained_context(self.ordinal, &snapshot)?;
             assert_origin_read_refused(self.relation, &unregistered, eval);
-            let origins = self.publisher.publish_new(child, step.retain_origins()?)?;
+            let origins = self
+                .publisher
+                .prepare_new(child, step.retain_origins()?)?
+                .commit();
             self.retained = Some((child, origins));
             Ok(())
         }
@@ -363,7 +370,7 @@ mod materialized_tests {
             assert_origin_read_refused(self.relation, &successor, eval);
             assert!(self
                 .publisher
-                .publish_new(self.child, step.retain_origins()?)
+                .prepare_new(self.child, step.retain_origins()?)
                 .is_err());
             let retained = step.retain_observation()?;
             let parent = self
@@ -445,7 +452,9 @@ mod materialized_tests {
                     let mut arena = ModelRowArena::new();
                     let row_id = arena.intern(loan.row()).unwrap();
                     let mut publisher = relation.graph_origin_publisher().unwrap();
-                    let origins = publisher.publish_new(row_id, loan.retain_origins())?;
+                    let origins = publisher
+                        .prepare_new(row_id, loan.retain_origins())?
+                        .commit();
                     let parent = relation.context_with_bound_origins(
                         ordinal, &arena, row_id, &origins, &publisher,
                     )?;
