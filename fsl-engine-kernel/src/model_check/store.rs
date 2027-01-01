@@ -390,6 +390,19 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         Ok(())
     }
 
+    /// Finish the product frontier and make space for guard-only discovery
+    /// in the same exact owner. The caller enforces the sweep's distinct-key
+    /// bound before admission and supplies a separate key domain.
+    #[implements("FR-196-AC-21", "FR-203-AC-14")]
+    pub fn begin_guard_sweep(&mut self, additional: usize) -> Result<(), StoreError> {
+        if self.queued_at(0)?.is_some() {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
+        self.finish_queue()?;
+        self.max_states = self.backend.len().saturating_add(additional);
+        Ok(())
+    }
+
     /// Give the C2 store ownership of its FIFO publication queue.
     pub fn start_queue(&mut self, memory_ceiling_bytes: Option<u64>) {
         self.queue = Some(StoreQueue {
