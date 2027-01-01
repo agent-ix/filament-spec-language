@@ -436,8 +436,9 @@ impl<'s, 'a> Bounded<'s, 'a> {
         }
     }
     fn encode_node(&self, node: usize) -> Result<Vec<u8>, ModelKeyError> {
-        self.scope
-            .canonical(|writer| write_arena(self.scope, &self.nodes, node, writer))
+        self.scope.canonical_using(true, |writer| {
+            write_arena_using(self.scope, &self.nodes, node, writer, true)
+        })
     }
     #[implements("FR-120-AC-42")]
     fn finish_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {
