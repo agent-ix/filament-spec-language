@@ -1,0 +1,13 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile ev = "filament.temporal.event-position.false-extension/v1";
+model M = "test/qsl-5100-stationary";
+
+pre Healthy using v on M::Node::first { self.at = 0 }
+post Tick using v on M::Node::first { self.at = dest }
+random Node::first(dest) ~ { 0: 9999999, 1: 1 };
+workload Even on M { weight Node::first = 1; }
+
+probabilistic NoFault using ev on M over (n: M::Node) under Even on origin {
+  probability >= rational(999,1000) [ always[0,1000] holds(n.at = 0) ]
+}
