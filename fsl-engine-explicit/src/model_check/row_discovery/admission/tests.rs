@@ -118,7 +118,11 @@ impl ExactKeyBackend<Key> for FailingInsert {
         fingerprint: u64,
         equals_retained: impl FnMut(usize) -> Result<bool, E>,
     ) -> Result<Option<usize>, fsl_eval_kernel::exact_key_index::ExactKeyProbeError<E>> {
-        self.keys.lookup_by(fingerprint, equals_retained)
+        <MemoryBackend<Key> as ExactKeyBackend<Key>>::lookup_by::<E>(
+            &self.keys,
+            fingerprint,
+            equals_retained,
+        )
     }
 
     fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError> {
