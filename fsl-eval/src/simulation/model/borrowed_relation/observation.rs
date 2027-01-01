@@ -441,10 +441,16 @@ mod materialized_tests {
                         Ok::<_, ExpansionFailure>(())
                     })?;
 
-                    let ordinal = NativeParentOrdinal(7);
-                    let row = loan.row();
+                    let ordinal = NativeParentOrdinal(0);
+                    let mut arena = ModelRowArena::new();
+                    let row_id = arena.intern(loan.row()).unwrap();
+                    let mut publisher = relation.graph_origin_publisher().unwrap();
+                    let origins = publisher.publish_new(row_id, loan.retain_origins())?;
+                    let parent = relation.context_with_bound_origins(
+                        ordinal, &arena, row_id, &origins, &publisher,
+                    )?;
+                    let row = parent.pre_state().unwrap();
                     assert_eq!(row.payload_count(), 2);
-                    let parent = relation.context(ordinal, row)?;
                     relation.with_materialized_observation(&parent, eval, |state, _| {
                         assert!(state.anchor().is_none());
                         assert!(!state.admitted_by(&system.observation_owner));
