@@ -34,14 +34,18 @@ struct StoreQueue {
 /// published only after the shared exact index and predecessor commit.
 #[derive(Debug)]
 pub enum TypedDiscovery<T> {
+    /// The full external identity matched this already-retained C2 state.
     Existing(StoreProductStateId),
+    /// A new state was indexed; `T` is the caller's staged payload token.
     New(StoreProductStateId, T),
 }
 
 /// Result of typed source-root admission, including its source ordinal.
 #[derive(Debug)]
 pub enum TypedRootDiscovery<T> {
+    /// The full external identity matched this already-retained C2 state.
     Existing(StoreProductStateId),
+    /// A new root was indexed with this source ordinal and staged payload.
     New(StoreProductStateId, RootOrdinal, T),
 }
 
@@ -1099,6 +1103,8 @@ impl<K, B> ExactStateStore<K, B>
 where
     B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
 {
+    /// Probe a typed fingerprint and let the caller compare the complete
+    /// retained identity. Fingerprints only select candidates.
     pub fn lookup_by_fingerprint(
         &self,
         fingerprint: u64,
@@ -1112,6 +1118,9 @@ where
             .map_err(exact_key_error_to_store)
     }
 
+    /// Discover one source root. Its ordinal advances for each source root,
+    /// including exact hits. `retain` runs only after an exact miss and must
+    /// return a rollback-safe staged payload.
     pub fn discover_root_by_fingerprint<T>(
         &mut self,
         fingerprint: u64,
@@ -1152,6 +1161,10 @@ where
         Ok(TypedRootDiscovery::New(id, ordinal, staged))
     }
 
+    /// Discover one checked successor. C2 authenticates the pinned parent and
+    /// StepRef before lookup, and retains its canonical occurrence/choice in
+    /// the first predecessor. The staged payload is committed by the caller
+    /// only after this method returns `New`.
     pub fn discover_step_by_fingerprint<T>(
         &mut self,
         fingerprint: u64,
