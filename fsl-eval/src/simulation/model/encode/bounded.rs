@@ -1367,6 +1367,18 @@ pub(in crate::simulation::model) fn write_row_key<S: Sink + ?Sized>(
     })
 }
 
+/// Stream a checked transition identity without buffering the ordered document.
+pub(in crate::simulation::model) fn write_transition_key<S: Sink + ?Sized>(
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+    identity: IdentityLimits,
+    ctx: &crate::context::EvalContext<'_>,
+    output: &mut S,
+) -> Result<(), ModelKeyError> {
+    let scope = Scope::admitted(identity, ctx);
+    scope.poll()?;
+    scope.canonical_to(output, true, |writer| transition.encode_into(writer))
+}
+
 #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
 pub(in crate::simulation::model) fn row_key_bytes(
     system: &super::super::ModelSystem<'_>,

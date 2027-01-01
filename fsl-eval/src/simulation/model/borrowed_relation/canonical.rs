@@ -14,6 +14,7 @@ use super::{stop, BorrowedRelation, EvalContext, ExpansionFailure, RowRef};
 
 use filament_canonical::{Error, Sink};
 use filament_exact::{length_amount, StorageLease};
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::exact_key_index::{ExactKeyAccessError, ExactKeyView};
 
 /// Segmented canonical row-key output from one prepared borrowed relation.
@@ -207,6 +208,24 @@ impl BorrowedRelation<'_, '_> {
         Ok(output.written)
     }
 
+    /// Copy one range of a checked transition's canonical identity for ordering.
+    pub(super) fn write_transition_key_fragment(
+        &self,
+        transition: &ModelTransition,
+        ctx: &EvalContext<'_>,
+        start: usize,
+        bytes: &mut [u8],
+    ) -> Result<usize, ExpansionFailure> {
+        let mut output = KeyFragment {
+            bytes,
+            skip: start,
+            written: 0,
+        };
+        bounded::write_transition_key(transition, self.system.identity_limits(), ctx, &mut output)
+            .map_err(|error| expansion_failure(error.into()))?;
+        Ok(output.written)
+    }
+
     /// Project a producer row into a segmented exact-key view for C2 lookup.
     /// The same canonical writer supplies every byte; no contiguous key is
     /// assembled until the exact store reports a miss.
@@ -342,6 +361,35 @@ mod tests {
         };
         fragment.write_bytes(b"123").expect("offset past key");
         assert_eq!(fragment.written, 0);
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-101-AC-1")]
+    fn transition_key_fragments_match_shared_canonical_encoding() {
+        let identity = super::super::super::identity_limits();
+        let transition = ModelTransition::new(
+            r#"{"node":"step","package":"test"}"#.to_owned(),
+            Some(r#"{"id":"a","type":"Cell"}"#.to_owned()),
+            vec![r#"[1,{"value":"λ"}]"#.to_owned()],
+            filament_canonical::Limits::new(identity.input_bytes),
+        )
+        .expect("checked identity texts");
+        let expected = crate::simulation::key::canonical_bytes(&transition, identity)
+            .expect("canonical transition key");
+        crate::simulation::test_route::with_ctx(|eval| {
+            for start in (0..=expected.len()).step_by(7) {
+                let mut bytes = [0; 7];
+                let mut fragment = KeyFragment {
+                    bytes: &mut bytes,
+                    skip: start,
+                    written: 0,
+                };
+                bounded::write_transition_key(&transition, identity, eval, &mut fragment)
+                    .expect("bounded transition fragment");
+                let end = (start + bytes.len()).min(expected.len());
+                assert_eq!(&bytes[..end - start], &expected[start..end]);
+            }
+        });
     }
 
     #[test]
