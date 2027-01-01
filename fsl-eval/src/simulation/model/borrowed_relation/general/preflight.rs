@@ -418,8 +418,10 @@ impl StagedStep {
         let step = &**staged;
         let label = step.label(relation)?;
         let action = label.action;
-        let post_state = step.post_row(parent)?;
         let layout = &*relation.layout;
+        let post_state = layout
+            .canonical_row_view(step.post_row(parent)?)
+            .map_err(read_failure)?;
         let loans = try_collect(
             step.arguments
                 .iter()
