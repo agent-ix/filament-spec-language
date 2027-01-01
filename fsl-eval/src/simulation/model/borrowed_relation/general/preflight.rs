@@ -392,6 +392,7 @@ impl StagedStep {
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let step = &**staged;
         let action = relation.general.action_at(step.binding)?;
         let post = step

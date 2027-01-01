@@ -485,7 +485,7 @@ fn integer_frame_fixture(bound: i64, post: &str) -> World {
 
 #[test]
 #[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
-fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
+fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choice() {
     let package = "test/lowered-edge-order";
     let digit = format!("ix://{package}/Digit");
     let fixture = World::new(&Model {
@@ -539,7 +539,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
                 return Ok(());
             }
             assert!(!self.replayed);
-            assert!(step.prepared.is_none());
+            assert!(step.prepared.is_some());
             let relation = self.capture.relation;
             let mut selected = RecordingSink {
                 relation,
