@@ -53,9 +53,14 @@ impl<'a> Scope<'a> {
         self.admission.poll()
     }
 
-    /// Make room for `extra` more entries, reserving their bytes first.
+    /// Grow collection buffers amortized across the projection.
     #[implements("FR-226-AC-13")]
     fn reserve<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
+        if values.try_reserve(extra).is_ok() {
+            return Ok(());
+        }
+        // A larger capacity can fail even when the requested entries fit.
+        // Keep the same exact reservation and typed error in that case.
         self.admission.grow(values, extra)
     }
 
@@ -301,6 +306,7 @@ fn write_arena_using<S: Sink + ?Sized>(
     let refuse = |error| scope.refuse(error);
     let unsupported = |what| scope.refuse(ModelKeyError::Unsupported(what));
     let mut pending = Vec::new();
+    let mut ordered_members: Vec<&ArenaMember> = Vec::new();
     scope.reserve(&mut pending, 1).map_err(refuse)?;
     pending.push(Emit::Node(root));
     let mut work = 0_u64;
@@ -331,7 +337,7 @@ fn write_arena_using<S: Sink + ?Sized>(
                         scope.reserve(&mut pending, extra).map_err(refuse)?;
                         pending.push(Emit::EndObject);
                         if ordered {
-                            let mut ordered_members: Vec<&ArenaMember> = Vec::new();
+                            ordered_members.clear();
                             scope
                                 .reserve(&mut ordered_members, members.len())
                                 .map_err(refuse)?;
@@ -358,7 +364,7 @@ fn write_arena_using<S: Sink + ?Sized>(
                                     next -= 1;
                                 }
                             }
-                            for member in ordered_members.into_iter().rev() {
+                            for member in ordered_members.iter().rev() {
                                 pending.push(Emit::Node(member.node));
                                 pending.push(Emit::Name(
                                     member.name.ok_or_else(|| unsupported("object member"))?,
@@ -1432,19 +1438,20 @@ impl KeyChunks<'_, '_> {
         while !bytes.is_empty() {
             self.scope.poll()?;
             if self.parts.last().is_none_or(|part| part.len() == 4096) {
-                self.parts.try_reserve(1).map_err(|_| {
-                    EncodingRefusal::Allocation {
+                self.parts
+                    .try_reserve(1)
+                    .map_err(|_| EncodingRefusal::Allocation {
                         requested: (self.parts.len() + 1)
                             .saturating_mul(std::mem::size_of::<Vec<u8>>()),
-                    }
-                })?;
+                    })?;
                 self.parts.push(Vec::new());
             }
             let part = self.parts.last_mut().ok_or(ModelKeyError::SizeOverflow)?;
             let count = bytes.len().min(4096 - part.len());
-            part.try_reserve(count).map_err(|_| EncodingRefusal::Allocation {
-                requested: part.len().saturating_add(count),
-            })?;
+            part.try_reserve(count)
+                .map_err(|_| EncodingRefusal::Allocation {
+                    requested: part.len().saturating_add(count),
+                })?;
             part.extend_from_slice(&bytes[..count]);
             bytes = &bytes[count..];
         }
