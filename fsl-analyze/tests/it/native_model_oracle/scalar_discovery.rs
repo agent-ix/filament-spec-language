@@ -10,7 +10,7 @@ use fsl_engine_kernel::model_check::{
 use fsl_eval::simulation::{
     model::{
         native_ir::{NativeRank, NativeRowOrdinal},
-        BorrowedRelation, ModelFinding, ModelSimState, ModelSystem,
+        BorrowedRelation, CompletedDelivery, ModelFinding, ModelSimState, ModelSystem,
     },
     runtime_contract::{
         ActionKernel, ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext,
@@ -354,12 +354,14 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
         prepared
             .prepare_invariant(initial, &mut eval, &mut PreparationMeter)
             .unwrap();
+        assert_eq!(exact.completed_delivery(), None);
+        assert_eq!(prepared.completed_delivery(), None);
 
         let mut captures = Vec::new();
-        for (relation, observes_disabled, execution) in [
-            (&exact, false, (false, false)),
-            (&prepared, false, (false, true)),
-            (&prepared, true, (true, true)),
+        for (relation, observes_disabled, execution, (direct, staged)) in [
+            (&exact, false, (false, false), (false, true)),
+            (&prepared, false, (false, true), (true, false)),
+            (&prepared, true, (true, true), (true, true)),
         ] {
             if observes_disabled && (left, right) != (2, 2) {
                 continue;
@@ -370,6 +372,15 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
                 relation.packed_action_execution(),
                 execution,
                 "initial jug ({left}, {right}), observes disabled {observes_disabled}",
+            );
+            assert_eq!(
+                relation.completed_delivery(),
+                Some(CompletedDelivery {
+                    direct,
+                    staged,
+                    row_stride_bytes: relation.root().row_view().unwrap().bytes().len(),
+                    row_bits: relation.packed_layout().row_schema().bit_len(),
+                }),
             );
             assert_eq!(
                 summary.candidates, candidates,

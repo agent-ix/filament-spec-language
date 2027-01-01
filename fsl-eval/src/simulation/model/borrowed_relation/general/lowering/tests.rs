@@ -733,6 +733,7 @@ fn lowered_action_lends_the_first_edge_under_a_small_builder() {
         ),
         "the first enabled edge must reach the sink: {failure:?}"
     );
+    assert_eq!(relation.completed_delivery(), None);
 }
 
 #[test]

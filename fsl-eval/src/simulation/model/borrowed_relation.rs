@@ -10,6 +10,7 @@ pub use canonical::CanonicalKeyProjection;
 pub mod compiled_rows;
 mod conditions;
 mod general;
+pub use general::CompletedDelivery;
 pub(in crate::simulation) use general::{FrameArmWorkspace, StagedStep};
 mod membership;
 mod observation;

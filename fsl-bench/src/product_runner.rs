@@ -111,6 +111,9 @@ pub struct ProductRouteEvidence {
     pub result_cause: Option<Value>,
     /// Executed class from the terminal Driver route observation, or `not_exposed`.
     pub execution_class: ProductExecutionClass,
+    /// Ordered-discovery probe details supplied by the terminal Driver observation.
+    #[serde(default)]
+    pub ordered_discovery: Option<ProductOrderedDiscoveryEvidence>,
     /// Product-reported predicate method; certificate identity is not a route signal.
     pub predicate_method: Option<String>,
     /// Number of distinct states discovered, when the route reports it.
@@ -119,6 +122,66 @@ pub struct ProductRouteEvidence {
     pub transitions: Option<u64>,
     /// Typed refusal details when the requested route did not execute.
     pub typed_decline: Option<ProductRouteDecline>,
+}
+
+/// Per-item evidence emitted by the ordered-discovery producer probe.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProductOrderedDiscoveryEvidence {
+    /// Whether scalar-specialized iteration was selected.
+    pub scalar_specialized: Option<bool>,
+    /// Whether completed rows were delivered directly.
+    pub direct: Option<bool>,
+    /// Whether completed rows were delivered through staging.
+    pub staged: Option<bool>,
+    /// Delivery mode reported by the producer (`direct`, `staged`, or `mixed`).
+    pub delivery: Option<ProductOrderedDelivery>,
+    /// Stride of a completed relation row in bytes.
+    pub row_stride_bytes: Option<u64>,
+    /// Number of meaningful bits in a completed relation row.
+    pub row_bits: Option<u64>,
+    /// Product identity reported by the producer.
+    pub product: Option<ProductOrderedProduct>,
+    /// State-store mode reported by the producer.
+    pub storage: Option<ProductOrderedStorage>,
+    /// Worker count reported by the producer.
+    pub workers: Option<u64>,
+    /// Number of discovered states reported by the producer.
+    pub states: Option<u64>,
+    /// Number of discovered positions reported by the producer.
+    pub positions: Option<u64>,
+    /// Number of discovered transitions reported by the producer.
+    pub transitions: Option<u64>,
+}
+
+/// Delivery path reported by the ordered-discovery probe.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductOrderedDelivery {
+    /// Rows were consumed directly from the producer.
+    Direct,
+    /// Rows were staged before consumption.
+    Staged,
+    /// Both direct and staged delivery occurred.
+    Mixed,
+}
+
+/// Product identity reported by the ordered-discovery probe.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductOrderedProduct {
+    /// The model-row product was used.
+    ModelRow,
+}
+
+/// Storage mode reported by the ordered-discovery probe.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductOrderedStorage {
+    /// All states remained in memory.
+    Memory,
+    /// The run used storage configured to spill when needed.
+    SpillCapable,
 }
 
 /// Public execution class, or the explicit absence of enough route evidence.
@@ -1151,6 +1214,27 @@ fn product_route_evidence(
                         ProductExecutionClass::NotExposed
                     }
                 });
+            let ordered_discovery = observation
+                .and_then(|route| route.ordered_discovery.as_ref())
+                .map(|probe| ProductOrderedDiscoveryEvidence {
+                    scalar_specialized: probe.scalar_specialized,
+                    direct: probe.direct,
+                    staged: probe.staged,
+                    delivery: match (probe.direct, probe.staged) {
+                        (Some(true), Some(true)) => Some(ProductOrderedDelivery::Mixed),
+                        (Some(true), Some(false)) => Some(ProductOrderedDelivery::Direct),
+                        (Some(false), Some(true)) => Some(ProductOrderedDelivery::Staged),
+                        _ => None,
+                    },
+                    row_stride_bytes: probe.row_stride_bytes,
+                    row_bits: probe.row_bits,
+                    product: probe.product.clone(),
+                    storage: probe.storage.clone(),
+                    workers: probe.workers,
+                    states: probe.states,
+                    positions: probe.positions,
+                    transitions: probe.transitions,
+                });
             if observation.is_some_and(|observed| observed.backend != backend) {
                 typed_decline.get_or_insert_with(|| ProductRouteDecline {
                     code: Some("route_outcome_mismatch".to_owned()),
@@ -1189,6 +1273,7 @@ fn product_route_evidence(
                 exploration_method,
                 result_cause: item["record"].get("cause").cloned(),
                 execution_class,
+                ordered_discovery,
                 predicate_method: item["route"]["predicate_method"]
                     .as_str()
                     .or_else(|| item["execution"]["predicate_method"].as_str())
@@ -1212,6 +1297,7 @@ fn product_route_evidence(
             exploration_method: None,
             result_cause: None,
             execution_class: ProductExecutionClass::NotRun,
+            ordered_discovery: None,
             predicate_method: None,
             discovered_states: None,
             transitions: None,
@@ -1255,6 +1341,7 @@ fn not_run_route_evidence(
         exploration_method: None,
         result_cause: None,
         execution_class: ProductExecutionClass::NotRun,
+        ordered_discovery: None,
         predicate_method: None,
         discovered_states: None,
         transitions: None,

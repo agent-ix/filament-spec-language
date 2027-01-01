@@ -42,9 +42,13 @@ use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSema
 use ix_trace_rs::implements;
 
 use super::super::native_prepare::{NativePreparationError, PreparationMeter};
+use super::super::ordered_frontier::{self, OrderedProducer, PendingState};
+#[cfg(feature = "engine-probe")]
+use super::super::probe::{
+    self, OrderedDiscoveryCounts, OrderedDiscoveryProduct, OrderedDiscoveryStorage,
+};
 use super::super::row_discovery::{DiscoveryError, ProductDiscoveryStore};
 use super::super::{ModelDiscoveryHistory, ModelWitnessError};
-use super::ordered_frontier::{self, OrderedProducer, PendingState};
 use super::ordered_witness::{self, OrderedWitnessError};
 use super::{
     fault, initial_admission_stats, model_expansion_outcome, model_initial_refusal,
@@ -350,6 +354,8 @@ fn witness_error(error: OrderedWitnessError<ModelWitnessError>) -> ModelWitnessE
 struct DiscoveryRun {
     exit: DiscoveryExit,
     stats: RunStats,
+    #[cfg(feature = "engine-probe")]
+    positions: Option<u64>,
 }
 
 impl DiscoveryRun {
@@ -799,23 +805,14 @@ impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
             };
         }
         #[cfg(feature = "engine-probe")]
-        if let Some(positions) = self
+        let positions = self
             .positions
-            .filter(|_| matches!(exit, DiscoveryExit::Exhausted))
-        {
-            let (staged, direct) = self.relation.packed_action_execution();
-            super::super::probe::ordered_discovery_completed(
-                super::super::probe::OrderedDiscoveryCounts {
-                    scalar_specialized: staged || direct,
-                    states: self.stats.product_states,
-                    positions,
-                    transitions: self.stats.product_edges,
-                },
-            );
-        }
+            .filter(|_| matches!(exit, DiscoveryExit::Exhausted));
         Ok(DiscoveryRun {
             exit,
             stats: self.stats,
+            #[cfg(feature = "engine-probe")]
+            positions,
         })
     }
 }
@@ -844,7 +841,7 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
         level_end: 0,
         horizon_cut: false,
         #[cfg(feature = "engine-probe")]
-        positions: super::super::probe::ordered_discovery_requested().then_some(0),
+        positions: probe::ordered_discovery_requested().then_some(0),
     };
     ordered_frontier::explore(&mut producer, ctx)?;
     producer.into_run(ctx)
@@ -861,6 +858,7 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     native_meter: &mut PreparationMeter<'_>,
     retained: &Budget,
     execution_class: &mut Option<ExecutedRouteClass>,
+    #[cfg(feature = "engine-probe")] request_index: Option<u64>,
     ctx: &mut EvalContext<'_>,
     materialized: impl FnOnce() -> Run<'r, 'capture, ModelSystem<'a>>,
 ) -> Result<(ModelCheckOutcome, Option<RunSettlementBinding<'a>>), ModelCheckRefusal> {
@@ -884,6 +882,8 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
                 )),
                 native_meter,
                 execution_class,
+                #[cfg(feature = "engine-probe")]
+                probe::generic_fixed_stride_requested(request_index),
                 ctx,
             )? {
                 let outcome = match outcome {
@@ -1008,6 +1008,7 @@ fn decide_borrowed_invariant<'a>(
     retained_limit: u64,
     native_meter: &mut PreparationMeter<'_>,
     execution_class: &mut Option<ExecutedRouteClass>,
+    #[cfg(feature = "engine-probe")] force_generic_fixed_stride: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(ModelCheckOutcome, RunSettlementBinding<'a>)>, ModelCheckRefusal> {
     let discovered = Cell::new(0);
@@ -1074,9 +1075,14 @@ fn decide_borrowed_invariant<'a>(
         }
     };
     if compiled {
-        relation
-            .prepare_invariant(&roots.first, ctx, native_meter)
-            .map_err(|error| invariant_preparation_refusal(error, native_meter))?;
+        prepare_invariant_relation(
+            &mut relation,
+            &roots.first,
+            ctx,
+            native_meter,
+            #[cfg(feature = "engine-probe")]
+            force_generic_fixed_stride,
+        )?;
     }
     let outcome = if let Some(ceiling) = spill {
         if Resident::minimum()
@@ -1111,6 +1117,8 @@ fn decide_borrowed_invariant<'a>(
             max_depth,
             claim,
             execution_class,
+            #[cfg(feature = "engine-probe")]
+            OrderedDiscoveryStorage::SpillCapable,
             ctx,
         )
     } else {
@@ -1125,10 +1133,34 @@ fn decide_borrowed_invariant<'a>(
             max_depth,
             claim,
             execution_class,
+            #[cfg(feature = "engine-probe")]
+            OrderedDiscoveryStorage::Memory,
             ctx,
         )
     }?;
     Ok(Some(outcome))
+}
+
+fn prepare_invariant_relation(
+    relation: &mut BorrowedRelation<'_, '_>,
+    first_root: &ModelSimState,
+    ctx: &mut EvalContext<'_>,
+    meter: &mut PreparationMeter<'_>,
+    #[cfg(feature = "engine-probe")] force_generic_fixed_stride: bool,
+) -> Result<(), ModelCheckRefusal> {
+    #[cfg(feature = "engine-probe")]
+    if force_generic_fixed_stride {
+        return relation.compile(meter).map(|_| ()).map_err(|error| {
+            invariant_preparation_refusal(
+                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error)),
+                meter,
+            )
+        });
+    }
+    relation
+        .prepare_invariant(first_root, ctx, meter)
+        .map(|_| ())
+        .map_err(|error| invariant_preparation_refusal(error, meter))
 }
 
 fn invariant_preparation_refusal(
@@ -1173,6 +1205,7 @@ fn settle_rows<
     max_depth: Option<usize>,
     claim: CheckItem<'a>,
     execution_class: &mut Option<ExecutedRouteClass>,
+    #[cfg(feature = "engine-probe")] storage: OrderedDiscoveryStorage,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelCheckRefusal> {
     let search = search(
@@ -1194,6 +1227,32 @@ fn settle_rows<
             },
         );
     }
+    #[cfg(feature = "engine-probe")]
+    let observed = search.as_ref().ok().and_then(|run| {
+        let positions = run.positions?;
+        let completed = relation.completed_delivery();
+        let (row_stride_bytes, row_bits) = completed.as_ref().map_or_else(
+            || {
+                let layout = relation.packed_layout();
+                (layout.packed_row_bytes(), layout.row_schema().bit_len())
+            },
+            |summary| (summary.row_stride_bytes, summary.row_bits),
+        );
+        let (packed_staged, packed_direct) = relation.packed_action_execution();
+        Some(OrderedDiscoveryCounts {
+            scalar_specialized: packed_staged || packed_direct,
+            direct: completed.as_ref().map(|summary| summary.direct),
+            staged: completed.as_ref().map(|summary| summary.staged),
+            row_stride_bytes,
+            row_bits,
+            product: OrderedDiscoveryProduct::ModelRow,
+            storage,
+            workers: 1,
+            states: run.stats.product_states,
+            positions,
+            transitions: run.stats.product_edges,
+        })
+    });
     let outcome = search.and_then(|run| {
         run.bind(claim, system, ctx, relation, &adapter)
             .map_err(witness_refusal)
@@ -1201,6 +1260,10 @@ fn settle_rows<
     let close = adapter.close().map_err(product_store_error);
     let outcome = outcome?;
     close?;
+    #[cfg(feature = "engine-probe")]
+    if let Some(counts) = observed {
+        probe::ordered_discovery_completed(counts);
+    }
     Ok(outcome)
 }
 

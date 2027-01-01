@@ -1,9468 +1,3023 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//! The `analyze` operation (FR-281, ADR-029 OP-2): decide claims over every
-//! behaviour of a model with the layer-A engines, route each item to an
-//! engine by the engines' published manifests, and settle each result as one
-//! FR-331 terminal record.
-//!
-//! [`analyze`] owns the operation, not the engines: each [`Engine`] is its
-//! manifest ([`crate::model_check::manifest`], [`crate::statistical::manifest`])
-//! and each item is the work an engine runs ([`AnalyzeItem`]). Routing reads
-//! only the manifests, through FR-288's descriptor and `fsl-route`'s
-//! registry; an item whose claim kind no engine advertises settles
-//! `unsupported`, naming the kind.
-//!
-//! AnalysisSettlement is the engine's own layer-6 map, never `analyze`'s opinion of
-//! an engine's evidence: EN-1's results settle through `settle_model_check`
-//! (its certificate checker and counterexample replay), EN-4's through
-//! `check_statistical` and FR-192's map, and EN-5's through its solver,
-//! qualified certificate checker and FR-203's map. The FR-280 provider
-//! entry uses these same adapters, so `analyze` and the entry write one
-//! record for one item. The item adapters ([`model_item`],
-//! [`statistical_item`], [`exact_probabilistic_item`]) are the only
-//! constructors of an engine's work, so no caller can hand `analyze` a
-//! pre-built verdict, a checker or a replay outcome.
-//!
-//! `analyze` does not negotiate and reads no manifest to route: the caller
-//! settles each item's [`RouteDisposition`] (CG's `negotiate_*`) and `analyze` runs
-//! a `Supported` item on that one candidate and settles any other disposition
-//! as it is, without running an engine. Every item has a record, so no
-//! refusal ends the request: an engine refusal that its settlement map gives
-//! no terminal record is settled by the FR-281 "Engine refusals" table.
-//!
-//! A cancelled [`Cancel`] settles every item that would run `incomplete`,
-//! with the cancellation cause kept.
-
-pub(crate) use fsl_engine_kernel::analyze::accounting;
-test_support_public!(pub(crate), mod settlement;);
-mod clause_item;
-pub(crate) const DEFAULT_CLAUSE_MAX_CANDIDATES: u64 = clause_item::DEFAULT_MAX_CANDIDATES;
-mod derived_item;
-pub(crate) mod diagnostics;
-mod digital_item;
-pub mod document;
-mod exact;
-mod finite_hyper_item;
-mod hybrid_item;
-mod hybrid_process;
-mod hyper_route;
-pub(crate) mod instance_records;
-mod invariant_item;
-pub(crate) mod items;
-mod package_hyper;
-pub(crate) mod protocol_item;
-mod reduction_item;
-pub(crate) mod reference_output;
-pub(crate) mod refinement_item;
-pub(crate) mod request;
-pub(crate) use request::dependency_packages;
-pub use request::AssessmentMode;
-mod schedule_item;
-mod settle_frames;
-use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, terminal_by};
-mod task_product_item;
-pub use task_product_item::TaskProductReport;
-mod operation_contract_item;
-
-// Type-check the C6 join without installing an execution route. The
-// discovery owner remains borrowed until the concrete prefix is lifted.
-#[cfg(test)]
-mod runtime_contract {
-    use super::{EngineReport, ModelCheckRecord, TemporalCounterexample};
-    use fsl_engine_kernel::model_check::graph::ProductStateId;
-    use fsl_replay_base::model_check::{
-        counterexample::{DiscoveryHistory, WitnessEnd, WitnessSelection},
-        outcome::{BoundRuntimeOutcome, RuntimeOutcome},
-    };
-    use ix_trace_rs::trace;
-
-    struct History;
-
-    impl DiscoveryHistory for History {
-        type State = ProductStateId;
-        type Edge = std::convert::Infallible;
-        type Error = std::io::Error;
-
-        fn validate_end(
-            &self,
-            _: &WitnessSelection<Self::State, Self::Edge>,
-        ) -> Result<(), Self::Error> {
-            Err(std::io::ErrorKind::InvalidData.into())
-        }
-
-        fn reconstruct(_: WitnessEnd<'_, Self>) -> Result<TemporalCounterexample, Self::Error> {
-            Err(std::io::ErrorKind::InvalidData.into())
-        }
-    }
-
-    // Only the concrete engine can publish its own subject/claim/result bundle.
-    enum CheckedResult {}
-    impl BoundRuntimeOutcome for CheckedResult {
-        type Subject = fsl_eval::model_subject::ModelSubject<'static>;
-        type Claim = fsl_replay_base::model_check::item::ModelCheckItem<'static>;
-
-        fn subject(&self) -> &Self::Subject {
-            match *self {}
-        }
-        fn claim(&self) -> &Self::Claim {
-            match *self {}
-        }
-        fn outcome(&self) -> &RuntimeOutcome {
-            match *self {}
-        }
-    }
-
-    struct Settlement;
-
-    impl fsl_replay::RuntimeSettlement for Settlement {
-        type BoundOutcome = CheckedResult;
-        type Record = Box<ModelCheckRecord>;
-        type Error = fsl_replay::ModelCheckSettlementError;
-
-        fn settle(
-            &mut self,
-            _: Self::BoundOutcome,
-            _: fsl_foundation::evidence::EvidenceMode,
-        ) -> Result<Self::Record, Self::Error> {
-            unreachable!("compile-only settlement adapter")
-        }
-    }
-
-    #[test]
-    #[trace("FR-127-AC-22")]
-    fn settlement_and_history_types_join_at_the_analyzer() {
-        fn bind<H, S>(_: &H, _: &mut S)
-        where
-            H: DiscoveryHistory<State = ProductStateId>,
-            S: fsl_replay::RuntimeSettlement<Record = Box<ModelCheckRecord>>,
-        {
-            let _compose: fn(Box<ModelCheckRecord>) -> EngineReport = EngineReport::Model;
-        }
-        bind(&History, &mut Settlement);
-    }
-}
-pub(crate) mod package_input;
-pub(crate) use operation_contract_item::read_item as read_contract_item;
-pub(crate) mod simulation_item;
-mod state_graph_item;
-mod timed_item;
-mod value_validity_item;
-pub(crate) use request::{analyze_bound, AnalyzeExecution};
-
-pub use fsl_replay_base::source_provision::SourceProvision;
-pub use request::{
-    analyze, analyze_with_evidence, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem,
-    HybridItem, ItemForm, ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits,
-    ProvisionRefusal, TemporalItem,
-};
-
-use filament_checked::model::capability::Capability;
-use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::{Bounds, Cancel, ObjectReference, PhysicalStop, Stop, ValueLimits};
-use filament_semantic_value::catalog::{CatalogCode, Category};
-use filament_semantic_value::model_transition::ModelTransition;
-use filament_semantic_value::provenance::OccurrenceKey;
-pub use fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass;
-use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
-use fsl_eval::simulation::protocol::ProtocolTransition;
-use fsl_foundation::budget::{Budget, DiagnosticGrant};
-use fsl_foundation::diagnostic::exit_category_of;
-use fsl_foundation::{BackendId, RequestIndex, Setting};
-use fsl_package::CheckedPackage;
-use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-use fsl_replay::planner::InterfaceMismatchWire;
-use fsl_replay::settle::TerminalRecordSettlement;
-use fsl_replay::statistical::StatisticalRecord;
-use fsl_replay::CertificationPolicy;
-use fsl_replay::{
-    CounterexampleKind, CounterexampleWireError, OutcomeItemError, TemporalCounterexample,
-};
-use fsl_replay::{
-    DeclineCode, IncompleteCause, ModelCheckRecord, Operation, OutcomeDiagnostic, OutcomeDocument,
-    OutcomeItem, OutcomeStage, ProofRefusalCause, TerminalRecord, TerminalValue,
-};
-use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
-use fsl_route::routing::RouteDisposition;
-use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, RegistrationRefusal};
-use fsl_route::{NegotiationCause, NegotiationOutcome};
-#[cfg(any(test, feature = "test-support"))]
-use fsl_semantics::check::ALL_CAPABILITIES;
-use fsl_semantics::check::{capability_applies_to_declaration, capability_wire};
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
-use ix_trace_rs::implements;
-
-use crate::engine_kernel::admission_refusal::admission_refusal;
-#[cfg(feature = "test-support")]
-pub use crate::engine_kernel::claim_identity::claim_identity;
-pub use clause_item::temporal_mutation;
-pub(crate) use clause_item::{
-    clock_selections, read_package, request_and_envelope, request_and_envelope_model_subject,
-    trace_replay_data, ReplayShape, WireParts,
-};
-pub use clause_item::{
-    ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
-    CLAUSE_TRANSCRIPT,
-};
-pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
-pub(crate) use derived_item::{derived_target, NoLetters};
-#[cfg(feature = "test-support")]
-pub use diagnostics::{
-    try_project_native_protocol_record, try_record_native_protocol_record,
-    NativeCauseProtocolRecord, NativeProtocolRecord, RecordedProtocolRecord,
-};
-#[cfg(feature = "test-support")]
-pub use exact::{
-    acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject,
-    admit_cyclic_eventual_subject_with_identity, admit_expected_reward_subject,
-    admit_expected_reward_subject_with_identity, admit_fair_profile,
-    exact_probabilistic_item_chain_tampered, exact_probabilistic_item_tampered,
-    exact_probabilistic_item_witness_tampered, fairness_records, long_run_document,
-    long_run_subject, proof_members, settle_exact_engine_report, weighted_long_run_document,
-    write_timed_fair_document, LongRunSubject,
-};
-#[cfg(feature = "test-support")]
-pub use exact::{claim_binding, monitor_context};
-#[cfg(feature = "test-support")]
-pub use exact::{
-    cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
-};
-pub use exact::{
-    exact_probabilistic_item, exact_probabilistic_item_with_evidence, ExactProbabilityEvidence,
-};
-#[cfg(feature = "test-support")]
-pub use exact::{
-    measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,
-};
-pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
-pub(crate) use items::admission;
-pub(crate) use items::model_settlement_refusal;
-pub use items::{
-    derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
-    protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
-    ModelItem, ProtocolItem, TimedEvidence, TimedItem, TimedRefinementItem,
-};
-#[cfg(feature = "test-support")]
-pub use items::{settle_protocol_item_retaining_native, ProtocolSettlementInputs};
-pub use operation_contract_item::contract_item;
-pub(crate) use operation_contract_item::{
-    package_contract_item, package_simulation_item, package_step_relation_item,
-};
-pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
-#[cfg(feature = "test-support")]
-pub use state_graph_item::AlterEvidence;
-pub use state_graph_item::PackageStateGraphSubject;
-pub use value_validity_item::value_item;
-pub(crate) use value_validity_item::{incomplete_input, invalid_input, value_item_in};
-
-use crate::provider::{
-    ExternalProvider, ProviderOptions, ProviderRegistrationCause, ProviderRegistrationRefusal,
-    ProviderReport,
-};
-use crate::{contract_check, model_check, statistical, value_check, zone_check};
-use fsl_replay::settle::zone_check::ZoneCheckRecord;
-
-pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
-
-fn linked_tool() -> BackendTool {
-    BackendTool::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
-        .expect("Cargo package identity is nonempty")
-}
-
-/// One layer-A engine as `analyze` runs it: its backend identity and the
-/// descriptor FR-288 converts its manifest into.
-#[derive(Clone, Debug)]
-pub struct Engine {
-    descriptor: BackendDescriptor,
-    native_compiler: Option<std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>>,
-    /// The code that decides this engine's results (FSpec FR-331).
-    tool: BackendTool,
-    /// The external provider an [`Engine::external`] engine decides items
-    /// with; absent for the in-process engines.
-    provider: Option<std::sync::Arc<dyn ExternalProvider>>,
-    /// The application host selected this provider as its linked SMT adapter.
-    trusted_linked_smt_grant: bool,
-    /// The in-process hybrid provider an [`Engine::hybrid`] engine decides
-    /// hybrid items with (FR-750).
-    hybrid: Option<std::sync::Arc<dyn fsl_replay::HybridProvider>>,
-    /// The byte exchange of an [`Engine::hybrid_process`] engine (FR-750).
-    hybrid_exchange: Option<std::sync::Arc<dyn HybridProcessExchange>>,
-}
-
-/// The transport of one process hybrid provider (FR-750, FR-635): it takes
-/// the FR-447 process request frame bytes and the run's cancellation token
-/// and returns the provider's FSpec FR-331 result frame bytes or a typed
-/// exchange error. FSL writes the request and reads the result; starting the
-/// process, FR-462 framing, limits, the deadline and cancellation belong to
-/// the implementor, the driver's plugin host. Host stops return typed errors
-/// after cleanup, without manufacturing an FR-331 result frame.
-pub trait HybridProcessExchange: std::fmt::Debug + Send + Sync {
-    /// Exchange one request frame for its result frame.
-    ///
-    /// # Errors
-    ///
-    /// A genuine tool failure or a host deadline/cancellation stop.
-    fn exchange(
-        &self,
-        request: &[u8],
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Vec<u8>, HybridExchangeError>;
-}
-
-/// A process exchange failure or host stop (FR-750).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HybridExchangeError {
-    /// A genuine failure from FSpec FR-462's failure table.
-    ToolFailure(fsl_replay::ToolFailure),
-    /// The provider deadline expired; the caller's cancellation stays live.
-    TimedOut,
-    /// The caller cancelled while the exchange was open.
-    Cancelled {
-        /// The actual cause observed by the host.
-        source: filament_exact::CancelCause,
-    },
-}
-
-impl From<fsl_replay::ToolFailure> for HybridExchangeError {
-    fn from(failure: fsl_replay::ToolFailure) -> Self {
-        Self::ToolFailure(failure)
-    }
-}
-
-impl std::fmt::Display for HybridExchangeError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ToolFailure(failure) => {
-                write!(formatter, "hybrid provider tool failure: {failure:?}")
-            }
-            Self::TimedOut => formatter.write_str("hybrid provider timed out"),
-            Self::Cancelled { source } => {
-                write!(formatter, "hybrid provider cancelled: {source:?}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for HybridExchangeError {}
-
-impl Engine {
-    /// The engine a descriptor describes: only the crate's own adapters name
-    /// one.
-    pub(crate) fn new(descriptor: BackendDescriptor) -> Self {
-        Self {
-            descriptor,
-            tool: linked_tool(),
-            provider: None,
-            trusted_linked_smt_grant: false,
-            hybrid: None,
-            native_compiler: None,
-            hybrid_exchange: None,
-        }
-    }
-
-    /// An engine that decides hybrid items with `provider` (FR-750).
-    ///
-    /// # Errors
-    ///
-    /// [`NotHybrid`] when `descriptor`'s `dynamics` lacks `hybrid` or it does
-    /// not advertise `temporal-satisfaction`; no engine is made and
-    /// `provider` is never called.
-    pub fn hybrid(
-        descriptor: BackendDescriptor,
-        provider: Box<dyn fsl_replay::HybridProvider>,
-    ) -> Result<Self, NotHybrid> {
-        let hybrid = descriptor
-            .dynamics()
-            .is_some_and(|kinds| kinds.contains(&fsl_route::DynamicsKind::Hybrid))
-            && descriptor
-                .advertises()
-                .any(|(kind, _)| kind == Capability::TemporalSatisfaction);
-        if !hybrid {
-            return Err(NotHybrid {
-                backend: descriptor.id().clone(),
-            });
-        }
-        Ok(Self {
-            descriptor,
-            tool: linked_tool(),
-            provider: None,
-            trusted_linked_smt_grant: false,
-            hybrid: Some(provider.into()),
-            native_compiler: None,
-            hybrid_exchange: None,
-        })
-    }
-
-    /// The reference hybrid provider `fsl-hybrid-reference` (FR-1019), which
-    /// `Engines::fsl()` leaves out.
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse the provider's own
-    /// descriptor.
-    pub fn hybrid_reference() -> Result<Self, RegistrationRefusal> {
-        let descriptor = hybrid_reference_descriptor()?;
-        Ok(Self {
-            descriptor,
-            tool: linked_tool(),
-            provider: None,
-            trusted_linked_smt_grant: false,
-            hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
-            native_compiler: None,
-            hybrid_exchange: None,
-        })
-    }
-
-    /// The linked value checker and reference hybrid solver as one opt-in
-    /// backend identity. This engine is not included by [`Engines::fsl`] or
-    /// [`Engines::fsl_with_reference_hybrid`].
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse the combined descriptor.
-    #[implements("FR-075-AC-1", "FR-075-AC-19")]
-    pub fn combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
-        Ok(Self {
-            descriptor: combined_value_hybrid_descriptor()?,
-            tool: linked_tool(),
-            provider: None,
-            trusted_linked_smt_grant: false,
-            hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
-            native_compiler: None,
-            hybrid_exchange: None,
-        })
-    }
-
-    /// An engine whose hybrid provider runs in a process of its own
-    /// (FR-750): `descriptor` is its `Process` descriptor, `tool` its FSpec
-    /// FR-331 tool record and `exchange` the transport of its request and
-    /// result frames. FSL writes the request, reads the result and settles it
-    /// as it settles an in-process provider's answer, except that a `proved`
-    /// entry is the plugin's `trusted` word unless FR-751 accepts its
-    /// certificate.
-    ///
-    /// # Errors
-    ///
-    /// [`NotHybrid`] when `descriptor`'s `dynamics` lacks `hybrid` or it does
-    /// not advertise `temporal-satisfaction`; no engine is made and `exchange`
-    /// is never called.
-    pub fn hybrid_process(
-        descriptor: BackendDescriptor,
-        tool: BackendTool,
-        exchange: Box<dyn HybridProcessExchange>,
-    ) -> Result<Self, NotHybrid> {
-        let hybrid = descriptor
-            .dynamics()
-            .is_some_and(|kinds| kinds.contains(&fsl_route::DynamicsKind::Hybrid))
-            && descriptor
-                .advertises()
-                .any(|(kind, _)| kind == Capability::TemporalSatisfaction);
-        if !hybrid {
-            return Err(NotHybrid {
-                backend: descriptor.id().clone(),
-            });
-        }
-        Ok(Self {
-            descriptor,
-            tool,
-            provider: None,
-            trusted_linked_smt_grant: false,
-            hybrid: None,
-            native_compiler: None,
-            hybrid_exchange: Some(exchange.into()),
-        })
-    }
-
-    /// The process exchange this engine decides hybrid items with, if any.
-    pub(crate) fn hybrid_exchange(&self) -> Option<&dyn HybridProcessExchange> {
-        self.hybrid_exchange.as_deref()
-    }
-
-    /// The hybrid provider this engine decides items with, if any.
-    pub(crate) fn hybrid_provider(&self) -> Option<&dyn fsl_replay::HybridProvider> {
-        self.hybrid.as_deref()
-    }
-
-    /// An engine that decides its advertised items with `provider`, a
-    /// registered decision procedure outside FSL (FR-968). A `refuted`
-    /// verdict settles only after the item's counterexample replay reproduces.
-    ///
-    /// # Errors
-    ///
-    /// [`ProviderRegistrationRefusal`] when `descriptor` advertises no
-    /// `(kind, mode)` pair, or advertises `value-validity` without the
-    /// `unbounded` mode; no engine is made and `provider` is never called.
-    /// `tool` is the provider's FSpec FR-331 tool record. The
-    /// engine holds no limit: a run's FSpec FR-462 limits are the run's
-    /// [`ProviderOptions`] (FR-964), which every request carries.
-    pub fn external(
-        descriptor: BackendDescriptor,
-        tool: BackendTool,
-        provider: Box<dyn ExternalProvider>,
-    ) -> Result<Self, ProviderRegistrationRefusal> {
-        let advertised: Vec<_> = descriptor.advertises().collect();
-        let cause = if advertised.is_empty() {
-            Some(ProviderRegistrationCause::AbsentKind)
-        } else {
-            let value_validity_modes: Vec<_> = advertised
-                .iter()
-                .filter_map(|(kind, mode)| (*kind == Capability::ValueValidity).then_some(*mode))
-                .collect();
-            (!value_validity_modes.is_empty() && !value_validity_modes.contains(&Mode::Unbounded))
-                .then_some(ProviderRegistrationCause::ValueValidityNotUnbounded {
-                    modes: value_validity_modes
-                        .iter()
-                        .map(|mode| mode.to_wire().to_owned())
-                        .collect(),
-                })
-        };
-        if let Some(cause) = cause {
-            return Err(ProviderRegistrationRefusal {
-                backend: descriptor.id().clone(),
-                cause,
-            });
-        }
-        Ok(Self {
-            descriptor,
-            provider: Some(provider.into()),
-            trusted_linked_smt_grant: false,
-            hybrid: None,
-            native_compiler: None,
-            hybrid_exchange: None,
-            tool,
-        })
-    }
-
-    /// Register the application's installed linked SMT adapter under the
-    /// ordinary external-provider contract. The trusted host grants exact
-    /// model admission authority to this specific first-party linked
-    /// provider for the supported bounded temporal fragment. FSL prepares
-    /// the selected query and owns its settlement and replay.
-    ///
-    /// # Errors
-    /// Returns the same registration refusals as [`Self::external`].
-    pub fn trusted_linked_smt(
-        descriptor: BackendDescriptor,
-        tool: BackendTool,
-        provider: Box<dyn ExternalProvider>,
-    ) -> Result<Self, ProviderRegistrationRefusal> {
-        let mut engine = Self::external(descriptor, tool, provider)?;
-        engine.trusted_linked_smt_grant = engine.descriptor.origin() == ProviderOrigin::Linked
-            && engine.descriptor.party() == fsl_route::ProviderParty::FirstParty
-            && engine
-                .descriptor
-                .advertises()
-                .any(|pair| pair == (Capability::TemporalSatisfaction, Mode::Bounded));
-        Ok(engine)
-    }
-
-    /// Whether the application host granted this engine exact model admission.
-    pub(crate) fn has_trusted_linked_smt_grant(&self) -> bool {
-        self.trusted_linked_smt_grant
-    }
-
-    /// The external provider this engine decides items with, if any.
-    pub(crate) fn provider(&self) -> Option<&dyn ExternalProvider> {
-        self.provider.as_deref()
-    }
-
-    /// The descriptor this engine was registered with: for an external
-    /// engine, the negotiated manifest entry its requests name.
-    pub(crate) fn descriptor(&self) -> &BackendDescriptor {
-        &self.descriptor
-    }
-
-    /// The FR-331 manifest member of this registered engine, including its
-    /// existing tool and advertised capability pairs.
-    pub fn manifest_wire(&self) -> serde_json::Value {
-        hybrid_process::descriptor_wire(&self.descriptor, &self.tool)
-    }
-
-    /// A probe engine `id` that advertises every capability kind in bounded
-    /// mode: the engine [`AnalyzeItem::probe`] items run on, so a test sees
-    /// which items `analyze` routes to an engine and which it refuses first.
-    ///
-    /// # Panics
-    ///
-    /// Never for a well-formed `id`.
-    #[cfg(feature = "test-support")]
-    pub fn probe(id: &str) -> Self {
-        let advertisements = ALL_CAPABILITIES
-            .iter()
-            .map(|kind| (Some(capability_wire(*kind)), Some(Mode::Bounded.to_wire())))
-            .collect::<Vec<_>>();
-        Self::new(
-            fsl_route::descriptor_from_manifest(
-                Candidate::new(BackendId::new(id)),
-                ProviderOrigin::Linked,
-                fsl_route::ProviderParty::FirstParty,
-                advertisements,
-                fsl_route::ManifestMembers {
-                    domains: Some(&[fsl_foundation::bound::DomainKind::Population.to_wire()]),
-                    fairness_kinds: Some(fsl_route::FairnessKindsMember::List(&[])),
-                    evidence_kinds: Some(&["statistical", "exact"]),
-                    memory_models: None,
-                    reductions: None,
-                },
-            )
-            .expect("a well-formed probe engine that advertises every capability"),
-        )
-    }
-
-    /// EN-1, the explicit-state model checker.
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse EN-1's own manifest.
-    pub fn model_check() -> Result<Self, RegistrationRefusal> {
-        model_check::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// EN-6, the zone engine, which decides items over a `time dense`
-    /// subject (FR-243).
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse EN-6's own manifest.
-    pub fn zone_check() -> Result<Self, RegistrationRefusal> {
-        zone_check::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// EN-4, the statistical engine.
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse EN-4's own manifest.
-    pub fn statistical() -> Result<Self, RegistrationRefusal> {
-        statistical::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// EN-5, the exact probabilistic engine.
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse EN-5's own manifest.
-    pub fn exact_probabilistic() -> Result<Self, RegistrationRefusal> {
-        crate::exact_probabilistic::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// EN-7, the closed-form schedulability engine (FR-247), which decides
-    /// `schedulability` items over a checked task set (FR-633).
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse EN-7's own manifest.
-    pub fn schedulability() -> Result<Self, RegistrationRefusal> {
-        crate::schedulability::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// The value-validity check arm (FSpec FR-483, FR-484).
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse the arm's own manifest.
-    pub fn value_check() -> Result<Self, RegistrationRefusal> {
-        value_check::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// The operation-contract check arm (FSpec FR-483, FR-485).
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse the arm's own manifest.
-    pub fn contract_check() -> Result<Self, RegistrationRefusal> {
-        contract_check::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// The protocol analysis engine: `local-projection` and
-    /// `realizability` (ADR-036 PA-4).
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse the engine's own
-    /// manifest.
-    pub fn protocol_analysis() -> Result<Self, RegistrationRefusal> {
-        crate::protocol_analysis::manifest::descriptor(ProviderOrigin::Linked).map(Self::new)
-    }
-
-    /// The value-validity arm publishing `max_cases` as its default case
-    /// budget (FSpec FR-483 "Descriptor modes, domains and registration").
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse the arm's manifest.
-    pub fn value_check_with_max_cases(
-        max_cases: std::num::NonZeroU64,
-    ) -> Result<Self, RegistrationRefusal> {
-        value_check::manifest::descriptor_with(ProviderOrigin::Linked, max_cases).map(Self::new)
-    }
-
-    /// The default `max_cases` this engine's descriptor publishes.
-    pub(crate) fn max_cases(&self) -> Option<std::num::NonZeroU64> {
-        self.descriptor.max_cases()
-    }
-
-    /// The engine's backend identity.
-    pub fn id(&self) -> &BackendId {
-        self.descriptor.id()
-    }
-
-    /// The modes the engine's manifest advertises for `kind`, in wire-name
-    /// order: the descriptor's own iteration order varies between runs, and
-    /// the diagnostic that carries the modes is written into documents that
-    /// must be stable (FR-565).
-    fn modes(&self, kind: Capability) -> Vec<Mode> {
-        let mut modes: Vec<Mode> = self
-            .descriptor
-            .advertises()
-            .filter_map(|(advertised, mode)| (advertised == kind).then_some(mode))
-            .collect();
-        modes.sort_by_key(|mode| mode.to_wire());
-        modes
-    }
-}
-
-/// [`Engine::hybrid`] was given a descriptor that is no hybrid provider's
-/// (FR-750): `invalid_capability`/`invalid-dynamics`.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error(
-    "invalid-dynamics: {backend:?} does not publish `hybrid` dynamics for temporal-satisfaction"
-)]
-pub struct NotHybrid {
-    /// The backend whose descriptor was refused.
-    pub backend: BackendId,
-}
-
-fn hybrid_reference_descriptor() -> Result<BackendDescriptor, RegistrationRefusal> {
-    use fsl_hybrid_reference::{BACKEND, MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
-    fsl_route::descriptor_from_manifest_with_dynamics(
-        Candidate::new(BackendId::new(BACKEND)),
-        ProviderOrigin::Linked,
-        fsl_route::ProviderParty::FirstParty,
-        [Mode::Bounded, Mode::Unbounded].map(|mode| {
-            (
-                Some(capability_wire(Capability::TemporalSatisfaction)),
-                Some(mode.to_wire()),
-            )
-        }),
-        fsl_route::ManifestMembers {
-            domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
-            fairness_kinds: Some(fsl_route::FairnessKindsMember::List(&[])),
-            evidence_kinds: None,
-            memory_models: None,
-            reductions: None,
-        },
-        Some(fsl_route::DynamicsMember::List(&[
-            fsl_route::DynamicsKind::Hybrid.to_wire(),
-        ])),
-        Some(fsl_route::SolverBounds {
-            max_solver_steps: Some(MAX_SOLVER_STEPS),
-            max_solver_time: Some(MAX_SOLVER_TIME),
-        }),
-    )
-    .map(|descriptor| {
-        descriptor.with_options(
-            OPTION_DEFAULTS
-                .iter()
-                .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
-        )
-    })
-}
-
-const COMBINED_VALUE_HYBRID_BACKEND: &str = "fsl-value-hybrid-reference";
-
-fn combined_value_hybrid_descriptor() -> Result<BackendDescriptor, RegistrationRefusal> {
-    use fsl_hybrid_reference::{MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
-    use fsl_route::{DynamicsKind, DynamicsMember, FairnessKindsMember, SolverBounds};
-
-    fsl_route::descriptor_from_manifest_with_dynamics(
-        Candidate::new(BackendId::new(COMBINED_VALUE_HYBRID_BACKEND)),
-        ProviderOrigin::Linked,
-        fsl_route::ProviderParty::FirstParty,
-        [
-            (
-                Some(capability_wire(Capability::ValueValidity)),
-                Some(Mode::Bounded.to_wire()),
-            ),
-            (
-                Some(capability_wire(Capability::TemporalSatisfaction)),
-                Some(Mode::Bounded.to_wire()),
-            ),
-            (
-                Some(capability_wire(Capability::TemporalSatisfaction)),
-                Some(Mode::Unbounded.to_wire()),
-            ),
-        ],
-        fsl_route::ManifestMembers {
-            domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
-            fairness_kinds: Some(FairnessKindsMember::List(&[])),
-            evidence_kinds: None,
-            memory_models: None,
-            reductions: None,
-        },
-        Some(DynamicsMember::List(&[DynamicsKind::Hybrid.to_wire()])),
-        Some(SolverBounds {
-            max_solver_steps: Some(MAX_SOLVER_STEPS),
-            max_solver_time: Some(MAX_SOLVER_TIME),
-        }),
-    )
-    .map(|descriptor| {
-        descriptor
-            .with_max_cases(value_check::manifest::DEFAULT_MAX_CASES)
-            .with_options(
-                OPTION_DEFAULTS
-                    .iter()
-                    .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
-            )
-    })
-}
-
-/// `Engines::with` was given an engine whose `BackendId` the set holds
-/// (FR-281): `invalid_capability`/`duplicate-backend`.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("duplicate-backend: the set already holds {backend:?}")]
-pub struct DuplicateEngine {
-    /// The `BackendId` the set holds.
-    pub backend: BackendId,
-}
-
-impl DuplicateEngine {
-    /// The refusal's catalog code.
-    pub const fn catalog_code(&self) -> CatalogCode {
-        CatalogCode::new("invalid_capability", "duplicate-backend")
-    }
-}
-
-/// The engines `analyze` may run, at most one per `BackendId`, so a
-/// candidate names at most one engine (FR-281).
-#[derive(Clone, Debug, Default)]
-pub struct Engines {
-    engines: Vec<Engine>,
-    /// The run's provider options (FR-964), which every provider request
-    /// this run sends carries.
-    options: ProviderOptions,
-}
-
-/// What every item of one analyze run reads of its package (FR-531,
-/// FR-940): the checked package, and the model-check input the run builds
-/// once, which each item's model system reads instead of building its own.
-#[derive(Clone)]
-pub struct RunInput<'a> {
-    /// The checked package the run analyzes.
-    pub package: &'a fsl_package::CheckedPackage,
-    /// The model-check input every item's model system reads.
-    pub model: fsl_eval::simulation::model::ModelCheckInput<'a>,
-    /// Caller-selected function invocation identity used by analyzer-generated
-    /// function-target replay requests (FSL FR-620).
-    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
-    /// Caller-selected source observation identity for function-target replay.
-    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
-}
-
-impl<'a> RunInput<'a> {
-    /// The source route's run input (FR-531): the package and the input
-    /// read from its `CheckedGraph`.
-    pub fn source(package: &'a fsl_package::CheckedPackage) -> Self {
-        Self {
-            package,
-            model: fsl_eval::simulation::model::ModelCheckInput::source(package),
-            invocation: None,
-            source_observation: None,
-        }
-    }
-
-    /// Bind the caller-selected invocation identity without deriving it from
-    /// the package, source identity, request id or snapshot.
-    #[must_use]
-    pub fn with_invocation(
-        mut self,
-        invocation: filament_semantic_value::value_path::InvocationDocumentRef,
-    ) -> Self {
-        self.invocation = Some(invocation);
-        self
-    }
-
-    /// Bind the caller-selected source observation without deriving it from
-    /// the invocation, package, object environment or function target.
-    #[must_use]
-    #[implements("FR-620-AC-22")]
-    pub fn with_source_observation(
-        mut self,
-        source_observation: fsl_semantics::model::observation::DocumentRef,
-    ) -> Self {
-        self.source_observation = Some(source_observation);
-        self
-    }
-}
-
-/// FR-120's caller-supplied subject members other than the checked package,
-/// one type with the checker's (QSL-3501): the provider and analyze
-/// operations combine it with the package and [`AnalyzeLimits`] to admit one
-/// model system before running any item.
-pub use fsl_replay::SubjectBinding;
-
-/// The run-side builders of a checked subject: one mapping from a run's
-/// simulation request to the checker's plain-data subject (QSL-3501).
-pub use fsl_replay::{checked_subject, subject_binding};
-
-/// [`checked_subject`] of a producer's model subject, with its proof bounds.
-pub fn checked_model_subject<'a>(
-    subject: &fsl_eval::model_subject::ModelSubject<'a>,
-    exec: &EvalContext<'_>,
-) -> Result<Option<fsl_replay::CheckedSubject<'a>>, filament_exact::Stop> {
-    let proof_bounds = subject
-        .proof_bounds
-        .iter()
-        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(fsl_replay::checked_subject(
-        &subject.simulation,
-        proof_bounds,
-    ))
-}
-
-/// The binding of each of `subjects`, in order: what a product closure
-/// request carries per alias (FR-1051 "No producer objects").
-pub fn subject_bindings<'a>(
-    subjects: &[fsl_eval::model_subject::ModelSubject<'a>],
-) -> Vec<SubjectBinding<'a>> {
-    subjects
-        .iter()
-        .map(|subject| subject_binding(&subject.simulation))
-        .collect()
-}
-
-/// Copy replay document bytes under the originating request's storage owner.
-/// Bytes are copied exactly in the order the supplied iterator yields them.
-///
-/// # Errors
-/// Returns the actual stop, a checked-size overflow, or a host allocation failure.
-#[implements("FR-128-AC-20")]
-pub fn copy_replay_documents<'a>(
-    documents: impl IntoIterator<Item = &'a [u8]>,
-    ctx: &EvalContext<'_>,
-) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
-    let mut output = Vec::new();
-    let mut storage = ctx
-        .builder()
-        .reserve(0)
-        .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
-    for bytes in documents {
-        append_replay_document(&mut output, bytes, &mut storage, ctx)?;
-    }
-    Ok((output, storage))
-}
-
-fn reserve_replay_slot(
-    output: &mut Vec<Vec<u8>>,
-    initialized: usize,
-    storage: &mut filament_exact::StorageLease,
-    ctx: &EvalContext<'_>,
-) -> Result<(), fsl_replay::ReplayRefusal> {
-    use fsl_replay::ReplayRefusal;
-    let requested = output
-        .len()
-        .checked_add(1)
-        .and_then(|len| len.checked_mul(std::mem::size_of::<Vec<u8>>()))
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    ctx.bounds()
-        .poll()
-        .map_err(ReplayRefusal::ValueMaterialization)?;
-    let reserved = storage
-        .bytes()
-        .checked_add(filament_exact::length_amount(initialized))
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    storage
-        .resize(reserved)
-        .map_err(ReplayRefusal::ValueMaterialization)?;
-    output
-        .try_reserve_exact(1)
-        .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })
-}
-
-fn append_replay_document(
-    output: &mut Vec<Vec<u8>>,
-    bytes: &[u8],
-    storage: &mut filament_exact::StorageLease,
-    ctx: &EvalContext<'_>,
-) -> Result<(), fsl_replay::ReplayRefusal> {
-    use fsl_replay::ReplayRefusal;
-    let initialized = std::mem::size_of::<Vec<u8>>()
-        .checked_add(bytes.len())
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    reserve_replay_slot(output, initialized, storage, ctx)?;
-    let mut document = Vec::new();
-    document.try_reserve_exact(bytes.len()).map_err(|_| {
-        ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-            requested: bytes.len(),
-        }
-    })?;
-    document.extend_from_slice(bytes);
-    output.push(document);
-    Ok(())
-}
-
-struct JsonByteCounter<'a> {
-    bytes: usize,
-    bounds: &'a filament_exact::Bounds,
-    stop: Option<filament_exact::Stop>,
-}
-
-impl std::io::Write for JsonByteCounter<'_> {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        if let Err(stop) = self.bounds.poll() {
-            self.stop = Some(stop);
-            return Err(std::io::Error::other("replay document measurement stopped"));
-        }
-        self.bytes = self
-            .bytes
-            .checked_add(buffer.len())
-            .ok_or_else(|| std::io::Error::other("serialized JSON length overflowed usize"))?;
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn serialized_json_len(
-    value: &serde_json::Value,
-    bounds: &filament_exact::Bounds,
-) -> Result<usize, fsl_replay::ReplayRefusal> {
-    let mut counter = JsonByteCounter {
-        bytes: 0,
-        bounds,
-        stop: None,
-    };
-    let encoded = serde_json::to_writer(&mut counter, value);
-    if let Some(stop) = counter.stop {
-        return Err(fsl_replay::ReplayRefusal::ValueMaterialization(stop));
-    }
-    encoded.map_err(|_| fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    Ok(counter.bytes)
-}
-
-fn replay_documents(
-    binding: &SubjectBinding<'_>,
-    ctx: &EvalContext<'_>,
-) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
-    let mut output = Vec::new();
-    let mut storage = ctx
-        .builder()
-        .reserve(0)
-        .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
-    for document in binding.packages.values() {
-        let byte_len = serialized_json_len(document.tree(), ctx.bounds())?;
-        let initialized = std::mem::size_of::<Vec<u8>>()
-            .checked_add(byte_len)
-            .ok_or(fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        reserve_replay_slot(&mut output, initialized, &mut storage, ctx)?;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(byte_len).map_err(|_| {
-            fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                requested: byte_len,
-            }
-        })?;
-        serde_json::to_writer(&mut bytes, document.tree())
-            .expect("a JSON value serializes into its admitted byte buffer");
-        output.push(bytes);
-    }
-    for bytes in binding.snapshots.values() {
-        if !document::effect_decision::is_receipt(bytes)
-            .map_err(document::effect_decision::ReceiptError::into_replay_error)?
-        {
-            append_replay_document(&mut output, bytes, &mut storage, ctx)?;
-        }
-    }
-    Ok((output, storage))
-}
-
-/// Model bounds recorded as exact FR-331 accounting counts. This includes
-/// the spill ceiling because EN-1 reports the supplied byte count.
-const MODEL_CHECK_COUNTS: [Setting; 11] = [
-    Setting::ModelCheckMaxStates,
-    Setting::ModelCheckMaxTransitions,
-    Setting::ModelCheckMaxAutomatonStates,
-    Setting::ModelCheckWitnessSamples,
-    Setting::ModelCheckMaxWalkSteps,
-    Setting::ModelCheckMaxWitnessSet,
-    Setting::ModelCheckMaxRelationTuples,
-    Setting::ModelCheckMaxLiveInstances,
-    Setting::ModelCheckMaxStoreBuffer,
-    Setting::ModelCheckMaxMessages,
-    Setting::ModelCheckSpillMemoryCeilingBytes,
-];
-
-/// The analysis-item engine settings a caller can pass to `analyze`, and to
-/// `monitor` beside routed `items`, that the item adapters enforce (FR-255
-/// "Lifecycle caller-limit coverage"). A setting joins this list when its
-/// engine reads the caller's bound. `certificate_check.max_rank` is the one
-/// exception: it is accepted and carried in [`EngineBounds`], but no engine
-/// in this repository reads it yet (FR-255 states only that it is carried).
-/// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 54] = {
-    let mut settings = [Setting::IdentityInputBytes; 54];
-    settings[1] = Setting::ExpansionMaxCandidates;
-    let (_, engines) = settings.split_at_mut(2);
-    let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
-    counts.copy_from_slice(&MODEL_CHECK_COUNTS);
-    other.copy_from_slice(&[
-        Setting::HybridMaxSolverSteps,
-        Setting::HybridMaxSolverTime,
-        Setting::SmtMaxSolverSteps,
-        Setting::SmtMaxSolverTime,
-        Setting::CertificateCheckMaxCertificateEdges,
-        Setting::CertificateCheckMaxCertificateBytes,
-        Setting::CertificateCheckMaxWorkingBytes,
-        Setting::SmtEncodingMaxConstants,
-        Setting::SmtEncodingMaxApplications,
-        Setting::SmtEncodingMaxMonitorAtoms,
-        Setting::SmtEncodingMaxMonitorStates,
-        Setting::SmtEncodingMaxCandidates,
-        Setting::SmtEncodingMaxScriptBytes,
-        Setting::ZoneCheckMaxSymbolicStates,
-        Setting::ZoneCheckMaxSymbolicTransitions,
-        Setting::ZoneCheckMaxAutomatonStates,
-        Setting::ZoneCheckMaxZoneBytes,
-        Setting::ZoneCheckMaxCheckWork,
-        Setting::TaskProductMaxWork,
-        Setting::AnalysisRetainedBytes,
-        Setting::AnalysisPackingWorkspaceBytes,
-        Setting::SimulationMaxSteps,
-        Setting::ScheduleMaxDemandPoints,
-        Setting::ExactProbMaxStates,
-        Setting::ExactProbMaxTransitions,
-        Setting::ExactProbMaxAutomatonStates,
-        Setting::ExactProbMaxIterations,
-        Setting::ExactProbPrecisionBits,
-        Setting::ExactProbMaxPrecisionBits,
-        Setting::ExactProbMaxRationalBits,
-        Setting::ExactProbMaxPolicyIterations,
-        Setting::ExactProbMaxWitnessPaths,
-        Setting::ExactProbMaxStateEdgeVisits,
-        Setting::ExactProbMaxClocks,
-        Setting::ExactProbMaxClockScale,
-        Setting::ExactProbMaxClockCap,
-        Setting::StatisticalMaxSamples,
-        Setting::StatisticalMaxDraws,
-        Setting::StatisticalMaxCycleSteps,
-        Setting::StatisticalMaxSampleSteps,
-        Setting::CertificateCheckMaxRank,
-    ]);
-    settings
-};
-
-/// The engine settings the caller set for one run: a bound is present only
-/// when the caller named it, so an item that states the same limit in its own
-/// `limits` member is refused rather than silently overridden (FR-255
-/// "Caller limits and item limits").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EngineBounds {
-    values: [Option<u64>; ENGINE_SETTINGS.len()],
-}
-
-impl Default for EngineBounds {
-    fn default() -> Self {
-        Self {
-            values: [None; ENGINE_SETTINGS.len()],
-        }
-    }
-}
-
-impl EngineBounds {
-    fn index(setting: Setting) -> Option<usize> {
-        ENGINE_SETTINGS.iter().position(|engine| *engine == setting)
-    }
-
-    /// The caller's bound for `setting`, when it set one.
-    #[must_use]
-    pub fn get(&self, setting: Setting) -> Option<u64> {
-        Self::index(setting).and_then(|index| self.values[index])
-    }
-
-    /// The caller's optional capacity for a typed model product workspace.
-    #[must_use]
-    #[implements("FR-255-AC-82")]
-    pub fn packing_workspace_bytes(&self) -> Option<u64> {
-        self.get(Setting::AnalysisPackingWorkspaceBytes)
-    }
-
-    /// The published native execution defaults at the analysis boundary.
-    ///
-    /// An explicit override requires a search that enforces these capacities.
-    #[must_use]
-    #[implements("FR-255-AC-83")]
-    pub fn native_execution_limits(
-        &self,
-    ) -> fsl_foundation::native_execution_limits::NativeExecutionLimitsV1 {
-        fsl_foundation::native_execution_limits::NativeExecutionLimitsV1::default()
-    }
-
-    /// The caller's admitted solver bounds over the existing FR-315 defaults.
-    #[implements("FR-315-AC-42")]
-    pub(crate) fn smt_run_limits(&self) -> fsl_replay::SmtRunLimits {
-        let defaults = fsl_replay::SmtRunLimits::default();
-        fsl_replay::SmtRunLimits {
-            max_solver_steps: self
-                .get(Setting::SmtMaxSolverSteps)
-                .unwrap_or(defaults.max_solver_steps),
-            max_solver_time: self
-                .get(Setting::SmtMaxSolverTime)
-                .unwrap_or(defaults.max_solver_time),
-        }
-    }
-
-    /// Record the caller's `bound` for `setting`; `false` when `setting` is
-    /// no engine setting.
-    pub fn set(&mut self, setting: Setting, bound: u64) -> bool {
-        match Self::index(setting) {
-            Some(index) => {
-                self.values[index] = Some(bound);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Whether the caller set no engine setting.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.values.iter().all(Option::is_none)
-    }
-
-    /// The first item that states, in its own members, a limit the caller also
-    /// set (FR-255 "Caller limits and item limits"): its request position and
-    /// the setting. No run depends on which of the two bounds wins.
-    #[must_use]
-    pub fn conflict(&self, items: &[document::ItemSelection]) -> Option<(usize, Setting)> {
-        items.iter().enumerate().find_map(|(position, item)| {
-            self.stated(item)
-                .into_iter()
-                .find(|setting| self.get(*setting).is_some())
-                .map(|setting| (position, setting))
-        })
-    }
-
-    /// FR-255 "Caller limits and item limits" over a run's resolved items,
-    /// shared by the source and package routes: an item that states a bound
-    /// the caller also set, in any of its members, and a caller bound no
-    /// hybrid budget can carry, each refuse the run. `timed` is whether the
-    /// item over a claim reads a timed model.
-    ///
-    /// # Errors
-    ///
-    /// [`AnalyzeRefusal::EngineConflict`], [`AnalyzeRefusal::CallerBound`], or
-    /// [`AnalyzeRefusal::ProtocolSelection`] for an incomplete obligation scan.
-    #[implements("FR-255-AC-25", "FR-255-AC-49")]
-    #[implements("FR-224-AC-9")]
-    pub fn admit_items(
-        &self,
-        selections: &[document::ItemSelection],
-        resolved: &[document::ResolvedItem],
-        timed: impl Fn(&OccurrenceKey) -> bool,
-    ) -> Result<(), AnalyzeRefusal> {
-        self.admit_bounds()?;
-        for item in resolved {
-            if let document::ResolvedItem::SelectionStopped(stop, bound) = item {
-                return Err(AnalyzeRefusal::ProtocolSelection {
-                    stop: stop.clone(),
-                    bound: *bound,
-                });
-            }
-        }
-        if let Some((position, setting)) = self
-            .conflict(selections)
-            .or_else(|| self.resolved_conflict(selections, resolved, timed))
-        {
-            return Err(AnalyzeRefusal::EngineConflict { position, setting });
-        }
-        Ok(())
-    }
-
-    #[implements("FR-255-AC-71")]
-    fn admit_resolved_spill(
-        &self,
-        resolved: &[document::ResolvedItem],
-        invariant: impl Fn(&OccurrenceKey) -> bool,
-    ) -> Result<(), AnalyzeRefusal> {
-        self.admit_spill(
-            resolved.iter().filter_map(|resolved| match resolved {
-                document::ResolvedItem::Claim(claim) if !claim.unrouted => Some((
-                    &claim.item,
-                    claim.item.candidates.as_slice(),
-                    !claim.subject.initial_states.is_empty(),
-                )),
-                _ => None,
-            }),
-            invariant,
-        )
-    }
-
-    /// A caller ceiling needs at least one search. The resolved candidates
-    /// already reflect the timing and invariant tie rules. A recording checks
-    /// a supplied history, even when it has the same protocol binding.
-    #[implements("FR-255-AC-71")]
-    fn admit_spill<'a>(
-        &self,
-        mut items: impl Iterator<Item = (&'a ClaimItem, &'a [Candidate], bool)>,
-        invariant: impl Fn(&OccurrenceKey) -> bool,
-    ) -> Result<(), AnalyzeRefusal> {
-        if self
-            .get(Setting::ModelCheckSpillMemoryCeilingBytes)
-            .is_none()
-        {
-            return Ok(());
-        }
-        if items.any(|(item, candidates, model)| {
-            candidates.iter().any(|candidate| {
-                Self::state_search(item, candidate, |claim| model && invariant(claim))
-            })
-        }) {
-            Ok(())
-        } else {
-            Err(AnalyzeRefusal::UnsupportedSpill)
-        }
-    }
-
-    #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
-    fn state_search(
-        item: &ClaimItem,
-        candidate: &Candidate,
-        invariant: impl Fn(&OccurrenceKey) -> bool,
-    ) -> bool {
-        use fsl_route::request::ItemKind;
-        let backend = match (item.kind, &item.form) {
-            (Capability::GlobalConformance, Some(ItemForm::Temporal(form)))
-                if item.options.recording.is_none()
-                    && matches!(
-                        form.item_kind,
-                        ItemKind::Formula | ItemKind::DeadlockFreedom
-                    ) =>
-            {
-                crate::protocol_analysis::manifest::BACKEND_ID
-            }
-            (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
-                if form.item_kind != ItemKind::TimeLockFreedom =>
-            {
-                crate::model_check::manifest::BACKEND_ID
-            }
-            (Capability::OperationContract, _) if invariant(&item.claim) => {
-                crate::model_check::manifest::BACKEND_ID
-            }
-            _ => return false,
-        };
-        candidate.id().as_str() == backend
-    }
-
-    #[implements("FSpec-FR-331-AC-75")]
-    fn source_invariant(package: &CheckedPackage, claim: &OccurrenceKey) -> bool {
-        package.checked().state_clauses().iter().any(|clause| {
-            clause.is_invariant()
-                && clause.identity() == claim.node()
-                && clause.claim() == claim.origin()
-        })
-    }
-
-    /// [`EngineBounds::admit_items`] over a source package, whose models say
-    /// which claim is timed.
-    ///
-    /// # Errors
-    ///
-    /// As [`EngineBounds::admit_items`], plus [`AnalyzeRefusal::UnsupportedSpill`]
-    /// when a caller ceiling has no search.
-    #[implements("FR-255-AC-71")]
-    pub fn admit_source_items(
-        &self,
-        package: &CheckedPackage,
-        binding: &SubjectBinding<'_>,
-        selections: &[document::ItemSelection],
-        resolved: &[document::ResolvedItem],
-    ) -> Result<(), AnalyzeRefusal> {
-        self.admit_items(selections, resolved, |claim| {
-            document::claim_timed(package, claim, binding)
-        })?;
-        self.admit_resolved_spill(resolved, |claim| Self::source_invariant(package, claim))
-    }
-
-    /// Refuse caller bounds outside the model accounting count domain or
-    /// the hybrid budget domain before running an item.
-    ///
-    /// # Errors
-    ///
-    /// [`AnalyzeRefusal::CallerBound`] naming the setting.
-    #[implements("FR-255-AC-49")]
-    pub fn admit_bounds(&self) -> Result<(), AnalyzeRefusal> {
-        self.hybrid_budget(fsl_replay::SolverBudget::default())?;
-        self.admit_smt_bounds()?;
-        // FR-255's model-check engine rows are FR-331 counts. Preserve
-        // zero witness samples and leave unrelated u64 allowances alone.
-        for setting in MODEL_CHECK_COUNTS {
-            let Some(value) = self.get(setting) else {
-                continue;
-            };
-            if (value == 0 && setting.is_positive_count())
-                || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
-            {
-                return Err(AnalyzeRefusal::CallerBound {
-                    setting,
-                    refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
-                });
-            }
-        }
-        Ok(())
-    }
-
-    #[implements("FR-315-AC-42")]
-    pub(crate) fn admit_smt_bounds(&self) -> Result<(), AnalyzeRefusal> {
-        for setting in [Setting::SmtMaxSolverSteps, Setting::SmtMaxSolverTime] {
-            if self.get(setting).is_some_and(|value| {
-                value == 0 || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
-            }) {
-                return Err(AnalyzeRefusal::CallerBound {
-                    setting,
-                    refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
-                });
-            }
-        }
-        Ok(())
-    }
-
-    /// `budget` under the caller's `hybrid.*` bounds.
-    fn hybrid_budget(
-        &self,
-        budget: fsl_replay::SolverBudget,
-    ) -> Result<fsl_replay::SolverBudget, AnalyzeRefusal> {
-        let time = self.get(Setting::HybridMaxSolverTime);
-        let steps = self.get(Setting::HybridMaxSolverSteps);
-        budget.under_caller(time, steps).map_err(|refusal| {
-            // The time bound is admitted first.
-            let setting = match fsl_replay::SolverBudget::default().under_caller(time, None) {
-                Err(_) => Setting::HybridMaxSolverTime,
-                Ok(_) => Setting::HybridMaxSolverSteps,
-            };
-            AnalyzeRefusal::CallerBound { setting, refusal }
-        })
-    }
-
-    /// [`EngineBounds::conflict`] for the `temporal` members, judged over the
-    /// resolved items: on an item that reads a timed model `temporal.limits`
-    /// states `zone_check.*` settings (FR-239 "Budget sources"), and on any
-    /// other item `temporal.limits` and `temporal.witness_samples` state
-    /// `model_check.*` settings. `selections` are the items the caller stated.
-    #[implements("FR-255-AC-25")]
-    fn resolved_conflict(
-        &self,
-        selections: &[document::ItemSelection],
-        resolved: &[document::ResolvedItem],
-        timed: impl Fn(&OccurrenceKey) -> bool,
-    ) -> Option<(usize, Setting)> {
-        resolved.iter().find_map(|item| {
-            let document::ResolvedItem::Claim(claim) = item else {
-                return None;
-            };
-            let item = &claim.item;
-            let position = item.request_index.get();
-            let selection = selections.get(position)?;
-            if !timed(&item.claim) {
-                return self
-                    .explicit_state_stated(selection)
-                    .map(|setting| (position, setting));
-            }
-            [
-                (item.options.max_states, Setting::ZoneCheckMaxSymbolicStates),
-                (
-                    item.options.max_transitions,
-                    Setting::ZoneCheckMaxSymbolicTransitions,
-                ),
-                (item.options.max_check_work, Setting::ZoneCheckMaxCheckWork),
-            ]
-            .into_iter()
-            .find(|(member, setting)| member.is_some() && self.get(*setting).is_some())
-            .map(|(_, setting)| (position, setting))
-        })
-    }
-
-    /// The first `model_check.*` setting the caller set that an item over no
-    /// timed model states in its `temporal` member.
-    #[implements("FR-255-AC-49")]
-    fn explicit_state_stated(&self, item: &document::ItemSelection) -> Option<Setting> {
-        use Setting as S;
-        let temporal = item.temporal.as_ref()?;
-        let limits = temporal.limits.unwrap_or_default();
-        [
-            (limits.max_states.is_some(), S::ModelCheckMaxStates),
-            (
-                limits.max_transitions.is_some(),
-                S::ModelCheckMaxTransitions,
-            ),
-            (
-                limits.max_automaton_states.is_some(),
-                S::ModelCheckMaxAutomatonStates,
-            ),
-            (
-                temporal.witness_samples.is_some(),
-                S::ModelCheckWitnessSamples,
-            ),
-            (limits.max_walk_steps.is_some(), S::ModelCheckMaxWalkSteps),
-            (limits.max_witness_set.is_some(), S::ModelCheckMaxWitnessSet),
-            (
-                limits.max_relation_tuples.is_some(),
-                S::ModelCheckMaxRelationTuples,
-            ),
-            (
-                limits.max_live_instances.is_some(),
-                S::ModelCheckMaxLiveInstances,
-            ),
-            (
-                limits.max_store_buffer.is_some(),
-                S::ModelCheckMaxStoreBuffer,
-            ),
-            (limits.max_messages.is_some(), S::ModelCheckMaxMessages),
-        ]
-        .into_iter()
-        .find(|(stated, setting)| *stated && self.get(*setting).is_some())
-        .map(|(_, setting)| setting)
-    }
-
-    /// The settings `item` states in its own members.
-    #[implements("FR-255-AC-25")]
-    fn stated(&self, item: &document::ItemSelection) -> Vec<Setting> {
-        use Setting as S;
-        let mut stated = Vec::new();
-        if let Some(limits) = item.temporal.as_ref().and_then(|temporal| temporal.limits) {
-            if limits.max_solver_steps.is_some() {
-                stated.push(S::SmtMaxSolverSteps);
-            }
-            if limits.max_solver_time.is_some() {
-                stated.push(S::SmtMaxSolverTime);
-            }
-        }
-        if let Some(encoding) = item
-            .temporal
-            .as_ref()
-            .and_then(|temporal| temporal.smt_encoding.as_ref())
-        {
-            for (member, setting) in [
-                ("max_constants", S::SmtEncodingMaxConstants),
-                ("max_applications", S::SmtEncodingMaxApplications),
-                ("max_monitor_atoms", S::SmtEncodingMaxMonitorAtoms),
-                ("max_monitor_states", S::SmtEncodingMaxMonitorStates),
-                ("max_candidates", S::SmtEncodingMaxCandidates),
-                ("max_script_bytes", S::SmtEncodingMaxScriptBytes),
-            ] {
-                if encoding.get(member).is_some() {
-                    stated.push(setting);
-                }
-            }
-        }
-        if let Some(limits) = item.hybrid.as_ref().and_then(|member| member.get("limits")) {
-            for (member, setting) in [
-                ("max_solver_steps", S::HybridMaxSolverSteps),
-                ("max_solver_time", S::HybridMaxSolverTime),
-            ] {
-                if limits.get(member).is_some() {
-                    stated.push(setting);
-                }
-            }
-        }
-        if item
-            .simulation
-            .as_ref()
-            .is_some_and(|simulation| simulation.max_steps.is_some())
-        {
-            stated.push(S::SimulationMaxSteps);
-        }
-        if let Some(probabilistic) = &item.probabilistic_input {
-            // Preserve raw member presence for malformed values, while also
-            // deriving presence from typed values. Library callers may build
-            // a valid typed selection without the edge-populated presence list.
-            for (field, setting) in [
-                (
-                    document::ProbabilisticLimitField::MaxStates,
-                    S::ExactProbMaxStates,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxTransitions,
-                    S::ExactProbMaxTransitions,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxAutomatonStates,
-                    S::ExactProbMaxAutomatonStates,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxIterations,
-                    S::ExactProbMaxIterations,
-                ),
-                (
-                    document::ProbabilisticLimitField::PrecisionBits,
-                    S::ExactProbPrecisionBits,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxPrecisionBits,
-                    S::ExactProbMaxPrecisionBits,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxRationalBits,
-                    S::ExactProbMaxRationalBits,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxPolicyIterations,
-                    S::ExactProbMaxPolicyIterations,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxWitnessPaths,
-                    S::ExactProbMaxWitnessPaths,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxClocks,
-                    S::ExactProbMaxClocks,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxClockScale,
-                    S::ExactProbMaxClockScale,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxClockCap,
-                    S::ExactProbMaxClockCap,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxSamples,
-                    S::StatisticalMaxSamples,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxDraws,
-                    S::StatisticalMaxDraws,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxCycleSteps,
-                    S::StatisticalMaxCycleSteps,
-                ),
-                (
-                    document::ProbabilisticLimitField::MaxSampleSteps,
-                    S::StatisticalMaxSampleSteps,
-                ),
-            ] {
-                let typed_stated = probabilistic
-                    .selection
-                    .as_ref()
-                    .is_ok_and(|selection| typed_probabilistic_limit_stated(selection, field));
-                if probabilistic.stated_limits.contains(&field) || typed_stated {
-                    stated.push(setting);
-                }
-            }
-        }
-        stated
-    }
-}
-
-#[implements("FR-255-AC-25")]
-fn typed_probabilistic_limit_stated(
-    selection: &document::ProbabilisticSelection,
-    field: document::ProbabilisticLimitField,
-) -> bool {
-    use document::ProbabilisticLimitField as F;
-    if field == F::MaxSampleSteps
-        && selection
-            .timed_sampling
-            .is_some_and(|sampling| sampling.max_sample_steps.is_some())
-    {
-        return true;
-    }
-    let Some(limits) = selection.limits.as_ref() else {
-        return false;
-    };
-    let exact = limits.exact.as_ref().is_ok_and(|exact| match field {
-        F::MaxStates => exact.max_states.is_some(),
-        F::MaxTransitions => exact.max_transitions.is_some(),
-        F::MaxAutomatonStates => exact.max_automaton_states.is_some(),
-        F::MaxIterations => exact.max_iterations.is_some(),
-        F::PrecisionBits => exact.precision_bits.is_some(),
-        F::MaxPrecisionBits => exact.max_precision_bits.is_some(),
-        F::MaxRationalBits => exact.max_rational_bits.is_some(),
-        F::MaxPolicyIterations => exact.max_policy_iterations.is_some(),
-        F::MaxWitnessPaths => exact.max_witness_paths.is_some(),
-        F::MaxClocks => exact.max_clocks.is_some(),
-        F::MaxClockScale => exact.max_clock_scale.is_some(),
-        F::MaxClockCap => exact.max_clock_cap.is_some(),
-        F::MaxSamples | F::MaxDraws | F::MaxCycleSteps | F::MaxSampleSteps => false,
-    });
-    let statistical = limits
-        .statistical
-        .as_ref()
-        .is_ok_and(|statistical| match field {
-            F::MaxSamples => statistical.max_samples.is_some(),
-            F::MaxDraws => statistical.max_draws.is_some(),
-            F::MaxCycleSteps => statistical.max_cycle_steps.is_some(),
-            F::MaxSampleSteps => false,
-            _ => false,
-        });
-    exact || statistical
-}
-
-impl EngineBounds {
-    /// Put each bound the caller set on the item that reads it. An item that
-    /// states the same bound itself has already refused the request.
-    #[implements("FR-255-AC-49")]
-    pub(crate) fn apply_to(&self, item: &mut ClaimItem) -> Result<(), AnalyzeRefusal> {
-        match &mut item.form {
-            Some(ItemForm::Temporal(form)) => self.apply_to_temporal(form),
-            Some(ItemForm::Hybrid(form)) => {
-                form.limits = self.hybrid_budget(form.limits)?;
-            }
-            Some(
-                ItemForm::FiniteHyper(_) | ItemForm::Probabilistic(_) | ItemForm::Composition(_),
-            )
-            | None => {}
-        }
-        Ok(())
-    }
-
-    /// The `smt_encoding.*` bounds the caller set, over the published
-    /// defaults; `None` when it set none.
-    #[implements("FR-255-AC-49")]
-    fn smt_encoding(&self) -> Option<fsl_replay::SmtEncodingLimits> {
-        use Setting as S;
-        let mut limits = fsl_replay::SmtEncodingLimits::default();
-        let mut set = false;
-        for (setting, slot) in [
-            (S::SmtEncodingMaxConstants, &mut limits.max_constants),
-            (S::SmtEncodingMaxApplications, &mut limits.max_applications),
-            (S::SmtEncodingMaxMonitorAtoms, &mut limits.max_monitor_atoms),
-            (
-                S::SmtEncodingMaxMonitorStates,
-                &mut limits.max_monitor_states,
-            ),
-            (S::SmtEncodingMaxCandidates, &mut limits.max_candidates),
-            (S::SmtEncodingMaxScriptBytes, &mut limits.max_script_bytes),
-        ] {
-            if let Some(bound) = self.get(setting) {
-                *slot = bound;
-                set = true;
-            }
-        }
-        set.then_some(limits)
-    }
-
-    /// The temporal settings of an item that wrote none, under the caller's
-    /// bounds.
-    pub(crate) fn temporal_item(&self) -> TemporalItem {
-        let mut form = TemporalItem::default();
-        self.apply_to_temporal(&mut form);
-        form
-    }
-
-    /// The `model_check.*` bounds over `form`'s published defaults. A member
-    /// the item set is left as written: over a timed model it states a
-    /// `zone_check.*` bound (FR-239 "Budget sources").
-    #[implements("FR-255-AC-49")]
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    fn apply_to_temporal(&self, form: &mut TemporalItem) {
-        if let Some(bound) = self.get(Setting::IdentityInputBytes) {
-            form.limits.identity.input_bytes = bound;
-        }
-        use fsl_replay::ModelCheckLimit as Limit;
-        use Setting as S;
-        let narrow = |bound: u64| usize::try_from(bound).unwrap_or(usize::MAX);
-        let written = form.requested_limits.clone();
-        let silent = |setting, limit| self.get(setting).filter(|_| !written.contains(&limit));
-        if let Some(bound) = silent(S::ModelCheckMaxStates, Limit::MaxStates) {
-            form.limits.limits.max_states = narrow(bound);
-        }
-        if let Some(bound) = silent(S::ModelCheckMaxTransitions, Limit::MaxTransitions) {
-            form.limits.limits.max_transitions = narrow(bound);
-        }
-        if let Some(bound) = silent(S::ModelCheckMaxAutomatonStates, Limit::MaxAutomatonStates) {
-            form.limits.max_automaton_states = bound;
-        }
-        if let Some(bound) = silent(S::ModelCheckMaxWitnessSet, Limit::MaxWitnessSet) {
-            form.limits.max_witness_set = bound;
-        }
-        if let Some(bound) = silent(S::ModelCheckMaxRelationTuples, Limit::MaxRelationTuples) {
-            form.limits.max_relation_tuples = bound;
-        }
-        let published = fsl_replay::ModelCheckLimits::default().max_walk_steps;
-        if let Some(bound) = self
-            .get(S::ModelCheckMaxWalkSteps)
-            .filter(|_| form.limits.max_walk_steps == published)
-        {
-            form.limits.max_walk_steps = bound;
-        }
-        if form.witness_samples.is_none() {
-            if let Some(bound) = self.get(S::ModelCheckWitnessSamples) {
-                form.limits.witness_samples = bound;
-                form.witness_samples = Some(bound);
-            }
-        }
-        form.max_live_instances = form
-            .max_live_instances
-            .or_else(|| self.get(S::ModelCheckMaxLiveInstances));
-        form.max_store_buffer = form
-            .max_store_buffer
-            .or_else(|| self.get(S::ModelCheckMaxStoreBuffer));
-        form.max_messages = form
-            .max_messages
-            .or_else(|| self.get(S::ModelCheckMaxMessages));
-        form.smt_encoding = form.smt_encoding.or_else(|| self.smt_encoding());
-    }
-
-    /// One analysis item's allowance: every setting at the caller's bound,
-    /// else its published default, polling `cancel`. The retained exploration
-    /// state of the item draws on it (`analysis.retained_bytes`).
-    #[must_use]
-    pub fn item_budget(&self, cancel: &Cancel) -> Budget {
-        Budget::from_settings(self, cancel)
-    }
-}
-
-/// The owned value bounds of one route, which carry the request's cancel
-/// handle.
-///
-/// A route root holds one and builds its [`EvalContext`] over it; nested work
-/// borrows that context and never builds one of its own.
-#[derive(Debug)]
-pub struct RouteRoot {
-    bounds: Bounds,
-}
-
-impl RouteRoot {
-    /// The bounds of a route running under `value` limits and `cancel`.
-    pub(crate) fn new(value: ValueLimits, cancel: &Cancel) -> Self {
-        Self {
-            bounds: fsl_replay_spine::route::route_bounds(value, cancel),
-        }
-    }
-
-    /// The execution context of the route, which nested work borrows.
-    pub fn exec(&self) -> EvalContext<'_> {
-        let mut storage = filament_eval::StorageLimits::default();
-        // The route builds under the published `storage.builder_bytes` bound:
-        // a bounded expansion reaches its candidate bound before the builder
-        // owner refuses.
-        if let Some(bound) = Setting::StorageBuilderBytes.default_bound() {
-            storage.builder_bytes = bound;
-        }
-        fsl_replay_spine::route::route_ctx(&self.bounds, storage)
-    }
-}
-
-/// The context that writes and binds records the run has settled. A settled
-/// record survives a cancellation or deadline that trips while it is written
-/// (FR-276), so writing it is bounded by the run's value limits and storage
-/// ledger, not by the run's cancel handle.
-struct SettledProjection {
-    bounds: Bounds,
-    storage: filament_exact::StorageBudget,
-}
-
-impl SettledProjection {
-    #[implements("FR-276-AC-4")]
-    fn of(exec: &EvalContext<'_>) -> Self {
-        Self {
-            bounds: Bounds::new(*exec.bounds().limits(), Cancel::new()),
-            storage: exec.builder().clone(),
-        }
-    }
-
-    fn exec(&self) -> EvalContext<'_> {
-        fsl_replay_spine::route::route_ctx_with_owner(
-            &self.bounds,
-            self.storage.clone(),
-            self.bounds.cancel(),
-        )
-    }
-}
-
-/// The caller's shared value, observation, normalization and
-/// deadline limits for one analyze request (FR-277, FR-281).
-///
-/// The deadline must be stated explicitly; there is no implicit default.
-/// ```compile_fail,E0277
-/// use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
-/// let limits = AnalyzeLimits { ..Default::default() };
-/// ```
-///
-/// ```
-/// use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
-/// let limits = AnalyzeLimits::published(DeadlineSupply::Milliseconds(5));
-/// assert_eq!(limits.deadline, DeadlineSupply::Milliseconds(5));
-/// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AnalyzeLimits {
-    /// Exercise selection independently of item execution settings.
-    #[cfg(feature = "test-support")]
-    pub protocol_selection_bound: Option<u64>,
-    /// Explicit request-wide diagnostic policy, separate from semantic budgets.
-    /// Absence supplies no diagnostic allowance and establishes no completion.
-    pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
-    /// The model-subject limits: the snapshot observation and model
-    /// normalization budgets, the work of each model expansion
-    /// (`expansion.max_candidates`) and the ceiling on the canonical bytes of
-    /// each package emission the analysis makes (`emit.output_bytes`,
-    /// FR-264 Behavior 5).
-    pub subject: SubjectRunLimits,
-    /// The eight value limits every route of the request evaluates under.
-    pub value: ValueLimits,
-    /// The live evaluation occurrence ceiling for model-check clauses.
-    pub evaluation: filament_eval::SessionLimits,
-    /// The state exploration and trace length of a `model_based_test` plan
-    /// step; an `analyze` item's own `simulation` member keeps its settings.
-    pub simulation: SimulationLimits,
-    /// The most model-domain positions of a model-based test. It has no
-    /// FR-255 setting and is not the trace-step limit.
-    pub position_limit: u64,
-    /// The operation deadline in milliseconds, if one was supplied.
-    pub deadline: DeadlineSupply,
-    /// The strict reader's ceilings on each package the analysis reads back
-    /// (`i2.*`, FR-255 "Lifecycle caller-limit coverage").
-    pub read: fsl_package_base::V2ReadLimits,
-    /// The bound on each replay read the analysis starts
-    /// (`replay.input_bytes`, FR-255; FR-940-AC-22).
-    pub replay: fsl_replay::ReplayLimits,
-    /// The engine settings the caller named (FR-255 "Lifecycle caller-limit
-    /// coverage"), each over the published default and each refused when an
-    /// item states the same limit itself.
-    pub engines: EngineBounds,
-    /// Search identity and spill strategy forwarded to each exact state-key
-    /// EN-1 route (FR-126-AC-33, FR-126-AC-34).
-    pub model_check_search: ModelCheckSearchOptions,
-}
-
-/// Opt-in search settings shared by EN-1 analysis routes.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ModelCheckSearchOptions {
-    /// Use inexact fingerprints for state coalescing; found evidence is still
-    /// replayed through its route's ordinary path.
-    pub fingerprint: Option<crate::model_check::FingerprintOptions>,
-    /// Positive resident-memory ceiling for frontier and seen-set storage.
-    pub spill_memory_ceiling_bytes: Option<u64>,
-}
-
-impl AnalyzeLimits {
-    /// The execution context of one route of this request. The request's
-    /// cancel handle, armed by the frontend's deadline, is the context's
-    /// cancel handle, so every poll and kernel operation observes it.
-    pub fn route_root(&self, cancel: &Cancel) -> RouteRoot {
-        RouteRoot::new(self.value, cancel)
-    }
-
-    /// Search options shared by request identity and EN-1 execution.
-    /// An explicit caller ceiling overrides the typed search option.
-    #[must_use]
-    #[implements("FR-255-AC-49")]
-    pub fn effective_model_check_search(&self) -> ModelCheckSearchOptions {
-        ModelCheckSearchOptions {
-            spill_memory_ceiling_bytes: self
-                .engines
-                .get(Setting::ModelCheckSpillMemoryCeilingBytes)
-                .or(self.model_check_search.spill_memory_ceiling_bytes),
-            ..self.model_check_search
-        }
-    }
-
-    /// The `stage_limits` a replay request carries so the replay re-read of
-    /// the package runs under the caller's `i2.*` limits and not the published
-    /// defaults (FR-255 "Lifecycle caller-limit coverage"). Only the `i2.*`
-    /// settings the replay route reads with are forwarded; `analysis.*` and the
-    /// other settings native replay refuses (FR-255-AC-52) never are.
-    #[implements("FR-255-AC-57")]
-    #[must_use]
-    pub fn replay_stage_limits(&self) -> std::collections::BTreeMap<String, u64> {
-        fsl_foundation::SettingLimits::bounds(&self.read)
-            .into_iter()
-            .map(|(setting, bound)| (setting.name().to_owned(), bound))
-            .collect()
-    }
-
-    /// Replay reader limits plus certificate-check bounds, when a replay
-    /// carries a zone certificate that consumes them.
-    #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
-    pub(crate) fn replay_stage_limits_with_zone_certificate(
-        &self,
-        has_zone_certificate: bool,
-    ) -> std::collections::BTreeMap<String, u64> {
-        let mut limits = self.replay_stage_limits();
-        if has_zone_certificate {
-            for setting in [
-                Setting::CertificateCheckMaxCertificateEdges,
-                Setting::CertificateCheckMaxCertificateBytes,
-                Setting::ZoneCheckMaxCheckWork,
-            ] {
-                if let Some(bound) = self.engines.get(setting) {
-                    limits.insert(setting.name().to_owned(), bound);
-                }
-            }
-        }
-        limits
-    }
-
-    /// Semantic budgets at their published defaults and the caller's deadline.
-    /// Diagnostic work has no default grant.
-    #[implements("FR-281-AC-26", "FR-255-AC-63")]
-    #[implements("FR-226-AC-13")]
-    #[must_use]
-    pub fn published(deadline: DeadlineSupply) -> Self {
-        let read = fsl_package_base::V2ReadLimits::bounded(
-            fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
-        );
-        Self {
-            #[cfg(feature = "test-support")]
-            protocol_selection_bound: None,
-            diagnostics: None,
-            value: fsl_foundation::default_value_limits(),
-            evaluation: filament_eval::SessionLimits {
-                live_occurrences: fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES,
-                ..filament_eval::SessionLimits::default()
-            },
-            subject: SubjectRunLimits {
-                observation: ObservationLimits::default(),
-                normalization: ModelNormalizationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: const {
-                        Setting::ExpansionMaxCandidates
-                            .default_bound()
-                            .expect("FR-255 tabulates a default")
-                    },
-                },
-                // One source for the I2 read limits: `read` states them and
-                // `emit` carries them to the model-check read-back
-                // (FR-255-AC-24).
-                emit: fsl_package_base::EmitLimits::new(
-                    fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
-                )
-                .with_read(read),
-            },
-            simulation: SimulationLimits::default(),
-            position_limit: crate::plan::MODEL_BASED_POSITIONS,
-            deadline,
-            read,
-            replay: fsl_replay::ReplayLimits::default(),
-            engines: EngineBounds::default(),
-            model_check_search: ModelCheckSearchOptions::default(),
-        }
-    }
-}
-
-/// Settle `records` under `certification`, after every item's own
-/// settlement.
-#[implements("FR-1052-AC-8")]
-pub(crate) fn apply_certification_policy(
-    certification: CertificationPolicy,
-    mut records: Vec<AnalyzeRecord>,
-    exec: &EvalContext<'_>,
-) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    if certification == CertificationPolicy::RequireCertified {
-        let projection = SettledProjection::of(exec);
-        let exec = &projection.exec();
-        for index in 0..records.len() {
-            let original = records.swap_remove(index);
-            let result = original.require_certified(exec);
-            let (record, failure) = match result {
-                Ok(record) => (record, None),
-                Err((record, failure)) => (*record, Some(failure)),
-            };
-            let last = records.len();
-            records.push(record);
-            records.swap(index, last);
-            if let Some(failure) = failure {
-                return Err(AnalyzeRefusal::CertificationRetention { records, failure });
-            }
-        }
-    }
-    Ok(records)
-}
-
-/// The exploration and trace-length limits of a `model_based_test` plan step
-/// (FR-281 "Inputs").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SimulationLimits {
-    /// `explore.states`: the distinct states discovered.
-    pub max_states: u64,
-    /// `explore.transitions`: the transitions explored.
-    pub max_transitions: u64,
-    /// `simulation.max_steps`: the positions of a generated trace.
-    pub max_steps: u64,
-}
-
-impl Default for SimulationLimits {
-    fn default() -> Self {
-        Self {
-            max_states: const {
-                Setting::ExploreStates
-                    .default_bound()
-                    .expect("FR-255 tabulates a default")
-            },
-            max_transitions: const {
-                Setting::ExploreTransitions
-                    .default_bound()
-                    .expect("FR-255 tabulates a default")
-            },
-            max_steps: const {
-                Setting::SimulationMaxSteps
-                    .default_bound()
-                    .expect("FR-255 tabulates a default")
-            },
-        }
-    }
-}
-
-/// An admitted-for-execution request: one subject binding and its negotiated
-/// items. Each item is already typed by its layer-A adapter and carries the
-/// disposition established by the caller's negotiation.
-///
-/// Each claim is resolved in this package; no request member carries an
-/// independently constructed model subject or replay request.
-pub struct AnalyzeRequest<'a> {
-    /// The shared subject binding.
-    pub binding: SubjectBinding<'a>,
-    /// The negotiated items, in request order.
-    pub items: Vec<NegotiatedItem>,
-    /// Source bytes under every label the checked package names.
-    pub provision: SourceProvision,
-    /// Which proofs settle `proved`.
-    pub certification: CertificationPolicy,
-    /// The caller-selected function invocation identity, when the selected
-    /// items can emit function-target replay (FSL FR-620).
-    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
-}
-
-/// The outcome of analyzing a request, preserving the typed result for each
-/// item in request order.
-#[derive(Debug)]
-pub struct AnalyzeOutcome {
-    /// The route context retained for any later document projection.
-    pub(crate) route_root: RouteRoot,
-    pub(crate) recording_settlements: Vec<RecordingSettlement>,
-    /// The funded recording rows of each recording item, by request index.
-    pub shared_recording_outputs:
-        std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
-    /// The per-item outcomes.
-    pub records: Vec<TerminalRecord>,
-    /// Original native output owners retained by request index for the document writer.
-    pub(crate) precomputed_outcomes: PrecomputedOutcomes,
-    /// Actual dispatch and settlement facts before terminal record projection.
-    pub(crate) diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
-    /// Exactly the counterexamples whose native replay reproduced a refutation.
-    pub counterexamples: Vec<ItemCounterexample>,
-    /// Diagnostics associated with individual provider-settled items.
-    pub diagnostics: Vec<(RequestIndex, OutcomeDiagnostic)>,
-    /// Aggregate availability joined from the settled records to the
-    /// request's required indices (FR-507-AC-5); a gap when the request
-    /// repeats an index.
-    pub aggregate: Result<Aggregate, AggregateGap>,
-    /// What each record's engine reported beside its terminal record, in
-    /// request order (FR-621 `exploration` and `certificate`).
-    pub details: Vec<ItemDetail>,
-    /// Canonical source diagnostics owned by each item, keyed by request index.
-    pub item_diagnostics: std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
-    /// The FR-990 global-conformance output for each settled conformance item.
-    pub protocol_conformance:
-        std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
-    /// EN-7's closed-form outcome, with its evidence, for each item it
-    /// settled (FR-247, FR-633).
-    pub closed_form: std::collections::BTreeMap<RequestIndex, fsl_replay::ClosedFormOutcome>,
-    /// The package graphs a result document writes its node ids against.
-    pub graphs: DocumentGraphs,
-    /// One request-owned budget shared across every document projection.
-    pub(crate) output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
-}
-
-pub(crate) type PrecomputedOutcomes = std::collections::BTreeMap<RequestIndex, PrecomputedOutcome>;
-
-#[derive(Debug)]
-pub(crate) enum PrecomputedOutcome {
-    /// A native item already admitted before H and consumed once by the writer.
-    Item(Option<Result<OutcomeItem, OutcomeItemError>>),
-    /// The original admitted accounting after first-party linked SMT settlement.
-    LinkedSmtAccounting {
-        backend: BackendId,
-        accounting: ItemAccounting,
-    },
-}
-
-/// The node graphs of the packages a run analyzed, which index the node ids of
-/// its result document (FSpec FR-322 "Operand index segments"): the request's
-/// own package and, for each item over a dependency, that dependency.
-#[derive(Clone)]
-pub struct DocumentGraphs {
-    /// The graph of the request's own admitted package.
-    pub own: Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable>,
-    /// The graph of each admitted dependency package of the request, by its
-    /// package identity text: the graph an item over that dependency, and
-    /// every id that names one of its nodes, indexes (FSpec FR-322).
-    pub dependencies: std::collections::BTreeMap<
-        String,
-        Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable>,
-    >,
-    /// Unavailable declarations in a retained complete graph: `None` selects
-    /// the request graph, `Some(identity)` its named dependency graph.
-    pub unavailable_nodes: std::collections::BTreeMap<
-        Option<String>,
-        std::collections::BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
-    >,
-}
-
-/// Why a package has no graph to write a result's node ids against.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum GraphUnavailable {
-    /// The package emitted no complete admitted bytes, and neither the
-    /// emitter nor the strict reader named a refusal.
-    NotEmitted,
-    /// The emitter refused the package, or reached its limit: its own typed
-    /// refusal, with the code and cause it carries (FSL FR-621-AC-17).
-    EmitRefused(Box<fsl_package_base::EmitRefusal>),
-    /// The admitted bytes hold no readable `semantic_graph`.
-    Unreadable(String),
-}
-
-impl Default for DocumentGraphs {
-    fn default() -> Self {
-        Self {
-            own: Err(GraphUnavailable::NotEmitted),
-            dependencies: std::collections::BTreeMap::new(),
-            unavailable_nodes: std::collections::BTreeMap::new(),
-        }
-    }
-}
-
-impl GraphUnavailable {
-    /// The catalog code of the stop: the emitter's own code for its refusal
-    /// (the emit limit is `stage_limit_exceeded`), or `invalid_package` for a
-    /// package that emitted no admitted bytes or whose bytes cannot be read.
-    pub fn code(&self) -> fsl_foundation::Code {
-        match self {
-            Self::EmitRefused(refusal) => refusal.code(),
-            Self::NotEmitted | Self::Unreadable(_) => fsl_foundation::Code::InvalidPackage,
-        }
-    }
-
-    /// The emitter's own catalog cause of its refusal, where it has one.
-    pub fn cause(&self) -> Option<&'static str> {
-        match self {
-            Self::EmitRefused(refusal) => refusal.cause(),
-            Self::NotEmitted | Self::Unreadable(_) => None,
-        }
-    }
-
-    /// The stop of a package whose read ended without an admission refusal:
-    /// the emitter's refusal when it named one.
-    pub(crate) fn of_not_admitted(refusal: Option<Box<fsl_package_base::EmitRefusal>>) -> Self {
-        refusal.map_or(Self::NotEmitted, Self::EmitRefused)
-    }
-}
-
-impl DocumentGraphs {
-    /// The graph of the package whose emission is `bytes`.
-    pub fn of_bytes(
-        bytes: &[u8],
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-    ) -> Result<
-        fsl_package_base::wire_id::WireGraph,
-        fsl_package_base::wire_id::BoundedWireGraphError,
-    > {
-        fsl_package_base::wire_id::WireGraph::read_package_bytes_with_identity_bounds(
-            bytes, identity, bounds, storage,
-        )
-    }
-
-    /// The full canonical graph a result over `package` indexes, from strict
-    /// read-back or the emitter's retained graph when only temporal clock
-    /// selections are missing. This resolves held identities and provides no
-    /// evaluation facts (FSL FR-621 "Node ids in an item").
-    ///
-    /// # Errors
-    ///
-    /// [`AnalyzeRefusal::Package`] with the reader's own refusal when the
-    /// strict reader refuses the package, as the analyze route reports it;
-    /// [`AnalyzeRefusal::Emission`] when no complete canonical graph is
-    /// available or the emitted bytes hold no readable graph.
-    #[implements("FR-621-AC-31", "FR-960-AC-5")]
-    pub fn of_package(
-        package: &CheckedPackage,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        emit: fsl_package_base::EmitLimits,
-        read_limits: fsl_package_base::V2ReadLimits,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        cancel: &Cancel,
-    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
-        Self::of_package_with_temporal_selections(
-            package,
-            packages,
-            emit,
-            read_limits,
-            identity,
-            cancel,
-            &[],
-        )
-    }
-
-    /// The original graph under the selections retained by the source call.
-    ///
-    /// # Errors
-    /// Preserves strict admission, allocation and unavailable-graph refusals.
-    #[implements("FR-621-AC-31", "FR-960-AC-5")]
-    pub fn of_package_with_temporal_selections(
-        package: &CheckedPackage,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        emit: fsl_package_base::EmitLimits,
-        read_limits: fsl_package_base::V2ReadLimits,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        cancel: &Cancel,
-        selections: &[fsl_package_base::TemporalClockSelection],
-    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
-        let (package_read, retained) = crate::provider::read_package_with_graph(
-            package,
-            packages,
-            emit,
-            read_limits,
-            selections,
-            cancel,
-        );
-        match package_read {
-            Ok(read) => {
-                use fsl_package_base::wire_id::BoundedWireGraphError;
-                // The graph is analysis working storage, not a second read.
-                let root = RouteRoot::new(read_limits.value_limits(), cancel);
-                let exec = root.exec();
-                Self::of_bytes(
-                    read.emission().package().bytes(),
-                    identity,
-                    exec.bounds(),
-                    exec.builder(),
-                )
-                .map_err(|error| match error {
-                    BoundedWireGraphError::Stop(stop) => {
-                        AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop))
-                    }
-                    BoundedWireGraphError::Graph(error) => {
-                        AnalyzeRefusal::Emission(GraphUnavailable::Unreadable(error.to_string()))
-                    }
-                })
-            }
-            Err(crate::provider::NotAdmitted::Refused(refusal)) => {
-                Err(AnalyzeRefusal::Package(refusal))
-            }
-            Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(stop.into_refusal()),
-            Err(crate::provider::NotAdmitted::EmitterCancelled(cause)) => {
-                Err(AnalyzeRefusal::Emission(GraphUnavailable::EmitRefused(
-                    Box::new(fsl_package::EmitRefusal::Cancelled { cause }),
-                )))
-            }
-            Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
-                Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
-                None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(
-                    refusal,
-                ))),
-            },
-        }
-    }
-}
-
-impl std::fmt::Debug for DocumentGraphs {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("DocumentGraphs")
-            .field("own", &self.own.as_ref().map(|_| ()))
-            .field(
-                "dependencies",
-                &self.dependencies.keys().collect::<Vec<_>>(),
-            )
-            .finish()
-    }
-}
-
-/// What an item's engine reported beside its terminal record (FR-621).
-#[derive(Debug)]
-pub struct ItemDetail {
-    /// Whether independently checked evidence was actually produced for this
-    /// item. A checked label requires both request authorization and actual
-    /// independent checker or replay results.
-    pub checking: &'static str,
-    /// The native engine settled a concrete finding without independent replay.
-    pub(crate) engine_finding: bool,
-    /// The terminal settlement basis of the model checker, when EN-1 ran.
-    pub(crate) model_settlement: Option<fsl_replay::SettlementBasis>,
-    /// Whether the item's concrete counterexample replay actually completed.
-    /// An unchecked native finding is still a counterexample, but has no replay.
-    pub(crate) replay_completed: bool,
-    readmission_entered: bool,
-    pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
-    readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
-    /// The actual refinement replay, retained independently of the verdict label.
-    pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
-    /// The item's request index.
-    pub request_index: RequestIndex,
-    /// The actual non-diagnostic accounting captured before route settlement.
-    pub accounting: Result<
-        fsl_replay::outcome::accounting::ItemAccounting,
-        fsl_replay::outcome::accounting::AccountingError,
-    >,
-    /// The admitted recording identity, retained even if correspondence declines.
-    pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
-    /// The original typed recording admission refusal, without inferred lifecycle authority.
-    pub recording_refusal: Option<Box<crate::protocol_analysis::recording::RecordingRefusal>>,
-    /// The states, transitions and automaton states an explicit-state
-    /// engine explored; `None` for an engine that explores no states.
-    pub exploration: Option<fsl_replay::RunStats>,
-    /// The qualified-core checker that accepted a proof's certificate.
-    pub checker: Option<fsl_replay::CertificateChecker>,
-    /// The steps of the supplied trace a `finite-replay` proof replayed.
-    pub replayed_steps: Option<u64>,
-    /// FR-235's liveness premise, when established by EN-1 or EN-6.
-    pub non_zeno: Option<fsl_replay::NonZeno>,
-    /// The memory bound a weak-memory protocol run used and whether it was
-    /// reached (FSpec FR-439, FR-225); `None` under `sc` and for a model
-    /// subject.
-    pub memory_bound: Option<fsl_replay::StatedMemoryBound>,
-    /// What a `finite-replay` item reports of a protocol claim beyond its
-    /// terminal record (FR-941).
-    pub finite_replay: Option<FiniteReplayDetail>,
-    /// A hybrid entry's certificate and its outcome (FSpec FR-652).
-    pub hybrid_certificate: Option<fsl_replay::CertificateRecord>,
-    /// The FR-286 spelling of the provider's complete counterexample in a
-    /// `hybrid-trace` disagreement (FR-450 "AnalysisSettlement").
-    pub hybrid_disagreement: Option<serde_json::Value>,
-    /// A bounded task-product stop's FSpec FR-331 `task_search` frontier
-    /// evidence, without its `identity`.
-    pub task_search: Option<serde_json::Value>,
-    /// The `task_product` part of the FSpec FR-418 certificate the checker
-    /// accepted, for a proved task-product item.
-    pub task_certificate: Option<serde_json::Value>,
-    /// FR-290: why an external provider's refutation had no usable
-    /// counterexample, for the item's one `diagnostics` entry (FR-621).
-    pub unusable_counterexample: Option<crate::provider::UnusableCounterexample>,
-    /// The original first-admission diagnostic of a declined selected
-    /// snapshot, carried as FR-621 item-level diagnostics.
-    pub item_admission_diagnostic: Option<OutcomeDiagnostic>,
-}
-
-/// FR-941: what a `finite-replay` item reports of a protocol claim beyond its
-/// terminal record.
-#[derive(Debug)]
-pub struct FiniteReplayDetail {
-    /// The deciding required clause's reading over the replayed behaviour,
-    /// which writes the item's `disposition.temporal` (FSpec FR-352).
-    pub evaluation:
-        Option<Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>>,
-    /// The `where` of a protocol expression undefined at a replayed state:
-    /// `{position, state_key, locus}`.
-    pub undefined_where: Option<serde_json::Value>,
-    /// The original cause of that protocol expression, without a substituted
-    /// temporal evaluation or a reason parsed from diagnostic prose.
-    pub undefined_cause: Option<fsl_eval::temporal::UndefinedCause>,
-}
-
-impl ItemDetail {
-    fn for_evidence_mode(
-        record: &mut AnalyzeRecord,
-        evidence_mode: fsl_foundation::evidence::EvidenceMode,
-    ) -> Self {
-        let mut detail = Self::of(record);
-        if !evidence_mode.is_checked() {
-            detail.checking = "not-checked";
-            detail.replay_completed = false;
-        }
-        detail
-    }
-
-    #[implements("FR-621-AC-37", "FR-531-AC-30")]
-    #[implements("FR-237-AC-16")]
-    fn of(record: &mut AnalyzeRecord) -> Self {
-        use fsl_replay::SettlementBasis::EngineFinding;
-
-        let model = record.model_check.as_deref();
-        let refinement = record.refinement_check.as_deref();
-        let protocol = record.protocol_check.as_deref();
-        let graph = record.state_graph.as_deref();
-        let checked = model.is_some_and(|model| model.evidence_checked())
-            || refinement.is_some_and(|refinement| {
-            refinement.checker().is_some() || refinement.counterexample().is_some()
-        }) || protocol.is_some_and(|protocol| protocol.evidence_checked())
-            || record
-                .hyper_check
-                .as_ref()
-                .is_some_and(|hyper| hyper.evidence_checked())
-            || record.zone_check.as_ref().is_some_and(|zone| {
-                zone.certificate_checked() || zone.replay_checked()
-            })
-            || record.provider_checker.is_some()
-            || record.refinement_replay.is_some()
-            || record.authored_induction.is_some()
-            || record.terminal().is_some_and(|record| {
-                record.exact_certificate().is_some()
-                    || record.exact_certificate_document().is_some()
-            })
-            || record.probabilistic_counterexample.is_some()
-            || record.hybrid_counterexample.is_some()
-            || record.hybrid_certificate.as_ref().is_some_and(|certificate| {
-                !matches!(certificate.outcome, fsl_replay::CertificateStatus::Unchecked)
-            })
-            || record.protocol_conformance_counterexample.is_some()
-            || record.task_product_counterexample.is_some()
-            || record.finite_hyper_checked
-            || graph.is_some_and(|graph| graph.record.independently_checked() || graph.checker.is_some())
-            || record.replayed_steps.is_some();
-        Self {
-            checking: if checked { "checked" } else { "not-checked" },
-            model_settlement: model.map(|record| record.basis()),
-            engine_finding: model.is_some_and(|record| record.basis() == EngineFinding)
-                || protocol.is_some_and(|record| record.basis() == EngineFinding)
-                || refinement.is_some_and(|record| record.basis() == EngineFinding)
-                || record
-                    .hyper_check
-                    .as_ref()
-                    .is_some_and(|record| record.basis() == EngineFinding)
-                || (record.finite_hyper_counterexample.is_some() && !record.finite_hyper_checked)
-                || graph.is_some_and(|graph| graph.record.basis() == EngineFinding)
-                || record.native_probabilistic_witness().is_some(),
-            replay_completed: model.is_some_and(|model| model.counterexample().is_some())
-                || protocol.is_some_and(|protocol| protocol.counterexample().is_some())
-                || record
-                    .hyper_check
-                    .as_ref()
-                    .is_some_and(|hyper| hyper.counterexample().is_some())
-                || record
-                    .zone_check
-                    .as_ref()
-                    .is_some_and(|zone| zone.replay_checked())
-                || refinement.is_some_and(|refinement| refinement.counterexample().is_some())
-                || record.finite_hyper_checked
-                || graph.is_some_and(|graph| {
-                    graph.record.replay_reproduced() && graph.counterexample.is_some()
-                })
-                || record.probabilistic_replay_completed()
-                || record.hybrid_counterexample.is_some(),
-            authored_induction: record.authored_induction.take(),
-            readmission_entered: record
-                .task_product
-                .as_ref()
-                .is_some_and(|report| report.readmission_entered),
-            readmission_stop: record
-                .task_product
-                .as_mut()
-                .and_then(|report| report.readmission_stop.take()),
-            refinement_replay: record.refinement_replay.take(),
-            request_index: record.request_index,
-            accounting: (*record.accounting).clone(),
-            recording_identity: record.recording_identity.clone(),
-            recording_refusal: record.recording_refusal.clone(),
-            exploration: model
-                .and_then(|model| model.exploration())
-                .or_else(|| refinement.and_then(|record| record.exploration()))
-                .or_else(|| {
-                    record
-                        .hyper_check
-                        .as_ref()
-                        .and_then(|hyper| hyper.exploration())
-                })
-                .or_else(|| protocol.and_then(|protocol| protocol.exploration()))
-                .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration))
-                .or(record.stopped_exploration),
-            checker: model
-                .and_then(|model| model.checker())
-                .or(record.provider_checker)
-                .or_else(|| refinement.and_then(|record| record.checker()))
-                .or_else(|| {
-                    record
-                        .task_product
-                        .as_deref()
-                        .and_then(|report| report.proof.as_ref())
-                        .filter(|proof| {
-                            matches!(
-                                proof.verdict,
-                                task_product_item::ProofVerdict::Checked(
-                                    fsl_replay::ZoneCertificateVerdict::Accepted
-                                )
-                            )
-                        })
-                        .map(|_| fsl_replay::CertificateChecker::Zone)
-                })
-                .or_else(|| {
-                    record.hyper_check.as_ref().and_then(|hyper| {
-                        (!hyper.certificates().is_empty())
-                            .then_some(fsl_replay::CertificateChecker::ProductClosure)
-                    })
-                })
-                .or_else(|| record.state_graph.as_ref().and_then(|graph| graph.checker))
-                .or_else(|| {
-                    record
-                        .zone_check
-                        .as_ref()
-                        .filter(|zone| zone.certificate_checked())
-                        .map(|_| fsl_replay::CertificateChecker::Zone)
-                })
-                .or_else(|| protocol.and_then(|protocol| protocol.checker())),
-            replayed_steps: record.replayed_steps,
-            non_zeno: record.non_zeno.or_else(|| {
-                record
-                    .zone_check
-                    .as_deref()
-                    .and_then(|zone| zone.non_zeno())
-            }),
-            memory_bound: protocol.and_then(|protocol| protocol.memory_bound()),
-            finite_replay: record.finite_replay.take().map(|detail| *detail),
-            unusable_counterexample: record.unusable_counterexample,
-            item_admission_diagnostic: record.item_admission_diagnostic.as_deref().cloned(),
-            hybrid_certificate: record.hybrid_certificate.clone(),
-            hybrid_disagreement: record.hybrid_disagreement.clone(),
-            task_search: record.task_product.as_deref().and_then(|report| {
-                report
-                    .backend_task_search
-                    .as_ref()
-                    .map(|wire| wire.form().clone())
-                    .or_else(|| report.task_search.clone())
-            }),
-            task_certificate: record.task_product.as_deref().and_then(|report| {
-                let proof = report.proof.as_ref()?;
-                matches!(
-                    proof.verdict,
-                    task_product_item::ProofVerdict::Checked(
-                        fsl_replay::ZoneCertificateVerdict::Accepted
-                    )
-                )
-                .then_some(())?;
-                report
-                    .backend_certificate
-                    .as_ref()
-                    .map(|wire| wire.form())
-                    .or(proof.certificate.as_ref())?
-                    .get("task_product")
-                    .cloned()
-            }),
-        }
-    }
-}
-
-#[implements("FR-255-AC-68")]
-fn output_retention_document(
-    operation: Operation,
-    failure: &fsl_foundation::budget::OutputAdmissionFailure,
-) -> OutcomeDocument {
-    let (code, cause) = fsl_replay::output_admission_catalog(failure);
-    OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
-        vec![
-            OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output retention")
-                .with_output_admission_details(failure),
-        ],
-    )
-}
-
-fn stopped_retention_document(
-    operation: Operation,
-    failure: &filament_exact::Stop,
-) -> OutcomeDocument {
-    if let Some(requested) =
-        fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure)
-    {
-        return OutcomeDocument::native_allocation(operation, requested, None);
-    }
-    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(failure);
-    OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
-        vec![OutcomeDiagnostic::new(
-            Some(cause),
-            code.as_str(),
-            None,
-            "output retention stopped",
-        )],
-    )
-}
-
-#[implements("FR-255-AC-68")]
-fn replay_materialization_document(
-    operation: Operation,
-    refusal: &fsl_replay::ReplayRefusal,
-) -> OutcomeDocument {
-    if let Some(failure) = refusal.output_admission_failure() {
-        return output_retention_document(operation, failure);
-    }
-    if let fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } =
-        refusal
-    {
-        return OutcomeDocument::native_allocation(operation, *requested, None);
-    }
-    OutcomeDocument::new(
-        operation,
-        Some(OutcomeStage::S6c),
-        refusal.code().category(),
-    )
-    .with_diagnostics(vec![OutcomeDiagnostic::new(
-        refusal.cause(),
-        refusal.code().as_str(),
-        None,
-        refusal.to_string(),
-    )])
-}
-
-fn retention_invariant_document(operation: Operation, message: String) -> OutcomeDocument {
-    let code = fsl_foundation::Code::RuntimeInvariant;
-    OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
-        vec![OutcomeDiagnostic::new(
-            Some("established-invariant-broken"),
-            code.as_str(),
-            None,
-            message,
-        )],
-    )
-}
-
-/// Why analyze could not admit a shared subject binding.
-#[derive(Debug, thiserror::Error)]
-pub enum AnalyzeRefusal {
-    /// The default protocol obligation scan stopped before negotiation.
-    #[error("protocol obligation selection stopped: {stop:?}, bound: {bound:?}")]
-    ProtocolSelection {
-        /// The original candidate or evaluation stop.
-        stop: fsl_eval::simulation::ExpansionFailure,
-        /// The bound of the exhausted limit, when one was reached.
-        bound: Option<u64>,
-    },
-    /// Independent concrete task replay retained its original native refusal.
-    #[error(transparent)]
-    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
-    /// Automatic task counterexample readmission refused its native wire.
-    #[error(transparent)]
-    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
-    /// The originating request's output owner refused provider query, model,
-    /// or result preparation; preserve the original funding fields.
-    #[error("external provider output admission refused: {0:?}")]
-    ProviderOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
-    /// Original declaration mismatch retained when its new context is refused.
-    #[error("interface mismatch terminal retention refused: {failure:?}")]
-    InterfaceMismatchRetention {
-        /// The mismatch independently read from the actual checked declaration.
-        original: fsl_replay::planner::InterfaceMismatch,
-        /// The original invocation's first unpaid output charge.
-        failure: filament_exact::Stop,
-    },
-    /// The package declaration checker keeps its original owner error and
-    /// snapshots the same cumulative ledger's first denial before releasing it.
-    #[error("package mismatch refused: {original}; original ledger: {denial:?}")]
-    InterfaceMismatchPackage {
-        /// Original typed native selection/read/identity/allocation refusal.
-        original: fsl_replay::settle::mismatch::PackageMismatchRefusal,
-        /// Original first-unpaid counters, ceiling and locus, without resetting it.
-        denial: Option<fsl_package_base::NativeRowError>,
-    },
-    /// The existing shared invocation ledger cannot be borrowed after poisoning.
-    #[error("the original composition native ledger is poisoned")]
-    InterfaceMismatchLedger,
-    /// Preserve the native component issuer's exact selection or custody refusal.
-    #[error("native component refutation refused: {0:?}")]
-    ComponentRefutation(fsl_replay::settle::composition::ComponentRefutationRefusal),
-    /// The original invocation refused preparing a new native contract input.
-    #[error("native contract output admission refused: {0}")]
-    ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
-    /// Preparing the contract inputs stopped under the active request context.
-    #[error("native contract input preparation stopped: {0:?}")]
-    ContractInputStop(filament_exact::Stop),
-    /// Native value validation stopped outside portable incomplete causes.
-    #[error("native value validation stopped: {0:?}")]
-    ValueKernelStop(filament_exact::Stop),
-    /// Recording settlement could not retain the native prefix stop record.
-    #[error("native recording preparation stopped: {0:?}")]
-    RecordingStop(filament_exact::Stop),
-    /// The original contract stop has no portable result record.
-    #[error("native contract execution stopped: {0:?}")]
-    ContractNativeStop(fsl_eval::simulation::ExpansionFailure),
-    /// Preserve the native completion when its terminal context cannot be retained.
-    #[error("native contract terminal retention refused: {failure:?}")]
-    ContractTerminalRetention {
-        /// The actual native completion, not a caller replacement result.
-        outcome: Box<
-            Result<
-                crate::contract_check::ContractOutcome<
-                    fsl_replay::contract_check::ReproducedContractViolation,
-                >,
-                crate::contract_check::ContractRefusal,
-            >,
-        >,
-        /// The selected native operation-contract claim.
-        selected: fsl_replay::contract_check::ContractClaim,
-        /// The actual executed simulation query part, when present.
-        query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
-        /// The original owner's first refusal.
-        failure: filament_exact::Stop,
-    },
-    /// The canonical hyper constructor retained its original native report and refusal.
-    #[error("hyper terminal retention refused: {0:?}")]
-    HyperTerminalRetention(fsl_replay::HyperTerminalRetentionError),
-    /// Replay byte materialization stopped with its original native denial.
-    #[error(transparent)]
-    ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
-    /// Replacement native model metadata could not be admitted before consuming its original box.
-    #[error("native model metadata retention refused: {failure:?}")]
-    ModelMetadataRetention {
-        /// The record as it was before the metadata replacement, still unconsumed.
-        original: Box<ModelCheckRecord>,
-        /// The output owner's denial of the replacement metadata.
-        failure: filament_exact::Stop,
-    },
-    /// Replacement native protocol metadata could not be admitted before consuming its original box.
-    #[error("native protocol metadata retention refused: {failure:?}")]
-    ProtocolMetadataRetention {
-        /// The record as it was before the metadata replacement, still unconsumed.
-        original: Box<ModelCheckRecord<ProtocolTransition>>,
-        /// The output owner's denial of the replacement metadata.
-        failure: filament_exact::Stop,
-    },
-    /// A concrete refinement record could not be retained.
-    #[error("native refinement metadata retention refused: {failure:?}")]
-    RefinementMetadataRetention {
-        /// Original record with the concrete transition identities.
-        original: Box<ModelCheckRecord<fsl_replay::ConcreteTransition>>,
-        /// The denial that prevented retention.
-        failure: filament_exact::Stop,
-    },
-    /// The original refinement and terminal retention failure.
-    #[error("refinement terminal retention refused: {0:?}")]
-    RefinementTerminalRetention(
-        Box<fsl_replay::ModelCheckTerminalRetentionError<fsl_replay::ConcreteTransition>>,
-    ),
-    /// The model's canonical retaining adapter returned its exact original record and failure.
-    #[error("model terminal retention refused: {0:?}")]
-    ModelTerminalRetention(Box<fsl_replay::ModelCheckTerminalRetentionError<ModelTransition>>),
-    /// The protocol's canonical retaining adapter returned its exact original record and failure.
-    #[error("protocol terminal retention refused: {0:?}")]
-    ProtocolTerminalRetention(
-        Box<fsl_replay::ModelCheckTerminalRetentionError<ProtocolTransition>>,
-    ),
-    /// The actual request owner refused retaining an original finite temporal cause.
-    #[error("finite replay source retention refused: {failure:?}")]
-    FiniteReplayRetention {
-        /// Original claim in its original allocation, including reading and refutation.
-        original: Box<crate::protocol_analysis::ClaimReport>,
-        /// Original request-owner refusal.
-        failure: filament_exact::Stop,
-        /// The execution context's portable record, when the stop has one.
-        record: Option<Box<fsl_foundation::stop_record::StopRecord>>,
-    },
-    /// An owned finite claim reached its borrowed projection before source retention.
-    #[error("finite replay family cause was not retained before terminal projection")]
-    FiniteReplaySourcePhase(Box<crate::protocol_analysis::ClaimReport>),
-    /// The actual request owner refused retaining the original closed-form stop.
-    #[error("closed-form source retention refused: {failure:?}")]
-    ClosedFormRetention {
-        /// Original checked scheduling subject.
-        subject: Box<fsl_replay::ScheduleSubject>,
-        /// Original native outcome, restored before returning denial.
-        original: Box<fsl_replay::ClosedFormOutcome>,
-        /// Native miss projection established before source retention.
-        miss: Option<serde_json::Value>,
-        /// Native accounting retained without substituting a successful record.
-        accounting: Box<
-            Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
-            >,
-        >,
-        /// Original request admission failure.
-        failure: filament_exact::Stop,
-    },
-    /// Retention returned a terminal value that cannot represent a closed-form stop.
-    #[error(
-        "closed-form source retention returned a terminal outcome that does not represent a stop"
-    )]
-    ClosedFormRetentionInvariant {
-        /// Original checked scheduling subject.
-        subject: Box<fsl_replay::ScheduleSubject>,
-        /// Unexpected terminal returned by retention.
-        terminal: Box<fsl_replay::TerminalValue>,
-        /// Native miss projection established before source retention.
-        miss: Option<serde_json::Value>,
-        /// Native accounting retained without substituting a successful record.
-        accounting: Box<
-            Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
-            >,
-        >,
-    },
-    /// A checked closed-form result belongs to a different selected occurrence.
-    #[error("closed-form settlement belongs to another claim")]
-    ClosedFormClaim(
-        Box<fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSettlement>,
-    ),
-    /// A provider returned a shared proof before the trust policy's owning phase.
-    #[error("hybrid trust certification encountered a prematurely shared proof")]
-    HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
-    /// A protocol proof was shared before unchecked-premise certification was applied.
-    #[error("protocol premise certification encountered a prematurely shared proof")]
-    ProtocolCertificationPhase(Box<ModelCheckRecord<ProtocolTransition>>),
-    /// The actual owner denied certification-policy retention; all original records remain in request order.
-    #[error("certification policy source retention refused: {failure:?}")]
-    CertificationRetention {
-        /// Original records, including the denied record's original terminal allocation.
-        records: Vec<AnalyzeRecord>,
-        /// The originating request's actual admission refusal.
-        failure: filament_exact::Stop,
-    },
-    /// The original typed refusal of a request-funded protocol witness comparison.
-    #[error(transparent)]
-    ProtocolComparison(fsl_replay::ReplayRefusal),
-    /// The request owner refused sharing a proof stop; the complete original report remains owned here.
-    #[error("task-product stop retention refused: {failure:?}")]
-    TaskProofRetention {
-        /// The original request admission failure.
-        failure: filament_exact::Stop,
-        /// The original report, including its proof and all native certificate metadata.
-        report: Box<task_product_item::TaskProductReport>,
-        /// The original native accounting established before retention was requested.
-        accounting: Box<
-            Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
-            >,
-        >,
-    },
-    /// The original typed source-key refusal and its checker-selected classification.
-    #[error("zone certificate source key refused ({})", .code.as_str())]
-    ZoneSourceKey {
-        /// The original native key refusal; no data is replaced by rendered text.
-        original: fsl_eval::simulation::model::ModelKeyError,
-        /// The classification supplied by the original checker.
-        code: fsl_foundation::Code,
-    },
-    /// The request could not retain a graph value for both native and terminal output.
-    #[error("state graph value retention refused: {failure:?}")]
-    GraphValueRetention {
-        /// The original report in its original allocation, including evidence and native metadata.
-        original: Box<GraphReport>,
-        /// The originating request's actual admission refusal.
-        failure: filament_exact::Stop,
-    },
-    /// The request could not retain a zone value for both native and terminal output.
-    #[error("zone value retention refused: {failure:?}")]
-    ZoneValueRetention {
-        /// The original native record, restored before returning the failure.
-        original: Box<ZoneCheckRecord>,
-        /// The actual originating request admission refusal.
-        failure: filament_exact::Stop,
-    },
-    /// An original provider settlement refusal retained without changing its native source.
-    #[error(transparent)]
-    ModelSettlement(fsl_replay::ModelCheckSettlementError),
-    /// The request owner refused retaining an original core certificate rejection.
-    #[error("certificate rejection retention refused: {failure:?}")]
-    CertificateRetention {
-        /// The original native rule and locus, moved from the shared provider refusal.
-        rejection: fsl_replay::CertificateRejection,
-        /// The real cumulative request-owner denial.
-        failure: filament_exact::Stop,
-    },
-    /// The request owner refused retaining an original hybrid certificate rejection.
-    #[error("hybrid certificate rejection retention refused: {failure:?}")]
-    HybridCertificateRetention {
-        /// The original native rule and pointer, moved from the provider refusal.
-        rejection: fsl_replay::HybridCertificateRejection,
-        /// The real cumulative request-owner denial.
-        failure: filament_exact::Stop,
-    },
-    /// Preserve the native hybrid result when its original context cannot be retained.
-    #[error("hybrid terminal context retention refused: {failure:?}")]
-    HybridTerminalRetention {
-        /// The same native result and its original counterexample/certificate.
-        original: Box<fsl_replay::HybridSettlement>,
-        /// The actual request owner's typed first refusal.
-        failure: filament_exact::Stop,
-    },
-    /// A request owner refused state-graph settlement; the original native instance survives.
-    #[error("state-graph admission refused: {refusal}")]
-    StateGraphAdmission {
-        /// The untouched failing native instance.
-        original: Box<fsl_replay::StateGraphInstanceOutcome>,
-        /// The complete original provider refusal, including its retained native source.
-        refusal: fsl_replay::ModelCheckSettlementError,
-    },
-    /// A request owner refused retaining the original graph stop.
-    #[error("graph stop retention refused: {failure:?}")]
-    GraphStopRetention {
-        /// The untouched native stop, including its original cause and named limit.
-        original: Box<fsl_replay::RunEnd>,
-        /// The actual originating request admission refusal.
-        failure: filament_exact::Stop,
-    },
-    /// The caller-supplied invocation reference has an empty label.
-    #[error("the caller-selected invocation document reference is malformed")]
-    InvocationInvalid,
-    /// A selected item can emit function-target replay but the caller did not
-    /// supply its exact invocation document identity (FSL FR-620).
-    #[error("function-target replay requires the caller-selected invocation document")]
-    InvocationRequired,
-    /// A selected item can emit function-target replay but the caller did not
-    /// supply its independent source observation identity (FSL FR-620).
-    #[error("function-target replay requires the caller-selected source observation identity")]
-    SourceObservationRequired,
-    /// The caller-supplied source observation reference has an empty label.
-    #[error("the caller-selected source observation identity is malformed")]
-    SourceObservationInvalid,
-    /// A selected native diagnostic route has no explicit request grant.
-    #[error("request {request_index:?} requires diagnostics.load_buffering")]
-    DiagnosticGrantRequired {
-        /// The first applicable item in actual dispatch order.
-        request_index: RequestIndex,
-    },
-    /// FR-1046 canonical receipt admission refused the selected document.
-    #[error(transparent)]
-    EffectDecision(Box<document::effect_decision::ReceiptRefusal>),
-    /// A document reader or encoder failed before subject binding.
-    #[error("the analyze document could not be admitted: {0}")]
-    Document(AdmissionFailure),
-    /// The native protocol diagnostic stream could not pass its canonical codecs.
-    #[error("native protocol diagnostic {0} failed its canonical codec")]
-    NativeProtocolDiagnostic(&'static str),
-    /// FR-120 did not admit the subject binding.
-    #[error("the analyze subject binding did not admit: {0:?}")]
-    Binding(AdmissionFailure),
-    /// Source bytes named by the package were not provided.
-    #[error("the analyze source provision did not admit: {0}")]
-    Provision(ProvisionRefusal),
-    /// The strict reader refused the package the run compiled: the reader's
-    /// own code, cause and pointer, never an internal failure.
-    #[error("the package the run compiled is not admitted: {}", .0.label())]
-    Package(fsl_package::PackageAdmissionRefusal),
-    /// The original package process validation stopped before exchange.
-    #[error(transparent)]
-    HybridProcessPreparation(Box<fsl_package::input_preparation::InputPreparationFailure>),
-    /// The package the run analyzes, or a dependency an item is analyzed
-    /// over, has no admitted emission, so the result's node ids cannot be
-    /// held (FSL FR-621 "Node ids in an item"): the run ends before any item
-    /// runs.
-    #[error("the result's node ids cannot be held: {0:?}")]
-    Emission(GraphUnavailable),
-    /// FR-255 "Caller limits and item limits": the item at `position` states
-    /// in its own members a limit the caller also set, so no run depends on
-    /// which of the two bounds wins; the run ends before any item runs.
-    #[error(
-        "items[{position}] states a limit the caller also set with `--limit {}`; give it once",
-        .setting.name()
-    )]
-    EngineConflict {
-        /// The request position of the item.
-        position: usize,
-        /// The setting both the item and the caller state.
-        setting: Setting,
-    },
-    /// No item runs a state search under the caller's spill ceiling.
-    #[error("`--limit {}` requires a state search", Setting::ModelCheckSpillMemoryCeilingBytes.name())]
-    UnsupportedSpill,
-    /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
-    /// run ends before any item runs.
-    #[error("`--limit {}` must be from {} to 9007199254740991", .setting.name(), u8::from(.setting.is_positive_count()))]
-    CallerBound {
-        /// The setting the caller set.
-        setting: Setting,
-        /// Why no budget carries it.
-        refusal: fsl_replay::BudgetRefusal,
-    },
-}
-
-/// Whether an admitted claim emits a function-target replay request.
-/// `family` is the selected claim's declaration family, checked independently
-/// of its caller-supplied routing disposition.
-#[implements("FR-620-AC-17")]
-#[implements("FR-620-AC-22")]
-#[implements("FR-507-AC-1")]
-pub fn claim_requires_function_invocation(
-    model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    binding: &SubjectBinding<'_>,
-    item: &request::ClaimItem,
-    family: Option<filament_checked::model::capability::DeclarationFamily>,
-) -> bool {
-    let can_emit_function_target = (item.kind == Capability::FiniteReplay
-        && family == Some(filament_checked::model::capability::DeclarationFamily::Protocol))
-        || (matches!(
-            item.kind,
-            Capability::TemporalSatisfaction | Capability::GlobalConformance
-        ) && matches!(
-            item.form.as_ref(),
-            Some(request::ItemForm::Temporal(form))
-                if form.protocol.is_some() && matches!(
-                    form.item_kind,
-                    fsl_route::request::ItemKind::DeadlockFreedom
-                        | fsl_route::request::ItemKind::TimeLockFreedom
-                        | fsl_route::request::ItemKind::RaceFreedom
-                        | fsl_route::request::ItemKind::LoopInvariant
-                        | fsl_route::request::ItemKind::LoopTermination
-                )
-        ));
-    can_emit_function_target && !protocol_item::uses_model_subject_replay(model, binding, item)
-}
-
-/// The declaration family of a source-route claim item, using the same family
-/// mapping as item settlement.
-#[must_use]
-#[implements("FR-507-AC-1")]
-pub fn claim_item_family(
-    package: &fsl_package::CheckedPackage,
-    item: &request::ClaimItem,
-) -> Option<filament_checked::model::capability::DeclarationFamily> {
-    let item_kind = match item.form.as_ref() {
-        Some(request::ItemForm::Temporal(temporal)) => temporal.item_kind,
-        _ => fsl_route::request::ItemKind::Formula,
-    };
-    crate::claim_family::claim_family(package, item_kind, &item.claim)
-}
-
-/// The deadline stated by the frontend, which owns its timer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DeadlineSupply {
-    /// No wall-clock deadline was requested.
-    Unbounded,
-    /// The frontend cancels the shared handle when these milliseconds elapse.
-    Milliseconds(u64),
-}
-
-/// One replayed counterexample, associated with its original request item.
-#[derive(Debug)]
-pub struct ItemCounterexample {
-    /// The item's request index.
-    pub request_index: RequestIndex,
-    /// The engine whose candidate was reproduced.
-    pub backend: BackendId,
-    /// The reproduced counterexample payload.
-    pub counterexample: Counterexample,
-    /// The counterexample in FR-286's wire spelling, written where the
-    /// run's package is at hand.
-    pub wire: Result<serde_json::Value, CounterexampleWireError>,
-}
-
-/// Two counterexamples are equal when they name the same item and engine and
-/// spell the same wire (FR-286), the surface a comparison reads.
-impl PartialEq for ItemCounterexample {
-    fn eq(&self, other: &Self) -> bool {
-        self.request_index == other.request_index
-            && self.backend == other.backend
-            && self.wire == other.wire
-    }
-}
-
-/// The reproduced counterexample of a `refuted` item, one variant per kind
-/// the in-process engines produce.
-#[derive(Debug)]
-pub enum Counterexample {
-    /// A replayed refinement over concrete model or protocol transitions.
-    Refinement(Box<TemporalCounterexample<fsl_replay::ConcreteTransition>>),
-    /// A hyperproperty's reproduced tuple of model behaviours.
-    Hyper(Box<fsl_replay::HyperCounterexample>),
-    /// EN-1 and EN-6's temporal counterexample over a model subject, with
-    /// the object its `over` parameter is bound to when the run named one.
-    Temporal {
-        /// The counterexample.
-        counterexample: Box<TemporalCounterexample>,
-        /// The object the clause's `over` parameter is bound to.
-        over: Option<ObjectReference>,
-    },
-    /// EN-1's temporal counterexample over a protocol subject.
-    Protocol {
-        /// The counterexample.
-        counterexample: Box<TemporalCounterexample<ProtocolTransition>>,
-        /// The subject it was found over.
-        subject: Box<fsl_replay::outcome::ProtocolWire>,
-    },
-    /// EN-5's replayed probabilistic witness.
-    Probabilistic(Box<fsl_replay::ReproducedProbabilityWitness>),
-    /// EN-5's original producer witness when the caller did not request an
-    /// independent replay.
-    ProbabilisticUnchecked(
-        Box<fsl_replay::ProbabilisticCounterexample>,
-    ),
-    /// The value-validity arm's, or an external provider's, violating
-    /// assignment.
-    Assignments(Box<value_check::ValueCounterexample>),
-    /// The operation-contract arm's counterexample.
-    Contract(Box<fsl_replay::contract_check::ContractCounterexample>),
-    /// A state-graph item's settled instance (FR-628): the record, its
-    /// FSpec FR-393 refuting evidence when refuted and its witnesses when
-    /// proved by one.
-    StateGraph(Box<GraphReport>),
-    /// A global-conformance recording prefix, already replayed in process.
-    GlobalConformance(Box<serde_json::Value>),
-    /// An EN-7 closed-form miss in FSpec FR-419's `schedulability-miss`
-    /// spelling, typed and not replayed.
-    ScheduleMiss(Box<serde_json::Value>),
-    /// A composition's declared interface mismatch (FSpec FR-331), recomputed
-    /// from the checked declaration, so it has no replay.
-    InterfaceMismatch(Box<fsl_replay::planner::InterfaceMismatch>),
-    /// A hybrid provider's trace, reproduced by exact replay (FR-450).
-    Hybrid(Box<fsl_replay::HybridCounterexample>),
-    /// A task-product model trace accepted by FR-237 and spelled by FR-364.
-    TaskProduct(Box<serde_json::Value>),
-    /// FR-898's reproduced trace tuple and joint position.
-    FiniteHyper(Box<serde_json::Value>),
-    /// The complete native refutation of a realizability or projection item.
-    ProtocolAnalysis(Box<fsl_replay::protocol_analysis::ProtocolAnalysisCounterexample>),
-}
-
-/// What a state-graph engine run reports for one item (FR-628): the record of
-/// the instance that decides it and the spelling of its evidence.
-#[derive(Debug)]
-pub struct GraphReport {
-    /// Backend fields prepared while their original runtime was available.
-    pub backend_instance: Option<fsl_replay::ReferenceOutput>,
-    /// Backend spelling of a refuting graph evidence arm.
-    pub backend_counterexample: Option<fsl_replay::ReferenceOutput>,
-    /// Backend spelling of the graph's witness evidence.
-    pub backend_evidence: Option<fsl_replay::ReferenceOutput>,
-    /// The decisive instance's FR-169 record.
-    pub record: fsl_replay::StateGraphRecord,
-    /// The selected claim binding, including for a non-proved record without
-    /// evidence.
-    pub instance: Option<fsl_replay::StateGraphInstance>,
-    /// The explored graph's counts (FR-621 `exploration`).
-    pub exploration: fsl_replay::RunStats,
-    /// A refuted record's evidence in FSpec FR-393's spelling.
-    pub counterexample: Option<serde_json::Value>,
-    /// Replayed witness paths in FSpec FR-393's spelling, with their source.
-    pub evidence: Option<serde_json::Value>,
-    /// The accepted timed state-graph certificate's FR-712 document.
-    pub certificate_document: Option<serde_json::Value>,
-    /// The checker that accepted a timed state-graph proof.
-    pub checker: Option<fsl_replay::CertificateChecker>,
-}
-
-/// A reproduced counterexample with its FR-286 spelling, written where the
-/// engine's subject was at hand.
-#[derive(Debug)]
-pub struct Spelled<T> {
-    /// The reproduced counterexample.
-    pub found: Box<T>,
-    /// Its wire spelling.
-    pub wire: Result<serde_json::Value, CounterexampleWireError>,
-}
-
-impl<T> std::ops::Deref for Spelled<T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        &self.found
-    }
-}
-
-impl AnalyzeRefusal {
-    /// The FR-286 `analyze` document of a whole-request refusal: the
-    /// admission failure's category, one diagnostic with its catalog code and
-    /// cause, and no item, with the empty `aggregate` and `registry` FR-621
-    /// requires of every `analyze` document.
-    pub fn document(&self) -> OutcomeDocument {
-        self.document_for(Operation::Analyze)
-    }
-
-    /// The typed whole-request refusal for the selected lifecycle operation.
-    /// Prove shares the analyze preflight causes but writes its own operation
-    /// identity and required empty aggregate/registry members.
-    #[implements("FSpec-FR-833-AC-20")]
-    #[implements("FR-286-AC-43")]
-    pub fn document_for(&self, operation: Operation) -> OutcomeDocument {
-        self.refusal_document(operation)
-            .with_empty_lifecycle_members()
-    }
-
-    #[implements("FR-110-AC-16")]
-    #[implements("FSpec-FR-520-AC-11")]
-    #[implements("FSpec-FR-331-AC-87")]
-    #[implements("FR-237-AC-16")]
-    #[implements("FR-255-AC-68")]
-    #[implements("FR-1051-AC-43")]
-    #[implements("FR-224-AC-9")]
-    fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
-        match self {
-            Self::InterfaceMismatchPackage { denial, .. } => {
-                let code = if denial.is_some() {
-                    fsl_foundation::Code::StageLimitExceeded
-                } else {
-                    fsl_foundation::Code::RuntimeInvariant
-                };
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None,
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
-            }
-            Self::InterfaceMismatchLedger => {
-                let code = fsl_foundation::Code::RuntimeInvariant;
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some("established-invariant-broken"),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
-            }
-            Self::ProtocolSelection { stop, bound } => {
-                if let Some(requested) = stop.allocation_requested() {
-                    return OutcomeDocument::native_allocation(operation, requested, None);
-                }
-                let catalog = stop.catalog_code();
-                let category = exit_category_of(&catalog).unwrap_or(Category::Refusal);
-                let details = stop.limit().zip(*bound).map(|(limit, value)| {
-                    serde_json::Map::from_iter([
-                        ("limit".to_owned(), serde_json::json!(limit.limit_name())),
-                        ("value".to_owned(), serde_json::json!(value)),
-                    ])
-                });
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), category).with_diagnostics(
-                    vec![OutcomeDiagnostic::new(
-                        Some(catalog.cause()),
-                        catalog.code(),
-                        None,
-                        self.to_string(),
-                    )
-                    .with_details(details)],
-                )
-            }
-            Self::TaskReplay(error) => {
-                let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
-                let mut detail = serde_json::Map::new();
-                match error.as_ref() {
-                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
-                        pointer,
-                        supplied,
-                        recomputed,
-                    } => {
-                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
-                        detail.insert("supplied".to_owned(), serde_json::json!(supplied));
-                        detail.insert("recomputed".to_owned(), serde_json::json!(recomputed));
-                    }
-                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet {
-                        pointer,
-                    } => {
-                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
-                    }
-                    _ => {}
-                }
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None,
-                        code.as_str(),
-                        None,
-                        error.to_string(),
-                    )
-                    .with_details(Some(detail))])
-            }
-            Self::TaskCounterexampleWire(error) => {
-                let code = fsl_foundation::Code::InvalidRuntimeInput;
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None,
-                        code.as_str(),
-                        None,
-                        error.to_string(),
-                    )])
-            }
-            Self::ProtocolComparison(refusal) => {
-                let native = OutcomeDocument::from_replay_refusal(refusal);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
-                    .with_diagnostics(native.diagnostics().to_vec())
-            }
-            Self::HybridCertificationPhase(_)
-            | Self::ComponentRefutation(_)
-            | Self::ProtocolCertificationPhase(_)
-            | Self::FiniteReplaySourcePhase(_)
-            | Self::ClosedFormClaim(_)
-            | Self::ClosedFormRetentionInvariant { .. } => {
-                let code = fsl_foundation::Code::RuntimeInvariant;
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some("established-invariant-broken"),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
-            }
-            Self::FiniteReplayRetention {
-                failure, record, ..
-            } => {
-                if let Some(record) = record {
-                    return OutcomeDocument::from_run_refusal(
-                        operation,
-                        &fsl_replay::spine::RunRefusal::Stopped(record.clone()),
-                    );
-                }
-                if let Some(requested) =
-                    fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure)
-                {
-                    return OutcomeDocument::native_allocation(operation, requested, None);
-                }
-                let (code, cause) =
-                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(failure);
-                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        "finite replay source retention stopped",
-                    ),
-                ])
-            }
-            Self::ContractInputStop(failure)
-            | Self::RecordingStop(failure)
-            | Self::ClosedFormRetention { failure, .. }
-            | Self::HybridCertificateRetention { failure, .. }
-            | Self::HybridTerminalRetention { failure, .. }
-            | Self::CertificateRetention { failure, .. }
-            | Self::CertificationRetention { failure, .. }
-            | Self::ContractTerminalRetention { failure, .. }
-            | Self::InterfaceMismatchRetention { failure, .. }
-            | Self::ModelMetadataRetention { failure, .. }
-            | Self::RefinementMetadataRetention { failure, .. }
-            | Self::ProtocolMetadataRetention { failure, .. }
-            | Self::TaskProofRetention { failure, .. }
-            | Self::ZoneValueRetention { failure, .. }
-            | Self::GraphValueRetention { failure, .. }
-            | Self::GraphStopRetention { failure, .. } => {
-                stopped_retention_document(operation, failure)
-            }
-            Self::ProviderOutputAdmission(failure) | Self::ContractOutputAdmission(failure) => {
-                output_retention_document(operation, failure)
-            }
-            Self::ContractNativeStop(stop) => {
-                if let Some(requested) = stop.allocation_requested() {
-                    return OutcomeDocument::native_allocation(operation, requested, None);
-                }
-                // A record with a kernel stop classifies as that stop does.
-                let kernel = stop
-                    .stop_record()
-                    .and_then(fsl_eval::simulation::kernel_stop);
-                let (code, cause) = if let Some(kernel) = kernel {
-                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&kernel)
-                } else {
-                    let catalog = stop.catalog_code();
-                    let code = fsl_foundation::Code::from_code(catalog.code())
-                        .unwrap_or(fsl_foundation::Code::RuntimeInvariant);
-                    (code, catalog.cause())
-                };
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
-            }
-            Self::ValueKernelStop(stop) => {
-                use fsl_replay_base::shared_wire::diagnostic::{
-                    kernel_stop_catalog, stop_allocation_bytes,
-                };
-                if let Some(requested) = stop_allocation_bytes(stop) {
-                    return OutcomeDocument::native_allocation(operation, requested, None);
-                }
-                let (code, cause) = kernel_stop_catalog(stop);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
-            }
-            Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
-            Self::HyperTerminalRetention(error) => match error {
-                fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => {
-                    stopped_retention_document(operation, failure)
-                }
-                fsl_replay::HyperTerminalRetentionError::Terminal { .. } => {
-                    retention_invariant_document(operation, self.to_string())
-                }
-            },
-            Self::ModelTerminalRetention(error) => match error.as_ref() {
-                fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
-                    failure, ..
-                } => stopped_retention_document(operation, failure),
-                fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
-                    retention_invariant_document(operation, self.to_string())
-                }
-            },
-            Self::RefinementTerminalRetention(error) => match error.as_ref() {
-                fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
-                    failure, ..
-                } => stopped_retention_document(operation, failure),
-                fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
-                    retention_invariant_document(operation, self.to_string())
-                }
-            },
-            Self::ProtocolTerminalRetention(error) => match error.as_ref() {
-                fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
-                    failure, ..
-                } => stopped_retention_document(operation, failure),
-                fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
-                    retention_invariant_document(operation, self.to_string())
-                }
-            },
-            Self::StateGraphAdmission { refusal, .. } | Self::ModelSettlement(refusal) => {
-                match refusal {
-                    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => {
-                        replay_materialization_document(operation, original)
-                    }
-                    fsl_replay::ModelCheckSettlementError::OutputAdmission { failure, .. }
-                    | fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure }
-                    | fsl_replay::ModelCheckSettlementError::ReplayRetention { failure, .. } => {
-                        stopped_retention_document(operation, failure)
-                    }
-                    fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
-                        let catalog = if stop.allocation_requested().is_some() {
-                            fsl_foundation::diagnostic::ALLOCATION_FAILED
-                        } else {
-                            stop.catalog_code()
-                        };
-                        let category = fsl_foundation::Code::from_code(catalog.code())
-                            .map_or(Category::InternalFailure, |code| code.category());
-                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), category)
-                            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                                Some(catalog.cause()),
-                                catalog.code(),
-                                None,
-                                self.to_string(),
-                            )])
-                    }
-                }
-            }
-            Self::ZoneSourceKey { original, code } => {
-                use filament_semantic_value::{
-                    model_transition::TransitionCause, semantic_node::IdentityRefusal,
-                };
-                use fsl_eval::simulation::model::ModelKeyError;
-                use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
-                let requested = match original {
-                    ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                    )
-                    | ModelKeyError::Origins(ReferenceOriginProjectionError::Allocation {
-                        requested,
-                    })
-                    | ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation {
-                        requested,
-                    }) => Some(*requested),
-                    ModelKeyError::Transition(original) => match original.cause() {
-                        TransitionCause::Allocation { requested } => Some(*requested),
-                        TransitionCause::NotCanonicalJson
-                        | TransitionCause::NullReceiver
-                        | TransitionCause::InputBytes { .. } => None,
-                    },
-                    ModelKeyError::KernelFailure(filament_exact::NotAStop(
-                        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                            requested_bytes,
-                        }),
-                    )) => Some(*requested_bytes),
-                    ModelKeyError::KernelFailure(_) => None,
-                    ModelKeyError::Stopped(_)
-                    | ModelKeyError::SizeOverflow
-                    | ModelKeyError::Unsupported(_)
-                    | ModelKeyError::Encoding(_)
-                    | ModelKeyError::Origins(_)
-                    | ModelKeyError::TransitionIdentity(_)
-                    | ModelKeyError::Fault(_) => None,
-                };
-                if let Some(requested) = requested {
-                    return OutcomeDocument::native_allocation(operation, requested, None);
-                }
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None::<&str>,
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
-            }
-            Self::EffectDecision(refusal) => {
-                OutcomeDocument::new(operation, None, Category::Refusal)
-                    .with_diagnostics(vec![refusal.diagnostic()])
-            }
-            Self::Document(failure) => {
-                // A reader/encoder stop is a native command outcome, not an
-                // O-17 evaluation refusal record. In particular allocation
-                // failure is incomplete (22), even though category_of files
-                // resource_exhausted refusal records under Refusal (20).
-                let category = match failure {
-                    AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
-                        fsl_foundation::Code::from_code(record.catalog.code())
-                            .map_or(Category::InternalFailure, |code| code.category())
-                    }
-                    AdmissionFailure::Fault(fault) => fault.category(),
-                    AdmissionFailure::Stopped(stop) => {
-                        let (code, _) =
-                            fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
-                        code.category()
-                    }
-                    AdmissionFailure::Recorded(record) => {
-                        let (code, _) =
-                            fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
-                        code.category()
-                    }
-                };
-                let (_, diagnostic) = admission_refusal(failure, failure.to_string());
-                OutcomeDocument::new(operation, None, category).with_diagnostics(vec![diagnostic])
-            }
-            Self::Binding(failure) => admission_document(operation, failure, failure.to_string())
-                .with_last_stage(Some(OutcomeStage::S4)),
-            Self::Package(refusal) => {
-                let mut diagnostic = OutcomeDiagnostic::new(
-                    if refusal.code == fsl_foundation::Code::MissingImport {
-                        Some(refusal.catalog_cause())
-                    } else {
-                        refusal.reader_cause()
-                    },
-                    refusal.code.as_str(),
-                    None,
-                    self.to_string(),
-                )
-                .with_selection(
-                    (refusal.code == fsl_foundation::Code::MissingImport)
-                        .then_some(fsl_replay::outcome::hint::MissingSelection::PackageReference),
-                );
-                if let Some(pointer) = &refusal.pointer {
-                    diagnostic = diagnostic.with_details(Some(serde_json::Map::from_iter([(
-                        "path".to_owned(),
-                        serde_json::Value::String(pointer.clone()),
-                    )])));
-                }
-                OutcomeDocument::new(operation, Some(OutcomeStage::S4), refusal.code.category())
-                    .with_diagnostics(vec![diagnostic])
-            }
-            Self::HybridProcessPreparation(failure) => {
-                let (code, cause) = failure.catalog();
-                OutcomeDocument::new(operation, Some(OutcomeStage::S4), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        cause,
-                        code.as_str(),
-                        None,
-                        failure.to_string(),
-                    )])
-            }
-            Self::NativeProtocolDiagnostic(_) => {
-                OutcomeDocument::new(operation, None, Category::InternalFailure).with_diagnostics(
-                    vec![OutcomeDiagnostic::new(
-                        None,
-                        fsl_foundation::Code::RuntimeInvariant.as_str(),
-                        None,
-                        self.to_string(),
-                    )],
-                )
-            }
-            Self::Emission(cause) => {
-                let code = cause.code();
-                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(None, code.as_str(), None, self.to_string()),
-                ])
-            }
-            Self::DiagnosticGrantRequired { .. }
-            | Self::EngineConflict { .. }
-            | Self::UnsupportedSpill
-            | Self::CallerBound { .. }
-            | Self::InvocationInvalid
-            | Self::InvocationRequired
-            | Self::SourceObservationInvalid
-            | Self::SourceObservationRequired => OutcomeDocument::new(
-                operation,
-                None,
-                fsl_foundation::Code::InvalidRequest.category(),
-            )
-            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                None,
-                fsl_foundation::Code::InvalidRequest.as_str(),
-                None,
-                self.to_string(),
-            )]),
-            Self::Provision(refusal) => {
-                let catalog = refusal.catalog_code();
-                let category = exit_category_of(&catalog).unwrap_or(Category::Refusal);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S4), category).with_diagnostics(
-                    vec![OutcomeDiagnostic::new(
-                        Some(catalog.cause()),
-                        catalog.code(),
-                        None,
-                        refusal.to_string(),
-                    )
-                    .with_selection(
-                        (catalog == CatalogCode::new("missing_import", "missing-selection"))
-                            .then_some(fsl_replay::outcome::hint::MissingSelection::Source),
-                    )],
-                )
-            }
-        }
-    }
-}
-
-impl AnalyzeOutcome {
-    /// The FR-286 `analyze` document of these records: one item per record in
-    /// request order (FR-286-AC-3), a `refuted` item carrying its one
-    /// counterexample.
-    ///
-    /// # Errors
-    ///
-    /// [`OutcomeItemError`] for a `refuted` record without its counterexample
-    /// or whose counterexample has no wire spelling.
-    #[implements("FR-621-AC-42")]
-    #[implements("FR-237-AC-16")]
-    #[implements("FR-621-AC-11")]
-    pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
-        let mut output_admission = self.output_admission.borrow_mut();
-        let conformance = std::mem::take(&mut self.protocol_conformance);
-        let mut details = std::collections::BTreeMap::new();
-        for detail in &self.details {
-            details.entry(detail.request_index).or_insert(detail);
-        }
-        let exec = self.route_root.exec();
-        let projection = SettledProjection::of(&exec);
-        analyze_document_routed_with_precomputed(
-            RoutedRecordViews {
-                records: &mut self.records,
-                counterexamples: &self.counterexamples,
-                routes: &std::collections::BTreeMap::new(),
-            },
-            &mut self.precomputed_outcomes,
-            conformance,
-            &self.shared_recording_outputs,
-            &self.item_diagnostics,
-            |index| details.get(&index).copied(),
-            &projection.exec(),
-            &mut output_admission,
-        )
-        .map(|document| {
-            document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
-        })
-    }
-}
-
-/// The FR-286 `analyze` document of `records`, one item per record in
-/// request order, each `refuted` item carrying its counterexample from
-/// `counterexamples`. Its category is the most severe item's (ADR-029 CB-4).
-/// `provider::run`'s results build the same document through this function,
-/// so the two serialize to equal bytes (FR-286-AC-14).
-///
-/// # Errors
-///
-/// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record with
-/// none in `counterexamples`, and [`OutcomeItemError::Unspelled`] for one
-/// whose counterexample has no wire spelling.
-#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
-pub fn analyze_document<A>(
-    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
-    counterexamples: &[ItemCounterexample],
-    exec: &EvalContext<'_>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument, OutcomeItemError> {
-    analyze_document_routed(
-        records,
-        counterexamples,
-        &std::collections::BTreeMap::new(),
-        exec,
-        output_admission,
-    )
-}
-
-/// How negotiation routed one item, which FR-621 "Last stage" reads: an
-/// item with no route settled before negotiation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ItemRoute {
-    /// Negotiated to an FSL in-process engine (EN-1 to EN-7, the zone
-    /// search), which settles it at `S6c`.
-    InProcess,
-    /// Settled at negotiation, `S6b`: negotiated to a registered provider
-    /// outside FSL, or settled by its negotiation's own disposition.
-    Negotiated,
-}
-
-/// [`analyze_document`] with each negotiated item's [`ItemRoute`] by
-/// request index, so the document's `last_stage` (FR-621 "Last stage")
-/// reads where each item was settled.
-///
-/// # Errors
-///
-/// As [`analyze_document`].
-#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
-pub fn analyze_document_routed<A>(
-    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
-    counterexamples: &[ItemCounterexample],
-    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
-    exec: &EvalContext<'_>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument, OutcomeItemError> {
-    analyze_document_routed_with_conformance(
-        RoutedRecordViews {
-            records,
-            counterexamples,
-            routes,
-        },
-        std::collections::BTreeMap::new(),
-        &std::collections::BTreeMap::new(),
-        &std::collections::BTreeMap::new(),
-        |_| None,
-        exec,
-        output_admission,
-    )
-}
-
-struct RoutedRecordViews<'records, 'counterexamples, 'routes, A> {
-    records: &'records mut [fsl_replay_base::proof_result::TerminalStorage<A>],
-    counterexamples: &'counterexamples [ItemCounterexample],
-    routes: &'routes std::collections::BTreeMap<RequestIndex, ItemRoute>,
-}
-
-#[implements("FR-621-AC-42")]
-#[implements("FR-237-AC-16")]
-#[implements("FR-621-AC-11")]
-fn analyze_document_routed_with_conformance<'a, A>(
-    views: RoutedRecordViews<'_, '_, '_, A>,
-    conformance: std::collections::BTreeMap<
-        RequestIndex,
-        fsl_replay::outcome::ProtocolConformanceOutput,
-    >,
-    shared_recording_outputs: &std::collections::BTreeMap<
-        RequestIndex,
-        fsl_replay::outcome::SharedRecordingOutput,
-    >,
-    item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
-    detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
-    exec: &EvalContext<'_>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument, OutcomeItemError> {
-    analyze_document_routed_with_precomputed(
-        views,
-        &mut std::collections::BTreeMap::new(),
-        conformance,
-        shared_recording_outputs,
-        item_diagnostics,
-        detail_at,
-        exec,
-        output_admission,
-    )
-}
-
-#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11", "FR-621-AC-50")]
-fn analyze_document_routed_with_precomputed<'a, A>(
-    views: RoutedRecordViews<'_, '_, '_, A>,
-    precomputed_outcomes: &mut PrecomputedOutcomes,
-    mut conformance: std::collections::BTreeMap<
-        RequestIndex,
-        fsl_replay::outcome::ProtocolConformanceOutput,
-    >,
-    shared_recording_outputs: &std::collections::BTreeMap<
-        RequestIndex,
-        fsl_replay::outcome::SharedRecordingOutput,
-    >,
-    item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
-    mut detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
-    exec: &EvalContext<'_>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument, OutcomeItemError> {
-    let RoutedRecordViews {
-        records,
-        counterexamples,
-        routes,
-    } = views;
-    // A loop, not an iterator chain: each adapter adds a frame holding a whole
-    // item, which the 512 KiB stack cannot hold.
-    let mut items = Vec::with_capacity(records.len());
-    let mut stage = OutcomeStage::S4;
-    for record in records.iter_mut() {
-        let index = record.request_index();
-        let retained = precomputed_outcomes.get_mut(&index);
-        let item = match retained {
-            Some(PrecomputedOutcome::Item(item)) => match item.take() {
-                Some(item) => item?,
-                None => analyze_item(record, counterexamples, exec, output_admission)?,
-            },
-            Some(PrecomputedOutcome::LinkedSmtAccounting {
-                backend,
-                accounting,
-            }) if record.backend() == Some(&*backend) && !record.settled_by_disposition() => {
-                analyze_item(record, counterexamples, exec, output_admission)?
-                    .with_recording_accounting(
-                        accounting
-                            .validate_identity(index, AccountingSettlement::Result)
-                            .map(|()| accounting.clone()),
-                    )
-            }
-            _ => analyze_item(record, counterexamples, exec, output_admission)?,
-        };
-        let item = match (
-            shared_recording_outputs.get(&index),
-            conformance.remove(&index),
-        ) {
-            (Some(output), _) => item.with_shared_recording_output(output.clone()),
-            (None, Some(output)) => item.with_protocol_conformance(output),
-            (None, None) => item,
-        };
-        let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
-        let detail = detail_at(index);
-        if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
-            diagnostics.push(task_product_item::readmission_diagnostic(stop, exec)?);
-        }
-        items.push(item.with_outcome_diagnostics(diagnostics));
-        let entered = item_stage(
-            record,
-            counterexamples,
-            routes.get(&index).copied(),
-            detail.is_some_and(|detail| detail.readmission_entered),
-        );
-        if stage_rank(entered) >= stage_rank(stage) {
-            stage = entered;
-        }
-    }
-    // FR-286: a cancelled request names no stage.
-    let cancelled = records.iter().any(|record| {
-        matches!(
-            record.value().incomplete_cause(),
-            Some(IncompleteCause::Stopped { stop })
-                if fsl_foundation::stop_record::is_interruption(stop)
-        )
-    });
-    Ok(OutcomeDocument::settled(
-        Operation::Analyze,
-        (!cancelled).then_some(stage),
-        items,
-    ))
-}
-
-fn stage_rank(stage: OutcomeStage) -> u8 {
-    match stage {
-        OutcomeStage::S4 => 4,
-        OutcomeStage::S6b => 6,
-        OutcomeStage::S6c => 7,
-        OutcomeStage::S7 => 8,
-        _ => 9,
-    }
-}
-
-/// FR-621 "Last stage": the stage that settled `record`, negotiated by
-/// `route` (none when it settled before negotiation); the document takes the
-/// greatest of `S4` and its items'.
-#[implements("FR-237-AC-16", "FR-621-AC-11")]
-fn item_stage<A>(
-    record: &fsl_replay_base::proof_result::TerminalStorage<A>,
-    counterexamples: &[ItemCounterexample],
-    route: Option<ItemRoute>,
-    readmission_entered: bool,
-) -> OutcomeStage {
-    if readmission_entered {
-        return OutcomeStage::S8;
-    }
-    // Replayed counterexamples reach S8; state graphs, schedule misses and
-    // acting-instance projection decisions are direct typed witnesses at S7.
-    if let Some(found) = counterexamples
-        .iter()
-        .find(|found| found.request_index == record.request_index())
-    {
-        let typed_witness = match &found.counterexample {
-            Counterexample::StateGraph(_)
-            | Counterexample::ScheduleMiss(_)
-            | Counterexample::InterfaceMismatch(_) => true,
-            Counterexample::ProtocolAnalysis(found) => {
-                matches!(found.as_ref(), fsl_replay::protocol_analysis::ProtocolAnalysisCounterexample::Projection(found)
-                    if matches!(found.decision, fsl_replay::protocol_analysis::ProjectionDecision::ActingInstance { .. }))
-            }
-            Counterexample::Hyper(_)
-            | Counterexample::Refinement(_)
-            | Counterexample::Temporal { .. }
-            | Counterexample::Protocol { .. }
-            | Counterexample::Probabilistic(_)
-            | Counterexample::ProbabilisticUnchecked(_)
-            | Counterexample::Assignments(_)
-            | Counterexample::Contract(_)
-            | Counterexample::GlobalConformance(_)
-            | Counterexample::Hybrid(_)
-            | Counterexample::TaskProduct(_)
-            | Counterexample::FiniteHyper(_) => false,
-        };
-        return if typed_witness {
-            OutcomeStage::S7
-        } else {
-            OutcomeStage::S8
-        };
-    }
-    match route {
-        // Negotiated to an outside provider, or settled by a disposition of
-        // its negotiation (FSpec FR-331 `settled_by` `disposition`).
-        Some(ItemRoute::Negotiated) => OutcomeStage::S6b,
-        Some(ItemRoute::InProcess) if record.settled_by_disposition() => OutcomeStage::S6b,
-        Some(ItemRoute::InProcess) => OutcomeStage::S6c,
-        // A disposition before negotiation: an unknown claim, an
-        // unregistered backend, a malformed member.
-        None if record.settled_by_disposition() => OutcomeStage::S4,
-        None => OutcomeStage::S6c,
-    }
-}
-
-/// The FR-286 item of `record`, with its counterexample from
-/// `counterexamples` when it is `refuted`: the one item `analyze` and
-/// `prove` both write. A claim evaluation undefined at a state keeps its
-/// `undefined-evaluation` cause beside the counterexample.
-///
-/// # Errors
-///
-/// As [`analyze_document`].
-#[implements("FR-621-AC-24", "FR-628-AC-4")]
-pub fn analyze_item<A>(
-    record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
-    counterexamples: &[ItemCounterexample],
-    exec: &EvalContext<'_>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeItem, OutcomeItemError> {
-    let limits = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
-    let found = counterexamples
-        .iter()
-        .find(|found| found.request_index == record.request_index());
-    if let Some(Counterexample::StateGraph(graph)) = found.map(|found| &found.counterexample) {
-        let item =
-            OutcomeItem::from_state_graph_using(record, &graph.record, output_admission, &limits)?;
-        return Ok(
-            if graph.backend_instance.is_some()
-                || graph.backend_counterexample.is_some()
-                || graph.backend_evidence.is_some()
-            {
-                item.with_backend_graph_output(
-                    graph.backend_instance.clone(),
-                    graph.backend_counterexample.clone(),
-                    graph.backend_evidence.clone(),
-                )
-                .with_graph_certificate_document(graph.certificate_document.clone())
-            } else {
-                item.with_state_graph_instance(graph.instance.clone())
-                    .with_graph_evidence(graph.counterexample.clone(), graph.evidence.clone())
-                    .with_graph_certificate_document(graph.certificate_document.clone())
-            },
-        );
-    }
-    if let Some(found) = found {
-        if let Counterexample::ProtocolAnalysis(native) = &found.counterexample {
-            if record.backend() != Some(&found.backend)
-                || record.protocol_analysis_key() != Some(native.key())
-            {
-                return Err(OutcomeItemError::CounterexampleAssociation);
-            }
-            let Some(root) = record.protocol_analysis_root() else {
-                return Err(OutcomeItemError::CounterexampleAssociation);
-            };
-            if !fsl_foundation::runtime_value_path::runtime_value_path_equal(
-                root,
-                &native.separating_witness().value_path,
-                exec.bounds(),
-                exec.builder(),
-                output_admission,
-            )
-            .map_err(OutcomeItemError::PathComparison)?
-            {
-                return Err(OutcomeItemError::CounterexampleAssociation);
-            }
-            if found.wire.as_ref().map_err(Clone::clone)? != &native.to_wire(exec)? {
-                return Err(OutcomeItemError::CounterexampleBodyMismatch);
-            }
-        }
-    }
-    let wire = found.map(|found| found.wire.clone()).transpose()?;
-    let undefined = found.and_then(|found| found.counterexample.undefined_cause());
-    OutcomeItem::from_analyze_using(record, wire, undefined, output_admission, &limits)
-}
-
-impl Engines {
-    /// Bind a direct EN-1 producer request to the same implementation used
-    /// by analysis settlement. An explicit caller choice takes precedence.
-    pub fn bind_model_request(&self, request: &mut crate::model_check::ModelCheckRequest<'_>) {
-        if let Some(engine) = self
-            .engines
-            .iter()
-            .find(|engine| engine.id().as_str() == model_check::manifest::BACKEND_ID)
-        {
-            engine.bind_model_request(request);
-        }
-    }
-
-    /// Supply the host's safe native compiler to the linked explicit model checker.
-    #[must_use]
-    pub fn with_native_model_compiler(
-        mut self,
-        compiler: std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>,
-    ) -> Self {
-        if let Some(engine) = self.engines.iter_mut().find(|engine| {
-            engine.id().as_str() == model_check::manifest::BACKEND_ID && engine.provider.is_none()
-        }) {
-            engine.native_compiler = Some(compiler);
-        }
-        self
-    }
-
-    /// The layer-A engines `analyze` has an item adapter for: EN-1, EN-4,
-    /// EN-5, EN-6, the value-validity and operation-contract arms, and the
-    /// protocol analysis engine.
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse an engine's own
-    /// manifest.
-    pub fn fsl() -> Result<Self, RegistrationRefusal> {
-        Ok(Self {
-            options: ProviderOptions::default(),
-            engines: vec![
-                Engine::model_check()?,
-                Engine::statistical()?,
-                Engine::exact_probabilistic()?,
-                Engine::zone_check()?,
-                Engine::value_check()?,
-                Engine::contract_check()?,
-                Engine::protocol_analysis()?,
-                Engine::schedulability()?,
-            ],
-        })
-    }
-
-    /// [`Engines::fsl`] with the reference hybrid provider added (FR-1019).
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse an engine's own
-    /// manifest.
-    pub fn fsl_with_reference_hybrid() -> Result<Self, RegistrationRefusal> {
-        let mut engines = Self::fsl()?;
-        engines.engines.push(Engine::hybrid_reference()?);
-        Ok(engines)
-    }
-
-    /// [`Engines::fsl`] with the value checker and reference hybrid solver
-    /// composed as one linked backend. The default engine set and
-    /// [`Self::fsl_with_reference_hybrid`] keep their separate registrations.
-    ///
-    /// # Errors
-    ///
-    /// Only if the registry's admission rules refuse the combined descriptor.
-    #[implements("FR-075-AC-1", "FR-075-AC-19")]
-    pub fn fsl_with_combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
-        let mut engines = Self::fsl()?;
-        engines
-            .engines
-            .retain(|engine| engine.id().as_str() != value_check::manifest::BACKEND_ID);
-        engines
-            .engines
-            .push(Engine::combined_value_hybrid_reference()?);
-        Ok(engines)
-    }
-
-    /// These engines under the run's provider `options` (FR-964): the
-    /// FSpec FR-462 limits every provider request of the run carries. A
-    /// provider-routing entry sets them once for the run; no engine holds
-    /// one of its own.
-    #[must_use]
-    pub fn under(mut self, options: ProviderOptions) -> Self {
-        self.options = options;
-        self
-    }
-
-    /// The registry snapshot a process request carries (FSpec FR-331): the
-    /// FR-331 descriptor of every registered engine, ordered by backend.
-    pub(crate) fn manifest_wire(&self) -> Vec<serde_json::Value> {
-        let mut snapshot: Vec<_> = self
-            .engines
-            .iter()
-            .map(|engine| (engine.descriptor.id().as_str(), engine))
-            .collect();
-        snapshot.sort_by_key(|(id, _)| *id);
-        snapshot
-            .into_iter()
-            .map(|(_, engine)| engine.manifest_wire())
-            .collect()
-    }
-
-    /// The run's provider options.
-    pub fn options(&self) -> &ProviderOptions {
-        &self.options
-    }
-
-    /// The exact provider descriptors owned by these linked engines.
-    ///
-    /// The returned descriptors are borrowed from their engine instances;
-    /// callers cannot substitute a capability-only registration.
-    pub fn registrations(&self) -> impl ExactSizeIterator<Item = &BackendDescriptor> {
-        self.engines.iter().map(|engine| &engine.descriptor)
-    }
-
-    /// Each registered descriptor with its FSpec FR-331 tool record.
-    pub fn tools(&self) -> impl ExactSizeIterator<Item = (&BackendDescriptor, &BackendTool)> {
-        self.engines
-            .iter()
-            .map(|engine| (&engine.descriptor, &engine.tool))
-    }
-
-    /// Add `engine`.
-    ///
-    /// # Errors
-    ///
-    /// [`DuplicateEngine`] when the set holds an engine of that `BackendId`;
-    /// the set is unchanged.
-    pub fn with(&mut self, engine: Engine) -> Result<(), DuplicateEngine> {
-        if self.get(engine.id()).is_some() {
-            return Err(DuplicateEngine {
-                backend: engine.id().clone(),
-            });
-        }
-        self.engines.push(engine);
-        Ok(())
-    }
-
-    /// Ask the first registered in-process hybrid engine to validate one
-    /// FR-819 plan candidate. Engines that only support ordinary hybrid
-    /// claims are skipped until they implement the plan request.
-    #[implements("FR-1021-AC-3")]
-    pub fn solve_hybrid_plan(
-        &self,
-        request: &fsl_replay::HybridPlanSolveRequest<'_>,
-        cancel: &Cancel,
-    ) -> Option<fsl_replay::HybridPlanAnswer> {
-        self.engines
-            .iter()
-            .find_map(|engine| engine.hybrid_provider())
-            .map(|provider| provider.solve_plan(request, cancel))
-    }
-
-    pub(crate) fn get(&self, backend: &BackendId) -> Option<&Engine> {
-        self.engines.iter().find(|engine| engine.id() == backend)
-    }
-
-    /// Whether any registered engine is a candidate for a hybrid item
-    /// (FR-075): it advertises `temporal-satisfaction` and its `dynamics`
-    /// holds `hybrid`. FR-750 reserves `HybridProviderAbsent` for the case
-    /// where none is.
-    fn has_hybrid_candidate(&self) -> bool {
-        self.engines.iter().any(|engine| {
-            engine
-                .descriptor()
-                .dynamics()
-                .is_some_and(|kinds| kinds.contains(&fsl_route::DynamicsKind::Hybrid))
-                && engine
-                    .descriptor()
-                    .advertises()
-                    .any(|(kind, _)| kind == Capability::TemporalSatisfaction)
-        })
-    }
-}
-
-/// What a diagnostic's FR-272 payload names.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Payload {
-    /// The diagnostic carries no payload.
-    None,
-    /// The item's claim kind.
-    Kind(Capability),
-    /// The required induction capability of a value-validity item.
-    Induction,
-    /// A backend: the unknown candidate.
-    Backend(BackendId),
-    /// A `Supported` candidate whose manifest does not advertise the item's
-    /// kind and mode.
-    Inconsistent {
-        /// The candidate.
-        candidate: BackendId,
-        /// The item's kind.
-        kind: Capability,
-        /// The item's mode.
-        mode: Mode,
-    },
-    /// An unbounded extent (FSpec FR-272): the kind, the candidate and the
-    /// modes its manifest advertises for that kind.
-    Unbounded {
-        /// The item's kind.
-        kind: Capability,
-        /// The engine that refused the unbounded extent.
-        candidate: BackendId,
-        /// The modes its manifest advertises for the kind.
-        modes: Vec<Mode>,
-        /// The checker's typed requires-bound, unchanged, when a protocol item refused
-        /// it (FR-215-AC-6); absent for every other refusal.
-        bound: Option<Box<fsl_eval::simulation::RequiresBound>>,
-        /// An independently bounded Integer input read by an operation
-        /// contract whose refusal also has an unbounded extent.
-        operation_contract_bound: Option<(String, &'static str)>,
-    },
-    /// The symbolic protocol capacities that need caller bindings.
-    UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
-    /// An unbounded Integer in an operation contract, with the source name
-    /// and syntax the author can use to make its domain finite.
-    OperationContractBound {
-        /// The parameter or field read by the contract.
-        name: String,
-        /// The bounded FSL type spelling to apply to that value.
-        suggested_type: &'static str,
-    },
-    /// A finite trace population exceeds the bound declared by its hyper clause.
-    FiniteHyperBound {
-        /// The declared trace bound.
-        bound: u64,
-        /// The number of distinct traces supplied.
-        found: usize,
-    },
-    /// A capability kind that does not apply to the checked claim family.
-    Inapplicable {
-        /// The request item's index.
-        request_index: RequestIndex,
-        /// The requested capability kind.
-        capability: Capability,
-        /// The claim's declaration family, absent for an unknown claim node.
-        family: Option<DeclarationFamily>,
-    },
-    /// A published option whose value the provider refused (FSpec FR-779-AC-2):
-    /// the item, the backend, the option and the value as the item wrote it.
-    OptionValue {
-        /// The request item's index.
-        request_index: RequestIndex,
-        /// The provider that refused the value.
-        backend: BackendId,
-        /// The option's name.
-        option: String,
-        /// The refused value.
-        value: String,
-    },
-    /// A provider item whose checked package could not be emitted, so no
-    /// request was sent (FSpec FR-331-AC-33): the kind and the backend.
-    NotEmitted {
-        /// The item's kind.
-        kind: Capability,
-        /// The provider the item was negotiated to.
-        backend: BackendId,
-    },
-}
-
-impl Payload {
-    /// The payload as the FR-331 diagnostic `detail`, keyed by FR-272 payload
-    /// names (`kind`, `candidate`, `modes`, `capacities`, `request_index`,
-    /// `capability`, `family`).
-    #[must_use]
-    #[implements("FR-104-AC-20")]
-    #[implements("FSpec-FR-785-AC-2", "FSpec-FR-347-AC-4")]
-    pub fn detail(&self) -> serde_json::Map<String, serde_json::Value> {
-        use serde_json::{json, Value};
-        let entries: Vec<(&str, Value)> = match self {
-            Self::None => Vec::new(),
-            Self::Kind(kind) => vec![("kind", json!(capability_wire(*kind)))],
-            Self::Induction => vec![("kind", json!("induction"))],
-            Self::Backend(backend) => vec![("backend", json!(backend.as_str()))],
-            Self::Inconsistent { candidate, .. } => {
-                vec![("candidates", json!([candidate.as_str()]))]
-            }
-            Self::Unbounded {
-                kind,
-                candidate,
-                modes,
-                operation_contract_bound,
-                ..
-            } => {
-                let mut entries = vec![
-                    ("kind", json!(capability_wire(*kind))),
-                    ("candidate", json!(candidate.as_str())),
-                    (
-                        "modes",
-                        Value::Array(modes.iter().map(|mode| json!(mode.to_wire())).collect()),
-                    ),
-                ];
-                if let Some((name, suggested_type)) = operation_contract_bound {
-                    entries.push((
-                        "integer_bound",
-                        json!({"name": name, "suggested_type": suggested_type}),
-                    ));
-                }
-                entries
-            }
-            Self::UnboundProtocolCapacities(capacities) => vec![(
-                "capacities",
-                Value::Array(
-                    capacities
-                        .iter()
-                        .map(|capacity| {
-                            json!({
-                                "name": capacity.name,
-                                "channels": capacity.channels,
-                            })
-                        })
-                        .collect(),
-                ),
-            )],
-            Self::OperationContractBound {
-                name,
-                suggested_type,
-            } => vec![
-                ("name", json!(name)),
-                ("suggested_type", json!(suggested_type)),
-            ],
-            Self::OptionValue {
-                request_index,
-                backend,
-                option,
-                value,
-            } => vec![
-                ("request_index", json!(request_index.get())),
-                ("backend", json!(backend.as_str())),
-                ("option", json!(option)),
-                ("value", json!(value)),
-            ],
-            Self::FiniteHyperBound { bound, found } => {
-                vec![("bound", json!(bound)), ("found", json!(found))]
-            }
-            Self::NotEmitted { kind, backend } => vec![
-                ("kind", json!(capability_wire(*kind))),
-                ("backend", json!(backend.as_str())),
-                ("reason", json!("package-not-emitted")),
-            ],
-            Self::Inapplicable {
-                request_index,
-                capability,
-                family,
-            } => {
-                let mut entries = vec![
-                    ("request_index", json!(request_index.get())),
-                    ("capability", json!(capability_wire(*capability))),
-                ];
-                if let Some(family) = family {
-                    entries.push(("family", json!(family_label(*family))));
-                }
-                entries
-            }
-        };
-        entries
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value))
-            .collect()
-    }
-}
-
-/// The FR-290 declaration-family label.
-const fn family_label(family: DeclarationFamily) -> &'static str {
-    match family {
-        DeclarationFamily::Value => "value",
-        DeclarationFamily::StateModel => "state-model",
-        DeclarationFamily::TemporalTrace => "temporal-trace",
-        DeclarationFamily::RelationClaim => "relation-claim",
-        DeclarationFamily::Protocol => "protocol",
-        DeclarationFamily::Probabilistic => "probabilistic",
-        DeclarationFamily::RealTime => "real-time",
-    }
-}
-
-/// The FR-272 diagnostic of a record settled by a disposition.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DispositionDiagnostic {
-    /// The code and cause.
-    pub code: CatalogCode,
-    /// The payload.
-    pub payload: Payload,
-}
-
-impl DispositionDiagnostic {
-    /// A diagnostic with no payload.
-    pub fn new(code: CatalogCode) -> Self {
-        Self {
-            code,
-            payload: Payload::None,
-        }
-    }
-}
-
-/// A disposition other than `supported`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DispositionKind {
-    /// `requires-bound`.
-    RequiresBound,
-    /// `unsupported`.
-    Unsupported,
-    /// `invalid-request`.
-    InvalidRequest,
-}
-
-/// A record settled by a disposition (FSpec FR-331 `settled_by`
-/// `disposition`): no result, the disposition and its diagnostic.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Disposed {
-    /// The disposition.
-    pub kind: DispositionKind,
-    /// The engine that refused the item, when one ran; none for an item that
-    /// ran no engine.
-    pub backend: Option<BackendId>,
-    /// The disposition's diagnostic.
-    pub diagnostic: Option<DispositionDiagnostic>,
-}
-
-/// What an engine reports for one item. Only the crate's item adapters
-/// construct one, from the engine's own layer-6 settlement.
-pub(crate) enum EngineReport {
-    /// Producer-owned execution class carried to the shared route observer.
-    ExecutionClass {
-        original: Box<EngineReport>,
-        class: ExecutedRouteClass,
-    },
-    /// A native protocol item already settled by the shared producer path.
-    Settled(Box<AnalyzeRecord>),
-    /// Actual route parameters captured before their original report is consumed.
-    Accounted {
-        original: Box<EngineReport>,
-        accounting: Box<
-            Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
-            >,
-        >,
-        /// The engine's counts, read before its outcome is settled.
-        explored: Option<fsl_replay::RunStats>,
-    },
-    /// Provenance admitted before a recording assessment's terminal result.
-    RecordingIdentity {
-        original: Box<EngineReport>,
-        identity: fsl_replay::ConformanceRecordingIdentity,
-    },
-    /// A same-query secondary solver result beside the original native report.
-    SmtCrossChecked {
-        original: Box<EngineReport>,
-        run: fsl_replay::CrossCheckRun,
-    },
-    /// One original native report with an exact consuming-use refusal.
-    /// Only consuming_use constructs this, at most once per report.
-    ConsumingUse {
-        original: Box<EngineReport>,
-        failure: Box<fsl_package::occurrence_source::UseSourceRefusal>,
-        claim: OccurrenceKey,
-    },
-    /// EN-1's replay-gated hyperproperty settlement.
-    Hyper(
-        Box<fsl_replay::HyperRecord>,
-        Option<fsl_replay::ReferenceOutput>,
-    ),
-    /// EN-1's record, settled by `settle_model_check`.
-    Model(Box<ModelCheckRecord>),
-    /// EN-1's record over an authored clause, with the object the clause's
-    /// `over` parameter is bound to in its counterexample.
-    Clause(
-        Box<ModelCheckRecord>,
-        Option<ObjectReference>,
-        Option<fsl_replay::NonZeno>,
-        Option<fsl_replay::ReferenceOutput>,
-    ),
-    /// EN-1's record over a refinement (FR-630), with the counterexample's
-    /// per-position abstract images and FR-146 step records.
-    Refinement(
-        Box<ModelCheckRecord<fsl_replay::ConcreteTransition>>,
-        Option<serde_json::Value>,
-        Option<fsl_replay::ReferenceOutput>,
-        Option<fsl_replay::RetainedRefinementTraceSettlement>,
-    ),
-    /// EN-1's record over a protocol subject, settled by
-    /// `settle_protocol_check`.
-    Protocol(
-        Box<ModelCheckRecord<ProtocolTransition>>,
-        Option<Box<fsl_replay::outcome::ProtocolWire>>,
-    ),
-    /// EN-4's record, settled by FR-192's map.
-    Statistical(
-        Box<StatisticalRecord>,
-        crate::statistical::StatisticalOutput,
-    ),
-    /// The value-validity arm's finding.
-    Value(Box<value_check::ValueReport>),
-    /// The operation-contract arm's closed terminal, native witness and
-    /// unchanged native refusal retained by the actual issuing adapter.
-    Contract(
-        Box<(
-            TerminalRecord,
-            Option<(
-                fsl_replay::contract_check::ContractCounterexample,
-                crate::contract_check::ContractWire,
-            )>,
-            Option<crate::contract_check::ContractRefusal>,
-        )>,
-    ),
-    /// An external provider's verdict, its counterexample replayed.
-    Provider(Box<ProviderReport>),
-    /// EN-1's state-graph record (FR-169) for the item's decisive instance.
-    StateGraph(Box<GraphReport>),
-    /// EN-6's record, settled by FR-235's map, or a timed refinement's by
-    /// FR-144's rows over EN-6's causes.
-    Zone(
-        Box<ZoneCheckRecord>,
-        Option<ObjectReference>,
-        Option<fsl_replay::ReferenceOutput>,
-    ),
-    /// EN-5's report, settled by FR-203 and the exact certificate check.
-    Exact(Box<exact::ExactReport>),
-    /// EN-7's outcome, settled by FR-248's map once its evidence was
-    /// recomputed.
-    ClosedForm(Box<schedule_item::ClosedFormReport>),
-    /// EN-6's bounded search over an FR-249 task-derived timed subject.
-    TaskProduct(
-        Box<task_product_item::TaskProductReport>,
-        Option<TerminalValue>,
-    ),
-    /// The protocol analysis engine's replay of a supplied finite trace.
-    FiniteReplay(Box<crate::protocol_analysis::FiniteReplayReport>),
-    /// FR-896's result with the typed FR-990 item output.
-    GlobalConformance(Box<crate::protocol_analysis::conformance::ConformanceReport>),
-    /// A hybrid provider's answer, settled by FR-250 and FR-450.
-    Hybrid(Box<hybrid_item::HybridReport>),
-    /// A process entry admitted only as a nondecisive diagnostic result.
-    HybridObservation(TerminalValue),
-    /// FR-898's finite trace-set verdict and original tuple witness.
-    FiniteHyper(Box<FiniteHyperReport>),
-    /// The engine refused the item, and its settlement map gives the refusal
-    /// no terminal record.
-    Refused(Refusal),
-}
-
-/// The finite-hyperproperty result and its original population witness.
-pub(crate) struct FiniteHyperReport {
-    pub terminal: TerminalRecord,
-    pub counterexample: Option<serde_json::Value>,
-    pub checked: bool,
-}
-
-impl EngineReport {
-    #[implements("FR-127-AC-23")]
-    pub(crate) fn with_execution_class(
-        self,
-        class: Option<ExecutedRouteClass>,
-    ) -> Self {
-        match class {
-            Some(class) => Self::ExecutionClass {
-                original: Box::new(self),
-                class,
-            },
-            None => self,
-        }
-    }
-
-    #[implements("FR-127-AC-23")]
-    fn take_execution_class(self) -> (Self, Option<ExecutedRouteClass>) {
-        match self {
-            Self::ExecutionClass { original, class } => (*original, Some(class)),
-            report => (report, None),
-        }
-    }
-
-    pub(crate) fn with_smt_cross_check(self, run: fsl_replay::CrossCheckRun) -> Self {
-        Self::SmtCrossChecked {
-            original: Box::new(self),
-            run,
-        }
-    }
-
-    /// Transform the retained report while preserving its route and accounting.
-    #[implements("FR-621-AC-37", "FR-127-AC-23")]
-    pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
-        match self {
-            Self::ExecutionClass { original, class } => {
-                original.map_report(map).with_execution_class(Some(class))
-            }
-            Self::Accounted {
-                original,
-                accounting,
-                explored,
-            } => (*original)
-                .map_report(map)
-                .with_accounting(*accounting)
-                .with_exploration(explored),
-            report => map(report),
-        }
-    }
-
-    /// Keep the engine's counts beside its accounting, so a stop met while
-    /// the outcome is settled does not lose them.
-    #[implements("FR-621-AC-47")]
-    pub(crate) fn with_exploration(mut self, stats: Option<fsl_replay::RunStats>) -> Self {
-        if let Self::Accounted { explored, .. } = &mut self {
-            *explored = stats;
-        }
-        self
-    }
-
-    /// Carry the shared accounting owner through the existing settlement path.
-    #[implements("FR-621-AC-37")]
-    pub(crate) fn with_accounting(
-        self,
-        accounting: Result<
-            fsl_replay::outcome::accounting::ItemAccounting,
-            fsl_replay::outcome::accounting::AccountingError,
-        >,
-    ) -> Self {
-        Self::Accounted {
-            original: Box::new(self),
-            accounting: Box::new(accounting),
-            explored: None,
-        }
-    }
-
-    /// Retain a provisioned recording identity after its header was admitted.
-    pub(crate) fn with_recording_identity(
-        self,
-        identity: Option<&fsl_semantics::model::observation::DocumentRef>,
-    ) -> Self {
-        match identity {
-            Some(identity) => Self::RecordingIdentity {
-                original: Box::new(self),
-                identity: fsl_replay::ConformanceRecordingIdentity {
-                    authority: identity.authority.clone(),
-                    identity: identity.identity.clone(),
-                },
-            },
-            None => self,
-        }
-    }
-}
-
-/// Split a native engine report into its ordinary result and the producer's
-/// independent route observation before settlement consumes the report.
-#[implements("FR-127-AC-23")]
-fn take_native_return_observation<E>(
-    outcome: Result<EngineReport, E>,
-) -> (Result<EngineReport, E>, bool, Option<ExecutedRouteClass>) {
-    let (outcome, execution_class) = match outcome {
-        Ok(report) => {
-            let (report, class) = report.take_execution_class();
-            (Ok(report), class)
-        }
-        Err(refusal) => (Err(refusal), None),
-    };
-    let refused = matches!(&outcome, Err(_) | Ok(EngineReport::Refused(_)));
-    (outcome, refused, execution_class)
-}
-
-/// The FR-281 "Engine refusals" table's rows.
-pub(crate) enum Refusal {
-    /// The original item-local replay acquisition allocation record.
-    NativeReplayAllocation(Box<fsl_semantics::model::observation::AdmissionRecord>),
-    /// Original independent task replay failure, retained through readmission.
-    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
-    /// Original typed task counterexample wire refusal.
-    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
-    /// Transport an actual replay byte materialization failure without a terminal stand-in.
-    ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
-    /// Canonical identity resource refusal, preserved through provider settlement.
-    Identity(fsl_foundation::diagnostic::EncodingRefusal),
-    /// The original recording owner's typed admission refusal and source chain.
-    Recording(Box<crate::protocol_analysis::recording::RecordingRefusal>),
-    /// Original typed catalog/codec output refusal, retained through settlement.
-    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
-    /// The original owned or shared exact-product physical failure source.
-    NativeExactBuild(fsl_replay::ExactProbBuildIssue),
-    /// A graph stop whose original source survived refused request admission.
-    GraphStopRetention {
-        original: Box<fsl_replay::RunEnd>,
-        failure: filament_exact::Stop,
-    },
-    /// The original product reconstruction failure with physical allocation evidence.
-    NativeProduct(fsl_replay::ProductClosureRefusal),
-    /// The original physical predicate-construction source returned by statistical settlement.
-    NativeStatistical(fsl_replay::settle::UnsettledRefusal),
-    /// A physical graph construction refusal and its original failing native instance.
-    NativeGraphConstruction {
-        original: fsl_replay::StateGraphInstanceOutcome,
-        stop: fsl_eval::simulation::ExpansionFailure,
-    },
-    /// A graph replay allocation diagnostic and its original failing native instance.
-    NativeGraphAllocation {
-        _original: fsl_replay::StateGraphInstanceOutcome,
-        record: Box<fsl_semantics::model::observation::AdmissionRecord>,
-    },
-    /// Original physical allocation evidence, with its producer-owned point when available.
-    Allocation {
-        /// Original physical request in bytes.
-        requested: usize,
-        /// Original native point, absent when its producer owned none.
-        location: Option<filament_semantic_value::location::ExpressionLocation>,
-    },
-    /// `declined`, with the refusal's cause, `DeclineCode` and full
-    /// diagnostic.
-    Declined(ProofRefusalCause, DeclineCode, CatalogCode),
-    /// A declined request with structured detail naming the missing input.
-    DeclinedWithDetail(
-        ProofRefusalCause,
-        DeclineCode,
-        CatalogCode,
-        Box<serde_json::Map<String, serde_json::Value>>,
-    ),
-    /// A selected snapshot admission refusal with the original item-level
-    /// diagnostic, in addition to the closed terminal-record diagnostic.
-    #[cfg(test)]
-    DeclinedWithAdmissionDiagnostic(
-        ProofRefusalCause,
-        DeclineCode,
-        CatalogCode,
-        Box<serde_json::Map<String, serde_json::Value>>,
-        Box<OutcomeDiagnostic>,
-    ),
-    /// A declined input with its canonical item diagnostic and source locus.
-    DeclinedWithOutcomeDiagnostic(
-        ProofRefusalCause,
-        DeclineCode,
-        CatalogCode,
-        Box<OutcomeDiagnostic>,
-    ),
-    /// An unbounded extent: `unsupported` with `unbounded-extent`.
-    RequiresBound,
-    /// A protocol item's requires-bound refusal with the checker's typed value:
-    /// `unsupported` with `unbounded-extent`, the value kept in the payload.
-    ProtocolRequiresBound(Box<fsl_eval::simulation::RequiresBound>),
-    /// A protocol subject whose symbolic capacities are unbound.
-    UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
-    /// An operation-contract extent whose bound availability is request data.
-    OperationContractRequiresBound {
-        finite_bound_available: bool,
-        name: Option<String>,
-    },
-    /// A finite trace population exceeds the bound declared by its hyper clause.
-    RequiresFiniteHyperBound { bound: u64, found: usize },
-    /// EN-4 `NotStatistical`: `invalid-request` with `not-statistical`.
-    NotStatistical,
-    /// A published option's value outside its domain (FSpec FR-779-AC-2):
-    /// `invalid-request` with `invalid-option-value`, naming the option and
-    /// the value.
-    InvalidOptionValue {
-        /// The option's name.
-        option: String,
-        /// The refused value.
-        value: String,
-    },
-    /// `incomplete`: the request's subject exhausted a resource bound before
-    /// the engine ran.
-    Incomplete(fsl_replay::IncompleteCause),
-    /// A kernel stop from the native value checker, retained until settlement.
-    KernelStop(filament_exact::Stop),
-    /// `unsupported` with the refusal's own diagnostic.
-    Unsupported(CatalogCode),
-    /// `invalid-request` with the engine's typed request diagnostic.
-    InvalidRequest(CatalogCode),
-    /// `unsupported` with structured details naming the unavailable package fact.
-    UnsupportedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
-    /// `failed` with the refusal's diagnostic.
-    Failed(CatalogCode),
-    /// `failed` with the refusal's diagnostic and its detail (FR-750
-    /// "Replay refusals": the invariant a checked package broke).
-    FailedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
-    /// FR-331 provider-defined EN-1 spill storage failure.
-    SpillStorage(fsl_replay::SpillStorageFailure),
-    /// FR-750: `unsupported`, `unsupported_construct`/`expression-form`, the
-    /// detail of a hybrid provider's construct outside its class, which the
-    /// record completes with the backend.
-    UnsupportedConstruct(Box<serde_json::Map<String, serde_json::Value>>),
-    /// `unsupported` `unsupported-requested-capability`: the package of a
-    /// provider item could not be emitted, so no request was sent (FSpec
-    /// FR-331-AC-33).
-    NotEmitted,
-    /// FR-621: the item needs a package emission the emitter refused with
-    /// its own typed catalog cause (a missing temporal clock selection), so
-    /// the item settles the unavailable-graph disposition carrying that
-    /// original refusal.
-    UnavailableEmission(Box<fsl_package_base::EmitRefusal>),
-    /// A replay read the package past `replay.input_bytes`: the item settles the
-    /// same `stage_limit_exceeded` disposition as an emit limit, naming the
-    /// setting and the bytes reached.
-    ReplayInputBytes(fsl_replay::BoundExceeded),
-}
-
-impl Refusal {
-    pub(crate) fn declined_with_detail(
-        cause: ProofRefusalCause,
-        decline: DeclineCode,
-        code: CatalogCode,
-        detail: serde_json::Map<String, serde_json::Value>,
-    ) -> Self {
-        Self::DeclinedWithDetail(cause, decline, code, Box::new(detail))
-    }
-
-    pub(crate) fn unsupported_with_detail(
-        code: CatalogCode,
-        detail: serde_json::Map<String, serde_json::Value>,
-    ) -> Self {
-        Self::UnsupportedWithDetail(code, Box::new(detail))
-    }
-
-    pub(crate) fn failed_with_detail(
-        code: CatalogCode,
-        detail: serde_json::Map<String, serde_json::Value>,
-    ) -> Self {
-        Self::FailedWithDetail(code, Box::new(detail))
-    }
-
-    pub(crate) fn unsupported_construct(
-        detail: serde_json::Map<String, serde_json::Value>,
-    ) -> Self {
-        Self::UnsupportedConstruct(Box::new(detail))
-    }
-}
-
-/// Borrowed authority from the one owner spanning a native request.
-#[derive(Clone, Copy)]
-pub(crate) struct DiagnosticExecution<'a> {
-    pub(crate) load_buffering: &'a fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'a>,
-    pub(crate) checkpoint: ItemCheckpoint<'a>,
-}
-
-/// A frontend's sample at one item's terminal decision. Returning a cause
-/// stops this item and leaves the already-settled records unchanged.
-pub type ItemCheckpoint<'a> = &'a dyn Fn(RequestIndex) -> Option<filament_exact::CancelCause>;
-/// The work an engine runs for one item.
-type Work<'a> = Box<
-    dyn for<'diagnostic> FnOnce(
-            &Cancel,
-            &Engine,
-            Option<&OccurrenceKey>,
-            Option<DiagnosticExecution<'diagnostic>>,
-            &mut fsl_foundation::budget::OutputAdmission,
-            Option<AnalyzePhaseObserver<'_>>,
-        ) -> Result<EngineReport, AnalyzeRefusal>
-        + 'a,
->;
-
-/// What settles one item: an engine's own work, or an external provider's
-/// verdict, which [`analyze_items`] obtains for every provider item of a
-/// backend in one FSpec FR-331 request after routing and negotiation, and
-/// the item then replays (FR-281 "External provider arm", FR-635).
-pub(crate) enum ItemWork<'a> {
-    /// The work an in-process engine runs.
-    Engine(Work<'a>),
-    /// Reports a refusal already determined while preparing the item.
-    ReportOnly(Work<'a>),
-    /// The members a provider request is built from.
-    Provider(Box<crate::provider::ProviderWork<'a>>),
-}
-
-/// One item to analyze: its request index, its claim, its settled
-/// disposition and the work an engine runs for it, when the claim kind has an
-/// item adapter.
-pub struct AnalyzeItem<'a> {
-    index: RequestIndex,
-    kind: Capability,
-    /// The checked claim's declaration family, read from its admitted claim
-    /// identity before an engine item is built.
-    family: Option<DeclarationFamily>,
-    mode: Mode,
-    disposition: RouteDisposition,
-    diagnostic: Option<DispositionDiagnostic>,
-    work: Option<ItemWork<'a>>,
-    /// The caller's requiredness for this request index (FR-507-AC-5).
-    required: bool,
-    /// The claim the item is read at, the locus of a counterexample that
-    /// names an undefined evaluation.
-    claim: Option<OccurrenceKey>,
-    /// Whether the item is a hybrid item (FR-750), which settles
-    /// `HybridProviderAbsent` or `tool-unavailable` where other items settle
-    /// by their disposition.
-    hybrid: bool,
-    /// The operation-contract request's extent bit, when its extent is
-    /// unbounded.
-    operation_contract_finite_bound_available: Option<bool>,
-    /// The built native work may generate RA load-buffering diagnostics.
-    diagnostic_grant_required: bool,
-}
-
-impl<'a> AnalyzeItem<'a> {
-    /// Keep the existing settlement for a report determined before dispatch.
-    pub(crate) fn report_only(mut self) -> Self {
-        self.work = self.work.map(|work| match work {
-            ItemWork::Engine(work) => ItemWork::ReportOnly(work),
-            work => work,
-        });
-        self
-    }
-
-    /// Mark only the actual native work built for the selected protocol.
-    #[implements("FSpec-FR-520-AC-11")]
-    pub(crate) fn with_diagnostic_grant_requirement(mut self, required: bool) -> Self {
-        self.diagnostic_grant_required = required;
-        self
-    }
-
-    /// Whether actual selected native work can dispatch this producer.
-    #[implements("FSpec-FR-520-AC-11")]
-    pub(crate) fn diagnostic_applicable(&self, engines: &Engines) -> bool {
-        self.diagnostic_grant_required
-            && self
-                .family
-                .is_some_and(|family| capability_applies_to_declaration(self.kind, family))
-            && matches!(
-                &self.work,
-                Some(ItemWork::Engine(_) | ItemWork::ReportOnly(_))
-            )
-            && match &self.disposition {
-                RouteDisposition::Supported(candidate) => engines
-                    .get(candidate.id())
-                    .is_some_and(|engine| engine.modes(self.kind).contains(&self.mode)),
-                _ => false,
-            }
-    }
-
-    /// The provider work of an item that [`analyze_items`] will settle on
-    /// the external engine its disposition names, with that engine: an item
-    /// whose kind applies to its claim, that negotiation settled
-    /// `Supported` on a registered engine advertising the item's kind and
-    /// mode. Every other item settles without a provider request, as
-    /// `run` states.
-    pub(crate) fn provider_route<'e>(
-        &self,
-        engines: &'e Engines,
-    ) -> Option<(&'e Engine, RequestIndex, &crate::provider::ProviderWork<'a>)> {
-        let Some(ItemWork::Provider(work)) = &self.work else {
-            return None;
-        };
-        if self
-            .family
-            .is_none_or(|family| !capability_applies_to_declaration(self.kind, family))
-        {
-            return None;
-        }
-        let RouteDisposition::Supported(candidate) = &self.disposition else {
-            return None;
-        };
-        let engine = engines.get(candidate.id())?;
-        engine
-            .modes(self.kind)
-            .contains(&self.mode)
-            .then_some((engine, self.index, work.as_ref()))
-    }
-
-    /// An item that an external provider settles: `work` holds the members
-    /// its FSpec FR-331 request is built from (FR-281 "External provider
-    /// arm").
-    pub(crate) fn new_with_provider(
-        index: RequestIndex,
-        family: Option<DeclarationFamily>,
-        kind: Capability,
-        backend: &str,
-        work: crate::provider::ProviderWork<'a>,
-    ) -> Self {
-        Self {
-            index,
-            kind,
-            family,
-            mode: Mode::Unbounded,
-            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
-            diagnostic: None,
-            work: Some(ItemWork::Provider(Box::new(work))),
-            required: false,
-            claim: None,
-            hybrid: false,
-            operation_contract_finite_bound_available: None,
-            diagnostic_grant_required: false,
-        }
-    }
-
-    /// An item of claim kind `kind` and mode `mode` that `backend` runs as
-    /// `work`: `Supported(backend)` unless [`Self::disposed`] says otherwise.
-    #[implements("FR-281-AC-1")]
-    pub(crate) fn new(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-        mode: Mode,
-        backend: &str,
-        work: impl FnOnce(&Cancel) -> EngineReport + 'a,
-    ) -> Self {
-        Self::new_with_diagnostic_context(
-            index,
-            kind,
-            family,
-            mode,
-            backend,
-            move |cancel, _, _| work(cancel),
-        )
-    }
-
-    /// As [`Self::new`], for work that reads the actual engine descriptor.
-    #[implements("FR-281-AC-1")]
-    pub(crate) fn new_with_engine(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-        mode: Mode,
-        backend: &str,
-        work: impl FnOnce(&Cancel, &Engine) -> EngineReport + 'a,
-    ) -> Self {
-        Self::new_with_output_admission(
-            index,
-            kind,
-            family,
-            mode,
-            backend,
-            move |cancel, engine, _claim, _diagnostic, _output_owner| Ok(work(cancel, engine)),
-        )
-    }
-
-    /// Engine work borrowing the one actual request diagnostic owner.
-    #[implements("FSpec-FR-520-AC-12")]
-    pub(crate) fn new_with_diagnostic_context(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-        mode: Mode,
-        backend: &str,
-        work: impl for<'diagnostic> FnOnce(
-                &Cancel,
-                &Engine,
-                Option<DiagnosticExecution<'diagnostic>>,
-            ) -> EngineReport
-            + 'a,
-    ) -> Self {
-        Self {
-            index,
-            kind,
-            family,
-            mode,
-            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
-            diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, _claim, diagnostic, _output, _phases| {
-                    Ok(work(cancel, engine, diagnostic))
-                },
-            ))),
-            required: false,
-            claim: None,
-            hybrid: false,
-            operation_contract_finite_bound_available: None,
-            diagnostic_grant_required: false,
-        }
-    }
-
-    /// Engine work that compares or materializes under the request's original owner.
-    #[implements("FSpec-FR-331-AC-87")]
-    pub(crate) fn new_with_output_admission(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-        mode: Mode,
-        backend: &str,
-        work: impl for<'diagnostic> FnOnce(
-                &Cancel,
-                &Engine,
-                Option<&OccurrenceKey>,
-                Option<DiagnosticExecution<'diagnostic>>,
-                &mut fsl_foundation::budget::OutputAdmission,
-            ) -> Result<EngineReport, AnalyzeRefusal>
-            + 'a,
-    ) -> Self {
-        Self::new_with_observed_work(
-            index,
-            kind,
-            family,
-            mode,
-            backend,
-            move |cancel, engine, claim, diagnostic, owner, _| {
-                work(cancel, engine, claim, diagnostic, owner)
-            },
-        )
-    }
-
-    pub(crate) fn new_with_observed_work(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-        mode: Mode,
-        backend: &str,
-        work: impl for<'diagnostic> FnOnce(
-                &Cancel,
-                &Engine,
-                Option<&OccurrenceKey>,
-                Option<DiagnosticExecution<'diagnostic>>,
-                &mut fsl_foundation::budget::OutputAdmission,
-                Option<AnalyzePhaseObserver<'_>>,
-            ) -> Result<EngineReport, AnalyzeRefusal>
-            + 'a,
-    ) -> Self {
-        Self {
-            index,
-            kind,
-            family,
-            mode,
-            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
-            diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(work))),
-            required: false,
-            claim: None,
-            hybrid: false,
-            operation_contract_finite_bound_available: None,
-            diagnostic_grant_required: false,
-        }
-    }
-
-    /// An item with no evaluator settles unsupported, naming its kind.
-    pub fn unadapted(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-    ) -> Self {
-        Self {
-            index,
-            kind,
-            family,
-            mode: Mode::Bounded,
-            disposition: RouteDisposition::Unsupported,
-            diagnostic: Some(unsupported_kind(kind)),
-            work: None,
-            required: false,
-            claim: None,
-            hybrid: false,
-            operation_contract_finite_bound_available: None,
-            diagnostic_grant_required: false,
-        }
-    }
-
-    /// A probe for [`Engine::probe`]. Its work sets `ran` and settles failed.
-    /// [`Self::at_claim`] supplies the family.
-    #[cfg(feature = "test-support")]
-    pub fn probe(
-        index: RequestIndex,
-        kind: Capability,
-        backend: &str,
-        ran: &'a std::cell::Cell<bool>,
-    ) -> Self {
-        Self::new(index, kind, None, Mode::Bounded, backend, move |_| {
-            ran.set(true);
-            EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                "runtime_invariant",
-                "established-invariant-broken",
-            )))
-        })
-    }
-
-    /// This item at the claim `claim` of `package`, in the family that
-    /// claim is in (FR-507): the family replaces the one the adapter gave
-    /// the item, so an item built from an engine run, which holds no claim
-    /// occurrence, is read at its request item's `item_kind` and claim.
-    #[must_use]
-    pub fn at_claim(
-        mut self,
-        package: &CheckedPackage,
-        item_kind: fsl_route::request::ItemKind,
-        claim: &OccurrenceKey,
-    ) -> Self {
-        self.family = crate::claim_family::claim_family(package, item_kind, claim);
-        self.claimed(claim.clone())
-    }
-
-    /// This item at the claim `claim`, the locus of a counterexample that
-    /// names an undefined evaluation.
-    #[must_use]
-    pub(crate) fn claimed(mut self, claim: OccurrenceKey) -> Self {
-        self.claim = Some(claim);
-        self
-    }
-
-    /// This item with the caller's requiredness for its request index. The
-    /// item's identity and position are unchanged; an item is optional until
-    /// this says otherwise.
-    #[must_use]
-    pub fn required(mut self, required: bool) -> Self {
-        self.required = required;
-        self
-    }
-
-    /// The caller's requiredness for this item's request index, to be read
-    /// before the item is consumed by [`analyze_items`] and joined to its
-    /// records by [`aggregate`].
-    pub fn requirement(&self) -> RequestRequirement {
-        RequestRequirement {
-            index: self.index,
-            required: self.required,
-        }
-    }
-
-    /// This item marked a hybrid item (FR-750).
-    #[must_use]
-    pub(crate) fn hybrid(mut self) -> Self {
-        self.hybrid = true;
-        self
-    }
-
-    /// Carry the operation-contract extent bit to the refusal settlement.
-    #[must_use]
-    pub(crate) fn operation_contract_extent(
-        mut self,
-        kind: Capability,
-        extent: fsl_route::request::ExtentClassification,
-    ) -> Self {
-        self.operation_contract_finite_bound_available = match (kind, extent) {
-            (
-                Capability::OperationContract,
-                fsl_route::request::ExtentClassification::Unbounded {
-                    finite_bound_available,
-                },
-            ) => Some(finite_bound_available),
-            _ => None,
-        };
-        self
-    }
-
-    /// This item with the disposition the caller's negotiation settled it
-    /// (FR-281 "Negotiated items") and, for `Unsupported` and
-    /// `InvalidRequest`, its diagnostic.
-    #[must_use]
-    pub fn disposed(
-        mut self,
-        disposition: RouteDisposition,
-        diagnostic: Option<DispositionDiagnostic>,
-    ) -> Self {
-        self.disposition = disposition;
-        self.diagnostic = diagnostic;
-        self
-    }
-}
-
-fn unsupported_kind(kind: Capability) -> DispositionDiagnostic {
-    DispositionDiagnostic {
-        code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
-        payload: Payload::Kind(kind),
-    }
-}
-
-/// Coherent original admission + pre-funded accounting storage from native producer.
-#[derive(Debug)]
-pub(crate) struct RecordingReportOwner {
-    pub(crate) withheld_global: Option<serde_json::Value>,
-    pub(crate) withheld_prefix_label: Option<serde_json::Value>,
-    pub(crate) counterexample_owner:
-        Option<crate::protocol_analysis::recording::RecordingCounterexampleOwner>,
-    pub(crate) native_counterexample: Option<Box<serde_json::Value>>,
-    pub(crate) counterexample_wire: Option<(serde_json::Value, BackendId)>,
-    pub(crate) native_prefixes:
-        Option<Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>>,
-    pub(crate) preparation_refusal: Option<crate::protocol_analysis::recording::RecordingRefusal>,
-    pub(crate) payload: Option<serde_json::Value>,
-    pub(crate) publication: fsl_replay::outcome::SharedRecordingOutput,
-    pub(crate) assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
-    pub(crate) accounting: fsl_replay::outcome::recording_accounting::RecordingAccountingStorage,
-    /// The lease of the publication's bytes from the original native owner,
-    /// held as long as the report keeps them.
-    pub(crate) storage: Option<filament_exact::StorageLease>,
-}
-
-impl RecordingReportOwner {
-    /// Move pre-funded alternate metadata; raw rows and summaries have one owner.
-    #[implements("FR-1052-AC-9", "FR-895-AC-58")]
-    fn withhold_proofs(&mut self) {
-        self.publication.withhold_proofs();
-        let Some(payload) = self.payload.as_mut() else {
-            return;
-        };
-        if let Some(withheld) = self.withheld_global.take() {
-            if let Some(global) = payload.get_mut("global") {
-                *global = withheld;
-            }
-        }
-        if let Some(withheld) = self.withheld_prefix_label.take() {
-            if let Some(label) = payload
-                .get_mut("prefixes")
-                .and_then(serde_json::Value::as_array_mut)
-                .and_then(|prefixes| prefixes.last_mut())
-                .and_then(|prefix| prefix.get_mut("label"))
-            {
-                if label.as_str() == Some("proved") {
-                    *label = withheld;
-                }
-            }
-        }
-    }
-}
-
-/// Original recording assessment and accounting moved before wire rendering.
-/// Only engine settlement constructs this owner; candidate JSON supplies no facts.
-#[derive(Debug)]
-pub struct RecordingSettlement {
-    counterexample_owner: Option<crate::protocol_analysis::recording::RecordingCounterexampleOwner>,
-    native_prefixes:
-        Option<Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>>,
-    preparation_refusal: Option<crate::protocol_analysis::recording::RecordingRefusal>,
-    payload: Option<serde_json::Value>,
-    publication: fsl_replay::outcome::SharedRecordingOutput,
-    request_index: RequestIndex,
-    accounting: fsl_replay::outcome::recording_accounting::RecordedRecordingAccounting,
-    assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
-}
-impl RecordingSettlement {
-    #[implements("FR-621-AC-42")]
-    pub(crate) fn take_preparation_refusal(
-        &mut self,
-    ) -> Option<crate::protocol_analysis::recording::RecordingRefusal> {
-        self.preparation_refusal.take()
-    }
-
-    /// Move the original pre-prefix-funded payload into its single public item.
-    #[implements("FR-621-AC-42")]
-    pub(crate) fn take_payload(&mut self) -> Option<serde_json::Value> {
-        self.payload.take()
-    }
-
-    /// The request item this recording settlement belongs to.
-    #[implements("FR-621-AC-42")]
-    pub fn request_index(&self) -> RequestIndex {
-        self.request_index
-    }
-    /// The item's recorded accounting, or the error recorded in place of it.
-    #[implements("FR-621-AC-42")]
-    pub fn accounting(
-        &self,
-    ) -> &Result<
-        fsl_replay::outcome::accounting::ItemAccounting,
-        fsl_replay::outcome::accounting::AccountingError,
-    > {
-        self.accounting.original()
-    }
-    /// The lifecycle assessment of the recording.
-    #[implements("FR-621-AC-42")]
-    pub fn assessment(&self) -> &crate::protocol_analysis::recording::RecordingAssessment {
-        &self.assessment
-    }
-    /// The original pre-prefix raw publication, sharing its funded rows.
-    #[implements("FR-621-AC-42")]
-    pub fn safe_output(
-        &self,
-    ) -> Option<&std::sync::Arc<fsl_replay::outcome::RecordingConformanceOutput>> {
-        self.assessment.safe_output()
-    }
-
-    /// Share the original typed accounting handle without copying counters.
-    #[implements("FR-621-AC-42")]
-    pub fn accounting_owner(
-        &self,
-    ) -> fsl_replay::outcome::recording_accounting::RecordedRecordingAccounting {
-        self.accounting.clone()
-    }
-    /// Compare an admitted result entry with the original protected domain owner.
-    #[implements("FR-621-AC-34", "FR-990-AC-17", "FR-990-AC-18")]
-    pub fn validate_result_entry(
-        &self,
-        value: &serde_json::Value,
-    ) -> Result<(), fsl_replay::OutcomeReadError> {
-        crate::protocol_analysis::recording::read_original_result_entry(
-            &self.assessment,
-            self.publication.published(),
-            self.native_prefixes.as_deref(),
-            self.counterexample_owner.as_ref(),
-            value,
-        )
-    }
-}
-
-/// The FR-286 document of an `operation` refused by an admission `failure`.
-fn admission_document(
-    operation: Operation,
-    failure: &AdmissionFailure,
-    message: String,
-) -> OutcomeDocument {
-    let (category, diagnostic) = admission_refusal(failure, message);
-    OutcomeDocument::new(operation, None, category).with_diagnostics(vec![diagnostic])
-}
-
-/// One item's settlement.
-#[derive(Debug)]
-pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
-    /// An outcome item prepared while native protocol context is alive.
-    /// Reuse it at the document boundary to avoid charging output twice.
-    pub(crate) precomputed_outcome: Option<Result<OutcomeItem, OutcomeItemError>>,
-    pub(crate) recording_owner: Option<Box<RecordingReportOwner>>,
-    pub(crate) shared_recording_output: Option<fsl_replay::outcome::SharedRecordingOutput>,
-    /// The actual route's accounting core, without a fabricated diagnostic stream.
-    pub accounting: Box<
-        Result<
-            fsl_replay::outcome::accounting::ItemAccounting,
-            fsl_replay::outcome::accounting::AccountingError,
-        >,
-    >,
-    /// The provisioned identity admitted before recording correspondence.
-    pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
-    /// The original typed recording admission refusal, without inferred lifecycle authority.
-    pub recording_refusal: Option<Box<crate::protocol_analysis::recording::RecordingRefusal>>,
-    /// Native contract failure, moved with its issuing record rather than
-    /// reconstructed from the terminal's catalogue projection.
-    pub(crate) contract_refusal: Option<crate::contract_check::ContractRefusal>,
-    /// Backend counterexample spelling prepared against the actual runtime.
-    pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
-    /// The original typed backend output refusal, when conversion stopped.
-    pub reference_output_error: Option<Box<fsl_replay::ReferenceOutputError>>,
-    /// Actual native work dispatched with this diagnostic applicability.
-    diagnostic_route: bool,
-    /// EN-1's hyperproperty record, retaining a reproduced trace tuple.
-    pub hyper_check: Option<Box<fsl_replay::HyperRecord>>,
-    /// The item's request index.
-    pub request_index: RequestIndex,
-    /// The item's claim, when the request named one.
-    pub claim: Option<OccurrenceKey>,
-    /// The item's settlement.
-    pub settlement: AnalysisSettlement<Record>,
-    /// FR-235's digital-clock non-Zeno premise, when EN-1's SCC phase
-    /// established one.
-    pub non_zeno: Option<fsl_replay::NonZeno>,
-    /// EN-1's full record, carrying the counterexample of a `refuted` item.
-    pub model_check: Option<Box<ModelCheckRecord<ModelTransition, ProtocolDiagnosticSource>>>,
-    /// The concrete transition and fairness evidence retained by refinement replay.
-    pub(crate) refinement_check:
-        Option<Box<ModelCheckRecord<fsl_replay::ConcreteTransition, ProtocolDiagnosticSource>>>,
-    /// EN-1's full record over a protocol subject, carrying the
-    /// counterexample of a `refuted` item.
-    pub protocol_check: Option<Box<ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>>>,
-    /// EN-6's full record, carrying the counterexample of a `refuted` item.
-    pub zone_check: Option<Box<ZoneCheckRecord>>,
-    /// The value-validity arm's counterexample, carried by a `refuted` item.
-    pub value_check: Option<Box<value_check::ValueCounterexample>>,
-    /// The operation-contract arm's counterexample, carried by a `refuted`
-    /// item.
-    pub contract_check: Option<Spelled<fsl_replay::contract_check::ContractCounterexample>>,
-    /// The certificate EN-5's checker accepted, carried by a `proved` item
-    /// (FR-281-AC-1).
-    pub exact_probabilistic: Option<Box<ExactProbabilityEvidence>>,
-    /// The independently replayed EN-5 probabilistic counterexample.
-    pub probabilistic_counterexample: Option<Spelled<fsl_replay::ReproducedProbabilityWitness>>,
-    /// EN-5's concrete native finding when independent replay was disabled.
-    pub(crate) unchecked_probabilistic_counterexample:
-        Option<Spelled<fsl_replay::ProbabilisticCounterexample>>,
-    /// Why an `incomplete` EN-5 item left digital clocks: the region process
-    /// it needs is not built (ADR-038 RL-3).
-    pub region_cause: Option<fsl_eval::simulation::model::RegionCause>,
-    /// The object an EN-1 clause counterexample's `over` parameter is bound
-    /// to, which only the run's subject can name (FSpec FR-364).
-    pub over_reference: Option<ObjectReference>,
-    /// A refinement counterexample's added members (FR-630 "Outputs"):
-    /// `steps`, the abstract image of each position, and `step_simulations`,
-    /// the FR-146 step records.
-    pub refinement_steps: Option<serde_json::Value>,
-    /// The settlement returned by this invocation's actual refinement replay.
-    pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
-    /// The protocol subject an EN-1 protocol counterexample was found over
-    /// (FSpec FR-433's `subject`).
-    pub protocol_subject: Option<fsl_replay::outcome::ProtocolWire>,
-    /// The protocol analysis result: its key, and the witness or the
-    /// counterexample with its FR-351 record (ADR-036 PA-24, PA-25).
-    pub protocol_analysis: Option<Box<crate::protocol_analysis::ProtocolAnalysisArtifact>>,
-    /// The FR-990 per-obligation, closure and global conformance result.
-    pub protocol_conformance: Option<Box<fsl_replay::outcome::ProtocolConformanceOutput>>,
-    /// FR-991's replayed protocol or recording counterexample spelling.
-    pub protocol_conformance_counterexample: Option<serde_json::Value>,
-    /// The state-graph engine's report (FR-628).
-    pub state_graph: Option<Box<GraphReport>>,
-    /// EN-7's closed-form outcome with its evidence (FR-247): the miss of a
-    /// `refuted` item, the fixpoints or demand points of a `proved` one.
-    pub closed_form: Option<Box<fsl_replay::ClosedFormOutcome>>,
-    /// FSpec FR-419's `schedulability-miss` counterexample of a refuted
-    /// EN-7 item (FSL FR-621): recomputed by the closed-form check, so it has
-    /// no replay.
-    pub schedule_miss: Option<Box<serde_json::Value>>,
-    /// The `interface-mismatch` counterexample of a refuted composition
-    /// (FSpec FR-331): recomputed from the checked declaration, so it has no
-    /// replay.
-    pub interface_mismatch: Option<Box<fsl_replay::planner::InterfaceMismatch>>,
-    /// The replayed hybrid counterexample of a `refuted` hybrid item
-    /// (FR-750), with its FR-286 spelling.
-    pub hybrid_counterexample: Option<Spelled<fsl_replay::HybridCounterexample>>,
-    /// The certificate of a hybrid provider's entry and what FR-751 did
-    /// with it (FSpec FR-652).
-    pub hybrid_certificate: Option<fsl_replay::CertificateRecord>,
-    /// The FR-286 spelling of the provider's complete counterexample in a
-    /// `hybrid-trace` disagreement (FR-450 "AnalysisSettlement").
-    pub hybrid_disagreement: Option<serde_json::Value>,
-    /// FR-249's task-product search outcome, retained for FR-621 settlement.
-    pub task_product: Option<Box<TaskProductReport>>,
-    /// FR-364 task-product model trace, already replayed by the rebuilt plan.
-    pub(crate) task_product_counterexample: Option<Box<serde_json::Value>>,
-    /// FR-898's original false-tuple witness.
-    pub finite_hyper_counterexample: Option<serde_json::Value>,
-    /// Whether independent replay reproduced FR-898's false tuples.
-    pub finite_hyper_checked: bool,
-    /// The number of steps of a supplied trace a `finite-replay` item
-    /// replayed to its proof (FR-941).
-    pub replayed_steps: Option<u64>,
-    /// FR-941: what a `finite-replay` item reports of a protocol claim.
-    pub finite_replay: Option<Box<FiniteReplayDetail>>,
-    /// Why an external provider's refutation had no usable counterexample
-    /// (FR-290): the item is `inconclusive`/`replay-parity` and writes one
-    /// item diagnostic with this reason (FR-621 `diagnostics`).
-    pub unusable_counterexample: Option<crate::provider::UnusableCounterexample>,
-    /// The original first-admission diagnostic for a declined selected
-    /// snapshot, carried beside the terminal record in FR-621 `diagnostics`.
-    pub item_admission_diagnostic: Option<Box<OutcomeDiagnostic>>,
-    /// Canonical source diagnostics owned by this item, separate from the
-    /// terminal record's disposition diagnostic.
-    pub item_diagnostics: Vec<OutcomeDiagnostic>,
-    /// Item-associated provider diagnostic retained for the outcome document.
-    pub provider_diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
-    pub(crate) provider_checker: Option<fsl_replay::CertificateChecker>,
-    pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
-    /// What the engine had explored when a stop left the item no native record
-    /// to hold its counts (FR-621 `exploration`).
-    pub stopped_exploration: Option<fsl_replay::RunStats>,
-}
-
-/// The diagnostic storage belonging to a protocol record in its analyze parent.
-#[derive(Debug)]
-pub enum ProtocolDiagnosticSource<Stream = Box<fsl_replay::RecordedDiagnosticStream>> {
-    /// An independently supplied original diagnostic stream.
-    Owned(Stream),
-    /// The canonical stream owned by this same analyze record's terminal.
-    Terminal,
-    /// The final stream was moved into this record's precomputed outcome item.
-    Outcome,
-}
-
-/// A protocol record names terminal diagnostic storage its parent does not hold.
-#[derive(Debug, thiserror::Error)]
-#[error("request {request_index:?} names missing terminal diagnostic storage")]
-pub struct MissingTerminalDiagnostic {
-    /// The request whose protocol source link could not resolve.
-    pub request_index: RequestIndex,
-}
-
-/// How an item settled.
-#[derive(Debug)]
-pub enum AnalysisSettlement<Record = Box<TerminalRecord>> {
-    /// An FR-331 terminal record.
-    Terminal(Record),
-    /// A record settled by a disposition.
-    Disposed(Disposed),
-}
-
-impl<Record> AnalyzeRecord<Record> {
-    /// Borrow the terminal storage actually owned by this record. The default
-    /// storage remains the original boxed projected terminal; a native consuming
-    /// route can retain its original terminal inline without a new allocation.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    pub fn terminal_holder(&self) -> Option<&Record> {
-        match &self.settlement {
-            AnalysisSettlement::Terminal(record) => Some(record),
-            AnalysisSettlement::Disposed(_) => None,
-        }
-    }
-
-    /// Map the original terminal once; dispositions keep their original owner.
-    /// Every sibling field moves unchanged, without allocation or admission.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    fn map_terminal<E>(self, convert: impl FnOnce(Record) -> E) -> AnalyzeRecord<E> {
-        let Self {
-            precomputed_outcome,
-            recording_owner,
-            shared_recording_output,
-            recording_refusal,
-            contract_refusal,
-            accounting,
-            recording_identity,
-            backend_counterexample,
-            reference_output_error,
-            diagnostic_route,
-            hyper_check,
-            request_index,
-            claim,
-            settlement,
-            non_zeno,
-            model_check,
-            refinement_check,
-            protocol_check,
-            zone_check,
-            value_check,
-            contract_check,
-            exact_probabilistic,
-            probabilistic_counterexample,
-            unchecked_probabilistic_counterexample,
-            region_cause,
-            over_reference,
-            refinement_steps,
-            refinement_replay,
-            protocol_subject,
-            protocol_analysis,
-            protocol_conformance,
-            protocol_conformance_counterexample,
-            state_graph,
-            closed_form,
-            schedule_miss,
-            interface_mismatch,
-            hybrid_counterexample,
-            hybrid_certificate,
-            hybrid_disagreement,
-            task_product,
-            task_product_counterexample,
-            finite_hyper_counterexample,
-            finite_hyper_checked,
-            replayed_steps,
-            finite_replay,
-            unusable_counterexample,
-            item_admission_diagnostic,
-            item_diagnostics,
-            provider_diagnostic,
-            provider_checker,
-            authored_induction,
-            stopped_exploration,
-        } = self;
-        let settlement = match settlement {
-            AnalysisSettlement::Terminal(original) => {
-                AnalysisSettlement::Terminal(convert(original))
-            }
-            AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
-        };
-        AnalyzeRecord {
-            precomputed_outcome,
-            recording_owner,
-            shared_recording_output,
-            recording_refusal,
-            contract_refusal,
-            accounting,
-            recording_identity,
-            backend_counterexample,
-            reference_output_error,
-            diagnostic_route,
-            hyper_check,
-            request_index,
-            claim,
-            settlement,
-            non_zeno,
-            model_check,
-            refinement_check,
-            protocol_check,
-            zone_check,
-            value_check,
-            contract_check,
-            exact_probabilistic,
-            probabilistic_counterexample,
-            unchecked_probabilistic_counterexample,
-            region_cause,
-            over_reference,
-            refinement_steps,
-            refinement_replay,
-            protocol_subject,
-            protocol_analysis,
-            protocol_conformance,
-            protocol_conformance_counterexample,
-            state_graph,
-            closed_form,
-            schedule_miss,
-            interface_mismatch,
-            hybrid_counterexample,
-            hybrid_certificate,
-            hybrid_disagreement,
-            task_product,
-            task_product_counterexample,
-            finite_hyper_counterexample,
-            finite_hyper_checked,
-            replayed_steps,
-            finite_replay,
-            unusable_counterexample,
-            item_admission_diagnostic,
-            item_diagnostics,
-            provider_diagnostic,
-            provider_checker,
-            authored_induction,
-            stopped_exploration,
-        }
-    }
-
-    /// Convert only this record's terminal storage, moving every other original
-    /// field unchanged. A disposition invokes no converter. On refusal, return
-    /// this entire original record and the original conversion failure by move.
-    /// This transfer allocates nothing and supplies no new settlement authority.
-    ///
-    /// # Errors
-    /// The converter returns the original terminal storage and its failure.
-    #[allow(
-        clippy::result_large_err,
-        reason = "Keep the entire original native record without a new allocation after denial"
-    )]
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
-    pub fn try_map_terminal<E, F>(
-        self,
-        convert: impl FnOnce(Record) -> Result<E, (Record, F)>,
-    ) -> Result<AnalyzeRecord<E>, (Self, F)> {
-        let Self {
-            precomputed_outcome,
-            recording_owner,
-            shared_recording_output,
-            recording_refusal,
-            contract_refusal,
-            accounting,
-            recording_identity,
-            backend_counterexample,
-            reference_output_error,
-            diagnostic_route,
-            hyper_check,
-            request_index,
-            claim,
-            settlement,
-            non_zeno,
-            model_check,
-            refinement_check,
-            protocol_check,
-            zone_check,
-            value_check,
-            contract_check,
-            exact_probabilistic,
-            probabilistic_counterexample,
-            unchecked_probabilistic_counterexample,
-            region_cause,
-            over_reference,
-            refinement_steps,
-            refinement_replay,
-            protocol_subject,
-            protocol_analysis,
-            protocol_conformance,
-            protocol_conformance_counterexample,
-            state_graph,
-            closed_form,
-            schedule_miss,
-            interface_mismatch,
-            hybrid_counterexample,
-            hybrid_certificate,
-            hybrid_disagreement,
-            task_product,
-            task_product_counterexample,
-            finite_hyper_counterexample,
-            finite_hyper_checked,
-            replayed_steps,
-            finite_replay,
-            unusable_counterexample,
-            item_admission_diagnostic,
-            item_diagnostics,
-            provider_diagnostic,
-            provider_checker,
-            authored_induction,
-            stopped_exploration,
-        } = self;
-        let settlement = match settlement {
-            AnalysisSettlement::Terminal(original) => match convert(original) {
-                Ok(record) => AnalysisSettlement::Terminal(record),
-                Err((original, error)) => {
-                    let settlement = AnalysisSettlement::Terminal(original);
-                    return Err((
-                        Self {
-                            precomputed_outcome,
-                            recording_owner,
-                            shared_recording_output,
-                            recording_refusal,
-                            contract_refusal,
-                            accounting,
-                            recording_identity,
-                            backend_counterexample,
-                            reference_output_error,
-                            diagnostic_route,
-                            hyper_check,
-                            request_index,
-                            claim,
-                            settlement,
-                            non_zeno,
-                            model_check,
-                            refinement_check,
-                            protocol_check,
-                            zone_check,
-                            value_check,
-                            contract_check,
-                            exact_probabilistic,
-                            probabilistic_counterexample,
-                            unchecked_probabilistic_counterexample,
-                            region_cause,
-                            over_reference,
-                            refinement_steps,
-                            refinement_replay,
-                            protocol_subject,
-                            protocol_analysis,
-                            protocol_conformance,
-                            protocol_conformance_counterexample,
-                            state_graph,
-                            closed_form,
-                            schedule_miss,
-                            interface_mismatch,
-                            hybrid_counterexample,
-                            hybrid_certificate,
-                            hybrid_disagreement,
-                            task_product,
-                            task_product_counterexample,
-                            finite_hyper_counterexample,
-                            finite_hyper_checked,
-                            replayed_steps,
-                            finite_replay,
-                            unusable_counterexample,
-                            item_admission_diagnostic,
-                            item_diagnostics,
-                            provider_diagnostic,
-                            provider_checker,
-                            authored_induction,
-                            stopped_exploration,
-                        },
-                        error,
-                    ));
-                }
-            },
-            AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
-        };
-        Ok(AnalyzeRecord {
-            precomputed_outcome,
-            recording_owner,
-            shared_recording_output,
-            recording_refusal,
-            contract_refusal,
-            accounting,
-            recording_identity,
-            backend_counterexample,
-            reference_output_error,
-            diagnostic_route,
-            hyper_check,
-            request_index,
-            claim,
-            settlement,
-            non_zeno,
-            model_check,
-            refinement_check,
-            protocol_check,
-            zone_check,
-            value_check,
-            contract_check,
-            exact_probabilistic,
-            probabilistic_counterexample,
-            unchecked_probabilistic_counterexample,
-            region_cause,
-            over_reference,
-            refinement_steps,
-            refinement_replay,
-            protocol_subject,
-            protocol_analysis,
-            protocol_conformance,
-            protocol_conformance_counterexample,
-            state_graph,
-            closed_form,
-            schedule_miss,
-            interface_mismatch,
-            hybrid_counterexample,
-            hybrid_certificate,
-            hybrid_disagreement,
-            task_product,
-            task_product_counterexample,
-            finite_hyper_counterexample,
-            finite_hyper_checked,
-            replayed_steps,
-            finite_replay,
-            unusable_counterexample,
-            item_admission_diagnostic,
-            item_diagnostics,
-            provider_diagnostic,
-            provider_checker,
-            authored_induction,
-            stopped_exploration,
-        })
-    }
-}
-
-impl AnalyzeRecord {
-    /// A record of `settlement` that holds no engine record.
-    #[implements("FSpec-FR-331-AC-81")]
-    #[implements("FR-621-AC-37")]
-    fn of(request_index: RequestIndex, settlement: AnalysisSettlement) -> Self {
-        let settled_by = match &settlement {
-            AnalysisSettlement::Disposed(_) => {
-                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
-            }
-            AnalysisSettlement::Terminal(record) if record.settled_by_disposition() => {
-                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
-            }
-            AnalysisSettlement::Terminal(_) => {
-                fsl_replay::outcome::accounting::AccountingSettlement::Result
-            }
-        };
-        Self {
-            precomputed_outcome: None,
-            diagnostic_route: false,
-            request_index,
-            accounting: Box::new(fsl_replay::outcome::accounting::ItemAccounting::new(
-                request_index,
-                settled_by,
-            )),
-            recording_owner: None,
-            recording_identity: None,
-            recording_refusal: None,
-            contract_refusal: None,
-            backend_counterexample: None,
-            reference_output_error: None,
-            hyper_check: None,
-            claim: None,
-            settlement,
-            non_zeno: None,
-            model_check: None,
-            refinement_check: None,
-            protocol_check: None,
-            zone_check: None,
-            value_check: None,
-            contract_check: None,
-            exact_probabilistic: None,
-            probabilistic_counterexample: None,
-            unchecked_probabilistic_counterexample: None,
-            region_cause: None,
-            over_reference: None,
-            refinement_steps: None,
-            refinement_replay: None,
-            protocol_subject: None,
-            replayed_steps: None,
-            finite_replay: None,
-            protocol_analysis: None,
-            shared_recording_output: None,
-            protocol_conformance: None,
-            protocol_conformance_counterexample: None,
-            closed_form: None,
-            schedule_miss: None,
-            interface_mismatch: None,
-            hybrid_counterexample: None,
-            hybrid_certificate: None,
-            hybrid_disagreement: None,
-            task_product: None,
-            task_product_counterexample: None,
-            finite_hyper_counterexample: None,
-            finite_hyper_checked: false,
-            state_graph: None,
-            unusable_counterexample: None,
-            item_admission_diagnostic: None,
-            item_diagnostics: Vec::new(),
-            provider_diagnostic: None,
-            authored_induction: None,
-            provider_checker: None,
-            stopped_exploration: None,
-        }
-    }
-
-    /// Apply [`CertificationPolicy::RequireCertified`] to the settled item:
-    /// its terminal record and, unless that record is a certified proof, the
-    /// conformance labels it writes beside it.
-    fn require_certified(
-        mut self,
-        exec: &EvalContext<'_>,
-    ) -> Result<Self, (Box<Self>, filament_exact::Stop)> {
-        let certified = match self.settlement {
-            AnalysisSettlement::Terminal(record) => {
-                let mut record = match record.require_certified(exec.bounds(), exec.builder()) {
-                    Ok(record) => record,
-                    Err((original, failure)) => {
-                        self.settlement = AnalysisSettlement::Terminal(original);
-                        return Err((Box::new(self), failure));
-                    }
-                };
-                let certified = matches!(
-                    record.value(),
-                    TerminalValue::Proved {
-                        certification: fsl_replay::Certification::Certified,
-                        ..
-                    }
-                );
-                let cached_proof = self.precomputed_outcome.as_ref().is_some_and(|outcome| {
-                    outcome
-                        .as_ref()
-                        .is_ok_and(|item| item.result() == fsl_replay::ItemLabel::Proved)
-                });
-                if !certified && cached_proof {
-                    if let Some(Ok(item)) = self.precomputed_outcome.take() {
-                        let (item, terminal) = item.refresh_after_certification(*record);
-                        record = Box::new(terminal);
-                        self.precomputed_outcome = Some(Ok(item));
-                    }
-                }
-                self.settlement = AnalysisSettlement::Terminal(record);
-                certified
-            }
-            AnalysisSettlement::Disposed(disposition) => {
-                self.settlement = AnalysisSettlement::Disposed(disposition);
-                false
-            }
-        };
-        if !certified {
-            if let Some(owner) = &mut self.recording_owner {
-                owner.withhold_proofs();
-            }
-            if let Some(output) = &mut self.protocol_conformance {
-                fsl_replay::outcome::WithholdConformanceProofs::withhold_proofs(&mut **output);
-            }
-            if let Some(Ok(item)) = &mut self.precomputed_outcome {
-                item.withhold_conformance_proofs();
-            }
-        }
-        Ok(self)
-    }
-
-    /// The counterexample's FR-286 spelling, written where the run's
-    /// `package` is at hand; `None` when the record holds none.
-    #[implements("FR-531-AC-69")]
-    fn spell(
-        &self,
-        package: Option<&CheckedPackage>,
-        exec: &EvalContext<'_>,
-    ) -> Option<Result<serde_json::Value, CounterexampleWireError>> {
-        // Keep the native report for audit, but an attribution/output refusal
-        // cannot publish a partially located counterexample as completed output.
-        if self.reference_output_error.is_some() {
-            return None;
-        }
-        if let Some(wire) = &self.backend_counterexample {
-            return Some(Ok(wire.form().clone()));
-        }
-        let claim = self.claim.as_ref();
-        if let Some(wire) = self
-            .protocol_analysis
-            .as_ref()
-            .and_then(|artifact| artifact.counterexample_wire(exec))
-        {
-            return Some(wire);
-        }
-        if let Some(found) = self
-            .hyper_check
-            .as_ref()
-            .and_then(|record| record.counterexample_or_finding())
-        {
-            return Some(fsl_replay::hyper_counterexample_wire(found, claim));
-        }
-        if let Some(found) = self.refinement_counterexample() {
-            return Some(
-                fsl_replay::temporal_wire(found, self.over_reference.as_ref(), claim).map(
-                    |mut wire| {
-                        if let (Some(serde_json::Value::Object(steps)), Some(members)) =
-                            (&self.refinement_steps, wire.as_object_mut())
-                        {
-                            members.extend(steps.clone());
-                        }
-                        wire
-                    },
-                ),
-            );
-        }
-        if let Some(found) = self.counterexample() {
-            return Some(fsl_replay::temporal_wire(
-                found,
-                self.over_reference.as_ref(),
-                claim,
-            ));
-        }
-        if let Some(found) = self.protocol_counterexample() {
-            return Some(match &self.protocol_subject {
-                Some(subject) => fsl_replay::protocol_temporal_wire(found, subject, claim),
-                None => Err(CounterexampleWireError::Unspelled("protocol subject")),
-            });
-        }
-        if let Some(found) = &self.protocol_conformance_counterexample {
-            return Some(Ok(found.clone()));
-        }
-        if let Some(found) = &self.value_check {
-            if let Some(wire) = found.reproduced.package_wire() {
-                return Some(wire.clone());
-            }
-            let Some(package) = package else {
-                // The package route (FR-850) holds no checked graph; a
-                // Boolean or integer assignment needs no declared type to
-                // be spelled, and any other value stays unspelled.
-                let plain = found.reproduced.assignment().iter().all(|value| {
-                    matches!(
-                        value,
-                        filament_exact::Value::Boolean(_) | filament_exact::Value::Integer(_)
-                    )
-                });
-                return Some(if plain {
-                    fsl_replay::assignments_wire(
-                        &found.parameters,
-                        found.reproduced.assignment(),
-                        &filament_semantic_value::declaration::TypeEnvironment::default(),
-                        &[],
-                    )
-                } else {
-                    Err(CounterexampleWireError::Unspelled("value-check scope"))
-                });
-            };
-            let scope = package.checked().scope();
-            return Some(fsl_replay::assignments_wire_with_enum_members(
-                &found.parameters,
-                found.reproduced.assignment(),
-                scope.types(),
-                scope.variant_types(),
-                scope.enum_member_index(),
-            ));
-        }
-        if let Some(found) = &self.contract_check {
-            return Some(found.wire.clone());
-        }
-        if let Some(found) = &self.schedule_miss {
-            // FSpec FR-331's counterexample entry around FR-419's miss object.
-            let backend = self.terminal().and_then(|terminal| terminal.backend());
-            return Some(Ok(serde_json::json!({
-                "request_index": self.request_index.get(),
-                "backend": backend.map(BackendId::as_str),
-                "counterexample": (**found).clone(),
-            })));
-        }
-        if let Some(found) = &self.interface_mismatch {
-            // FSpec FR-331's counterexample entry around the typed mismatch.
-            let backend = self.terminal().and_then(|terminal| terminal.backend());
-            return Some(match found.to_wire() {
-                Ok(wire) => Ok(serde_json::json!({
-                    "request_index": self.request_index.get(),
-                    "backend": backend.map(BackendId::as_str),
-                    "counterexample": wire,
-                })),
-                Err(_) => Err(CounterexampleWireError::Unspelled("interface mismatch")),
-            });
-        }
-        if let Some(found) = &self.hybrid_counterexample {
-            return Some(found.wire.clone());
-        }
-        if let Some(found) = &self.task_product_counterexample {
-            return Some(Ok(serde_json::json!({
-                "request_index": self.request_index.get(),
-                "backend": self.terminal().and_then(|terminal| terminal.backend()).map(BackendId::as_str),
-                "counterexample": (**found).clone(),
-            })));
-        }
-        if let Some(found) = &self.finite_hyper_counterexample {
-            return Some(Ok(found.clone()));
-        }
-        self.unchecked_probabilistic_counterexample
-            .as_ref()
-            .map(|found| found.wire.clone())
-            .or_else(|| {
-                self.probabilistic_counterexample
-                    .as_ref()
-                    .map(|found| found.wire.clone())
-            })
-    }
-
-    /// Move out the counterexample the engine that settled this record
-    /// holds.
-    fn take_counterexample(&mut self) -> Option<Counterexample> {
-        if let Some(owner) = &mut self.recording_owner {
-            if owner.preparation_refusal.is_none() {
-                if let Some(found) = owner.native_counterexample.take() {
-                    return Some(Counterexample::GlobalConformance(found));
-                }
-            }
-        }
-        if let Some(found) = self
-            .protocol_analysis
-            .take()
-            .and_then(|artifact| artifact.into_counterexample())
-        {
-            return Some(Counterexample::ProtocolAnalysis(Box::new(found)));
-        }
-        if let Some(found) = self
-            .hyper_check
-            .take()
-            .and_then(|record| record.into_counterexample_or_finding())
-        {
-            return Some(Counterexample::Hyper(Box::new(found)));
-        }
-        if let Some(found) = self
-            .refinement_check
-            .take()
-            .and_then(|record| record.into_counterexample())
-        {
-            return Some(Counterexample::Refinement(found));
-        }
-        if let Some(found) = self
-            .model_check
-            .take()
-            .and_then(|record| record.into_counterexample_or_finding())
-        {
-            return Some(Counterexample::Temporal {
-                counterexample: found,
-                over: self.over_reference.take(),
-            });
-        }
-        if let Some(found) = self
-            .zone_check
-            .take_if(|record| record.counterexample().is_some())
-            .and_then(|record| record.into_counterexample())
-        {
-            return Some(Counterexample::Temporal {
-                counterexample: Box::new(found),
-                over: self.over_reference.take(),
-            });
-        }
-        if let Some(found) = self.protocol_conformance_counterexample.take() {
-            return Some(Counterexample::GlobalConformance(Box::new(found)));
-        }
-        if let Some(found) = self
-            .protocol_check
-            .take()
-            .and_then(|record| record.into_counterexample_or_finding())
-        {
-            // Without a subject the item has no spelling; `spell` reports
-            // that, and `split_records` settles the item `failed`.
-            let subject = self.protocol_subject.take()?;
-            return Some(Counterexample::Protocol {
-                counterexample: found,
-                subject: Box::new(subject),
-            });
-        }
-        if let Some(found) = self.value_check.take() {
-            return Some(Counterexample::Assignments(found));
-        }
-        if let Some(found) = self.contract_check.take() {
-            return Some(Counterexample::Contract(found.found));
-        }
-        if let Some(found) = self.schedule_miss.take() {
-            return Some(Counterexample::ScheduleMiss(found));
-        }
-        if let Some(found) = self.interface_mismatch.take() {
-            return Some(Counterexample::InterfaceMismatch(found));
-        }
-        if let Some(found) = self.hybrid_counterexample.take() {
-            return Some(Counterexample::Hybrid(found.found));
-        }
-        if let Some(found) = self.task_product_counterexample.take() {
-            return Some(Counterexample::TaskProduct(found));
-        }
-        if let Some(found) = self.finite_hyper_counterexample.take() {
-            return Some(Counterexample::FiniteHyper(Box::new(found)));
-        }
-        if let Some(found) = self.unchecked_probabilistic_counterexample.take() {
-            return Some(Counterexample::ProbabilisticUnchecked(found.found));
-        }
-        self.probabilistic_counterexample
-            .take()
-            .map(|found| Counterexample::Probabilistic(found.found))
-    }
-
-    /// Read context from the actual settled record, in the caller's record order.
-    #[implements("FSpec-FR-331-AC-81")]
-    pub fn diagnostic_context(&self) -> fsl_foundation::budget::DiagnosticItemContext {
-        let disposition_settled = matches!(&self.settlement, AnalysisSettlement::Disposed(_));
-        fsl_foundation::budget::DiagnosticItemContext {
-            request_index: self.request_index,
-            applicable: self.diagnostic_route && !disposition_settled,
-            disposition_settled,
-        }
-    }
-
-    /// The terminal record, when the item settled one.
-    pub fn terminal(&self) -> Option<&TerminalRecord> {
-        match &self.settlement {
-            AnalysisSettlement::Terminal(terminal) => Some(terminal.as_ref()),
-            AnalysisSettlement::Disposed(_) => None,
-        }
-    }
-
-    /// The exact probability producer's concrete native finding when
-    /// independent replay was not requested or did not complete.
-    pub fn native_probabilistic_witness(&self) -> Option<&fsl_replay::ProbabilisticCounterexample> {
-        self.unchecked_probabilistic_counterexample
-            .as_ref()
-            .map(|spelled| spelled.found.as_ref())
-    }
-
-    /// Whether this item actually completed the independent probability
-    /// witness replay. A retained native witness alone does not imply replay.
-    pub fn probabilistic_replay_completed(&self) -> bool {
-        self.probabilistic_counterexample.is_some()
-    }
-
-    /// The counterexample a `refuted` item carries, from whichever engine
-    /// settled it.
-    pub fn counterexample(&self) -> Option<&TemporalCounterexample> {
-        self.model_check
-            .as_ref()
-            .and_then(|record| record.counterexample().or_else(|| record.finding()))
-            .or_else(|| {
-                self.zone_check
-                    .as_ref()
-                    .and_then(|record| record.counterexample())
-            })
-    }
-
-    /// The recorded model or protocol trace of a replayed refinement.
-    #[implements("FR-630-AC-14")]
-    pub(crate) fn refinement_counterexample(
-        &self,
-    ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
-        self.refinement_check
-            .as_ref()
-            .and_then(|record| record.counterexample().or_else(|| record.finding()))
-    }
-
-    /// The counterexample a `refuted` item over a protocol subject carries.
-    pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
-        self.protocol_check
-            .as_ref()
-            .and_then(|record| record.counterexample().or_else(|| record.finding()))
-    }
-
-    /// The outcome item (FR-286) this record writes, with its counterexample
-    /// spelled over `package`: the item [`analyze_item`] writes for the same
-    /// record, so `analyze` and `prove` agree. `None` for a record settled by
-    /// a disposition, which the driver writes from its own disposition and
-    /// diagnostic. Consumes the parent so a protocol source link cannot outlive
-    /// the terminal diagnostic storage moved into the item.
-    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
-    #[implements("FR-621-AC-42")]
-    pub fn outcome_item(
-        mut self,
-        package: &CheckedPackage,
-        exec: &EvalContext<'_>,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
-        if let Some(outcome) = self.precomputed_outcome.take() {
-            return Some(outcome);
-        }
-        self.outcome_item_using(Some(package), exec, output_owner)
-    }
-
-    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
-    fn outcome_item_using(
-        &mut self,
-        package: Option<&CheckedPackage>,
-        exec: &EvalContext<'_>,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
-        let kind = self
-            .counterexample()
-            .map(|counterexample| &counterexample.kind)
-            .or_else(|| self.refinement_counterexample().map(|item| &item.kind))
-            .or_else(|| {
-                self.protocol_counterexample()
-                    .map(|counterexample| &counterexample.kind)
-            });
-        let undefined = undefined_cause(kind, self.value_check.as_deref());
-        let wire = self.spell(package, exec).transpose();
-        let limits = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
-        let terminal = match &mut self.settlement {
-            AnalysisSettlement::Terminal(terminal) => terminal.as_mut(),
-            AnalysisSettlement::Disposed(_) => return None,
-        };
-        Some(
-            wire.map_err(OutcomeItemError::from)
-                .and_then(|wire| {
-                    OutcomeItem::from_analyze_using(
-                        terminal,
-                        wire,
-                        undefined,
-                        output_owner,
-                        &limits,
-                    )
-                })
-                .map(|item| {
-                    if let Some(owner) = &self.recording_owner {
-                        item.with_shared_recording_output(owner.publication.clone())
-                    } else {
-                        if let Some(output) = &self.shared_recording_output {
-                            item.with_shared_recording_output(output.clone())
-                        } else if let Some(output) = self.protocol_conformance.take() {
-                            item.with_protocol_conformance(*output)
-                        } else {
-                            item
-                        }
-                    }
-                })
-                .map(|item| item.with_outcome_diagnostics(self.item_diagnostics.clone())),
-        )
-    }
-}
-
-impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    fn resolve_diagnostic_source<'a>(
-        &'a self,
-        source: Option<&'a ProtocolDiagnosticSource>,
-    ) -> Result<Option<&'a fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
-        match source {
-            None => Ok(None),
-            Some(ProtocolDiagnosticSource::Owned(stream)) => Ok(Some(stream)),
-            Some(ProtocolDiagnosticSource::Outcome) => self
-                .precomputed_outcome
-                .as_ref()
-                .and_then(|outcome| outcome.as_ref().ok())
-                .and_then(OutcomeItem::load_buffering_diagnostics)
-                .map(Some)
-                .ok_or(MissingTerminalDiagnostic {
-                    request_index: self.request_index,
-                }),
-            Some(ProtocolDiagnosticSource::Terminal) => self
-                .terminal_holder()
-                .map(|terminal| -> &TerminalRecord { terminal.borrow() })
-                .filter(|terminal| terminal.request_index() == self.request_index)
-                .and_then(TerminalRecord::load_buffering_diagnostics)
-                .map(Some)
-                .ok_or(MissingTerminalDiagnostic {
-                    request_index: self.request_index,
-                }),
-        }
-    }
-    /// Borrow the model's original diagnostic stream from its canonical owning terminal.
-    ///
-    /// # Errors
-    /// An absent or differently indexed terminal cannot satisfy a source link.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    pub fn model_load_buffering_diagnostics(
-        &self,
-    ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
-        self.resolve_diagnostic_source(
-            self.model_check
-                .as_ref()
-                .and_then(|model| model.load_buffering_diagnostics()),
-        )
-    }
-    /// Borrow the protocol's original diagnostic stream from its canonical owning terminal.
-    ///
-    /// # Errors
-    /// An absent or differently indexed terminal cannot satisfy a source link.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    pub fn protocol_load_buffering_diagnostics(
-        &self,
-    ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
-        self.resolve_diagnostic_source(
-            self.protocol_check
-                .as_ref()
-                .and_then(|model| model.load_buffering_diagnostics()),
-        )
-    }
-}
-
-/// The cause of a claim evaluation undefined at a state: where and why. An
-/// item so refuted is `refuted`, category violation, with cause
-/// `undefined-evaluation`, never the `undefined` label (FR-281).
-fn undefined_cause(
-    kind: Option<&CounterexampleKind>,
-    value: Option<&value_check::ValueCounterexample>,
-) -> Option<(String, String, Option<MalformedNumberDetail>)> {
-    if let Some(undefined) = value.and_then(|found| found.reproduced.violation().undefined.as_ref())
-    {
-        return Some((
-            format!(
-                "node {}, occurrence {}/{}",
-                fsl_foundation::identity_text::node_for_message(undefined.locus.node()),
-                undefined.locus.origin().role().as_str(),
-                undefined.locus.origin().ordinal()
-            ),
-            undefined.reason.to_owned(),
-            undefined.detail,
-        ));
-    }
-    match kind? {
-        CounterexampleKind::UndefinedEvaluation(evaluation) => Some((
-            format!(
-                "position {}, state {}",
-                evaluation.site.position,
-                evaluation.site.state_key.hex()
-            ),
-            fsl_replay::undefined_reason(&evaluation.cause).to_owned(),
-            MalformedNumberDetail::from_cause(&evaluation.cause),
-        )),
-        CounterexampleKind::Formula
-        | CounterexampleKind::Deadlock
-        | CounterexampleKind::Race(_)
-        | CounterexampleKind::TimeLock
-        | CounterexampleKind::LoopProof(_) => None,
-    }
-}
-
-impl Counterexample {
-    /// Where and why this counterexample's claim evaluation was undefined,
-    /// when it was.
-    fn undefined_cause(&self) -> Option<(String, String, Option<MalformedNumberDetail>)> {
-        match self {
-            Self::Refinement(counterexample) => undefined_cause(Some(&counterexample.kind), None),
-            Self::Temporal { counterexample, .. } => {
-                undefined_cause(Some(&counterexample.kind), None)
-            }
-            Self::Protocol { counterexample, .. } => {
-                undefined_cause(Some(&counterexample.kind), None)
-            }
-            Self::Assignments(found) => undefined_cause(None, Some(found)),
-            Self::Probabilistic(_)
-            | Self::ProbabilisticUnchecked(_)
-            | Self::Hyper(_)
-            | Self::Contract(_)
-            | Self::StateGraph(_)
-            | Self::GlobalConformance(_)
-            | Self::ScheduleMiss(_)
-            | Self::InterfaceMismatch(_)
-            | Self::Hybrid(_)
-            | Self::TaskProduct(_)
-            | Self::ProtocolAnalysis(_)
-            | Self::FiniteHyper(_) => None,
-        }
-    }
-}
-
-/// FR-281: run `items` on `engines` and settle each as one record, in
-/// request order. Every item has a record: an item settled by a disposition
-/// other than `supported` runs no engine, and an item whose `Supported`
-/// candidate `engines` does not hold, or holds without advertising the
-/// item's kind and mode, settles `invalid-request`.
-/// This grantless entry refuses the whole group before dispatch if an item
-/// requires diagnostic policy; its records then state `invalid-request`.
-/// Such requests use [`analyze_items_with_diagnostics`] with an explicit grant.
-#[implements("FR-1052-AC-15")]
-#[implements("FSpec-FR-520-AC-11")]
-pub fn analyze_items(
-    engines: &Engines,
-    items: Vec<AnalyzeItem<'_>>,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    certification: CertificationPolicy,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    // This entry has no diagnostic grant. A missing required policy invalidates
-    // the whole group before even unrelated item or provider work dispatches.
-    // FR-281's Rust API still returns one disposition record for each item.
-    if diagnostics::required_grant_at(engines, &items).is_some() {
-        return Ok(items
-            .into_iter()
-            .map(|item| {
-                AnalyzeRecord::of(
-                    item.index,
-                    AnalysisSettlement::Disposed(Disposed {
-                        kind: DispositionKind::InvalidRequest,
-                        backend: None,
-                        diagnostic: Some(DispositionDiagnostic {
-                            code: CatalogCode::new("invalid_runtime_input", "missing-member"),
-                            payload: Payload::None,
-                        }),
-                    }),
-                )
-            })
-            .collect());
-    }
-    analyze_items_with_context(
-        engines,
-        items,
-        cancel,
-        exec,
-        certification,
-        fsl_foundation::evidence::EvidenceMode::Checked,
-        None,
-        output_admission,
-        &|_| None,
-        None,
-        None,
-    )
-}
-
-/// Entry into the native adapter for one admitted Analyze item.
-///
-/// This event records invocation, including work that subsequently refuses.
-/// Static reports do not invoke an adapter. The event carries no result
-/// or execution controls.
-#[derive(Clone, Copy, Debug)]
-pub struct NativeAnalyzeInvocation<'a> {
-    /// Position in the original request.
-    pub request_index: RequestIndex,
-    /// The backend whose native work is being invoked.
-    pub backend: &'a BackendId,
-}
-
-/// A caller-owned sink for native invocations. It must leave execution controls unchanged.
-pub type NativeAnalyzeObserver<'a> = &'a mut dyn FnMut(NativeAnalyzeInvocation<'_>);
-
-/// A stage observed in the shared Analyze item runner.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AnalyzeRouteStage {
-    /// The shared item runner started considering the item.
-    Attempted,
-    /// The runner found admissible native adapter work, before its cancellation check.
-    Admitted,
-    /// The native adapter was invoked after the cancellation check.
-    NativeEntry,
-    /// The invoked adapter returned. Terminal settlement may still be pending.
-    NativeReturned {
-        /// Whether the adapter directly returned a typed refusal or error.
-        /// A non-refusal report can still settle inconclusive or incomplete.
-        refused: bool,
-    },
-}
-
-/// One observation from the shared runner. Earlier refusals and specialized
-/// routes may bypass this runner; a provider's tool execution is unobserved.
-#[derive(Clone, Copy, Debug)]
-pub struct AnalyzeRouteObservation<'a> {
-    /// Position in the original request.
-    pub request_index: RequestIndex,
-    /// The negotiated backend, when one is available at this stage.
-    pub backend: Option<&'a BackendId>,
-    /// The stage actually reached.
-    pub stage: AnalyzeRouteStage,
-    /// Execution class reported by the producer that ran this item.
-    /// `None` means the producer did not expose the executed route.
-    pub execution_class: Option<ExecutedRouteClass>,
-}
-
-/// A caller-owned route observer. It must leave execution controls unchanged.
-pub type AnalyzeRouteObserver<'a> = &'a mut dyn FnMut(AnalyzeRouteObservation<'_>);
-
-/// An observed boundary of the ordinary Analyze path.
-#[implements("FR-203-AC-42")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AnalyzePhase {
-    /// Read and decode the request and its direct inputs.
-    Intake,
-    /// Prepare and negotiate the admitted request.
-    Preparation,
-    /// Execute one native item adapter.
-    Evaluation,
-    /// Construct and prepare an EN-5 probabilistic product.
-    ExactProductConstruction,
-    /// Repeated sparse transition-row times probability-vector work.
-    SparseRepeatedMatrix,
-    /// Solve the prepared EN-5 probabilistic product exactly.
-    ExactRationalSolve,
-    /// Produce the EN-5 probabilistic certificate or witness evidence.
-    ExactEvidence,
-    /// Construct or validate the candidate used to establish an ordinary EN-5 answer.
-    ExactValidation,
-    /// Settle an item or assemble and validate the outcome.
-    Settlement,
-    /// Independently check a certificate or replay a returned witness.
-    IndependentChecking,
-}
-
-/// Elapsed wall time inside one owner boundary.
-#[implements("FR-203-AC-42")]
-#[derive(Clone, Copy, Debug)]
-pub struct AnalyzePhaseObservation {
-    /// Observed boundary.
-    pub phase: AnalyzePhase,
-    /// Time elapsed until the owner returned or refused.
-    pub elapsed: std::time::Duration,
-}
-
-/// Opt-in phase observer. Callbacks must leave execution controls unchanged.
-pub type AnalyzePhaseObserver<'a> = &'a dyn Fn(AnalyzePhaseObservation);
-
-/// A timed owner boundary, created only for an observed operation.
-pub struct AnalyzePhaseInterval<'a> {
-    phase: AnalyzePhase,
-    start: std::time::Instant,
-    excluded: std::time::Duration,
-    observer: AnalyzePhaseObserver<'a>,
-}
-
-impl AnalyzePhase {
-    /// Start the interval when an observer is present.
-    pub fn begin(
-        self,
-        observer: Option<AnalyzePhaseObserver<'_>>,
-    ) -> Option<AnalyzePhaseInterval<'_>> {
-        observer.map(|observer| AnalyzePhaseInterval {
-            phase: self,
-            start: std::time::Instant::now(),
-            excluded: std::time::Duration::ZERO,
-            observer,
-        })
-    }
-}
-
-impl AnalyzePhaseInterval<'_> {
-    /// Exclude a separately observed subphase from this interval's elapsed
-    /// time. The excluded duration must come from a direct clock around that
-    /// subphase; this keeps phase observations disjoint.
-    #[implements("FR-203-AC-42")]
-    pub fn exclude(&mut self, elapsed: std::time::Duration) {
-        self.excluded = self.excluded.saturating_add(elapsed);
-    }
-}
-
-impl Drop for AnalyzePhaseInterval<'_> {
-    fn drop(&mut self) {
-        (self.observer)(AnalyzePhaseObservation {
-            phase: self.phase,
-            elapsed: self.start.elapsed().saturating_sub(self.excluded),
-        });
-    }
-}
-
-/// Admit explicit diagnostic policy before dispatching any native request item.
-/// The one owner spans all ordinary and component items of this invocation.
-///
-/// # Errors
-/// Refuses a missing grant before any applicable native item dispatches.
-#[implements("FSpec-FR-520-AC-11", "FSpec-FR-520-AC-12")]
-pub fn analyze_items_with_diagnostics(
-    engines: &Engines,
-    items: Vec<AnalyzeItem<'_>>,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    certification: CertificationPolicy,
-    grant: Option<DiagnosticGrant>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    analyze_items_with_diagnostics_and_checkpoint(
-        engines,
-        items,
-        cancel,
-        exec,
-        certification,
-        fsl_foundation::evidence::EvidenceMode::Checked,
-        grant,
-        output_admission,
-        &|_| None,
-        None,
-        None,
-    )
-}
-
-pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
-    engines: &Engines,
-    items: Vec<AnalyzeItem<'_>>,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    certification: CertificationPolicy,
-    evidence_mode: fsl_foundation::evidence::EvidenceMode,
-    grant: Option<DiagnosticGrant>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    checkpoint: ItemCheckpoint<'_>,
-    observer: Option<AnalyzeRouteObserver<'_>>,
-    phases: Option<AnalyzePhaseObserver<'_>>,
-) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    diagnostics::admit_request(engines, &items, grant.as_ref())?;
-    let owned = grant.map(|grant| (grant.budget(cancel), grant));
-    let load_buffering = owned.as_ref().map(|(budget, grant)| {
-        fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(budget, grant)
-    });
-    let context = owned
-        .as_ref()
-        .zip(load_buffering.as_ref())
-        .map(|((_, _), load_buffering)| DiagnosticExecution {
-            load_buffering,
-            checkpoint,
-        });
-    analyze_items_with_context(
-        engines,
-        items,
-        cancel,
-        exec,
-        certification,
-        evidence_mode,
-        context,
-        output_admission,
-        checkpoint,
-        observer,
-        phases,
-    )
-}
-
-#[implements("FSpec-FR-520-AC-12", "FSpec-FR-331-AC-81", "FR-1065-AC-9")]
-fn analyze_items_with_context(
-    engines: &Engines,
-    items: Vec<AnalyzeItem<'_>>,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    certification: CertificationPolicy,
-    evidence_mode: fsl_foundation::evidence::EvidenceMode,
-    diagnostic: Option<DiagnosticExecution<'_>>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    checkpoint: ItemCheckpoint<'_>,
-    mut observer: Option<AnalyzeRouteObserver<'_>>,
-    phases: Option<AnalyzePhaseObserver<'_>>,
-) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    let mut settled = crate::provider::settle_items(
-        engines,
-        &items,
-        cancel,
-        exec,
-        evidence_mode,
-        output_admission,
-    )
-    .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
-    let records: Vec<AnalyzeRecord> = items
-        .into_iter()
-        .map(|item| {
-            run(
-                engines,
-                item,
-                cancel,
-                exec,
-                &mut settled,
-                diagnostic,
-                output_admission,
-                checkpoint,
-                &mut observer,
-                phases,
-            )
-        })
-        .collect::<Result<_, _>>()?;
-    apply_certification_policy(certification, records, exec)
-}
-
-/// The occurrence, request index, temporal form and method of one state-graph
-/// item built through [`test_support_state_graph_item`].
-#[cfg(feature = "test-support")]
-#[derive(Clone, Copy)]
-pub struct StateGraphItemTarget<'a> {
-    /// The occurrence the item checks.
-    pub key: &'a OccurrenceKey,
-    /// The request index of the item.
-    pub index: RequestIndex,
-    /// The temporal form requested.
-    pub form: &'a TemporalItem,
-    /// The requested method, if any.
-    pub method: Option<&'a str>,
-}
-
-/// Limits and source provision used to prepare one state-graph item.
-#[cfg(feature = "test-support")]
-pub struct StateGraphItemSource<'a> {
-    /// The original analysis limits.
-    pub limits: AnalyzeLimits,
-    /// The caller's provision for source identities.
-    pub provision: &'a SourceProvision,
-}
-
-/// Run one state-graph item through the real analyze settlement path.
-///
-/// This adapter is available only to integration tests that exercise the
-/// package-backed state-graph item constructor directly.
-#[cfg(feature = "test-support")]
-pub fn test_support_state_graph_item<'a>(
-    engines: &Engines,
-    analysis: &RunInput<'a>,
-    binding: &SubjectBinding<'a>,
-    source: StateGraphItemSource<'a>,
-    target: &StateGraphItemTarget<'_>,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Option<AnalyzeRecord>, AnalyzeRefusal> {
-    let StateGraphItemSource { limits, provision } = source;
-    let Some(item) = state_graph_item::state_graph_item(
-        analysis,
-        binding,
-        limits,
-        provision,
-        target.key,
-        target.index,
-        target.form,
-        target.method,
-        fsl_replay::CertificationPolicy::AdmitAny,
-    ) else {
-        return Ok(None);
-    };
-    Ok(analyze_items(
-        engines,
-        vec![item],
-        cancel,
-        exec,
-        fsl_replay::CertificationPolicy::AdmitAny,
-        output_admission,
-    )?
-    .into_iter()
-    .next())
-}
-
-/// The caller's requiredness for one request index.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RequestRequirement {
-    /// The request index.
-    pub index: RequestIndex,
-    /// Whether complete aggregate success needs this item.
-    pub required: bool,
-}
-
-/// Whether complete aggregate success remains attainable (FR-507-AC-5).
-/// Complete success itself is a downstream result and is never granted here.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Aggregate {
-    /// Every required request index settled an FR-331 terminal record.
-    Attainable,
-    /// A required request index settled no terminal record (it was refused by
-    /// a disposition, for example `invalid_capability`/`inapplicable-kind`),
-    /// so complete success is out of reach. Names the first such index.
-    Unavailable {
-        /// The first required request index with no terminal record.
-        request_index: RequestIndex,
-    },
-}
-
-/// A request index the join of records to requirements cannot account for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum AggregateGap {
-    /// The same request index appears twice, among requirements or records.
-    #[error("request index {0:?} appears more than once")]
-    Duplicate(RequestIndex),
-    /// A requirement has no record.
-    #[error("request index {0:?} has no record")]
-    Missing(RequestIndex),
-    /// A record has no requirement.
-    #[error("request index {0:?} was not requested")]
-    Unexpected(RequestIndex),
-}
-
-/// Join `records` to the caller's `requirements` by request index and derive
-/// aggregate availability from the settled records, not from any
-/// pre-analysis disposition (FR-507-AC-5). An optional item never makes the
-/// aggregate unavailable. A duplicate, missing or unexpected index yields no
-/// aggregate.
-pub fn aggregate(
-    requirements: &[RequestRequirement],
-    records: &[AnalyzeRecord],
-) -> Result<Aggregate, AggregateGap> {
-    let mut required = std::collections::BTreeMap::new();
-    for requirement in requirements {
-        if required
-            .insert(requirement.index, requirement.required)
-            .is_some()
-        {
-            return Err(AggregateGap::Duplicate(requirement.index));
-        }
-    }
-    let mut settled = std::collections::BTreeMap::new();
-    for record in records {
-        if !required.contains_key(&record.request_index) {
-            return Err(AggregateGap::Unexpected(record.request_index));
-        }
-        if settled
-            .insert(record.request_index, record.terminal().is_some())
-            .is_some()
-        {
-            return Err(AggregateGap::Duplicate(record.request_index));
-        }
-    }
-    if let Some(index) = required.keys().find(|index| !settled.contains_key(index)) {
-        return Err(AggregateGap::Missing(*index));
-    }
-    Ok(required
-        .iter()
-        .find(|(index, needed)| **needed && !settled[*index])
-        .map_or(Aggregate::Attainable, |(index, _)| Aggregate::Unavailable {
-            request_index: *index,
-        }))
-}
-
-/// Analyze the negotiated items over one admitted checked-package subject
-/// (FR-281). The binding is admitted before any engine item runs.
-/// The FR-331 terminal record each of `records` settles, in request order: a
-/// record settled by a disposition is written from that disposition and its
-/// diagnostic, as FR-281 states.
-pub fn terminal_records(records: Vec<AnalyzeRecord>) -> Vec<TerminalRecord> {
-    records.into_iter().map(into_terminal).collect()
-}
-
-/// The terminal records of `records` and, for each `refuted` one, its one
-/// counterexample (FR-281). A counterexample with no wire spelling is no
-/// reproduced evidence of FR-286's form, so its item settles `failed`, an
-/// engine fault, and the rest of the document is unaffected.
-pub fn split_records(
-    records: Vec<AnalyzeRecord>,
-    package: &CheckedPackage,
-    exec: &EvalContext<'_>,
-) -> (Vec<TerminalRecord>, Vec<ItemCounterexample>) {
-    split_records_over(records, Some(package), exec)
-}
-
-/// [`split_records`] over the checked package `package` of the source route,
-/// or over none on the package route (FR-850), whose value-validity
-/// counterexample over Boolean and integer parameters is spelled without a
-/// checked graph and any other fails unspelled.
-pub(crate) fn split_records_over(
-    records: Vec<AnalyzeRecord>,
-    package: Option<&CheckedPackage>,
-    exec: &EvalContext<'_>,
-) -> (Vec<TerminalRecord>, Vec<ItemCounterexample>) {
-    let (records, counterexamples, _) = split_records_over_retaining(records, package, exec);
-    (records, counterexamples)
-}
-
-#[implements("FR-621-AC-42")]
-pub(crate) fn split_records_over_retaining(
-    records: Vec<AnalyzeRecord>,
-    package: Option<&CheckedPackage>,
-    exec: &EvalContext<'_>,
-) -> (
-    Vec<TerminalRecord>,
-    Vec<ItemCounterexample>,
-    Vec<RecordingSettlement>,
-) {
-    let (terminals, counterexamples, recording_settlements, _) =
-        split_records_over_retaining_with_precomputed(records, package, exec);
-    (terminals, counterexamples, recording_settlements)
-}
-
-type RetainedRecordSplitWithPrecomputed = (
-    Vec<TerminalRecord>,
-    Vec<ItemCounterexample>,
-    Vec<RecordingSettlement>,
-    PrecomputedOutcomes,
-);
-
-#[implements("FR-621-AC-42")]
-pub(crate) fn split_records_over_retaining_with_precomputed(
-    records: Vec<AnalyzeRecord>,
-    package: Option<&CheckedPackage>,
-    exec: &EvalContext<'_>,
-) -> RetainedRecordSplitWithPrecomputed {
-    let projection = SettledProjection::of(exec);
-    let exec = &projection.exec();
-    let mut terminals = Vec::with_capacity(records.len());
-    let mut counterexamples = Vec::new();
-    let mut recording_settlements = Vec::new();
-    let mut precomputed_outcomes = std::collections::BTreeMap::new();
-    for mut record in records {
-        if let Some(outcome) = record.precomputed_outcome.take() {
-            precomputed_outcomes.insert(
-                record.request_index,
-                PrecomputedOutcome::Item(Some(outcome)),
-            );
-        }
-        if let Some(graph) = record.state_graph.take() {
-            let (terminal, retained) =
-                into_terminal_with_recording(record, &mut precomputed_outcomes);
-            recording_settlements.extend(retained);
-            if let Some(backend) = terminal.backend().cloned() {
-                counterexamples.push(ItemCounterexample {
-                    request_index: terminal.request_index(),
-                    backend,
-                    wire: Ok(graph
-                        .counterexample
-                        .clone()
-                        .unwrap_or(serde_json::Value::Null)),
-                    counterexample: Counterexample::StateGraph(graph),
-                });
-            }
-            terminals.push(terminal);
-            continue;
-        }
-        let prepared_wire = record.recording_owner.as_mut().and_then(|owner| {
-            if owner.preparation_refusal.is_some() {
-                None
-            } else {
-                owner.counterexample_wire.take()
-            }
-        });
-        let (wire, native_backend) = match prepared_wire {
-            Some((wire, backend)) => (Some(Ok(wire)), Some(backend)),
-            None => (record.spell(package, exec), None),
-        };
-        let counterexample = record.take_counterexample();
-        let (mut terminal, retained) =
-            into_terminal_with_recording(record, &mut precomputed_outcomes);
-        recording_settlements.extend(retained);
-        if matches!(terminal.value(), TerminalValue::Refuted) {
-            if let (Some(Err(_)), Some(backend)) = (&wire, terminal.backend()) {
-                terminal = TerminalRecord::failed(terminal.request_index(), backend.clone());
-            } else if let (Some(counterexample), Some(wire), Some(backend)) =
-                (counterexample, wire, terminal.backend())
-            {
-                counterexamples.push(ItemCounterexample {
-                    request_index: terminal.request_index(),
-                    backend: native_backend.unwrap_or_else(|| backend.clone()),
-                    wire,
-                    counterexample,
-                });
-            }
-        }
-        terminals.push(terminal);
-    }
-    (
-        terminals,
-        counterexamples,
-        recording_settlements,
-        precomputed_outcomes,
-    )
-}
-
-fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
-    terminal_from_settlement(record.request_index, record.settlement)
-}
-
-#[implements("FR-621-AC-42")]
-#[implements("FR-621-AC-50")]
-fn into_terminal_with_recording(
-    record: AnalyzeRecord,
-    precomputed_outcomes: &mut PrecomputedOutcomes,
-) -> (TerminalRecord, Option<RecordingSettlement>) {
-    let AnalyzeRecord {
-        request_index,
-        settlement,
-        accounting,
-        recording_owner,
-        ..
-    } = record;
-    let terminal = terminal_from_settlement(request_index, settlement);
-    let Some(owner) = recording_owner else {
-        if let (Some(backend), Ok(accounting)) = (terminal.backend(), *accounting) {
-            if accounting.cross_check_tool().is_some() && !terminal.settled_by_disposition() {
-                precomputed_outcomes.entry(request_index).or_insert(
-                    PrecomputedOutcome::LinkedSmtAccounting {
-                        backend: backend.clone(),
-                        accounting,
-                    },
-                );
-            }
-        }
-        return (terminal, None);
-    };
-    let retained = RecordingSettlement {
-        native_prefixes: owner.native_prefixes,
-        counterexample_owner: owner.counterexample_owner,
-        preparation_refusal: owner.preparation_refusal,
-        payload: owner.payload,
-        request_index,
-        accounting: owner.accounting.record(*accounting),
-        assessment: owner.assessment,
-        publication: owner.publication,
-    };
-    (terminal, Some(retained))
-}
-
-#[implements("FR-621-AC-10")]
-fn terminal_from_settlement(
-    request_index: RequestIndex,
-    settlement: AnalysisSettlement,
-) -> TerminalRecord {
-    match settlement {
-        AnalysisSettlement::Terminal(terminal) => *terminal,
-        AnalysisSettlement::Disposed(disposed) => {
-            let detail = disposed
-                .diagnostic
-                .as_ref()
-                .map(|diagnostic| diagnostic.payload.detail())
-                .unwrap_or_default();
-            let diagnostic = disposed
-                .diagnostic
-                .map(|diagnostic| diagnostic.code)
-                .unwrap_or(CatalogCode::new(
-                    "runtime_invariant",
-                    "established-invariant-broken",
-                ));
-            match disposed.kind {
-                DispositionKind::RequiresBound | DispositionKind::Unsupported => {
-                    TerminalRecord::disposition_unsupported_by(
-                        request_index,
-                        disposed.backend,
-                        diagnostic,
-                        detail,
-                    )
-                }
-                DispositionKind::InvalidRequest => TerminalRecord::disposition_invalid_request_by(
-                    request_index,
-                    disposed.backend,
-                    diagnostic,
-                    detail,
-                ),
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod terminal_from_settlement_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-127-AC-23")]
-    fn refused_report_keeps_its_ordinary_result_and_general_route_observation() {
-        let report = EngineReport::Refused(Refusal::NotEmitted);
-        let observed = report.with_execution_class(Some(ExecutedRouteClass::General));
-        let (observed_result, refused, class) =
-            take_native_return_observation(Ok::<_, AnalyzeRefusal>(observed));
-
-        assert!(refused);
-        assert_eq!(class, Some(ExecutedRouteClass::General));
-        assert!(matches!(
-            observed_result,
-            Ok(EngineReport::Refused(Refusal::NotEmitted))
-        ));
-
-        let ordinary = EngineReport::Refused(Refusal::NotEmitted);
-        let (ordinary_result, ordinary_refused, ordinary_class) =
-            take_native_return_observation(Ok::<_, AnalyzeRefusal>(ordinary));
-        assert_eq!(ordinary_refused, refused);
-        assert_eq!(ordinary_class, None);
-        assert!(matches!(
-            ordinary_result,
-            Ok(EngineReport::Refused(Refusal::NotEmitted))
-        ));
-    }
-
-    #[test]
-    #[trace("FR-621-AC-10")]
-    fn disposition_projection_preserves_the_deciding_backend_only_when_present() {
-        let backend = BackendId::new("engine-that-refused");
-        let diagnostic = || {
-            Some(DispositionDiagnostic {
-                code: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
-                payload: Payload::None,
-            })
-        };
-        let refusal = into_terminal(AnalyzeRecord::of(
-            RequestIndex::new(0),
-            AnalysisSettlement::Disposed(Disposed {
-                kind: DispositionKind::Unsupported,
-                backend: Some(backend.clone()),
-                diagnostic: diagnostic(),
-            }),
-        ));
-        assert_eq!(refusal.backend(), Some(&backend));
-        assert!(refusal.settled_by_disposition());
-
-        let (admission, retained) = into_terminal_with_recording(
-            AnalyzeRecord::of(
-                RequestIndex::new(1),
-                AnalysisSettlement::Disposed(Disposed {
-                    kind: DispositionKind::InvalidRequest,
-                    backend: None,
-                    diagnostic: diagnostic(),
-                }),
-            ),
-            &mut PrecomputedOutcomes::new(),
-        );
-        assert_eq!(admission.backend(), None);
-        assert!(admission.settled_by_disposition());
-        assert!(retained.is_none());
-    }
-}
-
-#[implements("FR-281-AC-1")]
-#[implements("FR-226-AC-13", "FR-276-AC-4")]
-#[implements("FSpec-FR-331-AC-81")]
-#[implements("FSpec-FR-520-AC-12")]
-#[implements("FR-621-AC-37")]
-#[implements("FR-895-AC-58", "FR-621-AC-42")]
-#[implements("FR-127-AC-23")]
-fn run(
-    engines: &Engines,
-    item: AnalyzeItem<'_>,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    settled: &mut crate::provider::Settled,
-    diagnostic_execution: Option<DiagnosticExecution<'_>>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    checkpoint: ItemCheckpoint<'_>,
-    observer: &mut Option<AnalyzeRouteObserver<'_>>,
-    phases: Option<AnalyzePhaseObserver<'_>>,
-) -> Result<AnalyzeRecord, AnalyzeRefusal> {
-    if let Some(observe) = observer.as_mut() {
-        observe(AnalyzeRouteObservation {
-            request_index: item.index,
-            backend: item.disposition.target().map(|candidate| candidate.id()),
-            stage: AnalyzeRouteStage::Attempted,
-            execution_class: None,
-        });
-    }
-    let diagnostic_route = item.diagnostic_applicable(engines);
-    let AnalyzeItem {
-        index,
-        kind,
-        family,
-        mode,
-        disposition,
-        diagnostic,
-        work,
-        required: _,
-        claim,
-        hybrid,
-        operation_contract_finite_bound_available,
-        diagnostic_grant_required: _,
-    } = item;
-    let record = |settlement| Ok::<_, AnalyzeRefusal>(AnalyzeRecord::of(index, settlement));
-    let disposed = |kind, diagnostic| {
-        record(AnalysisSettlement::Disposed(Disposed {
-            kind,
-            backend: None,
-            diagnostic,
-        }))
-    };
-    if family.is_none_or(|family| !capability_applies_to_declaration(kind, family)) {
-        let diagnostic = DispositionDiagnostic {
-            code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
-            payload: Payload::Inapplicable {
-                request_index: index,
-                capability: kind,
-                family,
-            },
-        };
-        return disposed(DispositionKind::InvalidRequest, Some(diagnostic));
-    }
-    if hybrid {
-        match &disposition {
-            RouteDisposition::Unsupported if !engines.has_hybrid_candidate() => {
-                return record(terminal(TerminalRecord::hybrid_provider_absent(index)));
-            }
-            RouteDisposition::Supported(candidate)
-                if engines.get(candidate.id()).is_none_or(|engine| {
-                    engine.hybrid_provider().is_none() && engine.hybrid_exchange().is_none()
-                }) =>
-            {
-                return record(terminal(TerminalRecord::hybrid_tool_unavailable(
-                    index,
-                    candidate.id().clone(),
-                )));
-            }
-            _ => {}
-        }
-    }
-    let candidate = match disposition {
-        RouteDisposition::Supported(candidate) => candidate,
-        RouteDisposition::RequiresBound => {
-            return disposed(DispositionKind::RequiresBound, diagnostic)
-        }
-        RouteDisposition::Unsupported => return disposed(DispositionKind::Unsupported, diagnostic),
-        RouteDisposition::InvalidRequest => {
-            return disposed(DispositionKind::InvalidRequest, diagnostic);
-        }
-    };
-    let backend = candidate.id().clone();
-    let Some(engine) = engines.get(&backend) else {
-        return disposed(
-            DispositionKind::InvalidRequest,
-            Some(DispositionDiagnostic {
-                code: NegotiationCause::UnknownBackend(backend.clone()).code(),
-                payload: Payload::Backend(backend),
-            }),
-        );
-    };
-    if !engine.modes(kind).contains(&mode) {
-        return disposed(
-            DispositionKind::InvalidRequest,
-            Some(DispositionDiagnostic {
-                code: CatalogCode::new("invalid_capability", "inconsistent-candidates"),
-                payload: Payload::Inconsistent {
-                    candidate: backend,
-                    kind,
-                    mode,
-                },
-            }),
-        );
-    }
-    // A supported item with no work is one whose item adapter built no
-    // evaluator for its target. On the package route that includes an
-    // operation-contract item naming a contract provider, which the package
-    // route does not yet send to the provider (QSL-2934); a bounded `pre` or
-    // `post` item routed to the contract check has an evaluator and is
-    // answered.
-    let Some(work) = work else {
-        return disposed(DispositionKind::Unsupported, Some(unsupported_kind(kind)));
-    };
-    let invokes_native = matches!(&work, ItemWork::Engine(_));
-    let mut notify_native = |stage, execution_class| {
-        if let Some(observe) = observer.as_mut().filter(|_| invokes_native) {
-            observe(AnalyzeRouteObservation {
-                request_index: index,
-                backend: Some(&backend),
-                stage,
-                execution_class,
-            });
-        }
-    };
-    notify_native(AnalyzeRouteStage::Admitted, None);
-    // Sample a frontend deadline before entering this item's work. The
-    // settlement vector may contain provider answers for every item already,
-    // but those answers are not terminal records until this item is projected.
-    // If the deadline is reached at this boundary, preserve earlier records
-    // and settle this and later supported items as incomplete without asking
-    // result materialization to run under the newly cancelled context.
-    if let Some(source) = checkpoint(index).or_else(|| cancel.cause()) {
-        let mut interrupted = record(terminal(TerminalRecord::incomplete(
-            index,
-            backend,
-            interrupted_cause(source),
-        )))?;
-        if let Some(Ok(answer)) = settled.remove(&index) {
-            if let Some(accounting) = answer.into_cross_check_accounting() {
-                *interrupted.accounting = Ok(accounting);
-            }
-        }
-        return Ok(interrupted);
-    }
-    let report = match work {
-        ItemWork::Engine(work) | ItemWork::ReportOnly(work) => {
-            notify_native(AnalyzeRouteStage::NativeEntry, None);
-            let evaluation = AnalyzePhase::Evaluation.begin(phases.filter(|_| invokes_native));
-            let outcome = work(
-                cancel,
-                engine,
-                claim.as_ref(),
-                diagnostic_execution.filter(|_| diagnostic_route),
-                output_admission,
-                phases,
-            );
-            drop(evaluation);
-            let (outcome, refused, execution_class) = take_native_return_observation(outcome);
-            notify_native(
-                AnalyzeRouteStage::NativeReturned { refused },
-                execution_class,
-            );
-            outcome?
-        }
-        ItemWork::Provider(work) => crate::provider::finish(
-            *work,
-            settled.remove(&index),
-            cancel,
-            engine,
-            exec,
-            output_admission,
-        )?,
-    };
-    let _settlement = AnalyzePhase::Settlement.begin(phases);
-    let report = match report {
-        EngineReport::Settled(mut record) => {
-            record.claim = claim;
-            record.diagnostic_route = diagnostic_route;
-            return Ok(*record);
-        }
-        report => report,
-    };
-    let report = match (report, kind, operation_contract_finite_bound_available) {
-        (
-            EngineReport::Refused(Refusal::RequiresBound),
-            Capability::OperationContract,
-            Some(finite_bound_available),
-        ) => EngineReport::Refused(Refusal::OperationContractRequiresBound {
-            finite_bound_available,
-            name: None,
-        }),
-        (report, _, _) => report,
-    };
-    settle_finished_report(
-        index,
-        kind,
-        engine,
-        report,
-        cancel,
-        exec,
-        claim,
-        diagnostic_route,
-        backend,
-        output_admission,
-        false,
-        checkpoint(index),
-    )
-}
-
-pub(crate) fn is_replay_materialization_failure(error: &fsl_replay::ReplayRefusal) -> bool {
-    matches!(
-        error,
-        fsl_replay::ReplayRefusal::OutputAdmission(_)
-            | fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
-            | fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow
-    )
-}
-
-fn is_nonportable_contract_stop(stop: &fsl_eval::simulation::ExpansionFailure) -> bool {
-    stop.allocation_requested().is_some()
-        || matches!(stop, fsl_eval::simulation::ExpansionFailure::Fault(_))
-}
-
-fn has_native_contract_stop(refusal: Option<&crate::contract_check::ContractRefusal>) -> bool {
-    matches!(
-        refusal,
-        Some(crate::contract_check::ContractRefusal::Expansion(stop)) if is_nonportable_contract_stop(stop)
-    )
-}
-
-fn provider_has_native_contract_stop(report: &crate::provider::ProviderReport) -> bool {
-    use crate::provider::ProviderReport;
-    match report {
-        ProviderReport::Accounted { report, .. } | ProviderReport::Reported { report, .. } => {
-            provider_has_native_contract_stop(report)
-        }
-        ProviderReport::Contract(report) => has_native_contract_stop(report.2.as_ref()),
-        _ => false,
-    }
-}
-
-fn must_settle_original_refusal(report: &EngineReport) -> bool {
-    match report {
-        EngineReport::Refused(Refusal::ReplayMaterialization(_)) => true,
-        EngineReport::Contract(report) => has_native_contract_stop(report.2.as_ref()),
-        EngineReport::Provider(report) => provider_has_native_contract_stop(report),
-        EngineReport::Accounted { original, .. }
-        | EngineReport::RecordingIdentity { original, .. }
-        | EngineReport::SmtCrossChecked { original, .. }
-        | EngineReport::ConsumingUse { original, .. } => must_settle_original_refusal(original),
-        _ => false,
-    }
-}
-
-/// The original final verdict/cancellation and shared main-record settlement.
-/// Native scoped settlement calls this BEFORE H; ordinary run immediately uses
-/// this same policy after engine work. No diagnostic stop becomes a verdict.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Move the original routing, claim and backend metadata without a second context holder"
-)]
-#[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-785-AC-2")]
-#[implements("FR-621-AC-37", "FR-621-AC-47")]
-fn settle_finished_report(
-    index: RequestIndex,
-    kind: Capability,
-    engine: &Engine,
-    report: EngineReport,
-    cancel: &Cancel,
-    exec: &EvalContext<'_>,
-    claim: Option<OccurrenceKey>,
-    diagnostic_route: bool,
-    backend: BackendId,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    defer_accounting: bool,
-    deadline_stop: Option<filament_exact::CancelCause>,
-) -> Result<AnalyzeRecord, AnalyzeRefusal> {
-    if must_settle_original_refusal(&report) {
-        return settle(index, kind, engine, report, output_admission, exec);
-    }
-    let record = |settlement| AnalyzeRecord::of(index, settlement);
-    // Protocol settlement captures genuine request cancellation before its
-    // diagnostic phase. Later diagnostic work cannot acquire authority over
-    // that settled verdict (FR-226). Other engines keep FR-276's request-trip
-    // rule; a genuine verdict-phase cancellation remains authoritative.
-    let verdict_cancel = match &report {
-        // The native recording owner already settled its original cancellation,
-        // resource stop or result. Preserve that terminal and its admitted rows;
-        // later cancellation belongs to contextual result acquisition.
-        EngineReport::GlobalConformance(report) if report.recording_owner.is_some() => None,
-        _ => deadline_stop.or_else(|| {
-            verdict_cancellation(&report)
-                .map_or_else(|| cancel.tripped(), |settled| settled.cause())
-        }),
-    };
-    if let Some(source) = verdict_cancel {
-        let explored = explored_counts(&report);
-        // The engine ran: keep its accounting owner so the incomplete item
-        // still reports its limits, warnings and tool (FR-621-AC-37).
-        let (terminal_record, owner) = if matches!(report, EngineReport::Provider(_)) {
-            let ran = settle(index, kind, engine, report, output_admission, exec)?;
-            (
-                TerminalRecord::incomplete(index, backend, interrupted_cause(source)),
-                Some(*ran.accounting),
-            )
-        } else {
-            let owner = retained_accounting(&report).cloned();
-            (cancelled_terminal(report, index, backend, source), owner)
-        };
-        let mut cancelled = record(terminal(terminal_record));
-        cancelled.diagnostic_route = diagnostic_route;
-        cancelled.stopped_exploration = explored;
-        // Only a result-settled owner carries over: a report `settle` turned
-        // into a disposition holds disposition identity, which the cancelled
-        // (result-settled) item must not inherit.
-        if let Some(Ok(owner)) = owner {
-            if owner.settled_by() == fsl_replay::outcome::accounting::AccountingSettlement::Result {
-                *cancelled.accounting = Ok(owner);
-            }
-        }
-        if !defer_accounting {
-            settlement::accounting::finish(&mut cancelled, engine, output_admission, exec);
-        }
-        return Ok(cancelled);
-    }
-    let mut record = AnalyzeRecord {
-        claim,
-        diagnostic_route,
-        ..settle(index, kind, engine, report, output_admission, exec)?
-    };
-    if !defer_accounting {
-        settlement::accounting::finish(&mut record, engine, output_admission, exec);
-    }
-    Ok(record)
-}
-
-/// The native verdict boundary, before independently owned diagnostics.
-/// Finite replay and behavior conformance carry the same original native
-/// settlement as a direct protocol item; their adapters do not gain a later
-/// cancellation authority merely by wrapping that settlement.
-#[implements("FR-226-AC-13", "FR-276-AC-4")]
-fn verdict_cancellation(
-    report: &EngineReport,
-) -> Option<fsl_foundation::budget::VerdictCancellation> {
-    let mut report = report;
-    while let EngineReport::Accounted { original, .. }
-    | EngineReport::RecordingIdentity { original, .. }
-    | EngineReport::SmtCrossChecked { original, .. }
-    | EngineReport::ConsumingUse { original, .. } = report
-    {
-        report = original;
-    }
-    match report {
-        EngineReport::Protocol(record, _) => record.verdict_cancellation(),
-        EngineReport::FiniteReplay(report) => {
-            use crate::protocol_analysis::FiniteReplayReport;
-            match report.as_ref() {
-                FiniteReplayReport::Claim(claim) => claim
-                    .refuted
-                    .as_ref()
-                    .and_then(|refuted| refuted.record.verdict_cancellation()),
-                FiniteReplayReport::UndefinedStep { refuted, .. } => {
-                    refuted.record.verdict_cancellation()
-                }
-                FiniteReplayReport::Replayed(_) | FiniteReplayReport::Declined { .. } => None,
-            }
-        }
-        EngineReport::GlobalConformance(report) => report.terminal.verdict_cancellation(),
-        _ => None,
-    }
-}
-
-/// What the engine explored for `report`, from its record or, where the
-/// outcome was not settled, from the counts kept beside its accounting.
-#[implements("FR-621-AC-47")]
-fn explored_counts(report: &EngineReport) -> Option<fsl_replay::RunStats> {
-    let mut report = report;
-    let mut kept = None;
-    loop {
-        report = match report {
-            EngineReport::Accounted {
-                original, explored, ..
-            } => {
-                kept = kept.or(*explored);
-                original
-            }
-            EngineReport::RecordingIdentity { original, .. }
-            | EngineReport::SmtCrossChecked { original, .. }
-            | EngineReport::ConsumingUse { original, .. } => original,
-            _ => break,
-        };
-    }
-    match report {
-        EngineReport::Model(record) | EngineReport::Clause(record, ..) => record.exploration(),
-        EngineReport::Protocol(record, _) => record.exploration(),
-        EngineReport::StateGraph(graph) => Some(graph.exploration),
-        _ => None,
-    }
-    .or(kept)
-}
-
-/// The accounting owner a report already carries, outermost first.
-#[implements("FR-621-AC-37")]
-fn retained_accounting(
-    report: &EngineReport,
-) -> Option<
-    &Result<
-        fsl_replay::outcome::accounting::ItemAccounting,
-        fsl_replay::outcome::accounting::AccountingError,
-    >,
-> {
-    match report {
-        EngineReport::Accounted { accounting, .. } => Some(accounting),
-        EngineReport::RecordingIdentity { original, .. }
-        | EngineReport::SmtCrossChecked { original, .. }
-        | EngineReport::ConsumingUse { original, .. } => retained_accounting(original),
-        _ => None,
-    }
-}
-
-/// Preserve the independently owned stream when genuine verdict cancellation
-/// replaces semantic evidence. Native model records are consumed directly,
-/// avoiding their ordinary terminal projection after a stop.
-#[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
-fn cancelled_terminal(
-    report: EngineReport,
-    index: RequestIndex,
-    backend: BackendId,
-    source: filament_exact::CancelCause,
-) -> TerminalRecord {
-    match report {
-        EngineReport::Accounted { original, .. }
-        | EngineReport::RecordingIdentity { original, .. }
-        | EngineReport::SmtCrossChecked { original, .. }
-        | EngineReport::ConsumingUse { original, .. } => {
-            cancelled_terminal(*original, index, backend, source)
-        }
-        EngineReport::Protocol(record, _) => {
-            fsl_replay::cancelled_model_terminal(*record, index, backend, source)
-        }
-        EngineReport::FiniteReplay(report) => {
-            use crate::protocol_analysis::FiniteReplayReport;
-            match *report {
-                FiniteReplayReport::Claim(claim) => match claim.refuted {
-                    Some(refuted) => fsl_replay::cancelled_model_terminal(
-                        *refuted.record,
-                        index,
-                        backend,
-                        source,
-                    ),
-                    None => TerminalRecord::incomplete(index, backend, interrupted_cause(source)),
-                },
-                FiniteReplayReport::UndefinedStep { refuted, .. } => {
-                    fsl_replay::cancelled_model_terminal(*refuted.record, index, backend, source)
-                }
-                FiniteReplayReport::Replayed(_) | FiniteReplayReport::Declined { .. } => {
-                    TerminalRecord::incomplete(index, backend, interrupted_cause(source))
-                }
-            }
-        }
-        EngineReport::GlobalConformance(report) => {
-            report.terminal.into_stopped(interrupted_record(source))
-        }
-        _ => TerminalRecord::incomplete(index, backend, interrupted_cause(source)),
-    }
-}
-
-fn terminal(record: TerminalRecord) -> AnalysisSettlement {
-    AnalysisSettlement::Terminal(Box::new(record))
-}
-
-/// Complete accounting once for a protocol verdict already decided by its
-/// original native operation, before independently owned diagnostic output.
-#[implements("FR-621-AC-37", "FR-226-AC-13")]
-pub(crate) fn finish_protocol_analysis(
-    index: RequestIndex,
-    engine: &Engine,
-    terminal_record: TerminalRecord,
-    artifact: Option<crate::protocol_analysis::ProtocolAnalysisArtifact>,
-    accounting: Result<
-        fsl_replay::outcome::accounting::ItemAccounting,
-        fsl_replay::outcome::accounting::AccountingError,
-    >,
-    output: &mut fsl_foundation::budget::OutputAdmission,
-    exec: &EvalContext<'_>,
-) -> EngineReport {
-    let mut record = AnalyzeRecord::of(index, terminal(terminal_record));
-    record.protocol_analysis = artifact.map(Box::new);
-    *record.accounting = accounting;
-    settlement::accounting::finish(&mut record, engine, output, exec);
-    EngineReport::Settled(Box::new(record))
-}
-
-enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
-    Metadata {
-        original: Box<ModelCheckRecord<T>>,
-        failure: filament_exact::Stop,
-    },
-    Terminal(Box<fsl_replay::ModelCheckTerminalRetentionError<T>>),
-}
-
-/// Settle a model-check record without re-entering the large report dispatcher.
-#[implements("FR-531-AC-30")]
-fn settle_model_record(
-    model: Box<ModelCheckRecord<ModelTransition>>,
-    index: RequestIndex,
-    backend: BackendId,
-    exec: &EvalContext<'_>,
-) -> Result<AnalyzeRecord, AnalyzeRefusal> {
-    let (terminal_record, model) =
-        retain_model_record(model, index, backend, exec).map_err(model_retention_refusal)?;
-    Ok(AnalyzeRecord {
-        model_check: Some(model),
-        ..AnalyzeRecord::of(index, terminal(terminal_record))
-    })
-}
-
-/// The bytes reserved for a retained protocol or model record with its
-/// diagnostic stream inline, whatever its stored layout.
-#[implements("FR-226-AC-6", "FR-226-AC-16")]
-const fn model_record_storage_bytes<T: fsl_eval::simulation::SubjectTransition>() -> usize {
-    std::mem::size_of::<
-        ModelCheckRecord<T, ProtocolDiagnosticSource<fsl_replay::RecordedDiagnosticStream>>,
-    >()
-}
-
-/// A retained model terminal record beside the record it was settled from.
-type RetainedModelRecord<T> = (
-    TerminalRecord,
-    Box<ModelCheckRecord<T, ProtocolDiagnosticSource>>,
-);
-
-/// The cancellation an item obeys and the output allowance it spends.
-pub(crate) struct ItemControl<'a> {
-    pub(crate) cancel: &'a filament_exact::Cancel,
-    pub(crate) output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
-}
-
-#[implements("FR-226-AC-6", "FR-226-AC-16")]
-fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
-    model: Box<ModelCheckRecord<T>>,
-    index: RequestIndex,
-    backend: BackendId,
-    exec: &EvalContext<'_>,
-) -> Result<RetainedModelRecord<T>, NativeModelRetention<T>> {
-    // Preserve the canonical evidence-validation precedence over materialization.
-    if matches!(model.value().native_value(), TerminalValue::Refuted)
-        && model.counterexample().is_none()
-        && model.finding().is_none()
-    {
-        return Err(NativeModelRetention::Terminal(Box::new(
-            fsl_replay::ModelCheckTerminalRetentionError::Terminal {
-                original: *model,
-                refusal: fsl_replay::TerminalRecordRefusal::RefutedWithoutCounterexample,
-            },
-        )));
-    }
-    let lease = match exec.bounds().poll().and_then(|()| {
-        exec.builder().reserve(filament_exact::length_amount(
-            model_record_storage_bytes::<T>(),
-        ))
-    }) {
-        Ok(lease) => lease,
-        Err(failure) => {
-            return Err(NativeModelRetention::Metadata {
-                original: model,
-                failure,
-            })
-        }
-    };
-    let (terminal, original) = fsl_replay::retain_model_terminal(
-        *model,
-        index,
-        backend,
-        exec.bounds(),
-        exec.builder(),
-        |stream| stream.map(|_| ProtocolDiagnosticSource::Terminal),
-    )
-    .map_err(|error| NativeModelRetention::Terminal(Box::new(error)))?;
-    Ok((terminal, original.into_retained_box(lease)))
-}
-
-fn model_retention_refusal(error: NativeModelRetention<ModelTransition>) -> AnalyzeRefusal {
-    match error {
-        NativeModelRetention::Metadata { original, failure } => {
-            AnalyzeRefusal::ModelMetadataRetention { original, failure }
-        }
-        NativeModelRetention::Terminal(error) => AnalyzeRefusal::ModelTerminalRetention(error),
-    }
-}
-
-fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -> AnalyzeRefusal {
-    match error {
-        NativeModelRetention::Metadata { original, failure } => {
-            AnalyzeRefusal::ProtocolMetadataRetention { original, failure }
-        }
-        NativeModelRetention::Terminal(error) => AnalyzeRefusal::ProtocolTerminalRetention(error),
-    }
-}
-
-/// The incomplete cause of a stopped context: a deadline is `TimedOut`, a
-/// cancel is `Cancelled`, a search limit of an EN-6 or retained-state setting
-/// is `LimitReached` naming it (FSpec FR-418-AC-20), and every other bound
-/// stop is `ResourceExhausted`. None of them is a verdict.
-pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> IncompleteCause {
-    IncompleteCause::Stopped {
-        stop: Box::new(record.clone()),
-    }
-}
-
-pub(crate) fn interrupted_cause(cause: filament_exact::CancelCause) -> IncompleteCause {
-    IncompleteCause::Stopped {
-        stop: Box::new(interrupted_record(cause)),
-    }
-}
-
-/// The record of the caller's cancellation or expired deadline.
-pub(crate) fn interrupted_record(
-    cause: filament_exact::CancelCause,
-) -> fsl_foundation::stop_record::StopRecord {
-    fsl_foundation::stop_record::StopRecord::from_kernel(
-        filament_exact::Stop::Cancelled { cause },
-        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
-    )
-    .expect("a cancellation is a common stop")
-}
-
-pub(crate) fn kernel_incomplete(stop: filament_exact::Stop) -> IncompleteCause {
-    match fsl_foundation::stop_record::StopRecord::from_kernel(
-        stop,
-        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
-    ) {
-        Ok(stop) => IncompleteCause::Stopped {
-            stop: Box::new(stop),
-        },
-        Err(_) => IncompleteCause::ResourceExhausted,
-    }
-}
-
-/// FR-941 "Formula claims": the terminal record the deciding required
-/// clause's reading `evaluation` settles when it refutes nothing. A reading
-/// that refutes carries its counterexample and settles through EN-1's record.
-#[derive(Debug)]
-enum ClaimTerminalRefusal {
-    UnretainedFamilyIncomplete,
-}
-
-#[implements("FR-941-AC-8")]
-fn claim_terminal(
-    evaluation: &Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
-    index: RequestIndex,
-    backend: BackendId,
-    steps: u64,
-) -> Result<TerminalRecord, ClaimTerminalRefusal> {
-    use fsl_eval::temporal::TemporalOutcome as Outcome;
-    use fsl_replay::{InconclusiveCause, ModelCheckLimit, UnavailabilityCause};
-    Ok(match evaluation {
-        Ok(Outcome::Holds) => TerminalRecord::proved_by_replay(index, backend, steps),
-        Ok(Outcome::Pending) => {
-            TerminalRecord::inconclusive(index, backend, InconclusiveCause::TemporalPending)
-        }
-        Ok(Outcome::InsufficientData(short)) => TerminalRecord::inconclusive(
-            index,
-            backend,
-            InconclusiveCause::InsufficientData {
-                count: short.data.count,
-                min_count: short.data.min_count,
-            },
-        ),
-        Ok(Outcome::MissingFairnessPremise { constraint }) => TerminalRecord::unsupported(
-            index,
-            backend,
-            UnavailabilityCause::MissingFairnessPremise {
-                constraint: constraint.clone(),
-            },
-        ),
-        Ok(Outcome::Incomplete(stop)) => {
-            TerminalRecord::incomplete(index, backend, stop_cause(stop))
-        }
-        Ok(Outcome::WindowLimitReached(reached)) => TerminalRecord::incomplete(
-            index,
-            backend,
-            IncompleteCause::Stopped {
-                stop: Box::new(ModelCheckLimit::MaxWindowValues.stop_record(reached.limit, None)),
-            },
-        ),
-        Ok(Outcome::FamilyIncomplete(_)) => {
-            return Err(ClaimTerminalRefusal::UnretainedFamilyIncomplete)
-        }
-        Ok(Outcome::FamilyIncompleteShared(cause)) => TerminalRecord::incomplete(
-            index,
-            backend,
-            IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::clone(cause)),
-        ),
-        Err(refusal) => TerminalRecord::declined_with(
-            index,
-            backend,
-            ProofRefusalCause::InvalidInput,
-            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-            refusal.catalog_code(),
-        ),
-        // A violated or undefined reading carries its counterexample, which
-        // settles through EN-1's record; one without it broke an invariant.
-        Ok(Outcome::Violated { .. } | Outcome::Undefined(_)) => {
-            TerminalRecord::failed(index, backend)
-        }
-    })
-}
-
-enum Overlay {
-    Accounting(
-        Box<
-            Result<
-                fsl_replay::outcome::accounting::ItemAccounting,
-                fsl_replay::outcome::accounting::AccountingError,
-            >,
-        >,
-        Option<fsl_replay::RunStats>,
-    ),
-    RecordingIdentity(fsl_replay::ConformanceRecordingIdentity),
-    SmtCrossCheck(fsl_replay::CrossCheckRun),
-    Clause(
-        Option<ObjectReference>,
-        Option<fsl_replay::NonZeno>,
-        Option<fsl_replay::ReferenceOutput>,
-    ),
-    ConsumingUse(
-        Box<fsl_package::occurrence_source::UseSourceRefusal>,
-        OccurrenceKey,
-    ),
-}
-
-/// The record names `engine`, the one `Engines` holds for the item's
-/// candidate. An item's adapter and that candidate agree by construction
-/// (`AnalyzeItem::new` takes the adapter's own `BackendId`); a future
-/// `Engine` trait must report the backend from the engine that ran, not from
-/// the item.
-#[implements("FR-286-AC-43")]
-#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
-#[implements("FR-281-AC-27")]
-#[implements("FR-941-AC-8")]
-#[implements("FSpec-FR-331-AC-87")]
-#[implements("FR-531-AC-30")]
-#[implements("FR-621-AC-42")]
-#[implements("FR-237-AC-16")]
-#[implements("FR-144-AC-12")]
-#[implements("FR-255-AC-1")]
-#[implements("FR-289-AC-3")]
-#[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
-#[implements("FR-104-AC-20")]
-#[implements("FR-356-AC-9")]
-#[implements("FR-127-AC-23")]
-fn settle(
-    index: RequestIndex,
-    kind: Capability,
-    engine: &Engine,
-    report: EngineReport,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    exec: &EvalContext<'_>,
-) -> Result<AnalyzeRecord, AnalyzeRefusal> {
-    // Unwrap report decorators iteratively to avoid one large stack frame per
-    // adapter layer.
-    let mut overlays = Vec::new();
-    let mut pending_report = report;
-    let report = loop {
-        match pending_report {
-            EngineReport::ExecutionClass { original, .. } => {
-                pending_report = *original;
-            }
-            EngineReport::Accounted {
-                original,
-                accounting,
-                explored,
-            } => {
-                overlays.push(Overlay::Accounting(accounting, explored));
-                pending_report = *original;
-            }
-            EngineReport::RecordingIdentity { original, identity } => {
-                overlays.push(Overlay::RecordingIdentity(identity));
-                pending_report = *original;
-            }
-            EngineReport::SmtCrossChecked { original, run } => {
-                overlays.push(Overlay::SmtCrossCheck(run));
-                pending_report = *original;
-            }
-            EngineReport::ConsumingUse {
-                original,
-                failure,
-                claim,
-            } => {
-                overlays.push(Overlay::ConsumingUse(failure, claim));
-                pending_report = *original;
-            }
-            EngineReport::Clause(model, over, non_zeno, wire) => {
-                overlays.push(Overlay::Clause(over, non_zeno, wire));
-                pending_report = EngineReport::Model(model);
-            }
-            other => break other,
-        }
-    };
-    let backend = engine.id().clone();
-    let record = |settlement, model_check| AnalyzeRecord {
-        model_check,
-        ..AnalyzeRecord::of(index, settlement)
-    };
-    let disposed = |kind, diagnostic: DispositionDiagnostic, backend| {
-        record(
-            AnalysisSettlement::Disposed(Disposed {
-                kind,
-                backend: Some(backend),
-                diagnostic: Some(diagnostic),
-            }),
-            None,
-        )
-    };
-    let overlay_backend = backend.clone();
-    let mut settled: Box<AnalyzeRecord> = match report {
-        EngineReport::Settled(_) => {
-            unreachable!("pre-settled protocol records return through run")
-        }
-        EngineReport::Accounted { .. }
-        | EngineReport::ExecutionClass { .. }
-        | EngineReport::RecordingIdentity { .. }
-        | EngineReport::SmtCrossChecked { .. }
-        | EngineReport::Clause(..) => {
-            unreachable!("report decorators are unwrapped before settlement")
-        }
-        EngineReport::ConsumingUse { .. } => {
-            unreachable!("consuming-use reports are unwrapped before settlement")
-        }
-        EngineReport::Hyper(hyper, wire) => fallible_arm(|| {
-            let (terminal_record, hyper) = <TerminalRecord as TerminalRecordSettlement>::of_hyper(
-                index,
-                backend,
-                hyper,
-                exec.bounds(),
-                exec.builder(),
-            )
-            .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
-            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                hyper_check: Some(hyper),
-                backend_counterexample: wire,
-                ..AnalyzeRecord::of(index, terminal(terminal_record))
-            })
-        })?,
-        EngineReport::Refinement(model, steps, wire, replay) => fallible_arm(|| {
-            let (settled, refinement) =
-                retain_model_record(model, index, backend, exec).map_err(|error| match error {
-                    NativeModelRetention::Metadata { original, failure } => {
-                        AnalyzeRefusal::RefinementMetadataRetention { original, failure }
-                    }
-                    NativeModelRetention::Terminal(error) => {
-                        AnalyzeRefusal::RefinementTerminalRetention(error)
-                    }
-                })?;
-            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                refinement_check: Some(refinement),
-                refinement_steps: steps,
-                refinement_replay: replay,
-                backend_counterexample: wire,
-                ..AnalyzeRecord::of(index, terminal(settled))
-            })
-        })?,
-        EngineReport::Model(model) => {
-            fallible_arm(|| settle_model_record(model, index, backend, exec))?
-        }
-        EngineReport::Value(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = settlement::value(*report, index, backend);
-            let mut settled = record(terminal(settled_record), None);
-            settled.value_check = counterexample.map(Box::new);
-            settled
-        }),
-        EngineReport::Provider(report) => boxed_arm(|| {
-            let provider =
-                crate::provider::settle_report(*report, index, backend, engine.descriptor.party());
-            let mut settled = record(terminal(provider.record), None);
-            settled.provider_diagnostic = provider.diagnostic.map(Box::new);
-            settled.authored_induction = provider.authored_induction;
-            settled.provider_checker = provider.checker;
-            if let Some(accounting) = provider.accounting {
-                *settled.accounting = Ok(accounting);
-            }
-            settled.contract_refusal = provider.contract_refusal;
-            match provider.counterexample {
-                Some(crate::provider::ProviderCounterexample::Assignments(found)) => {
-                    settled.value_check = Some(found)
-                }
-                Some(crate::provider::ProviderCounterexample::Contract(found)) => {
-                    settled.contract_check = Some(found)
-                }
-                Some(crate::provider::ProviderCounterexample::Mismatch(found)) => {
-                    settled.interface_mismatch = Some(found)
-                }
-                Some(crate::provider::ProviderCounterexample::Unusable(reason)) => {
-                    settled.unusable_counterexample = Some(reason)
-                }
-                None => {}
-            }
-            settled
-        }),
-        EngineReport::Contract(report) => boxed_arm(|| {
-            let (settled_record, counterexample, original_refusal) = *report;
-            let mut settled = record(terminal(settled_record), None);
-            settled.contract_refusal = original_refusal;
-            settled.contract_check = counterexample.map(|(found, wire)| Spelled {
-                found: Box::new(found),
-                wire,
-            });
-            settled
-        }),
-        EngineReport::Protocol(protocol, subject) => fallible_arm(|| {
-            let (settled, protocol) = retain_model_record(protocol, index, backend, exec)
-                .map_err(protocol_retention_refusal)?;
-            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                protocol_check: Some(protocol),
-                protocol_subject: subject.map(|subject| *subject),
-                ..AnalyzeRecord::of(index, terminal(settled))
-            })
-        })?,
-        EngineReport::Statistical(statistical, output) => boxed_arm(|| {
-            let mut terminal_record =
-                fsl_replay::settle::statistical_terminal_record(*statistical, index, backend);
-            if let Some(transition) = output.transition {
-                terminal_record = terminal_record.with_backend_transition(transition);
-            }
-            if let Some(verdict) = output.verdict {
-                terminal_record = terminal_record.with_backend_verdict(verdict);
-            }
-            record(terminal(terminal_record), None)
-        }),
-        EngineReport::FiniteReplay(report) => fallible_arm(|| {
-            use crate::protocol_analysis::FiniteReplayReport;
-            let mut replayed = None;
-            let mut protocol_check = None;
-            let mut protocol_subject = None;
-            let mut finite_replay = None;
-            let settled_record = match *report {
-                FiniteReplayReport::Replayed(steps) => {
-                    replayed = Some(steps);
-                    TerminalRecord::proved_by_replay(index, backend, steps)
-                }
-                FiniteReplayReport::Declined {
-                    cause,
-                    position,
-                    path,
-                    related,
-                } => {
-                    let declined = TerminalRecord::declined_with(
-                        index,
-                        backend,
-                        ProofRefusalCause::InvalidInput,
-                        DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                        CatalogCode::new("invalid_runtime_input", cause),
-                    );
-                    let mut detail: serde_json::Map<String, serde_json::Value> = position
-                        .map(|position| ("position".to_owned(), serde_json::json!(position)))
-                        .into_iter()
-                        .chain(path.map(|path| ("path".to_owned(), serde_json::json!(path))))
-                        .collect();
-                    if let Some((node, relationship)) = related {
-                        detail.insert("node".into(), node.into());
-                        detail.insert("relationship".into(), relationship.into());
-                    }
-                    if detail.is_empty() {
-                        declined
-                    } else {
-                        declined.with_diagnostic_detail(detail)
-                    }
-                }
-                FiniteReplayReport::Claim(mut claim) => {
-                    if claim.refuted.is_none() {
-                        claim.evaluation = match claim.evaluation {
-                            Ok(outcome) => {
-                                match outcome.try_share_family(exec.bounds(), exec.builder()) {
-                                    Ok(outcome) => Ok(outcome),
-                                    Err((original, failure)) => {
-                                        claim.evaluation = Ok(original);
-                                        let record = exec.portable_stop(failure.clone(), None).ok();
-                                        return Err(AnalyzeRefusal::FiniteReplayRetention {
-                                            original: claim,
-                                            failure,
-                                            record,
-                                        });
-                                    }
-                                }
-                            }
-                            Err(refusal) => Err(refusal),
-                        };
-                    }
-                    let terminal = match claim.refuted.take() {
-                        Some(refuted) => {
-                            let (terminal, native) =
-                                retain_model_record(refuted.record, index, backend, exec)
-                                    .map_err(protocol_retention_refusal)?;
-                            protocol_check = Some(native);
-                            protocol_subject = refuted.subject;
-                            terminal
-                        }
-                        None => {
-                            if matches!(
-                                &claim.evaluation,
-                                Ok(fsl_eval::temporal::TemporalOutcome::Holds)
-                            ) {
-                                replayed = Some(claim.steps);
-                            }
-                            match claim_terminal(&claim.evaluation, index, backend, claim.steps) {
-                                Ok(terminal) => terminal,
-                                Err(ClaimTerminalRefusal::UnretainedFamilyIncomplete) => {
-                                    return Err(AnalyzeRefusal::FiniteReplaySourcePhase(claim))
-                                }
-                            }
-                        }
-                    };
-                    finite_replay = Some(FiniteReplayDetail {
-                        evaluation: Some(claim.evaluation),
-                        undefined_where: None,
-                        undefined_cause: None,
-                    });
-                    terminal
-                }
-                FiniteReplayReport::UndefinedStep { refuted, at } => {
-                    let undefined_cause =
-                        refuted
-                            .record
-                            .counterexample()
-                            .and_then(|found| match &found.kind {
-                                CounterexampleKind::UndefinedEvaluation(evaluation) => {
-                                    Some(evaluation.cause.clone())
-                                }
-                                _ => None,
-                            });
-                    let (terminal, native) =
-                        retain_model_record(refuted.record, index, backend, exec)
-                            .map_err(protocol_retention_refusal)?;
-                    protocol_check = Some(native);
-                    protocol_subject = refuted.subject;
-                    finite_replay = Some(FiniteReplayDetail {
-                        evaluation: None,
-                        undefined_where: Some(at),
-                        undefined_cause,
-                    });
-                    terminal
-                }
-            };
-            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                replayed_steps: replayed,
-                protocol_check,
-                protocol_subject,
-                finite_replay: finite_replay.map(Box::new),
-                ..record(terminal(settled_record), None)
-            })
-        })?,
-        EngineReport::GlobalConformance(report)
-            if report.output.is_some() && report.shared_recording_output.is_some() =>
-        {
-            let broken = CatalogCode::new("runtime_invariant", "established-invariant-broken");
-            let failed = terminal(TerminalRecord::failed_with(index, backend, broken));
-            return Ok(record(failed, None));
-        }
-        EngineReport::GlobalConformance(report) => boxed_arm(|| AnalyzeRecord {
-            recording_owner: report.recording_owner.map(Box::new),
-            shared_recording_output: report.shared_recording_output,
-            protocol_conformance: report.output.map(Box::new),
-            protocol_conformance_counterexample: report.counterexample,
-            ..record(terminal(report.terminal), None)
-        }),
-        EngineReport::FiniteHyper(report) => boxed_arm(|| AnalyzeRecord {
-            finite_hyper_counterexample: report.counterexample,
-            finite_hyper_checked: report.checked,
-            ..record(terminal(report.terminal), None)
-        }),
-        EngineReport::Exact(exact) => fallible_arm(|| {
-            let region_cause = match exact.as_ref() {
-                exact::ExactReport::Settled(stop) => stop.region_cause(),
-                _ => None,
-            };
-            let (settled_record, evidence, counterexample) = exact.settle(index, backend, exec)?;
-            let mut settled = record(terminal(settled_record), None);
-            settled.region_cause = region_cause;
-            settled.exact_probabilistic = evidence;
-            match counterexample {
-                Some(exact::SpelledWitness::Replayed {
-                    found,
-                    wire,
-                    output,
-                }) => {
-                    settled.backend_counterexample = output;
-                    settled.probabilistic_counterexample = Some(Spelled { found, wire });
-                }
-                Some(exact::SpelledWitness::Unchecked {
-                    found,
-                    wire,
-                    output,
-                }) => {
-                    settled.backend_counterexample = output;
-                    settled.unchecked_probabilistic_counterexample =
-                        Some(Spelled { found, wire });
-                }
-                None => {}
-            }
-            Ok::<_, AnalyzeRefusal>(settled)
-        })?,
-        EngineReport::ClosedForm(report) => boxed_arm(|| {
-            let schedule_item::ClosedFormReport {
-                terminal: settled_terminal,
-                outcome,
-                miss,
-            } = *report;
-            let settlement = terminal(settled_terminal);
-            AnalyzeRecord {
-                closed_form: Some(Box::new(outcome)),
-                schedule_miss: miss.map(Box::new),
-                ..AnalyzeRecord::of(index, settlement)
-            }
-        }),
-        EngineReport::HybridObservation(value) => boxed_arm(|| {
-            let native = if matches!(
-                value.native_value(),
-                TerminalValue::Proved { .. } | TerminalValue::Refuted
-            ) {
-                TerminalRecord::failed(index, backend)
-            } else {
-                TerminalRecord::from_nonrefuting_value(index, backend.clone(), value)
-                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend))
-            };
-            AnalyzeRecord::of(index, terminal(native))
-        }),
-        EngineReport::Hybrid(report) => boxed_arm(|| {
-            let hybrid_item::HybridReport {
-                terminal: native_terminal,
-                counterexample,
-                wire,
-                certificate,
-                disagreement,
-            } = *report;
-            let settlement = terminal(native_terminal);
-            AnalyzeRecord {
-                hybrid_counterexample: counterexample.map(|found| Spelled { found, wire }),
-                hybrid_certificate: certificate,
-                hybrid_disagreement: disagreement,
-                ..AnalyzeRecord::of(index, settlement)
-            }
-        }),
-        EngineReport::TaskProduct(report, proof_value) => {
-            boxed_arm(|| settle_frames::task_product(index, backend, report, proof_value))
-        }
-        EngineReport::StateGraph(mut graph) => fallible_arm(|| {
-            let terminal_record = match TerminalRecord::of_state_graph(
-                index,
-                backend,
-                graph.record,
-                exec.bounds(),
-                exec.builder(),
-            ) {
-                Ok((terminal_record, original)) => {
-                    graph.record = original;
-                    terminal_record
-                }
-                Err(original) => {
-                    let (original, failure) = *original;
-                    graph.record = original;
-                    return Err(AnalyzeRefusal::GraphValueRetention {
-                        original: graph,
-                        failure,
-                    });
-                }
-            };
-            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                state_graph: Some(graph),
-                ..AnalyzeRecord::of(index, terminal(terminal_record))
-            })
-        })?,
-        EngineReport::Zone(zone, zone_over, output) => fallible_arm(|| {
-            let (zone, terminal_record) = zone
-                .retain_terminal(index, backend, exec.bounds(), exec.builder())
-                .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
-                    original,
-                    failure,
-                })?;
-            let settlement = terminal(terminal_record);
-            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                zone_check: Some(zone),
-                over_reference: zone_over,
-                backend_counterexample: output,
-                ..AnalyzeRecord::of(index, settlement)
-            })
-        })?,
-        // Keep the operation-contract disposition off the refusal frame:
-        // that frame also holds temporaries for unrelated refusal variants.
-        EngineReport::Refused(Refusal::OperationContractRequiresBound {
-            finite_bound_available,
-            name,
-        }) => boxed_arm(|| {
-            if finite_bound_available {
-                disposed(
-                    DispositionKind::RequiresBound,
-                    DispositionDiagnostic {
-                        code: CatalogCode::new("requires_bound", "requires-bound"),
-                        payload: name.map_or(Payload::None, |name| {
-                            Payload::OperationContractBound {
-                                name,
-                                suggested_type: "Int[lo, hi]",
-                            }
-                        }),
-                    },
-                    backend,
-                )
-            } else {
-                disposed(
-                    DispositionKind::Unsupported,
-                    DispositionDiagnostic {
-                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
-                        payload: Payload::Unbounded {
-                            kind,
-                            candidate: backend.clone(),
-                            modes: engine.modes(kind),
-                            bound: None,
-                            operation_contract_bound: name.map(|name| (name, "Int[lo, hi]")),
-                        },
-                    },
-                    backend,
-                )
-            }
-        }),
-        EngineReport::Refused(refusal) => fallible_arm(|| {
-            Ok::<_, AnalyzeRefusal>(match refusal {
-                Refusal::Declined(cause, code, diagnostic) => record(
-                    terminal_by(|| {
-                        TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
-                    }),
-                    None,
-                ),
-                Refusal::DeclinedWithDetail(cause, code, diagnostic, detail) => record(
-                    terminal_by(|| {
-                        TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
-                            .with_diagnostic_detail(*detail)
-                    }),
-                    None,
-                ),
-                #[cfg(test)]
-                Refusal::DeclinedWithAdmissionDiagnostic(
-                    cause,
-                    code,
-                    diagnostic,
-                    detail,
-                    item_admission_diagnostic,
-                ) => AnalyzeRecord {
-                    item_admission_diagnostic: Some(item_admission_diagnostic),
-                    ..AnalyzeRecord::of(
-                        index,
-                        terminal_by(|| {
-                            TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
-                                .with_diagnostic_detail(*detail)
-                        }),
-                    )
-                },
-                Refusal::Identity(error) => settle_frames::identity_refusal(index, backend, error),
-                Refusal::DeclinedWithOutcomeDiagnostic(cause, code, catalog, diagnostic) => {
-                    // FR-272's input path is the pointer within the document.
-                    // Only the native Document locus carries the caller's file.
-                    let mut detail = serde_json::Map::new();
-                    if let Some(fsl_replay::OutcomeLocus::Document { pointer, .. }) =
-                        diagnostic.locus()
-                    {
-                        detail.insert(
-                            "path".to_owned(),
-                            serde_json::Value::String(pointer.clone()),
-                        );
-                    }
-                    let mut record = record(
-                        terminal_by(|| {
-                            TerminalRecord::declined_with(index, backend, cause, code, catalog)
-                                .with_diagnostic_detail(detail)
-                        }),
-                        None,
-                    );
-                    record.item_diagnostics.push(*diagnostic);
-                    record
-                }
-                Refusal::Recording(error) => *fallible_arm(|| {
-                    use filament_semantic_value::catalog::CatalogCoded;
-                    let prefix_stop = match error.native_prefix() {
-                        Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped { stop, .. }) => {
-                            Some(
-                                exec.portable_stop(stop.clone(), None)
-                                    .map_err(|failure| AnalyzeRefusal::RecordingStop(failure.0))?,
-                            )
-                        }
-                        Some(fsl_replay::NativeProtocolPrefixRefusal::RecordedStop(stop)) => {
-                            Some(stop.clone())
-                        }
-                        _ => None,
-                    };
-                    let terminal_record = match (
-                        prefix_stop,
-                        error.native_join().and_then(|failure| failure.limit()),
-                    ) {
-                        (Some(stop), _) => TerminalRecord::incomplete(
-                            index,
-                            backend,
-                            IncompleteCause::Stopped { stop },
-                        ),
-                        (None, Some(limit)) => {
-                            let detail = limit
-                                .catalog_fields()
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
-                                .collect();
-                            TerminalRecord::declined_with(
-                                index,
-                                backend,
-                                ProofRefusalCause::Refused,
-                                DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
-                                limit.catalog_code(),
-                            )
-                            .with_diagnostic_detail(detail)
-                        }
-                        (None, None) => TerminalRecord::failed_with(
-                            index,
-                            backend,
-                            CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                        ),
-                    };
-                    let mut settled = record(terminal(terminal_record), None);
-                    settled.recording_refusal = Some(error);
-                    Ok(settled)
-                })?,
-                Refusal::ReferenceOutput(error) => {
-                    settle_reference_output_error(index, backend, error)
-                }
-                Refusal::TaskReplay(error) => return Err(AnalyzeRefusal::TaskReplay(error)),
-                Refusal::TaskCounterexampleWire(error) => {
-                    return Err(AnalyzeRefusal::TaskCounterexampleWire(error))
-                }
-                Refusal::ReplayMaterialization(original) => {
-                    return Err(AnalyzeRefusal::ReplayMaterialization(original))
-                }
-                Refusal::Incomplete(cause) => record(
-                    terminal_by(|| TerminalRecord::incomplete(index, backend, cause)),
-                    None,
-                ),
-                Refusal::KernelStop(stop) => return Err(AnalyzeRefusal::ValueKernelStop(stop)),
-                Refusal::Allocation {
-                    requested,
-                    location,
-                } => record(
-                    terminal_by(|| {
-                        TerminalRecord::allocation_failed_with_location(
-                            index,
-                            backend,
-                            requested,
-                            location.as_ref(),
-                        )
-                    }),
-                    None,
-                ),
-                Refusal::NativeExactBuild(issue) => match issue.allocation() {
-                    Some((requested, location)) => record(
-                        terminal_by(|| {
-                            TerminalRecord::allocation_failed_with_location(
-                                index, backend, requested, location,
-                            )
-                        }),
-                        None,
-                    ),
-                    None => record(
-                        terminal_by(|| TerminalRecord::failed_with(index, backend, items::BROKEN)),
-                        None,
-                    ),
-                },
-                Refusal::GraphStopRetention { original, failure } => {
-                    return Err(AnalyzeRefusal::GraphStopRetention { original, failure });
-                }
-                Refusal::NativeGraphConstruction {
-                    original: _original,
-                    stop,
-                } => settle(
-                    index,
-                    kind,
-                    engine,
-                    EngineReport::Refused(items::native_construction(stop)),
-                    output_admission,
-                    exec,
-                )?,
-                Refusal::NativeGraphAllocation {
-                    _original: _,
-                    record: allocation,
-                }
-                | Refusal::NativeReplayAllocation(allocation) => {
-                    let refusal = document::effect_decision::allocation_refusal(&allocation);
-                    settle(
-                        index,
-                        kind,
-                        engine,
-                        EngineReport::Refused(refusal),
-                        output_admission,
-                        exec,
-                    )?
-                }
-                Refusal::NativeProduct(original) => {
-                    let refusal = match original {
-                        fsl_replay::ProductClosureRefusal::NativeConstruction(stop) => {
-                            items::native_construction(stop)
-                        }
-                        fsl_replay::ProductClosureRefusal::Admission(failure) => match failure
-                            .as_ref()
-                        {
-                            AdmissionFailure::Refused(record)
-                            | AdmissionFailure::Incomplete(record) => {
-                                document::effect_decision::allocation_refusal(record)
-                            }
-                            AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
-                            AdmissionFailure::Stopped(stop) => {
-                                items::kernel_stop_refusal(stop.clone())
-                            }
-                            AdmissionFailure::Recorded(record) => {
-                                items::kernel_stop_refusal(record)
-                            }
-                        },
-                        _ => Refusal::Failed(items::BROKEN),
-                    };
-                    settle(
-                        index,
-                        kind,
-                        engine,
-                        EngineReport::Refused(refusal),
-                        output_admission,
-                        exec,
-                    )?
-                }
-                Refusal::NativeStatistical(issue) => match issue.allocation() {
-                    Some((requested, location)) => record(
-                        terminal_by(|| {
-                            TerminalRecord::allocation_failed_with_location(
-                                index, backend, requested, location,
-                            )
-                        }),
-                        None,
-                    ),
-                    None => record(
-                        terminal_by(|| TerminalRecord::failed_with(index, backend, items::BROKEN)),
-                        None,
-                    ),
-                },
-                Refusal::Failed(code) => record(
-                    terminal_by(|| TerminalRecord::failed_with(index, backend, code)),
-                    None,
-                ),
-                Refusal::SpillStorage(cause) => record(
-                    terminal_by(|| TerminalRecord::spill_storage_failed(index, backend, cause)),
-                    None,
-                ),
-                Refusal::FailedWithDetail(code, detail) => record(
-                    terminal_by(|| {
-                        TerminalRecord::failed_with(index, backend, code)
-                            .with_diagnostic_detail(*detail)
-                    }),
-                    None,
-                ),
-                Refusal::UnsupportedConstruct(mut detail) => {
-                    // FSpec FR-272: the provider whose class excludes the construct
-                    // stands where the profile would.
-                    detail.insert("backend".to_owned(), backend.as_str().into());
-                    record(
-                        terminal_by(|| {
-                            TerminalRecord::hybrid_unsupported_construct(index, backend, *detail)
-                        }),
-                        None,
-                    )
-                }
-                Refusal::Unsupported(code) => disposed(
-                    DispositionKind::Unsupported,
-                    DispositionDiagnostic::new(code),
-                    backend,
-                ),
-                Refusal::InvalidRequest(code) => disposed(
-                    DispositionKind::InvalidRequest,
-                    DispositionDiagnostic::new(code),
-                    backend,
-                ),
-                Refusal::UnsupportedWithDetail(code, mut detail) => {
-                    // FSL FR-281 "Engine refusals": the record names the engine that
-                    // decided the refusal, as the detail-less `Unsupported` does.
-                    // An engine-set `backend` member (FSpec FR-272 names the provider that
-                    // excludes the construct) is kept; the record field names the engine.
-                    detail
-                        .entry("backend".to_owned())
-                        .or_insert_with(|| backend.as_str().into());
-                    record(
-                        terminal_by(|| {
-                            TerminalRecord::disposition_unsupported_by(
-                                index,
-                                Some(backend),
-                                code,
-                                *detail,
-                            )
-                        }),
-                        None,
-                    )
-                }
-                Refusal::UnavailableEmission(refusal) => record(
-                    terminal_by(|| {
-                        document::unavailable_graph_terminal(
-                            index,
-                            &GraphUnavailable::EmitRefused(refusal),
-                        )
-                    }),
-                    None,
-                ),
-                Refusal::ReplayInputBytes(exceeded) => record(
-                    terminal_by(|| {
-                        TerminalRecord::disposition_unavailable_graph(
-                            index,
-                            fsl_foundation::Code::StageLimitExceeded,
-                            filament_semantic_value::catalog::CatalogCoded::catalog_code(&exceeded),
-                            document::limit_detail(
-                                exceeded.to_string(),
-                                filament_semantic_value::catalog::CatalogCoded::catalog_fields(
-                                    &exceeded,
-                                ),
-                            ),
-                        )
-                    }),
-                    None,
-                ),
-                Refusal::NotEmitted => {
-                    let diagnostic = DispositionDiagnostic {
-                        code: CatalogCode::new(
-                            "unsupported_projection",
-                            "unsupported-requested-capability",
-                        ),
-                        payload: Payload::NotEmitted {
-                            kind,
-                            backend: backend.clone(),
-                        },
-                    };
-                    disposed(DispositionKind::Unsupported, diagnostic, backend)
-                }
-                Refusal::InvalidOptionValue { option, value } => disposed(
-                    DispositionKind::InvalidRequest,
-                    DispositionDiagnostic {
-                        code: CatalogCode::new("invalid_capability", "invalid-option-value"),
-                        payload: Payload::OptionValue {
-                            request_index: index,
-                            backend: backend.clone(),
-                            option,
-                            value,
-                        },
-                    },
-                    backend,
-                ),
-                Refusal::NotStatistical => disposed(
-                    DispositionKind::InvalidRequest,
-                    DispositionDiagnostic::new(CatalogCode::new(
-                        "invalid_capability",
-                        "not-statistical",
-                    )),
-                    backend,
-                ),
-                Refusal::UnboundProtocolCapacities(capacities) => disposed(
-                    DispositionKind::RequiresBound,
-                    DispositionDiagnostic {
-                        code: CatalogCode::new("requires_bound", "requires-bound"),
-                        payload: Payload::UnboundProtocolCapacities(capacities),
-                    },
-                    backend,
-                ),
-                Refusal::ProtocolRequiresBound(bound) => {
-                    let diagnostic = DispositionDiagnostic {
-                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
-                        payload: Payload::Unbounded {
-                            kind,
-                            candidate: backend.clone(),
-                            modes: engine.modes(kind),
-                            bound: Some(bound),
-                            operation_contract_bound: None,
-                        },
-                    };
-                    disposed(DispositionKind::Unsupported, diagnostic, backend)
-                }
-                Refusal::OperationContractRequiresBound { .. } => {
-                    unreachable!("operation-contract bound dispositions have their own frame")
-                }
-                Refusal::RequiresBound => {
-                    let diagnostic = DispositionDiagnostic {
-                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
-                        payload: Payload::Unbounded {
-                            kind,
-                            candidate: backend.clone(),
-                            modes: engine.modes(kind),
-                            bound: None,
-                            operation_contract_bound: None,
-                        },
-                    };
-                    disposed(DispositionKind::Unsupported, diagnostic, backend)
-                }
-                Refusal::RequiresFiniteHyperBound { bound, found } => disposed(
-                    DispositionKind::RequiresBound,
-                    DispositionDiagnostic {
-                        code: CatalogCode::new("requires_bound", "requires-bound"),
-                        payload: Payload::FiniteHyperBound { bound, found },
-                    },
-                    backend,
-                ),
-            })
-        })?,
-    };
-    settled.contract_refusal = match settled.contract_refusal.take() {
-        Some(crate::contract_check::ContractRefusal::Expansion(stop))
-            if is_nonportable_contract_stop(&stop) =>
-        {
-            return Err(AnalyzeRefusal::ContractNativeStop(stop));
-        }
-        other => other,
-    };
-    for overlay in overlays.into_iter().rev() {
-        match overlay {
-            Overlay::Accounting(accounting, explored) => {
-                settled.accounting = accounting;
-                settled.stopped_exploration = settled.stopped_exploration.or(explored);
-            }
-            Overlay::RecordingIdentity(identity) => {
-                if !matches!(&settled.settlement, AnalysisSettlement::Disposed(_)) {
-                    settled.recording_identity = Some(identity);
-                }
-            }
-            Overlay::ConsumingUse(failure, claim) => {
-                let error = Box::new(fsl_replay::ReferenceOutputError::UseSource(failure));
-                let backend = overlay_backend.clone();
-                let refusal = boxed_arm(|| settle_reference_output_error(index, backend, error));
-                settled.settlement = refusal.settlement;
-                settled.reference_output_error = refusal.reference_output_error;
-                settled.backend_counterexample = None;
-                settled.claim = Some(claim);
-            }
-            Overlay::Clause(over, non_zeno, wire) => {
-                settled.over_reference = over;
-                settled.non_zeno = non_zeno;
-                settled.backend_counterexample = wire;
-            }
-            Overlay::SmtCrossCheck(run) => {
-                let mut disagreement = false;
-                *settled = (*settled).map_terminal(|record| {
-                    let record = crate::provider::apply_cross_check(*record, run);
-                    disagreement = matches!(
-                        record.value(),
-                        fsl_replay::TerminalValue::Inconclusive(
-                            fsl_replay::InconclusiveCause::CrossCheckDisagreement { .. }
-                        )
-                    );
-                    Box::new(record)
-                });
-                if disagreement {
-                    settled.model_check = None;
-                    settled.hyper_check = None;
-                    settled.over_reference = None;
-                    settled.backend_counterexample = None;
-                }
-            }
-        }
-    }
-    Ok(*settled)
-}
-
-include!("analyze_tests.rs");
-
-#[cfg(test)]
-mod operation_contract_bound_detail_tests {
-    use super::{Capability, Mode, Payload};
-    use fsl_foundation::BackendId;
-    use serde_json::json;
-
-    #[test]
-    fn integer_field_remedy_remains_separate_on_unbounded_extent() {
-        let payload = Payload::Unbounded {
-            kind: Capability::OperationContract,
-            candidate: BackendId::new("contract-checker"),
-            modes: vec![Mode::Bounded],
-            bound: None,
-            operation_contract_bound: Some(("M::Counter.value".to_owned(), "Int[lo, hi]")),
-        };
-
-        let detail = payload.detail();
-        assert_eq!(detail.get("kind"), Some(&json!("operation-contract")));
-        assert_eq!(
-            detail.get("integer_bound"),
-            Some(&json!({"name": "M::Counter.value", "suggested_type": "Int[lo, hi]"}))
-        );
-    }
-}
-
-/// FR-418 and FR-235: the terminal value a task-product proof attempt
-/// settles. `proved` only when the checker accepted the emitted certificate.
-#[cfg(test)]
-mod proof_value_tests {
-    use super::task_product_item::{ProofVerdict, TaskProof};
-    use super::TerminalValue;
-    use crate::zone_check::{TaskProductSearchOutcome, TaskProductSearchStop};
-    use filament_exact::CancelCause;
-    use fsl_replay::{
-        CertificateLocus, CertificateRejection, CertificateRule, IncompleteCause,
-        InconclusiveCause, ModelCheckLimit, ZoneCertificateVerdict,
-    };
-    use ix_trace_rs::trace;
-
-    fn proof_value(
-        proof: TaskProof,
-        outcome: &TaskProductSearchOutcome,
-        ctx: &fsl_eval::context::EvalContext<'_>,
-    ) -> Option<TerminalValue> {
-        proof
-            .into_settlement(outcome, ctx)
-            .expect("the declared owner admits this proof fixture")
-            .1
-    }
-
-    fn proof(verdict: ProofVerdict) -> TaskProof {
-        TaskProof::without_certificate(verdict)
-    }
-
-    /// The concrete search's outcome: closed (`RegionClosureRequired`), or
-    /// stopped before closure.
-    fn outcome(closed: bool) -> TaskProductSearchOutcome {
-        TaskProductSearchOutcome::Stopped {
-            cause: if closed {
-                TaskProductSearchStop::RegionClosureRequired
-            } else {
-                TaskProductSearchStop::UnresolvedChoice
-            },
-            frontier: Vec::new(),
-            expanded: 0,
-            transitions: 0,
-        }
-    }
-
-    fn limit() -> IncompleteCause {
-        IncompleteCause::Stopped {
-            stop: Box::new(ModelCheckLimit::ZoneMaxCheckWork.stop_record(7, None)),
-        }
-    }
-
-    #[trace("FR-235-AC-1", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
-    #[test]
-    fn retained_proof_stops_preserve_one_source_and_the_original_admission_refusal() {
-        use super::task_product_item::ProofVerdict;
-        use std::sync::Arc;
-
-        for checked in [false, true] {
-            let make = || {
-                let verdict = if checked {
-                    ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(limit()))
-                } else {
-                    ProofVerdict::Stopped(limit())
-                };
-                let mut proof = proof(verdict);
-                proof.certificate = Some(serde_json::Value::String(
-                    "retained-certificate-metadata".into(),
-                ));
-                proof
-            };
-            let original = make();
-            let certificate_pointer = original
-                .certificate
-                .as_ref()
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .as_ptr();
-            let route = crate::test_context::TestRoot::new();
-            let admitted = route.exec();
-            let (retained, value) = original
-                .into_settlement(&outcome(!checked), &admitted)
-                .expect("the declared finite request admits one retained stop");
-            let Some(TerminalValue::IncompleteShared(terminal_source)) = value else {
-                panic!("both deciding stop routes retain their original incomplete cause");
-            };
-            let proof_source = match &retained.verdict {
-                ProofVerdict::CheckedStoppedShared(source) if checked => source,
-                ProofVerdict::StoppedShared(source) if !checked => source,
-                other => panic!("the checked/pass stop distinction changed: {other:?}"),
-            };
-            assert!(Arc::ptr_eq(proof_source, &terminal_source));
-            assert!(matches!(
-                proof_source.as_ref().as_ref(),
-                IncompleteCause::Stopped { stop }
-                    if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
-                        && stop.bound == Some(7)
-            ));
-            assert_eq!(
-                retained
-                    .certificate
-                    .as_ref()
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .as_ptr(),
-                certificate_pointer
-            );
-            let (retained, value) = retained
-                .into_settlement(&outcome(!checked), &admitted)
-                .expect("the retained source reuses its bounded storage");
-            let Some(TerminalValue::IncompleteShared(additional_source)) = value else {
-                panic!("reusing a retained proof must preserve its incomplete value");
-            };
-            assert!(Arc::ptr_eq(&terminal_source, &additional_source));
-            assert!(matches!(
-                &retained.verdict,
-                ProofVerdict::CheckedStoppedShared(source) | ProofVerdict::StoppedShared(source)
-                    if Arc::ptr_eq(source, &terminal_source)
-            ));
-            let original = make();
-            let certificate_pointer = original
-                .certificate
-                .as_ref()
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .as_ptr();
-            let refused_bounds = fsl_replay_spine::route::test_bounds();
-            let refused = fsl_replay_spine::route::route_ctx(
-                &refused_bounds,
-                filament_eval::StorageLimits {
-                    pending_bytes: 0,
-                    builder_bytes: 0,
-                },
-            );
-            let (original, stop) = original
-                .into_settlement(&outcome(!checked), &refused)
-                .expect_err("zero builder storage refuses shared custody");
-            assert!(matches!(stop, filament_exact::Stop::Physical(_)));
-            assert_eq!(
-                original
-                    .certificate
-                    .as_ref()
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .as_ptr(),
-                certificate_pointer
-            );
-            match original.verdict {
-                ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(
-                    IncompleteCause::Stopped { stop },
-                )) if checked
-                    && stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
-                    && stop.bound == Some(7) => {}
-                ProofVerdict::Stopped(IncompleteCause::Stopped { stop })
-                    if !checked
-                        && stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
-                        && stop.bound == Some(7) => {}
-                other => panic!("admission changed the original native stop: {other:?}"),
-            }
-        }
-        let unused_bounds = fsl_replay_spine::route::test_bounds();
-        let unused = fsl_replay_spine::route::route_ctx(
-            &unused_bounds,
-            filament_eval::StorageLimits {
-                pending_bytes: 0,
-                builder_bytes: 0,
-            },
-        );
-        let (original, value) = proof(ProofVerdict::Stopped(limit()))
-            .into_settlement(&outcome(false), &unused)
-            .expect("an unused pass stop needs no duplicate storage");
-        assert!(value.is_none());
-        assert!(matches!(
-            original.verdict,
-            ProofVerdict::Stopped(IncompleteCause::Stopped { stop })
-                if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
-                    && stop.bound == Some(7)
-        ));
-    }
-
-    /// FR-418: `proved` only for an accepted certificate, whatever the
-    /// concrete search did.
-    #[trace("FR-235-AC-1")]
-    #[test]
-    fn an_accepted_certificate_settles_proved() {
-        let route = crate::test_context::TestRoot::new();
-        let ctx = route.exec();
-        for closed in [true, false] {
-            assert!(matches!(
-                proof_value(
-                    proof(ProofVerdict::Checked(ZoneCertificateVerdict::Accepted)),
-                    &outcome(closed),
-                    &ctx
-                ),
-                Some(TerminalValue::Proved { .. })
-            ));
-        }
-    }
-
-    /// A rejected certificate settles `inconclusive` with the checker's rule
-    /// and locus; the checker's own stop settles `incomplete` with its cause.
-    #[trace("FR-235-AC-1")]
-    #[test]
-    fn a_rejection_and_a_checker_stop_settle_with_the_checkers_cause() {
-        let route = crate::test_context::TestRoot::new();
-        let ctx = route.exec();
-        for closed in [true, false] {
-            let rejected = ZoneCertificateVerdict::Rejected(CertificateRejection {
-                rule: CertificateRule::SuccessorMissing,
-                at: CertificateLocus::ZoneNode { node: 3 },
-            });
-            let value = proof_value(
-                proof(ProofVerdict::Checked(rejected)),
-                &outcome(closed),
-                &ctx,
-            )
-            .expect("a rejected checker verdict settles");
-            let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-                value
-            else {
-                panic!("the original checker rejection must settle");
-            };
-            assert_eq!(rule, CertificateRule::SuccessorMissing);
-            assert!(matches!(
-                at.as_locus(),
-                CertificateLocus::ZoneNode { node: 3 }
-            ));
-            let value = proof_value(
-                proof(ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(
-                    limit(),
-                ))),
-                &outcome(closed),
-                &ctx,
-            )
-            .expect("a checker stop settles at either search extent");
-            assert!(matches!(
-                value.incomplete_cause(),
-                Some(IncompleteCause::Stopped { stop })
-                    if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
-                        && stop.bound == Some(7)
-            ));
-        }
-    }
-
-    /// The symbolic pass's own stop (a work limit or a cancel) and its fault
-    /// settle only once the concrete search has closed; before that the
-    /// concrete search's own result stands.
-    #[trace("FR-235-AC-1")]
-    #[test]
-    fn a_pass_stop_or_fault_settles_only_when_the_search_closed() {
-        let route = crate::test_context::TestRoot::new();
-        let ctx = route.exec();
-        let causes: [fn() -> IncompleteCause; 2] =
-            [limit, || super::interrupted_cause(CancelCause::Requested)];
-        for make in causes {
-            let settled = proof_value(proof(ProofVerdict::Stopped(make())), &outcome(true), &ctx)
-                .expect("a pass stop settles only after closure");
-            match make() {
-                IncompleteCause::Stopped { stop }
-                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
-                {
-                    assert!(matches!(
-                        settled.incomplete_cause(),
-                        Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
-                    ))
-                }
-                IncompleteCause::Stopped { .. } => assert!(matches!(
-                    settled.incomplete_cause(),
-                    Some(IncompleteCause::Stopped { stop })
-                        if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
-                            && stop.bound == Some(7)
-                )),
-                other => panic!("unexpected fixture stop: {other:?}"),
-            }
-            assert!(
-                proof_value(proof(ProofVerdict::Stopped(make())), &outcome(false), &ctx).is_none()
-            );
-        }
-        assert!(matches!(
-            proof_value(proof(ProofVerdict::Fault), &outcome(true), &ctx),
-            Some(TerminalValue::Failed)
-        ));
-        assert!(proof_value(proof(ProofVerdict::Fault), &outcome(false), &ctx).is_none());
-    }
-
-    /// A set no certificate covers leaves the concrete search's result (the
-    /// closed gate settles `certificate-unchecked` elsewhere).
-    #[trace("FR-235-AC-1")]
-    #[test]
-    fn an_uncertified_set_leaves_the_concrete_result() {
-        let route = crate::test_context::TestRoot::new();
-        let ctx = route.exec();
-        for closed in [true, false] {
-            assert!(
-                proof_value(proof(ProofVerdict::Uncertified), &outcome(closed), &ctx).is_none()
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod caller_count_tests {
-    use super::{AnalyzeRefusal, EngineBounds, Setting};
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-255-AC-49")]
-    fn explicit_spill_ceiling_overrides_the_typed_search_option() {
-        let mut limits = super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded);
-        limits.model_check_search.spill_memory_ceiling_bytes = Some(512);
-        assert_eq!(
-            limits.effective_model_check_search(),
-            limits.model_check_search
-        );
-        assert!(limits
-            .engines
-            .set(Setting::ModelCheckSpillMemoryCeilingBytes, 37));
-        assert_eq!(
-            limits
-                .effective_model_check_search()
-                .spill_memory_ceiling_bytes,
-            Some(37)
-        );
-    }
-
-    #[test]
-    #[trace("FR-255-AC-49")]
-    fn model_check_count_admission_keeps_the_exact_setting_and_boundary() {
-        let maximum = (1_u64 << 53) - 1;
-        for setting in super::MODEL_CHECK_COUNTS {
-            let mut bounds = EngineBounds::default();
-            for value in [0, 1, maximum, maximum + 1] {
-                assert!(bounds.set(setting, value));
-                let result = bounds.admit_bounds();
-                if value > maximum || (value == 0 && setting != Setting::ModelCheckWitnessSamples) {
-                    assert!(
-                        matches!(result,
-                            Err(AnalyzeRefusal::CallerBound {
-                                setting: name,
-                                refusal: fsl_replay::BudgetRefusal::OutOfDomain(key),
-                            }) if name == setting && key == setting.name()),
-                        "{setting}={value}: {result:?}"
-                    );
-                } else {
-                    result.unwrap();
-                }
-                assert_eq!(bounds.get(setting), Some(value));
-            }
-        }
-        let mut bounds = EngineBounds::default();
-        assert!(bounds.set(Setting::ModelCheckWitnessSamples, 0));
-        assert!(bounds.set(Setting::IdentityInputBytes, u64::MAX));
-        bounds.admit_bounds().unwrap();
-        assert_eq!(bounds.get(Setting::IdentityInputBytes), Some(u64::MAX));
-    }
-}
-
-#[cfg(test)]
-mod package_read_stop_tests {
-    use super::{AnalyzeRefusal, EngineBounds, Setting};
-    use filament_semantic_value::catalog::Category;
-    use ix_trace_rs::trace;
-
-    /// A bounded package-read stop stays a stop and is not a package refusal.
-    #[trace("FR-096-AC-24")]
-    #[test]
-    fn package_read_stop_is_reported_as_incomplete() {
-        let refusal = AnalyzeRefusal::Document(
-            fsl_semantics::model::observation::AdmissionFailure::Stopped(
-                filament_exact::Stop::ValueLimit {
-                    limit: filament_exact::LimitKind::TextInputBytes,
-                    bound: 2,
-                    needed: filament_exact::Needed::AtLeast(3),
-                },
-            ),
-        );
-        let document = refusal.document();
-        assert_eq!(document.category(), Category::Incomplete);
-        let diagnostic = &document.diagnostics()[0];
-        assert_eq!(diagnostic.code(), "resource_exhausted");
-        assert_eq!(diagnostic.cause(), Some("insufficient-next-charge"));
-    }
-    #[trace("FR-259-AC-6", "FR-259-AC-7")]
-    #[test]
-    fn provider_temporal_identity_setting_is_forwarded_without_clamping() {
-        let mut bounds = EngineBounds::default();
-        assert_eq!(
-            bounds.temporal_item().limits.identity.input_bytes,
-            16_777_216
-        );
-        for bound in [0, 1, 16_777_217, u64::MAX] {
-            assert!(bounds.set(Setting::IdentityInputBytes, bound));
-            assert_eq!(bounds.temporal_item().limits.identity.input_bytes, bound);
-        }
-    }
-}
-
-#[cfg(test)]
-mod probabilistic_engine_bounds_tests {
-    use super::{EngineBounds, Setting};
-    use crate::analyze::document::{
-        ExactLimitsSelection, ItemSelection, ProbabilisticLimitField, ProbabilisticLimitsSelection,
-        ProbabilisticSelection, ProbabilisticSelectionInput,
-    };
-    use ix_trace_rs::trace;
-    use serde_json::json;
-
-    #[trace("FR-255-AC-25")]
-    #[test]
-    fn typed_probabilistic_limit_presence_still_conflicts_with_caller_bound() {
-        let item = ItemSelection {
-            probabilistic: Some(json!({"limits": {"max_states": "malformed"}})),
-            probabilistic_input: Some(ProbabilisticSelectionInput {
-                selection: Err(()),
-                stated_limits: vec![ProbabilisticLimitField::MaxStates],
-            }),
-            ..ItemSelection::default()
-        };
-
-        let mut bounds = EngineBounds::default();
-        assert!(bounds.set(Setting::ExactProbMaxStates, 100));
-        assert_eq!(
-            bounds.conflict(&[item]),
-            Some((0, Setting::ExactProbMaxStates))
-        );
-    }
-
-    #[trace("FR-255-AC-25")]
-    #[test]
-    fn typed_exact_limit_conflicts_even_without_raw_stated_limit_presence() {
-        let item = ItemSelection {
-            probabilistic_input: Some(ProbabilisticSelectionInput {
-                selection: Ok(ProbabilisticSelection {
-                    limits: Some(ProbabilisticLimitsSelection {
-                        exact: Ok(ExactLimitsSelection {
-                            max_states: std::num::NonZeroU64::new(12),
-                            max_transitions: None,
-                            max_automaton_states: None,
-                            max_iterations: None,
-                            precision_bits: None,
-                            max_precision_bits: None,
-                            max_rational_bits: None,
-                            max_policy_iterations: None,
-                            max_witness_paths: None,
-                            max_clocks: None,
-                            max_clock_scale: None,
-                            max_clock_cap: None,
-                        }),
-                        statistical: Err(()),
-                    }),
-                    ..ProbabilisticSelection::default()
-                }),
-                stated_limits: Vec::new(),
-            }),
-            ..ItemSelection::default()
-        };
-
-        let mut bounds = EngineBounds::default();
-        assert!(bounds.set(Setting::ExactProbMaxStates, 100));
-        assert_eq!(
-            bounds.conflict(&[item]),
-            Some((0, Setting::ExactProbMaxStates))
-        );
-    }
-}
-
-#[cfg(test)]
-mod terminal_storage_tests;
+YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éí×}z÷tèµ©hºÚn¶X§zÍKËÈÔSXÙ[œÙKRY[YšY\ˆQÔLËŒ[Ü‹[]\‚‹ËÈHH[˜[^™XÜ\˜][Ûˆ
+”‹LKQ‹LHÔLŠNˆXÚYHÛZ[\Èİ™\ˆ]™\B‹ËÈH™Z]š[İ\ˆÙˆH[Ù[Ú]H^Y\‹PH[™Ú[™\Ë›İ]HXXÚ][HÈ[‚‹ËÈH[™Ú[™HHH[™Ú[™\ÉÈX›\ÚYX[šY™\İË[™Ù]HXXÚ™\İ[\ÈÛ™B‹ËÈH”‹LÌÌH\›Z[˜[™XÛÜ™‚‹ËÈB‹ËÈHØ[˜[^™XHİÛœÈHÜ\˜][Û‹›İH[™Ú[™\ÎˆXXÚØ[™Ú[™XH\È]Â‹ËÈHX[šY™\İ
+ØÜ˜]N›[Ù[ØÚXÚÎ›X[šY™\İKØÜ˜]Nœİ]\İXØ[›X[šY™\İJB‹ËÈH[™XXÚ][H\ÈHÛÜšÈ[ˆ[™Ú[™H[œÈ
+Ø[˜[^™R][XJKˆ›İ][™È™XYÂ‹ËÈHÛ›HHX[šY™\İË›İYÚ”‹L	ÜÈ\ØÜš\Üˆ[™œÛ\›İ]X	ÜÂ‹ËÈH™YÚ\İNÈ[ˆ][HÚÜÙHÛZ[HÚ[™›È[™Ú[™HY™\\Ù\ÈÙ]\Â‹ËÈH[œİ\ÜY˜[Z[™ÈHÚ[™‚‹ËÈB‹ËÈH[˜[\Ú\ÔÙ][Y[\ÈH[™Ú[™IÜÈİÛˆ^Y\‹MˆX\™]™\ˆ[˜[^™X	ÜÈÜ[š[ÛˆÙ‚‹ËÈH[ˆ[™Ú[™IÜÈ]šY[˜ÙNˆS‹LIÜÈ™\İ[ÈÙ]H›İYÚÙ]WÛ[Ù[ØÚXÚØ‹ËÈH
+]ÈÙ\YšXØ]HÚXÚÙ\ˆ[™Ûİ[\™^[\H™\^JKS‹M	ÜÈ›İYÚ‹ËÈHÚXÚ×Üİ]\İXØ[[™”‹LNL‰ÜÈX\[™S‹MIÜÈ›İYÚ]ÈÛÛ™\‹‹ËÈH]X[YšYYÙ\YšXØ]HÚXÚÙ\ˆ[™”‹LŒÉÜÈX\ˆH”‹L›İšY\‚‹ËÈH[H\Ù\È\ÙHØ[YHY\\œËÛÈ[˜[^™X[™H[HÜš]HÛ™B‹ËÈH™XÛÜ™›ÜˆÛ™H][KˆH][HY\\œÈ
+Ø[Ù[Ú][XK‹ËÈHØİ]\İXØ[Ú][XKØ^XİÜ›Ø˜Xš[\İX×Ú][XJH\™HHÛ›B‹ËÈHÛÛœİXİÜœÈÙˆ[ˆ[™Ú[™IÜÈÛÜšËÛÈ›ÈØ[\ˆØ[ˆ[™[˜[^™XB‹ËÈH™KXZ[™\™XİHÚXÚÙ\ˆÜˆH™\^Hİ]ÛÛYK‚‹ËÈB‹ËÈH[˜[^™XÙ\È›İ™YÛİX]H[™™XYÈ›ÈX[šY™\İÈ›İ]NˆHØ[\‚‹ËÈHÙ]\ÈXXÚ][IÜÈØ›İ]Q\ÜÜÚ][Û˜H
+ÑÉÜÈ™YÛİX]WÊ˜
+H[™[˜[^™X[œÂ‹ËÈHHİ\ÜY][HÛˆ]Û™HØ[™Y]H[™Ù]\È[Hİ\ˆ\ÜÜÚ][Û‚‹ËÈH\È]\ËÚ]İ][›š[™È[ˆ[™Ú[™Kˆ]™\H][H\ÈH™XÛÜ™ÛÈ›Â‹ËÈH™Y\Ø[[™ÈH™\]Y\İˆ[ˆ[™Ú[™H™Y\Ø[]]ÈÙ][Y[X\Ú]™\Â‹ËÈH›È\›Z[˜[™XÛÜ™\ÈÙ]YHH”‹LH‘[™Ú[™H™Y\Ø[ÈˆX›K‚‹ËÈB‹ËÈHHØ[˜Ù[YØØ[˜Ù[HÙ]\È]™\H][H]Ûİ[[ˆ[˜ÛÛ\]X‹ËÈHÚ]HØ[˜Ù[][ÛˆØ]\ÙHÙ\‚‚œXŠÜ˜]JH\ÙHœÛÙ[™Ú[™WÚÙ\›™[˜[˜[^™N˜XØÛİ[[™ÎÂ\İÜİ\ÜÜX›XÈJXŠÜ˜]JK[ÙÙ][Y[ÊNÂ›[ÙÛ]\ÙWÚ][NÂœXŠÜ˜]JHÛÛœİQUSĞÓUTÑWÓPVĞĞS‘QUTÎˆMHÛ]\ÙWÚ][N‘QUSÓPVĞĞS‘QUTÎÂ›[Ù\š]™YÚ][NÂœXŠÜ˜]JH[ÙXYÛ›ÜİXÜÎÂ›[ÙYÚ][Ú][NÂœXˆ[ÙØİ[Y[Â›[Ù^XİÂ›[Ùš[š]WÚ\\—Ú][NÂ›[ÙXœšYÚ][NÂ›[ÙXœšYÜ›ØÙ\ÜÎÂ›[Ù\\—Ü›İ]NÂœXŠÜ˜]JH[Ù[œİ[˜ÙWÜ™XÛÜ™ÎÂ›[Ù[˜\šX[Ú][NÂœXŠÜ˜]JH[Ù][\ÎÂ›[ÙXÚØYÙWÚ\\ÂœXŠÜ˜]JH[Ù›İØÛÛÚ][NÂ›[Ù™YXİ[Û—Ú][NÂœXŠÜ˜]JH[Ù™Y™\™[˜ÙWÛİ]]ÂœXŠÜ˜]JH[Ù™Yš[™[Y[Ú][NÂœXŠÜ˜]JH[Ù™\]Y\İÂœXŠÜ˜]JH\ÙH™\]Y\İ™\[™[˜ŞWÜXÚØYÙ\ÎÂœXˆ\ÙH™\]Y\İ\ÜÙ\ÜÛY[[ÙNÂ›[ÙØÚY[WÚ][NÂ›[ÙÙ]WÙœ˜[Y\ÎÂ\ÙHÙ]WÙœ˜[Y\ÎØ›ŞYØ\›K˜[X›WØ\›KÙ]WÜ™Y™\™[˜ÙWÛİ]]Ù\œ›Ü‹\›Z[˜[Ø_NÂ›[Ù\Ú×Ü›ÙXİÚ][NÂœXˆ\ÙH\Ú×Ü›ÙXİÚ][N•\ÚÔ›ÙXİ™\ÜÂ›[ÙÜ\˜][Û—ØÛÛ˜XİÚ][NÂ‚‹ËÈ\KXÚXÚÈHÍˆ›Ú[ˆÚ]İ][œİ[[™È[ˆ^Xİ][Ûˆ›İ]KˆB‹ËÈ\ØÛİ™\HİÛ™\ˆ™[XZ[œÈ›Üœ›İÙY[[HÛÛ˜Ü™]H™Yš^\ÈYY‚ˆÖØÙ™Ê\İ
+WB›[Ù[[YWØÛÛ˜XİÂˆ\ÙHİ\\Ñ[™Ú[™T™\Ü[Ù[ÚXÚÔ™XÛÜ™[\Ü˜[Ûİ[\™^[\_NÂˆ\ÙHœÛÙ[™Ú[™WÚÙ\›™[›[Ù[ØÚXÚÎ™Ü˜\”›ÙXİİ]RYÂˆ\ÙHœÛÜ™\^WØ˜\ÙN›[Ù[ØÚXÚÎÂˆÛİ[\™^[\NÑ\ØÛİ™\R\İÜKÚ]™\ÜÑ[™Ú]™\ÜÔÙ[Xİ[ÛŸKˆİ]ÛÛYNĞ›İ[™[[YSİ]ÛÛYK[[YSİ]ÛÛY_KˆNÂˆ\ÙH^İ˜XÙWÜœÎ˜XÙNÂ‚ˆİXİ\İÜNÂ‚ˆ[\\ØÛİ™\R\İÜH›Üˆ\İÜHÂˆ\Hİ]HH›ÙXİİ]RYÂˆ\HYÙHHİ˜ÛÛ™\’[™˜[X›NÂˆ\H\œ›ÜˆHİš[Î‘\œ›ÜÂ‚ˆ›ˆ˜[Y]WÙ[™
+ˆ	œÙ[‹ˆÎˆ	•Ú]™\ÜÔÙ[Xİ[ÛÙ[”İ]KÙ[‘YÙO‹ˆ
+HOˆ™\İ[
+
+KÙ[‘\œ›ÜˆÂˆ\œŠİš[Î‘\œ›Ü’Ú[™’[˜[Y]Kš[Ê
+JBˆB‚ˆ›ˆ™XÛÛœİXİ
+ÎˆÚ]™\ÜÑ[™	×ËÙ[ŠHOˆ™\İ[[\Ü˜[Ûİ[\™^[\KÙ[‘\œ›ÜˆÂˆ\œŠİš[Î‘\œ›Ü’Ú[™’[˜[Y]Kš[Ê
+JBˆBˆB‚ˆËÈÛ›HHÛÛ˜Ü™]H[™Ú[™HØ[ˆX›\Ú]ÈİÛˆİXš™XİØÛZ[KÜ™\İ[[™K‚ˆ[[HÚXÚÙY™\İ[ßBˆ[\›İ[™[[YSİ]ÛÛYH›ÜˆÚXÚÙY™\İ[Âˆ\HİXš™XİHœÛÙ]˜[›[Ù[ÜİXš™Xİ“[Ù[İXš™Xİ	Üİ]XÏÂˆ\HÛZ[HHœÛÜ™\^WØ˜\ÙN›[Ù[ØÚXÚÎš][N“[Ù[ÚXÚÒ][O	Üİ]XÏÂ‚ˆ›ˆİXš™Xİ
+	œÙ[ŠHOˆ	”Ù[”İXš™XİÂˆX]Ú
+œÙ[ˆßBˆBˆ›ˆÛZ[J	œÙ[ŠHOˆ	”Ù[ÛZ[HÂˆX]Ú
+œÙ[ˆßBˆBˆ›ˆİ]ÛÛYJ	œÙ[ŠHOˆ	”[[YSİ]ÛÛYHÂˆX]Ú
+œÙ[ˆßBˆBˆB‚ˆİXİÙ][Y[Â‚ˆ[\œÛÜ™\^N”[[YTÙ][Y[›ÜˆÙ][Y[Âˆ\H›İ[™İ]ÛÛYHHÚXÚÙY™\İ[Âˆ\H™XÛÜ™H›Ş[Ù[ÚXÚÔ™XÛÜ™Âˆ\H\œ›ÜˆHœÛÜ™\^N“[Ù[ÚXÚÔÙ][Y[\œ›ÜÂ‚ˆ›ˆÙ]Jˆ	›]]Ù[‹ˆÎˆÙ[›İ[™İ]ÛÛYKˆÎˆœÛÙ›İ[™][Û™]šY[˜ÙN‘]šY[˜ÙS[ÙKˆ
+HOˆ™\İ[Ù[”™XÛÜ™Ù[‘\œ›ÜˆÂˆ[œ™XXÚX›HJ˜ÛÛ\[K[Û›HÙ][Y[Y\\ˆŠBˆBˆB‚ˆÖİ\İBˆÖİ˜XÙJ‘”‹LLËPPËLŒˆŠWBˆ›ˆÙ][Y[Ø[™Ú\İÜWİ\\×Ú›Ú[—Ø]İWØ[˜[^™\Š
+HÂˆ›ˆš[™ÏŠÎˆ	’Îˆ	›]]ÊBˆÚ\™Bˆˆ\ØÛİ™\R\İÜOİ]HH›ÙXİİ]RY‹ˆÎˆœÛÜ™\^N”[[YTÙ][Y[™XÛÜ™H›Ş[Ù[ÚXÚÔ™XÛÜ™‹ˆÂˆ]ØÛÛ\ÜÙNˆ›Š›Ş[Ù[ÚXÚÔ™XÛÜ™ŠHOˆ[™Ú[™T™\ÜH[™Ú[™T™\Ü“[Ù[ÂˆBˆš[™
+	’\İÜK	›]]Ù][Y[
+NÂˆBŸBœXŠÜ˜]JH[ÙXÚØYÙWÚ[œ]ÂœXŠÜ˜]JH\ÙHÜ\˜][Û—ØÛÛ˜XİÚ][Nœ™XYÚ][H\È™XYØÛÛ˜XİÚ][NÂœXŠÜ˜]JH[ÙÚ[][][Û—Ú][NÂ›[Ùİ]WÙÜ˜\Ú][NÂ›[Ù[YYÚ][NÂ›[Ù˜[YWİ˜[Y]WÚ][NÂœXŠÜ˜]JH\ÙH™\]Y\İØ[˜[^™WØ›İ[™[˜[^™Q^Xİ][ÛŸNÂ‚œXˆ\ÙHœÛÜ™\^WØ˜\ÙNœÛİ\˜ÙWÜ›İš\Ú[Û”Ûİ\˜ÙT›İš\Ú[ÛÂœXˆ\ÙH™\]Y\İÂˆ[˜[^™K[˜[^™WİÚ]Ù]šY[˜ÙKÛZ[R][KÛZ[T™Y\Ø[ÛÛ\ÜÚ][Û’][Kš[š]R\\’][KˆXœšY][K][Q›Ü›K][SÜ[ÛœË™YÛİX]Y][K›Ø˜Xš[\İXÒ][K›Ø˜Xš[\İXÓ[Z]Ëˆ›İš\Ú[Û”™Y\Ø[[\Ü˜[][KŸNÂ‚\ÙHš[[Y[ØÚXÚÙY›[Ù[˜Ø\Xš[]NØ\Xš[]NÂ\ÙHš[[Y[ØÚXÚÙY›[Ù[˜Ø\Xš[]N‘XÛ\˜][Û‘˜[Z[NÂ\ÙHš[[Y[Ù^XİĞ›İ[™ËØ[˜Ù[Øš™Xİ™Y™\™[˜ÙK\ÚXØ[İÜİÜ˜[YS[Z]ßNÂ\ÙHš[[Y[ÜÙ[X[X×İ˜[YN˜Ø][ÙÎĞØ][ÙĞÛÙKØ]YÛÜ_NÂ\ÙHš[[Y[ÜÙ[X[X×İ˜[YN›[Ù[İ˜[œÚ][Û“[Ù[˜[œÚ][ÛÂ\ÙHš[[Y[ÜÙ[X[X×İ˜[YNœ›İ™[˜[˜ÙN“ØØİ\œ™[˜ÙRÙ^NÂœXˆ\ÙHœÛÙ[™Ú[™WÚÙ\›™[›[Ù[ØÚXÚÎœ[[YWØÛÛ˜Xİ‘^Xİ]Y›İ]PÛ\ÜÎÂ\ÙHœÛÙ]˜[˜ÛÛ^‘]˜[ÛÛ^Â\ÙHœÛÙ]˜[œÚ[][][Û›[Ù[Ñ^[œÚ[Û“[Z]ËİXš™Xİ[“[Z]ßNÂ\ÙHœÛÙ]˜[œÚ[][][Ûœ›İØÛÛ”›İØÛÛ˜[œÚ][ÛÂ\ÙHœÛÙ›İ[™][Û˜YÙ]ĞYÙ]XYÛ›ÜİXÑÜ˜[NÂ\ÙHœÛÙ›İ[™][Û™XYÛ›ÜİXÎ™^]ØØ]YÛÜWÛÙÂ\ÙHœÛÙ›İ[™][ÛĞ˜XÚÙ[™Y™\]Y\İ[™^Ù][™ßNÂ\ÙHœÛÜXÚØYÙNÚXÚÙYXÚØYÙNÂ\ÙHœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎĞXØÛİ[[™ÔÙ][Y[][PXØÛİ[[™ßNÂ\ÙHœÛÜ™\^Nœ[›™\’[\™˜XÙSZ\ÛX]ÚÚ\™NÂ\ÙHœÛÜ™\^NœÙ]N•\›Z[˜[™XÛÜ™Ù][Y[Â\ÙHœÛÜ™\^Nœİ]\İXØ[”İ]\İXØ[™XÛÜ™Â\ÙHœÛÜ™\^NÙ\YšXØ][Û”ÛXŞNÂ\ÙHœÛÜ™\^NÂˆÛİ[\™^[\RÚ[™Ûİ[\™^[\UÚ\™Q\œ›Ü‹İ]ÛÛYR][Q\œ›Ü‹[\Ü˜[Ûİ[\™^[\KŸNÂ\ÙHœÛÜ™\^NÂˆXÛ[™PÛÙK[˜ÛÛ\]PØ]\ÙK[Ù[ÚXÚÔ™XÛÜ™Ü\˜][Û‹İ]ÛÛYQXYÛ›ÜİXËİ]ÛÛYQØİ[Y[ˆİ]ÛÛYR][Kİ]ÛÛYTİYÙK›ÛÙ”™Y\Ø[Ø]\ÙK\›Z[˜[™XÛÜ™\›Z[˜[˜[YKŸNÂ\ÙHœÛÜ™\^WØ˜\ÙNœÚ\™YİÚ\™N™XYÛ›ÜİXÎ“X[›Ü›YY[X™\‘]Z[Â\ÙHœÛÜ›İ]Nœ›İ][™Î”›İ]Q\ÜÜÚ][ÛÂ\ÙHœÛÜ›İ]NĞ˜XÚÙ[™\ØÜš\Ü‹Ø[™Y]K[ÙK›İšY\“ÜšYÚ[‹™YÚ\İ˜][Û”™Y\Ø[NÂ\ÙHœÛÜ›İ]NÓ™YÛİX][ÛØ]\ÙK™YÛİX][Û“İ]ÛÛY_NÂˆÖØÙ™Ê[J\İ™X]\™HH\İ\İ\ÜŠJWB\ÙHœÛÜÙ[X[XÜÎ˜ÚXÚÎSĞĞTP’SUQTÎÂ\ÙHœÛÜÙ[X[XÜÎ˜ÚXÚÎØØ\Xš[]WØ\Y\×İ×ÙXÛ\˜][Û‹Ø\Xš[]WİÚ\™_NÂ\ÙHœÛÜÙ[X[XÜÎ›[Ù[˜XØÛİ[[™Î“[Ù[›Ü›X[^˜][Û“[Z]ÎÂ\ÙHœÛÜÙ[X[XÜÎ›[Ù[›ØœÙ\˜][ÛĞYZ\ÜÚ[Û‘˜Z[\™KØœÙ\˜][Û“[Z]ßNÂ\ÙH^İ˜XÙWÜœÎš[\[Y[ÎÂ‚\ÙHÜ˜]N™[™Ú[™WÚÙ\›™[˜YZ\ÜÚ[Û—Ü™Y\Ø[˜YZ\ÜÚ[Û—Ü™Y\Ø[ÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙHÜ˜]N™[™Ú[™WÚÙ\›™[˜ÛZ[WÚY[]N˜ÛZ[WÚY[]NÂœXˆ\ÙHÛ]\ÙWÚ][N[\Ü˜[Û]]][ÛÂœXŠÜ˜]JH\ÙHÛ]\ÙWÚ][NÂˆÛØÚ×ÜÙ[Xİ[ÛœË™XYÜXÚØYÙK™\]Y\İØ[™Ù[™[ÜK™\]Y\İØ[™Ù[™[ÜWÛ[Ù[ÜİXš™Xİˆ˜XÙWÜ™\^WÙ]K™\^TÚ\KÚ\™T\ËŸNÂœXˆ\ÙHÛ]\ÙWÚ][NÂˆÛ]\ÙQ^Ü˜][Û“[Z]ËÛ]\ÙR][T™Y\Ø[Û]\ÙTİXš™XİXÚØYÙPÛ]\ÙTİXš™XİˆÓUTÑWÕS”ĞÔ’TŸNÂœXˆ\ÙH\š]™YÚ][NÙXYØÚ×Û[Ù[Ú][KXÚØYÙQXYØÚÔİXš™XİNÂœXŠÜ˜]JH\ÙH\š]™YÚ][NÙ\š]™Yİ\™Ù]›Ó]\œßNÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙHXYÛ›ÜİXÜÎÂˆWÜ›Ú™XİÛ˜]]™WÜ›İØÛÛÜ™XÛÜ™WÜ™XÛÜ™Û˜]]™WÜ›İØÛÛÜ™XÛÜ™ˆ˜]]™PØ]\ÙT›İØÛÛ™XÛÜ™˜]]™T›İØÛÛ™XÛÜ™™XÛÜ™Y›İØÛÛ™XÛÜ™ŸNÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙH^XİÂˆXŞXÛX×Û[Ù[ÙÜ˜\XŞXÛX×Û[Ù[ÙÜ˜\İÚ]ÚY[]KYZ]ØŞXÛX×Ù]™[X[ÜİXš™XİˆYZ]ØŞXÛX×Ù]™[X[ÜİXš™XİİÚ]ÚY[]KYZ]Ù^XİYÜ™]Ø\™ÜİXš™XİˆYZ]Ù^XİYÜ™]Ø\™ÜİXš™XİİÚ]ÚY[]KYZ]Ù˜Z\—Ü›Ùš[Kˆ^XİÜ›Ø˜Xš[\İX×Ú][WØÚZ[—İ[\\™Y^XİÜ›Ø˜Xš[\İX×Ú][Wİ[\\™Yˆ^XİÜ›Ø˜Xš[\İX×Ú][WİÚ]™\Ü×İ[\\™Y˜Z\›™\Ü×Ü™XÛÜ™ËÛ™×Ü[—ÙØİ[Y[ˆÛ™×Ü[—ÜİXš™Xİ›ÛÙ—ÛY[X™\œËÙ]WÙ^XİÙ[™Ú[™WÜ™\ÜÙZYÚYÛÛ™×Ü[—ÙØİ[Y[ˆÜš]Wİ[YYÙ˜Z\—ÙØİ[Y[Û™Ô[”İXš™XİŸNÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙH^XİØÛZ[WØš[™[™Ë[Ûš]Ü—ØÛÛ^NÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙH^XİÂˆŞXÛX×ÛYÜ›ÛÙ—ÙØİ[Y[\X[ÛİÙ\—Ü›ÛÙ—ÙØİ[Y[›Ø˜Xš[]WÜ›ÛÙ—ÙØİ[Y[ŸNÂœXˆ\ÙH^XİÂˆ^XİÜ›Ø˜Xš[\İX×Ú][K^XİÜ›Ø˜Xš[\İX×Ú][WİÚ]Ù]šY[˜ÙK^Xİ›Ø˜Xš[]Q]šY[˜ÙKŸNÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙH^XİÂˆYX\İ\™WÛØš™Xİ]™KYX\İ\™WÜ›ÙXİÚÙ^KYX\İ\™WÜ˜[šËÛ—ÙXXÚÛİ]ÛÛYKYX\İ\™TÙ[Xİ[Û‹Û‘XXÚŸNÂœXˆ\ÙH[˜\šX[Ú][NÔXÚØYÙR[˜\šX[İXš™XİXÚØYÙR][R[œ]ßNÂœXŠÜ˜]JH\ÙH][\Î˜YZ\ÜÚ[ÛÂœXŠÜ˜]JH\ÙH][\Î›[Ù[ÜÙ][Y[Ü™Y\Ø[ÂœXˆ\ÙH][\ÎÂˆ\š]™YÛ[Ù[Ú][K\š]™YÜ›İØÛÛÚ][K\š]™YŞ›Û™WÚ][K\\—Ù›Ü›WÚ][K[Ù[Ú][Kˆ›İØÛÛÚ][Kİ]\İXØ[Ú][K[YYÜ™Yš[™[Y[Ú][K›Û™WÚ][K\š]™Y][SZ\ÛX]Úˆ[Ù[][K›İØÛÛ][K[YY]šY[˜ÙK[YY][K[YY™Yš[™[Y[][KŸNÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙH][\ÎÜÙ]WÜ›İØÛÛÚ][WÜ™]Z[š[™×Û˜]]™K›İØÛÛÙ][Y[[œ]ßNÂœXˆ\ÙHÜ\˜][Û—ØÛÛ˜XİÚ][N˜ÛÛ˜XİÚ][NÂœXŠÜ˜]JH\ÙHÜ\˜][Û—ØÛÛ˜XİÚ][NÂˆXÚØYÙWØÛÛ˜XİÚ][KXÚØYÙWÜÚ[][][Û—Ú][KXÚØYÙWÜİ\Ü™[][Û—Ú][KŸNÂœXˆ\ÙHÚ[][][Û—Ú][NÔÚ[][][Û’][KÚ[][][Û“[ÙKÚ[][][Û”Ù[Xİ[ÛŸNÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ\ÙHİ]WÙÜ˜\Ú][N[\‘]šY[˜ÙNÂœXˆ\ÙHİ]WÙÜ˜\Ú][N”XÚØYÙTİ]QÜ˜\İXš™XİÂœXˆ\ÙH˜[YWİ˜[Y]WÚ][N˜[YWÚ][NÂœXŠÜ˜]JH\ÙH˜[YWİ˜[Y]WÚ][NÚ[˜ÛÛ\]WÚ[œ][˜[YÚ[œ]˜[YWÚ][WÚ[ŸNÂ‚\ÙHÜ˜]Nœ›İšY\Âˆ^\›˜[›İšY\‹›İšY\“Ü[ÛœË›İšY\”™YÚ\İ˜][ÛØ]\ÙK›İšY\”™YÚ\İ˜][Û”™Y\Ø[ˆ›İšY\”™\ÜŸNÂ\ÙHÜ˜]NØÛÛ˜XİØÚXÚË[Ù[ØÚXÚËİ]\İXØ[˜[YWØÚXÚË›Û™WØÚXÚßNÂ\ÙHœÛÜ™\^NœÙ]N›Û™WØÚXÚÎ–›Û™PÚXÚÔ™XÛÜ™Â‚œXˆ\ÙHœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎĞ˜XÚÙ[™ÛÛ[\UÛÛY[X™\ŸNÂ‚™›ˆ[šÙYİÛÛ
+
+HOˆ˜XÚÙ[™ÛÛÂˆ˜XÚÙ[™ÛÛ›™]Ê[ˆJĞT‘Ó×ÔÑ×ÓSQHŠK[ˆJĞT‘Ó×ÔÑ×Õ‘T”ÒSÓˆŠJBˆ™^Xİ
+Ø\™ÛÈXÚØYÙHY[]H\È›Û™[\HŠBŸB‚‹ËËÈÛ™H^Y\‹PH[™Ú[™H\È[˜[^™X[œÈ]ˆ]È˜XÚÙ[™Y[]H[™B‹ËËÈ\ØÜš\Üˆ”‹LÛÛ™\È]ÈX[šY™\İ[Ë‚ˆÖÙ\š]™JÛÛ™KXYÊWBœXˆİXİ[™Ú[™HÂˆ\ØÜš\Üˆ˜XÚÙ[™\ØÜš\Ü‹ˆ˜]]™WØÛÛ\[\ˆÜ[ÛİœŞ[˜Î\˜Ï[ˆœÛÙ]˜[œÚ[][][Û“˜]]™RÙ\›™[ÛÛ\[\‹ˆËËÈHÛÙH]XÚY\È\È[™Ú[™IÜÈ™\İ[È
+”ÜXÈ”‹LÌÌJK‚ˆÛÛˆ˜XÚÙ[™ÛÛˆËËÈH^\›˜[›İšY\ˆ[ˆØ[™Ú[™N™^\›˜[H[™Ú[™HXÚY\È][\ÂˆËËÈÚ]ÈXœÙ[›ÜˆH[‹\›ØÙ\ÜÈ[™Ú[™\Ë‚ˆ›İšY\ˆÜ[ÛİœŞ[˜Î\˜Ï[ˆ^\›˜[›İšY\‹ˆËËÈH\XØ][ÛˆÜİÙ[XİY\È›İšY\ˆ\È]È[šÙYÓUY\\‹‚ˆ\İYÛ[šÙYÜÛ]ÙÜ˜[ˆ›ÛÛˆËËÈH[‹\›ØÙ\ÜÈXœšY›İšY\ˆ[ˆØ[™Ú[™NšXœšYH[™Ú[™HXÚY\ÂˆËËÈXœšY][\ÈÚ]
+”‹MÍL
+K‚ˆXœšYˆÜ[ÛİœŞ[˜Î\˜Ï[ˆœÛÜ™\^N’XœšY›İšY\‹ˆËËÈH]H^Ú[™ÙHÙˆ[ˆØ[™Ú[™NšXœšYÜ›ØÙ\ÜØH[™Ú[™H
+”‹MÍL
+K‚ˆXœšYÙ^Ú[™ÙNˆÜ[ÛİœŞ[˜Î\˜Ï[ˆXœšY›ØÙ\ÜÑ^Ú[™ÙO‹ŸB‚‹ËËÈH˜[œÜÜÙˆÛ™H›ØÙ\ÜÈXœšY›İšY\ˆ
+”‹MÍL”‹MŒÍJNˆ]ZÙ\Â‹ËËÈH”‹MÈ›ØÙ\ÜÈ™\]Y\İœ˜[YH]\È[™H[‰ÜÈØ[˜Ù[][ÛˆÚÙ[‚‹ËËÈ[™™]\›œÈH›İšY\‰ÜÈ”ÜXÈ”‹LÌÌH™\İ[œ˜[YH]\ÈÜˆH\Y‹ËËÈ^Ú[™ÙH\œ›Ü‹ˆ”ÓÜš]\ÈH™\]Y\İ[™™XYÈH™\İ[Èİ\[™ÈB‹ËËÈ›ØÙ\ÜË”‹MŒˆœ˜[Z[™Ë[Z]ËHXY[™H[™Ø[˜Ù[][Ûˆ™[Û™ÈÂ‹ËËÈH[\[Y[Ü‹Hš]™\‰ÜÈYÚ[ˆÜİˆÜİİÜÈ™]\›ˆ\Y\œ›ÜœÂ‹ËËÈY\ˆÛX[\Ú]İ]X[Y˜Xİ\š[™È[ˆ”‹LÌÌH™\İ[œ˜[YK‚œXˆ˜Z]XœšY›ØÙ\ÜÑ^Ú[™ÙNˆİ™›]‘XYÈ
+ÈÙ[™
+ÈŞ[˜ÈÂˆËËÈ^Ú[™ÙHÛ™H™\]Y\İœ˜[YH›Üˆ]È™\İ[œ˜[YK‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈHÙ[Z[™HÛÛ˜Z[\™HÜˆHÜİXY[™KØØ[˜Ù[][ÛˆİÜ‚ˆ›ˆ^Ú[™ÙJˆ	œÙ[‹ˆ™\]Y\İˆ	–İNKˆØ[˜Ù[ˆ	™š[[Y[Ù^XİØ[˜Ù[ˆ
+HOˆ™\İ[™XÏN‹XœšY^Ú[™ÙQ\œ›ÜÂŸB‚‹ËËÈH›ØÙ\ÜÈ^Ú[™ÙH˜Z[\™HÜˆÜİİÜ
+”‹MÍL
+K‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\X[\K\JWBœXˆ[[HXœšY^Ú[™ÙQ\œ›ÜˆÂˆËËÈHÙ[Z[™H˜Z[\™Hœ›ÛH”ÜXÈ”‹MŒ‰ÜÈ˜Z[\™HX›K‚ˆÛÛ˜Z[\™JœÛÜ™\^N•ÛÛ˜Z[\™JKˆËËÈH›İšY\ˆXY[™H^\™YÈHØ[\‰ÜÈØ[˜Ù[][Ûˆİ^\È]™K‚ˆ[YYİ]ˆËËÈHØ[\ˆØ[˜Ù[YÚ[HH^Ú[™ÙHØ\ÈÜ[‹‚ˆØ[˜Ù[YÂˆËËÈHXİX[Ø]\ÙHØœÙ\™YHHÜİ‚ˆÛİ\˜ÙNˆš[[Y[Ù^XİØ[˜Ù[Ø]\ÙKˆKŸB‚š[\œ›ÛOœÛÜ™\^N•ÛÛ˜Z[\™Oˆ›ÜˆXœšY^Ú[™ÙQ\œ›ÜˆÂˆ›ˆœ›ÛJ˜Z[\™NˆœÛÜ™\^N•ÛÛ˜Z[\™JHOˆÙ[ˆÂˆÙ[•ÛÛ˜Z[\™J˜Z[\™JBˆBŸB‚š[\İ™›]‘\Ü^H›ÜˆXœšY^Ú[™ÙQ\œ›ÜˆÂˆ›ˆ›]
+	œÙ[‹›Ü›X]\ˆ	›]]İ™›]‘›Ü›X]\	×ÏŠHOˆİ™›]”™\İ[ÂˆX]ÚÙ[ˆÂˆÙ[•ÛÛ˜Z[\™J˜Z[\™JHOˆÂˆÜš]HJ›Ü›X]\‹šXœšY›İšY\ˆÛÛ˜Z[\™NˆÙ˜Z[\™NßHŠBˆBˆÙ[•[YYİ]Oˆ›Ü›X]\‹Üš]WÜİŠšXœšY›İšY\ˆ[YYİ]ŠKˆÙ[Ø[˜Ù[YÈÛİ\˜ÙHHOˆÂˆÜš]HJ›Ü›X]\‹šXœšY›İšY\ˆØ[˜Ù[YˆÜÛİ\˜ÙNßHŠBˆBˆBˆBŸB‚š[\İ™\œ›Ü‘\œ›Üˆ›ÜˆXœšY^Ú[™ÙQ\œ›ÜˆßB‚š[\[™Ú[™HÂˆËËÈH[™Ú[™HH\ØÜš\Üˆ\ØÜšX™\ÎˆÛ›HHÜ˜]IÜÈİÛˆY\\œÈ˜[YBˆËËÈÛ™K‚ˆXŠÜ˜]JH›ˆ™]Ê\ØÜš\Üˆ˜XÚÙ[™\ØÜš\ÜŠHOˆÙ[ˆÂˆÙ[ˆÂˆ\ØÜš\Ü‹ˆÛÛˆ[šÙYİÛÛ
+
+Kˆ›İšY\ˆ›Û™Kˆ\İYÛ[šÙYÜÛ]ÙÜ˜[ˆ˜[ÙKˆXœšYˆ›Û™Kˆ˜]]™WØÛÛ\[\ˆ›Û™KˆXœšYÙ^Ú[™ÙNˆ›Û™KˆBˆB‚ˆËËÈ[ˆ[™Ú[™H]XÚY\ÈXœšY][\ÈÚ]›İšY\˜
+”‹MÍL
+K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈØ›İXœšYHÚ[ˆ\ØÜš\Ü˜	ÜÈ[˜[ZXÜØXÚÜÈXœšYÜˆ]Ù\ÂˆËËÈ›İY™\\ÙH[\Ü˜[\Ø]\Ù˜Xİ[Û˜È›È[™Ú[™H\ÈXYH[™ˆËËÈ›İšY\˜\È™]™\ˆØ[Y‚ˆXˆ›ˆXœšY
+ˆ\ØÜš\Üˆ˜XÚÙ[™\ØÜš\Ü‹ˆ›İšY\ˆ›Ş[ˆœÛÜ™\^N’XœšY›İšY\‹ˆ
+HOˆ™\İ[Ù[‹›İXœšYˆÂˆ]XœšYH\ØÜš\Ü‚ˆ™[˜[ZXÜÊ
+Bˆš\×ÜÛÛYWØ[™
+Ú[™ßÚ[™Ë˜ÛÛZ[œÊ	™œÛÜ›İ]N‘[˜[ZXÜÒÚ[™’XœšY
+JBˆ	‰ˆ\ØÜš\Ü‚ˆ˜Y™\\Ù\Ê
+Bˆ˜[J
+Ú[™Ê_Ú[™OHØ\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[ÛŠNÂˆYˆZXœšYÂˆ™]\›ˆ\œŠ›İXœšYÂˆ˜XÚÙ[™ˆ\ØÜš\Ü‹šY
+
+K˜ÛÛ™J
+KˆJNÂˆBˆÚÊÙ[ˆÂˆ\ØÜš\Ü‹ˆÛÛˆ[šÙYİÛÛ
+
+Kˆ›İšY\ˆ›Û™Kˆ\İYÛ[šÙYÜÛ]ÙÜ˜[ˆ˜[ÙKˆXœšYˆÛÛYJ›İšY\‹š[Ê
+JKˆ˜]]™WØÛÛ\[\ˆ›Û™KˆXœšYÙ^Ú[™ÙNˆ›Û™KˆJBˆB‚ˆËËÈH™Y™\™[˜ÙHXœšY›İšY\ˆœÛZXœšY\™Y™\™[˜ÙX
+”‹LLNJKÚXÚˆËËÈ[™Ú[™\Î™œÛ
+
+XX]™\Èİ]‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHH›İšY\‰ÜÈİÛ‚ˆËËÈ\ØÜš\Ü‹‚ˆXˆ›ˆXœšYÜ™Y™\™[˜ÙJ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ]\ØÜš\ÜˆHXœšYÜ™Y™\™[˜ÙWÙ\ØÜš\ÜŠ
+OÎÂˆÚÊÙ[ˆÂˆ\ØÜš\Ü‹ˆÛÛˆ[šÙYİÛÛ
+
+Kˆ›İšY\ˆ›Û™Kˆ\İYÛ[šÙYÜÛ]ÙÜ˜[ˆ˜[ÙKˆXœšYˆÛÛYJİœŞ[˜Î\˜Î›™]ÊœÛÚXœšYÜ™Y™\™[˜ÙN”™Y™\™[˜ÙT›İšY\ŠJKˆ˜]]™WØÛÛ\[\ˆ›Û™KˆXœšYÙ^Ú[™ÙNˆ›Û™KˆJBˆB‚ˆËËÈH[šÙY˜[YHÚXÚÙ\ˆ[™™Y™\™[˜ÙHXœšYÛÛ™\ˆ\ÈÛ™HÜZ[‚ˆËËÈ˜XÚÙ[™Y[]Kˆ\È[™Ú[™H\È›İ[˜ÛYYHØ[™Ú[™\Î™œÛHÜ‚ˆËËÈØ[™Ú[™\Î™œÛİÚ]Ü™Y™\™[˜ÙWÚXœšYK‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHHÛÛXš[™Y\ØÜš\Ü‹‚ˆÖÚ[\[Y[Ê‘”‹LÍKPPËLH‹‘”‹LÍKPPËLNHŠWBˆXˆ›ˆÛÛXš[™Yİ˜[YWÚXœšYÜ™Y™\™[˜ÙJ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆÚÊÙ[ˆÂˆ\ØÜš\ÜˆÛÛXš[™Yİ˜[YWÚXœšYÙ\ØÜš\ÜŠ
+OËˆÛÛˆ[šÙYİÛÛ
+
+Kˆ›İšY\ˆ›Û™Kˆ\İYÛ[šÙYÜÛ]ÙÜ˜[ˆ˜[ÙKˆXœšYˆÛÛYJİœŞ[˜Î\˜Î›™]ÊœÛÚXœšYÜ™Y™\™[˜ÙN”™Y™\™[˜ÙT›İšY\ŠJKˆ˜]]™WØÛÛ\[\ˆ›Û™KˆXœšYÙ^Ú[™ÙNˆ›Û™KˆJBˆB‚ˆËËÈ[ˆ[™Ú[™HÚÜÙHXœšY›İšY\ˆ[œÈ[ˆH›ØÙ\ÜÈÙˆ]ÈİÛ‚ˆËËÈ
+”‹MÍL
+Nˆ\ØÜš\Ü˜\È]È›ØÙ\ÜØ\ØÜš\Ü‹ÛÛ]È”ÜXÂˆËËÈ”‹LÌÌHÛÛ™XÛÜ™[™^Ú[™ÙXH˜[œÜÜÙˆ]È™\]Y\İ[™ˆËËÈ™\İ[œ˜[Y\Ëˆ”ÓÜš]\ÈH™\]Y\İ™XYÈH™\İ[[™Ù]\È]ˆËËÈ\È]Ù]\È[ˆ[‹\›ØÙ\ÜÈ›İšY\‰ÜÈ[œİÙ\‹^Ù\]H›İ™YˆËËÈ[H\ÈHYÚ[‰ÜÈ\İYÛÜ™[›\ÜÈ”‹MÍLHXØÙ\È]ÂˆËËÈÙ\YšXØ]K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈØ›İXœšYHÚ[ˆ\ØÜš\Ü˜	ÜÈ[˜[ZXÜØXÚÜÈXœšYÜˆ]Ù\ÂˆËËÈ›İY™\\ÙH[\Ü˜[\Ø]\Ù˜Xİ[Û˜È›È[™Ú[™H\ÈXYH[™^Ú[™ÙXˆËËÈ\È™]™\ˆØ[Y‚ˆXˆ›ˆXœšYÜ›ØÙ\ÜÊˆ\ØÜš\Üˆ˜XÚÙ[™\ØÜš\Ü‹ˆÛÛˆ˜XÚÙ[™ÛÛˆ^Ú[™ÙNˆ›Ş[ˆXœšY›ØÙ\ÜÑ^Ú[™ÙO‹ˆ
+HOˆ™\İ[Ù[‹›İXœšYˆÂˆ]XœšYH\ØÜš\Ü‚ˆ™[˜[ZXÜÊ
+Bˆš\×ÜÛÛYWØ[™
+Ú[™ßÚ[™Ë˜ÛÛZ[œÊ	™œÛÜ›İ]N‘[˜[ZXÜÒÚ[™’XœšY
+JBˆ	‰ˆ\ØÜš\Ü‚ˆ˜Y™\\Ù\Ê
+Bˆ˜[J
+Ú[™Ê_Ú[™OHØ\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[ÛŠNÂˆYˆZXœšYÂˆ™]\›ˆ\œŠ›İXœšYÂˆ˜XÚÙ[™ˆ\ØÜš\Ü‹šY
+
+K˜ÛÛ™J
+KˆJNÂˆBˆÚÊÙ[ˆÂˆ\ØÜš\Ü‹ˆÛÛˆ›İšY\ˆ›Û™Kˆ\İYÛ[šÙYÜÛ]ÙÜ˜[ˆ˜[ÙKˆXœšYˆ›Û™Kˆ˜]]™WØÛÛ\[\ˆ›Û™KˆXœšYÙ^Ú[™ÙNˆÛÛYJ^Ú[™ÙKš[Ê
+JKˆJBˆB‚ˆËËÈH›ØÙ\ÜÈ^Ú[™ÙH\È[™Ú[™HXÚY\ÈXœšY][\ÈÚ]Yˆ[K‚ˆXŠÜ˜]JH›ˆXœšYÙ^Ú[™ÙJ	œÙ[ŠHOˆÜ[Û	™[ˆXœšY›ØÙ\ÜÑ^Ú[™ÙOˆÂˆÙ[‹šXœšYÙ^Ú[™ÙK˜\×Ù\™YŠ
+BˆB‚ˆËËÈHXœšY›İšY\ˆ\È[™Ú[™HXÚY\È][\ÈÚ]Yˆ[K‚ˆXŠÜ˜]JH›ˆXœšYÜ›İšY\Š	œÙ[ŠHOˆÜ[Û	™[ˆœÛÜ™\^N’XœšY›İšY\ˆÂˆÙ[‹šXœšY˜\×Ù\™YŠ
+BˆB‚ˆËËÈ[ˆ[™Ú[™H]XÚY\È]ÈY™\\ÙY][\ÈÚ]›İšY\˜BˆËËÈ™YÚ\İ\™YXÚ\Ú[Ûˆ›ØÙY\™Hİ]ÚYH”Ó
+”‹NM
+KˆH™Y]YˆËËÈ™\™XİÙ]\ÈÛ›HY\ˆH][IÜÈÛİ[\™^[\H™\^H™\›ÙXÙ\Ë‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈØ›İšY\”™YÚ\İ˜][Û”™Y\Ø[HÚ[ˆ\ØÜš\Ü˜Y™\\Ù\È›ÂˆËËÈ
+Ú[™[ÙJXZ\‹ÜˆY™\\Ù\È˜[YK]˜[Y]XÚ]İ]BˆËËÈ[˜›İ[™Y[ÙNÈ›È[™Ú[™H\ÈXYH[™›İšY\˜\È™]™\ˆØ[Y‚ˆËËÈÛÛ\ÈH›İšY\‰ÜÈ”ÜXÈ”‹LÌÌHÛÛ™XÛÜ™ˆBˆËËÈ[™Ú[™HÛÈ›È[Z]ˆH[‰ÜÈ”ÜXÈ”‹MŒˆ[Z]È\™HH[‰ÜÂˆËËÈØ›İšY\“Ü[ÛœØH
+”‹NM
+KÚXÚ]™\H™\]Y\İØ\œšY\Ë‚ˆXˆ›ˆ^\›˜[
+ˆ\ØÜš\Üˆ˜XÚÙ[™\ØÜš\Ü‹ˆÛÛˆ˜XÚÙ[™ÛÛˆ›İšY\ˆ›Ş[ˆ^\›˜[›İšY\‹ˆ
+HOˆ™\İ[Ù[‹›İšY\”™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ]Y™\\ÙYˆ™XÏÏˆH\ØÜš\Ü‹˜Y™\\Ù\Ê
+K˜ÛÛXİ
+
+NÂˆ]Ø]\ÙHHYˆY™\\ÙYš\×Ù[\J
+HÂˆÛÛYJ›İšY\”™YÚ\İ˜][ÛØ]\ÙNXœÙ[Ú[™
+BˆH[ÙHÂˆ]˜[YWİ˜[Y]WÛ[Ù\Îˆ™XÏÏˆHY™\\ÙYˆš]\Š
+Bˆ™š[\—ÛX\
+
+Ú[™[ÙJ_
+
+šÚ[™OHØ\Xš[]N•˜[YU˜[Y]JK[—ÜÛÛYJ
+›[ÙJJBˆ˜ÛÛXİ
+
+NÂˆ
+]˜[YWİ˜[Y]WÛ[Ù\Ëš\×Ù[\J
+H	‰ˆ]˜[YWİ˜[Y]WÛ[Ù\Ë˜ÛÛZ[œÊ	“[ÙN•[˜›İ[™Y
+JBˆ[—ÜÛÛYJ›İšY\”™YÚ\İ˜][ÛØ]\ÙN•˜[YU˜[Y]S›İ[˜›İ[™YÂˆ[Ù\Îˆ˜[YWİ˜[Y]WÛ[Ù\Âˆš]\Š
+Bˆ›X\
+[Ù_[ÙK×İÚ\™J
+K×ÛİÛ™Y
+
+JBˆ˜ÛÛXİ
+
+KˆJBˆNÂˆYˆ]ÛÛYJØ]\ÙJHHØ]\ÙHÂˆ™]\›ˆ\œŠ›İšY\”™YÚ\İ˜][Û”™Y\Ø[Âˆ˜XÚÙ[™ˆ\ØÜš\Ü‹šY
+
+K˜ÛÛ™J
+KˆØ]\ÙKˆJNÂˆBˆÚÊÙ[ˆÂˆ\ØÜš\Ü‹ˆ›İšY\ˆÛÛYJ›İšY\‹š[Ê
+JKˆ\İYÛ[šÙYÜÛ]ÙÜ˜[ˆ˜[ÙKˆXœšYˆ›Û™Kˆ˜]]™WØÛÛ\[\ˆ›Û™KˆXœšYÙ^Ú[™ÙNˆ›Û™KˆÛÛˆJBˆB‚ˆËËÈ™YÚ\İ\ˆH\XØ][Û‰ÜÈ[œİ[Y[šÙYÓUY\\ˆ[™\ˆBˆËËÈÜ™[˜\H^\›˜[\›İšY\ˆÛÛ˜XİˆH\İYÜİÜ˜[È^XİˆËËÈ[Ù[YZ\ÜÚ[Ûˆ]]Üš]HÈ\ÈÜXÚYšXÈš\œİ\\H[šÙYˆËËÈ›İšY\ˆ›ÜˆHİ\ÜY›İ[™Y[\Ü˜[œ˜YÛY[ˆ”Ó™\\™\ÂˆËËÈHÙ[XİY]Y\H[™İÛœÈ]ÈÙ][Y[[™™\^K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÈ™]\›œÈHØ[YH™YÚ\İ˜][Ûˆ™Y\Ø[È\ÈØÙ[™^\›˜[K‚ˆXˆ›ˆ\İYÛ[šÙYÜÛ]
+ˆ\ØÜš\Üˆ˜XÚÙ[™\ØÜš\Ü‹ˆÛÛˆ˜XÚÙ[™ÛÛˆ›İšY\ˆ›Ş[ˆ^\›˜[›İšY\‹ˆ
+HOˆ™\İ[Ù[‹›İšY\”™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ]]][™Ú[™HHÙ[™^\›˜[
+\ØÜš\Ü‹ÛÛ›İšY\ŠOÎÂˆ[™Ú[™K\İYÛ[šÙYÜÛ]ÙÜ˜[H[™Ú[™K™\ØÜš\Ü‹›ÜšYÚ[Š
+HOH›İšY\“ÜšYÚ[“[šÙYˆ	‰ˆ[™Ú[™K™\ØÜš\Ü‹œ\J
+HOHœÛÜ›İ]N”›İšY\”\N‘š\œİ\Bˆ	‰ˆ[™Ú[™Bˆ™\ØÜš\Ü‚ˆ˜Y™\\Ù\Ê
+Bˆ˜[JZ\ŸZ\ˆOH
+Ø\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[Û‹[ÙN›İ[™Y
+JNÂˆÚÊ[™Ú[™JBˆB‚ˆËËÈÚ]\ˆH\XØ][ÛˆÜİÜ˜[Y\È[™Ú[™H^Xİ[Ù[YZ\ÜÚ[Û‹‚ˆXŠÜ˜]JH›ˆ\×İ\İYÛ[šÙYÜÛ]ÙÜ˜[
+	œÙ[ŠHOˆ›ÛÛÂˆÙ[‹\İYÛ[šÙYÜÛ]ÙÜ˜[ˆB‚ˆËËÈH^\›˜[›İšY\ˆ\È[™Ú[™HXÚY\È][\ÈÚ]Yˆ[K‚ˆXŠÜ˜]JH›ˆ›İšY\Š	œÙ[ŠHOˆÜ[Û	™[ˆ^\›˜[›İšY\ˆÂˆÙ[‹œ›İšY\‹˜\×Ù\™YŠ
+BˆB‚ˆËËÈH\ØÜš\Üˆ\È[™Ú[™HØ\È™YÚ\İ\™YÚ]ˆ›Üˆ[ˆ^\›˜[ˆËËÈ[™Ú[™KH™YÛİX]YX[šY™\İ[H]È™\]Y\İÈ˜[YK‚ˆXŠÜ˜]JH›ˆ\ØÜš\ÜŠ	œÙ[ŠHOˆ	˜XÚÙ[™\ØÜš\ÜˆÂˆ	œÙ[‹™\ØÜš\Ü‚ˆB‚ˆËËÈH”‹LÌÌHX[šY™\İY[X™\ˆÙˆ\È™YÚ\İ\™Y[™Ú[™K[˜ÛY[™È]ÂˆËËÈ^\İ[™ÈÛÛ[™Y™\\ÙYØ\Xš[]HZ\œË‚ˆXˆ›ˆX[šY™\İİÚ\™J	œÙ[ŠHOˆÙ\™WÚœÛÛ•˜[YHÂˆXœšYÜ›ØÙ\ÜÎ™\ØÜš\Ü—İÚ\™J	œÙ[‹™\ØÜš\Ü‹	œÙ[‹ÛÛ
+BˆB‚ˆËËÈH›Ø™H[™Ú[™HY]Y™\\Ù\È]™\HØ\Xš[]HÚ[™[ˆ›İ[™YˆËËÈ[ÙNˆH[™Ú[™HØ[˜[^™R][Nœ›Ø™XH][\È[ˆÛ‹ÛÈH\İÙY\ÂˆËËÈÚXÚ][\È[˜[^™X›İ]\ÈÈ[ˆ[™Ú[™H[™ÚXÚ]™Y\Ù\Èš\œİ‚ˆËËÂˆËËÈÈ[šXÜÂˆËËÂˆËËÈ™]™\ˆ›ÜˆHÙ[Y›Ü›YYY‚ˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBˆXˆ›ˆ›Ø™JYˆ	œİŠHOˆÙ[ˆÂˆ]Y™\\Ù[Y[ÈHSĞĞTP’SUQTÂˆš]\Š
+Bˆ›X\
+Ú[™
+ÛÛYJØ\Xš[]WİÚ\™J
+šÚ[™
+JKÛÛYJ[ÙN›İ[™Y×İÚ\™J
+JJJBˆ˜ÛÛXİ™XÏÏŠ
+NÂˆÙ[›™]ÊˆœÛÜ›İ]N™\ØÜš\Ü—Ùœ›ÛWÛX[šY™\İ
+ˆØ[™Y]N›™]Ê˜XÚÙ[™Y›™]ÊY
+JKˆ›İšY\“ÜšYÚ[“[šÙYˆœÛÜ›İ]N”›İšY\”\N‘š\œİ\KˆY™\\Ù[Y[ËˆœÛÜ›İ]N“X[šY™\İY[X™\œÈÂˆÛXZ[œÎˆÛÛYJ	–ÙœÛÙ›İ[™][Û˜›İ[™‘ÛXZ[’Ú[™”Ü[][Û‹×İÚ\™J
+WJKˆ˜Z\›™\Ü×ÚÚ[™ÎˆÛÛYJœÛÜ›İ]N‘˜Z\›™\ÜÒÚ[™ÓY[X™\“\İ
+	–×JJKˆ]šY[˜ÙWÚÚ[™ÎˆÛÛYJ	–Èœİ]\İXØ[‹™^Xİ—JKˆY[[ÜWÛ[Ù[Îˆ›Û™Kˆ™YXİ[ÛœÎˆ›Û™KˆKˆ
+Bˆ™^Xİ
+˜HÙ[Y›Ü›YY›Ø™H[™Ú[™H]Y™\\Ù\È]™\HØ\Xš[]HŠKˆ
+BˆB‚ˆËËÈS‹LKH^XÚ]\İ]H[Ù[ÚXÚÙ\‹‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHS‹LIÜÈİÛˆX[šY™\İ‚ˆXˆ›ˆ[Ù[ØÚXÚÊ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ[Ù[ØÚXÚÎ›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈS‹M‹H›Û™H[™Ú[™KÚXÚXÚY\È][\Èİ™\ˆH[YH[œÙXˆËËÈİXš™Xİ
+”‹LÊK‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHS‹M‰ÜÈİÛˆX[šY™\İ‚ˆXˆ›ˆ›Û™WØÚXÚÊ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ›Û™WØÚXÚÎ›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈS‹MHİ]\İXØ[[™Ú[™K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHS‹M	ÜÈİÛˆX[šY™\İ‚ˆXˆ›ˆİ]\İXØ[
+
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆİ]\İXØ[›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈS‹MKH^Xİ›Ø˜Xš[\İXÈ[™Ú[™K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHS‹MIÜÈİÛˆX[šY™\İ‚ˆXˆ›ˆ^XİÜ›Ø˜Xš[\İXÊ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆÜ˜]N™^XİÜ›Ø˜Xš[\İXÎ›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈS‹MËHÛÜÙYY›Ü›HØÚY[Xš[]H[™Ú[™H
+”‹LÊKÚXÚXÚY\ÂˆËËÈØÚY[Xš[]X][\Èİ™\ˆHÚXÚÙY\ÚÈÙ]
+”‹MŒÌÊK‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHS‹MÉÜÈİÛˆX[šY™\İ‚ˆXˆ›ˆØÚY[Xš[]J
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆÜ˜]NœØÚY[Xš[]N›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈH˜[YK]˜[Y]HÚXÚÈ\›H
+”ÜXÈ”‹MË”‹M
+K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHH\›IÜÈİÛˆX[šY™\İ‚ˆXˆ›ˆ˜[YWØÚXÚÊ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ˜[YWØÚXÚÎ›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈHÜ\˜][Û‹XÛÛ˜XİÚXÚÈ\›H
+”ÜXÈ”‹MË”‹MJK‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHH\›IÜÈİÛˆX[šY™\İ‚ˆXˆ›ˆÛÛ˜XİØÚXÚÊ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆÛÛ˜XİØÚXÚÎ›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈH›İØÛÛ[˜[\Ú\È[™Ú[™NˆØØ[\›Ú™Xİ[Û˜[™ˆËËÈ™X[^˜Xš[]X
+Q‹LÍˆKM
+K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHH[™Ú[™IÜÈİÛ‚ˆËËÈX[šY™\İ‚ˆXˆ›ˆ›İØÛÛØ[˜[\Ú\Ê
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆÜ˜]Nœ›İØÛÛØ[˜[\Ú\Î›X[šY™\İ™\ØÜš\ÜŠ›İšY\“ÜšYÚ[“[šÙY
+K›X\
+Ù[›™]ÊBˆB‚ˆËËÈH˜[YK]˜[Y]H\›HX›\Ú[™ÈX^ØØ\Ù\Ø\È]ÈY˜][Ø\ÙBˆËËÈYÙ]
+”ÜXÈ”‹MÈ‘\ØÜš\Üˆ[Ù\ËÛXZ[œÈ[™™YÚ\İ˜][ÛˆŠK‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈÛ›HYˆH™YÚ\İIÜÈYZ\ÜÚ[Ûˆ[\È™Y\ÙHH\›IÜÈX[šY™\İ‚ˆXˆ›ˆ˜[YWØÚXÚ×İÚ]ÛX^ØØ\Ù\ÊˆX^ØØ\Ù\Îˆİ›[N“›Û–™\›ÕMˆ
+HOˆ™\İ[Ù[‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ˜[YWØÚXÚÎ›X[šY™\İ™\ØÜš\Ü—İÚ]
+›İšY\“ÜšYÚ[“[šÙYX^ØØ\Ù\ÊK›X\
+Ù[›™]ÊBˆB‚ˆËËÈHY˜][X^ØØ\Ù\Ø\È[™Ú[™IÜÈ\ØÜš\ÜˆX›\Ú\Ë‚ˆXŠÜ˜]JH›ˆX^ØØ\Ù\Ê	œÙ[ŠHOˆÜ[Ûİ›[N“›Û–™\›ÕMˆÂˆÙ[‹™\ØÜš\Ü‹›X^ØØ\Ù\Ê
+BˆB‚ˆËËÈH[™Ú[™IÜÈ˜XÚÙ[™Y[]K‚ˆXˆ›ˆY
+	œÙ[ŠHOˆ	˜XÚÙ[™YÂˆÙ[‹™\ØÜš\Ü‹šY
+
+BˆB‚ˆËËÈH[Ù\ÈH[™Ú[™IÜÈX[šY™\İY™\\Ù\È›ÜˆÚ[™[ˆÚ\™K[˜[YBˆËËÈÜ™\ˆH\ØÜš\Ü‰ÜÈİÛˆ]\˜][ÛˆÜ™\ˆ˜\šY\È™]ÙY[ˆ[œË[™ˆËËÈHXYÛ›ÜİXÈ]Ø\œšY\ÈH[Ù\È\ÈÜš][ˆ[ÈØİ[Y[È]ˆËËÈ]\İ™HİX›H
+”‹MMJK‚ˆ›ˆ[Ù\Ê	œÙ[‹Ú[™ˆØ\Xš[]JHOˆ™XÏ[ÙOˆÂˆ]]][Ù\Îˆ™XÏ[ÙOˆHÙ[‚ˆ™\ØÜš\Ü‚ˆ˜Y™\\Ù\Ê
+Bˆ™š[\—ÛX\
+
+Y™\\ÙY[ÙJ_
+Y™\\ÙYOHÚ[™
+K[—ÜÛÛYJ[ÙJJBˆ˜ÛÛXİ
+
+NÂˆ[Ù\ËœÛÜØWÚÙ^J[Ù_[ÙK×İÚ\™J
+JNÂˆ[Ù\ÂˆBŸB‚‹ËËÈØ[™Ú[™NšXœšYHØ\ÈÚ]™[ˆH\ØÜš\Üˆ]\È›ÈXœšY›İšY\‰ÜÂ‹ËËÈ
+”‹MÍL
+Nˆ[˜[YØØ\Xš[]XØ[˜[YY[˜[ZXÜØ‚ˆÖÙ\š]™JÛÛ™KXYË\K\X[\K\Ù\œ›Ü‘\œ›ÜŠWBˆÖÙ\œ›ÜŠˆš[˜[YY[˜[ZXÜÎˆØ˜XÚÙ[™ßHÙ\È›İX›\ÚXœšY[˜[ZXÜÈ›Üˆ[\Ü˜[\Ø]\Ù˜Xİ[Ûˆ‚ŠWBœXˆİXİ›İXœšYÂˆËËÈH˜XÚÙ[™ÚÜÙH\ØÜš\ÜˆØ\È™Y\ÙY‚ˆXˆ˜XÚÙ[™ˆ˜XÚÙ[™YŸB‚™›ˆXœšYÜ™Y™\™[˜ÙWÙ\ØÜš\ÜŠ
+HOˆ™\İ[˜XÚÙ[™\ØÜš\Ü‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ\ÙHœÛÚXœšYÜ™Y™\™[˜ÙNĞPÒÑS‘PVÔÓÓ‘T—ÔÕTËPVÔÓÓ‘T—ÕSQKÔSÓ—ÑQUSßNÂˆœÛÜ›İ]N™\ØÜš\Ü—Ùœ›ÛWÛX[šY™\İİÚ]Ù[˜[ZXÜÊˆØ[™Y]N›™]Ê˜XÚÙ[™Y›™]ÊPÒÑS‘
+JKˆ›İšY\“ÜšYÚ[“[šÙYˆœÛÜ›İ]N”›İšY\”\N‘š\œİ\KˆÓ[ÙN›İ[™Y[ÙN•[˜›İ[™YK›X\
+[Ù_Âˆ
+ˆÛÛYJØ\Xš[]WİÚ\™JØ\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[ÛŠJKˆÛÛYJ[ÙK×İÚ\™J
+JKˆ
+BˆJKˆœÛÜ›İ]N“X[šY™\İY[X™\œÈÂˆÛXZ[œÎˆÛÛYJ	–ÙœÛÙ›İ[™][Û˜›İ[™‘ÛXZ[’Ú[™’[YÙ\‹×İÚ\™J
+WJKˆ˜Z\›™\Ü×ÚÚ[™ÎˆÛÛYJœÛÜ›İ]N‘˜Z\›™\ÜÒÚ[™ÓY[X™\“\İ
+	–×JJKˆ]šY[˜ÙWÚÚ[™Îˆ›Û™KˆY[[ÜWÛ[Ù[Îˆ›Û™Kˆ™YXİ[ÛœÎˆ›Û™KˆKˆÛÛYJœÛÜ›İ]N‘[˜[ZXÜÓY[X™\“\İ
+	–ÂˆœÛÜ›İ]N‘[˜[ZXÜÒÚ[™’XœšY×İÚ\™J
+KˆJJKˆÛÛYJœÛÜ›İ]N”ÛÛ™\›İ[™ÈÂˆX^ÜÛÛ™\—Üİ\ÎˆÛÛYJPVÔÓÓ‘T—ÔÕTÊKˆX^ÜÛÛ™\—İ[YNˆÛÛYJPVÔÓÓ‘T—ÕSQJKˆJKˆ
+Bˆ›X\
+\ØÜš\ÜŸÂˆ\ØÜš\Ü‹Ú]ÛÜ[ÛœÊˆÔSÓ—ÑQUSÂˆš]\Š
+Bˆ›X\
+
+˜[YKY˜][
+_
+
+
+›˜[YJK×ÛİÛ™Y
+
+K
+
+™Y˜][
+K×ÛİÛ™Y
+
+JJKˆ
+BˆJBŸB‚˜ÛÛœİÓÓP’S‘QÕSQWÒP”’QĞPÒÑS‘ˆ	œİˆH™œÛ]˜[YKZXœšY\™Y™\™[˜ÙHÂ‚™›ˆÛÛXš[™Yİ˜[YWÚXœšYÙ\ØÜš\ÜŠ
+HOˆ™\İ[˜XÚÙ[™\ØÜš\Ü‹™YÚ\İ˜][Û”™Y\Ø[ˆÂˆ\ÙHœÛÚXœšYÜ™Y™\™[˜ÙNÓPVÔÓÓ‘T—ÔÕTËPVÔÓÓ‘T—ÕSQKÔSÓ—ÑQUSßNÂˆ\ÙHœÛÜ›İ]NÑ[˜[ZXÜÒÚ[™[˜[ZXÜÓY[X™\‹˜Z\›™\ÜÒÚ[™ÓY[X™\‹ÛÛ™\›İ[™ßNÂ‚ˆœÛÜ›İ]N™\ØÜš\Ü—Ùœ›ÛWÛX[šY™\İİÚ]Ù[˜[ZXÜÊˆØ[™Y]N›™]Ê˜XÚÙ[™Y›™]ÊÓÓP’S‘QÕSQWÒP”’QĞPÒÑS‘
+JKˆ›İšY\“ÜšYÚ[“[šÙYˆœÛÜ›İ]N”›İšY\”\N‘š\œİ\KˆÂˆ
+ˆÛÛYJØ\Xš[]WİÚ\™JØ\Xš[]N•˜[YU˜[Y]JJKˆÛÛYJ[ÙN›İ[™Y×İÚ\™J
+JKˆ
+Kˆ
+ˆÛÛYJØ\Xš[]WİÚ\™JØ\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[ÛŠJKˆÛÛYJ[ÙN›İ[™Y×İÚ\™J
+JKˆ
+Kˆ
+ˆÛÛYJØ\Xš[]WİÚ\™JØ\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[ÛŠJKˆÛÛYJ[ÙN•[˜›İ[™Y×İÚ\™J
+JKˆ
+KˆKˆœÛÜ›İ]N“X[šY™\İY[X™\œÈÂˆÛXZ[œÎˆÛÛYJ	–ÙœÛÙ›İ[™][Û˜›İ[™‘ÛXZ[’Ú[™’[YÙ\‹×İÚ\™J
+WJKˆ˜Z\›™\Ü×ÚÚ[™ÎˆÛÛYJ˜Z\›™\ÜÒÚ[™ÓY[X™\“\İ
+	–×JJKˆ]šY[˜ÙWÚÚ[™Îˆ›Û™KˆY[[ÜWÛ[Ù[Îˆ›Û™Kˆ™YXİ[ÛœÎˆ›Û™KˆKˆÛÛYJ[˜[ZXÜÓY[X™\“\İ
+	–Ñ[˜[ZXÜÒÚ[™’XœšY×İÚ\™J
+WJJKˆÛÛYJÛÛ™\›İ[™ÈÂˆX^ÜÛÛ™\—Üİ\ÎˆÛÛYJPVÔÓÓ‘T—ÔÕTÊKˆX^ÜÛÛ™\—İ[YNˆÛÛYJPVÔÓÓ‘T—ÕSQJKˆJKˆ
+Bˆ›X\
+\ØÜš\ÜŸÂˆ\ØÜš\Ü‚ˆÚ]ÛX^ØØ\Ù\Ê˜[YWØÚXÚÎ›X[šY™\İ‘QUSÓPVĞĞTÑTÊBˆÚ]ÛÜ[ÛœÊˆÔSÓ—ÑQUSÂˆš]\Š
+Bˆ›X\
+
+˜[YKY˜][
+_
+
+
+›˜[YJK×ÛİÛ™Y
+
+K
+
+™Y˜][
+K×ÛİÛ™Y
+
+JJKˆ
+BˆJBŸB‚‹ËËÈ[™Ú[™\ÎÚ]Ø\ÈÚ]™[ˆ[ˆ[™Ú[™HÚÜÙH˜XÚÙ[™YHÙ]ÛÂ‹ËËÈ
+”‹LJNˆ[˜[YØØ\Xš[]XØ\XØ]KX˜XÚÙ[™‚ˆÖÙ\š]™JÛÛ™KXYË\K\X[\K\Ù\œ›Ü‘\œ›ÜŠWBˆÖÙ\œ›ÜŠ™\XØ]KX˜XÚÙ[™ˆHÙ][™XYHÛÈØ˜XÚÙ[™ßHŠWBœXˆİXİ\XØ]Q[™Ú[™HÂˆËËÈH˜XÚÙ[™YHÙ]ÛË‚ˆXˆ˜XÚÙ[™ˆ˜XÚÙ[™YŸB‚š[\\XØ]Q[™Ú[™HÂˆËËÈH™Y\Ø[	ÜÈØ][ÙÈÛÙK‚ˆXˆÛÛœİ›ˆØ][Ù×ØÛÙJ	œÙ[ŠHOˆØ][ÙĞÛÙHÂˆØ][ÙĞÛÙN›™]Êš[˜[YØØ\Xš[]H‹™\XØ]KX˜XÚÙ[™ŠBˆBŸB‚‹ËËÈH[™Ú[™\È[˜[^™XX^H[‹][ÜİÛ™H\ˆ˜XÚÙ[™YÛÈB‹ËËÈØ[™Y]H˜[Y\È][ÜİÛ™H[™Ú[™H
+”‹LJK‚ˆÖÙ\š]™JÛÛ™KXYËY˜][
+WBœXˆİXİ[™Ú[™\ÈÂˆ[™Ú[™\Îˆ™XÏ[™Ú[™O‹ˆËËÈH[‰ÜÈ›İšY\ˆÜ[ÛœÈ
+”‹NM
+KÚXÚ]™\H›İšY\ˆ™\]Y\İˆËËÈ\È[ˆÙ[™ÈØ\œšY\Ë‚ˆÜ[ÛœÎˆ›İšY\“Ü[ÛœËŸB‚‹ËËÈÚ]]™\H][HÙˆÛ™H[˜[^™H[ˆ™XYÈÙˆ]ÈXÚØYÙH
+”‹MLÌK‹ËËÈ”‹NM
+NˆHÚXÚÙYXÚØYÙK[™H[Ù[XÚXÚÈ[œ]H[ˆZ[Â‹ËËÈÛ˜ÙKÚXÚXXÚ][IÜÈ[Ù[Ş\İ[H™XYÈ[œİXYÙˆZ[[™È]ÈİÛ‹‚ˆÖÙ\š]™JÛÛ™JWBœXˆİXİ[’[œ]	ØOˆÂˆËËÈHÚXÚÙYXÚØYÙHH[ˆ[˜[^™\Ë‚ˆXˆXÚØYÙNˆ	‰ØHœÛÜXÚØYÙNÚXÚÙYXÚØYÙKˆËËÈH[Ù[XÚXÚÈ[œ]]™\H][IÜÈ[Ù[Ş\İ[H™XYË‚ˆXˆ[Ù[ˆœÛÙ]˜[œÚ[][][Û›[Ù[“[Ù[ÚXÚÒ[œ]	ØO‹ˆËËÈØ[\‹\Ù[XİY[˜İ[Ûˆ[›ØØ][ÛˆY[]H\ÙYH[˜[^™\‹YÙ[™\˜]YˆËËÈ[˜İ[Û‹]\™Ù]™\^H™\]Y\İÈ
+”Ó”‹MŒŒ
+K‚ˆXˆ[›ØØ][ÛˆÜ[Ûš[[Y[ÜÙ[X[X×İ˜[YN˜[YWÜ]’[›ØØ][Û‘Øİ[Y[™Y‹ˆËËÈØ[\‹\Ù[XİYÛİ\˜ÙHØœÙ\˜][ÛˆY[]H›Üˆ[˜İ[Û‹]\™Ù]™\^K‚ˆXˆÛİ\˜ÙWÛØœÙ\˜][ÛˆÜ[ÛœÛÜÙ[X[XÜÎ›[Ù[›ØœÙ\˜][Û‘Øİ[Y[™Y‹ŸB‚š[\	ØOˆ[’[œ]	ØOˆÂˆËËÈHÛİ\˜ÙH›İ]IÜÈ[ˆ[œ]
+”‹MLÌJNˆHXÚØYÙH[™H[œ]ˆËËÈ™XYœ›ÛH]ÈÚXÚÙYÜ˜\‚ˆXˆ›ˆÛİ\˜ÙJXÚØYÙNˆ	‰ØHœÛÜXÚØYÙNÚXÚÙYXÚØYÙJHOˆÙ[ˆÂˆÙ[ˆÂˆXÚØYÙKˆ[Ù[ˆœÛÙ]˜[œÚ[][][Û›[Ù[“[Ù[ÚXÚÒ[œ]œÛİ\˜ÙJXÚØYÙJKˆ[›ØØ][Ûˆ›Û™KˆÛİ\˜ÙWÛØœÙ\˜][Ûˆ›Û™KˆBˆB‚ˆËËÈš[™HØ[\‹\Ù[XİY[›ØØ][ÛˆY[]HÚ]İ]\š]š[™È]œ›ÛBˆËËÈHXÚØYÙKÛİ\˜ÙHY[]K™\]Y\İYÜˆÛ˜\Úİ‚ˆÖÛ]\İİ\ÙWBˆXˆ›ˆÚ]Ú[›ØØ][ÛŠˆ]]Ù[‹ˆ[›ØØ][Ûˆš[[Y[ÜÙ[X[X×İ˜[YN˜[YWÜ]’[›ØØ][Û‘Øİ[Y[™Y‹ˆ
+HOˆÙ[ˆÂˆÙ[‹š[›ØØ][ÛˆHÛÛYJ[›ØØ][ÛŠNÂˆÙ[‚ˆB‚ˆËËÈš[™HØ[\‹\Ù[XİYÛİ\˜ÙHØœÙ\˜][ÛˆÚ]İ]\š]š[™È]œ›ÛBˆËËÈH[›ØØ][Û‹XÚØYÙKØš™Xİ[š\›Û›Y[Üˆ[˜İ[Ûˆ\™Ù]‚ˆÖÛ]\İİ\ÙWBˆÖÚ[\[Y[Ê‘”‹MŒŒPPËLŒˆŠWBˆXˆ›ˆÚ]ÜÛİ\˜ÙWÛØœÙ\˜][ÛŠˆ]]Ù[‹ˆÛİ\˜ÙWÛØœÙ\˜][ÛˆœÛÜÙ[X[XÜÎ›[Ù[›ØœÙ\˜][Û‘Øİ[Y[™Y‹ˆ
+HOˆÙ[ˆÂˆÙ[‹œÛİ\˜ÙWÛØœÙ\˜][ÛˆHÛÛYJÛİ\˜ÙWÛØœÙ\˜][ÛŠNÂˆÙ[‚ˆBŸB‚‹ËËÈ”‹LLŒ	ÜÈØ[\‹\İ\YYİXš™XİY[X™\œÈİ\ˆ[ˆHÚXÚÙYXÚØYÙK‹ËËÈÛ™H\HÚ]HÚXÚÙ\‰ÜÈ
+TÓLÍLJNˆH›İšY\ˆ[™[˜[^™B‹ËËÈÜ\˜][ÛœÈÛÛXš[™H]Ú]HXÚØYÙH[™Ø[˜[^™S[Z]ØHÈYZ]Û™B‹ËËÈ[Ù[Ş\İ[H™Y›Ü™H[›š[™È[H][K‚œXˆ\ÙHœÛÜ™\^N”İXš™Xİš[™[™ÎÂ‚‹ËËÈH[‹\ÚYHZ[\œÈÙˆHÚXÚÙYİXš™XİˆÛ™HX\[™Èœ›ÛHH[‰ÜÂ‹ËËÈÚ[][][Ûˆ™\]Y\İÈHÚXÚÙ\‰ÜÈZ[‹Y]HİXš™Xİ
+TÓLÍLJK‚œXˆ\ÙHœÛÜ™\^NØÚXÚÙYÜİXš™XİİXš™XİØš[™[™ßNÂ‚‹ËËÈØÚXÚÙYÜİXš™XİHÙˆH›ÙXÙ\‰ÜÈ[Ù[İXš™XİÚ]]È›ÛÙˆ›İ[™Ë‚œXˆ›ˆÚXÚÙYÛ[Ù[ÜİXš™Xİ	ØOŠˆİXš™Xİˆ	™œÛÙ]˜[›[Ù[ÜİXš™Xİ“[Ù[İXš™Xİ	ØO‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[Ü[ÛœÛÜ™\^NÚXÚÙYİXš™Xİ	ØO‹š[[Y[Ù^Xİ”İÜˆÂˆ]›ÛÙ—Ø›İ[™ÈHİXš™Xİˆœ›ÛÙ—Ø›İ[™Âˆš]\Š
+Bˆ›X\
+›İ[™›İ[™˜ÚXÚÙYØÛÜJ^XË˜›İ[™Ê
+K^XË˜Z[\Š
+JJBˆ˜ÛÛXİ™\İ[™XÏÏ‹ÏŠ
+OÎÂˆÚÊœÛÜ™\^N˜ÚXÚÙYÜİXš™Xİ
+ˆ	œİXš™XİœÚ[][][Û‹ˆ›ÛÙ—Ø›İ[™Ëˆ
+JBŸB‚‹ËËÈHš[™[™ÈÙˆXXÚÙˆİXš™XİØ[ˆÜ™\ˆÚ]H›ÙXİÛÜİ\™B‹ËËÈ™\]Y\İØ\œšY\È\ˆ[X\È
+”‹LLLH“›È›ÙXÙ\ˆØš™XİÈŠK‚œXˆ›ˆİXš™XİØš[™[™ÜÏ	ØOŠˆİXš™XİÎˆ	–ÙœÛÙ]˜[›[Ù[ÜİXš™Xİ“[Ù[İXš™Xİ	ØO—KŠHOˆ™XÏİXš™Xİš[™[™Ï	ØOˆÂˆİXš™XİÂˆš]\Š
+Bˆ›X\
+İXš™XİİXš™XİØš[™[™Ê	œİXš™XİœÚ[][][ÛŠJBˆ˜ÛÛXİ
+
+BŸB‚‹ËËÈÛÜH™\^HØİ[Y[]\È[™\ˆHÜšYÚ[˜][™È™\]Y\İ	ÜÈİÜ˜YÙHİÛ™\‹‚‹ËËÈ]\È\™HÛÜYY^XİH[ˆHÜ™\ˆHİ\YY]\˜]ÜˆZY[È[K‚‹ËËÂ‹ËËÈÈ\œ›ÜœÂ‹ËËÈ™]\›œÈHXİX[İÜHÚXÚÙY\Ú^™Hİ™\™›İËÜˆHÜİ[ØØ][Ûˆ˜Z[\™K‚ˆÖÚ[\[Y[Ê‘”‹LLPPËLŒŠWBœXˆ›ˆÛÜWÜ™\^WÙØİ[Y[Ï	ØOŠˆØİ[Y[Îˆ[\[Ò]\˜]Ü][HH	‰ØHİNO‹ˆİˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[
+™XÏ™XÏN‹š[[Y[Ù^Xİ”İÜ˜YÙSX\ÙJKœÛÜ™\^N”™\^T™Y\Ø[ˆÂˆ]]]İ]]H™XÎ›™]Ê
+NÂˆ]]]İÜ˜YÙHHİˆ˜Z[\Š
+Bˆœ™\Ù\™J
+Bˆ›X\Ù\œŠœÛÜ™\^N”™\^T™Y\Ø[•˜[YSX]\šX[^˜][ÛŠOÎÂˆ›Üˆ]\È[ˆØİ[Y[ÈÂˆ\[™Ü™\^WÙØİ[Y[
+	›]]İ]]]\Ë	›]]İÜ˜YÙKİ
+OÎÂˆBˆÚÊ
+İ]]İÜ˜YÙJJBŸB‚™›ˆ™\Ù\™WÜ™\^WÜÛİ
+ˆİ]]ˆ	›]]™XÏ™XÏN‹ˆ[š]X[^™Yˆ\Ú^™KˆİÜ˜YÙNˆ	›]]š[[Y[Ù^Xİ”İÜ˜YÙSX\ÙKˆİˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[
+
+KœÛÜ™\^N”™\^T™Y\Ø[ˆÂˆ\ÙHœÛÜ™\^N”™\^T™Y\Ø[Âˆ]™\]Y\İYHİ]]ˆ›[Š
+Bˆ˜ÚXÚÙYØY
+JBˆ˜[™İ[Š[Ÿ[‹˜ÚXÚÙYÛ][
+İ›Y[NœÚ^™WÛÙ™XÏNŠ
+JJBˆ›Ú×ÛÜŠ™\^T™Y\Ø[”™\^SX]\šX[^˜][Û”™\Ù\˜][Û”Ú^™Sİ™\™›İÊOÎÂˆİ˜›İ[™Ê
+BˆœÛ
+
+Bˆ›X\Ù\œŠ™\^T™Y\Ø[•˜[YSX]\šX[^˜][ÛŠOÎÂˆ]™\Ù\™YHİÜ˜YÙBˆ˜]\Ê
+Bˆ˜ÚXÚÙYØY
+š[[Y[Ù^Xİ›[™İØ[[İ[
+[š]X[^™Y
+JBˆ›Ú×ÛÜŠ™\^T™Y\Ø[”™\^SX]\šX[^˜][Û”™\Ù\˜][Û”Ú^™Sİ™\™›İÊOÎÂˆİÜ˜YÙBˆœ™\Ú^™J™\Ù\™Y
+Bˆ›X\Ù\œŠ™\^T™Y\Ø[•˜[YSX]\šX[^˜][ÛŠOÎÂˆİ]]ˆWÜ™\Ù\™WÙ^Xİ
+JBˆ›X\Ù\œŠß™\^T™Y\Ø[”™\^SX]\šX[^˜][Û’Üİ[ØØ][Û‘˜Z[YÈ™\]Y\İYJBŸB‚™›ˆ\[™Ü™\^WÙØİ[Y[
+ˆİ]]ˆ	›]]™XÏ™XÏN‹ˆ]\Îˆ	–İNKˆİÜ˜YÙNˆ	›]]š[[Y[Ù^Xİ”İÜ˜YÙSX\ÙKˆİˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[
+
+KœÛÜ™\^N”™\^T™Y\Ø[ˆÂˆ\ÙHœÛÜ™\^N”™\^T™Y\Ø[Âˆ][š]X[^™YHİ›Y[NœÚ^™WÛÙ™XÏNŠ
+Bˆ˜ÚXÚÙYØY
+]\Ë›[Š
+JBˆ›Ú×ÛÜŠ™\^T™Y\Ø[”™\^SX]\šX[^˜][Û”™\Ù\˜][Û”Ú^™Sİ™\™›İÊOÎÂˆ™\Ù\™WÜ™\^WÜÛİ
+İ]][š]X[^™YİÜ˜YÙKİ
+OÎÂˆ]]]Øİ[Y[H™XÎ›™]Ê
+NÂˆØİ[Y[WÜ™\Ù\™WÙ^Xİ
+]\Ë›[Š
+JK›X\Ù\œŠßÂˆ™\^T™Y\Ø[”™\^SX]\šX[^˜][Û’Üİ[ØØ][Û‘˜Z[YÂˆ™\]Y\İYˆ]\Ë›[Š
+KˆBˆJOÎÂˆØİ[Y[™^[™Ùœ›ÛWÜÛXÙJ]\ÊNÂˆİ]]œ\Ú
+Øİ[Y[
+NÂˆÚÊ
+
+JBŸB‚œİXİœÛÛ]PÛİ[\	ØOˆÂˆ]\Îˆ\Ú^™Kˆ›İ[™Îˆ	‰ØHš[[Y[Ù^Xİ›İ[™ËˆİÜˆÜ[Ûš[[Y[Ù^Xİ”İÜ‹ŸB‚š[\İš[Î•Üš]H›ÜˆœÛÛ]PÛİ[\	×ÏˆÂˆ›ˆÜš]J	›]]Ù[‹Y™™\ˆ	–İNJHOˆİš[Î”™\İ[\Ú^™OˆÂˆYˆ]\œŠİÜ
+HHÙ[‹˜›İ[™ËœÛ
+
+HÂˆÙ[‹œİÜHÛÛYJİÜ
+NÂˆ™]\›ˆ\œŠİš[Î‘\œ›Ü›İ\Šœ™\^HØİ[Y[YX\İ\™[Y[İÜYŠJNÂˆBˆÙ[‹˜]\ÈHÙ[‚ˆ˜]\Âˆ˜ÚXÚÙYØY
+Y™™\‹›[Š
+JBˆ›Ú×ÛÜ—Ù[ÙJİš[Î‘\œ›Ü›İ\ŠœÙ\šX[^™Y”ÓÓˆ[™İİ™\™›İÙY\Ú^™HŠJOÎÂˆÚÊY™™\‹›[Š
+JBˆB‚ˆ›ˆ›\Ú
+	›]]Ù[ŠHOˆİš[Î”™\İ[
+
+OˆÂˆÚÊ
+
+JBˆBŸB‚™›ˆÙ\šX[^™YÚœÛÛ—Û[Šˆ˜[YNˆ	œÙ\™WÚœÛÛ•˜[YKˆ›İ[™Îˆ	™š[[Y[Ù^Xİ›İ[™ËŠHOˆ™\İ[\Ú^™KœÛÜ™\^N”™\^T™Y\Ø[ˆÂˆ]]]Ûİ[\ˆHœÛÛ]PÛİ[\ˆÂˆ]\Îˆˆ›İ[™ËˆİÜˆ›Û™KˆNÂˆ][˜ÛÙYHÙ\™WÚœÛÛ×İÜš]\Š	›]]Ûİ[\‹˜[YJNÂˆYˆ]ÛÛYJİÜ
+HHÛİ[\‹œİÜÂˆ™]\›ˆ\œŠœÛÜ™\^N”™\^T™Y\Ø[•˜[YSX]\šX[^˜][ÛŠİÜ
+JNÂˆBˆ[˜ÛÙY›X\Ù\œŠßœÛÜ™\^N”™\^T™Y\Ø[”™\^SX]\šX[^˜][Û”™\Ù\˜][Û”Ú^™Sİ™\™›İÊOÎÂˆÚÊÛİ[\‹˜]\ÊBŸB‚™›ˆ™\^WÙØİ[Y[Êˆš[™[™Îˆ	”İXš™Xİš[™[™Ï	×Ï‹ˆİˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[
+™XÏ™XÏN‹š[[Y[Ù^Xİ”İÜ˜YÙSX\ÙJKœÛÜ™\^N”™\^T™Y\Ø[ˆÂˆ]]]İ]]H™XÎ›™]Ê
+NÂˆ]]]İÜ˜YÙHHİˆ˜Z[\Š
+Bˆœ™\Ù\™J
+Bˆ›X\Ù\œŠœÛÜ™\^N”™\^T™Y\Ø[•˜[YSX]\šX[^˜][ÛŠOÎÂˆ›ÜˆØİ[Y[[ˆš[™[™ËœXÚØYÙ\Ë˜[Y\Ê
+HÂˆ]]WÛ[ˆHÙ\šX[^™YÚœÛÛ—Û[ŠØİ[Y[™YJ
+Kİ˜›İ[™Ê
+JOÎÂˆ][š]X[^™YHİ›Y[NœÚ^™WÛÙ™XÏNŠ
+Bˆ˜ÚXÚÙYØY
+]WÛ[ŠBˆ›Ú×ÛÜŠœÛÜ™\^N”™\^T™Y\Ø[”™\^SX]\šX[^˜][Û”™\Ù\˜][Û”Ú^™Sİ™\™›İÊOÎÂˆ™\Ù\™WÜ™\^WÜÛİ
+	›]]İ]][š]X[^™Y	›]]İÜ˜YÙKİ
+OÎÂˆ]]]]\ÈH™XÎ›™]Ê
+NÂˆ]\ËWÜ™\Ù\™WÙ^Xİ
+]WÛ[ŠK›X\Ù\œŠßÂˆœÛÜ™\^N”™\^T™Y\Ø[”™\^SX]\šX[^˜][Û’Üİ[ØØ][Û‘˜Z[YÂˆ™\]Y\İYˆ]WÛ[‹ˆBˆJOÎÂˆÙ\™WÚœÛÛ×İÜš]\Š	›]]]\ËØİ[Y[™YJ
+JBˆ™^Xİ
+˜H”ÓÓˆ˜[YHÙ\šX[^™\È[È]ÈYZ]Y]HY™™\ˆŠNÂˆİ]]œ\Ú
+]\ÊNÂˆBˆ›Üˆ]\È[ˆš[™[™ËœÛ˜\ÚİË˜[Y\Ê
+HÂˆYˆYØİ[Y[™Y™™XİÙXÚ\Ú[Ûš\×Ü™XÙZ\
+]\ÊBˆ›X\Ù\œŠØİ[Y[™Y™™XİÙXÚ\Ú[Û”™XÙZ\\œ›Üš[×Ü™\^WÙ\œ›ÜŠOÂˆÂˆ\[™Ü™\^WÙØİ[Y[
+	›]]İ]]]\Ë	›]]İÜ˜YÙKİ
+OÎÂˆBˆBˆÚÊ
+İ]]İÜ˜YÙJJBŸB‚‹ËËÈ[Ù[›İ[™È™XÛÜ™Y\È^Xİ”‹LÌÌHXØÛİ[[™ÈÛİ[Ëˆ\È[˜ÛY\Â‹ËËÈHÜ[ÙZ[[™È™XØ]\ÙHS‹LH™\ÜÈHİ\YY]HÛİ[‚˜ÛÛœİSÑSĞÒPÒ×ĞÓÕS•ÎˆÔÙ][™ÎÈLWHHÂˆÙ][™Î“[Ù[ÚXÚÓX^İ]\ËˆÙ][™Î“[Ù[ÚXÚÓX^˜[œÚ][ÛœËˆÙ][™Î“[Ù[ÚXÚÓX^]]ÛX]Û”İ]\ËˆÙ][™Î“[Ù[ÚXÚÕÚ]™\ÜÔØ[\\ËˆÙ][™Î“[Ù[ÚXÚÓX^Ø[Ôİ\ËˆÙ][™Î“[Ù[ÚXÚÓX^Ú]™\ÜÔÙ]ˆÙ][™Î“[Ù[ÚXÚÓX^™[][Û•\\ËˆÙ][™Î“[Ù[ÚXÚÓX^]™R[œİ[˜Ù\ËˆÙ][™Î“[Ù[ÚXÚÓX^İÜ™PY™™\‹ˆÙ][™Î“[Ù[ÚXÚÓX^Y\ÜØYÙ\ËˆÙ][™Î“[Ù[ÚXÚÔÜ[Y[[ÜPÙZ[[™Ğ]\Ë—NÂ‚‹ËËÈH[˜[\Ú\ËZ][H[™Ú[™HÙ][™ÜÈHØ[\ˆØ[ˆ\ÜÈÈ[˜[^™X[™Â‹ËËÈ[Ûš]Ü˜™\ÚYH›İ]Y][\Ø]H][HY\\œÈ[™›Ü˜ÙH
+”‹LMB‹ËËÈ“Y™XŞXÛHØ[\‹[[Z]Ûİ™\˜YÙHŠKˆHÙ][™È›Ú[œÈ\È\İÚ[ˆ]Â‹ËËÈ[™Ú[™H™XYÈHØ[\‰ÜÈ›İ[™ˆÙ\YšXØ]WØÚXÚË›X^Ü˜[šØ\ÈHÛ™B‹ËËÈ^Ù\[Ûˆ]\ÈXØÙ\Y[™Ø\œšYY[ˆØ[™Ú[™P›İ[™ØK]›È[™Ú[™B‹ËËÈ[ˆ\È™\ÜÚ]ÜH™XYÈ]Y]
+”‹LMHİ]\ÈÛ›H]]\ÈØ\œšYY
+K‚‹ËËÈ[—ÜÙX\˜ÚŠ˜\È™]™\ˆ\İYˆ™Z]\ˆÜ\˜][Ûˆ^Xİ]\È]‚œXˆÛÛœİS‘ÒS‘WÔÑUS‘ÔÎˆÔÙ][™ÎÈMHHÂˆ]]]Ù][™ÜÈHÔÙ][™Î’Y[]R[œ]]\ÎÈMNÂˆÙ][™ÜÖÌWHHÙ][™Î‘^[œÚ[Û“X^Ø[™Y]\ÎÂˆ]
+Ë[™Ú[™\ÊHHÙ][™ÜËœÜ]Ø]Û]]
+ŠNÂˆ]
+Ûİ[Ëİ\ŠHH[™Ú[™\ËœÜ]Ø]Û]]
+SÑSĞÒPÒ×ĞÓÕS•Ë›[Š
+JNÂˆÛİ[Ë˜ÛÜWÙœ›ÛWÜÛXÙJ	“SÑSĞÒPÒ×ĞÓÕS•ÊNÂˆİ\‹˜ÛÜWÙœ›ÛWÜÛXÙJ	–ÂˆÙ][™Î’XœšYX^ÛÛ™\”İ\ËˆÙ][™Î’XœšYX^ÛÛ™\•[YKˆÙ][™Î”Û]X^ÛÛ™\”İ\ËˆÙ][™Î”Û]X^ÛÛ™\•[YKˆÙ][™ÎÙ\YšXØ]PÚXÚÓX^Ù\YšXØ]QYÙ\ËˆÙ][™ÎÙ\YšXØ]PÚXÚÓX^Ù\YšXØ]P]\ËˆÙ][™ÎÙ\YšXØ]PÚXÚÓX^ÛÜšÚ[™Ğ]\ËˆÙ][™Î”Û][˜ÛÙ[™ÓX^ÛÛœİ[ËˆÙ][™Î”Û][˜ÛÙ[™ÓX^\XØ][ÛœËˆÙ][™Î”Û][˜ÛÙ[™ÓX^[Ûš]Ü]Û\ËˆÙ][™Î”Û][˜ÛÙ[™ÓX^[Ûš]Ü”İ]\ËˆÙ][™Î”Û][˜ÛÙ[™ÓX^Ø[™Y]\ËˆÙ][™Î”Û][˜ÛÙ[™ÓX^ØÜš\]\ËˆÙ][™Î–›Û™PÚXÚÓX^Ş[X›ÛXÔİ]\ËˆÙ][™Î–›Û™PÚXÚÓX^Ş[X›ÛXÕ˜[œÚ][ÛœËˆÙ][™Î–›Û™PÚXÚÓX^]]ÛX]Û”İ]\ËˆÙ][™Î–›Û™PÚXÚÓX^›Û™P]\ËˆÙ][™Î–›Û™PÚXÚÓX^ÚXÚÕÛÜšËˆÙ][™Î•\ÚÔ›ÙXİX^ÛÜšËˆÙ][™Î[˜[\Ú\Ô™]Z[™Y]\ËˆÙ][™Î[˜[\Ú\ÔXÚÚ[™ÕÛÜšÜÜXÙP]\ËˆÙ][™Î”Ú[][][Û“X^İ\ËˆÙ][™Î”ØÚY[SX^[X[™Ú[ËˆÙ][™Î‘^Xİ›Ø“X^İ]\ËˆÙ][™Î‘^Xİ›Ø“X^˜[œÚ][ÛœËˆÙ][™Î‘^Xİ›Ø“X^]]ÛX]Û”İ]\ËˆÙ][™Î‘^Xİ›Ø“X^]\˜][ÛœËˆÙ][™Î‘^Xİ›Ø”™XÚ\Ú[Ûš]ËˆÙ][™Î‘^Xİ›Ø“X^™XÚ\Ú[Ûš]ËˆÙ][™Î‘^Xİ›Ø“X^˜][Û˜[š]ËˆÙ][™Î‘^Xİ›Ø“X^ÛXŞR]\˜][ÛœËˆÙ][™Î‘^Xİ›Ø“X^Ú]™\ÜÔ]ËˆÙ][™Î‘^Xİ›Ø“X^İ]QYÙUš\Ú]ËˆÙ][™Î‘^Xİ›Ø“X^ÛØÚÜËˆÙ][™Î‘^Xİ›Ø“X^ÛØÚÔØØ[KˆÙ][™Î‘^Xİ›Ø“X^ÛØÚĞØ\ˆÙ][™Î”İ]\İXØ[X^Ø[\\ËˆÙ][™Î”İ]\İXØ[X^˜]ÜËˆÙ][™Î”İ]\İXØ[X^ŞXÛTİ\ËˆÙ][™Î”İ]\İXØ[X^Ø[\Tİ\ËˆÙ][™ÎÙ\YšXØ]PÚXÚÓX^˜[šËˆJNÂˆÙ][™ÜÂŸNÂ‚‹ËËÈH[™Ú[™HÙ][™ÜÈHØ[\ˆÙ]›ÜˆÛ™H[ˆH›İ[™\È™\Ù[Û›B‹ËËÈÚ[ˆHØ[\ˆ˜[YY]ÛÈ[ˆ][H]İ]\ÈHØ[YH[Z][ˆ]ÈİÛ‚‹ËËÈ[Z]ØY[X™\ˆ\È™Y\ÙY˜]\ˆ[ˆÚ[[Hİ™\œšY[ˆ
+”‹LMB‹ËËÈØ[\ˆ[Z]È[™][H[Z]ÈŠK‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆİXİ[™Ú[™P›İ[™ÈÂˆ˜[Y\ÎˆÓÜ[ÛMÈS‘ÒS‘WÔÑUS‘ÔË›[Š
+WKŸB‚š[\Y˜][›Üˆ[™Ú[™P›İ[™ÈÂˆ›ˆY˜][
+
+HOˆÙ[ˆÂˆÙ[ˆÂˆ˜[Y\ÎˆÓ›Û™NÈS‘ÒS‘WÔÑUS‘ÔË›[Š
+WKˆBˆBŸB‚š[\[™Ú[™P›İ[™ÈÂˆ›ˆ[™^
+Ù][™ÎˆÙ][™ÊHOˆÜ[Û\Ú^™OˆÂˆS‘ÒS‘WÔÑUS‘ÔËš]\Š
+KœÜÚ][ÛŠ[™Ú[™_
+™[™Ú[™HOHÙ][™ÊBˆB‚ˆËËÈHØ[\‰ÜÈ›İ[™›ÜˆÙ][™ØÚ[ˆ]Ù]Û™K‚ˆÖÛ]\İİ\ÙWBˆXˆ›ˆÙ]
+	œÙ[‹Ù][™ÎˆÙ][™ÊHOˆÜ[ÛMˆÂˆÙ[š[™^
+Ù][™ÊK˜[™İ[Š[™^Ù[‹˜[Y\ÖÚ[™^JBˆB‚ˆËËÈHØ[\‰ÜÈÜ[Û˜[Ø\XÚ]H›ÜˆH\Y[Ù[›ÙXİÛÜšÜÜXÙK‚ˆÖÛ]\İİ\ÙWBˆÖÚ[\[Y[Ê‘”‹LMKPPËNˆŠWBˆXˆ›ˆXÚÚ[™×İÛÜšÜÜXÙWØ]\Ê	œÙ[ŠHOˆÜ[ÛMˆÂˆÙ[‹™Ù]
+Ù][™Î[˜[\Ú\ÔXÚÚ[™ÕÛÜšÜÜXÙP]\ÊBˆB‚ˆËËÈHX›\ÚY˜]]™H^Xİ][ÛˆY˜][È]H[˜[\Ú\È›İ[™\K‚ˆËËÂˆËËÈ[ˆ^XÚ]İ™\œšYH™\]Z\™\ÈHÙX\˜Ú][™›Ü˜Ù\È\ÙHØ\XÚ]Y\Ë‚ˆÖÛ]\İİ\ÙWBˆÖÚ[\[Y[Ê‘”‹LMKPPËNÈŠWBˆXˆ›ˆ˜]]™WÙ^Xİ][Û—Û[Z]Êˆ	œÙ[‹ˆ
+HOˆœÛÙ›İ[™][Û›˜]]™WÙ^Xİ][Û—Û[Z]Î“˜]]™Q^Xİ][Û“[Z]ÕŒHÂˆœÛÙ›İ[™][Û›˜]]™WÙ^Xİ][Û—Û[Z]Î“˜]]™Q^Xİ][Û“[Z]ÕŒN™Y˜][
+
+BˆB‚ˆËËÈHØ[\‰ÜÈYZ]YÛÛ™\ˆ›İ[™Èİ™\ˆH^\İ[™È”‹LÌMHY˜][Ë‚ˆÖÚ[\[Y[Ê‘”‹LÌMKPPËMˆŠWBˆXŠÜ˜]JH›ˆÛ]Ü[—Û[Z]Ê	œÙ[ŠHOˆœÛÜ™\^N”Û][“[Z]ÈÂˆ]Y˜][ÈHœÛÜ™\^N”Û][“[Z]Î™Y˜][
+
+NÂˆœÛÜ™\^N”Û][“[Z]ÈÂˆX^ÜÛÛ™\—Üİ\ÎˆÙ[‚ˆ™Ù]
+Ù][™Î”Û]X^ÛÛ™\”İ\ÊBˆ[Ü˜\ÛÜŠY˜][Ë›X^ÜÛÛ™\—Üİ\ÊKˆX^ÜÛÛ™\—İ[YNˆÙ[‚ˆ™Ù]
+Ù][™Î”Û]X^ÛÛ™\•[YJBˆ[Ü˜\ÛÜŠY˜][Ë›X^ÜÛÛ™\—İ[YJKˆBˆB‚ˆËËÈ™XÛÜ™HØ[\‰ÜÈ›İ[™›ÜˆÙ][™ØÈ˜[ÙXÚ[ˆÙ][™Ø\ÂˆËËÈ›È[™Ú[™HÙ][™Ë‚ˆXˆ›ˆÙ]
+	›]]Ù[‹Ù][™ÎˆÙ][™Ë›İ[™ˆM
+HOˆ›ÛÛÂˆX]ÚÙ[š[™^
+Ù][™ÊHÂˆÛÛYJ[™^
+HOˆÂˆÙ[‹˜[Y\ÖÚ[™^HHÛÛYJ›İ[™
+NÂˆYBˆBˆ›Û™HOˆ˜[ÙKˆBˆB‚ˆËËÈÚ]\ˆHØ[\ˆÙ]›È[™Ú[™HÙ][™Ë‚ˆÖÛ]\İİ\ÙWBˆXˆ›ˆ\×Ù[\J	œÙ[ŠHOˆ›ÛÛÂˆÙ[‹˜[Y\Ëš]\Š
+K˜[
+Ü[Ûš\×Û›Û™JBˆB‚ˆËËÈHš\œİ][H]İ]\Ë[ˆ]ÈİÛˆY[X™\œËH[Z]HØ[\ˆ[ÛÂˆËËÈÙ]
+”‹LMHØ[\ˆ[Z]È[™][H[Z]ÈŠNˆ]È™\]Y\İÜÚ][Ûˆ[™ˆËËÈHÙ][™Ëˆ›È[ˆ\[™ÈÛˆÚXÚÙˆHÛÈ›İ[™ÈÚ[œË‚ˆÖÛ]\İİ\ÙWBˆXˆ›ˆÛÛ™›Xİ
+	œÙ[‹][\Îˆ	–ÙØİ[Y[’][TÙ[Xİ[Û—JHOˆÜ[Û
+\Ú^™KÙ][™ÊOˆÂˆ][\Ëš]\Š
+K™[[Y\˜]J
+K™š[™ÛX\
+
+ÜÚ][Û‹][J_ÂˆÙ[‹œİ]Y
+][JBˆš[×Ú]\Š
+Bˆ™š[™
+Ù][™ßÙ[‹™Ù]
+
+œÙ][™ÊKš\×ÜÛÛYJ
+JBˆ›X\
+Ù][™ß
+ÜÚ][Û‹Ù][™ÊJBˆJBˆB‚ˆËËÈ”‹LMHØ[\ˆ[Z]È[™][H[Z]Èˆİ™\ˆH[‰ÜÈ™\ÛÛ™Y][\ËˆËËÈÚ\™YHHÛİ\˜ÙH[™XÚØYÙH›İ]\Îˆ[ˆ][H]İ]\ÈH›İ[™ˆËËÈHØ[\ˆ[ÛÈÙ][ˆ[HÙˆ]ÈY[X™\œË[™HØ[\ˆ›İ[™›ÂˆËËÈXœšYYÙ]Ø[ˆØ\œKXXÚ™Y\ÙHH[‹ˆ[YY\ÈÚ]\ˆBˆËËÈ][Hİ™\ˆHÛZ[H™XYÈH[YY[Ù[‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈØ[˜[^™T™Y\Ø[‘[™Ú[™PÛÛ™›XİKØ[˜[^™T™Y\Ø[Ø[\›İ[™KÜ‚ˆËËÈØ[˜[^™T™Y\Ø[”›İØÛÛÙ[Xİ[Û˜H›Üˆ[ˆ[˜ÛÛ\]HØ›YØ][ÛˆØØ[‹‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËLH‹‘”‹LMKPPËMHŠWBˆÖÚ[\[Y[Ê‘”‹LŒPPËNHŠWBˆXˆ›ˆYZ]Ú][\Êˆ	œÙ[‹ˆÙ[Xİ[ÛœÎˆ	–ÙØİ[Y[’][TÙ[Xİ[Û—Kˆ™\ÛÛ™Yˆ	–ÙØİ[Y[”™\ÛÛ™Y][WKˆ[YYˆ[\›Š	“ØØİ\œ™[˜ÙRÙ^JHOˆ›ÛÛˆ
+HOˆ™\İ[
+
+K[˜[^™T™Y\Ø[ˆÂˆÙ[‹˜YZ]Ø›İ[™Ê
+OÎÂˆ›Üˆ][H[ˆ™\ÛÛ™YÂˆYˆ]Øİ[Y[”™\ÛÛ™Y][N”Ù[Xİ[Û”İÜY
+İÜ›İ[™
+HH][HÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[”›İØÛÛÙ[Xİ[ÛˆÂˆİÜˆİÜ˜ÛÛ™J
+Kˆ›İ[™ˆ
+˜›İ[™ˆJNÂˆBˆBˆYˆ]ÛÛYJ
+ÜÚ][Û‹Ù][™ÊJHHÙ[‚ˆ˜ÛÛ™›Xİ
+Ù[Xİ[ÛœÊBˆ›Ü—Ù[ÙJÙ[‹œ™\ÛÛ™YØÛÛ™›Xİ
+Ù[Xİ[ÛœË™\ÛÛ™Y[YY
+JBˆÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[‘[™Ú[™PÛÛ™›XİÈÜÚ][Û‹Ù][™ÈJNÂˆBˆÚÊ
+
+JBˆB‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMÌHŠWBˆ›ˆYZ]Ü™\ÛÛ™YÜÜ[
+ˆ	œÙ[‹ˆ™\ÛÛ™Yˆ	–ÙØİ[Y[”™\ÛÛ™Y][WKˆ[˜\šX[ˆ[\›Š	“ØØİ\œ™[˜ÙRÙ^JHOˆ›ÛÛˆ
+HOˆ™\İ[
+
+K[˜[^™T™Y\Ø[ˆÂˆÙ[‹˜YZ]ÜÜ[
+ˆ™\ÛÛ™Yš]\Š
+K™š[\—ÛX\
+™\ÛÛ™YX]Ú™\ÛÛ™YÂˆØİ[Y[”™\ÛÛ™Y][NÛZ[JÛZ[JHYˆXÛZ[K[œ›İ]YOˆÛÛYJ
+ˆ	˜ÛZ[Kš][KˆÛZ[Kš][K˜Ø[™Y]\Ë˜\×ÜÛXÙJ
+KˆXÛZ[KœİXš™Xİš[š]X[Üİ]\Ëš\×Ù[\J
+Kˆ
+JKˆÈOˆ›Û™KˆJKˆ[˜\šX[ˆ
+BˆB‚ˆËËÈHØ[\ˆÙZ[[™È™YYÈ]X\İÛ™HÙX\˜ÚˆH™\ÛÛ™YØ[™Y]\ÂˆËËÈ[™XYH™Y›XİH[Z[™È[™[˜\šX[YH[\ËˆH™XÛÜ™[™ÈÚXÚÜÂˆËËÈHİ\YY\İÜK]™[ˆÚ[ˆ]\ÈHØ[YH›İØÛÛš[™[™Ë‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMÌHŠWBˆ›ˆYZ]ÜÜ[	ØOŠˆ	œÙ[‹ˆ]]][\Îˆ[\]\˜]Ü][HH
+	‰ØHÛZ[R][K	‰ØHĞØ[™Y]WK›ÛÛ
+O‹ˆ[˜\šX[ˆ[\›Š	“ØØİ\œ™[˜ÙRÙ^JHOˆ›ÛÛˆ
+HOˆ™\İ[
+
+K[˜[^™T™Y\Ø[ˆÂˆYˆÙ[‚ˆ™Ù]
+Ù][™Î“[Ù[ÚXÚÔÜ[Y[[ÜPÙZ[[™Ğ]\ÊBˆš\×Û›Û™J
+BˆÂˆ™]\›ˆÚÊ
+
+JNÂˆBˆYˆ][\Ë˜[J
+][KØ[™Y]\Ë[Ù[
+_ÂˆØ[™Y]\Ëš]\Š
+K˜[JØ[™Y]_ÂˆÙ[œİ]WÜÙX\˜Ú
+][KØ[™Y]KÛZ[_[Ù[	‰ˆ[˜\šX[
+ÛZ[JJBˆJBˆJHÂˆÚÊ
+
+JBˆH[ÙHÂˆ\œŠ[˜[^™T™Y\Ø[•[œİ\ÜYÜ[
+BˆBˆB‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMÌH‹‘”ÜXËQ”‹LÌÌKPPËMÍHŠWBˆ›ˆİ]WÜÙX\˜Ú
+ˆ][Nˆ	ÛZ[R][KˆØ[™Y]Nˆ	Ø[™Y]Kˆ[˜\šX[ˆ[\›Š	“ØØİ\œ™[˜ÙRÙ^JHOˆ›ÛÛˆ
+HOˆ›ÛÛÂˆ\ÙHœÛÜ›İ]Nœ™\]Y\İ’][RÚ[™Âˆ]˜XÚÙ[™HX]Ú
+][KšÚ[™	š][K™›Ü›JHÂˆ
+Ø\Xš[]N‘ÛØ˜[ÛÛ™›Ü›X[˜ÙKÛÛYJ][Q›Ü›N•[\Ü˜[
+›Ü›JJJBˆYˆ][K›Ü[ÛœËœ™XÛÜ™[™Ëš\×Û›Û™J
+Bˆ	‰ˆX]Ú\ÈJˆ›Ü›Kš][WÚÚ[™ˆ][RÚ[™‘›Ü›][H][RÚ[™‘XYØÚÑœ™YYÛBˆ
+HO‚ˆÂˆÜ˜]Nœ›İØÛÛØ[˜[\Ú\Î›X[šY™\İPÒÑS‘ÒQˆBˆ
+Ø\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[Û‹ÛÛYJ][Q›Ü›N•[\Ü˜[
+›Ü›JJJBˆYˆ›Ü›Kš][WÚÚ[™OH][RÚ[™•[YSØÚÑœ™YYÛHO‚ˆÂˆÜ˜]N›[Ù[ØÚXÚÎ›X[šY™\İPÒÑS‘ÒQˆBˆ
+Ø\Xš[]N“Ü\˜][ÛÛÛ˜XİÊHYˆ[˜\šX[
+	š][K˜ÛZ[JHOˆÂˆÜ˜]N›[Ù[ØÚXÚÎ›X[šY™\İPÒÑS‘ÒQˆBˆÈOˆ™]\›ˆ˜[ÙKˆNÂˆØ[™Y]KšY
+
+K˜\×ÜİŠ
+HOH˜XÚÙ[™ˆB‚ˆÖÚ[\[Y[Ê‘”ÜXËQ”‹LÌÌKPPËMÍHŠWBˆ›ˆÛİ\˜ÙWÚ[˜\šX[
+XÚØYÙNˆ	ÚXÚÙYXÚØYÙKÛZ[Nˆ	“ØØİ\œ™[˜ÙRÙ^JHOˆ›ÛÛÂˆXÚØYÙK˜ÚXÚÙY
+
+Kœİ]WØÛ]\Ù\Ê
+Kš]\Š
+K˜[JÛ]\Ù_ÂˆÛ]\ÙKš\×Ú[˜\šX[
+
+Bˆ	‰ˆÛ]\ÙKšY[]J
+HOHÛZ[K››ÙJ
+Bˆ	‰ˆÛ]\ÙK˜ÛZ[J
+HOHÛZ[K›ÜšYÚ[Š
+BˆJBˆB‚ˆËËÈØ[™Ú[™P›İ[™Î˜YZ]Ú][\ØHİ™\ˆHÛİ\˜ÙHXÚØYÙKÚÜÙH[Ù[ÈØ^BˆËËÈÚXÚÛZ[H\È[YY‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈ\ÈØ[™Ú[™P›İ[™Î˜YZ]Ú][\ØK\ÈØ[˜[^™T™Y\Ø[•[œİ\ÜYÜ[BˆËËÈÚ[ˆHØ[\ˆÙZ[[™È\È›ÈÙX\˜Ú‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMÌHŠWBˆXˆ›ˆYZ]ÜÛİ\˜ÙWÚ][\Êˆ	œÙ[‹ˆXÚØYÙNˆ	ÚXÚÙYXÚØYÙKˆš[™[™Îˆ	”İXš™Xİš[™[™Ï	×Ï‹ˆÙ[Xİ[ÛœÎˆ	–ÙØİ[Y[’][TÙ[Xİ[Û—Kˆ™\ÛÛ™Yˆ	–ÙØİ[Y[”™\ÛÛ™Y][WKˆ
+HOˆ™\İ[
+
+K[˜[^™T™Y\Ø[ˆÂˆÙ[‹˜YZ]Ú][\ÊÙ[Xİ[ÛœË™\ÛÛ™YÛZ[_ÂˆØİ[Y[˜ÛZ[Wİ[YY
+XÚØYÙKÛZ[Kš[™[™ÊBˆJOÎÂˆÙ[‹˜YZ]Ü™\ÛÛ™YÜÜ[
+™\ÛÛ™YÛZ[_Ù[œÛİ\˜ÙWÚ[˜\šX[
+XÚØYÙKÛZ[JJBˆB‚ˆËËÈ™Y\ÙHØ[\ˆ›İ[™Èİ]ÚYHH[Ù[XØÛİ[[™ÈÛİ[ÛXZ[ˆÜ‚ˆËËÈHXœšYYÙ]ÛXZ[ˆ™Y›Ü™H[›š[™È[ˆ][K‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈØ[˜[^™T™Y\Ø[Ø[\›İ[™H˜[Z[™ÈHÙ][™Ë‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMHŠWBˆXˆ›ˆYZ]Ø›İ[™Ê	œÙ[ŠHOˆ™\İ[
+
+K[˜[^™T™Y\Ø[ˆÂˆÙ[‹šXœšYØYÙ]
+œÛÜ™\^N”ÛÛ™\YÙ]™Y˜][
+
+JOÎÂˆÙ[‹˜YZ]ÜÛ]Ø›İ[™Ê
+OÎÂˆËÈ”‹LMIÜÈ[Ù[XÚXÚÈ[™Ú[™H›İÜÈ\™H”‹LÌÌHÛİ[Ëˆ™\Ù\™BˆËÈ™\›ÈÚ]™\ÜÈØ[\\È[™X]™H[œ™[]YM[İØ[˜Ù\È[Û™K‚ˆ›ÜˆÙ][™È[ˆSÑSĞÒPÒ×ĞÓÕS•ÈÂˆ]ÛÛYJ˜[YJHHÙ[‹™Ù]
+Ù][™ÊH[ÙHÂˆÛÛ[YNÂˆNÂˆYˆ
+˜[YHOH	‰ˆÙ][™Ëš\×ÜÜÚ]]™WØÛİ[
+
+JBˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™ĞÛİ[›™]Ê˜[YJKš\×Ù\œŠ
+BˆÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[Ø[\›İ[™ÂˆÙ][™Ëˆ™Y\Ø[ˆœÛÜ™\^NYÙ]™Y\Ø[“İ]Ù‘ÛXZ[ŠÙ][™Ë›˜[YJ
+JKˆJNÂˆBˆBˆÚÊ
+
+JBˆB‚ˆÖÚ[\[Y[Ê‘”‹LÌMKPPËMˆŠWBˆXŠÜ˜]JH›ˆYZ]ÜÛ]Ø›İ[™Ê	œÙ[ŠHOˆ™\İ[
+
+K[˜[^™T™Y\Ø[ˆÂˆ›ÜˆÙ][™È[ˆÔÙ][™Î”Û]X^ÛÛ™\”İ\ËÙ][™Î”Û]X^ÛÛ™\•[YWHÂˆYˆÙ[‹™Ù]
+Ù][™ÊKš\×ÜÛÛYWØ[™
+˜[Y_Âˆ˜[YHOHœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™ĞÛİ[›™]Ê˜[YJKš\×Ù\œŠ
+BˆJHÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[Ø[\›İ[™ÂˆÙ][™Ëˆ™Y\Ø[ˆœÛÜ™\^NYÙ]™Y\Ø[“İ]Ù‘ÛXZ[ŠÙ][™Ë›˜[YJ
+JKˆJNÂˆBˆBˆÚÊ
+
+JBˆB‚ˆËËÈYÙ][™\ˆHØ[\‰ÜÈXœšYŠ˜›İ[™Ë‚ˆ›ˆXœšYØYÙ]
+ˆ	œÙ[‹ˆYÙ]ˆœÛÜ™\^N”ÛÛ™\YÙ]ˆ
+HOˆ™\İ[œÛÜ™\^N”ÛÛ™\YÙ][˜[^™T™Y\Ø[ˆÂˆ][YHHÙ[‹™Ù]
+Ù][™Î’XœšYX^ÛÛ™\•[YJNÂˆ]İ\ÈHÙ[‹™Ù]
+Ù][™Î’XœšYX^ÛÛ™\”İ\ÊNÂˆYÙ][™\—ØØ[\Š[YKİ\ÊK›X\Ù\œŠ™Y\Ø[ÂˆËÈH[YH›İ[™\ÈYZ]Yš\œİ‚ˆ]Ù][™ÈHX]ÚœÛÜ™\^N”ÛÛ™\YÙ]™Y˜][
+
+K[™\—ØØ[\Š[YK›Û™JHÂˆ\œŠÊHOˆÙ][™Î’XœšYX^ÛÛ™\•[YKˆÚÊÊHOˆÙ][™Î’XœšYX^ÛÛ™\”İ\ËˆNÂˆ[˜[^™T™Y\Ø[Ø[\›İ[™ÈÙ][™Ë™Y\Ø[BˆJBˆB‚ˆËËÈØ[™Ú[™P›İ[™Î˜ÛÛ™›XİH›ÜˆH[\Ü˜[Y[X™\œËYÙYİ™\ˆBˆËËÈ™\ÛÛ™Y][\ÎˆÛˆ[ˆ][H]™XYÈH[YY[Ù[[\Ü˜[›[Z]ØˆËËÈİ]\È›Û™WØÚXÚËŠ˜Ù][™ÜÈ
+”‹LŒÎHYÙ]Ûİ\˜Ù\ÈŠK[™Ûˆ[BˆËËÈİ\ˆ][H[\Ü˜[›[Z]Ø[™[\Ü˜[Ú]™\Ü×ÜØ[\\Øİ]BˆËËÈ[Ù[ØÚXÚËŠ˜Ù][™ÜËˆÙ[Xİ[ÛœØ\™HH][\ÈHØ[\ˆİ]Y‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËLHŠWBˆ›ˆ™\ÛÛ™YØÛÛ™›Xİ
+ˆ	œÙ[‹ˆÙ[Xİ[ÛœÎˆ	–ÙØİ[Y[’][TÙ[Xİ[Û—Kˆ™\ÛÛ™Yˆ	–ÙØİ[Y[”™\ÛÛ™Y][WKˆ[YYˆ[\›Š	“ØØİ\œ™[˜ÙRÙ^JHOˆ›ÛÛˆ
+HOˆÜ[Û
+\Ú^™KÙ][™ÊOˆÂˆ™\ÛÛ™Yš]\Š
+K™š[™ÛX\
+][_Âˆ]Øİ[Y[”™\ÛÛ™Y][NÛZ[JÛZ[JHH][H[ÙHÂˆ™]\›ˆ›Û™NÂˆNÂˆ]][HH	˜ÛZ[Kš][NÂˆ]ÜÚ][ÛˆH][Kœ™\]Y\İÚ[™^™Ù]
+
+NÂˆ]Ù[Xİ[ÛˆHÙ[Xİ[ÛœË™Ù]
+ÜÚ][ÛŠOÎÂˆYˆ][YY
+	š][K˜ÛZ[JHÂˆ™]\›ˆÙ[‚ˆ™^XÚ]Üİ]WÜİ]Y
+Ù[Xİ[ÛŠBˆ›X\
+Ù][™ß
+ÜÚ][Û‹Ù][™ÊJNÂˆBˆÂˆ
+][K›Ü[ÛœË›X^Üİ]\ËÙ][™Î–›Û™PÚXÚÓX^Ş[X›ÛXÔİ]\ÊKˆ
+ˆ][K›Ü[ÛœË›X^İ˜[œÚ][ÛœËˆÙ][™Î–›Û™PÚXÚÓX^Ş[X›ÛXÕ˜[œÚ][ÛœËˆ
+Kˆ
+][K›Ü[ÛœË›X^ØÚXÚ×İÛÜšËÙ][™Î–›Û™PÚXÚÓX^ÚXÚÕÛÜšÊKˆBˆš[×Ú]\Š
+Bˆ™š[™
+
+Y[X™\‹Ù][™Ê_Y[X™\‹š\×ÜÛÛYJ
+H	‰ˆÙ[‹™Ù]
+
+œÙ][™ÊKš\×ÜÛÛYJ
+JBˆ›X\
+
+ËÙ][™Ê_
+ÜÚ][Û‹Ù][™ÊJBˆJBˆB‚ˆËËÈHš\œİ[Ù[ØÚXÚËŠ˜Ù][™ÈHØ[\ˆÙ]][ˆ][Hİ™\ˆ›ÂˆËËÈ[YY[Ù[İ]\È[ˆ]È[\Ü˜[Y[X™\‹‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMHŠWBˆ›ˆ^XÚ]Üİ]WÜİ]Y
+	œÙ[‹][Nˆ	™Øİ[Y[’][TÙ[Xİ[ÛŠHOˆÜ[ÛÙ][™ÏˆÂˆ\ÙHÙ][™È\ÈÎÂˆ][\Ü˜[H][K[\Ü˜[˜\×Ü™YŠ
+OÎÂˆ][Z]ÈH[\Ü˜[›[Z]Ë[Ü˜\ÛÜ—ÙY˜][
+
+NÂˆÂˆ
+[Z]Ë›X^Üİ]\Ëš\×ÜÛÛYJ
+KÎ“[Ù[ÚXÚÓX^İ]\ÊKˆ
+ˆ[Z]Ë›X^İ˜[œÚ][ÛœËš\×ÜÛÛYJ
+KˆÎ“[Ù[ÚXÚÓX^˜[œÚ][ÛœËˆ
+Kˆ
+ˆ[Z]Ë›X^Ø]]ÛX]Û—Üİ]\Ëš\×ÜÛÛYJ
+KˆÎ“[Ù[ÚXÚÓX^]]ÛX]Û”İ]\Ëˆ
+Kˆ
+ˆ[\Ü˜[Ú]™\Ü×ÜØ[\\Ëš\×ÜÛÛYJ
+KˆÎ“[Ù[ÚXÚÕÚ]™\ÜÔØ[\\Ëˆ
+Kˆ
+[Z]Ë›X^İØ[×Üİ\Ëš\×ÜÛÛYJ
+KÎ“[Ù[ÚXÚÓX^Ø[Ôİ\ÊKˆ
+[Z]Ë›X^İÚ]™\Ü×ÜÙ]š\×ÜÛÛYJ
+KÎ“[Ù[ÚXÚÓX^Ú]™\ÜÔÙ]
+Kˆ
+ˆ[Z]Ë›X^Ü™[][Û—İ\\Ëš\×ÜÛÛYJ
+KˆÎ“[Ù[ÚXÚÓX^™[][Û•\\Ëˆ
+Kˆ
+ˆ[Z]Ë›X^Û]™WÚ[œİ[˜Ù\Ëš\×ÜÛÛYJ
+KˆÎ“[Ù[ÚXÚÓX^]™R[œİ[˜Ù\Ëˆ
+Kˆ
+ˆ[Z]Ë›X^ÜİÜ™WØY™™\‹š\×ÜÛÛYJ
+KˆÎ“[Ù[ÚXÚÓX^İÜ™PY™™\‹ˆ
+Kˆ
+[Z]Ë›X^ÛY\ÜØYÙ\Ëš\×ÜÛÛYJ
+KÎ“[Ù[ÚXÚÓX^Y\ÜØYÙ\ÊKˆBˆš[×Ú]\Š
+Bˆ™š[™
+
+İ]YÙ][™Ê_
+œİ]Y	‰ˆÙ[‹™Ù]
+
+œÙ][™ÊKš\×ÜÛÛYJ
+JBˆ›X\
+
+ËÙ][™Ê_Ù][™ÊBˆB‚ˆËËÈHÙ][™ÜÈ][Xİ]\È[ˆ]ÈİÛˆY[X™\œË‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËLHŠWBˆ›ˆİ]Y
+	œÙ[‹][Nˆ	™Øİ[Y[’][TÙ[Xİ[ÛŠHOˆ™XÏÙ][™ÏˆÂˆ\ÙHÙ][™È\ÈÎÂˆ]]]İ]YH™XÎ›™]Ê
+NÂˆYˆ]ÛÛYJ[Z]ÊHH][K[\Ü˜[˜\×Ü™YŠ
+K˜[™İ[Š[\Ü˜[[\Ü˜[›[Z]ÊHÂˆYˆ[Z]Ë›X^ÜÛÛ™\—Üİ\Ëš\×ÜÛÛYJ
+HÂˆİ]Yœ\Ú
+Î”Û]X^ÛÛ™\”İ\ÊNÂˆBˆYˆ[Z]Ë›X^ÜÛÛ™\—İ[YKš\×ÜÛÛYJ
+HÂˆİ]Yœ\Ú
+Î”Û]X^ÛÛ™\•[YJNÂˆBˆBˆYˆ]ÛÛYJ[˜ÛÙ[™ÊHH][Bˆ[\Ü˜[ˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š[\Ü˜[[\Ü˜[œÛ]Ù[˜ÛÙ[™Ë˜\×Ü™YŠ
+JBˆÂˆ›Üˆ
+Y[X™\‹Ù][™ÊH[ˆÂˆ
+›X^ØÛÛœİ[È‹Î”Û][˜ÛÙ[™ÓX^ÛÛœİ[ÊKˆ
+›X^Ø\XØ][ÛœÈ‹Î”Û][˜ÛÙ[™ÓX^\XØ][ÛœÊKˆ
+›X^Û[Ûš]Ü—Ø]Û\È‹Î”Û][˜ÛÙ[™ÓX^[Ûš]Ü]Û\ÊKˆ
+›X^Û[Ûš]Ü—Üİ]\È‹Î”Û][˜ÛÙ[™ÓX^[Ûš]Ü”İ]\ÊKˆ
+›X^ØØ[™Y]\È‹Î”Û][˜ÛÙ[™ÓX^Ø[™Y]\ÊKˆ
+›X^ÜØÜš\Ø]\È‹Î”Û][˜ÛÙ[™ÓX^ØÜš\]\ÊKˆHÂˆYˆ[˜ÛÙ[™Ë™Ù]
+Y[X™\ŠKš\×ÜÛÛYJ
+HÂˆİ]Yœ\Ú
+Ù][™ÊNÂˆBˆBˆBˆYˆ]ÛÛYJ[Z]ÊHH][KšXœšY˜\×Ü™YŠ
+K˜[™İ[ŠY[X™\ŸY[X™\‹™Ù]
+›[Z]ÈŠJHÂˆ›Üˆ
+Y[X™\‹Ù][™ÊH[ˆÂˆ
+›X^ÜÛÛ™\—Üİ\È‹Î’XœšYX^ÛÛ™\”İ\ÊKˆ
+›X^ÜÛÛ™\—İ[YH‹Î’XœšYX^ÛÛ™\•[YJKˆHÂˆYˆ[Z]Ë™Ù]
+Y[X™\ŠKš\×ÜÛÛYJ
+HÂˆİ]Yœ\Ú
+Ù][™ÊNÂˆBˆBˆBˆYˆ][BˆœÚ[][][Û‚ˆ˜\×Ü™YŠ
+Bˆš\×ÜÛÛYWØ[™
+Ú[][][ÛŸÚ[][][Û‹›X^Üİ\Ëš\×ÜÛÛYJ
+JBˆÂˆİ]Yœ\Ú
+Î”Ú[][][Û“X^İ\ÊNÂˆBˆYˆ]ÛÛYJ›Ø˜Xš[\İXÊHH	š][Kœ›Ø˜Xš[\İX×Ú[œ]ÂˆËÈ™\Ù\™H˜]ÈY[X™\ˆ™\Ù[˜ÙH›ÜˆX[›Ü›YY˜[Y\ËÚ[H[ÛÂˆËÈ\š]š[™È™\Ù[˜ÙHœ›ÛH\Y˜[Y\ËˆXœ˜\HØ[\œÈX^HZ[ˆËÈH˜[Y\YÙ[Xİ[ÛˆÚ]İ]HYÙK\Ü[]Y™\Ù[˜ÙH\İ‚ˆ›Üˆ
+šY[Ù][™ÊH[ˆÂˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^İ]\ËˆÎ‘^Xİ›Ø“X^İ]\Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^˜[œÚ][ÛœËˆÎ‘^Xİ›Ø“X^˜[œÚ][ÛœËˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^]]ÛX]Û”İ]\ËˆÎ‘^Xİ›Ø“X^]]ÛX]Û”İ]\Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^]\˜][ÛœËˆÎ‘^Xİ›Ø“X^]\˜][ÛœËˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[”™XÚ\Ú[Ûš]ËˆÎ‘^Xİ›Ø”™XÚ\Ú[Ûš]Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^™XÚ\Ú[Ûš]ËˆÎ‘^Xİ›Ø“X^™XÚ\Ú[Ûš]Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^˜][Û˜[š]ËˆÎ‘^Xİ›Ø“X^˜][Û˜[š]Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^ÛXŞR]\˜][ÛœËˆÎ‘^Xİ›Ø“X^ÛXŞR]\˜][ÛœËˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^Ú]™\ÜÔ]ËˆÎ‘^Xİ›Ø“X^Ú]™\ÜÔ]Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^ÛØÚÜËˆÎ‘^Xİ›Ø“X^ÛØÚÜËˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^ÛØÚÔØØ[KˆÎ‘^Xİ›Ø“X^ÛØÚÔØØ[Kˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^ÛØÚĞØ\ˆÎ‘^Xİ›Ø“X^ÛØÚĞØ\ˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^Ø[\\ËˆÎ”İ]\İXØ[X^Ø[\\Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^˜]ÜËˆÎ”İ]\İXØ[X^˜]ÜËˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^ŞXÛTİ\ËˆÎ”İ]\İXØ[X^ŞXÛTİ\Ëˆ
+Kˆ
+ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[“X^Ø[\Tİ\ËˆÎ”İ]\İXØ[X^Ø[\Tİ\Ëˆ
+KˆHÂˆ]\YÜİ]YH›Ø˜Xš[\İXÂˆœÙ[Xİ[Û‚ˆ˜\×Ü™YŠ
+Bˆš\×ÛÚ×Ø[™
+Ù[Xİ[ÛŸ\YÜ›Ø˜Xš[\İX×Û[Z]Üİ]Y
+Ù[Xİ[Û‹šY[
+JNÂˆYˆ›Ø˜Xš[\İXËœİ]YÛ[Z]Ë˜ÛÛZ[œÊ	™šY[
+H\YÜİ]YÂˆİ]Yœ\Ú
+Ù][™ÊNÂˆBˆBˆBˆİ]YˆBŸB‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËLHŠWB™›ˆ\YÜ›Ø˜Xš[\İX×Û[Z]Üİ]Y
+ˆÙ[Xİ[Ûˆ	™Øİ[Y[”›Ø˜Xš[\İXÔÙ[Xİ[Û‹ˆšY[ˆØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[ŠHOˆ›ÛÛÂˆ\ÙHØİ[Y[”›Ø˜Xš[\İXÓ[Z]šY[\ÈÂˆYˆšY[OH“X^Ø[\Tİ\Âˆ	‰ˆÙ[Xİ[Û‚ˆ[YYÜØ[\[™Âˆš\×ÜÛÛYWØ[™
+Ø[\[™ßØ[\[™Ë›X^ÜØ[\WÜİ\Ëš\×ÜÛÛYJ
+JBˆÂˆ™]\›ˆYNÂˆBˆ]ÛÛYJ[Z]ÊHHÙ[Xİ[Û‹›[Z]Ë˜\×Ü™YŠ
+H[ÙHÂˆ™]\›ˆ˜[ÙNÂˆNÂˆ]^XİH[Z]Ë™^Xİ˜\×Ü™YŠ
+Kš\×ÛÚ×Ø[™
+^XİX]ÚšY[Âˆ“X^İ]\ÈOˆ^Xİ›X^Üİ]\Ëš\×ÜÛÛYJ
+Kˆ“X^˜[œÚ][ÛœÈOˆ^Xİ›X^İ˜[œÚ][ÛœËš\×ÜÛÛYJ
+Kˆ“X^]]ÛX]Û”İ]\ÈOˆ^Xİ›X^Ø]]ÛX]Û—Üİ]\Ëš\×ÜÛÛYJ
+Kˆ“X^]\˜][ÛœÈOˆ^Xİ›X^Ú]\˜][ÛœËš\×ÜÛÛYJ
+Kˆ”™XÚ\Ú[Ûš]ÈOˆ^Xİœ™XÚ\Ú[Û—Øš]Ëš\×ÜÛÛYJ
+Kˆ“X^™XÚ\Ú[Ûš]ÈOˆ^Xİ›X^Ü™XÚ\Ú[Û—Øš]Ëš\×ÜÛÛYJ
+Kˆ“X^˜][Û˜[š]ÈOˆ^Xİ›X^Ü˜][Û˜[Øš]Ëš\×ÜÛÛYJ
+Kˆ“X^ÛXŞR]\˜][ÛœÈOˆ^Xİ›X^ÜÛXŞWÚ]\˜][ÛœËš\×ÜÛÛYJ
+Kˆ“X^Ú]™\ÜÔ]ÈOˆ^Xİ›X^İÚ]™\Ü×Ü]Ëš\×ÜÛÛYJ
+Kˆ“X^ÛØÚÜÈOˆ^Xİ›X^ØÛØÚÜËš\×ÜÛÛYJ
+Kˆ“X^ÛØÚÔØØ[HOˆ^Xİ›X^ØÛØÚ×ÜØØ[Kš\×ÜÛÛYJ
+Kˆ“X^ÛØÚĞØ\Oˆ^Xİ›X^ØÛØÚ×ØØ\š\×ÜÛÛYJ
+Kˆ“X^Ø[\\È“X^˜]ÜÈ“X^ŞXÛTİ\È“X^Ø[\Tİ\ÈOˆ˜[ÙKˆJNÂˆ]İ]\İXØ[H[Z]Âˆœİ]\İXØ[ˆ˜\×Ü™YŠ
+Bˆš\×ÛÚ×Ø[™
+İ]\İXØ[X]ÚšY[Âˆ“X^Ø[\\ÈOˆİ]\İXØ[›X^ÜØ[\\Ëš\×ÜÛÛYJ
+Kˆ“X^˜]ÜÈOˆİ]\İXØ[›X^Ù˜]ÜËš\×ÜÛÛYJ
+Kˆ“X^ŞXÛTİ\ÈOˆİ]\İXØ[›X^ØŞXÛWÜİ\Ëš\×ÜÛÛYJ
+Kˆ“X^Ø[\Tİ\ÈOˆ˜[ÙKˆÈOˆ˜[ÙKˆJNÂˆ^Xİİ]\İXØ[ŸB‚š[\[™Ú[™P›İ[™ÈÂˆËËÈ]XXÚ›İ[™HØ[\ˆÙ]ÛˆH][H]™XYÈ]ˆ[ˆ][H]ˆËËÈİ]\ÈHØ[YH›İ[™]Ù[ˆ\È[™XYH™Y\ÙYH™\]Y\İ‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMHŠWBˆXŠÜ˜]JH›ˆ\WİÊ	œÙ[‹][Nˆ	›]]ÛZ[R][JHOˆ™\İ[
+
+K[˜[^™T™Y\Ø[ˆÂˆX]Ú	›]]][K™›Ü›HÂˆÛÛYJ][Q›Ü›N•[\Ü˜[
+›Ü›JJHOˆÙ[‹˜\Wİ×İ[\Ü˜[
+›Ü›JKˆÛÛYJ][Q›Ü›N’XœšY
+›Ü›JJHOˆÂˆ›Ü›K›[Z]ÈHÙ[‹šXœšYØYÙ]
+›Ü›K›[Z]ÊOÎÂˆBˆÛÛYJˆ][Q›Ü›N‘š[š]R\\ŠÊH][Q›Ü›N”›Ø˜Xš[\İXÊÊH][Q›Ü›NÛÛ\ÜÚ][ÛŠÊKˆ
+Bˆ›Û™HOˆßBˆBˆÚÊ
+
+JBˆB‚ˆËËÈHÛ]Ù[˜ÛÙ[™ËŠ˜›İ[™ÈHØ[\ˆÙ]İ™\ˆHX›\ÚYˆËËÈY˜][ÎÈ›Û™XÚ[ˆ]Ù]›Û™K‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMHŠWBˆ›ˆÛ]Ù[˜ÛÙ[™Ê	œÙ[ŠHOˆÜ[ÛœÛÜ™\^N”Û][˜ÛÙ[™Ó[Z]ÏˆÂˆ\ÙHÙ][™È\ÈÎÂˆ]]][Z]ÈHœÛÜ™\^N”Û][˜ÛÙ[™Ó[Z]Î™Y˜][
+
+NÂˆ]]]Ù]H˜[ÙNÂˆ›Üˆ
+Ù][™ËÛİ
+H[ˆÂˆ
+Î”Û][˜ÛÙ[™ÓX^ÛÛœİ[Ë	›]][Z]Ë›X^ØÛÛœİ[ÊKˆ
+Î”Û][˜ÛÙ[™ÓX^\XØ][ÛœË	›]][Z]Ë›X^Ø\XØ][ÛœÊKˆ
+Î”Û][˜ÛÙ[™ÓX^[Ûš]Ü]Û\Ë	›]][Z]Ë›X^Û[Ûš]Ü—Ø]Û\ÊKˆ
+ˆÎ”Û][˜ÛÙ[™ÓX^[Ûš]Ü”İ]\Ëˆ	›]][Z]Ë›X^Û[Ûš]Ü—Üİ]\Ëˆ
+Kˆ
+Î”Û][˜ÛÙ[™ÓX^Ø[™Y]\Ë	›]][Z]Ë›X^ØØ[™Y]\ÊKˆ
+Î”Û][˜ÛÙ[™ÓX^ØÜš\]\Ë	›]][Z]Ë›X^ÜØÜš\Ø]\ÊKˆHÂˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹™Ù]
+Ù][™ÊHÂˆ
+œÛİH›İ[™ÂˆÙ]HYNÂˆBˆBˆÙ][—ÜÛÛYJ[Z]ÊBˆB‚ˆËËÈH[\Ü˜[Ù][™ÜÈÙˆ[ˆ][H]Ü›İH›Û™K[™\ˆHØ[\‰ÜÂˆËËÈ›İ[™Ë‚ˆXŠÜ˜]JH›ˆ[\Ü˜[Ú][J	œÙ[ŠHOˆ[\Ü˜[][HÂˆ]]]›Ü›HH[\Ü˜[][N™Y˜][
+
+NÂˆÙ[‹˜\Wİ×İ[\Ü˜[
+	›]]›Ü›JNÂˆ›Ü›BˆB‚ˆËËÈH[Ù[ØÚXÚËŠ˜›İ[™Èİ™\ˆ›Ü›X	ÜÈX›\ÚYY˜][ËˆHY[X™\‚ˆËËÈH][HÙ]\ÈY\ÈÜš][ˆİ™\ˆH[YY[Ù[]İ]\ÈBˆËËÈ›Û™WØÚXÚËŠ˜›İ[™
+”‹LŒÎHYÙ]Ûİ\˜Ù\ÈŠK‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMHŠWBˆÖÚ[\[Y[Ê‘”‹LNKPPËMˆ‹‘”‹LNKPPËMÈŠWBˆ›ˆ\Wİ×İ[\Ü˜[
+	œÙ[‹›Ü›Nˆ	›]][\Ü˜[][JHÂˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹™Ù]
+Ù][™Î’Y[]R[œ]]\ÊHÂˆ›Ü›K›[Z]ËšY[]Kš[œ]Ø]\ÈH›İ[™ÂˆBˆ\ÙHœÛÜ™\^N“[Ù[ÚXÚÓ[Z]\È[Z]Âˆ\ÙHÙ][™È\ÈÎÂˆ]˜\œ›İÈH›İ[™ˆM\Ú^™NWÙœ›ÛJ›İ[™
+K[Ü˜\ÛÜŠ\Ú^™N“PV
+NÂˆ]Üš][ˆH›Ü›Kœ™\]Y\İYÛ[Z]Ë˜ÛÛ™J
+NÂˆ]Ú[[HÙ][™Ë[Z]Ù[‹™Ù]
+Ù][™ÊK™š[\Šß]Üš][‹˜ÛÛZ[œÊ	›[Z]
+JNÂˆYˆ]ÛÛYJ›İ[™
+HHÚ[[
+Î“[Ù[ÚXÚÓX^İ]\Ë[Z]“X^İ]\ÊHÂˆ›Ü›K›[Z]Ë›[Z]Ë›X^Üİ]\ÈH˜\œ›İÊ›İ[™
+NÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÚ[[
+Î“[Ù[ÚXÚÓX^˜[œÚ][ÛœË[Z]“X^˜[œÚ][ÛœÊHÂˆ›Ü›K›[Z]Ë›[Z]Ë›X^İ˜[œÚ][ÛœÈH˜\œ›İÊ›İ[™
+NÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÚ[[
+Î“[Ù[ÚXÚÓX^]]ÛX]Û”İ]\Ë[Z]“X^]]ÛX]Û”İ]\ÊHÂˆ›Ü›K›[Z]Ë›X^Ø]]ÛX]Û—Üİ]\ÈH›İ[™ÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÚ[[
+Î“[Ù[ÚXÚÓX^Ú]™\ÜÔÙ][Z]“X^Ú]™\ÜÔÙ]
+HÂˆ›Ü›K›[Z]Ë›X^İÚ]™\Ü×ÜÙ]H›İ[™ÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÚ[[
+Î“[Ù[ÚXÚÓX^™[][Û•\\Ë[Z]“X^™[][Û•\\ÊHÂˆ›Ü›K›[Z]Ë›X^Ü™[][Û—İ\\ÈH›İ[™ÂˆBˆ]X›\ÚYHœÛÜ™\^N“[Ù[ÚXÚÓ[Z]Î™Y˜][
+
+K›X^İØ[×Üİ\ÎÂˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆ™Ù]
+Î“[Ù[ÚXÚÓX^Ø[Ôİ\ÊBˆ™š[\Šß›Ü›K›[Z]Ë›X^İØ[×Üİ\ÈOHX›\ÚY
+BˆÂˆ›Ü›K›[Z]Ë›X^İØ[×Üİ\ÈH›İ[™ÂˆBˆYˆ›Ü›KÚ]™\Ü×ÜØ[\\Ëš\×Û›Û™J
+HÂˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹™Ù]
+Î“[Ù[ÚXÚÕÚ]™\ÜÔØ[\\ÊHÂˆ›Ü›K›[Z]ËÚ]™\Ü×ÜØ[\\ÈH›İ[™Âˆ›Ü›KÚ]™\Ü×ÜØ[\\ÈHÛÛYJ›İ[™
+NÂˆBˆBˆ›Ü›K›X^Û]™WÚ[œİ[˜Ù\ÈH›Ü›Bˆ›X^Û]™WÚ[œİ[˜Ù\Âˆ›Ü—Ù[ÙJÙ[‹™Ù]
+Î“[Ù[ÚXÚÓX^]™R[œİ[˜Ù\ÊJNÂˆ›Ü›K›X^ÜİÜ™WØY™™\ˆH›Ü›Bˆ›X^ÜİÜ™WØY™™\‚ˆ›Ü—Ù[ÙJÙ[‹™Ù]
+Î“[Ù[ÚXÚÓX^İÜ™PY™™\ŠJNÂˆ›Ü›K›X^ÛY\ÜØYÙ\ÈH›Ü›Bˆ›X^ÛY\ÜØYÙ\Âˆ›Ü—Ù[ÙJÙ[‹™Ù]
+Î“[Ù[ÚXÚÓX^Y\ÜØYÙ\ÊJNÂˆ›Ü›KœÛ]Ù[˜ÛÙ[™ÈH›Ü›KœÛ]Ù[˜ÛÙ[™Ë›Ü—Ù[ÙJÙ[‹œÛ]Ù[˜ÛÙ[™Ê
+JNÂˆB‚ˆËËÈÛ™H[˜[\Ú\È][IÜÈ[İØ[˜ÙNˆ]™\HÙ][™È]HØ[\‰ÜÈ›İ[™ˆËËÈ[ÙH]ÈX›\ÚYY˜][Û[™ÈØ[˜Ù[ˆH™]Z[™Y^Ü˜][Û‚ˆËËÈİ]HÙˆH][H˜]ÜÈÛˆ]
+[˜[\Ú\Ëœ™]Z[™YØ]\Ø
+K‚ˆÖÛ]\İİ\ÙWBˆXˆ›ˆ][WØYÙ]
+	œÙ[‹Ø[˜Ù[ˆ	Ø[˜Ù[
+HOˆYÙ]ÂˆYÙ]™œ›ÛWÜÙ][™ÜÊÙ[‹Ø[˜Ù[
+BˆBŸB‚‹ËËÈHİÛ™Y˜[YH›İ[™ÈÙˆÛ™H›İ]KÚXÚØ\œHH™\]Y\İ	ÜÈØ[˜Ù[‹ËËÈ[™K‚‹ËËÂ‹ËËÈH›İ]H›ÛİÛÈÛ™H[™Z[È]ÈØ]˜[ÛÛ^Hİ™\ˆ]È™\İYÛÜšÂ‹ËËÈ›Üœ›İÜÈ]ÛÛ^[™™]™\ˆZ[ÈÛ™HÙˆ]ÈİÛ‹‚ˆÖÙ\š]™JXYÊWBœXˆİXİ›İ]T›ÛİÂˆ›İ[™Îˆ›İ[™ËŸB‚š[\›İ]T›ÛİÂˆËËÈH›İ[™ÈÙˆH›İ]H[›š[™È[™\ˆ˜[YX[Z]È[™Ø[˜Ù[‚ˆXŠÜ˜]JH›ˆ™]Ê˜[YNˆ˜[YS[Z]ËØ[˜Ù[ˆ	Ø[˜Ù[
+HOˆÙ[ˆÂˆÙ[ˆÂˆ›İ[™ÎˆœÛÜ™\^WÜÜ[™Nœ›İ]Nœ›İ]WØ›İ[™Ê˜[YKØ[˜Ù[
+KˆBˆB‚ˆËËÈH^Xİ][ÛˆÛÛ^ÙˆH›İ]KÚXÚ™\İYÛÜšÈ›Üœ›İÜË‚ˆXˆ›ˆ^XÊ	œÙ[ŠHOˆ]˜[ÛÛ^	×ÏˆÂˆ]]]İÜ˜YÙHHš[[Y[Ù]˜[”İÜ˜YÙS[Z]Î™Y˜][
+
+NÂˆËÈH›İ]HZ[È[™\ˆHX›\ÚYİÜ˜YÙK˜Z[\—Ø]\Ø›İ[™‚ˆËÈH›İ[™Y^[œÚ[Ûˆ™XXÚ\È]ÈØ[™Y]H›İ[™™Y›Ü™HHZ[\‚ˆËÈİÛ™\ˆ™Y\Ù\Ë‚ˆYˆ]ÛÛYJ›İ[™
+HHÙ][™Î”İÜ˜YÙPZ[\]\Ë™Y˜][Ø›İ[™
+
+HÂˆİÜ˜YÙK˜Z[\—Ø]\ÈH›İ[™ÂˆBˆœÛÜ™\^WÜÜ[™Nœ›İ]Nœ›İ]WØİ
+	œÙ[‹˜›İ[™ËİÜ˜YÙJBˆBŸB‚‹ËËÈHÛÛ^]Üš]\È[™š[™È™XÛÜ™ÈH[ˆ\ÈÙ]YˆHÙ]Y‹ËËÈ™XÛÜ™İ\š]™\ÈHØ[˜Ù[][ÛˆÜˆXY[™H]š\ÈÚ[H]\ÈÜš][‚‹ËËÈ
+”‹LÍŠKÛÈÜš][™È]\È›İ[™YHH[‰ÜÈ˜[YH[Z]È[™İÜ˜YÙB‹ËËÈYÙ\‹›İHH[‰ÜÈØ[˜Ù[[™K‚œİXİÙ]Y›Ú™Xİ[ÛˆÂˆ›İ[™Îˆ›İ[™ËˆİÜ˜YÙNˆš[[Y[Ù^Xİ”İÜ˜YÙPYÙ]ŸB‚š[\Ù]Y›Ú™Xİ[ÛˆÂˆÖÚ[\[Y[Ê‘”‹LÍ‹PPËMŠWBˆ›ˆÙŠ^XÎˆ	‘]˜[ÛÛ^	×ÏŠHOˆÙ[ˆÂˆÙ[ˆÂˆ›İ[™Îˆ›İ[™Î›™]Ê
+™^XË˜›İ[™Ê
+K›[Z]Ê
+KØ[˜Ù[›™]Ê
+JKˆİÜ˜YÙNˆ^XË˜Z[\Š
+K˜ÛÛ™J
+KˆBˆB‚ˆ›ˆ^XÊ	œÙ[ŠHOˆ]˜[ÛÛ^	×ÏˆÂˆœÛÜ™\^WÜÜ[™Nœ›İ]Nœ›İ]WØİİÚ]ÛİÛ™\Šˆ	œÙ[‹˜›İ[™ËˆÙ[‹œİÜ˜YÙK˜ÛÛ™J
+KˆÙ[‹˜›İ[™Ë˜Ø[˜Ù[
+
+Kˆ
+BˆBŸB‚‹ËËÈHØ[\‰ÜÈÚ\™Y˜[YKØœÙ\˜][Û‹›Ü›X[^˜][Ûˆ[™‹ËËÈXY[™H[Z]È›ÜˆÛ™H[˜[^™H™\]Y\İ
+”‹LÍË”‹LJK‚‹ËËÂ‹ËËÈHXY[™H]\İ™Hİ]Y^XÚ]NÈ\™H\È›È[\XÚ]Y˜][‚‹ËËÈÛÛ\[WÙ˜Z[LÍÂ‹ËËÈ\ÙHœÛØ[˜[^™N˜[˜[^™NĞ[˜[^™S[Z]ËXY[™Tİ\_NÂ‹ËËÈ][Z]ÈH[˜[^™S[Z]ÈÈ‹‘Y˜][™Y˜][
+
+HNÂ‹ËËÈ‹ËËÂ‹ËËÈ‹ËËÈ\ÙHœÛØ[˜[^™N˜[˜[^™NĞ[˜[^™S[Z]ËXY[™Tİ\_NÂ‹ËËÈ][Z]ÈH[˜[^™S[Z]ÎœX›\ÚY
+XY[™Tİ\N“Z[\ÙXÛÛ™ÊJJNÂ‹ËËÈ\ÜÙ\Ù\HJ[Z]Ë™XY[™KXY[™Tİ\N“Z[\ÙXÛÛ™ÊJJNÂ‹ËËÈˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆİXİ[˜[^™S[Z]ÈÂˆËËÈ^\˜Ú\ÙHÙ[Xİ[Ûˆ[™\[™[HÙˆ][H^Xİ][ÛˆÙ][™ÜË‚ˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBˆXˆ›İØÛÛÜÙ[Xİ[Û—Ø›İ[™ˆÜ[ÛM‹ˆËËÈ^XÚ]™\]Y\İ]ÚYHXYÛ›ÜİXÈÛXŞKÙ\\˜]Hœ›ÛHÙ[X[XÈYÙ]Ë‚ˆËËÈXœÙ[˜ÙHİ\Y\È›ÈXYÛ›ÜİXÈ[İØ[˜ÙH[™\İX›\Ú\È›ÈÛÛ\][Û‹‚ˆXˆXYÛ›ÜİXÜÎˆÜ[ÛœÛÙ›İ[™][Û˜YÙ]‘XYÛ›ÜİXÑÜ˜[‹ˆËËÈH[Ù[\İXš™Xİ[Z]ÎˆHÛ˜\ÚİØœÙ\˜][Ûˆ[™[Ù[ˆËËÈ›Ü›X[^˜][ÛˆYÙ]ËHÛÜšÈÙˆXXÚ[Ù[^[œÚ[Û‚ˆËËÈ
+^[œÚ[Û‹›X^ØØ[™Y]\Ø
+H[™HÙZ[[™ÈÛˆHØ[›ÛšXØ[]\ÈÙ‚ˆËËÈXXÚXÚØYÙH[Z\ÜÚ[ÛˆH[˜[\Ú\ÈXZÙ\È
+[Z]›İ]]Ø]\ØˆËËÈ”‹L™Z]š[ÜˆJK‚ˆXˆİXš™XİˆİXš™Xİ[“[Z]ËˆËËÈHZYÚ˜[YH[Z]È]™\H›İ]HÙˆH™\]Y\İ]˜[X]\È[™\‹‚ˆXˆ˜[YNˆ˜[YS[Z]ËˆËËÈH]™H]˜[X][ÛˆØØİ\œ™[˜ÙHÙZ[[™È›Üˆ[Ù[XÚXÚÈÛ]\Ù\Ë‚ˆXˆ]˜[X][Ûˆš[[Y[Ù]˜[”Ù\ÜÚ[Û“[Z]ËˆËËÈHİ]H^Ü˜][Ûˆ[™˜XÙH[™İÙˆH[Ù[Ø˜\ÙYİ\İ[‚ˆËËÈİ\È[ˆ[˜[^™X][IÜÈİÛˆÚ[][][Û˜Y[X™\ˆÙY\È]ÈÙ][™ÜË‚ˆXˆÚ[][][ÛˆÚ[][][Û“[Z]ËˆËËÈH[Üİ[Ù[YÛXZ[ˆÜÚ][ÛœÈÙˆH[Ù[X˜\ÙY\İˆ]\È›ÂˆËËÈ”‹LMHÙ][™È[™\È›İH˜XÙK\İ\[Z]‚ˆXˆÜÚ][Û—Û[Z]ˆMˆËËÈHÜ\˜][ÛˆXY[™H[ˆZ[\ÙXÛÛ™ËYˆÛ™HØ\Èİ\YY‚ˆXˆXY[™NˆXY[™Tİ\KˆËËÈHİšXİ™XY\‰ÜÈÙZ[[™ÜÈÛˆXXÚXÚØYÙHH[˜[\Ú\È™XYÈ˜XÚÂˆËËÈ
+L‹Š˜”‹LMH“Y™XŞXÛHØ[\‹[[Z]Ûİ™\˜YÙHŠK‚ˆXˆ™XYˆœÛÜXÚØYÙWØ˜\ÙN•Œ”™XY[Z]ËˆËËÈH›İ[™ÛˆXXÚ™\^H™XYH[˜[\Ú\Èİ\ÂˆËËÈ
+™\^Kš[œ]Ø]\Ø”‹LMNÈ”‹NMPPËLŒŠK‚ˆXˆ™\^NˆœÛÜ™\^N”™\^S[Z]ËˆËËÈH[™Ú[™HÙ][™ÜÈHØ[\ˆ˜[YY
+”‹LMH“Y™XŞXÛHØ[\‹[[Z]ˆËËÈÛİ™\˜YÙHŠKXXÚİ™\ˆHX›\ÚYY˜][[™XXÚ™Y\ÙYÚ[ˆ[‚ˆËËÈ][Hİ]\ÈHØ[YH[Z]]Ù[‹‚ˆXˆ[™Ú[™\Îˆ[™Ú[™P›İ[™ËˆËËÈÙX\˜ÚY[]H[™Ü[İ˜]YŞH›ÜØ\™YÈXXÚ^Xİİ]KZÙ^BˆËËÈS‹LH›İ]H
+”‹LL‹PPËLÌË”‹LL‹PPËLÍ
+K‚ˆXˆ[Ù[ØÚXÚ×ÜÙX\˜Úˆ[Ù[ÚXÚÔÙX\˜ÚÜ[ÛœËŸB‚‹ËËÈÜZ[ˆÙX\˜ÚÙ][™ÜÈÚ\™YHS‹LH[˜[\Ú\È›İ]\Ë‚ˆÖÙ\š]™JÛÛ™KÛÜKXYËY˜][\K\X[\JWBœXˆİXİ[Ù[ÚXÚÔÙX\˜ÚÜ[ÛœÈÂˆËËÈ\ÙH[™^Xİš[™Ù\œš[È›Üˆİ]HÛØ[\ØÚ[™ÎÈ›İ[™]šY[˜ÙH\Èİ[ˆËËÈ™\^YY›İYÚ]È›İ]IÜÈÜ™[˜\H]‚ˆXˆš[™Ù\œš[ˆÜ[ÛÜ˜]N›[Ù[ØÚXÚÎ‘š[™Ù\œš[Ü[ÛœÏ‹ˆËËÈÜÚ]]™H™\ÚY[[Y[[ÜHÙZ[[™È›Üˆœ›ÛY\ˆ[™ÙY[‹\Ù]İÜ˜YÙK‚ˆXˆÜ[ÛY[[ÜWØÙZ[[™×Ø]\ÎˆÜ[ÛM‹ŸB‚š[\[˜[^™S[Z]ÈÂˆËËÈH^Xİ][ÛˆÛÛ^ÙˆÛ™H›İ]HÙˆ\È™\]Y\İˆH™\]Y\İ	ÜÂˆËËÈØ[˜Ù[[™K\›YYHHœ›Û[™	ÜÈXY[™K\ÈHÛÛ^	ÜÂˆËËÈØ[˜Ù[[™KÛÈ]™\HÛ[™Ù\›™[Ü\˜][ÛˆØœÙ\™\È]‚ˆXˆ›ˆ›İ]WÜ›Ûİ
+	œÙ[‹Ø[˜Ù[ˆ	Ø[˜Ù[
+HOˆ›İ]T›ÛİÂˆ›İ]T›Ûİ›™]ÊÙ[‹˜[YKØ[˜Ù[
+BˆB‚ˆËËÈÙX\˜ÚÜ[ÛœÈÚ\™YH™\]Y\İY[]H[™S‹LH^Xİ][Û‹‚ˆËËÈ[ˆ^XÚ]Ø[\ˆÙZ[[™Èİ™\œšY\ÈH\YÙX\˜ÚÜ[Û‹‚ˆÖÛ]\İİ\ÙWBˆÖÚ[\[Y[Ê‘”‹LMKPPËMHŠWBˆXˆ›ˆY™™Xİ]™WÛ[Ù[ØÚXÚ×ÜÙX\˜Ú
+	œÙ[ŠHOˆ[Ù[ÚXÚÔÙX\˜ÚÜ[ÛœÈÂˆ[Ù[ÚXÚÔÙX\˜ÚÜ[ÛœÈÂˆÜ[ÛY[[ÜWØÙZ[[™×Ø]\ÎˆÙ[‚ˆ™[™Ú[™\Âˆ™Ù]
+Ù][™Î“[Ù[ÚXÚÔÜ[Y[[ÜPÙZ[[™Ğ]\ÊBˆ›ÜŠÙ[‹›[Ù[ØÚXÚ×ÜÙX\˜ÚœÜ[ÛY[[ÜWØÙZ[[™×Ø]\ÊKˆ‹œÙ[‹›[Ù[ØÚXÚ×ÜÙX\˜ÚˆBˆB‚ˆËËÈHİYÙWÛ[Z]ØH™\^H™\]Y\İØ\œšY\ÈÛÈH™\^H™K\™XYÙ‚ˆËËÈHXÚØYÙH[œÈ[™\ˆHØ[\‰ÜÈL‹Š˜[Z]È[™›İHX›\ÚYˆËËÈY˜][È
+”‹LMH“Y™XŞXÛHØ[\‹[[Z]Ûİ™\˜YÙHŠKˆÛ›HHL‹Š˜ˆËËÈÙ][™ÜÈH™\^H›İ]H™XYÈÚ]\™H›ÜØ\™YÈ[˜[\Ú\ËŠ˜[™BˆËËÈİ\ˆÙ][™ÜÈ˜]]™H™\^H™Y\Ù\È
+”‹LMKPPËMLŠH™]™\ˆ\™K‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMMÈŠWBˆÖÛ]\İİ\ÙWBˆXˆ›ˆ™\^WÜİYÙWÛ[Z]Ê	œÙ[ŠHOˆİ˜ÛÛXİ[ÛœÎ•™YSX\İš[™ËMˆÂˆœÛÙ›İ[™][Û”Ù][™Ó[Z]Î˜›İ[™Ê	œÙ[‹œ™XY
+Bˆš[×Ú]\Š
+Bˆ›X\
+
+Ù][™Ë›İ[™
+_
+Ù][™Ë›˜[YJ
+K×ÛİÛ™Y
+
+K›İ[™
+JBˆ˜ÛÛXİ
+
+BˆB‚ˆËËÈ™\^H™XY\ˆ[Z]È\ÈÙ\YšXØ]KXÚXÚÈ›İ[™ËÚ[ˆH™\^BˆËËÈØ\œšY\ÈH›Û™HÙ\YšXØ]H]ÛÛœİ[Y\È[K‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMH‹‘”ÜXËQ”‹MŒKPPËLMˆŠWBˆXŠÜ˜]JH›ˆ™\^WÜİYÙWÛ[Z]×İÚ]Ş›Û™WØÙ\YšXØ]Jˆ	œÙ[‹ˆ\×Ş›Û™WØÙ\YšXØ]Nˆ›ÛÛˆ
+HOˆİ˜ÛÛXİ[ÛœÎ•™YSX\İš[™ËMˆÂˆ]]][Z]ÈHÙ[‹œ™\^WÜİYÙWÛ[Z]Ê
+NÂˆYˆ\×Ş›Û™WØÙ\YšXØ]HÂˆ›ÜˆÙ][™È[ˆÂˆÙ][™ÎÙ\YšXØ]PÚXÚÓX^Ù\YšXØ]QYÙ\ËˆÙ][™ÎÙ\YšXØ]PÚXÚÓX^Ù\YšXØ]P]\ËˆÙ][™Î–›Û™PÚXÚÓX^ÚXÚÕÛÜšËˆHÂˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹™[™Ú[™\Ë™Ù]
+Ù][™ÊHÂˆ[Z]Ëš[œÙ\
+Ù][™Ë›˜[YJ
+K×ÛİÛ™Y
+
+K›İ[™
+NÂˆBˆBˆBˆ[Z]ÂˆB‚ˆËËÈÙ[X[XÈYÙ]È]Z\ˆX›\ÚYY˜][È[™HØ[\‰ÜÈXY[™K‚ˆËËÈXYÛ›ÜİXÈÛÜšÈ\È›ÈY˜][Ü˜[‚ˆÖÚ[\[Y[Ê‘”‹LKPPËLˆ‹‘”‹LMKPPËMŒÈŠWBˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËLLÈŠWBˆÖÛ]\İİ\ÙWBˆXˆ›ˆX›\ÚY
+XY[™NˆXY[™Tİ\JHOˆÙ[ˆÂˆ]™XYHœÛÜXÚØYÙWØ˜\ÙN•Œ”™XY[Z]Î˜›İ[™Y
+ˆœÛÜ™\^NœÜ[™N’L—ÓUU‘WÒ“ÒS—ÔÕÔQÑWÑQUSˆ
+NÂˆÙ[ˆÂˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBˆ›İØÛÛÜÙ[Xİ[Û—Ø›İ[™ˆ›Û™KˆXYÛ›ÜİXÜÎˆ›Û™Kˆ˜[YNˆœÛÙ›İ[™][Û™Y˜][İ˜[YWÛ[Z]Ê
+Kˆ]˜[X][Ûˆš[[Y[Ù]˜[”Ù\ÜÚ[Û“[Z]ÈÂˆ]™WÛØØİ\œ™[˜Ù\ÎˆœÛÙ›İ[™][ÛœÙ][™Î‘QUSÓU‘WÓĞĞÕT”‘SÑTËˆ‹™š[[Y[Ù]˜[”Ù\ÜÚ[Û“[Z]Î™Y˜][
+
+BˆKˆİXš™XİˆİXš™Xİ[“[Z]ÈÂˆØœÙ\˜][ÛˆØœÙ\˜][Û“[Z]Î™Y˜][
+
+Kˆ›Ü›X[^˜][Ûˆ[Ù[›Ü›X[^˜][Û“[Z]Î™Y˜][
+
+Kˆ^[œÚ[Ûˆ^[œÚ[Û“[Z]ÈÂˆX^ØØ[™Y]\ÎˆÛÛœİÂˆÙ][™Î‘^[œÚ[Û“X^Ø[™Y]\Âˆ™Y˜][Ø›İ[™
+
+Bˆ™^Xİ
+‘”‹LMHX[]\ÈHY˜][ŠBˆKˆKˆËÈÛ™HÛİ\˜ÙH›ÜˆHLˆ™XY[Z]Îˆ™XYİ]\È[H[™ˆËÈ[Z]Ø\œšY\È[HÈH[Ù[XÚXÚÈ™XYX˜XÚÂˆËÈ
+”‹LMKPPËL
+K‚ˆ[Z]ˆœÛÜXÚØYÙWØ˜\ÙN‘[Z][Z]Î›™]ÊˆœÛÜ™\^NœÜ[™N‘SRUÓÕUUĞ–UT×ÑQUSˆ
+BˆÚ]Ü™XY
+™XY
+KˆKˆÚ[][][ÛˆÚ[][][Û“[Z]Î™Y˜][
+
+KˆÜÚ][Û—Û[Z]ˆÜ˜]Nœ[“SÑSĞTÑQÔÔÒUSÓ”ËˆXY[™Kˆ™XYˆ™\^NˆœÛÜ™\^N”™\^S[Z]Î™Y˜][
+
+Kˆ[™Ú[™\Îˆ[™Ú[™P›İ[™Î™Y˜][
+
+Kˆ[Ù[ØÚXÚ×ÜÙX\˜Úˆ[Ù[ÚXÚÔÙX\˜ÚÜ[ÛœÎ™Y˜][
+
+KˆBˆBŸB‚‹ËËÈÙ]H™XÛÜ™Ø[™\ˆÙ\YšXØ][Û˜Y\ˆ]™\H][IÜÈİÛ‚‹ËËÈÙ][Y[‚ˆÖÚ[\[Y[Ê‘”‹LLL‹PPËNŠWBœXŠÜ˜]JH›ˆ\WØÙ\YšXØ][Û—ÜÛXŞJˆÙ\YšXØ][ÛˆÙ\YšXØ][Û”ÛXŞKˆ]]™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[™XÏ[˜[^™T™XÛÜ™‹[˜[^™T™Y\Ø[ˆÂˆYˆÙ\YšXØ][ÛˆOHÙ\YšXØ][Û”ÛXŞN”™\]Z\™PÙ\YšYYÂˆ]›Ú™Xİ[ÛˆHÙ]Y›Ú™Xİ[Û›ÙŠ^XÊNÂˆ]^XÈH	œ›Ú™Xİ[Û‹™^XÊ
+NÂˆ›Üˆ[™^[ˆ‹œ™XÛÜ™Ë›[Š
+HÂˆ]ÜšYÚ[˜[H™XÛÜ™ËœİØ\Ü™[[İ™J[™^
+NÂˆ]™\İ[HÜšYÚ[˜[œ™\]Z\™WØÙ\YšYY
+^XÊNÂˆ]
+™XÛÜ™˜Z[\™JHHX]Ú™\İ[ÂˆÚÊ™XÛÜ™
+HOˆ
+™XÛÜ™›Û™JKˆ\œŠ
+™XÛÜ™˜Z[\™JJHOˆ
+
+œ™XÛÜ™ÛÛYJ˜Z[\™JJKˆNÂˆ]\İH™XÛÜ™Ë›[Š
+NÂˆ™XÛÜ™Ëœ\Ú
+™XÛÜ™
+NÂˆ™XÛÜ™ËœİØ\
+[™^\İ
+NÂˆYˆ]ÛÛYJ˜Z[\™JHH˜Z[\™HÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[Ù\YšXØ][Û”™][[ÛˆÈ™XÛÜ™Ë˜Z[\™HJNÂˆBˆBˆBˆÚÊ™XÛÜ™ÊBŸB‚‹ËËÈH^Ü˜][Ûˆ[™˜XÙK[[™İ[Z]ÈÙˆH[Ù[Ø˜\ÙYİ\İ[ˆİ\‹ËËÈ
+”‹LH’[œ]ÈŠK‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆİXİÚ[][][Û“[Z]ÈÂˆËËÈ^Ü™Kœİ]\ØˆH\İ[˜İİ]\È\ØÛİ™\™Y‚ˆXˆX^Üİ]\ÎˆMˆËËÈ^Ü™K˜[œÚ][ÛœØˆH˜[œÚ][ÛœÈ^Ü™Y‚ˆXˆX^İ˜[œÚ][ÛœÎˆMˆËËÈÚ[][][Û‹›X^Üİ\ØˆHÜÚ][ÛœÈÙˆHÙ[™\˜]Y˜XÙK‚ˆXˆX^Üİ\ÎˆMŸB‚š[\Y˜][›ÜˆÚ[][][Û“[Z]ÈÂˆ›ˆY˜][
+
+HOˆÙ[ˆÂˆÙ[ˆÂˆX^Üİ]\ÎˆÛÛœİÂˆÙ][™Î‘^Ü™Tİ]\Âˆ™Y˜][Ø›İ[™
+
+Bˆ™^Xİ
+‘”‹LMHX[]\ÈHY˜][ŠBˆKˆX^İ˜[œÚ][ÛœÎˆÛÛœİÂˆÙ][™Î‘^Ü™U˜[œÚ][ÛœÂˆ™Y˜][Ø›İ[™
+
+Bˆ™^Xİ
+‘”‹LMHX[]\ÈHY˜][ŠBˆKˆX^Üİ\ÎˆÛÛœİÂˆÙ][™Î”Ú[][][Û“X^İ\Âˆ™Y˜][Ø›İ[™
+
+Bˆ™^Xİ
+‘”‹LMHX[]\ÈHY˜][ŠBˆKˆBˆBŸB‚‹ËËÈ[ˆYZ]YY›Ü‹Y^Xİ][Ûˆ™\]Y\İˆÛ™HİXš™Xİš[™[™È[™]È™YÛİX]Y‹ËËÈ][\ËˆXXÚ][H\È[™XYH\YH]È^Y\‹PHY\\ˆ[™Ø\œšY\ÈB‹ËËÈ\ÜÜÚ][Ûˆ\İX›\ÚYHHØ[\‰ÜÈ™YÛİX][Û‹‚‹ËËÂ‹ËËÈXXÚÛZ[H\È™\ÛÛ™Y[ˆ\ÈXÚØYÙNÈ›È™\]Y\İY[X™\ˆØ\œšY\È[‚‹ËËÈ[™\[™[HÛÛœİXİY[Ù[İXš™XİÜˆ™\^H™\]Y\İ‚œXˆİXİ[˜[^™T™\]Y\İ	ØOˆÂˆËËÈHÚ\™YİXš™Xİš[™[™Ë‚ˆXˆš[™[™ÎˆİXš™Xİš[™[™Ï	ØO‹ˆËËÈH™YÛİX]Y][\Ë[ˆ™\]Y\İÜ™\‹‚ˆXˆ][\Îˆ™XÏ™YÛİX]Y][O‹ˆËËÈÛİ\˜ÙH]\È[™\ˆ]™\HX™[HÚXÚÙYXÚØYÙH˜[Y\Ë‚ˆXˆ›İš\Ú[ÛˆÛİ\˜ÙT›İš\Ú[Û‹ˆËËÈÚXÚ›ÛÙœÈÙ]H›İ™Y‚ˆXˆÙ\YšXØ][ÛˆÙ\YšXØ][Û”ÛXŞKˆËËÈHØ[\‹\Ù[XİY[˜İ[Ûˆ[›ØØ][ÛˆY[]KÚ[ˆHÙ[XİYˆËËÈ][\ÈØ[ˆ[Z][˜İ[Û‹]\™Ù]™\^H
+”Ó”‹MŒŒ
+K‚ˆXˆ[›ØØ][ÛˆÜ[Ûš[[Y[ÜÙ[X[X×İ˜[YN˜[YWÜ]’[›ØØ][Û‘Øİ[Y[™Y‹ŸB‚‹ËËÈHİ]ÛÛYHÙˆ[˜[^š[™ÈH™\]Y\İ™\Ù\š[™ÈH\Y™\İ[›ÜˆXXÚ‹ËËÈ][H[ˆ™\]Y\İÜ™\‹‚ˆÖÙ\š]™JXYÊWBœXˆİXİ[˜[^™Sİ]ÛÛYHÂˆËËÈH›İ]HÛÛ^™]Z[™Y›Üˆ[H]\ˆØİ[Y[›Ú™Xİ[Û‹‚ˆXŠÜ˜]JH›İ]WÜ›Ûİˆ›İ]T›ÛİˆXŠÜ˜]JH™XÛÜ™[™×ÜÙ][Y[Îˆ™XÏ™XÛÜ™[™ÔÙ][Y[‹ˆËËÈH[™Y™XÛÜ™[™È›İÜÈÙˆXXÚ™XÛÜ™[™È][KH™\]Y\İ[™^‚ˆXˆÚ\™YÜ™XÛÜ™[™×Ûİ]]Î‚ˆİ˜ÛÛXİ[ÛœÎ•™YSX\™\]Y\İ[™^œÛÜ™\^N›İ]ÛÛYN”Ú\™Y™XÛÜ™[™Óİ]]‹ˆËËÈH\‹Z][Hİ]ÛÛY\Ë‚ˆXˆ™XÛÜ™Îˆ™XÏ\›Z[˜[™XÛÜ™‹ˆËËÈÜšYÚ[˜[˜]]™Hİ]]İÛ™\œÈ™]Z[™YH™\]Y\İ[™^›ÜˆHØİ[Y[Üš]\‹‚ˆXŠÜ˜]JH™XÛÛ\]YÛİ]ÛÛY\Îˆ™XÛÛ\]Yİ]ÛÛY\ËˆËËÈXİX[\Ü]Ú[™Ù][Y[˜XİÈ™Y›Ü™H\›Z[˜[™XÛÜ™›Ú™Xİ[Û‹‚ˆXŠÜ˜]JHXYÛ›ÜİX×Ú][\Îˆ™XÏœÛÜ™\^N‘XYÛ›ÜİXÒ][PÛÛ^‹ˆËËÈ^XİHHÛİ[\™^[\\ÈÚÜÙH˜]]™H™\^H™\›ÙXÙYH™Y]][Û‹‚ˆXˆÛİ[\™^[\\Îˆ™XÏ][PÛİ[\™^[\O‹ˆËËÈXYÛ›ÜİXÜÈ\ÜÛØÚX]YÚ][™]šYX[›İšY\‹\Ù]Y][\Ë‚ˆXˆXYÛ›ÜİXÜÎˆ™XÏ
+™\]Y\İ[™^İ]ÛÛYQXYÛ›ÜİXÊO‹ˆËËÈYÙÜ™YØ]H]˜Z[Xš[]H›Ú[™Yœ›ÛHHÙ]Y™XÛÜ™ÈÈBˆËËÈ™\]Y\İ	ÜÈ™\]Z\™Y[™XÙ\È
+”‹MLËPPËMJNÈHØ\Ú[ˆH™\]Y\İˆËËÈ™\X]È[ˆ[™^‚ˆXˆYÙÜ™YØ]Nˆ™\İ[YÙÜ™YØ]KYÙÜ™YØ]QØ\‹ˆËËÈÚ]XXÚ™XÛÜ™	ÜÈ[™Ú[™H™\ÜY™\ÚYH]È\›Z[˜[™XÛÜ™[‚ˆËËÈ™\]Y\İÜ™\ˆ
+”‹MŒŒH^Ü˜][Û˜[™Ù\YšXØ]X
+K‚ˆXˆ]Z[Îˆ™XÏ][Q]Z[‹ˆËËÈØ[›ÛšXØ[Ûİ\˜ÙHXYÛ›ÜİXÜÈİÛ™YHXXÚ][KÙ^YYH™\]Y\İ[™^‚ˆXˆ][WÙXYÛ›ÜİXÜÎˆİ˜ÛÛXİ[ÛœÎ•™YSX\™\]Y\İ[™^™XÏİ]ÛÛYQXYÛ›ÜİXÏ‹ˆËËÈH”‹NNLÛØ˜[XÛÛ™›Ü›X[˜ÙHİ]]›ÜˆXXÚÙ]YÛÛ™›Ü›X[˜ÙH][K‚ˆXˆ›İØÛÛØÛÛ™›Ü›X[˜ÙN‚ˆİ˜ÛÛXİ[ÛœÎ•™YSX\™\]Y\İ[™^œÛÜ™\^N›İ]ÛÛYN”›İØÛÛÛÛ™›Ü›X[˜ÙSİ]]‹ˆËËÈS‹MÉÜÈÛÜÙYY›Ü›Hİ]ÛÛYKÚ]]È]šY[˜ÙK›ÜˆXXÚ][H]ˆËËÈÙ]Y
+”‹LË”‹MŒÌÊK‚ˆXˆÛÜÙYÙ›Ü›Nˆİ˜ÛÛXİ[ÛœÎ•™YSX\™\]Y\İ[™^œÛÜ™\^NÛÜÙY›Ü›Sİ]ÛÛYO‹ˆËËÈHXÚØYÙHÜ˜\ÈH™\İ[Øİ[Y[Üš]\È]È›ÙHYÈYØZ[œİ‚ˆXˆÜ˜\ÎˆØİ[Y[Ü˜\ËˆËËÈÛ™H™\]Y\İ[İÛ™YYÙ]Ú\™YXÜ›ÜÜÈ]™\HØİ[Y[›Ú™Xİ[Û‹‚ˆXŠÜ˜]JHİ]]ØYZ\ÜÚ[Ûˆİ˜Ù[”™YÙ[œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ŸB‚œXŠÜ˜]JH\H™XÛÛ\]Yİ]ÛÛY\ÈHİ˜ÛÛXİ[ÛœÎ•™YSX\™\]Y\İ[™^™XÛÛ\]Yİ]ÛÛYOÂ‚ˆÖÙ\š]™JXYÊWBœXŠÜ˜]JH[[H™XÛÛ\]Yİ]ÛÛYHÂˆËËÈH˜]]™H][H[™XYHYZ]Y™Y›Ü™H[™ÛÛœİ[YYÛ˜ÙHHHÜš]\‹‚ˆ][JÜ[Û™\İ[İ]ÛÛYR][Kİ]ÛÛYR][Q\œ›ÜŠKˆËËÈHÜšYÚ[˜[YZ]YXØÛİ[[™ÈY\ˆš\œİ\\H[šÙYÓUÙ][Y[‚ˆ[šÙYÛ]XØÛİ[[™ÈÂˆ˜XÚÙ[™ˆ˜XÚÙ[™YˆXØÛİ[[™Îˆ][PXØÛİ[[™ËˆKŸB‚‹ËËÈH›ÙHÜ˜\ÈÙˆHXÚØYÙ\ÈH[ˆ[˜[^™YÚXÚ[™^H›ÙHYÈÙ‚‹ËËÈ]È™\İ[Øİ[Y[
+”ÜXÈ”‹LÌŒˆ“Ü\˜[™[™^ÙYÛY[ÈŠNˆH™\]Y\İ	ÜÂ‹ËËÈİÛˆXÚØYÙH[™›ÜˆXXÚ][Hİ™\ˆH\[™[˜ŞK]\[™[˜ŞK‚ˆÖÙ\š]™JÛÛ™JWBœXˆİXİØİ[Y[Ü˜\ÈÂˆËËÈHÜ˜\ÙˆH™\]Y\İ	ÜÈİÛˆYZ]YXÚØYÙK‚ˆXˆİÛˆ™\İ[œÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY•Ú\™QÜ˜\Ü˜\[˜]˜Z[X›O‹ˆËËÈHÜ˜\ÙˆXXÚYZ]Y\[™[˜ŞHXÚØYÙHÙˆH™\]Y\İH]ÂˆËËÈXÚØYÙHY[]H^ˆHÜ˜\[ˆ][Hİ™\ˆ]\[™[˜ŞK[™ˆËËÈ]™\HY]˜[Y\ÈÛ™HÙˆ]È›Ù\Ë[™^\È
+”ÜXÈ”‹LÌŒŠK‚ˆXˆ\[™[˜ÚY\Îˆİ˜ÛÛXİ[ÛœÎ•™YSX\ˆİš[™Ëˆ™\İ[œÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY•Ú\™QÜ˜\Ü˜\[˜]˜Z[X›O‹ˆ‹ˆËËÈ[˜]˜Z[X›HXÛ\˜][ÛœÈ[ˆH™]Z[™YÛÛ\]HÜ˜\ˆ›Û™XÙ[XİÂˆËËÈH™\]Y\İÜ˜\ÛÛYJY[]JX]È˜[YY\[™[˜ŞHÜ˜\‚ˆXˆ[˜]˜Z[X›WÛ›Ù\Îˆİ˜ÛÛXİ[ÛœÎ•™YSX\ˆÜ[Ûİš[™Ï‹ˆİ˜ÛÛXİ[ÛœÎ•™YSX\š[[Y[Ù^Xİ“›ÙRÙ^KÜ˜\[˜]˜Z[X›O‹ˆ‹ŸB‚‹ËËÈÚHHXÚØYÙH\È›ÈÜ˜\ÈÜš]HH™\İ[	ÜÈ›ÙHYÈYØZ[œİ‚ˆÖÙ\š]™JÛÛ™KXYË\K\X[\JWBœXˆ[[HÜ˜\[˜]˜Z[X›HÂˆËËÈHXÚØYÙH[Z]Y›ÈÛÛ\]HYZ]Y]\Ë[™™Z]\ˆBˆËËÈ[Z]\ˆ›ÜˆHİšXİ™XY\ˆ˜[YYH™Y\Ø[‚ˆ›İ[Z]YˆËËÈH[Z]\ˆ™Y\ÙYHXÚØYÙKÜˆ™XXÚY]È[Z]ˆ]ÈİÛˆ\YˆËËÈ™Y\Ø[Ú]HÛÙH[™Ø]\ÙH]Ø\œšY\È
+”Ó”‹MŒŒKPPËLMÊK‚ˆ[Z]™Y\ÙY
+›ŞœÛÜXÚØYÙWØ˜\ÙN‘[Z]™Y\Ø[ŠKˆËËÈHYZ]Y]\ÈÛ›È™XYX›HÙ[X[X×ÙÜ˜\‚ˆ[œ™XYX›Jİš[™ÊKŸB‚š[\Y˜][›ÜˆØİ[Y[Ü˜\ÈÂˆ›ˆY˜][
+
+HOˆÙ[ˆÂˆÙ[ˆÂˆİÛˆ\œŠÜ˜\[˜]˜Z[X›N“›İ[Z]Y
+Kˆ\[™[˜ÚY\Îˆİ˜ÛÛXİ[ÛœÎ•™YSX\›™]Ê
+Kˆ[˜]˜Z[X›WÛ›Ù\Îˆİ˜ÛÛXİ[ÛœÎ•™YSX\›™]Ê
+KˆBˆBŸB‚š[\Ü˜\[˜]˜Z[X›HÂˆËËÈHØ][ÙÈÛÙHÙˆHİÜˆH[Z]\‰ÜÈİÛˆÛÙH›Üˆ]È™Y\Ø[ˆËËÈ
+H[Z][Z]\ÈİYÙWÛ[Z]Ù^ÙYYY
+KÜˆ[˜[YÜXÚØYÙX›ÜˆBˆËËÈXÚØYÙH][Z]Y›ÈYZ]Y]\ÈÜˆÚÜÙH]\ÈØ[››İ™H™XY‚ˆXˆ›ˆÛÙJ	œÙ[ŠHOˆœÛÙ›İ[™][ÛÛÙHÂˆX]ÚÙ[ˆÂˆÙ[‘[Z]™Y\ÙY
+™Y\Ø[
+HOˆ™Y\Ø[˜ÛÙJ
+KˆÙ[“›İ[Z]YÙ[•[œ™XYX›JÊHOˆœÛÙ›İ[™][ÛÛÙN’[˜[YXÚØYÙKˆBˆB‚ˆËËÈH[Z]\‰ÜÈİÛˆØ][ÙÈØ]\ÙHÙˆ]È™Y\Ø[Ú\™H]\ÈÛ™K‚ˆXˆ›ˆØ]\ÙJ	œÙ[ŠHOˆÜ[Û	‰Üİ]XÈİˆÂˆX]ÚÙ[ˆÂˆÙ[‘[Z]™Y\ÙY
+™Y\Ø[
+HOˆ™Y\Ø[˜Ø]\ÙJ
+KˆÙ[“›İ[Z]YÙ[•[œ™XYX›JÊHOˆ›Û™KˆBˆB‚ˆËËÈHİÜÙˆHXÚØYÙHÚÜÙH™XY[™YÚ]İ][ˆYZ\ÜÚ[Ûˆ™Y\Ø[‚ˆËËÈH[Z]\‰ÜÈ™Y\Ø[Ú[ˆ]˜[YYÛ™K‚ˆXŠÜ˜]JH›ˆÙ—Û›İØYZ]Y
+™Y\Ø[ˆÜ[Û›ŞœÛÜXÚØYÙWØ˜\ÙN‘[Z]™Y\Ø[ŠHOˆÙ[ˆÂˆ™Y\Ø[›X\ÛÜŠÙ[“›İ[Z]YÙ[‘[Z]™Y\ÙY
+BˆBŸB‚š[\Øİ[Y[Ü˜\ÈÂˆËËÈHÜ˜\ÙˆHXÚØYÙHÚÜÙH[Z\ÜÚ[Ûˆ\È]\Ø‚ˆXˆ›ˆÙ—Ø]\Êˆ]\Îˆ	–İNKˆY[]Nˆš[[Y[ÜÙ[X[X×İ˜[YNšY[]WÛ[Z]Î’Y[]S[Z]Ëˆ›İ[™Îˆ	™š[[Y[Ù^Xİ›İ[™ËˆİÜ˜YÙNˆ	™š[[Y[Ù^Xİ”İÜ˜YÙPYÙ]ˆ
+HOˆ™\İ[ˆœÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY•Ú\™QÜ˜\ˆœÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY›İ[™YÚ\™QÜ˜\\œ›Ü‹ˆˆÂˆœÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY•Ú\™QÜ˜\œ™XYÜXÚØYÙWØ]\×İÚ]ÚY[]WØ›İ[™Êˆ]\ËY[]K›İ[™ËİÜ˜YÙKˆ
+BˆB‚ˆËËÈH[Ø[›ÛšXØ[Ü˜\H™\İ[İ™\ˆXÚØYÙX[™^\Ëœ›ÛHİšXİˆËËÈ™XYX˜XÚÈÜˆH[Z]\‰ÜÈ™]Z[™YÜ˜\Ú[ˆÛ›H[\Ü˜[ÛØÚÂˆËËÈÙ[Xİ[ÛœÈ\™HZ\ÜÚ[™Ëˆ\È™\ÛÛ™\È[Y[]Y\È[™›İšY\È›ÂˆËËÈ]˜[X][Ûˆ˜XİÈ
+”Ó”‹MŒŒH“›ÙHYÈ[ˆ[ˆ][HŠK‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÂˆËËÈØ[˜[^™T™Y\Ø[”XÚØYÙXHÚ]H™XY\‰ÜÈİÛˆ™Y\Ø[Ú[ˆBˆËËÈİšXİ™XY\ˆ™Y\Ù\ÈHXÚØYÙK\ÈH[˜[^™H›İ]H™\ÜÈ]ÂˆËËÈØ[˜[^™T™Y\Ø[‘[Z\ÜÚ[Û˜HÚ[ˆ›ÈÛÛ\]HØ[›ÛšXØ[Ü˜\\ÂˆËËÈ]˜Z[X›HÜˆH[Z]Y]\ÈÛ›È™XYX›HÜ˜\‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÌH‹‘”‹NMŒPPËMHŠWBˆXˆ›ˆÙ—ÜXÚØYÙJˆXÚØYÙNˆ	ÚXÚÙYXÚØYÙKˆXÚØYÙ\Îˆ	™œÛÜÙ[X[XÜÎ›[Ù[š[ZÙN“[Ù[XÚØYÙR[œ]ˆ[Z]ˆœÛÜXÚØYÙWØ˜\ÙN‘[Z][Z]Ëˆ™XYÛ[Z]ÎˆœÛÜXÚØYÙWØ˜\ÙN•Œ”™XY[Z]ËˆY[]Nˆš[[Y[ÜÙ[X[X×İ˜[YNšY[]WÛ[Z]Î’Y[]S[Z]ËˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ
+HOˆ™\İ[œÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY•Ú\™QÜ˜\[˜[^™T™Y\Ø[ˆÂˆÙ[›Ù—ÜXÚØYÙWİÚ]İ[\Ü˜[ÜÙ[Xİ[ÛœÊˆXÚØYÙKˆXÚØYÙ\Ëˆ[Z]ˆ™XYÛ[Z]ËˆY[]KˆØ[˜Ù[ˆ	–×Kˆ
+BˆB‚ˆËËÈHÜšYÚ[˜[Ü˜\[™\ˆHÙ[Xİ[ÛœÈ™]Z[™YHHÛİ\˜ÙHØ[‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÈ™\Ù\™\ÈİšXİYZ\ÜÚ[Û‹[ØØ][Ûˆ[™[˜]˜Z[X›KYÜ˜\™Y\Ø[Ë‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÌH‹‘”‹NMŒPPËMHŠWBˆXˆ›ˆÙ—ÜXÚØYÙWİÚ]İ[\Ü˜[ÜÙ[Xİ[ÛœÊˆXÚØYÙNˆ	ÚXÚÙYXÚØYÙKˆXÚØYÙ\Îˆ	™œÛÜÙ[X[XÜÎ›[Ù[š[ZÙN“[Ù[XÚØYÙR[œ]ˆ[Z]ˆœÛÜXÚØYÙWØ˜\ÙN‘[Z][Z]Ëˆ™XYÛ[Z]ÎˆœÛÜXÚØYÙWØ˜\ÙN•Œ”™XY[Z]ËˆY[]Nˆš[[Y[ÜÙ[X[X×İ˜[YNšY[]WÛ[Z]Î’Y[]S[Z]ËˆØ[˜Ù[ˆ	Ø[˜Ù[ˆÙ[Xİ[ÛœÎˆ	–ÙœÛÜXÚØYÙWØ˜\ÙN•[\Ü˜[ÛØÚÔÙ[Xİ[Û—Kˆ
+HOˆ™\İ[œÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY•Ú\™QÜ˜\[˜[^™T™Y\Ø[ˆÂˆ]
+XÚØYÙWÜ™XY™]Z[™Y
+HHÜ˜]Nœ›İšY\œ™XYÜXÚØYÙWİÚ]ÙÜ˜\
+ˆXÚØYÙKˆXÚØYÙ\Ëˆ[Z]ˆ™XYÛ[Z]ËˆÙ[Xİ[ÛœËˆØ[˜Ù[ˆ
+NÂˆX]ÚXÚØYÙWÜ™XYÂˆÚÊ™XY
+HOˆÂˆ\ÙHœÛÜXÚØYÙWØ˜\ÙNÚ\™WÚY›İ[™YÚ\™QÜ˜\\œ›ÜÂˆËÈHÜ˜\\È[˜[\Ú\ÈÛÜšÚ[™ÈİÜ˜YÙK›İHÙXÛÛ™™XY‚ˆ]›ÛİH›İ]T›Ûİ›™]Ê™XYÛ[Z]Ë˜[YWÛ[Z]Ê
+KØ[˜Ù[
+NÂˆ]^XÈH›Ûİ™^XÊ
+NÂˆÙ[›Ù—Ø]\Êˆ™XY™[Z\ÜÚ[ÛŠ
+KœXÚØYÙJ
+K˜]\Ê
+KˆY[]Kˆ^XË˜›İ[™Ê
+Kˆ^XË˜Z[\Š
+Kˆ
+Bˆ›X\Ù\œŠ\œ›ÜŸX]Ú\œ›ÜˆÂˆ›İ[™YÚ\™QÜ˜\\œ›Ü”İÜ
+İÜ
+HOˆÂˆ[˜[^™T™Y\Ø[‘Øİ[Y[
+YZ\ÜÚ[Û‘˜Z[\™N”İÜY
+İÜ
+JBˆBˆ›İ[™YÚ\™QÜ˜\\œ›Ü‘Ü˜\
+\œ›ÜŠHOˆÂˆ[˜[^™T™Y\Ø[‘[Z\ÜÚ[ÛŠÜ˜\[˜]˜Z[X›N•[œ™XYX›J\œ›Ü‹×Üİš[™Ê
+JJBˆBˆJBˆBˆ\œŠÜ˜]Nœ›İšY\“›İYZ]Y”™Y\ÙY
+™Y\Ø[
+JHOˆÂˆ\œŠ[˜[^™T™Y\Ø[”XÚØYÙJ™Y\Ø[
+JBˆBˆ\œŠÜ˜]Nœ›İšY\“›İYZ]Y”İÜY
+İÜ
+JHOˆ\œŠİÜš[×Ü™Y\Ø[
+
+JKˆ\œŠÜ˜]Nœ›İšY\“›İYZ]Y‘[Z]\Ø[˜Ù[Y
+Ø]\ÙJJHOˆÂˆ\œŠ[˜[^™T™Y\Ø[‘[Z\ÜÚ[ÛŠÜ˜\[˜]˜Z[X›N‘[Z]™Y\ÙY
+ˆ›Ş›™]ÊœÛÜXÚØYÙN‘[Z]™Y\Ø[Ø[˜Ù[YÈØ]\ÙHJKˆ
+JJBˆBˆ\œŠÜ˜]Nœ›İšY\“›İYZ]Y“İ\Š™Y\Ø[
+JHOˆX]Ú™]Z[™YÂˆÛÛYJ™]Z[™Y
+HOˆÚÊœÛÜXÚØYÙWØ˜\ÙN‘[Z\ÜÚ[Û‘Ü˜\š[×Ü\Ê™]Z[™Y
+KŒ
+Kˆ›Û™HOˆ\œŠ[˜[^™T™Y\Ø[‘[Z\ÜÚ[ÛŠÜ˜\[˜]˜Z[X›N›Ù—Û›İØYZ]Y
+ˆ™Y\Ø[ˆ
+JJKˆKˆBˆBŸB‚š[\İ™›]‘XYÈ›ÜˆØİ[Y[Ü˜\ÈÂˆ›ˆ›]
+	œÙ[‹›Ü›X]\ˆ	›]]İ™›]‘›Ü›X]\	×ÏŠHOˆİ™›]”™\İ[Âˆ›Ü›X]\‚ˆ™XY×ÜİXİ
+‘Øİ[Y[Ü˜\ÈŠBˆ™šY[
+›İÛˆ‹	œÙ[‹›İÛ‹˜\×Ü™YŠ
+K›X\
+ß
+
+JJBˆ™šY[
+ˆ™\[™[˜ÚY\È‹ˆ	œÙ[‹™\[™[˜ÚY\ËšÙ^\Ê
+K˜ÛÛXİ™XÏÏŠ
+Kˆ
+Bˆ™š[š\Ú
+
+BˆBŸB‚‹ËËÈÚ][ˆ][IÜÈ[™Ú[™H™\ÜY™\ÚYH]È\›Z[˜[™XÛÜ™
+”‹MŒŒJK‚ˆÖÙ\š]™JXYÊWBœXˆİXİ][Q]Z[ÂˆËËÈÚ]\ˆ[™\[™[HÚXÚÙY]šY[˜ÙHØ\ÈXİX[H›ÙXÙY›Üˆ\ÂˆËËÈ][KˆHÚXÚÙYX™[™\]Z\™\È›İ™\]Y\İ]]Üš^˜][Ûˆ[™XİX[ˆËËÈ[™\[™[ÚXÚÙ\ˆÜˆ™\^H™\İ[Ë‚ˆXˆÚXÚÚ[™Îˆ	‰Üİ]XÈİ‹ˆËËÈH˜]]™H[™Ú[™HÙ]YHÛÛ˜Ü™]Hš[™[™ÈÚ]İ][™\[™[™\^K‚ˆXŠÜ˜]JH[™Ú[™WÙš[™[™Îˆ›ÛÛˆËËÈH\›Z[˜[Ù][Y[˜\Ú\ÈÙˆH[Ù[ÚXÚÙ\‹Ú[ˆS‹LH˜[‹‚ˆXŠÜ˜]JH[Ù[ÜÙ][Y[ˆÜ[ÛœÛÜ™\^N”Ù][Y[˜\Ú\Ï‹ˆËËÈÚ]\ˆH][IÜÈÛÛ˜Ü™]HÛİ[\™^[\H™\^HXİX[HÛÛ\]Y‚ˆËËÈ[ˆ[˜ÚXÚÙY˜]]™Hš[™[™È\Èİ[HÛİ[\™^[\K]\È›È™\^K‚ˆXŠÜ˜]JH™\^WØÛÛ\]Yˆ›ÛÛˆ™XYZ\ÜÚ[Û—Ù[\™Yˆ›ÛÛˆXŠÜ˜]JH]]Ü™YÚ[™Xİ[ÛˆÜ[Û›ŞÜ˜]Nœ›İšY\”™]Z[™Y]]Ü™Y[™Xİ[Û‹ˆ™XYZ\ÜÚ[Û—ÜİÜˆÜ[Û›ŞœÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜ™XÛÜ™‹ˆËËÈHXİX[™Yš[™[Y[™\^K™]Z[™Y[™\[™[HÙˆH™\™XİX™[‚ˆXˆ™Yš[™[Y[Ü™\^NˆÜ[ÛœÛÜ™\^N”™]Z[™Y™Yš[™[Y[˜XÙTÙ][Y[‹ˆËËÈH][IÜÈ™\]Y\İ[™^‚ˆXˆ™\]Y\İÚ[™^ˆ™\]Y\İ[™^ˆËËÈHXİX[›Û‹YXYÛ›ÜİXÈXØÛİ[[™ÈØ\\™Y™Y›Ü™H›İ]HÙ][Y[‚ˆXˆXØÛİ[[™Îˆ™\İ[ˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™ËˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™Ñ\œ›Ü‹ˆ‹ˆËËÈHYZ]Y™XÛÜ™[™ÈY[]K™]Z[™Y]™[ˆYˆÛÜœ™\ÜÛ™[˜ÙHXÛ[™\Ë‚ˆXˆ™XÛÜ™[™×ÚY[]NˆÜ[ÛœÛÜ™\^NÛÛ™›Ü›X[˜ÙT™XÛÜ™[™ÒY[]O‹ˆËËÈHÜšYÚ[˜[\Y™XÛÜ™[™ÈYZ\ÜÚ[Ûˆ™Y\Ø[Ú]İ][™™\œ™YY™XŞXÛH]]Üš]K‚ˆXˆ™XÛÜ™[™×Ü™Y\Ø[ˆÜ[Û›ŞÜ˜]Nœ›İØÛÛØ[˜[\Ú\Îœ™XÛÜ™[™Î”™XÛÜ™[™Ô™Y\Ø[‹ˆËËÈHİ]\Ë˜[œÚ][ÛœÈ[™]]ÛX]Ûˆİ]\È[ˆ^XÚ]\İ]BˆËËÈ[™Ú[™H^Ü™YÈ›Û™X›Üˆ[ˆ[™Ú[™H]^Ü™\È›Èİ]\Ë‚ˆXˆ^Ü˜][ÛˆÜ[ÛœÛÜ™\^N”[”İ]Ï‹ˆËËÈH]X[YšYYXÛÜ™HÚXÚÙ\ˆ]XØÙ\YH›ÛÙ‰ÜÈÙ\YšXØ]K‚ˆXˆÚXÚÙ\ˆÜ[ÛœÛÜ™\^NÙ\YšXØ]PÚXÚÙ\‹ˆËËÈHİ\ÈÙˆHİ\YY˜XÙHHš[š]K\™\^X›ÛÙˆ™\^YY‚ˆXˆ™\^YYÜİ\ÎˆÜ[ÛM‹ˆËËÈ”‹LŒÍIÜÈ]™[™\ÜÈ™[Z\ÙKÚ[ˆ\İX›\ÚYHS‹LHÜˆS‹M‹‚ˆXˆ›Û—Ş™[›ÎˆÜ[ÛœÛÜ™\^N“›Û–™[›Ï‹ˆËËÈHY[[ÜH›İ[™HÙXZË[Y[[ÜH›İØÛÛ[ˆ\ÙY[™Ú]\ˆ]Ø\ÂˆËËÈ™XXÚY
+”ÜXÈ”‹MÎK”‹LŒJNÈ›Û™X[™\ˆØØ[™›ÜˆH[Ù[ˆËËÈİXš™Xİ‚ˆXˆY[[ÜWØ›İ[™ˆÜ[ÛœÛÜ™\^N”İ]YY[[ÜP›İ[™‹ˆËËÈÚ]Hš[š]K\™\^X][H™\ÜÈÙˆH›İØÛÛÛZ[H™^[Û™]ÂˆËËÈ\›Z[˜[™XÛÜ™
+”‹NMJK‚ˆXˆš[š]WÜ™\^NˆÜ[Ûš[š]T™\^Q]Z[‹ˆËËÈHXœšY[IÜÈÙ\YšXØ]H[™]Èİ]ÛÛYH
+”ÜXÈ”‹MLŠK‚ˆXˆXœšYØÙ\YšXØ]NˆÜ[ÛœÛÜ™\^NÙ\YšXØ]T™XÛÜ™‹ˆËËÈH”‹LˆÜ[[™ÈÙˆH›İšY\‰ÜÈÛÛ\]HÛİ[\™^[\H[ˆBˆËËÈXœšY]˜XÙX\ØYÜ™Y[Y[
+”‹ML[˜[\Ú\ÔÙ][Y[ŠK‚ˆXˆXœšYÙ\ØYÜ™Y[Y[ˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈH›İ[™Y\ÚË\›ÙXİİÜ	ÜÈ”ÜXÈ”‹LÌÌH\Ú×ÜÙX\˜Úœ›ÛY\‚ˆËËÈ]šY[˜ÙKÚ]İ]]ÈY[]X‚ˆXˆ\Ú×ÜÙX\˜ÚˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈH\Ú×Ü›ÙXİ\ÙˆH”ÜXÈ”‹MNÙ\YšXØ]HHÚXÚÙ\‚ˆËËÈXØÙ\Y›ÜˆH›İ™Y\ÚË\›ÙXİ][K‚ˆXˆ\Ú×ØÙ\YšXØ]NˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈ”‹LLˆÚH[ˆ^\›˜[›İšY\‰ÜÈ™Y]][ÛˆY›È\ØX›BˆËËÈÛİ[\™^[\K›ÜˆH][IÜÈÛ™HXYÛ›ÜİXÜØ[H
+”‹MŒŒJK‚ˆXˆ[\ØX›WØÛİ[\™^[\NˆÜ[ÛÜ˜]Nœ›İšY\•[\ØX›PÛİ[\™^[\O‹ˆËËÈHÜšYÚ[˜[š\œİXYZ\ÜÚ[ÛˆXYÛ›ÜİXÈÙˆHXÛ[™YÙ[XİYˆËËÈÛ˜\ÚİØ\œšYY\È”‹MŒŒH][K[]™[XYÛ›ÜİXÜË‚ˆXˆ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXÎˆÜ[Ûİ]ÛÛYQXYÛ›ÜİXÏ‹ŸB‚‹ËËÈ”‹NMNˆÚ]Hš[š]K\™\^X][H™\ÜÈÙˆH›İØÛÛÛZ[H™^[Û™]Â‹ËËÈ\›Z[˜[™XÛÜ™‚ˆÖÙ\š]™JXYÊWBœXˆİXİš[š]T™\^Q]Z[ÂˆËËÈHXÚY[™È™\]Z\™YÛ]\ÙIÜÈ™XY[™Èİ™\ˆH™\^YY™Z]š[İ\‹ˆËËÈÚXÚÜš]\ÈH][IÜÈ\ÜÜÚ][Û‹[\Ü˜[
+”ÜXÈ”‹LÍLŠK‚ˆXˆ]˜[X][Û‚ˆÜ[Û™\İ[œÛÙ]˜[[\Ü˜[•[\Ü˜[İ]ÛÛYKœÛÙ]˜[[\Ü˜[•[\Ü˜[™Y\Ø[‹ˆËËÈHÚ\™XÙˆH›İØÛÛ^™\ÜÚ[Ûˆ[™Yš[™Y]H™\^YYİ]N‚ˆËËÈÜÜÚ][Û‹İ]WÚÙ^KØİ\ßX‚ˆXˆ[™Yš[™YİÚ\™NˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈHÜšYÚ[˜[Ø]\ÙHÙˆ]›İØÛÛ^™\ÜÚ[Û‹Ú]İ]HİXœİ]]YˆËËÈ[\Ü˜[]˜[X][ÛˆÜˆH™X\ÛÛˆ\œÙYœ›ÛHXYÛ›ÜİXÈ›ÜÙK‚ˆXˆ[™Yš[™YØØ]\ÙNˆÜ[ÛœÛÙ]˜[[\Ü˜[•[™Yš[™YØ]\ÙO‹ŸB‚š[\][Q]Z[Âˆ›ˆ›Ü—Ù]šY[˜ÙWÛ[ÙJˆ™XÛÜ™ˆ	›]][˜[^™T™XÛÜ™ˆ]šY[˜ÙWÛ[ÙNˆœÛÙ›İ[™][Û™]šY[˜ÙN‘]šY[˜ÙS[ÙKˆ
+HOˆÙ[ˆÂˆ]]]]Z[HÙ[›ÙŠ™XÛÜ™
+NÂˆYˆY]šY[˜ÙWÛ[ÙKš\×ØÚXÚÙY
+
+HÂˆ]Z[˜ÚXÚÚ[™ÈH››İXÚXÚÙYÂˆ]Z[œ™\^WØÛÛ\]YH˜[ÙNÂˆBˆ]Z[ˆB‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÍÈ‹‘”‹MLÌKPPËLÌŠWBˆÖÚ[\[Y[Ê‘”‹LŒÍËPPËLMˆŠWBˆ›ˆÙŠ™XÛÜ™ˆ	›]][˜[^™T™XÛÜ™
+HOˆÙ[ˆÂˆ\ÙHœÛÜ™\^N”Ù][Y[˜\Ú\Î‘[™Ú[™Qš[™[™ÎÂ‚ˆ][Ù[H™XÛÜ™›[Ù[ØÚXÚË˜\×Ù\™YŠ
+NÂˆ]™Yš[™[Y[H™XÛÜ™œ™Yš[™[Y[ØÚXÚË˜\×Ù\™YŠ
+NÂˆ]›İØÛÛH™XÛÜ™œ›İØÛÛØÚXÚË˜\×Ù\™YŠ
+NÂˆ]Ü˜\H™XÛÜ™œİ]WÙÜ˜\˜\×Ù\™YŠ
+NÂˆ]ÚXÚÙYH[Ù[š\×ÜÛÛYWØ[™
+[Ù[[Ù[™]šY[˜ÙWØÚXÚÙY
+
+JBˆ™Yš[™[Y[š\×ÜÛÛYWØ[™
+™Yš[™[Y[Âˆ™Yš[™[Y[˜ÚXÚÙ\Š
+Kš\×ÜÛÛYJ
+H™Yš[™[Y[˜Ûİ[\™^[\J
+Kš\×ÜÛÛYJ
+BˆJH›İØÛÛš\×ÜÛÛYWØ[™
+›İØÛÛ›İØÛÛ™]šY[˜ÙWØÚXÚÙY
+
+JBˆ™XÛÜ™ˆš\\—ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆš\×ÜÛÛYWØ[™
+\\Ÿ\\‹™]šY[˜ÙWØÚXÚÙY
+
+JBˆ™XÛÜ™›Û™WØÚXÚË˜\×Ü™YŠ
+Kš\×ÜÛÛYWØ[™
+›Û™_Âˆ›Û™K˜Ù\YšXØ]WØÚXÚÙY
+
+H›Û™Kœ™\^WØÚXÚÙY
+
+BˆJBˆ™XÛÜ™œ›İšY\—ØÚXÚÙ\‹š\×ÜÛÛYJ
+Bˆ™XÛÜ™œ™Yš[™[Y[Ü™\^Kš\×ÜÛÛYJ
+Bˆ™XÛÜ™˜]]Ü™YÚ[™Xİ[Û‹š\×ÜÛÛYJ
+Bˆ™XÛÜ™\›Z[˜[
+
+Kš\×ÜÛÛYWØ[™
+™XÛÜ™Âˆ™XÛÜ™™^XİØÙ\YšXØ]J
+Kš\×ÜÛÛYJ
+Bˆ™XÛÜ™™^XİØÙ\YšXØ]WÙØİ[Y[
+
+Kš\×ÜÛÛYJ
+BˆJBˆ™XÛÜ™œ›Ø˜Xš[\İX×ØÛİ[\™^[\Kš\×ÜÛÛYJ
+Bˆ™XÛÜ™šXœšYØÛİ[\™^[\Kš\×ÜÛÛYJ
+Bˆ™XÛÜ™šXœšYØÙ\YšXØ]K˜\×Ü™YŠ
+Kš\×ÜÛÛYWØ[™
+Ù\YšXØ]_Âˆ[X]Ú\ÈJÙ\YšXØ]K›İ]ÛÛYKœÛÜ™\^NÙ\YšXØ]Tİ]\Î•[˜ÚXÚÙY
+BˆJBˆ™XÛÜ™œ›İØÛÛØÛÛ™›Ü›X[˜ÙWØÛİ[\™^[\Kš\×ÜÛÛYJ
+Bˆ™XÛÜ™\Ú×Ü›ÙXİØÛİ[\™^[\Kš\×ÜÛÛYJ
+Bˆ™XÛÜ™™š[š]WÚ\\—ØÚXÚÙYˆÜ˜\š\×ÜÛÛYWØ[™
+Ü˜\Ü˜\œ™XÛÜ™š[™\[™[WØÚXÚÙY
+
+HÜ˜\˜ÚXÚÙ\‹š\×ÜÛÛYJ
+JBˆ™XÛÜ™œ™\^YYÜİ\Ëš\×ÜÛÛYJ
+NÂˆÙ[ˆÂˆÚXÚÚ[™ÎˆYˆÚXÚÙYÈ˜ÚXÚÙYˆH[ÙHÈ››İXÚXÚÙYˆKˆ[Ù[ÜÙ][Y[ˆ[Ù[›X\
+™XÛÜ™™XÛÜ™˜˜\Ú\Ê
+JKˆ[™Ú[™WÙš[™[™Îˆ[Ù[š\×ÜÛÛYWØ[™
+™XÛÜ™™XÛÜ™˜˜\Ú\Ê
+HOH[™Ú[™Qš[™[™ÊBˆ›İØÛÛš\×ÜÛÛYWØ[™
+™XÛÜ™™XÛÜ™˜˜\Ú\Ê
+HOH[™Ú[™Qš[™[™ÊBˆ™Yš[™[Y[š\×ÜÛÛYWØ[™
+™XÛÜ™™XÛÜ™˜˜\Ú\Ê
+HOH[™Ú[™Qš[™[™ÊBˆ™XÛÜ™ˆš\\—ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆš\×ÜÛÛYWØ[™
+™XÛÜ™™XÛÜ™˜˜\Ú\Ê
+HOH[™Ú[™Qš[™[™ÊBˆ
+™XÛÜ™™š[š]WÚ\\—ØÛİ[\™^[\Kš\×ÜÛÛYJ
+H	‰ˆ\™XÛÜ™™š[š]WÚ\\—ØÚXÚÙY
+BˆÜ˜\š\×ÜÛÛYWØ[™
+Ü˜\Ü˜\œ™XÛÜ™˜˜\Ú\Ê
+HOH[™Ú[™Qš[™[™ÊBˆ™XÛÜ™›˜]]™WÜ›Ø˜Xš[\İX×İÚ]™\ÜÊ
+Kš\×ÜÛÛYJ
+Kˆ™\^WØÛÛ\]Yˆ[Ù[š\×ÜÛÛYWØ[™
+[Ù[[Ù[˜Ûİ[\™^[\J
+Kš\×ÜÛÛYJ
+JBˆ›İØÛÛš\×ÜÛÛYWØ[™
+›İØÛÛ›İØÛÛ˜Ûİ[\™^[\J
+Kš\×ÜÛÛYJ
+JBˆ™XÛÜ™ˆš\\—ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆš\×ÜÛÛYWØ[™
+\\Ÿ\\‹˜Ûİ[\™^[\J
+Kš\×ÜÛÛYJ
+JBˆ™XÛÜ™ˆ›Û™WØÚXÚÂˆ˜\×Ü™YŠ
+Bˆš\×ÜÛÛYWØ[™
+›Û™_›Û™Kœ™\^WØÚXÚÙY
+
+JBˆ™Yš[™[Y[š\×ÜÛÛYWØ[™
+™Yš[™[Y[™Yš[™[Y[˜Ûİ[\™^[\J
+Kš\×ÜÛÛYJ
+JBˆ™XÛÜ™™š[š]WÚ\\—ØÚXÚÙYˆÜ˜\š\×ÜÛÛYWØ[™
+Ü˜\ÂˆÜ˜\œ™XÛÜ™œ™\^WÜ™\›ÙXÙY
+
+H	‰ˆÜ˜\˜Ûİ[\™^[\Kš\×ÜÛÛYJ
+BˆJBˆ™XÛÜ™œ›Ø˜Xš[\İX×Ü™\^WØÛÛ\]Y
+
+Bˆ™XÛÜ™šXœšYØÛİ[\™^[\Kš\×ÜÛÛYJ
+Kˆ]]Ü™YÚ[™Xİ[Ûˆ™XÛÜ™˜]]Ü™YÚ[™Xİ[Û‹ZÙJ
+Kˆ™XYZ\ÜÚ[Û—Ù[\™Yˆ™XÛÜ™ˆ\Ú×Ü›ÙXİˆ˜\×Ü™YŠ
+Bˆš\×ÜÛÛYWØ[™
+™\Ü™\Üœ™XYZ\ÜÚ[Û—Ù[\™Y
+Kˆ™XYZ\ÜÚ[Û—ÜİÜˆ™XÛÜ™ˆ\Ú×Ü›ÙXİˆ˜\×Û]]
+
+Bˆ˜[™İ[Š™\Ü™\Üœ™XYZ\ÜÚ[Û—ÜİÜZÙJ
+JKˆ™Yš[™[Y[Ü™\^Nˆ™XÛÜ™œ™Yš[™[Y[Ü™\^KZÙJ
+Kˆ™\]Y\İÚ[™^ˆ™XÛÜ™œ™\]Y\İÚ[™^ˆXØÛİ[[™Îˆ
+
+œ™XÛÜ™˜XØÛİ[[™ÊK˜ÛÛ™J
+Kˆ™XÛÜ™[™×ÚY[]Nˆ™XÛÜ™œ™XÛÜ™[™×ÚY[]K˜ÛÛ™J
+Kˆ™XÛÜ™[™×Ü™Y\Ø[ˆ™XÛÜ™œ™XÛÜ™[™×Ü™Y\Ø[˜ÛÛ™J
+Kˆ^Ü˜][Ûˆ[Ù[ˆ˜[™İ[Š[Ù[[Ù[™^Ü˜][ÛŠ
+JBˆ›Ü—Ù[ÙJ™Yš[™[Y[˜[™İ[Š™XÛÜ™™XÛÜ™™^Ü˜][ÛŠ
+JJBˆ›Ü—Ù[ÙJÂˆ™XÛÜ™ˆš\\—ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š\\Ÿ\\‹™^Ü˜][ÛŠ
+JBˆJBˆ›Ü—Ù[ÙJ›İØÛÛ˜[™İ[Š›İØÛÛ›İØÛÛ™^Ü˜][ÛŠ
+JJBˆ›Ü—Ù[ÙJ™XÛÜ™œİ]WÙÜ˜\˜\×Ü™YŠ
+K›X\
+Ü˜\Ü˜\™^Ü˜][ÛŠJBˆ›ÜŠ™XÛÜ™œİÜYÙ^Ü˜][ÛŠKˆÚXÚÙ\ˆ[Ù[ˆ˜[™İ[Š[Ù[[Ù[˜ÚXÚÙ\Š
+JBˆ›ÜŠ™XÛÜ™œ›İšY\—ØÚXÚÙ\ŠBˆ›Ü—Ù[ÙJ™Yš[™[Y[˜[™İ[Š™XÛÜ™™XÛÜ™˜ÚXÚÙ\Š
+JJBˆ›Ü—Ù[ÙJÂˆ™XÛÜ™ˆ\Ú×Ü›ÙXİˆ˜\×Ù\™YŠ
+Bˆ˜[™İ[Š™\Ü™\Üœ›ÛÙ‹˜\×Ü™YŠ
+JBˆ™š[\Š›ÛÙŸÂˆX]Ú\ÈJˆ›ÛÙ‹™\™Xİˆ\Ú×Ü›ÙXİÚ][N”›ÛÙ•™\™XİÚXÚÙY
+ˆœÛÜ™\^N–›Û™PÙ\YšXØ]U™\™XİXØÙ\Yˆ
+Bˆ
+BˆJBˆ›X\
+ßœÛÜ™\^NÙ\YšXØ]PÚXÚÙ\–›Û™JBˆJBˆ›Ü—Ù[ÙJÂˆ™XÛÜ™š\\—ØÚXÚË˜\×Ü™YŠ
+K˜[™İ[Š\\ŸÂˆ
+Z\\‹˜Ù\YšXØ]\Ê
+Kš\×Ù[\J
+JBˆ[—ÜÛÛYJœÛÜ™\^NÙ\YšXØ]PÚXÚÙ\”›ÙXİÛÜİ\™JBˆJBˆJBˆ›Ü—Ù[ÙJ™XÛÜ™œİ]WÙÜ˜\˜\×Ü™YŠ
+K˜[™İ[ŠÜ˜\Ü˜\˜ÚXÚÙ\ŠJBˆ›Ü—Ù[ÙJÂˆ™XÛÜ™ˆ›Û™WØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ™š[\Š›Û™_›Û™K˜Ù\YšXØ]WØÚXÚÙY
+
+JBˆ›X\
+ßœÛÜ™\^NÙ\YšXØ]PÚXÚÙ\–›Û™JBˆJBˆ›Ü—Ù[ÙJ›İØÛÛ˜[™İ[Š›İØÛÛ›İØÛÛ˜ÚXÚÙ\Š
+JJKˆ™\^YYÜİ\Îˆ™XÛÜ™œ™\^YYÜİ\Ëˆ›Û—Ş™[›Îˆ™XÛÜ™››Û—Ş™[›Ë›Ü—Ù[ÙJÂˆ™XÛÜ™ˆ›Û™WØÚXÚÂˆ˜\×Ù\™YŠ
+Bˆ˜[™İ[Š›Û™_›Û™K››Û—Ş™[›Ê
+JBˆJKˆY[[ÜWØ›İ[™ˆ›İØÛÛ˜[™İ[Š›İØÛÛ›İØÛÛ›Y[[ÜWØ›İ[™
+
+JKˆš[š]WÜ™\^Nˆ™XÛÜ™™š[š]WÜ™\^KZÙJ
+K›X\
+]Z[
+™]Z[
+Kˆ[\ØX›WØÛİ[\™^[\Nˆ™XÛÜ™[\ØX›WØÛİ[\™^[\Kˆ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXÎˆ™XÛÜ™š][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXË˜\×Ù\™YŠ
+K˜ÛÛ™Y
+
+KˆXœšYØÙ\YšXØ]Nˆ™XÛÜ™šXœšYØÙ\YšXØ]K˜ÛÛ™J
+KˆXœšYÙ\ØYÜ™Y[Y[ˆ™XÛÜ™šXœšYÙ\ØYÜ™Y[Y[˜ÛÛ™J
+Kˆ\Ú×ÜÙX\˜Úˆ™XÛÜ™\Ú×Ü›ÙXİ˜\×Ù\™YŠ
+K˜[™İ[Š™\ÜÂˆ™\Üˆ˜˜XÚÙ[™İ\Ú×ÜÙX\˜Úˆ˜\×Ü™YŠ
+Bˆ›X\
+Ú\™_Ú\™K™›Ü›J
+K˜ÛÛ™J
+JBˆ›Ü—Ù[ÙJ™\Ü\Ú×ÜÙX\˜Ú˜ÛÛ™J
+JBˆJKˆ\Ú×ØÙ\YšXØ]Nˆ™XÛÜ™\Ú×Ü›ÙXİ˜\×Ù\™YŠ
+K˜[™İ[Š™\ÜÂˆ]›ÛÙˆH™\Üœ›ÛÙ‹˜\×Ü™YŠ
+OÎÂˆX]Ú\ÈJˆ›ÛÙ‹™\™Xİˆ\Ú×Ü›ÙXİÚ][N”›ÛÙ•™\™XİÚXÚÙY
+ˆœÛÜ™\^N–›Û™PÙ\YšXØ]U™\™XİXØÙ\Yˆ
+Bˆ
+Bˆ[—ÜÛÛYJ
+
+JOÎÂˆ™\Üˆ˜˜XÚÙ[™ØÙ\YšXØ]Bˆ˜\×Ü™YŠ
+Bˆ›X\
+Ú\™_Ú\™K™›Ü›J
+JBˆ›ÜŠ›ÛÙ‹˜Ù\YšXØ]K˜\×Ü™YŠ
+JOÂˆ™Ù]
+\Ú×Ü›ÙXİŠBˆ˜ÛÛ™Y
+
+BˆJKˆBˆBŸB‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMŠWB™›ˆİ]]Ü™][[Û—ÙØİ[Y[
+ˆÜ\˜][ÛˆÜ\˜][Û‹ˆ˜Z[\™Nˆ	™œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‘˜Z[\™KŠHOˆİ]ÛÛYQØİ[Y[Âˆ]
+ÛÙKØ]\ÙJHHœÛÜ™\^N›İ]]ØYZ\ÜÚ[Û—ØØ][ÙÊ˜Z[\™JNÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JKÚ]ÙXYÛ›ÜİXÜÊˆ™XÈVÂˆİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊÛÛYJØ]\ÙJKÛÙK˜\×ÜİŠ
+K›Û™K›İ]]™][[ÛˆŠBˆÚ]Ûİ]]ØYZ\ÜÚ[Û—Ù]Z[Ê˜Z[\™JKˆKˆ
+BŸB‚™›ˆİÜYÜ™][[Û—ÙØİ[Y[
+ˆÜ\˜][ÛˆÜ\˜][Û‹ˆ˜Z[\™Nˆ	™š[[Y[Ù^Xİ”İÜŠHOˆİ]ÛÛYQØİ[Y[ÂˆYˆ]ÛÛYJ™\]Y\İY
+HBˆœÛÜ™\^WØ˜\ÙNœÚ\™YİÚ\™N™XYÛ›ÜİXÎœİÜØ[ØØ][Û—Ø]\Ê˜Z[\™JBˆÂˆ™]\›ˆİ]ÛÛYQØİ[Y[›˜]]™WØ[ØØ][ÛŠÜ\˜][Û‹™\]Y\İY›Û™JNÂˆBˆ]
+ÛÙKØ]\ÙJHHœÛÜ™\^WØ˜\ÙNœÚ\™YİÚ\™N™XYÛ›ÜİXÎšÙ\›™[ÜİÜØØ][ÙÊ˜Z[\™JNÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JKÚ]ÙXYÛ›ÜİXÜÊˆ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJØ]\ÙJKˆÛÙK˜\×ÜİŠ
+Kˆ›Û™Kˆ›İ]]™][[ÛˆİÜY‹ˆ
+WKˆ
+BŸB‚ˆÖÚ[\[Y[Ê‘”‹LMKPPËMŠWB™›ˆ™\^WÛX]\šX[^˜][Û—ÙØİ[Y[
+ˆÜ\˜][ÛˆÜ\˜][Û‹ˆ™Y\Ø[ˆ	™œÛÜ™\^N”™\^T™Y\Ø[ŠHOˆİ]ÛÛYQØİ[Y[ÂˆYˆ]ÛÛYJ˜Z[\™JHH™Y\Ø[›İ]]ØYZ\ÜÚ[Û—Ù˜Z[\™J
+HÂˆ™]\›ˆİ]]Ü™][[Û—ÙØİ[Y[
+Ü\˜][Û‹˜Z[\™JNÂˆBˆYˆ]œÛÜ™\^N”™\^T™Y\Ø[”™\^SX]\šX[^˜][Û’Üİ[ØØ][Û‘˜Z[YÈ™\]Y\İYHBˆ™Y\Ø[ˆÂˆ™]\›ˆİ]ÛÛYQØİ[Y[›˜]]™WØ[ØØ][ÛŠÜ\˜][Û‹
+œ™\]Y\İY›Û™JNÂˆBˆİ]ÛÛYQØİ[Y[›™]ÊˆÜ\˜][Û‹ˆÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKˆ™Y\Ø[˜ÛÙJ
+K˜Ø]YÛÜJ
+Kˆ
+BˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]Êˆ™Y\Ø[˜Ø]\ÙJ
+Kˆ™Y\Ø[˜ÛÙJ
+K˜\×ÜİŠ
+Kˆ›Û™Kˆ™Y\Ø[×Üİš[™Ê
+Kˆ
+WJBŸB‚™›ˆ™][[Û—Ú[˜\šX[ÙØİ[Y[
+Ü\˜][ÛˆÜ\˜][Û‹Y\ÜØYÙNˆİš[™ÊHOˆİ]ÛÛYQØİ[Y[Âˆ]ÛÙHHœÛÙ›İ[™][ÛÛÙN”[[YR[˜\šX[Âˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JKÚ]ÙXYÛ›ÜİXÜÊˆ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJ™\İX›\ÚYZ[˜\šX[Xœ›ÚÙ[ˆŠKˆÛÙK˜\×ÜİŠ
+Kˆ›Û™KˆY\ÜØYÙKˆ
+WKˆ
+BŸB‚‹ËËÈÚH[˜[^™HÛİ[›İYZ]HÚ\™YİXš™Xİš[™[™Ë‚ˆÖÙ\š]™JXYË\Ù\œ›Ü‘\œ›ÜŠWBœXˆ[[H[˜[^™T™Y\Ø[ÂˆËËÈHY˜][›İØÛÛØ›YØ][ÛˆØØ[ˆİÜY™Y›Ü™H™YÛİX][Û‹‚ˆÖÙ\œ›ÜŠœ›İØÛÛØ›YØ][ÛˆÙ[Xİ[ÛˆİÜYˆÜİÜßK›İ[™ˆØ›İ[™ßHŠWBˆ›İØÛÛÙ[Xİ[ÛˆÂˆËËÈHÜšYÚ[˜[Ø[™Y]HÜˆ]˜[X][ÛˆİÜ‚ˆİÜˆœÛÙ]˜[œÚ[][][Û‘^[œÚ[Û‘˜Z[\™KˆËËÈH›İ[™ÙˆH^]\İY[Z]Ú[ˆÛ™HØ\È™XXÚY‚ˆ›İ[™ˆÜ[ÛM‹ˆKˆËËÈ[™\[™[ÛÛ˜Ü™]H\ÚÈ™\^H™]Z[™Y]ÈÜšYÚ[˜[˜]]™H™Y\Ø[‚ˆÖÙ\œ›ÜŠ˜[œÜ\™[
+WBˆ\ÚÔ™\^J›ŞœÛÜ™\^N›İ]ÛÛYN•\ÚÔ›ÙXİ˜XÙT™\^T™Y\Ø[ŠKˆËËÈ]]ÛX]XÈ\ÚÈÛİ[\™^[\H™XYZ\ÜÚ[Ûˆ™Y\ÙY]È˜]]™HÚ\™K‚ˆÖÙ\œ›ÜŠ˜[œÜ\™[
+WBˆ\ÚĞÛİ[\™^[\UÚ\™J›ŞœÛÜ™\^N•[\Ü˜[Ûİ[\™^[\T™XY™Y\Ø[ŠKˆËËÈHÜšYÚ[˜][™È™\]Y\İ	ÜÈİ]]İÛ™\ˆ™Y\ÙY›İšY\ˆ]Y\K[Ù[ˆËËÈÜˆ™\İ[™\\˜][ÛÈ™\Ù\™HHÜšYÚ[˜[[™[™ÈšY[Ë‚ˆÖÙ\œ›ÜŠ™^\›˜[›İšY\ˆİ]]YZ\ÜÚ[Ûˆ™Y\ÙYˆÌßHŠWBˆ›İšY\“İ]]YZ\ÜÚ[ÛŠœÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‘˜Z[\™JKˆËËÈÜšYÚ[˜[XÛ\˜][ÛˆZ\ÛX]Ú™]Z[™YÚ[ˆ]È™]ÈÛÛ^\È™Y\ÙY‚ˆÖÙ\œ›ÜŠš[\™˜XÙHZ\ÛX]Ú\›Z[˜[™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆ[\™˜XÙSZ\ÛX]Ú™][[ÛˆÂˆËËÈHZ\ÛX]Ú[™\[™[H™XYœ›ÛHHXİX[ÚXÚÙYXÛ\˜][Û‹‚ˆÜšYÚ[˜[ˆœÛÜ™\^Nœ[›™\’[\™˜XÙSZ\ÛX]ÚˆËËÈHÜšYÚ[˜[[›ØØ][Û‰ÜÈš\œİ[œZYİ]]Ú\™ÙK‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈHXÚØYÙHXÛ\˜][ÛˆÚXÚÙ\ˆÙY\È]ÈÜšYÚ[˜[İÛ™\ˆ\œ›Üˆ[™ˆËËÈÛ˜\ÚİÈHØ[YHİ[][]]™HYÙ\‰ÜÈš\œİ[šX[™Y›Ü™H™[X\Ú[™È]‚ˆÖÙ\œ›ÜŠœXÚØYÙHZ\ÛX]Ú™Y\ÙYˆÛÜšYÚ[˜[NÈÜšYÚ[˜[YÙ\ˆÙ[šX[ßHŠWBˆ[\™˜XÙSZ\ÛX]ÚXÚØYÙHÂˆËËÈÜšYÚ[˜[\Y˜]]™HÙ[Xİ[Û‹Ü™XYÚY[]KØ[ØØ][Ûˆ™Y\Ø[‚ˆÜšYÚ[˜[ˆœÛÜ™\^NœÙ]N›Z\ÛX]Ú”XÚØYÙSZ\ÛX]Ú™Y\Ø[ˆËËÈÜšYÚ[˜[š\œİ][œZYÛİ[\œËÙZ[[™È[™Øİ\ËÚ]İ]™\Ù][™È]‚ˆ[šX[ˆÜ[ÛœÛÜXÚØYÙWØ˜\ÙN“˜]]™T›İÑ\œ›Ü‹ˆKˆËËÈH^\İ[™ÈÚ\™Y[›ØØ][ÛˆYÙ\ˆØ[››İ™H›Üœ›İÙYY\ˆÚ\ÛÛš[™Ë‚ˆÖÙ\œ›ÜŠHÜšYÚ[˜[ÛÛ\ÜÚ][Ûˆ˜]]™HYÙ\ˆ\ÈÚ\ÛÛ™YŠWBˆ[\™˜XÙSZ\ÛX]ÚYÙ\‹ˆËËÈ™\Ù\™HH˜]]™HÛÛ\Û™[\ÜİY\‰ÜÈ^XİÙ[Xİ[ÛˆÜˆİ\İÙH™Y\Ø[‚ˆÖÙ\œ›ÜŠ›˜]]™HÛÛ\Û™[™Y]][Ûˆ™Y\ÙYˆÌßHŠWBˆÛÛ\Û™[™Y]][ÛŠœÛÜ™\^NœÙ]N˜ÛÛ\ÜÚ][ÛÛÛ\Û™[™Y]][Û”™Y\Ø[
+KˆËËÈHÜšYÚ[˜[[›ØØ][Ûˆ™Y\ÙY™\\š[™ÈH™]È˜]]™HÛÛ˜Xİ[œ]‚ˆÖÙ\œ›ÜŠ›˜]]™HÛÛ˜Xİİ]]YZ\ÜÚ[Ûˆ™Y\ÙYˆÌHŠWBˆÛÛ˜Xİİ]]YZ\ÜÚ[ÛŠœÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‘˜Z[\™JKˆËËÈ™\\š[™ÈHÛÛ˜Xİ[œ]ÈİÜY[™\ˆHXİ]™H™\]Y\İÛÛ^‚ˆÖÙ\œ›ÜŠ›˜]]™HÛÛ˜Xİ[œ]™\\˜][ÛˆİÜYˆÌßHŠWBˆÛÛ˜Xİ[œ]İÜ
+š[[Y[Ù^Xİ”İÜ
+KˆËËÈ˜]]™H˜[YH˜[Y][ÛˆİÜYİ]ÚYHÜX›H[˜ÛÛ\]HØ]\Ù\Ë‚ˆÖÙ\œ›ÜŠ›˜]]™H˜[YH˜[Y][ÛˆİÜYˆÌßHŠWBˆ˜[YRÙ\›™[İÜ
+š[[Y[Ù^Xİ”İÜ
+KˆËËÈ™XÛÜ™[™ÈÙ][Y[Ûİ[›İ™]Z[ˆH˜]]™H™Yš^İÜ™XÛÜ™‚ˆÖÙ\œ›ÜŠ›˜]]™H™XÛÜ™[™È™\\˜][ÛˆİÜYˆÌßHŠWBˆ™XÛÜ™[™ÔİÜ
+š[[Y[Ù^Xİ”İÜ
+KˆËËÈHÜšYÚ[˜[ÛÛ˜XİİÜ\È›ÈÜX›H™\İ[™XÛÜ™‚ˆÖÙ\œ›ÜŠ›˜]]™HÛÛ˜Xİ^Xİ][ÛˆİÜYˆÌßHŠWBˆÛÛ˜Xİ˜]]™TİÜ
+œÛÙ]˜[œÚ[][][Û‘^[œÚ[Û‘˜Z[\™JKˆËËÈ™\Ù\™HH˜]]™HÛÛ\][ÛˆÚ[ˆ]È\›Z[˜[ÛÛ^Ø[››İ™H™]Z[™Y‚ˆÖÙ\œ›ÜŠ›˜]]™HÛÛ˜Xİ\›Z[˜[™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆÛÛ˜Xİ\›Z[˜[™][[ÛˆÂˆËËÈHXİX[˜]]™HÛÛ\][Û‹›İHØ[\ˆ™\XÙ[Y[™\İ[‚ˆİ]ÛÛYNˆ›Şˆ™\İ[ˆÜ˜]N˜ÛÛ˜XİØÚXÚÎÛÛ˜Xİİ]ÛÛYOˆœÛÜ™\^N˜ÛÛ˜XİØÚXÚÎ”™\›ÙXÙYÛÛ˜Xİš[Û][Û‹ˆ‹ˆÜ˜]N˜ÛÛ˜XİØÚXÚÎÛÛ˜Xİ™Y\Ø[ˆ‹ˆ‹ˆËËÈHÙ[XİY˜]]™HÜ\˜][Û‹XÛÛ˜XİÛZ[K‚ˆÙ[XİYˆœÛÜ™\^N˜ÛÛ˜XİØÚXÚÎÛÛ˜XİÛZ[KˆËËÈHXİX[^Xİ]YÚ[][][Ûˆ]Y\H\Ú[ˆ™\Ù[‚ˆ]Y\NˆÜ[ÛœÛÜ™\^WØ˜\ÙNœ›ÛÙ—Ü™\İ[˜Ù\YšXØ]WÛØİ\Î”]Y\T\‹ˆËËÈHÜšYÚ[˜[İÛ™\‰ÜÈš\œİ™Y\Ø[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈHØ[›ÛšXØ[\\ˆÛÛœİXİÜˆ™]Z[™Y]ÈÜšYÚ[˜[˜]]™H™\Ü[™™Y\Ø[‚ˆÖÙ\œ›ÜŠš\\ˆ\›Z[˜[™][[Ûˆ™Y\ÙYˆÌßHŠWBˆ\\•\›Z[˜[™][[ÛŠœÛÜ™\^N’\\•\›Z[˜[™][[Û‘\œ›ÜŠKˆËËÈ™\^H]HX]\šX[^˜][ÛˆİÜYÚ]]ÈÜšYÚ[˜[˜]]™H[šX[‚ˆÖÙ\œ›ÜŠ˜[œÜ\™[
+WBˆ™\^SX]\šX[^˜][ÛŠ›ŞœÛÜ™\^N”™\^T™Y\Ø[ŠKˆËËÈ™\XÙ[Y[˜]]™H[Ù[Y]Y]HÛİ[›İ™HYZ]Y™Y›Ü™HÛÛœİ[Z[™È]ÈÜšYÚ[˜[›Ş‚ˆÖÙ\œ›ÜŠ›˜]]™H[Ù[Y]Y]H™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆ[Ù[Y]Y]T™][[ÛˆÂˆËËÈH™XÛÜ™\È]Ø\È™Y›Ü™HHY]Y]H™\XÙ[Y[İ[[˜ÛÛœİ[YY‚ˆÜšYÚ[˜[ˆ›Ş[Ù[ÚXÚÔ™XÛÜ™‹ˆËËÈHİ]]İÛ™\‰ÜÈ[šX[ÙˆH™\XÙ[Y[Y]Y]K‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈ™\XÙ[Y[˜]]™H›İØÛÛY]Y]HÛİ[›İ™HYZ]Y™Y›Ü™HÛÛœİ[Z[™È]ÈÜšYÚ[˜[›Ş‚ˆÖÙ\œ›ÜŠ›˜]]™H›İØÛÛY]Y]H™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆ›İØÛÛY]Y]T™][[ÛˆÂˆËËÈH™XÛÜ™\È]Ø\È™Y›Ü™HHY]Y]H™\XÙ[Y[İ[[˜ÛÛœİ[YY‚ˆÜšYÚ[˜[ˆ›Ş[Ù[ÚXÚÔ™XÛÜ™›İØÛÛ˜[œÚ][Û‹ˆËËÈHİ]]İÛ™\‰ÜÈ[šX[ÙˆH™\XÙ[Y[Y]Y]K‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈHÛÛ˜Ü™]H™Yš[™[Y[™XÛÜ™Ûİ[›İ™H™]Z[™Y‚ˆÖÙ\œ›ÜŠ›˜]]™H™Yš[™[Y[Y]Y]H™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆ™Yš[™[Y[Y]Y]T™][[ÛˆÂˆËËÈÜšYÚ[˜[™XÛÜ™Ú]HÛÛ˜Ü™]H˜[œÚ][ÛˆY[]Y\Ë‚ˆÜšYÚ[˜[ˆ›Ş[Ù[ÚXÚÔ™XÛÜ™œÛÜ™\^NÛÛ˜Ü™]U˜[œÚ][Û‹ˆËËÈH[šX[]™]™[Y™][[Û‹‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈHÜšYÚ[˜[™Yš[™[Y[[™\›Z[˜[™][[Ûˆ˜Z[\™K‚ˆÖÙ\œ›ÜŠœ™Yš[™[Y[\›Z[˜[™][[Ûˆ™Y\ÙYˆÌßHŠWBˆ™Yš[™[Y[\›Z[˜[™][[ÛŠˆ›ŞœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›ÜœÛÜ™\^NÛÛ˜Ü™]U˜[œÚ][Û‹ˆ
+KˆËËÈH[Ù[	ÜÈØ[›ÛšXØ[™]Z[š[™ÈY\\ˆ™]\›™Y]È^XİÜšYÚ[˜[™XÛÜ™[™˜Z[\™K‚ˆÖÙ\œ›ÜŠ›[Ù[\›Z[˜[™][[Ûˆ™Y\ÙYˆÌßHŠWBˆ[Ù[\›Z[˜[™][[ÛŠ›ŞœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›Ü[Ù[˜[œÚ][ÛŠKˆËËÈH›İØÛÛ	ÜÈØ[›ÛšXØ[™]Z[š[™ÈY\\ˆ™]\›™Y]È^XİÜšYÚ[˜[™XÛÜ™[™˜Z[\™K‚ˆÖÙ\œ›ÜŠœ›İØÛÛ\›Z[˜[™][[Ûˆ™Y\ÙYˆÌßHŠWBˆ›İØÛÛ\›Z[˜[™][[ÛŠˆ›ŞœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›Ü›İØÛÛ˜[œÚ][Û‹ˆ
+KˆËËÈHXİX[™\]Y\İİÛ™\ˆ™Y\ÙY™]Z[š[™È[ˆÜšYÚ[˜[š[š]H[\Ü˜[Ø]\ÙK‚ˆÖÙ\œ›ÜŠ™š[š]H™\^HÛİ\˜ÙH™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆš[š]T™\^T™][[ÛˆÂˆËËÈÜšYÚ[˜[ÛZ[H[ˆ]ÈÜšYÚ[˜[[ØØ][Û‹[˜ÛY[™È™XY[™È[™™Y]][Û‹‚ˆÜšYÚ[˜[ˆ›ŞÜ˜]Nœ›İØÛÛØ[˜[\Ú\ÎÛZ[T™\Ü‹ˆËËÈÜšYÚ[˜[™\]Y\İ[İÛ™\ˆ™Y\Ø[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆËËÈH^Xİ][ÛˆÛÛ^	ÜÈÜX›H™XÛÜ™Ú[ˆHİÜ\ÈÛ™K‚ˆ™XÛÜ™ˆÜ[Û›ŞœÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜ™XÛÜ™‹ˆKˆËËÈ[ˆİÛ™Yš[š]HÛZ[H™XXÚY]È›Üœ›İÙY›Ú™Xİ[Ûˆ™Y›Ü™HÛİ\˜ÙH™][[Û‹‚ˆÖÙ\œ›ÜŠ™š[š]H™\^H˜[Z[HØ]\ÙHØ\È›İ™]Z[™Y™Y›Ü™H\›Z[˜[›Ú™Xİ[ÛˆŠWBˆš[š]T™\^TÛİ\˜ÙT\ÙJ›ŞÜ˜]Nœ›İØÛÛØ[˜[\Ú\ÎÛZ[T™\ÜŠKˆËËÈHXİX[™\]Y\İİÛ™\ˆ™Y\ÙY™]Z[š[™ÈHÜšYÚ[˜[ÛÜÙYY›Ü›HİÜ‚ˆÖÙ\œ›ÜŠ˜ÛÜÙYY›Ü›HÛİ\˜ÙH™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆÛÜÙY›Ü›T™][[ÛˆÂˆËËÈÜšYÚ[˜[ÚXÚÙYØÚY[[™ÈİXš™Xİ‚ˆİXš™Xİˆ›ŞœÛÜ™\^N”ØÚY[TİXš™Xİ‹ˆËËÈÜšYÚ[˜[˜]]™Hİ]ÛÛYK™\İÜ™Y™Y›Ü™H™]\›š[™È[šX[‚ˆÜšYÚ[˜[ˆ›ŞœÛÜ™\^NÛÜÙY›Ü›Sİ]ÛÛYO‹ˆËËÈ˜]]™HZ\ÜÈ›Ú™Xİ[Ûˆ\İX›\ÚY™Y›Ü™HÛİ\˜ÙH™][[Û‹‚ˆZ\ÜÎˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈ˜]]™HXØÛİ[[™È™]Z[™YÚ]İ]İXœİ]][™ÈHİXØÙ\ÜÙ[™XÛÜ™‚ˆXØÛİ[[™Îˆ›Şˆ™\İ[ˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™ËˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™Ñ\œ›Ü‹ˆ‹ˆ‹ˆËËÈÜšYÚ[˜[™\]Y\İYZ\ÜÚ[Ûˆ˜Z[\™K‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈ™][[Ûˆ™]\›™YH\›Z[˜[˜[YH]Ø[››İ™\™\Ù[HÛÜÙYY›Ü›HİÜ‚ˆÖÙ\œ›ÜŠˆ˜ÛÜÙYY›Ü›HÛİ\˜ÙH™][[Ûˆ™]\›™YH\›Z[˜[İ]ÛÛYH]Ù\È›İ™\™\Ù[HİÜ‚ˆ
+WBˆÛÜÙY›Ü›T™][[Û’[˜\šX[ÂˆËËÈÜšYÚ[˜[ÚXÚÙYØÚY[[™ÈİXš™Xİ‚ˆİXš™Xİˆ›ŞœÛÜ™\^N”ØÚY[TİXš™Xİ‹ˆËËÈ[™^XİY\›Z[˜[™]\›™YH™][[Û‹‚ˆ\›Z[˜[ˆ›ŞœÛÜ™\^N•\›Z[˜[˜[YO‹ˆËËÈ˜]]™HZ\ÜÈ›Ú™Xİ[Ûˆ\İX›\ÚY™Y›Ü™HÛİ\˜ÙH™][[Û‹‚ˆZ\ÜÎˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈ˜]]™HXØÛİ[[™È™]Z[™YÚ]İ]İXœİ]][™ÈHİXØÙ\ÜÙ[™XÛÜ™‚ˆXØÛİ[[™Îˆ›Şˆ™\İ[ˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™ËˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™Ñ\œ›Ü‹ˆ‹ˆ‹ˆKˆËËÈHÚXÚÙYÛÜÙYY›Ü›H™\İ[™[Û™ÜÈÈHY™™\™[Ù[XİYØØİ\œ™[˜ÙK‚ˆÖÙ\œ›ÜŠ˜ÛÜÙYY›Ü›HÙ][Y[™[Û™ÜÈÈ[›İ\ˆÛZ[HŠWBˆÛÜÙY›Ü›PÛZ[Jˆ›ŞœÛÜ™\^WØÙ\YšXØ]WØÚXÚÎ˜Ù\YšXØ]N˜ÛÜÙYÙ›Ü›NœÙ]NÛÜÙY›Ü›TÙ][Y[‹ˆ
+KˆËËÈH›İšY\ˆ™]\›™YHÚ\™Y›ÛÙˆ™Y›Ü™HH\İÛXŞIÜÈİÛš[™È\ÙK‚ˆÖÙ\œ›ÜŠšXœšY\İÙ\YšXØ][Ûˆ[˜Ûİ[\™YH™[X]\™[HÚ\™Y›ÛÙˆŠWBˆXœšYÙ\YšXØ][Û”\ÙJ›ŞœÛÜ™\^N’XœšYÙ][Y[ŠKˆËËÈH›İØÛÛ›ÛÙˆØ\ÈÚ\™Y™Y›Ü™H[˜ÚXÚÙY\™[Z\ÙHÙ\YšXØ][ÛˆØ\È\YY‚ˆÖÙ\œ›ÜŠœ›İØÛÛ™[Z\ÙHÙ\YšXØ][Ûˆ[˜Ûİ[\™YH™[X]\™[HÚ\™Y›ÛÙˆŠWBˆ›İØÛÛÙ\YšXØ][Û”\ÙJ›Ş[Ù[ÚXÚÔ™XÛÜ™›İØÛÛ˜[œÚ][ÛŠKˆËËÈHXİX[İÛ™\ˆ[šYYÙ\YšXØ][Û‹\ÛXŞH™][[ÛÈ[ÜšYÚ[˜[™XÛÜ™È™[XZ[ˆ[ˆ™\]Y\İÜ™\‹‚ˆÖÙ\œ›ÜŠ˜Ù\YšXØ][ÛˆÛXŞHÛİ\˜ÙH™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆÙ\YšXØ][Û”™][[ÛˆÂˆËËÈÜšYÚ[˜[™XÛÜ™Ë[˜ÛY[™ÈH[šYY™XÛÜ™	ÜÈÜšYÚ[˜[\›Z[˜[[ØØ][Û‹‚ˆ™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™‹ˆËËÈHÜšYÚ[˜][™È™\]Y\İ	ÜÈXİX[YZ\ÜÚ[Ûˆ™Y\Ø[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈHÜšYÚ[˜[\Y™Y\Ø[ÙˆH™\]Y\İY[™Y›İØÛÛÚ]™\ÜÈÛÛ\\š\ÛÛ‹‚ˆÖÙ\œ›ÜŠ˜[œÜ\™[
+WBˆ›İØÛÛÛÛ\\š\ÛÛŠœÛÜ™\^N”™\^T™Y\Ø[
+KˆËËÈH™\]Y\İİÛ™\ˆ™Y\ÙYÚ\š[™ÈH›ÛÙˆİÜÈHÛÛ\]HÜšYÚ[˜[™\Ü™[XZ[œÈİÛ™Y\™K‚ˆÖÙ\œ›ÜŠ\ÚË\›ÙXİİÜ™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆ\ÚÔ›ÛÙ”™][[ÛˆÂˆËËÈHÜšYÚ[˜[™\]Y\İYZ\ÜÚ[Ûˆ˜Z[\™K‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆËËÈHÜšYÚ[˜[™\Ü[˜ÛY[™È]È›ÛÙˆ[™[˜]]™HÙ\YšXØ]HY]Y]K‚ˆ™\Üˆ›Ş\Ú×Ü›ÙXİÚ][N•\ÚÔ›ÙXİ™\Ü‹ˆËËÈHÜšYÚ[˜[˜]]™HXØÛİ[[™È\İX›\ÚY™Y›Ü™H™][[ÛˆØ\È™\]Y\İY‚ˆXØÛİ[[™Îˆ›Şˆ™\İ[ˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™ËˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™Ñ\œ›Ü‹ˆ‹ˆ‹ˆKˆËËÈHÜšYÚ[˜[\YÛİ\˜ÙKZÙ^H™Y\Ø[[™]ÈÚXÚÙ\‹\Ù[XİYÛ\ÜÚYšXØ][Û‹‚ˆÖÙ\œ›ÜŠ›Û™HÙ\YšXØ]HÛİ\˜ÙHÙ^H™Y\ÙY
+ßJH‹˜ÛÙK˜\×ÜİŠ
+JWBˆ›Û™TÛİ\˜ÙRÙ^HÂˆËËÈHÜšYÚ[˜[˜]]™HÙ^H™Y\Ø[È›È]H\È™\XÙYH™[™\™Y^‚ˆÜšYÚ[˜[ˆœÛÙ]˜[œÚ[][][Û›[Ù[“[Ù[Ù^Q\œ›Ü‹ˆËËÈHÛ\ÜÚYšXØ][Ûˆİ\YYHHÜšYÚ[˜[ÚXÚÙ\‹‚ˆÛÙNˆœÛÙ›İ[™][ÛÛÙKˆKˆËËÈH™\]Y\İÛİ[›İ™]Z[ˆHÜ˜\˜[YH›Üˆ›İ˜]]™H[™\›Z[˜[İ]]‚ˆÖÙ\œ›ÜŠœİ]HÜ˜\˜[YH™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆÜ˜\˜[YT™][[ÛˆÂˆËËÈHÜšYÚ[˜[™\Ü[ˆ]ÈÜšYÚ[˜[[ØØ][Û‹[˜ÛY[™È]šY[˜ÙH[™˜]]™HY]Y]K‚ˆÜšYÚ[˜[ˆ›ŞÜ˜\™\Ü‹ˆËËÈHÜšYÚ[˜][™È™\]Y\İ	ÜÈXİX[YZ\ÜÚ[Ûˆ™Y\Ø[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈH™\]Y\İÛİ[›İ™]Z[ˆH›Û™H˜[YH›Üˆ›İ˜]]™H[™\›Z[˜[İ]]‚ˆÖÙ\œ›ÜŠ›Û™H˜[YH™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆ›Û™U˜[YT™][[ÛˆÂˆËËÈHÜšYÚ[˜[˜]]™H™XÛÜ™™\İÜ™Y™Y›Ü™H™]\›š[™ÈH˜Z[\™K‚ˆÜšYÚ[˜[ˆ›Ş›Û™PÚXÚÔ™XÛÜ™‹ˆËËÈHXİX[ÜšYÚ[˜][™È™\]Y\İYZ\ÜÚ[Ûˆ™Y\Ø[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈ[ˆÜšYÚ[˜[›İšY\ˆÙ][Y[™Y\Ø[™]Z[™YÚ]İ]Ú[™Ú[™È]È˜]]™HÛİ\˜ÙK‚ˆÖÙ\œ›ÜŠ˜[œÜ\™[
+WBˆ[Ù[Ù][Y[
+œÛÜ™\^N“[Ù[ÚXÚÔÙ][Y[\œ›ÜŠKˆËËÈH™\]Y\İİÛ™\ˆ™Y\ÙY™]Z[š[™È[ˆÜšYÚ[˜[ÛÜ™HÙ\YšXØ]H™Z™Xİ[Û‹‚ˆÖÙ\œ›ÜŠ˜Ù\YšXØ]H™Z™Xİ[Ûˆ™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆÙ\YšXØ]T™][[ÛˆÂˆËËÈHÜšYÚ[˜[˜]]™H[H[™Øİ\Ë[İ™Yœ›ÛHHÚ\™Y›İšY\ˆ™Y\Ø[‚ˆ™Z™Xİ[ÛˆœÛÜ™\^NÙ\YšXØ]T™Z™Xİ[Û‹ˆËËÈH™X[İ[][]]™H™\]Y\İ[İÛ™\ˆ[šX[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈH™\]Y\İİÛ™\ˆ™Y\ÙY™]Z[š[™È[ˆÜšYÚ[˜[XœšYÙ\YšXØ]H™Z™Xİ[Û‹‚ˆÖÙ\œ›ÜŠšXœšYÙ\YšXØ]H™Z™Xİ[Ûˆ™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆXœšYÙ\YšXØ]T™][[ÛˆÂˆËËÈHÜšYÚ[˜[˜]]™H[H[™Ú[\‹[İ™Yœ›ÛHH›İšY\ˆ™Y\Ø[‚ˆ™Z™Xİ[ÛˆœÛÜ™\^N’XœšYÙ\YšXØ]T™Z™Xİ[Û‹ˆËËÈH™X[İ[][]]™H™\]Y\İ[İÛ™\ˆ[šX[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈ™\Ù\™HH˜]]™HXœšY™\İ[Ú[ˆ]ÈÜšYÚ[˜[ÛÛ^Ø[››İ™H™]Z[™Y‚ˆÖÙ\œ›ÜŠšXœšY\›Z[˜[ÛÛ^™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆXœšY\›Z[˜[™][[ÛˆÂˆËËÈHØ[YH˜]]™H™\İ[[™]ÈÜšYÚ[˜[Ûİ[\™^[\KØÙ\YšXØ]K‚ˆÜšYÚ[˜[ˆ›ŞœÛÜ™\^N’XœšYÙ][Y[‹ˆËËÈHXİX[™\]Y\İİÛ™\‰ÜÈ\Yš\œİ™Y\Ø[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈH™\]Y\İİÛ™\ˆ™Y\ÙYİ]KYÜ˜\Ù][Y[ÈHÜšYÚ[˜[˜]]™H[œİ[˜ÙHİ\š]™\Ë‚ˆÖÙ\œ›ÜŠœİ]KYÜ˜\YZ\ÜÚ[Ûˆ™Y\ÙYˆÜ™Y\Ø[HŠWBˆİ]QÜ˜\YZ\ÜÚ[ÛˆÂˆËËÈH[İXÚY˜Z[[™È˜]]™H[œİ[˜ÙK‚ˆÜšYÚ[˜[ˆ›ŞœÛÜ™\^N”İ]QÜ˜\[œİ[˜ÙSİ]ÛÛYO‹ˆËËÈHÛÛ\]HÜšYÚ[˜[›İšY\ˆ™Y\Ø[[˜ÛY[™È]È™]Z[™Y˜]]™HÛİ\˜ÙK‚ˆ™Y\Ø[ˆœÛÜ™\^N“[Ù[ÚXÚÔÙ][Y[\œ›Ü‹ˆKˆËËÈH™\]Y\İİÛ™\ˆ™Y\ÙY™]Z[š[™ÈHÜšYÚ[˜[Ü˜\İÜ‚ˆÖÙ\œ›ÜŠ™Ü˜\İÜ™][[Ûˆ™Y\ÙYˆÙ˜Z[\™NßHŠWBˆÜ˜\İÜ™][[ÛˆÂˆËËÈH[İXÚY˜]]™HİÜ[˜ÛY[™È]ÈÜšYÚ[˜[Ø]\ÙH[™˜[YY[Z]‚ˆÜšYÚ[˜[ˆ›ŞœÛÜ™\^N”[‘[™‹ˆËËÈHXİX[ÜšYÚ[˜][™È™\]Y\İYZ\ÜÚ[Ûˆ™Y\Ø[‚ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆËËÈHØ[\‹\İ\YY[›ØØ][Ûˆ™Y™\™[˜ÙH\È[ˆ[\HX™[‚ˆÖÙ\œ›ÜŠHØ[\‹\Ù[XİY[›ØØ][ÛˆØİ[Y[™Y™\™[˜ÙH\ÈX[›Ü›YYŠWBˆ[›ØØ][Û’[˜[YˆËËÈHÙ[XİY][HØ[ˆ[Z][˜İ[Û‹]\™Ù]™\^H]HØ[\ˆY›İˆËËÈİ\H]È^Xİ[›ØØ][ÛˆØİ[Y[Y[]H
+”Ó”‹MŒŒ
+K‚ˆÖÙ\œ›ÜŠ™[˜İ[Û‹]\™Ù]™\^H™\]Z\™\ÈHØ[\‹\Ù[XİY[›ØØ][ÛˆØİ[Y[ŠWBˆ[›ØØ][Û”™\]Z\™YˆËËÈHÙ[XİY][HØ[ˆ[Z][˜İ[Û‹]\™Ù]™\^H]HØ[\ˆY›İˆËËÈİ\H]È[™\[™[Ûİ\˜ÙHØœÙ\˜][ÛˆY[]H
+”Ó”‹MŒŒ
+K‚ˆÖÙ\œ›ÜŠ™[˜İ[Û‹]\™Ù]™\^H™\]Z\™\ÈHØ[\‹\Ù[XİYÛİ\˜ÙHØœÙ\˜][ÛˆY[]HŠWBˆÛİ\˜ÙSØœÙ\˜][Û”™\]Z\™YˆËËÈHØ[\‹\İ\YYÛİ\˜ÙHØœÙ\˜][Ûˆ™Y™\™[˜ÙH\È[ˆ[\HX™[‚ˆÖÙ\œ›ÜŠHØ[\‹\Ù[XİYÛİ\˜ÙHØœÙ\˜][ÛˆY[]H\ÈX[›Ü›YYŠWBˆÛİ\˜ÙSØœÙ\˜][Û’[˜[YˆËËÈHÙ[XİY˜]]™HXYÛ›ÜİXÈ›İ]H\È›È^XÚ]™\]Y\İÜ˜[‚ˆÖÙ\œ›ÜŠœ™\]Y\İÜ™\]Y\İÚ[™^ßH™\]Z\™\ÈXYÛ›ÜİXÜË›ØYØY™™\š[™ÈŠWBˆXYÛ›ÜİXÑÜ˜[™\]Z\™YÂˆËËÈHš\œİ\XØX›H][H[ˆXİX[\Ü]ÚÜ™\‹‚ˆ™\]Y\İÚ[™^ˆ™\]Y\İ[™^ˆKˆËËÈ”‹LLˆØ[›ÛšXØ[™XÙZ\YZ\ÜÚ[Ûˆ™Y\ÙYHÙ[XİYØİ[Y[‚ˆÖÙ\œ›ÜŠ˜[œÜ\™[
+WBˆY™™XİXÚ\Ú[ÛŠ›ŞØİ[Y[™Y™™XİÙXÚ\Ú[Û”™XÙZ\™Y\Ø[ŠKˆËËÈHØİ[Y[™XY\ˆÜˆ[˜ÛÙ\ˆ˜Z[Y™Y›Ü™HİXš™Xİš[™[™Ë‚ˆÖÙ\œ›ÜŠH[˜[^™HØİ[Y[Ûİ[›İ™HYZ]YˆÌHŠWBˆØİ[Y[
+YZ\ÜÚ[Û‘˜Z[\™JKˆËËÈH˜]]™H›İØÛÛXYÛ›ÜİXÈİ™X[HÛİ[›İ\ÜÈ]ÈØ[›ÛšXØ[ÛÙXÜË‚ˆÖÙ\œ›ÜŠ›˜]]™H›İØÛÛXYÛ›ÜİXÈÌH˜Z[Y]ÈØ[›ÛšXØ[ÛÙXÈŠWBˆ˜]]™T›İØÛÛXYÛ›ÜİXÊ	‰Üİ]XÈİŠKˆËËÈ”‹LLŒY›İYZ]HİXš™Xİš[™[™Ë‚ˆÖÙ\œ›ÜŠH[˜[^™HİXš™Xİš[™[™ÈY›İYZ]ˆÌßHŠWBˆš[™[™ÊYZ\ÜÚ[Û‘˜Z[\™JKˆËËÈÛİ\˜ÙH]\È˜[YYHHXÚØYÙHÙ\™H›İ›İšYY‚ˆÖÙ\œ›ÜŠH[˜[^™HÛİ\˜ÙH›İš\Ú[ÛˆY›İYZ]ˆÌHŠWBˆ›İš\Ú[ÛŠ›İš\Ú[Û”™Y\Ø[
+KˆËËÈHİšXİ™XY\ˆ™Y\ÙYHXÚØYÙHH[ˆÛÛ\[YˆH™XY\‰ÜÂˆËËÈİÛˆÛÙKØ]\ÙH[™Ú[\‹™]™\ˆ[ˆ[\›˜[˜Z[\™K‚ˆÖÙ\œ›ÜŠHXÚØYÙHH[ˆÛÛ\[Y\È›İYZ]YˆßH‹Œ›X™[
+
+JWBˆXÚØYÙJœÛÜXÚØYÙN”XÚØYÙPYZ\ÜÚ[Û”™Y\Ø[
+KˆËËÈHÜšYÚ[˜[XÚØYÙH›ØÙ\ÜÈ˜[Y][ÛˆİÜY™Y›Ü™H^Ú[™ÙK‚ˆÖÙ\œ›ÜŠ˜[œÜ\™[
+WBˆXœšY›ØÙ\ÜÔ™\\˜][ÛŠ›ŞœÛÜXÚØYÙNš[œ]Ü™\\˜][Û’[œ]™\\˜][Û‘˜Z[\™OŠKˆËËÈHXÚØYÙHH[ˆ[˜[^™\ËÜˆH\[™[˜ŞH[ˆ][H\È[˜[^™YˆËËÈİ™\‹\È›ÈYZ]Y[Z\ÜÚ[Û‹ÛÈH™\İ[	ÜÈ›ÙHYÈØ[››İ™BˆËËÈ[
+”Ó”‹MŒŒH“›ÙHYÈ[ˆ[ˆ][HŠNˆH[ˆ[™È™Y›Ü™H[H][BˆËËÈ[œË‚ˆÖÙ\œ›ÜŠH™\İ[	ÜÈ›ÙHYÈØ[››İ™H[ˆÌßHŠWBˆ[Z\ÜÚ[ÛŠÜ˜\[˜]˜Z[X›JKˆËËÈ”‹LMHØ[\ˆ[Z]È[™][H[Z]ÈˆH][H]ÜÚ][Û˜İ]\ÂˆËËÈ[ˆ]ÈİÛˆY[X™\œÈH[Z]HØ[\ˆ[ÛÈÙ]ÛÈ›È[ˆ\[™ÈÛ‚ˆËËÈÚXÚÙˆHÛÈ›İ[™ÈÚ[œÎÈH[ˆ[™È™Y›Ü™H[H][H[œË‚ˆÖÙ\œ›ÜŠˆš][\ÖŞÜÜÚ][ÛŸWHİ]\ÈH[Z]HØ[\ˆ[ÛÈÙ]Ú]K[[Z]ßXÈÚ]™H]Û˜ÙH‹ˆœÙ][™Ë›˜[YJ
+Bˆ
+WBˆ[™Ú[™PÛÛ™›XİÂˆËËÈH™\]Y\İÜÚ][ÛˆÙˆH][K‚ˆÜÚ][Ûˆ\Ú^™KˆËËÈHÙ][™È›İH][H[™HØ[\ˆİ]K‚ˆÙ][™ÎˆÙ][™ËˆKˆËËÈ›È][H[œÈHİ]HÙX\˜Ú[™\ˆHØ[\‰ÜÈÜ[ÙZ[[™Ë‚ˆÖÙ\œ›ÜŠ˜K[[Z]ßX™\]Z\™\ÈHİ]HÙX\˜Ú‹Ù][™Î“[Ù[ÚXÚÔÜ[Y[[ÜPÙZ[[™Ğ]\Ë›˜[YJ
+JWBˆ[œİ\ÜYÜ[ˆËËÈ”‹LMKPPËMNˆHØ[\‰ÜÈ›İ[™\ÈÛ™H›È][HYÙ]Ø[ˆØ\œNÈBˆËËÈ[ˆ[™È™Y›Ü™H[H][H[œË‚ˆÖÙ\œ›ÜŠ˜K[[Z]ßX]\İ™Hœ›ÛHßHÈLÌNNLMÍNLH‹œÙ][™Ë›˜[YJ
+KN™œ›ÛJœÙ][™Ëš\×ÜÜÚ]]™WØÛİ[
+
+JJWBˆØ[\›İ[™ÂˆËËÈHÙ][™ÈHØ[\ˆÙ]‚ˆÙ][™ÎˆÙ][™ËˆËËÈÚH›ÈYÙ]Ø\œšY\È]‚ˆ™Y\Ø[ˆœÛÜ™\^NYÙ]™Y\Ø[ˆKŸB‚‹ËËÈÚ]\ˆ[ˆYZ]YÛZ[H[Z]ÈH[˜İ[Û‹]\™Ù]™\^H™\]Y\İ‚‹ËËÈ˜[Z[X\ÈHÙ[XİYÛZ[IÜÈXÛ\˜][Ûˆ˜[Z[KÚXÚÙY[™\[™[B‹ËËÈÙˆ]ÈØ[\‹\İ\YY›İ][™È\ÜÜÚ][Û‹‚ˆÖÚ[\[Y[Ê‘”‹MŒŒPPËLMÈŠWBˆÖÚ[\[Y[Ê‘”‹MŒŒPPËLŒˆŠWBˆÖÚ[\[Y[Ê‘”‹MLËPPËLHŠWBœXˆ›ˆÛZ[WÜ™\]Z\™\×Ù[˜İ[Û—Ú[›ØØ][ÛŠˆ[Ù[ˆ	™œÛÙ]˜[œÚ[][][Û›[Ù[“[Ù[ÚXÚÒ[œ]	×Ï‹ˆš[™[™Îˆ	”İXš™Xİš[™[™Ï	×Ï‹ˆ][Nˆ	œ™\]Y\İÛZ[R][Kˆ˜[Z[NˆÜ[Ûš[[Y[ØÚXÚÙY›[Ù[˜Ø\Xš[]N‘XÛ\˜][Û‘˜[Z[O‹ŠHOˆ›ÛÛÂˆ]Ø[—Ù[Z]Ù[˜İ[Û—İ\™Ù]H
+][KšÚ[™OHØ\Xš[]N‘š[š]T™\^Bˆ	‰ˆ˜[Z[HOHÛÛYJš[[Y[ØÚXÚÙY›[Ù[˜Ø\Xš[]N‘XÛ\˜][Û‘˜[Z[N”›İØÛÛ
+JBˆ
+X]Ú\ÈJˆ][KšÚ[™ˆØ\Xš[]N•[\Ü˜[Ø]\Ù˜Xİ[ÛˆØ\Xš[]N‘ÛØ˜[ÛÛ™›Ü›X[˜ÙBˆ
+H	‰ˆX]Ú\ÈJˆ][K™›Ü›K˜\×Ü™YŠ
+KˆÛÛYJ™\]Y\İ’][Q›Ü›N•[\Ü˜[
+›Ü›JJBˆYˆ›Ü›Kœ›İØÛÛš\×ÜÛÛYJ
+H	‰ˆX]Ú\ÈJˆ›Ü›Kš][WÚÚ[™ˆœÛÜ›İ]Nœ™\]Y\İ’][RÚ[™‘XYØÚÑœ™YYÛBˆœÛÜ›İ]Nœ™\]Y\İ’][RÚ[™•[YSØÚÑœ™YYÛBˆœÛÜ›İ]Nœ™\]Y\İ’][RÚ[™”˜XÙQœ™YYÛBˆœÛÜ›İ]Nœ™\]Y\İ’][RÚ[™“ÛÜ[˜\šX[ˆœÛÜ›İ]Nœ™\]Y\İ’][RÚ[™“ÛÜ\›Z[˜][Û‚ˆ
+Bˆ
+JNÂˆØ[—Ù[Z]Ù[˜İ[Û—İ\™Ù]	‰ˆ\›İØÛÛÚ][N\Ù\×Û[Ù[ÜİXš™XİÜ™\^J[Ù[š[™[™Ë][JBŸB‚‹ËËÈHXÛ\˜][Ûˆ˜[Z[HÙˆHÛİ\˜ÙK\›İ]HÛZ[H][K\Ú[™ÈHØ[YH˜[Z[B‹ËËÈX\[™È\È][HÙ][Y[‚ˆÖÛ]\İİ\ÙWBˆÖÚ[\[Y[Ê‘”‹MLËPPËLHŠWBœXˆ›ˆÛZ[WÚ][WÙ˜[Z[JˆXÚØYÙNˆ	™œÛÜXÚØYÙNÚXÚÙYXÚØYÙKˆ][Nˆ	œ™\]Y\İÛZ[R][KŠHOˆÜ[Ûš[[Y[ØÚXÚÙY›[Ù[˜Ø\Xš[]N‘XÛ\˜][Û‘˜[Z[OˆÂˆ]][WÚÚ[™HX]Ú][K™›Ü›K˜\×Ü™YŠ
+HÂˆÛÛYJ™\]Y\İ’][Q›Ü›N•[\Ü˜[
+[\Ü˜[
+JHOˆ[\Ü˜[š][WÚÚ[™ˆÈOˆœÛÜ›İ]Nœ™\]Y\İ’][RÚ[™‘›Ü›][KˆNÂˆÜ˜]N˜ÛZ[WÙ˜[Z[N˜ÛZ[WÙ˜[Z[JXÚØYÙK][WÚÚ[™	š][K˜ÛZ[JBŸB‚‹ËËÈHXY[™Hİ]YHHœ›Û[™ÚXÚİÛœÈ]È[Y\‹‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆ[[HXY[™Tİ\HÂˆËËÈ›ÈØ[XÛØÚÈXY[™HØ\È™\]Y\İY‚ˆ[˜›İ[™YˆËËÈHœ›Û[™Ø[˜Ù[ÈHÚ\™Y[™HÚ[ˆ\ÙHZ[\ÙXÛÛ™È[\ÙK‚ˆZ[\ÙXÛÛ™ÊM
+KŸB‚‹ËËÈÛ™H™\^YYÛİ[\™^[\K\ÜÛØÚX]YÚ]]ÈÜšYÚ[˜[™\]Y\İ][K‚ˆÖÙ\š]™JXYÊWBœXˆİXİ][PÛİ[\™^[\HÂˆËËÈH][IÜÈ™\]Y\İ[™^‚ˆXˆ™\]Y\İÚ[™^ˆ™\]Y\İ[™^ˆËËÈH[™Ú[™HÚÜÙHØ[™Y]HØ\È™\›ÙXÙY‚ˆXˆ˜XÚÙ[™ˆ˜XÚÙ[™YˆËËÈH™\›ÙXÙYÛİ[\™^[\H^[ØY‚ˆXˆÛİ[\™^[\NˆÛİ[\™^[\KˆËËÈHÛİ[\™^[\H[ˆ”‹L‰ÜÈÚ\™HÜ[[™ËÜš][ˆÚ\™HBˆËËÈ[‰ÜÈXÚØYÙH\È][™‚ˆXˆÚ\™Nˆ™\İ[Ù\™WÚœÛÛ•˜[YKÛİ[\™^[\UÚ\™Q\œ›Ü‹ŸB‚‹ËËÈÛÈÛİ[\™^[\\È\™H\]X[Ú[ˆ^H˜[YHHØ[YH][H[™[™Ú[™H[™‹ËËÈÜ[HØ[YHÚ\™H
+”‹LŠKHİ\™˜XÙHHÛÛ\\š\ÛÛˆ™XYË‚š[\\X[\H›Üˆ][PÛİ[\™^[\HÂˆ›ˆ\J	œÙ[‹İ\ˆ	”Ù[ŠHOˆ›ÛÛÂˆÙ[‹œ™\]Y\İÚ[™^OHİ\‹œ™\]Y\İÚ[™^ˆ	‰ˆÙ[‹˜˜XÚÙ[™OHİ\‹˜˜XÚÙ[™ˆ	‰ˆÙ[‹Ú\™HOHİ\‹Ú\™BˆBŸB‚‹ËËÈH™\›ÙXÙYÛİ[\™^[\HÙˆH™Y]Y][KÛ™H˜\šX[\ˆÚ[™‹ËËÈH[‹\›ØÙ\ÜÈ[™Ú[™\È›ÙXÙK‚ˆÖÙ\š]™JXYÊWBœXˆ[[HÛİ[\™^[\HÂˆËËÈH™\^YY™Yš[™[Y[İ™\ˆÛÛ˜Ü™]H[Ù[Üˆ›İØÛÛ˜[œÚ][ÛœË‚ˆ™Yš[™[Y[
+›Ş[\Ü˜[Ûİ[\™^[\OœÛÜ™\^NÛÛ˜Ü™]U˜[œÚ][ÛŠKˆËËÈH\\œ›Ü\IÜÈ™\›ÙXÙY\HÙˆ[Ù[™Z]š[İ\œË‚ˆ\\Š›ŞœÛÜ™\^N’\\Ûİ[\™^[\OŠKˆËËÈS‹LH[™S‹M‰ÜÈ[\Ü˜[Ûİ[\™^[\Hİ™\ˆH[Ù[İXš™XİÚ]ˆËËÈHØš™Xİ]Èİ™\˜\˜[Y]\ˆ\È›İ[™ÈÚ[ˆH[ˆ˜[YYÛ™K‚ˆ[\Ü˜[ÂˆËËÈHÛİ[\™^[\K‚ˆÛİ[\™^[\Nˆ›Ş[\Ü˜[Ûİ[\™^[\O‹ˆËËÈHØš™XİHÛ]\ÙIÜÈİ™\˜\˜[Y]\ˆ\È›İ[™Ë‚ˆİ™\ˆÜ[ÛØš™Xİ™Y™\™[˜ÙO‹ˆKˆËËÈS‹LIÜÈ[\Ü˜[Ûİ[\™^[\Hİ™\ˆH›İØÛÛİXš™Xİ‚ˆ›İØÛÛÂˆËËÈHÛİ[\™^[\K‚ˆÛİ[\™^[\Nˆ›Ş[\Ü˜[Ûİ[\™^[\O›İØÛÛ˜[œÚ][Û‹ˆËËÈHİXš™Xİ]Ø\È›İ[™İ™\‹‚ˆİXš™Xİˆ›ŞœÛÜ™\^N›İ]ÛÛYN”›İØÛÛÚ\™O‹ˆKˆËËÈS‹MIÜÈ™\^YY›Ø˜Xš[\İXÈÚ]™\ÜË‚ˆ›Ø˜Xš[\İXÊ›ŞœÛÜ™\^N”™\›ÙXÙY›Ø˜Xš[]UÚ]™\ÜÏŠKˆËËÈS‹MIÜÈÜšYÚ[˜[›ÙXÙ\ˆÚ]™\ÜÈÚ[ˆHØ[\ˆY›İ™\]Y\İ[‚ˆËËÈ[™\[™[™\^K‚ˆ›Ø˜Xš[\İXÕ[˜ÚXÚÙY
+ˆ›ŞœÛÜ™\^N”›Ø˜Xš[\İXĞÛİ[\™^[\O‹ˆ
+KˆËËÈH˜[YK]˜[Y]H\›IÜËÜˆ[ˆ^\›˜[›İšY\‰ÜËš[Û][™ÂˆËËÈ\ÜÚYÛ›Y[‚ˆ\ÜÚYÛ›Y[Ê›Ş˜[YWØÚXÚÎ•˜[YPÛİ[\™^[\OŠKˆËËÈHÜ\˜][Û‹XÛÛ˜Xİ\›IÜÈÛİ[\™^[\K‚ˆÛÛ˜Xİ
+›ŞœÛÜ™\^N˜ÛÛ˜XİØÚXÚÎÛÛ˜XİÛİ[\™^[\OŠKˆËËÈHİ]KYÜ˜\][IÜÈÙ]Y[œİ[˜ÙH
+”‹MŒ
+NˆH™XÛÜ™]ÂˆËËÈ”ÜXÈ”‹LÎLÈ™Y][™È]šY[˜ÙHÚ[ˆ™Y]Y[™]ÈÚ]™\ÜÙ\ÈÚ[‚ˆËËÈ›İ™YHÛ™K‚ˆİ]QÜ˜\
+›ŞÜ˜\™\ÜŠKˆËËÈHÛØ˜[XÛÛ™›Ü›X[˜ÙH™XÛÜ™[™È™Yš^[™XYH™\^YY[ˆ›ØÙ\ÜË‚ˆÛØ˜[ÛÛ™›Ü›X[˜ÙJ›ŞÙ\™WÚœÛÛ•˜[YOŠKˆËËÈ[ˆS‹MÈÛÜÙYY›Ü›HZ\ÜÈ[ˆ”ÜXÈ”‹MNIÜÈØÚY[Xš[]K[Z\ÜØˆËËÈÜ[[™Ë\Y[™›İ™\^YY‚ˆØÚY[SZ\ÜÊ›ŞÙ\™WÚœÛÛ•˜[YOŠKˆËËÈHÛÛ\ÜÚ][Û‰ÜÈXÛ\™Y[\™˜XÙHZ\ÛX]Ú
+”ÜXÈ”‹LÌÌJK™XÛÛ\]YˆËËÈœ›ÛHHÚXÚÙYXÛ\˜][Û‹ÛÈ]\È›È™\^K‚ˆ[\™˜XÙSZ\ÛX]Ú
+›ŞœÛÜ™\^Nœ[›™\’[\™˜XÙSZ\ÛX]ÚŠKˆËËÈHXœšY›İšY\‰ÜÈ˜XÙK™\›ÙXÙYH^Xİ™\^H
+”‹ML
+K‚ˆXœšY
+›ŞœÛÜ™\^N’XœšYÛİ[\™^[\OŠKˆËËÈH\ÚË\›ÙXİ[Ù[˜XÙHXØÙ\YH”‹LŒÍÈ[™Ü[YH”‹LÍ‚ˆ\ÚÔ›ÙXİ
+›ŞÙ\™WÚœÛÛ•˜[YOŠKˆËËÈ”‹NN	ÜÈ™\›ÙXÙY˜XÙH\H[™›Ú[ÜÚ][Û‹‚ˆš[š]R\\Š›ŞÙ\™WÚœÛÛ•˜[YOŠKˆËËÈHÛÛ\]H˜]]™H™Y]][ÛˆÙˆH™X[^˜Xš[]HÜˆ›Ú™Xİ[Ûˆ][K‚ˆ›İØÛÛ[˜[\Ú\Ê›ŞœÛÜ™\^Nœ›İØÛÛØ[˜[\Ú\Î”›İØÛÛ[˜[\Ú\ĞÛİ[\™^[\OŠKŸB‚‹ËËÈÚ]Hİ]KYÜ˜\[™Ú[™H[ˆ™\ÜÈ›ÜˆÛ™H][H
+”‹MŒ
+NˆH™XÛÜ™Ù‚‹ËËÈH[œİ[˜ÙH]XÚY\È][™HÜ[[™ÈÙˆ]È]šY[˜ÙK‚ˆÖÙ\š]™JXYÊWBœXˆİXİÜ˜\™\ÜÂˆËËÈ˜XÚÙ[™šY[È™\\™YÚ[HZ\ˆÜšYÚ[˜[[[YHØ\È]˜Z[X›K‚ˆXˆ˜XÚÙ[™Ú[œİ[˜ÙNˆÜ[ÛœÛÜ™\^N”™Y™\™[˜ÙSİ]]‹ˆËËÈ˜XÚÙ[™Ü[[™ÈÙˆH™Y][™ÈÜ˜\]šY[˜ÙH\›K‚ˆXˆ˜XÚÙ[™ØÛİ[\™^[\NˆÜ[ÛœÛÜ™\^N”™Y™\™[˜ÙSİ]]‹ˆËËÈ˜XÚÙ[™Ü[[™ÈÙˆHÜ˜\	ÜÈÚ]™\ÜÈ]šY[˜ÙK‚ˆXˆ˜XÚÙ[™Ù]šY[˜ÙNˆÜ[ÛœÛÜ™\^N”™Y™\™[˜ÙSİ]]‹ˆËËÈHXÚ\Ú]™H[œİ[˜ÙIÜÈ”‹LMH™XÛÜ™‚ˆXˆ™XÛÜ™ˆœÛÜ™\^N”İ]QÜ˜\™XÛÜ™ˆËËÈHÙ[XİYÛZ[Hš[™[™Ë[˜ÛY[™È›ÜˆH›Û‹\›İ™Y™XÛÜ™Ú]İ]ˆËËÈ]šY[˜ÙK‚ˆXˆ[œİ[˜ÙNˆÜ[ÛœÛÜ™\^N”İ]QÜ˜\[œİ[˜ÙO‹ˆËËÈH^Ü™YÜ˜\	ÜÈÛİ[È
+”‹MŒŒH^Ü˜][Û˜
+K‚ˆXˆ^Ü˜][ÛˆœÛÜ™\^N”[”İ]ËˆËËÈH™Y]Y™XÛÜ™	ÜÈ]šY[˜ÙH[ˆ”ÜXÈ”‹LÎLÉÜÈÜ[[™Ë‚ˆXˆÛİ[\™^[\NˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈ™\^YYÚ]™\ÜÈ]È[ˆ”ÜXÈ”‹LÎLÉÜÈÜ[[™ËÚ]Z\ˆÛİ\˜ÙK‚ˆXˆ]šY[˜ÙNˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈHXØÙ\Y[YYİ]KYÜ˜\Ù\YšXØ]IÜÈ”‹MÌLˆØİ[Y[‚ˆXˆÙ\YšXØ]WÙØİ[Y[ˆÜ[ÛÙ\™WÚœÛÛ•˜[YO‹ˆËËÈHÚXÚÙ\ˆ]XØÙ\YH[YYİ]KYÜ˜\›ÛÙ‹‚ˆXˆÚXÚÙ\ˆÜ[ÛœÛÜ™\^NÙ\YšXØ]PÚXÚÙ\‹ŸB‚‹ËËÈH™\›ÙXÙYÛİ[\™^[\HÚ]]È”‹LˆÜ[[™ËÜš][ˆÚ\™HB‹ËËÈ[™Ú[™IÜÈİXš™XİØ\È][™‚ˆÖÙ\š]™JXYÊWBœXˆİXİÜ[YˆÂˆËËÈH™\›ÙXÙYÛİ[\™^[\K‚ˆXˆ›İ[™ˆ›Ş‹ˆËËÈ]ÈÚ\™HÜ[[™Ë‚ˆXˆÚ\™Nˆ™\İ[Ù\™WÚœÛÛ•˜[YKÛİ[\™^[\UÚ\™Q\œ›Ü‹ŸB‚š[\ˆİ›ÜÎ‘\™Yˆ›ÜˆÜ[YˆÂˆ\H\™Ù]HÂ‚ˆ›ˆ\™YŠ	œÙ[ŠHOˆ	•Âˆ	œÙ[‹™›İ[™ˆBŸB‚š[\[˜[^™T™Y\Ø[ÂˆËËÈH”‹Lˆ[˜[^™XØİ[Y[ÙˆHÚÛK\™\]Y\İ™Y\Ø[ˆBˆËËÈYZ\ÜÚ[Ûˆ˜Z[\™IÜÈØ]YÛÜKÛ™HXYÛ›ÜİXÈÚ]]ÈØ][ÙÈÛÙH[™ˆËËÈØ]\ÙK[™›È][KÚ]H[\HYÙÜ™YØ]X[™™YÚ\İX”‹MŒŒBˆËËÈ™\]Z\™\ÈÙˆ]™\H[˜[^™XØİ[Y[‚ˆXˆ›ˆØİ[Y[
+	œÙ[ŠHOˆİ]ÛÛYQØİ[Y[ÂˆÙ[‹™Øİ[Y[Ù›ÜŠÜ\˜][Û[˜[^™JBˆB‚ˆËËÈH\YÚÛK\™\]Y\İ™Y\Ø[›ÜˆHÙ[XİYY™XŞXÛHÜ\˜][Û‹‚ˆËËÈ›İ™HÚ\™\ÈH[˜[^™H™Y›YÚØ]\Ù\È]Üš]\È]ÈİÛˆÜ\˜][Û‚ˆËËÈY[]H[™™\]Z\™Y[\HYÙÜ™YØ]KÜ™YÚ\İHY[X™\œË‚ˆÖÚ[\[Y[Ê‘”ÜXËQ”‹NÌËPPËLŒŠWBˆÖÚ[\[Y[Ê‘”‹L‹PPËMÈŠWBˆXˆ›ˆØİ[Y[Ù›ÜŠ	œÙ[‹Ü\˜][ÛˆÜ\˜][ÛŠHOˆİ]ÛÛYQØİ[Y[ÂˆÙ[‹œ™Y\Ø[ÙØİ[Y[
+Ü\˜][ÛŠBˆÚ]Ù[\WÛY™XŞXÛWÛY[X™\œÊ
+BˆB‚ˆÖÚ[\[Y[Ê‘”‹LLLPPËLMˆŠWBˆÖÚ[\[Y[Ê‘”ÜXËQ”‹MLŒPPËLLHŠWBˆÖÚ[\[Y[Ê‘”ÜXËQ”‹LÌÌKPPËNÈŠWBˆÖÚ[\[Y[Ê‘”‹LŒÍËPPËLMˆŠWBˆÖÚ[\[Y[Ê‘”‹LMKPPËMŠWBˆÖÚ[\[Y[Ê‘”‹LLLKPPËMÈŠWBˆÖÚ[\[Y[Ê‘”‹LŒPPËNHŠWBˆ›ˆ™Y\Ø[ÙØİ[Y[
+	œÙ[‹Ü\˜][ÛˆÜ\˜][ÛŠHOˆİ]ÛÛYQØİ[Y[ÂˆX]ÚÙ[ˆÂˆÙ[’[\™˜XÙSZ\ÛX]ÚXÚØYÙHÈ[šX[‹ˆHOˆÂˆ]ÛÙHHYˆ[šX[š\×ÜÛÛYJ
+HÂˆœÛÙ›İ[™][ÛÛÙN”İYÙS[Z]^ÙYYYˆH[ÙHÂˆœÛÙ›İ[™][ÛÛÙN”[[YR[˜\šX[ˆNÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]Êˆ›Û™KˆÛÙK˜\×ÜİŠ
+Kˆ›Û™KˆÙ[‹×Üİš[™Ê
+Kˆ
+WJBˆBˆÙ[’[\™˜XÙSZ\ÛX]ÚYÙ\ˆOˆÂˆ]ÛÙHHœÛÙ›İ[™][ÛÛÙN”[[YR[˜\šX[Âˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJ™\İX›\ÚYZ[˜\šX[Xœ›ÚÙ[ˆŠKˆÛÙK˜\×ÜİŠ
+Kˆ›Û™KˆÙ[‹×Üİš[™Ê
+Kˆ
+WJBˆBˆÙ[”›İØÛÛÙ[Xİ[ÛˆÈİÜ›İ[™HOˆÂˆYˆ]ÛÛYJ™\]Y\İY
+HHİÜ˜[ØØ][Û—Ü™\]Y\İY
+
+HÂˆ™]\›ˆİ]ÛÛYQØİ[Y[›˜]]™WØ[ØØ][ÛŠÜ\˜][Û‹™\]Y\İY›Û™JNÂˆBˆ]Ø][ÙÈHİÜ˜Ø][Ù×ØÛÙJ
+NÂˆ]Ø]YÛÜHH^]ØØ]YÛÜWÛÙŠ	˜Ø][ÙÊK[Ü˜\ÛÜŠØ]YÛÜN”™Y\Ø[
+NÂˆ]]Z[ÈHİÜ›[Z]
+
+Kš\
+
+˜›İ[™
+K›X\
+
+[Z]˜[YJ_ÂˆÙ\™WÚœÛÛ“X\™œ›ÛWÚ]\ŠÂˆ
+›[Z]‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJ[Z]›[Z]Û˜[YJ
+JJKˆ
+˜[YH‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJ˜[YJJKˆJBˆJNÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKØ]YÛÜJKÚ]ÙXYÛ›ÜİXÜÊˆ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJØ][ÙË˜Ø]\ÙJ
+JKˆØ][ÙË˜ÛÙJ
+Kˆ›Û™KˆÙ[‹×Üİš[™Ê
+Kˆ
+BˆÚ]Ù]Z[Ê]Z[ÊWKˆ
+BˆBˆÙ[•\ÚÔ™\^J\œ›ÜŠHOˆÂˆ]ÛÙHHœÛÜ™\^N›İ]ÛÛYN•\ÚÔ›ÙXİ˜XÙT™\^T™Y\Ø[˜ÛÙJ\œ›ÜŠNÂˆ]]]]Z[HÙ\™WÚœÛÛ“X\›™]Ê
+NÂˆX]Ú\œ›Ü‹˜\×Ü™YŠ
+HÂˆœÛÜ™\^N›İ]ÛÛYN•\ÚÔ›ÙXİ˜XÙT™\^T™Y\Ø[’[˜[Y[[YR[œ]ÂˆÚ[\‹ˆİ\YYˆ™XÛÛ\]YˆHOˆÂˆ]Z[š[œÙ\
+œÚ[\ˆ‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJÚ[\ŠJNÂˆ]Z[š[œÙ\
+œİ\YY‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJİ\YY
+JNÂˆ]Z[š[œÙ\
+œ™XÛÛ\]Y‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJ™XÛÛ\]Y
+JNÂˆBˆœÛÜ™\^N›İ]ÛÛYN•\ÚÔ›ÙXİ˜XÙT™\^T™Y\Ø[•˜XÙP[X™]ÂˆÚ[\‹ˆHOˆÂˆ]Z[š[œÙ\
+œÚ[\ˆ‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJÚ[\ŠJNÂˆBˆÈOˆßBˆBˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]Êˆ›Û™KˆÛÙK˜\×ÜİŠ
+Kˆ›Û™Kˆ\œ›Ü‹×Üİš[™Ê
+Kˆ
+BˆÚ]Ù]Z[ÊÛÛYJ]Z[
+JWJBˆBˆÙ[•\ÚĞÛİ[\™^[\UÚ\™J\œ›ÜŠHOˆÂˆ]ÛÙHHœÛÙ›İ[™][ÛÛÙN’[˜[Y[[YR[œ]Âˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]Êˆ›Û™KˆÛÙK˜\×ÜİŠ
+Kˆ›Û™Kˆ\œ›Ü‹×Üİš[™Ê
+Kˆ
+WJBˆBˆÙ[”›İØÛÛÛÛ\\š\ÛÛŠ™Y\Ø[
+HOˆÂˆ]˜]]™HHİ]ÛÛYQØİ[Y[™œ›ÛWÜ™\^WÜ™Y\Ø[
+™Y\Ø[
+NÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊK˜]]™K˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ˜]]™K™XYÛ›ÜİXÜÊ
+K×İ™XÊ
+JBˆBˆÙ[’XœšYÙ\YšXØ][Û”\ÙJÊBˆÙ[ÛÛ\Û™[™Y]][ÛŠÊBˆÙ[”›İØÛÛÙ\YšXØ][Û”\ÙJÊBˆÙ[‘š[š]T™\^TÛİ\˜ÙT\ÙJÊBˆÙ[ÛÜÙY›Ü›PÛZ[JÊBˆÙ[ÛÜÙY›Ü›T™][[Û’[˜\šX[È‹ˆHOˆÂˆ]ÛÙHHœÛÙ›İ[™][ÛÛÙN”[[YR[˜\šX[Âˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJ™\İX›\ÚYZ[˜\šX[Xœ›ÚÙ[ˆŠKˆÛÙK˜\×ÜİŠ
+Kˆ›Û™KˆÙ[‹×Üİš[™Ê
+Kˆ
+WJBˆBˆÙ[‘š[š]T™\^T™][[ÛˆÂˆ˜Z[\™K™XÛÜ™‹‚ˆHOˆÂˆYˆ]ÛÛYJ™XÛÜ™
+HH™XÛÜ™Âˆ™]\›ˆİ]ÛÛYQØİ[Y[™œ›ÛWÜ[—Ü™Y\Ø[
+ˆÜ\˜][Û‹ˆ	™œÛÜ™\^NœÜ[™N”[”™Y\Ø[”İÜY
+™XÛÜ™˜ÛÛ™J
+JKˆ
+NÂˆBˆYˆ]ÛÛYJ™\]Y\İY
+HBˆœÛÜ™\^WØ˜\ÙNœÚ\™YİÚ\™N™XYÛ›ÜİXÎœİÜØ[ØØ][Û—Ø]\Ê˜Z[\™JBˆÂˆ™]\›ˆİ]ÛÛYQØİ[Y[›˜]]™WØ[ØØ][ÛŠÜ\˜][Û‹™\]Y\İY›Û™JNÂˆBˆ]
+ÛÙKØ]\ÙJHBˆœÛÜ™\^WØ˜\ÙNœÚ\™YİÚ\™N™XYÛ›ÜİXÎšÙ\›™[ÜİÜØØ][ÙÊ˜Z[\™JNÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹›Û™KÛÙK˜Ø]YÛÜJ
+JKÚ]ÙXYÛ›ÜİXÜÊ™XÈVÂˆİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJØ]\ÙJKˆÛÙK˜\×ÜİŠ
+Kˆ›Û™Kˆ™š[š]H™\^HÛİ\˜ÙH™][[ÛˆİÜY‹ˆ
+KˆJBˆBˆÙ[ÛÛ˜Xİ[œ]İÜ
+˜Z[\™JBˆÙ[”™XÛÜ™[™ÔİÜ
+˜Z[\™JBˆÙ[ÛÜÙY›Ü›T™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[’XœšYÙ\YšXØ]T™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[’XœšY\›Z[˜[™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[Ù\YšXØ]T™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[Ù\YšXØ][Û”™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[ÛÛ˜Xİ\›Z[˜[™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[’[\™˜XÙSZ\ÛX]Ú™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[“[Ù[Y]Y]T™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[”™Yš[™[Y[Y]Y]T™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[”›İØÛÛY]Y]T™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[•\ÚÔ›ÛÙ”™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[–›Û™U˜[YT™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[‘Ü˜\˜[YT™][[ÛˆÈ˜Z[\™K‹ˆBˆÙ[‘Ü˜\İÜ™][[ÛˆÈ˜Z[\™K‹ˆHOˆÂˆİÜYÜ™][[Û—ÙØİ[Y[
+Ü\˜][Û‹˜Z[\™JBˆBˆÙ[”›İšY\“İ]]YZ\ÜÚ[ÛŠ˜Z[\™JHÙ[ÛÛ˜Xİİ]]YZ\ÜÚ[ÛŠ˜Z[\™JHOˆÂˆİ]]Ü™][[Û—ÙØİ[Y[
+Ü\˜][Û‹˜Z[\™JBˆBˆÙ[ÛÛ˜Xİ˜]]™TİÜ
+İÜ
+HOˆÂˆYˆ]ÛÛYJ™\]Y\İY
+HHİÜ˜[ØØ][Û—Ü™\]Y\İY
+
+HÂˆ™]\›ˆİ]ÛÛYQØİ[Y[›˜]]™WØ[ØØ][ÛŠÜ\˜][Û‹™\]Y\İY›Û™JNÂˆBˆËÈH™XÛÜ™Ú]HÙ\›™[İÜÛ\ÜÚYšY\È\È]İÜÙ\Ë‚ˆ]Ù\›™[HİÜˆœİÜÜ™XÛÜ™
+
+Bˆ˜[™İ[ŠœÛÙ]˜[œÚ[][][ÛšÙ\›™[ÜİÜ
+NÂˆ]
+ÛÙKØ]\ÙJHHYˆ]ÛÛYJÙ\›™[
+HHÙ\›™[ÂˆœÛÜ™\^WØ˜\ÙNœÚ\™YİÚ\™N™XYÛ›ÜİXÎšÙ\›™[ÜİÜØØ][ÙÊ	šÙ\›™[
+BˆH[ÙHÂˆ]Ø][ÙÈHİÜ˜Ø][Ù×ØÛÙJ
+NÂˆ]ÛÙHHœÛÙ›İ[™][ÛÛÙN™œ›ÛWØÛÙJØ][ÙË˜ÛÙJ
+JBˆ[Ü˜\ÛÜŠœÛÙ›İ[™][ÛÛÙN”[[YR[˜\šX[
+NÂˆ
+ÛÙKØ][ÙË˜Ø]\ÙJ
+JBˆNÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJØ]\ÙJKˆÛÙK˜\×ÜİŠ
+Kˆ›Û™KˆÙ[‹×Üİš[™Ê
+Kˆ
+WJBˆBˆÙ[•˜[YRÙ\›™[İÜ
+İÜ
+HOˆÂˆ\ÙHœÛÜ™\^WØ˜\ÙNœÚ\™YİÚ\™N™XYÛ›ÜİXÎÂˆÙ\›™[ÜİÜØØ][ÙËİÜØ[ØØ][Û—Ø]\ËˆNÂˆYˆ]ÛÛYJ™\]Y\İY
+HHİÜØ[ØØ][Û—Ø]\ÊİÜ
+HÂˆ™]\›ˆİ]ÛÛYQØİ[Y[›˜]]™WØ[ØØ][ÛŠÜ\˜][Û‹™\]Y\İY›Û™JNÂˆBˆ]
+ÛÙKØ]\ÙJHHÙ\›™[ÜİÜØØ][ÙÊİÜ
+NÂˆİ]ÛÛYQØİ[Y[›™]ÊÜ\˜][Û‹ÛÛYJİ]ÛÛYTİYÙN”Í˜ÊKÛÙK˜Ø]YÛÜJ
+JBˆÚ]ÙXYÛ›ÜİXÜÊ™XÈVÓİ]ÛÛYQXYÛ›ÜİXÎ›™]ÊˆÛÛYJØ]\ÙJKˆÛÙK˜\×ÜİŠ
+Kˆ›Û™KˆÙ[‹×Üİš[™Ê
+Kˆ
+WJBˆBˆÙ[”™\^SX]\šX[^˜][ÛŠ\œ›ÜŠHOˆ™\^WÛX]\šX[^˜][Û—ÙØİ[Y[
+Ü\˜][Û‹\œ›ÜŠKˆÙ[’\\•\›Z[˜[™][[ÛŠ\œ›ÜŠHOˆX]Ú\œ›ÜˆÂˆœÛÜ™\^N’\\•\›Z[˜[™][[Û‘\œ›Ü“İ]]YZ\ÜÚ[ÛˆÈ˜Z[\™K‹ˆHOˆÂˆİÜYÜ™][[Û—ÙØİ[Y[
+Ü\˜][Û‹˜Z[\™JBˆBˆœÛÜ™\^N’\\•\›Z[˜[™][[Û‘\œ›Ü•\›Z[˜[È‹ˆHOˆÂˆ™][[Û—Ú[˜\šX[ÙØİ[Y[
+Ü\˜][Û‹Ù[‹×Üİš[™Ê
+JBˆBˆKˆÙ[“[Ù[\›Z[˜[™][[ÛŠ\œ›ÜŠHOˆX]Ú\œ›Ü‹˜\×Ü™YŠ
+HÂˆœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›Ü“İ]]YZ\ÜÚ[ÛˆÂˆ˜Z[\™K‹‚ˆHOˆİÜYÜ™][[Û—ÙØİ[Y[
+Ü\˜][Û‹˜Z[\™JKˆœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›Ü•\›Z[˜[È‹ˆHOˆÂˆ™][[Û—Ú[˜\šX[ÙØİ[Y[
+Ü\˜][Û‹Ù[‹×Üİš[™Ê
+JBˆBˆKˆÙ[”™Yš[™[Y[\›Z[˜[™][[ÛŠ\œ›ÜŠHOˆX]Ú\œ›Ü‹˜\×Ü™YŠ
+HÂˆœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›Ü“İ]]YZ\ÜÚ[ÛˆÂˆ˜Z[\™K‹‚ˆ7×¯w¶‰ËkºwµçZ[Û‹ˆHHÙ[Âˆ]Ù][Y[HX]ÚÙ][Y[Âˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+ÜšYÚ[˜[
+HOˆX]ÚÛÛ™\
+ÜšYÚ[˜[
+HÂˆÚÊ™XÛÜ™
+HOˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+™XÛÜ™
+Kˆ\œŠ
+ÜšYÚ[˜[\œ›ÜŠJHOˆÂˆ]Ù][Y[H[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+ÜšYÚ[˜[
+NÂˆ™]\›ˆ\œŠ
+ˆÙ[ˆÂˆ™XÛÛ\]YÛİ]ÛÛYKˆ™XÛÜ™[™×ÛİÛ™\‹ˆÚ\™YÜ™XÛÜ™[™×Ûİ]]ˆ™XÛÜ™[™×Ü™Y\Ø[ˆÛÛ˜XİÜ™Y\Ø[ˆXØÛİ[[™Ëˆ™XÛÜ™[™×ÚY[]Kˆ˜XÚÙ[™ØÛİ[\™^[\Kˆ™Y™\™[˜ÙWÛİ]]Ù\œ›Ü‹ˆXYÛ›ÜİX×Ü›İ]Kˆ\\—ØÚXÚËˆ™\]Y\İÚ[™^ˆÛZ[KˆÙ][Y[ˆ›Û—Ş™[›Ëˆ[Ù[ØÚXÚËˆ™Yš[™[Y[ØÚXÚËˆ›İØÛÛØÚXÚËˆ›Û™WØÚXÚËˆ˜[YWØÚXÚËˆÛÛ˜XİØÚXÚËˆ^XİÜ›Ø˜Xš[\İXËˆ›Ø˜Xš[\İX×ØÛİ[\™^[\Kˆ[˜ÚXÚÙYÜ›Ø˜Xš[\İX×ØÛİ[\™^[\Kˆ™YÚ[Û—ØØ]\ÙKˆİ™\—Ü™Y™\™[˜ÙKˆ™Yš[™[Y[Üİ\Ëˆ™Yš[™[Y[Ü™\^Kˆ›İØÛÛÜİXš™Xİˆ›İØÛÛØ[˜[\Ú\Ëˆ›İØÛÛØÛÛ™›Ü›X[˜ÙKˆ›İØÛÛØÛÛ™›Ü›X[˜ÙWØÛİ[\™^[\Kˆİ]WÙÜ˜\ˆÛÜÙYÙ›Ü›KˆØÚY[WÛZ\ÜËˆ[\™˜XÙWÛZ\ÛX]ÚˆXœšYØÛİ[\™^[\KˆXœšYØÙ\YšXØ]KˆXœšYÙ\ØYÜ™Y[Y[ˆ\Ú×Ü›ÙXİˆ\Ú×Ü›ÙXİØÛİ[\™^[\Kˆš[š]WÚ\\—ØÛİ[\™^[\Kˆš[š]WÚ\\—ØÚXÚÙYˆ™\^YYÜİ\Ëˆš[š]WÜ™\^Kˆ[\ØX›WØÛİ[\™^[\Kˆ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXËˆ][WÙXYÛ›ÜİXÜËˆ›İšY\—ÙXYÛ›ÜİXËˆ›İšY\—ØÚXÚÙ\‹ˆ]]Ü™YÚ[™Xİ[Û‹ˆİÜYÙ^Ü˜][Û‹ˆKˆ\œ›Ü‹ˆ
+JNÂˆBˆKˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+ÜšYÚ[˜[
+HOˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+ÜšYÚ[˜[
+KˆNÂˆÚÊ[˜[^™T™XÛÜ™Âˆ™XÛÛ\]YÛİ]ÛÛYKˆ™XÛÜ™[™×ÛİÛ™\‹ˆÚ\™YÜ™XÛÜ™[™×Ûİ]]ˆ™XÛÜ™[™×Ü™Y\Ø[ˆÛÛ˜XİÜ™Y\Ø[ˆXØÛİ[[™Ëˆ™XÛÜ™[™×ÚY[]Kˆ˜XÚÙ[™ØÛİ[\™^[\Kˆ™Y™\™[˜ÙWÛİ]]Ù\œ›Ü‹ˆXYÛ›ÜİX×Ü›İ]Kˆ\\—ØÚXÚËˆ™\]Y\İÚ[™^ˆÛZ[KˆÙ][Y[ˆ›Û—Ş™[›Ëˆ[Ù[ØÚXÚËˆ™Yš[™[Y[ØÚXÚËˆ›İØÛÛØÚXÚËˆ›Û™WØÚXÚËˆ˜[YWØÚXÚËˆÛÛ˜XİØÚXÚËˆ^XİÜ›Ø˜Xš[\İXËˆ›Ø˜Xš[\İX×ØÛİ[\™^[\Kˆ[˜ÚXÚÙYÜ›Ø˜Xš[\İX×ØÛİ[\™^[\Kˆ™YÚ[Û—ØØ]\ÙKˆİ™\—Ü™Y™\™[˜ÙKˆ™Yš[™[Y[Üİ\Ëˆ™Yš[™[Y[Ü™\^Kˆ›İØÛÛÜİXš™Xİˆ›İØÛÛØ[˜[\Ú\Ëˆ›İØÛÛØÛÛ™›Ü›X[˜ÙKˆ›İØÛÛØÛÛ™›Ü›X[˜ÙWØÛİ[\™^[\Kˆİ]WÙÜ˜\ˆÛÜÙYÙ›Ü›KˆØÚY[WÛZ\ÜËˆ[\™˜XÙWÛZ\ÛX]ÚˆXœšYØÛİ[\™^[\KˆXœšYØÙ\YšXØ]KˆXœšYÙ\ØYÜ™Y[Y[ˆ\Ú×Ü›ÙXİˆ\Ú×Ü›ÙXİØÛİ[\™^[\Kˆš[š]WÚ\\—ØÛİ[\™^[\Kˆš[š]WÚ\\—ØÚXÚÙYˆ™\^YYÜİ\Ëˆš[š]WÜ™\^Kˆ[\ØX›WØÛİ[\™^[\Kˆ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXËˆ][WÙXYÛ›ÜİXÜËˆ›İšY\—ÙXYÛ›ÜİXËˆ›İšY\—ØÚXÚÙ\‹ˆ]]Ü™YÚ[™Xİ[Û‹ˆİÜYÙ^Ü˜][Û‹ˆJBˆBŸB‚š[\[˜[^™T™XÛÜ™ÂˆËËÈH™XÛÜ™ÙˆÙ][Y[]ÛÈ›È[™Ú[™H™XÛÜ™‚ˆÖÚ[\[Y[Ê‘”ÜXËQ”‹LÌÌKPPËNHŠWBˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÍÈŠWBˆ›ˆÙŠ™\]Y\İÚ[™^ˆ™\]Y\İ[™^Ù][Y[ˆ[˜[\Ú\ÔÙ][Y[
+HOˆÙ[ˆÂˆ]Ù]YØHHX]Ú	œÙ][Y[Âˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+ÊHOˆÂˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™ÔÙ][Y[‘\ÜÜÚ][Û‚ˆBˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+™XÛÜ™
+HYˆ™XÛÜ™œÙ]YØWÙ\ÜÜÚ][ÛŠ
+HOˆÂˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™ÔÙ][Y[‘\ÜÜÚ][Û‚ˆBˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+ÊHOˆÂˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™ÔÙ][Y[”™\İ[ˆBˆNÂˆÙ[ˆÂˆ™XÛÛ\]YÛİ]ÛÛYNˆ›Û™KˆXYÛ›ÜİX×Ü›İ]Nˆ˜[ÙKˆ™\]Y\İÚ[™^ˆXØÛİ[[™Îˆ›Ş›™]ÊœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™Î›™]Êˆ™\]Y\İÚ[™^ˆÙ]YØKˆ
+JKˆ™XÛÜ™[™×ÛİÛ™\ˆ›Û™Kˆ™XÛÜ™[™×ÚY[]Nˆ›Û™Kˆ™XÛÜ™[™×Ü™Y\Ø[ˆ›Û™KˆÛÛ˜XİÜ™Y\Ø[ˆ›Û™Kˆ˜XÚÙ[™ØÛİ[\™^[\Nˆ›Û™Kˆ™Y™\™[˜ÙWÛİ]]Ù\œ›Üˆ›Û™Kˆ\\—ØÚXÚÎˆ›Û™KˆÛZ[Nˆ›Û™KˆÙ][Y[ˆ›Û—Ş™[›Îˆ›Û™Kˆ[Ù[ØÚXÚÎˆ›Û™Kˆ™Yš[™[Y[ØÚXÚÎˆ›Û™Kˆ›İØÛÛØÚXÚÎˆ›Û™Kˆ›Û™WØÚXÚÎˆ›Û™Kˆ˜[YWØÚXÚÎˆ›Û™KˆÛÛ˜XİØÚXÚÎˆ›Û™Kˆ^XİÜ›Ø˜Xš[\İXÎˆ›Û™Kˆ›Ø˜Xš[\İX×ØÛİ[\™^[\Nˆ›Û™Kˆ[˜ÚXÚÙYÜ›Ø˜Xš[\İX×ØÛİ[\™^[\Nˆ›Û™Kˆ™YÚ[Û—ØØ]\ÙNˆ›Û™Kˆİ™\—Ü™Y™\™[˜ÙNˆ›Û™Kˆ™Yš[™[Y[Üİ\Îˆ›Û™Kˆ™Yš[™[Y[Ü™\^Nˆ›Û™Kˆ›İØÛÛÜİXš™Xİˆ›Û™Kˆ™\^YYÜİ\Îˆ›Û™Kˆš[š]WÜ™\^Nˆ›Û™Kˆ›İØÛÛØ[˜[\Ú\Îˆ›Û™KˆÚ\™YÜ™XÛÜ™[™×Ûİ]]ˆ›Û™Kˆ›İØÛÛØÛÛ™›Ü›X[˜ÙNˆ›Û™Kˆ›İØÛÛØÛÛ™›Ü›X[˜ÙWØÛİ[\™^[\Nˆ›Û™KˆÛÜÙYÙ›Ü›Nˆ›Û™KˆØÚY[WÛZ\ÜÎˆ›Û™Kˆ[\™˜XÙWÛZ\ÛX]Úˆ›Û™KˆXœšYØÛİ[\™^[\Nˆ›Û™KˆXœšYØÙ\YšXØ]Nˆ›Û™KˆXœšYÙ\ØYÜ™Y[Y[ˆ›Û™Kˆ\Ú×Ü›ÙXİˆ›Û™Kˆ\Ú×Ü›ÙXİØÛİ[\™^[\Nˆ›Û™Kˆš[š]WÚ\\—ØÛİ[\™^[\Nˆ›Û™Kˆš[š]WÚ\\—ØÚXÚÙYˆ˜[ÙKˆİ]WÙÜ˜\ˆ›Û™Kˆ[\ØX›WØÛİ[\™^[\Nˆ›Û™Kˆ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXÎˆ›Û™Kˆ][WÙXYÛ›ÜİXÜÎˆ™XÎ›™]Ê
+Kˆ›İšY\—ÙXYÛ›ÜİXÎˆ›Û™Kˆ]]Ü™YÚ[™Xİ[Ûˆ›Û™Kˆ›İšY\—ØÚXÚÙ\ˆ›Û™KˆİÜYÙ^Ü˜][Ûˆ›Û™KˆBˆB‚ˆËËÈ\HØÙ\YšXØ][Û”ÛXŞN”™\]Z\™PÙ\YšYYHÈHÙ]Y][N‚ˆËËÈ]È\›Z[˜[™XÛÜ™[™[›\ÜÈ]™XÛÜ™\ÈHÙ\YšYY›ÛÙ‹BˆËËÈÛÛ™›Ü›X[˜ÙHX™[È]Üš]\È™\ÚYH]‚ˆ›ˆ™\]Z\™WØÙ\YšYY
+ˆ]]Ù[‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆ
+HOˆ™\İ[Ù[‹
+›ŞÙ[‹š[[Y[Ù^Xİ”İÜ
+OˆÂˆ]Ù\YšYYHX]ÚÙ[‹œÙ][Y[Âˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+™XÛÜ™
+HOˆÂˆ]]]™XÛÜ™HX]Ú™XÛÜ™œ™\]Z\™WØÙ\YšYY
+^XË˜›İ[™Ê
+K^XË˜Z[\Š
+JHÂˆÚÊ™XÛÜ™
+HOˆ™XÛÜ™ˆ\œŠ
+ÜšYÚ[˜[˜Z[\™JJHOˆÂˆÙ[‹œÙ][Y[H[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+ÜšYÚ[˜[
+NÂˆ™]\›ˆ\œŠ
+›Ş›™]ÊÙ[ŠK˜Z[\™JJNÂˆBˆNÂˆ]Ù\YšYYHX]Ú\ÈJˆ™XÛÜ™˜[YJ
+Kˆ\›Z[˜[˜[YN”›İ™YÂˆÙ\YšXØ][ÛˆœÛÜ™\^NÙ\YšXØ][ÛÙ\YšYYˆ‹‚ˆBˆ
+NÂˆ]ØXÚYÜ›ÛÙˆHÙ[‹œ™XÛÛ\]YÛİ]ÛÛYK˜\×Ü™YŠ
+Kš\×ÜÛÛYWØ[™
+İ]ÛÛY_Âˆİ]ÛÛYBˆ˜\×Ü™YŠ
+Bˆš\×ÛÚ×Ø[™
+][_][Kœ™\İ[
+
+HOHœÛÜ™\^N’][SX™[”›İ™Y
+BˆJNÂˆYˆXÙ\YšYY	‰ˆØXÚYÜ›ÛÙˆÂˆYˆ]ÛÛYJÚÊ][JJHHÙ[‹œ™XÛÛ\]YÛİ]ÛÛYKZÙJ
+HÂˆ]
+][K\›Z[˜[
+HH][Kœ™Yœ™\ÚØY\—ØÙ\YšXØ][ÛŠ
+œ™XÛÜ™
+NÂˆ™XÛÜ™H›Ş›™]Ê\›Z[˜[
+NÂˆÙ[‹œ™XÛÛ\]YÛİ]ÛÛYHHÛÛYJÚÊ][JJNÂˆBˆBˆÙ[‹œÙ][Y[H[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+™XÛÜ™
+NÂˆÙ\YšYYˆBˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÚ][ÛŠHOˆÂˆÙ[‹œÙ][Y[H[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÚ][ÛŠNÂˆ˜[ÙBˆBˆNÂˆYˆXÙ\YšYYÂˆYˆ]ÛÛYJİÛ™\ŠHH	›]]Ù[‹œ™XÛÜ™[™×ÛİÛ™\ˆÂˆİÛ™\‹Ú]ÛÜ›ÛÙœÊ
+NÂˆBˆYˆ]ÛÛYJİ]]
+HH	›]]Ù[‹œ›İØÛÛØÛÛ™›Ü›X[˜ÙHÂˆœÛÜ™\^N›İ]ÛÛYN•Ú]ÛÛÛ™›Ü›X[˜ÙT›ÛÙœÎÚ]ÛÜ›ÛÙœÊ	›]]
+Š›İ]]
+NÂˆBˆYˆ]ÛÛYJÚÊ][JJHH	›]]Ù[‹œ™XÛÛ\]YÛİ]ÛÛYHÂˆ][KÚ]ÛØÛÛ™›Ü›X[˜ÙWÜ›ÛÙœÊ
+NÂˆBˆBˆÚÊÙ[ŠBˆB‚ˆËËÈHÛİ[\™^[\IÜÈ”‹LˆÜ[[™ËÜš][ˆÚ\™HH[‰ÜÂˆËËÈXÚØYÙX\È][™È›Û™XÚ[ˆH™XÛÜ™ÛÈ›Û™K‚ˆÖÚ[\[Y[Ê‘”‹MLÌKPPËMHŠWBˆ›ˆÜ[
+ˆ	œÙ[‹ˆXÚØYÙNˆÜ[Û	ÚXÚÙYXÚØYÙO‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆ
+HOˆÜ[Û™\İ[Ù\™WÚœÛÛ•˜[YKÛİ[\™^[\UÚ\™Q\œ›ÜˆÂˆËÈÙY\H˜]]™H™\Ü›Üˆ]Y]][ˆ]šX][Û‹Ûİ]]™Y\Ø[ˆËÈØ[››İX›\ÚH\X[HØØ]YÛİ[\™^[\H\ÈÛÛ\]Yİ]]‚ˆYˆÙ[‹œ™Y™\™[˜ÙWÛİ]]Ù\œ›Ü‹š\×ÜÛÛYJ
+HÂˆ™]\›ˆ›Û™NÂˆBˆYˆ]ÛÛYJÚ\™JHH	œÙ[‹˜˜XÚÙ[™ØÛİ[\™^[\HÂˆ™]\›ˆÛÛYJÚÊÚ\™K™›Ü›J
+K˜ÛÛ™J
+JJNÂˆBˆ]ÛZ[HHÙ[‹˜ÛZ[K˜\×Ü™YŠ
+NÂˆYˆ]ÛÛYJÚ\™JHHÙ[‚ˆœ›İØÛÛØ[˜[\Ú\Âˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š\Y˜Xİ\Y˜Xİ˜Ûİ[\™^[\WİÚ\™J^XÊJBˆÂˆ™]\›ˆÛÛYJÚ\™JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆš\\—ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™˜Ûİ[\™^[\WÛÜ—Ùš[™[™Ê
+JBˆÂˆ™]\›ˆÛÛYJœÛÜ™\^Nš\\—ØÛİ[\™^[\WİÚ\™J›İ[™ÛZ[JJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹œ™Yš[™[Y[ØÛİ[\™^[\J
+HÂˆ™]\›ˆÛÛYJˆœÛÜ™\^N[\Ü˜[İÚ\™J›İ[™Ù[‹›İ™\—Ü™Y™\™[˜ÙK˜\×Ü™YŠ
+KÛZ[JK›X\
+ˆ]]Ú\™_ÂˆYˆ]
+ÛÛYJÙ\™WÚœÛÛ•˜[YN“Øš™Xİ
+İ\ÊJKÛÛYJY[X™\œÊJHBˆ
+	œÙ[‹œ™Yš[™[Y[Üİ\ËÚ\™K˜\×ÛØš™XİÛ]]
+
+JBˆÂˆY[X™\œË™^[™
+İ\Ë˜ÛÛ™J
+JNÂˆBˆÚ\™BˆKˆ
+Kˆ
+NÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹˜Ûİ[\™^[\J
+HÂˆ™]\›ˆÛÛYJœÛÜ™\^N[\Ü˜[İÚ\™Jˆ›İ[™ˆÙ[‹›İ™\—Ü™Y™\™[˜ÙK˜\×Ü™YŠ
+KˆÛZ[Kˆ
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹œ›İØÛÛØÛİ[\™^[\J
+HÂˆ™]\›ˆÛÛYJX]Ú	œÙ[‹œ›İØÛÛÜİXš™XİÂˆÛÛYJİXš™Xİ
+HOˆœÛÜ™\^Nœ›İØÛÛİ[\Ü˜[İÚ\™J›İ[™İXš™XİÛZ[JKˆ›Û™HOˆ\œŠÛİ[\™^[\UÚ\™Q\œ›Ü•[œÜ[Y
+œ›İØÛÛİXš™XİŠJKˆJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹œ›İØÛÛØÛÛ™›Ü›X[˜ÙWØÛİ[\™^[\HÂˆ™]\›ˆÛÛYJÚÊ›İ[™˜ÛÛ™J
+JJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹˜[YWØÚXÚÈÂˆYˆ]ÛÛYJÚ\™JHH›İ[™œ™\›ÙXÙYœXÚØYÙWİÚ\™J
+HÂˆ™]\›ˆÛÛYJÚ\™K˜ÛÛ™J
+JNÂˆBˆ]ÛÛYJXÚØYÙJHHXÚØYÙH[ÙHÂˆËÈHXÚØYÙH›İ]H
+”‹NL
+HÛÈ›ÈÚXÚÙYÜ˜\ÈBˆËÈ›ÛÛX[ˆÜˆ[YÙ\ˆ\ÜÚYÛ›Y[™YYÈ›ÈXÛ\™Y\HÂˆËÈ™HÜ[Y[™[Hİ\ˆ˜[YHİ^\È[œÜ[Y‚ˆ]Z[ˆH›İ[™œ™\›ÙXÙY˜\ÜÚYÛ›Y[
+
+Kš]\Š
+K˜[
+˜[Y_ÂˆX]Ú\ÈJˆ˜[YKˆš[[Y[Ù^Xİ•˜[YN›ÛÛX[ŠÊHš[[Y[Ù^Xİ•˜[YN’[YÙ\ŠÊBˆ
+BˆJNÂˆ™]\›ˆÛÛYJYˆZ[ˆÂˆœÛÜ™\^N˜\ÜÚYÛ›Y[×İÚ\™Jˆ	™›İ[™œ\˜[Y]\œËˆ›İ[™œ™\›ÙXÙY˜\ÜÚYÛ›Y[
+
+Kˆ	™š[[Y[ÜÙ[X[X×İ˜[YN™XÛ\˜][Û•\Q[š\›Û›Y[™Y˜][
+
+Kˆ	–×Kˆ
+BˆH[ÙHÂˆ\œŠÛİ[\™^[\UÚ\™Q\œ›Ü•[œÜ[Y
+˜[YKXÚXÚÈØÛÜHŠJBˆJNÂˆNÂˆ]ØÛÜHHXÚØYÙK˜ÚXÚÙY
+
+KœØÛÜJ
+NÂˆ™]\›ˆÛÛYJœÛÜ™\^N˜\ÜÚYÛ›Y[×İÚ\™WİÚ]Ù[[WÛY[X™\œÊˆ	™›İ[™œ\˜[Y]\œËˆ›İ[™œ™\›ÙXÙY˜\ÜÚYÛ›Y[
+
+KˆØÛÜK\\Ê
+KˆØÛÜK˜\šX[İ\\Ê
+KˆØÛÜK™[[WÛY[X™\—Ú[™^
+
+Kˆ
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹˜ÛÛ˜XİØÚXÚÈÂˆ™]\›ˆÛÛYJ›İ[™Ú\™K˜ÛÛ™J
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹œØÚY[WÛZ\ÜÈÂˆËÈ”ÜXÈ”‹LÌÌIÜÈÛİ[\™^[\H[H\›İ[™”‹MNIÜÈZ\ÜÈØš™Xİ‚ˆ]˜XÚÙ[™HÙ[‹\›Z[˜[
+
+K˜[™İ[Š\›Z[˜[\›Z[˜[˜˜XÚÙ[™
+
+JNÂˆ™]\›ˆÛÛYJÚÊÙ\™WÚœÛÛšœÛÛˆJÂˆœ™\]Y\İÚ[™^ˆÙ[‹œ™\]Y\İÚ[™^™Ù]
+
+Kˆ˜˜XÚÙ[™ˆ˜XÚÙ[™›X\
+˜XÚÙ[™Y˜\×ÜİŠKˆ˜Ûİ[\™^[\Hˆ
+
+Š™›İ[™
+K˜ÛÛ™J
+KˆJJJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹š[\™˜XÙWÛZ\ÛX]ÚÂˆËÈ”ÜXÈ”‹LÌÌIÜÈÛİ[\™^[\H[H\›İ[™H\YZ\ÛX]Ú‚ˆ]˜XÚÙ[™HÙ[‹\›Z[˜[
+
+K˜[™İ[Š\›Z[˜[\›Z[˜[˜˜XÚÙ[™
+
+JNÂˆ™]\›ˆÛÛYJX]Ú›İ[™×İÚ\™J
+HÂˆÚÊÚ\™JHOˆÚÊÙ\™WÚœÛÛšœÛÛˆJÂˆœ™\]Y\İÚ[™^ˆÙ[‹œ™\]Y\İÚ[™^™Ù]
+
+Kˆ˜˜XÚÙ[™ˆ˜XÚÙ[™›X\
+˜XÚÙ[™Y˜\×ÜİŠKˆ˜Ûİ[\™^[\HˆÚ\™KˆJJKˆ\œŠÊHOˆ\œŠÛİ[\™^[\UÚ\™Q\œ›Ü•[œÜ[Y
+š[\™˜XÙHZ\ÛX]ÚŠJKˆJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹šXœšYØÛİ[\™^[\HÂˆ™]\›ˆÛÛYJ›İ[™Ú\™K˜ÛÛ™J
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹\Ú×Ü›ÙXİØÛİ[\™^[\HÂˆ™]\›ˆÛÛYJÚÊÙ\™WÚœÛÛšœÛÛˆJÂˆœ™\]Y\İÚ[™^ˆÙ[‹œ™\]Y\İÚ[™^™Ù]
+
+Kˆ˜˜XÚÙ[™ˆÙ[‹\›Z[˜[
+
+K˜[™İ[Š\›Z[˜[\›Z[˜[˜˜XÚÙ[™
+
+JK›X\
+˜XÚÙ[™Y˜\×ÜİŠKˆ˜Ûİ[\™^[\Hˆ
+
+Š™›İ[™
+K˜ÛÛ™J
+KˆJJJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HH	œÙ[‹™š[š]WÚ\\—ØÛİ[\™^[\HÂˆ™]\›ˆÛÛYJÚÊ›İ[™˜ÛÛ™J
+JJNÂˆBˆÙ[‹[˜ÚXÚÙYÜ›Ø˜Xš[\İX×ØÛİ[\™^[\Bˆ˜\×Ü™YŠ
+Bˆ›X\
+›İ[™›İ[™Ú\™K˜ÛÛ™J
+JBˆ›Ü—Ù[ÙJÂˆÙ[‹œ›Ø˜Xš[\İX×ØÛİ[\™^[\Bˆ˜\×Ü™YŠ
+Bˆ›X\
+›İ[™›İ[™Ú\™K˜ÛÛ™J
+JBˆJBˆB‚ˆËËÈ[İ™Hİ]HÛİ[\™^[\HH[™Ú[™H]Ù]Y\È™XÛÜ™ˆËËÈÛË‚ˆ›ˆZÙWØÛİ[\™^[\J	›]]Ù[ŠHOˆÜ[ÛÛİ[\™^[\OˆÂˆYˆ]ÛÛYJİÛ™\ŠHH	›]]Ù[‹œ™XÛÜ™[™×ÛİÛ™\ˆÂˆYˆİÛ™\‹œ™\\˜][Û—Ü™Y\Ø[š\×Û›Û™J
+HÂˆYˆ]ÛÛYJ›İ[™
+HHİÛ™\‹›˜]]™WØÛİ[\™^[\KZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJ›İ[™
+JNÂˆBˆBˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆœ›İØÛÛØ[˜[\Ú\ÂˆZÙJ
+Bˆ˜[™İ[Š\Y˜Xİ\Y˜Xİš[×ØÛİ[\™^[\J
+JBˆÂˆ™]\›ˆÛÛYJÛİ[\™^[\N”›İØÛÛ[˜[\Ú\Ê›Ş›™]Ê›İ[™
+JJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆš\\—ØÚXÚÂˆZÙJ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™š[×ØÛİ[\™^[\WÛÜ—Ùš[™[™Ê
+JBˆÂˆ™]\›ˆÛÛYJÛİ[\™^[\N’\\Š›Ş›™]Ê›İ[™
+JJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆœ™Yš[™[Y[ØÚXÚÂˆZÙJ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™š[×ØÛİ[\™^[\J
+JBˆÂˆ™]\›ˆÛÛYJÛİ[\™^[\N”™Yš[™[Y[
+›İ[™
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆ›[Ù[ØÚXÚÂˆZÙJ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™š[×ØÛİ[\™^[\WÛÜ—Ùš[™[™Ê
+JBˆÂˆ™]\›ˆÛÛYJÛİ[\™^[\N•[\Ü˜[ÂˆÛİ[\™^[\Nˆ›İ[™ˆİ™\ˆÙ[‹›İ™\—Ü™Y™\™[˜ÙKZÙJ
+KˆJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆ›Û™WØÚXÚÂˆZÙWÚYŠ™XÛÜ™™XÛÜ™˜Ûİ[\™^[\J
+Kš\×ÜÛÛYJ
+JBˆ˜[™İ[Š™XÛÜ™™XÛÜ™š[×ØÛİ[\™^[\J
+JBˆÂˆ™]\›ˆÛÛYJÛİ[\™^[\N•[\Ü˜[ÂˆÛİ[\™^[\Nˆ›Ş›™]Ê›İ[™
+Kˆİ™\ˆÙ[‹›İ™\—Ü™Y™\™[˜ÙKZÙJ
+KˆJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹œ›İØÛÛØÛÛ™›Ü›X[˜ÙWØÛİ[\™^[\KZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJ›Ş›™]Ê›İ[™
+JJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‚ˆœ›İØÛÛØÚXÚÂˆZÙJ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™š[×ØÛİ[\™^[\WÛÜ—Ùš[™[™Ê
+JBˆÂˆËÈÚ]İ]HİXš™XİH][H\È›ÈÜ[[™ÎÈÜ[™\ÜÂˆËÈ][™Ü]Ü™XÛÜ™ØÙ]\ÈH][H˜Z[Y‚ˆ]İXš™XİHÙ[‹œ›İØÛÛÜİXš™XİZÙJ
+OÎÂˆ™]\›ˆÛÛYJÛİ[\™^[\N”›İØÛÛÂˆÛİ[\™^[\Nˆ›İ[™ˆİXš™Xİˆ›Ş›™]ÊİXš™Xİ
+KˆJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹˜[YWØÚXÚËZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N\ÜÚYÛ›Y[Ê›İ[™
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹˜ÛÛ˜XİØÚXÚËZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\NÛÛ˜Xİ
+›İ[™™›İ[™
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹œØÚY[WÛZ\ÜËZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N”ØÚY[SZ\ÜÊ›İ[™
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹š[\™˜XÙWÛZ\ÛX]ÚZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N’[\™˜XÙSZ\ÛX]Ú
+›İ[™
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹šXœšYØÛİ[\™^[\KZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N’XœšY
+›İ[™™›İ[™
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹\Ú×Ü›ÙXİØÛİ[\™^[\KZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N•\ÚÔ›ÙXİ
+›İ[™
+JNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹™š[š]WÚ\\—ØÛİ[\™^[\KZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N‘š[š]R\\Š›Ş›™]Ê›İ[™
+JJNÂˆBˆYˆ]ÛÛYJ›İ[™
+HHÙ[‹[˜ÚXÚÙYÜ›Ø˜Xš[\İX×ØÛİ[\™^[\KZÙJ
+HÂˆ™]\›ˆÛÛYJÛİ[\™^[\N”›Ø˜Xš[\İXÕ[˜ÚXÚÙY
+›İ[™™›İ[™
+JNÂˆBˆÙ[‹œ›Ø˜Xš[\İX×ØÛİ[\™^[\BˆZÙJ
+Bˆ›X\
+›İ[™Ûİ[\™^[\N”›Ø˜Xš[\İXÊ›İ[™™›İ[™
+JBˆB‚ˆËËÈ™XYÛÛ^œ›ÛHHXİX[Ù]Y™XÛÜ™[ˆHØ[\‰ÜÈ™XÛÜ™Ü™\‹‚ˆÖÚ[\[Y[Ê‘”ÜXËQ”‹LÌÌKPPËNHŠWBˆXˆ›ˆXYÛ›ÜİX×ØÛÛ^
+	œÙ[ŠHOˆœÛÙ›İ[™][Û˜YÙ]‘XYÛ›ÜİXÒ][PÛÛ^Âˆ]\ÜÜÚ][Û—ÜÙ]YHX]Ú\ÈJ	œÙ[‹œÙ][Y[[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+ÊJNÂˆœÛÙ›İ[™][Û˜YÙ]‘XYÛ›ÜİXÒ][PÛÛ^Âˆ™\]Y\İÚ[™^ˆÙ[‹œ™\]Y\İÚ[™^ˆ\XØX›NˆÙ[‹™XYÛ›ÜİX×Ü›İ]H	‰ˆY\ÜÜÚ][Û—ÜÙ]Yˆ\ÜÜÚ][Û—ÜÙ]YˆBˆB‚ˆËËÈH\›Z[˜[™XÛÜ™Ú[ˆH][HÙ]YÛ™K‚ˆXˆ›ˆ\›Z[˜[
+	œÙ[ŠHOˆÜ[Û	•\›Z[˜[™XÛÜ™ˆÂˆX]Ú	œÙ[‹œÙ][Y[Âˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+\›Z[˜[
+HOˆÛÛYJ\›Z[˜[˜\×Ü™YŠ
+JKˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+ÊHOˆ›Û™KˆBˆB‚ˆËËÈH^Xİ›Ø˜Xš[]H›ÙXÙ\‰ÜÈÛÛ˜Ü™]H˜]]™Hš[™[™ÈÚ[‚ˆËËÈ[™\[™[™\^HØ\È›İ™\]Y\İYÜˆY›İÛÛ\]K‚ˆXˆ›ˆ˜]]™WÜ›Ø˜Xš[\İX×İÚ]™\ÜÊ	œÙ[ŠHOˆÜ[Û	™œÛÜ™\^N”›Ø˜Xš[\İXĞÛİ[\™^[\OˆÂˆÙ[‹[˜ÚXÚÙYÜ›Ø˜Xš[\İX×ØÛİ[\™^[\Bˆ˜\×Ü™YŠ
+Bˆ›X\
+Ü[YÜ[Y™›İ[™˜\×Ü™YŠ
+JBˆB‚ˆËËÈÚ]\ˆ\È][HXİX[HÛÛ\]YH[™\[™[›Ø˜Xš[]BˆËËÈÚ]™\ÜÈ™\^KˆH™]Z[™Y˜]]™HÚ]™\ÜÈ[Û™HÙ\È›İ[\H™\^K‚ˆXˆ›ˆ›Ø˜Xš[\İX×Ü™\^WØÛÛ\]Y
+	œÙ[ŠHOˆ›ÛÛÂˆÙ[‹œ›Ø˜Xš[\İX×ØÛİ[\™^[\Kš\×ÜÛÛYJ
+BˆB‚ˆËËÈHÛİ[\™^[\HH™Y]Y][HØ\œšY\Ëœ›ÛHÚXÚ]™\ˆ[™Ú[™BˆËËÈÙ]Y]‚ˆXˆ›ˆÛİ[\™^[\J	œÙ[ŠHOˆÜ[Û	•[\Ü˜[Ûİ[\™^[\OˆÂˆÙ[‹›[Ù[ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™˜Ûİ[\™^[\J
+K›Ü—Ù[ÙJ™XÛÜ™™š[™[™Ê
+JJBˆ›Ü—Ù[ÙJÂˆÙ[‹›Û™WØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™˜Ûİ[\™^[\J
+JBˆJBˆB‚ˆËËÈH™XÛÜ™Y[Ù[Üˆ›İØÛÛ˜XÙHÙˆH™\^YY™Yš[™[Y[‚ˆÖÚ[\[Y[Ê‘”‹MŒÌPPËLMŠWBˆXŠÜ˜]JH›ˆ™Yš[™[Y[ØÛİ[\™^[\Jˆ	œÙ[‹ˆ
+HOˆÜ[Û	•[\Ü˜[Ûİ[\™^[\OœÛÜ™\^NÛÛ˜Ü™]U˜[œÚ][ÛˆÂˆÙ[‹œ™Yš[™[Y[ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™˜Ûİ[\™^[\J
+K›Ü—Ù[ÙJ™XÛÜ™™š[™[™Ê
+JJBˆB‚ˆËËÈHÛİ[\™^[\HH™Y]Y][Hİ™\ˆH›İØÛÛİXš™XİØ\œšY\Ë‚ˆXˆ›ˆ›İØÛÛØÛİ[\™^[\J	œÙ[ŠHOˆÜ[Û	•[\Ü˜[Ûİ[\™^[\O›İØÛÛ˜[œÚ][ÛˆÂˆÙ[‹œ›İØÛÛØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š™XÛÜ™™XÛÜ™˜Ûİ[\™^[\J
+K›Ü—Ù[ÙJ™XÛÜ™™š[™[™Ê
+JJBˆB‚ˆËËÈHİ]ÛÛYH][H
+”‹LŠH\È™XÛÜ™Üš]\ËÚ]]ÈÛİ[\™^[\BˆËËÈÜ[Yİ™\ˆXÚØYÙXˆH][HØ[˜[^™WÚ][XHÜš]\È›ÜˆHØ[YBˆËËÈ™XÛÜ™ÛÈ[˜[^™X[™›İ™XYÜ™YKˆ›Û™X›ÜˆH™XÛÜ™Ù]YBˆËËÈH\ÜÜÚ][Û‹ÚXÚHš]™\ˆÜš]\Èœ›ÛH]ÈİÛˆ\ÜÜÚ][Ûˆ[™ˆËËÈXYÛ›ÜİXËˆÛÛœİ[Y\ÈH\™[ÛÈH›İØÛÛÛİ\˜ÙH[šÈØ[››İİ]]™BˆËËÈH\›Z[˜[XYÛ›ÜİXÈİÜ˜YÙH[İ™Y[ÈH][K‚ˆÖÚ[\[Y[Ê‘”‹L‹PPËLM‹‘”ÜXËQ”‹LÌÌKPPËNÈŠWBˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËMˆŠWBˆXˆ›ˆİ]ÛÛYWÚ][Jˆ]]Ù[‹ˆXÚØYÙNˆ	ÚXÚÙYXÚØYÙKˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆİ]]ÛİÛ™\ˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆ
+HOˆÜ[Û™\İ[İ]ÛÛYR][Kİ]ÛÛYR][Q\œ›ÜˆÂˆYˆ]ÛÛYJİ]ÛÛYJHHÙ[‹œ™XÛÛ\]YÛİ]ÛÛYKZÙJ
+HÂˆ™]\›ˆÛÛYJİ]ÛÛYJNÂˆBˆÙ[‹›İ]ÛÛYWÚ][Wİ\Ú[™ÊÛÛYJXÚØYÙJK^XËİ]]ÛİÛ™\ŠBˆB‚ˆÖÚ[\[Y[Ê‘”‹L‹PPËLM‹‘”ÜXËQ”‹LÌÌKPPËNÈŠWBˆ›ˆİ]ÛÛYWÚ][Wİ\Ú[™Êˆ	›]]Ù[‹ˆXÚØYÙNˆÜ[Û	ÚXÚÙYXÚØYÙO‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆİ]]ÛİÛ™\ˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆ
+HOˆÜ[Û™\İ[İ]ÛÛYR][Kİ]ÛÛYR][Q\œ›ÜˆÂˆ]Ú[™HÙ[‚ˆ˜Ûİ[\™^[\J
+Bˆ›X\
+Ûİ[\™^[\_	˜Ûİ[\™^[\KšÚ[™
+Bˆ›Ü—Ù[ÙJÙ[‹œ™Yš[™[Y[ØÛİ[\™^[\J
+K›X\
+][_	š][KšÚ[™
+JBˆ›Ü—Ù[ÙJÂˆÙ[‹œ›İØÛÛØÛİ[\™^[\J
+Bˆ›X\
+Ûİ[\™^[\_	˜Ûİ[\™^[\KšÚ[™
+BˆJNÂˆ][™Yš[™YH[™Yš[™YØØ]\ÙJÚ[™Ù[‹˜[YWØÚXÚË˜\×Ù\™YŠ
+JNÂˆ]Ú\™HHÙ[‹œÜ[
+XÚØYÙK^XÊK˜[œÜÜÙJ
+NÂˆ][Z]ÈHœÛÙ›İ[™][ÛšY[]Wİ^•Ú\™S[Z]Î›™]Ê^XË˜›İ[™Ê
+K^XË˜Z[\Š
+JNÂˆ]\›Z[˜[HX]Ú	›]]Ù[‹œÙ][Y[Âˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+\›Z[˜[
+HOˆ\›Z[˜[˜\×Û]]
+
+Kˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+ÊHOˆ™]\›ˆ›Û™KˆNÂˆÛÛYJˆÚ\™K›X\Ù\œŠİ]ÛÛYR][Q\œ›Ü™œ›ÛJBˆ˜[™İ[ŠÚ\™_Âˆİ]ÛÛYR][N™œ›ÛWØ[˜[^™Wİ\Ú[™Êˆ\›Z[˜[ˆÚ\™Kˆ[™Yš[™Yˆİ]]ÛİÛ™\‹ˆ	›[Z]Ëˆ
+BˆJBˆ›X\
+][_ÂˆYˆ]ÛÛYJİÛ™\ŠHH	œÙ[‹œ™XÛÜ™[™×ÛİÛ™\ˆÂˆ][KÚ]ÜÚ\™YÜ™XÛÜ™[™×Ûİ]]
+İÛ™\‹œX›XØ][Û‹˜ÛÛ™J
+JBˆH[ÙHÂˆYˆ]ÛÛYJİ]]
+HH	œÙ[‹œÚ\™YÜ™XÛÜ™[™×Ûİ]]Âˆ][KÚ]ÜÚ\™YÜ™XÛÜ™[™×Ûİ]]
+İ]]˜ÛÛ™J
+JBˆH[ÙHYˆ]ÛÛYJİ]]
+HHÙ[‹œ›İØÛÛØÛÛ™›Ü›X[˜ÙKZÙJ
+HÂˆ][KÚ]Ü›İØÛÛØÛÛ™›Ü›X[˜ÙJ
+›İ]]
+BˆH[ÙHÂˆ][BˆBˆBˆJBˆ›X\
+][_][KÚ]Ûİ]ÛÛYWÙXYÛ›ÜİXÜÊÙ[‹š][WÙXYÛ›ÜİXÜË˜ÛÛ™J
+JJKˆ
+BˆBŸB‚š[\™XÛÜ™ˆİ˜›Üœ›İÎ›Üœ›İÏ\›Z[˜[™XÛÜ™ˆ[˜[^™T™XÛÜ™™XÛÜ™ˆÂˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËMˆ‹‘”‹LŒ‹PPËLMˆŠWBˆ›ˆ™\ÛÛ™WÙXYÛ›ÜİX×ÜÛİ\˜ÙO	ØOŠˆ	‰ØHÙ[‹ˆÛİ\˜ÙNˆÜ[Û	‰ØH›İØÛÛXYÛ›ÜİXÔÛİ\˜ÙO‹ˆ
+HOˆ™\İ[Ü[Û	‰ØHœÛÜ™\^N”™XÛÜ™YXYÛ›ÜİXÔİ™X[O‹Z\ÜÚ[™Õ\›Z[˜[XYÛ›ÜİXÏˆÂˆX]ÚÛİ\˜ÙHÂˆ›Û™HOˆÚÊ›Û™JKˆÛÛYJ›İØÛÛXYÛ›ÜİXÔÛİ\˜ÙN“İÛ™Y
+İ™X[JJHOˆÚÊÛÛYJİ™X[JJKˆÛÛYJ›İØÛÛXYÛ›ÜİXÔÛİ\˜ÙN“İ]ÛÛYJHOˆÙ[‚ˆœ™XÛÛ\]YÛİ]ÛÛYBˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Šİ]ÛÛY_İ]ÛÛYK˜\×Ü™YŠ
+K›ÚÊ
+JBˆ˜[™İ[Šİ]ÛÛYR][N›ØYØY™™\š[™×ÙXYÛ›ÜİXÜÊBˆ›X\
+ÛÛYJBˆ›Ú×ÛÜŠZ\ÜÚ[™Õ\›Z[˜[XYÛ›ÜİXÈÂˆ™\]Y\İÚ[™^ˆÙ[‹œ™\]Y\İÚ[™^ˆJKˆÛÛYJ›İØÛÛXYÛ›ÜİXÔÛİ\˜ÙN•\›Z[˜[
+HOˆÙ[‚ˆ\›Z[˜[ÚÛ\Š
+Bˆ›X\
+\›Z[˜[Oˆ	•\›Z[˜[™XÛÜ™È\›Z[˜[˜›Üœ›İÊ
+HJBˆ™š[\Š\›Z[˜[\›Z[˜[œ™\]Y\İÚ[™^
+
+HOHÙ[‹œ™\]Y\İÚ[™^
+Bˆ˜[™İ[Š\›Z[˜[™XÛÜ™›ØYØY™™\š[™×ÙXYÛ›ÜİXÜÊBˆ›X\
+ÛÛYJBˆ›Ú×ÛÜŠZ\ÜÚ[™Õ\›Z[˜[XYÛ›ÜİXÈÂˆ™\]Y\İÚ[™^ˆÙ[‹œ™\]Y\İÚ[™^ˆJKˆBˆBˆËËÈ›Üœ›İÈH[Ù[	ÜÈÜšYÚ[˜[XYÛ›ÜİXÈİ™X[Hœ›ÛH]ÈØ[›ÛšXØ[İÛš[™È\›Z[˜[‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÈ[ˆXœÙ[ÜˆY™™\™[H[™^Y\›Z[˜[Ø[››İØ]\ÙHHÛİ\˜ÙH[šË‚ˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËMˆ‹‘”‹LŒ‹PPËLMˆŠWBˆXˆ›ˆ[Ù[ÛØYØY™™\š[™×ÙXYÛ›ÜİXÜÊˆ	œÙ[‹ˆ
+HOˆ™\İ[Ü[Û	™œÛÜ™\^N”™XÛÜ™YXYÛ›ÜİXÔİ™X[O‹Z\ÜÚ[™Õ\›Z[˜[XYÛ›ÜİXÏˆÂˆÙ[‹œ™\ÛÛ™WÙXYÛ›ÜİX×ÜÛİ\˜ÙJˆÙ[‹›[Ù[ØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š[Ù[[Ù[›ØYØY™™\š[™×ÙXYÛ›ÜİXÜÊ
+JKˆ
+BˆBˆËËÈ›Üœ›İÈH›İØÛÛ	ÜÈÜšYÚ[˜[XYÛ›ÜİXÈİ™X[Hœ›ÛH]ÈØ[›ÛšXØ[İÛš[™È\›Z[˜[‚ˆËËÂˆËËÈÈ\œ›ÜœÂˆËËÈ[ˆXœÙ[ÜˆY™™\™[H[™^Y\›Z[˜[Ø[››İØ]\ÙHHÛİ\˜ÙH[šË‚ˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËMˆ‹‘”‹LŒ‹PPËLMˆŠWBˆXˆ›ˆ›İØÛÛÛØYØY™™\š[™×ÙXYÛ›ÜİXÜÊˆ	œÙ[‹ˆ
+HOˆ™\İ[Ü[Û	™œÛÜ™\^N”™XÛÜ™YXYÛ›ÜİXÔİ™X[O‹Z\ÜÚ[™Õ\›Z[˜[XYÛ›ÜİXÏˆÂˆÙ[‹œ™\ÛÛ™WÙXYÛ›ÜİX×ÜÛİ\˜ÙJˆÙ[‹œ›İØÛÛØÚXÚÂˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š[Ù[[Ù[›ØYØY™™\š[™×ÙXYÛ›ÜİXÜÊ
+JKˆ
+BˆBŸB‚‹ËËÈHØ]\ÙHÙˆHÛZ[H]˜[X][Ûˆ[™Yš[™Y]Hİ]NˆÚ\™H[™ÚKˆ[‚‹ËËÈ][HÛÈ™Y]Y\È™Y]YØ]YÛÜHš[Û][Û‹Ú]Ø]\ÙB‹ËËÈ[™Yš[™YY]˜[X][Û˜™]™\ˆH[™Yš[™YX™[
+”‹LJK‚™›ˆ[™Yš[™YØØ]\ÙJˆÚ[™ˆÜ[Û	Ûİ[\™^[\RÚ[™‹ˆ˜[YNˆÜ[Û	˜[YWØÚXÚÎ•˜[YPÛİ[\™^[\O‹ŠHOˆÜ[Û
+İš[™Ëİš[™ËÜ[ÛX[›Ü›YY[X™\‘]Z[ŠOˆÂˆYˆ]ÛÛYJ[™Yš[™Y
+HH˜[YK˜[™İ[Š›İ[™›İ[™œ™\›ÙXÙYš[Û][ÛŠ
+K[™Yš[™Y˜\×Ü™YŠ
+JBˆÂˆ™]\›ˆÛÛYJ
+ˆ›Ü›X]Jˆ››ÙHßKØØİ\œ™[˜ÙHßKŞßH‹ˆœÛÙ›İ[™][ÛšY[]Wİ^››ÙWÙ›Ü—ÛY\ÜØYÙJ[™Yš[™Y›Øİ\Ë››ÙJ
+JKˆ[™Yš[™Y›Øİ\Ë›ÜšYÚ[Š
+Kœ›ÛJ
+K˜\×ÜİŠ
+Kˆ[™Yš[™Y›Øİ\Ë›ÜšYÚ[Š
+K›Ü™[˜[
+
+Bˆ
+Kˆ[™Yš[™Yœ™X\ÛÛ‹×ÛİÛ™Y
+
+Kˆ[™Yš[™Y™]Z[ˆ
+JNÂˆBˆX]ÚÚ[™ÈÂˆÛİ[\™^[\RÚ[™•[™Yš[™Y]˜[X][ÛŠ]˜[X][ÛŠHOˆÛÛYJ
+ˆ›Ü›X]JˆœÜÚ][ÛˆßKİ]HßH‹ˆ]˜[X][Û‹œÚ]KœÜÚ][Û‹ˆ]˜[X][Û‹œÚ]Kœİ]WÚÙ^Kš^
+
+Bˆ
+KˆœÛÜ™\^N[™Yš[™YÜ™X\ÛÛŠ	™]˜[X][Û‹˜Ø]\ÙJK×ÛİÛ™Y
+
+KˆX[›Ü›YY[X™\‘]Z[™œ›ÛWØØ]\ÙJ	™]˜[X][Û‹˜Ø]\ÙJKˆ
+JKˆÛİ[\™^[\RÚ[™‘›Ü›][BˆÛİ[\™^[\RÚ[™‘XYØÚÂˆÛİ[\™^[\RÚ[™”˜XÙJÊBˆÛİ[\™^[\RÚ[™•[YSØÚÂˆÛİ[\™^[\RÚ[™“ÛÜ›ÛÙŠÊHOˆ›Û™KˆBŸB‚š[\Ûİ[\™^[\HÂˆËËÈÚ\™H[™ÚH\ÈÛİ[\™^[\IÜÈÛZ[H]˜[X][ÛˆØ\È[™Yš[™YˆËËÈÚ[ˆ]Ø\Ë‚ˆ›ˆ[™Yš[™YØØ]\ÙJ	œÙ[ŠHOˆÜ[Û
+İš[™Ëİš[™ËÜ[ÛX[›Ü›YY[X™\‘]Z[ŠOˆÂˆX]ÚÙ[ˆÂˆÙ[”™Yš[™[Y[
+Ûİ[\™^[\JHOˆ[™Yš[™YØØ]\ÙJÛÛYJ	˜Ûİ[\™^[\KšÚ[™
+K›Û™JKˆÙ[•[\Ü˜[ÈÛİ[\™^[\K‹ˆHOˆÂˆ[™Yš[™YØØ]\ÙJÛÛYJ	˜Ûİ[\™^[\KšÚ[™
+K›Û™JBˆBˆÙ[”›İØÛÛÈÛİ[\™^[\K‹ˆHOˆÂˆ[™Yš[™YØØ]\ÙJÛÛYJ	˜Ûİ[\™^[\KšÚ[™
+K›Û™JBˆBˆÙ[\ÜÚYÛ›Y[Ê›İ[™
+HOˆ[™Yš[™YØØ]\ÙJ›Û™KÛÛYJ›İ[™
+JKˆÙ[”›Ø˜Xš[\İXÊÊBˆÙ[”›Ø˜Xš[\İXÕ[˜ÚXÚÙY
+ÊBˆÙ[’\\ŠÊBˆÙ[ÛÛ˜Xİ
+ÊBˆÙ[”İ]QÜ˜\
+ÊBˆÙ[‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJÊBˆÙ[”ØÚY[SZ\ÜÊÊBˆÙ[’[\™˜XÙSZ\ÛX]Ú
+ÊBˆÙ[’XœšY
+ÊBˆÙ[•\ÚÔ›ÙXİ
+ÊBˆÙ[”›İØÛÛ[˜[\Ú\ÊÊBˆÙ[‘š[š]R\\ŠÊHOˆ›Û™KˆBˆBŸB‚‹ËËÈ”‹LNˆ[ˆ][\ØÛˆ[™Ú[™\Ø[™Ù]HXXÚ\ÈÛ™H™XÛÜ™[‚‹ËËÈ™\]Y\İÜ™\‹ˆ]™\H][H\ÈH™XÛÜ™ˆ[ˆ][HÙ]YHH\ÜÜÚ][Û‚‹ËËÈİ\ˆ[ˆİ\ÜY[œÈ›È[™Ú[™K[™[ˆ][HÚÜÙHİ\ÜY‹ËËÈØ[™Y]H[™Ú[™\ØÙ\È›İÛÜˆÛÈÚ]İ]Y™\\Ú[™ÈB‹ËËÈ][IÜÈÚ[™[™[ÙKÙ]\È[˜[Y\™\]Y\İ‚‹ËËÈ\ÈÜ˜[\ÜÈ[H™Y\Ù\ÈHÚÛHÜ›İ\™Y›Ü™H\Ü]ÚYˆ[ˆ][B‹ËËÈ™\]Z\™\ÈXYÛ›ÜİXÈÛXŞNÈ]È™XÛÜ™È[ˆİ]H[˜[Y\™\]Y\İ‚‹ËËÈİXÚ™\]Y\İÈ\ÙHØ[˜[^™WÚ][\×İÚ]ÙXYÛ›ÜİXÜØHÚ][ˆ^XÚ]Ü˜[‚ˆÖÚ[\[Y[Ê‘”‹LLL‹PPËLMHŠWBˆÖÚ[\[Y[Ê‘”ÜXËQ”‹MLŒPPËLLHŠWBœXˆ›ˆ[˜[^™WÚ][\Êˆ[™Ú[™\Îˆ	‘[™Ú[™\Ëˆ][\Îˆ™XÏ[˜[^™R][O	×Ï‹ˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆÙ\YšXØ][ÛˆÙ\YšXØ][Û”ÛXŞKˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ŠHOˆ™\İ[™XÏ[˜[^™T™XÛÜ™‹[˜[^™T™Y\Ø[ˆÂˆËÈ\È[H\È›ÈXYÛ›ÜİXÈÜ˜[ˆHZ\ÜÚ[™È™\]Z\™YÛXŞH[˜[Y]\ÂˆËÈHÚÛHÜ›İ\™Y›Ü™H]™[ˆ[œ™[]Y][HÜˆ›İšY\ˆÛÜšÈ\Ü]Ú\Ë‚ˆËÈ”‹LIÜÈ\İTHİ[™]\›œÈÛ™H\ÜÜÚ][Ûˆ™XÛÜ™›ÜˆXXÚ][K‚ˆYˆXYÛ›ÜİXÜÎœ™\]Z\™YÙÜ˜[Ø]
+[™Ú[™\Ë	š][\ÊKš\×ÜÛÛYJ
+HÂˆ™]\›ˆÚÊ][\Âˆš[×Ú]\Š
+Bˆ›X\
+][_Âˆ[˜[^™T™XÛÜ™›ÙŠˆ][Kš[™^ˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÙYÂˆÚ[™ˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İˆ˜XÚÙ[™ˆ›Û™KˆXYÛ›ÜİXÎˆÛÛYJ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êš[˜[YÜ[[YWÚ[œ]‹›Z\ÜÚ[™Ë[Y[X™\ˆŠKˆ^[ØYˆ^[ØY“›Û™KˆJKˆJKˆ
+BˆJBˆ˜ÛÛXİ
+
+JNÂˆBˆ[˜[^™WÚ][\×İÚ]ØÛÛ^
+ˆ[™Ú[™\Ëˆ][\ËˆØ[˜Ù[ˆ^XËˆÙ\YšXØ][Û‹ˆœÛÙ›İ[™][Û™]šY[˜ÙN‘]šY[˜ÙS[ÙNÚXÚÙYˆ›Û™Kˆİ]]ØYZ\ÜÚ[Û‹ˆ	Ÿß›Û™Kˆ›Û™Kˆ›Û™Kˆ
+BŸB‚‹ËËÈ[H[ÈH˜]]™HY\\ˆ›ÜˆÛ™HYZ]Y[˜[^™H][K‚‹ËËÂ‹ËËÈ\È]™[™XÛÜ™È[›ØØ][Û‹[˜ÛY[™ÈÛÜšÈ]İXœÙ\]Y[H™Y\Ù\Ë‚‹ËËÈİ]XÈ™\ÜÈÈ›İ[›ÚÙH[ˆY\\‹ˆH]™[Ø\œšY\È›È™\İ[‹ËËÈÜˆ^Xİ][ÛˆÛÛ›ÛË‚ˆÖÙ\š]™JÛÛ™KÛÜKXYÊWBœXˆİXİ˜]]™P[˜[^™R[›ØØ][Û	ØOˆÂˆËËÈÜÚ][Ûˆ[ˆHÜšYÚ[˜[™\]Y\İ‚ˆXˆ™\]Y\İÚ[™^ˆ™\]Y\İ[™^ˆËËÈH˜XÚÙ[™ÚÜÙH˜]]™HÛÜšÈ\È™Z[™È[›ÚÙY‚ˆXˆ˜XÚÙ[™ˆ	‰ØH˜XÚÙ[™YŸB‚‹ËËÈHØ[\‹[İÛ™YÚ[šÈ›Üˆ˜]]™H[›ØØ][ÛœËˆ]]\İX]™H^Xİ][ÛˆÛÛ›ÛÈ[˜Ú[™ÙY‚œXˆ\H˜]]™P[˜[^™SØœÙ\™\	ØOˆH	‰ØH]][ˆ›“]]
+˜]]™P[˜[^™R[›ØØ][Û	×ÏŠNÂ‚‹ËËÈHİYÙHØœÙ\™Y[ˆHÚ\™Y[˜[^™H][H[›™\‹‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆ[[H[˜[^™T›İ]TİYÙHÂˆËËÈHÚ\™Y][H[›™\ˆİ\YÛÛœÚY\š[™ÈH][K‚ˆ][\YˆËËÈH[›™\ˆ›İ[™YZ\ÜÚX›H˜]]™HY\\ˆÛÜšË™Y›Ü™H]ÈØ[˜Ù[][ÛˆÚXÚË‚ˆYZ]YˆËËÈH˜]]™HY\\ˆØ\È[›ÚÙYY\ˆHØ[˜Ù[][ÛˆÚXÚË‚ˆ˜]]™Q[KˆËËÈH[›ÚÙYY\\ˆ™]\›™Yˆ\›Z[˜[Ù][Y[X^Hİ[™H[™[™Ë‚ˆ˜]]™T™]\›™YÂˆËËÈÚ]\ˆHY\\ˆ\™XİH™]\›™YH\Y™Y\Ø[Üˆ\œ›Ü‹‚ˆËËÈH›Û‹\™Y\Ø[™\ÜØ[ˆİ[Ù]H[˜ÛÛ˜Û\Ú]™HÜˆ[˜ÛÛ\]K‚ˆ™Y\ÙYˆ›ÛÛˆKŸB‚‹ËËÈÛ™HØœÙ\˜][Ûˆœ›ÛHHÚ\™Y[›™\‹ˆX\›Y\ˆ™Y\Ø[È[™ÜXÚX[^™Y‹ËËÈ›İ]\ÈX^H\\ÜÈ\È[›™\ÈH›İšY\‰ÜÈÛÛ^Xİ][Ûˆ\È[›ØœÙ\™Y‚ˆÖÙ\š]™JÛÛ™KÛÜKXYÊWBœXˆİXİ[˜[^™T›İ]SØœÙ\˜][Û	ØOˆÂˆËËÈÜÚ][Ûˆ[ˆHÜšYÚ[˜[™\]Y\İ‚ˆXˆ™\]Y\İÚ[™^ˆ™\]Y\İ[™^ˆËËÈH™YÛİX]Y˜XÚÙ[™Ú[ˆÛ™H\È]˜Z[X›H]\ÈİYÙK‚ˆXˆ˜XÚÙ[™ˆÜ[Û	‰ØH˜XÚÙ[™Y‹ˆËËÈHİYÙHXİX[H™XXÚY‚ˆXˆİYÙNˆ[˜[^™T›İ]TİYÙKˆËËÈ^Xİ][ÛˆÛ\ÜÈ™\ÜYHH›ÙXÙ\ˆ]˜[ˆ\È][K‚ˆËËÈ›Û™XYX[œÈH›ÙXÙ\ˆY›İ^ÜÙHH^Xİ]Y›İ]K‚ˆXˆ^Xİ][Û—ØÛ\ÜÎˆÜ[Û^Xİ]Y›İ]PÛ\ÜÏ‹ˆËËÈHÛÛ\]YÜ™[˜\H›İËY\ØÛİ™\HÛÜšÈ™\ÜYH\È][K‚ˆÖØÙ™Ê™X]\™HH™[™Ú[™K\›Ø™HŠWBˆXˆÜ™\™YÙ\ØÛİ™\NˆÜ[ÛœÛÙ[™Ú[™WÙ^XÚ]›[Ù[ØÚXÚÎ“Ü™\™Y\ØÛİ™\PÛİ[Ï‹ŸB‚‹ËËÈHØ[\‹[İÛ™Y›İ]HØœÙ\™\‹ˆ]]\İX]™H^Xİ][ÛˆÛÛ›ÛÈ[˜Ú[™ÙY‚œXˆ\H[˜[^™T›İ]SØœÙ\™\	ØOˆH	‰ØH]][ˆ›“]]
+[˜[^™T›İ]SØœÙ\˜][Û	×ÏŠNÂ‚‹ËËÈ[ˆØœÙ\™Y›İ[™\HÙˆHÜ™[˜\H[˜[^™H]‚ˆÖÚ[\[Y[Ê‘”‹LŒËPPËMˆŠWBˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆ[[H[˜[^™T\ÙHÂˆËËÈ™XY[™XÛÙHH™\]Y\İ[™]È\™Xİ[œ]Ë‚ˆ[ZÙKˆËËÈ™\\™H[™™YÛİX]HHYZ]Y™\]Y\İ‚ˆ™\\˜][Û‹ˆËËÈ^Xİ]HÛ™H˜]]™H][HY\\‹‚ˆ]˜[X][Û‹ˆËËÈÛÛœİXİ[™™\\™H[ˆS‹MH›Ø˜Xš[\İXÈ›ÙXİ‚ˆ^Xİ›ÙXİÛÛœİXİ[Û‹ˆËËÈ™\X]YÜ\œÙH˜[œÚ][Û‹\›İÈ[Y\È›Ø˜Xš[]K]™XİÜˆÛÜšË‚ˆÜ\œÙT™\X]YX]š^ˆËËÈÛÛ™HH™\\™YS‹MH›Ø˜Xš[\İXÈ›ÙXİ^XİK‚ˆ^Xİ˜][Û˜[ÛÛ™KˆËËÈ›ÙXÙHHS‹MH›Ø˜Xš[\İXÈÙ\YšXØ]HÜˆÚ]™\ÜÈ]šY[˜ÙK‚ˆ^Xİ]šY[˜ÙKˆËËÈÛÛœİXİÜˆ˜[Y]HHØ[™Y]H\ÙYÈ\İX›\Ú[ˆÜ™[˜\HS‹MH[œİÙ\‹‚ˆ^Xİ˜[Y][Û‹ˆËËÈÙ]H[ˆ][HÜˆ\ÜÙ[X›H[™˜[Y]HHİ]ÛÛYK‚ˆÙ][Y[ˆËËÈ[™\[™[HÚXÚÈHÙ\YšXØ]HÜˆ™\^HH™]\›™YÚ]™\ÜË‚ˆ[™\[™[ÚXÚÚ[™ËŸB‚‹ËËÈ[\ÙYØ[[YH[œÚYHÛ™HİÛ™\ˆ›İ[™\K‚ˆÖÚ[\[Y[Ê‘”‹LŒËPPËMˆŠWBˆÖÙ\š]™JÛÛ™KÛÜKXYÊWBœXˆİXİ[˜[^™T\ÙSØœÙ\˜][ÛˆÂˆËËÈØœÙ\™Y›İ[™\K‚ˆXˆ\ÙNˆ[˜[^™T\ÙKˆËËÈ[YH[\ÙY[[HİÛ™\ˆ™]\›™YÜˆ™Y\ÙY‚ˆXˆ[\ÙYˆİ[YN‘\˜][Û‹ŸB‚‹ËËÈÜZ[ˆ\ÙHØœÙ\™\‹ˆØ[˜XÚÜÈ]\İX]™H^Xİ][ÛˆÛÛ›ÛÈ[˜Ú[™ÙY‚œXˆ\H[˜[^™T\ÙSØœÙ\™\	ØOˆH	‰ØH[ˆ›Š[˜[^™T\ÙSØœÙ\˜][ÛŠNÂ‚‹ËËÈH[YYİÛ™\ˆ›İ[™\KÜ™X]YÛ›H›Üˆ[ˆØœÙ\™YÜ\˜][Û‹‚œXˆİXİ[˜[^™T\ÙR[\˜[	ØOˆÂˆ\ÙNˆ[˜[^™T\ÙKˆİ\ˆİ[YN’[œİ[ˆ^ÛYYˆİ[YN‘\˜][Û‹ˆØœÙ\™\ˆ[˜[^™T\ÙSØœÙ\™\	ØO‹ŸB‚š[\[˜[^™T\ÙHÂˆËËÈİ\H[\˜[Ú[ˆ[ˆØœÙ\™\ˆ\È™\Ù[‚ˆXˆ›ˆ™YÚ[ŠˆÙ[‹ˆØœÙ\™\ˆÜ[Û[˜[^™T\ÙSØœÙ\™\	×Ï‹ˆ
+HOˆÜ[Û[˜[^™T\ÙR[\˜[	×ÏˆÂˆØœÙ\™\‹›X\
+ØœÙ\™\Ÿ[˜[^™T\ÙR[\˜[Âˆ\ÙNˆÙ[‹ˆİ\ˆİ[YN’[œİ[››İÊ
+Kˆ^ÛYYˆİ[YN‘\˜][Û–‘T“ËˆØœÙ\™\‹ˆJBˆBŸB‚š[\[˜[^™T\ÙR[\˜[	×ÏˆÂˆËËÈ^ÛYHHÙ\\˜][HØœÙ\™YİXœ\ÙHœ›ÛH\È[\˜[	ÜÈ[\ÙYˆËËÈ[YKˆH^ÛYY\˜][Ûˆ]\İÛÛYHœ›ÛHH\™XİÛØÚÈ\›İ[™]ˆËËÈİXœ\ÙNÈ\ÈÙY\È\ÙHØœÙ\˜][ÛœÈ\Ú›Ú[‚ˆÖÚ[\[Y[Ê‘”‹LŒËPPËMˆŠWBˆXˆ›ˆ^ÛYJ	›]]Ù[‹[\ÙYˆİ[YN‘\˜][ÛŠHÂˆÙ[‹™^ÛYYHÙ[‹™^ÛYYœØ]\˜][™×ØY
+[\ÙY
+NÂˆBŸB‚š[\›Ü›Üˆ[˜[^™T\ÙR[\˜[	×ÏˆÂˆ›ˆ›Ü
+	›]]Ù[ŠHÂˆ
+Ù[‹›ØœÙ\™\ŠJ[˜[^™T\ÙSØœÙ\˜][ÛˆÂˆ\ÙNˆÙ[‹œ\ÙKˆ[\ÙYˆÙ[‹œİ\™[\ÙY
+
+KœØ]\˜][™×ÜİXŠÙ[‹™^ÛYY
+KˆJNÂˆBŸB‚‹ËËÈYZ]^XÚ]XYÛ›ÜİXÈÛXŞH™Y›Ü™H\Ü]Ú[™È[H˜]]™H™\]Y\İ][K‚‹ËËÈHÛ™HİÛ™\ˆÜ[œÈ[Ü™[˜\H[™ÛÛ\Û™[][\ÈÙˆ\È[›ØØ][Û‹‚‹ËËÂ‹ËËÈÈ\œ›ÜœÂ‹ËËÈ™Y\Ù\ÈHZ\ÜÚ[™ÈÜ˜[™Y›Ü™H[H\XØX›H˜]]™H][H\Ü]Ú\Ë‚ˆÖÚ[\[Y[Ê‘”ÜXËQ”‹MLŒPPËLLH‹‘”ÜXËQ”‹MLŒPPËLLˆŠWBœXˆ›ˆ[˜[^™WÚ][\×İÚ]ÙXYÛ›ÜİXÜÊˆ[™Ú[™\Îˆ	‘[™Ú[™\Ëˆ][\Îˆ™XÏ[˜[^™R][O	×Ï‹ˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆÙ\YšXØ][ÛˆÙ\YšXØ][Û”ÛXŞKˆÜ˜[ˆÜ[ÛXYÛ›ÜİXÑÜ˜[‹ˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ŠHOˆ™\İ[™XÏ[˜[^™T™XÛÜ™‹[˜[^™T™Y\Ø[ˆÂˆ[˜[^™WÚ][\×İÚ]ÙXYÛ›ÜİXÜ×Ø[™ØÚXÚÜÚ[
+ˆ[™Ú[™\Ëˆ][\ËˆØ[˜Ù[ˆ^XËˆÙ\YšXØ][Û‹ˆœÛÙ›İ[™][Û™]šY[˜ÙN‘]šY[˜ÙS[ÙNÚXÚÙYˆÜ˜[ˆİ]]ØYZ\ÜÚ[Û‹ˆ	Ÿß›Û™Kˆ›Û™Kˆ›Û™Kˆ
+BŸB‚œXŠÜ˜]JH›ˆ[˜[^™WÚ][\×İÚ]ÙXYÛ›ÜİXÜ×Ø[™ØÚXÚÜÚ[
+ˆ[™Ú[™\Îˆ	‘[™Ú[™\Ëˆ][\Îˆ™XÏ[˜[^™R][O	×Ï‹ˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆÙ\YšXØ][ÛˆÙ\YšXØ][Û”ÛXŞKˆ]šY[˜ÙWÛ[ÙNˆœÛÙ›İ[™][Û™]šY[˜ÙN‘]šY[˜ÙS[ÙKˆÜ˜[ˆÜ[ÛXYÛ›ÜİXÑÜ˜[‹ˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆÚXÚÜÚ[ˆ][PÚXÚÜÚ[	×Ï‹ˆØœÙ\™\ˆÜ[Û[˜[^™T›İ]SØœÙ\™\	×Ï‹ˆ\Ù\ÎˆÜ[Û[˜[^™T\ÙSØœÙ\™\	×Ï‹ŠHOˆ™\İ[™XÏ[˜[^™T™XÛÜ™‹[˜[^™T™Y\Ø[ˆÂˆXYÛ›ÜİXÜÎ˜YZ]Ü™\]Y\İ
+[™Ú[™\Ë	š][\ËÜ˜[˜\×Ü™YŠ
+JOÎÂˆ]İÛ™YHÜ˜[›X\
+Ü˜[
+Ü˜[˜YÙ]
+Ø[˜Ù[
+KÜ˜[
+JNÂˆ]ØYØY™™\š[™ÈHİÛ™Y˜\×Ü™YŠ
+K›X\
+
+YÙ]Ü˜[
+_ÂˆœÛÙ]˜[œÚ[][][Ûœ›İØÛÛ“ØYY™™\š[™ÑXYÛ›ÜİXÜÎ›™]ÊYÙ]Ü˜[
+BˆJNÂˆ]ÛÛ^HİÛ™Yˆ˜\×Ü™YŠ
+Bˆš\
+ØYØY™™\š[™Ë˜\×Ü™YŠ
+JBˆ›X\
+
+
+ËÊKØYØY™™\š[™Ê_XYÛ›ÜİXÑ^Xİ][ÛˆÂˆØYØY™™\š[™ËˆÚXÚÜÚ[ˆJNÂˆ[˜[^™WÚ][\×İÚ]ØÛÛ^
+ˆ[™Ú[™\Ëˆ][\ËˆØ[˜Ù[ˆ^XËˆÙ\YšXØ][Û‹ˆ]šY[˜ÙWÛ[ÙKˆÛÛ^ˆİ]]ØYZ\ÜÚ[Û‹ˆÚXÚÜÚ[ˆØœÙ\™\‹ˆ\Ù\Ëˆ
+BŸB‚ˆÖÚ[\[Y[Ê‘”ÜXËQ”‹MLŒPPËLLˆ‹‘”ÜXËQ”‹LÌÌKPPËNH‹‘”‹LLKPPËNHŠWB™›ˆ[˜[^™WÚ][\×İÚ]ØÛÛ^
+ˆ[™Ú[™\Îˆ	‘[™Ú[™\Ëˆ][\Îˆ™XÏ[˜[^™R][O	×Ï‹ˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆÙ\YšXØ][ÛˆÙ\YšXØ][Û”ÛXŞKˆ]šY[˜ÙWÛ[ÙNˆœÛÙ›İ[™][Û™]šY[˜ÙN‘]šY[˜ÙS[ÙKˆXYÛ›ÜİXÎˆÜ[ÛXYÛ›ÜİXÑ^Xİ][Û	×Ï‹ˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆÚXÚÜÚ[ˆ][PÚXÚÜÚ[	×Ï‹ˆ]]ØœÙ\™\ˆÜ[Û[˜[^™T›İ]SØœÙ\™\	×Ï‹ˆ\Ù\ÎˆÜ[Û[˜[^™T\ÙSØœÙ\™\	×Ï‹ŠHOˆ™\İ[™XÏ[˜[^™T™XÛÜ™‹[˜[^™T™Y\Ø[ˆÂˆ]]]Ù]YHÜ˜]Nœ›İšY\œÙ]WÚ][\Êˆ[™Ú[™\Ëˆ	š][\ËˆØ[˜Ù[ˆ^XËˆ]šY[˜ÙWÛ[ÙKˆİ]]ØYZ\ÜÚ[Û‹ˆ
+Bˆ›X\Ù\œŠ[˜[^™T™Y\Ø[”›İšY\“İ]]YZ\ÜÚ[ÛŠOÎÂˆ]™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™ˆH][\Âˆš[×Ú]\Š
+Bˆ›X\
+][_Âˆ[Šˆ[™Ú[™\Ëˆ][KˆØ[˜Ù[ˆ^XËˆ	›]]Ù]YˆXYÛ›ÜİXËˆİ]]ØYZ\ÜÚ[Û‹ˆÚXÚÜÚ[ˆ	›]]ØœÙ\™\‹ˆ\Ù\Ëˆ
+BˆJBˆ˜ÛÛXİ™\İ[ËÏŠ
+OÎÂˆ\WØÙ\YšXØ][Û—ÜÛXŞJÙ\YšXØ][Û‹™XÛÜ™Ë^XÊBŸB‚‹ËËÈHØØİ\œ™[˜ÙK™\]Y\İ[™^[\Ü˜[›Ü›H[™Y]ÙÙˆÛ™Hİ]KYÜ˜\‹ËËÈ][HZ[›İYÚØ\İÜİ\ÜÜİ]WÙÜ˜\Ú][XK‚ˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBˆÖÙ\š]™JÛÛ™KÛÜJWBœXˆİXİİ]QÜ˜\][U\™Ù]	ØOˆÂˆËËÈHØØİ\œ™[˜ÙHH][HÚXÚÜË‚ˆXˆÙ^Nˆ	‰ØHØØİ\œ™[˜ÙRÙ^KˆËËÈH™\]Y\İ[™^ÙˆH][K‚ˆXˆ[™^ˆ™\]Y\İ[™^ˆËËÈH[\Ü˜[›Ü›H™\]Y\İY‚ˆXˆ›Ü›Nˆ	‰ØH[\Ü˜[][KˆËËÈH™\]Y\İYY]ÙYˆ[K‚ˆXˆY]ÙˆÜ[Û	‰ØHİ‹ŸB‚‹ËËÈ[Z]È[™Ûİ\˜ÙH›İš\Ú[Ûˆ\ÙYÈ™\\™HÛ™Hİ]KYÜ˜\][K‚ˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆİXİİ]QÜ˜\][TÛİ\˜ÙO	ØOˆÂˆËËÈHÜšYÚ[˜[[˜[\Ú\È[Z]Ë‚ˆXˆ[Z]Îˆ[˜[^™S[Z]ËˆËËÈHØ[\‰ÜÈ›İš\Ú[Ûˆ›ÜˆÛİ\˜ÙHY[]Y\Ë‚ˆXˆ›İš\Ú[Ûˆ	‰ØHÛİ\˜ÙT›İš\Ú[Û‹ŸB‚‹ËËÈ[ˆÛ™Hİ]KYÜ˜\][H›İYÚH™X[[˜[^™HÙ][Y[]‚‹ËËÂ‹ËËÈ\ÈY\\ˆ\È]˜Z[X›HÛ›HÈ[YÜ˜][Ûˆ\İÈ]^\˜Ú\ÙHB‹ËËÈXÚØYÙKX˜XÚÙYİ]KYÜ˜\][HÛÛœİXİÜˆ\™XİK‚ˆÖØÙ™Ê™X]\™HH\İ\İ\ÜŠWBœXˆ›ˆ\İÜİ\ÜÜİ]WÙÜ˜\Ú][O	ØOŠˆ[™Ú[™\Îˆ	‘[™Ú[™\Ëˆ[˜[\Ú\Îˆ	”[’[œ]	ØO‹ˆš[™[™Îˆ	”İXš™Xİš[™[™Ï	ØO‹ˆÛİ\˜ÙNˆİ]QÜ˜\][TÛİ\˜ÙO	ØO‹ˆ\™Ù]ˆ	”İ]QÜ˜\][U\™Ù]	×Ï‹ˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ŠHOˆ™\İ[Ü[Û[˜[^™T™XÛÜ™‹[˜[^™T™Y\Ø[ˆÂˆ]İ]QÜ˜\][TÛİ\˜ÙHÈ[Z]Ë›İš\Ú[ÛˆHHÛİ\˜ÙNÂˆ]ÛÛYJ][JHHİ]WÙÜ˜\Ú][Nœİ]WÙÜ˜\Ú][Jˆ[˜[\Ú\Ëˆš[™[™Ëˆ[Z]Ëˆ›İš\Ú[Û‹ˆ\™Ù]šÙ^Kˆ\™Ù]š[™^ˆ\™Ù]™›Ü›Kˆ\™Ù]›Y]ÙˆœÛÜ™\^NÙ\YšXØ][Û”ÛXŞNYZ][Kˆ
+H[ÙHÂˆ™]\›ˆÚÊ›Û™JNÂˆNÂˆÚÊ[˜[^™WÚ][\Êˆ[™Ú[™\Ëˆ™XÈVÚ][WKˆØ[˜Ù[ˆ^XËˆœÛÜ™\^NÙ\YšXØ][Û”ÛXŞNYZ][Kˆİ]]ØYZ\ÜÚ[Û‹ˆ
+OÂˆš[×Ú]\Š
+Bˆ›™^
+
+JBŸB‚‹ËËÈHØ[\‰ÜÈ™\]Z\™Y™\ÜÈ›ÜˆÛ™H™\]Y\İ[™^‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆİXİ™\]Y\İ™\]Z\™[Y[ÂˆËËÈH™\]Y\İ[™^‚ˆXˆ[™^ˆ™\]Y\İ[™^ˆËËÈÚ]\ˆÛÛ\]HYÙÜ™YØ]HİXØÙ\ÜÈ™YYÈ\È][K‚ˆXˆ™\]Z\™Yˆ›ÛÛŸB‚‹ËËÈÚ]\ˆÛÛ\]HYÙÜ™YØ]HİXØÙ\ÜÈ™[XZ[œÈ]Z[˜X›H
+”‹MLËPPËMJK‚‹ËËÈÛÛ\]HİXØÙ\ÜÈ]Ù[ˆ\ÈHİÛœİ™X[H™\İ[[™\È™]™\ˆÜ˜[Y\™K‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\JWBœXˆ[[HYÙÜ™YØ]HÂˆËËÈ]™\H™\]Z\™Y™\]Y\İ[™^Ù]Y[ˆ”‹LÌÌH\›Z[˜[™XÛÜ™‚ˆ]Z[˜X›KˆËËÈH™\]Z\™Y™\]Y\İ[™^Ù]Y›È\›Z[˜[™XÛÜ™
+]Ø\È™Y\ÙYBˆËËÈH\ÜÜÚ][Û‹›Üˆ^[\H[˜[YØØ\Xš[]XØ[˜\XØX›KZÚ[™
+KˆËËÈÛÈÛÛ\]HİXØÙ\ÜÈ\Èİ]Ùˆ™XXÚˆ˜[Y\ÈHš\œİİXÚ[™^‚ˆ[˜]˜Z[X›HÂˆËËÈHš\œİ™\]Z\™Y™\]Y\İ[™^Ú]›È\›Z[˜[™XÛÜ™‚ˆ™\]Y\İÚ[™^ˆ™\]Y\İ[™^ˆKŸB‚‹ËËÈH™\]Y\İ[™^H›Ú[ˆÙˆ™XÛÜ™ÈÈ™\]Z\™[Y[ÈØ[››İXØÛİ[›Ü‹‚ˆÖÙ\š]™JÛÛ™KÛÜKXYË\K\X[\K\Ù\œ›Ü‘\œ›ÜŠWBœXˆ[[HYÙÜ™YØ]QØ\ÂˆËËÈHØ[YH™\]Y\İ[™^\X\œÈÚXÙK[[Û™È™\]Z\™[Y[ÈÜˆ™XÛÜ™Ë‚ˆÖÙ\œ›ÜŠœ™\]Y\İ[™^ÌßH\X\œÈ[Ü™H[ˆÛ˜ÙHŠWBˆ\XØ]J™\]Y\İ[™^
+KˆËËÈH™\]Z\™[Y[\È›È™XÛÜ™‚ˆÖÙ\œ›ÜŠœ™\]Y\İ[™^ÌßH\È›È™XÛÜ™ŠWBˆZ\ÜÚ[™Ê™\]Y\İ[™^
+KˆËËÈH™XÛÜ™\È›È™\]Z\™[Y[‚ˆÖÙ\œ›ÜŠœ™\]Y\İ[™^ÌßHØ\È›İ™\]Y\İYŠWBˆ[™^XİY
+™\]Y\İ[™^
+KŸB‚‹ËËÈ›Ú[ˆ™XÛÜ™ØÈHØ[\‰ÜÈ™\]Z\™[Y[ØH™\]Y\İ[™^[™\š]™B‹ËËÈYÙÜ™YØ]H]˜Z[Xš[]Hœ›ÛHHÙ]Y™XÛÜ™Ë›İœ›ÛH[B‹ËËÈ™KX[˜[\Ú\È\ÜÜÚ][Ûˆ
+”‹MLËPPËMJKˆ[ˆÜ[Û˜[][H™]™\ˆXZÙ\ÈB‹ËËÈYÙÜ™YØ]H[˜]˜Z[X›KˆH\XØ]KZ\ÜÚ[™ÈÜˆ[™^XİY[™^ZY[È›Â‹ËËÈYÙÜ™YØ]K‚œXˆ›ˆYÙÜ™YØ]Jˆ™\]Z\™[Y[Îˆ	–Ô™\]Y\İ™\]Z\™[Y[Kˆ™XÛÜ™Îˆ	–Ğ[˜[^™T™XÛÜ™KŠHOˆ™\İ[YÙÜ™YØ]KYÙÜ™YØ]QØ\ˆÂˆ]]]™\]Z\™YHİ˜ÛÛXİ[ÛœÎ•™YSX\›™]Ê
+NÂˆ›Üˆ™\]Z\™[Y[[ˆ™\]Z\™[Y[ÈÂˆYˆ™\]Z\™Yˆš[œÙ\
+™\]Z\™[Y[š[™^™\]Z\™[Y[œ™\]Z\™Y
+Bˆš\×ÜÛÛYJ
+BˆÂˆ™]\›ˆ\œŠYÙÜ™YØ]QØ\‘\XØ]J™\]Z\™[Y[š[™^
+JNÂˆBˆBˆ]]]Ù]YHİ˜ÛÛXİ[ÛœÎ•™YSX\›™]Ê
+NÂˆ›Üˆ™XÛÜ™[ˆ™XÛÜ™ÈÂˆYˆ\™\]Z\™Y˜ÛÛZ[œ×ÚÙ^J	œ™XÛÜ™œ™\]Y\İÚ[™^
+HÂˆ™]\›ˆ\œŠYÙÜ™YØ]QØ\•[™^XİY
+™XÛÜ™œ™\]Y\İÚ[™^
+JNÂˆBˆYˆÙ]Yˆš[œÙ\
+™XÛÜ™œ™\]Y\İÚ[™^™XÛÜ™\›Z[˜[
+
+Kš\×ÜÛÛYJ
+JBˆš\×ÜÛÛYJ
+BˆÂˆ™]\›ˆ\œŠYÙÜ™YØ]QØ\‘\XØ]J™XÛÜ™œ™\]Y\İÚ[™^
+JNÂˆBˆBˆYˆ]ÛÛYJ[™^
+HH™\]Z\™YšÙ^\Ê
+K™š[™
+[™^\Ù]Y˜ÛÛZ[œ×ÚÙ^J[™^
+JHÂˆ™]\›ˆ\œŠYÙÜ™YØ]QØ\“Z\ÜÚ[™Ê
+š[™^
+JNÂˆBˆÚÊ™\]Z\™Yˆš]\Š
+Bˆ™š[™
+
+[™^™YYY
+_
+Š›™YYY	‰ˆ\Ù]YÊš[™^JBˆ›X\ÛÜŠYÙÜ™YØ]N]Z[˜X›K
+[™^Ê_YÙÜ™YØ]N•[˜]˜Z[X›HÂˆ™\]Y\İÚ[™^ˆ
+š[™^ˆJJBŸB‚‹ËËÈ[˜[^™HH™YÛİX]Y][\Èİ™\ˆÛ™HYZ]YÚXÚÙY\XÚØYÙHİXš™Xİ‹ËËÈ
+”‹LJKˆHš[™[™È\ÈYZ]Y™Y›Ü™H[H[™Ú[™H][H[œË‚‹ËËÈH”‹LÌÌH\›Z[˜[™XÛÜ™XXÚÙˆ™XÛÜ™ØÙ]\Ë[ˆ™\]Y\İÜ™\ˆB‹ËËÈ™XÛÜ™Ù]YHH\ÜÜÚ][Ûˆ\ÈÜš][ˆœ›ÛH]\ÜÜÚ][Ûˆ[™]Â‹ËËÈXYÛ›ÜİXË\È”‹LHİ]\Ë‚œXˆ›ˆ\›Z[˜[Ü™XÛÜ™Ê™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™ŠHOˆ™XÏ\›Z[˜[™XÛÜ™ˆÂˆ™XÛÜ™Ëš[×Ú]\Š
+K›X\
+[×İ\›Z[˜[
+K˜ÛÛXİ
+
+BŸB‚‹ËËÈH\›Z[˜[™XÛÜ™ÈÙˆ™XÛÜ™Ø[™›ÜˆXXÚ™Y]YÛ™K]ÈÛ™B‹ËËÈÛİ[\™^[\H
+”‹LJKˆHÛİ[\™^[\HÚ]›ÈÚ\™HÜ[[™È\È›Â‹ËËÈ™\›ÙXÙY]šY[˜ÙHÙˆ”‹L‰ÜÈ›Ü›KÛÈ]È][HÙ]\È˜Z[Y[‚‹ËËÈ[™Ú[™H˜][[™H™\İÙˆHØİ[Y[\È[˜Y™™XİY‚œXˆ›ˆÜ]Ü™XÛÜ™Êˆ™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™‹ˆXÚØYÙNˆ	ÚXÚÙYXÚØYÙKˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ
+™XÏ\›Z[˜[™XÛÜ™‹™XÏ][PÛİ[\™^[\OŠHÂˆÜ]Ü™XÛÜ™×Ûİ™\Š™XÛÜ™ËÛÛYJXÚØYÙJK^XÊBŸB‚‹ËËÈØÜ]Ü™XÛÜ™ØHİ™\ˆHÚXÚÙYXÚØYÙHXÚØYÙXÙˆHÛİ\˜ÙH›İ]K‹ËËÈÜˆİ™\ˆ›Û™HÛˆHXÚØYÙH›İ]H
+”‹NL
+KÚÜÙH˜[YK]˜[Y]B‹ËËÈÛİ[\™^[\Hİ™\ˆ›ÛÛX[ˆ[™[YÙ\ˆ\˜[Y]\œÈ\ÈÜ[YÚ]İ]B‹ËËÈÚXÚÙYÜ˜\[™[Hİ\ˆ˜Z[È[œÜ[Y‚œXŠÜ˜]JH›ˆÜ]Ü™XÛÜ™×Ûİ™\Šˆ™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™‹ˆXÚØYÙNˆÜ[Û	ÚXÚÙYXÚØYÙO‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ
+™XÏ\›Z[˜[™XÛÜ™‹™XÏ][PÛİ[\™^[\OŠHÂˆ]
+™XÛÜ™ËÛİ[\™^[\\ËÊHHÜ]Ü™XÛÜ™×Ûİ™\—Ü™]Z[š[™Ê™XÛÜ™ËXÚØYÙK^XÊNÂˆ
+™XÛÜ™ËÛİ[\™^[\\ÊBŸB‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËMˆŠWBœXŠÜ˜]JH›ˆÜ]Ü™XÛÜ™×Ûİ™\—Ü™]Z[š[™Êˆ™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™‹ˆXÚØYÙNˆÜ[Û	ÚXÚÙYXÚØYÙO‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ
+ˆ™XÏ\›Z[˜[™XÛÜ™‹ˆ™XÏ][PÛİ[\™^[\O‹ˆ™XÏ™XÛÜ™[™ÔÙ][Y[‹ŠHÂˆ]
+\›Z[˜[ËÛİ[\™^[\\Ë™XÛÜ™[™×ÜÙ][Y[ËÊHBˆÜ]Ü™XÛÜ™×Ûİ™\—Ü™]Z[š[™×İÚ]Ü™XÛÛ\]Y
+™XÛÜ™ËXÚØYÙK^XÊNÂˆ
+\›Z[˜[ËÛİ[\™^[\\Ë™XÛÜ™[™×ÜÙ][Y[ÊBŸB‚\H™]Z[™Y™XÛÜ™Ü]Ú]™XÛÛ\]YH
+ˆ™XÏ\›Z[˜[™XÛÜ™‹ˆ™XÏ][PÛİ[\™^[\O‹ˆ™XÏ™XÛÜ™[™ÔÙ][Y[‹ˆ™XÛÛ\]Yİ]ÛÛY\ËŠNÂ‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËMˆŠWBœXŠÜ˜]JH›ˆÜ]Ü™XÛÜ™×Ûİ™\—Ü™]Z[š[™×İÚ]Ü™XÛÛ\]Y
+ˆ™XÛÜ™Îˆ™XÏ[˜[^™T™XÛÜ™‹ˆXÚØYÙNˆÜ[Û	ÚXÚÙYXÚØYÙO‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™]Z[™Y™XÛÜ™Ü]Ú]™XÛÛ\]YÂˆ]›Ú™Xİ[ÛˆHÙ]Y›Ú™Xİ[Û›ÙŠ^XÊNÂˆ]^XÈH	œ›Ú™Xİ[Û‹™^XÊ
+NÂˆ]]]\›Z[˜[ÈH™XÎÚ]ØØ\XÚ]J™XÛÜ™Ë›[Š
+JNÂˆ]]]Ûİ[\™^[\\ÈH™XÎ›™]Ê
+NÂˆ]]]™XÛÜ™[™×ÜÙ][Y[ÈH™XÎ›™]Ê
+NÂˆ]]]™XÛÛ\]YÛİ]ÛÛY\ÈHİ˜ÛÛXİ[ÛœÎ•™YSX\›™]Ê
+NÂˆ›Üˆ]]™XÛÜ™[ˆ™XÛÜ™ÈÂˆYˆ]ÛÛYJİ]ÛÛYJHH™XÛÜ™œ™XÛÛ\]YÛİ]ÛÛYKZÙJ
+HÂˆ™XÛÛ\]YÛİ]ÛÛY\Ëš[œÙ\
+ˆ™XÛÜ™œ™\]Y\İÚ[™^ˆ™XÛÛ\]Yİ]ÛÛYN’][JÛÛYJİ]ÛÛYJJKˆ
+NÂˆBˆYˆ]ÛÛYJÜ˜\
+HH™XÛÜ™œİ]WÙÜ˜\ZÙJ
+HÂˆ]
+\›Z[˜[™]Z[™Y
+HBˆ[×İ\›Z[˜[İÚ]Ü™XÛÜ™[™Ê™XÛÜ™	›]]™XÛÛ\]YÛİ]ÛÛY\ÊNÂˆ™XÛÜ™[™×ÜÙ][Y[Ë™^[™
+™]Z[™Y
+NÂˆYˆ]ÛÛYJ˜XÚÙ[™
+HH\›Z[˜[˜˜XÚÙ[™
+
+K˜ÛÛ™Y
+
+HÂˆÛİ[\™^[\\Ëœ\Ú
+][PÛİ[\™^[\HÂˆ™\]Y\İÚ[™^ˆ\›Z[˜[œ™\]Y\İÚ[™^
+
+Kˆ˜XÚÙ[™ˆÚ\™NˆÚÊÜ˜\ˆ˜Ûİ[\™^[\Bˆ˜ÛÛ™J
+Bˆ[Ü˜\ÛÜŠÙ\™WÚœÛÛ•˜[YN“[
+JKˆÛİ[\™^[\NˆÛİ[\™^[\N”İ]QÜ˜\
+Ü˜\
+KˆJNÂˆBˆ\›Z[˜[Ëœ\Ú
+\›Z[˜[
+NÂˆÛÛ[YNÂˆBˆ]™\\™YİÚ\™HH™XÛÜ™œ™XÛÜ™[™×ÛİÛ™\‹˜\×Û]]
+
+K˜[™İ[ŠİÛ™\ŸÂˆYˆİÛ™\‹œ™\\˜][Û—Ü™Y\Ø[š\×ÜÛÛYJ
+HÂˆ›Û™BˆH[ÙHÂˆİÛ™\‹˜Ûİ[\™^[\WİÚ\™KZÙJ
+BˆBˆJNÂˆ]
+Ú\™K˜]]™WØ˜XÚÙ[™
+HHX]Ú™\\™YİÚ\™HÂˆÛÛYJ
+Ú\™K˜XÚÙ[™
+JHOˆ
+ÛÛYJÚÊÚ\™JJKÛÛYJ˜XÚÙ[™
+JKˆ›Û™HOˆ
+™XÛÜ™œÜ[
+XÚØYÙK^XÊK›Û™JKˆNÂˆ]Ûİ[\™^[\HH™XÛÜ™ZÙWØÛİ[\™^[\J
+NÂˆ]
+]]\›Z[˜[™]Z[™Y
+HBˆ[×İ\›Z[˜[İÚ]Ü™XÛÜ™[™Ê™XÛÜ™	›]]™XÛÛ\]YÛİ]ÛÛY\ÊNÂˆ™XÛÜ™[™×ÜÙ][Y[Ë™^[™
+™]Z[™Y
+NÂˆYˆX]Ú\ÈJ\›Z[˜[˜[YJ
+K\›Z[˜[˜[YN”™Y]Y
+HÂˆYˆ]
+ÛÛYJ\œŠÊJKÛÛYJ˜XÚÙ[™
+JHH
+	Ú\™K\›Z[˜[˜˜XÚÙ[™
+
+JHÂˆ\›Z[˜[H\›Z[˜[™XÛÜ™™˜Z[Y
+\›Z[˜[œ™\]Y\İÚ[™^
+
+K˜XÚÙ[™˜ÛÛ™J
+JNÂˆH[ÙHYˆ]
+ÛÛYJÛİ[\™^[\JKÛÛYJÚ\™JKÛÛYJ˜XÚÙ[™
+JHBˆ
+Ûİ[\™^[\KÚ\™K\›Z[˜[˜˜XÚÙ[™
+
+JBˆÂˆÛİ[\™^[\\Ëœ\Ú
+][PÛİ[\™^[\HÂˆ™\]Y\İÚ[™^ˆ\›Z[˜[œ™\]Y\İÚ[™^
+
+Kˆ˜XÚÙ[™ˆ˜]]™WØ˜XÚÙ[™[Ü˜\ÛÜ—Ù[ÙJ˜XÚÙ[™˜ÛÛ™J
+JKˆÚ\™KˆÛİ[\™^[\KˆJNÂˆBˆBˆ\›Z[˜[Ëœ\Ú
+\›Z[˜[
+NÂˆBˆ
+ˆ\›Z[˜[ËˆÛİ[\™^[\\Ëˆ™XÛÜ™[™×ÜÙ][Y[Ëˆ™XÛÛ\]YÛİ]ÛÛY\Ëˆ
+BŸB‚™›ˆ[×İ\›Z[˜[
+™XÛÜ™ˆ[˜[^™T™XÛÜ™
+HOˆ\›Z[˜[™XÛÜ™Âˆ\›Z[˜[Ùœ›ÛWÜÙ][Y[
+™XÛÜ™œ™\]Y\İÚ[™^™XÛÜ™œÙ][Y[
+BŸB‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËMˆŠWBˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËMLŠWB™›ˆ[×İ\›Z[˜[İÚ]Ü™XÛÜ™[™Êˆ™XÛÜ™ˆ[˜[^™T™XÛÜ™ˆ™XÛÛ\]YÛİ]ÛÛY\Îˆ	›]]™XÛÛ\]Yİ]ÛÛY\ËŠHOˆ
+\›Z[˜[™XÛÜ™Ü[Û™XÛÜ™[™ÔÙ][Y[ŠHÂˆ][˜[^™T™XÛÜ™Âˆ™\]Y\İÚ[™^ˆÙ][Y[ˆXØÛİ[[™Ëˆ™XÛÜ™[™×ÛİÛ™\‹ˆ‹‚ˆHH™XÛÜ™Âˆ]\›Z[˜[H\›Z[˜[Ùœ›ÛWÜÙ][Y[
+™\]Y\İÚ[™^Ù][Y[
+NÂˆ]ÛÛYJİÛ™\ŠHH™XÛÜ™[™×ÛİÛ™\ˆ[ÙHÂˆYˆ]
+ÛÛYJ˜XÚÙ[™
+KÚÊXØÛİ[[™ÊJHH
+\›Z[˜[˜˜XÚÙ[™
+
+K
+˜XØÛİ[[™ÊHÂˆYˆXØÛİ[[™Ë˜Ü›ÜÜ×ØÚXÚ×İÛÛ
+
+Kš\×ÜÛÛYJ
+H	‰ˆ]\›Z[˜[œÙ]YØWÙ\ÜÜÚ][ÛŠ
+HÂˆ™XÛÛ\]YÛİ]ÛÛY\Ë™[J™\]Y\İÚ[™^
+K›Ü—Ú[œÙ\
+ˆ™XÛÛ\]Yİ]ÛÛYN“[šÙYÛ]XØÛİ[[™ÈÂˆ˜XÚÙ[™ˆ˜XÚÙ[™˜ÛÛ™J
+KˆXØÛİ[[™ËˆKˆ
+NÂˆBˆBˆ™]\›ˆ
+\›Z[˜[›Û™JNÂˆNÂˆ]™]Z[™YH™XÛÜ™[™ÔÙ][Y[Âˆ˜]]™WÜ™Yš^\ÎˆİÛ™\‹›˜]]™WÜ™Yš^\ËˆÛİ[\™^[\WÛİÛ™\ˆİÛ™\‹˜Ûİ[\™^[\WÛİÛ™\‹ˆ™\\˜][Û—Ü™Y\Ø[ˆİÛ™\‹œ™\\˜][Û—Ü™Y\Ø[ˆ^[ØYˆİÛ™\‹œ^[ØYˆ™\]Y\İÚ[™^ˆXØÛİ[[™ÎˆİÛ™\‹˜XØÛİ[[™Ëœ™XÛÜ™
+
+˜XØÛİ[[™ÊKˆ\ÜÙ\ÜÛY[ˆİÛ™\‹˜\ÜÙ\ÜÛY[ˆX›XØ][ÛˆİÛ™\‹œX›XØ][Û‹ˆNÂˆ
+\›Z[˜[ÛÛYJ™]Z[™Y
+JBŸB‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLLŠWB™›ˆ\›Z[˜[Ùœ›ÛWÜÙ][Y[
+ˆ™\]Y\İÚ[™^ˆ™\]Y\İ[™^ˆÙ][Y[ˆ[˜[\Ú\ÔÙ][Y[ŠHOˆ\›Z[˜[™XÛÜ™ÂˆX]ÚÙ][Y[Âˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+\›Z[˜[
+HOˆ
+\›Z[˜[ˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÙY
+HOˆÂˆ]]Z[H\ÜÜÙYˆ™XYÛ›ÜİXÂˆ˜\×Ü™YŠ
+Bˆ›X\
+XYÛ›ÜİXßXYÛ›ÜİXËœ^[ØY™]Z[
+
+JBˆ[Ü˜\ÛÜ—ÙY˜][
+
+NÂˆ]XYÛ›ÜİXÈH\ÜÜÙYˆ™XYÛ›ÜİXÂˆ›X\
+XYÛ›ÜİXßXYÛ›ÜİXË˜ÛÙJBˆ[Ü˜\ÛÜŠØ][ÙĞÛÙN›™]Êˆœ[[YWÚ[˜\šX[‹ˆ™\İX›\ÚYZ[˜\šX[Xœ›ÚÙ[ˆ‹ˆ
+JNÂˆX]Ú\ÜÜÙYšÚ[™Âˆ\ÜÜÚ][Û’Ú[™”™\]Z\™\Ğ›İ[™\ÜÜÚ][Û’Ú[™•[œİ\ÜYOˆÂˆ\›Z[˜[™XÛÜ™™\ÜÜÚ][Û—İ[œİ\ÜYØJˆ™\]Y\İÚ[™^ˆ\ÜÜÙY˜˜XÚÙ[™ˆXYÛ›ÜİXËˆ]Z[ˆ
+BˆBˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İOˆ\›Z[˜[™XÛÜ™™\ÜÜÚ][Û—Ú[˜[YÜ™\]Y\İØJˆ™\]Y\İÚ[™^ˆ\ÜÜÙY˜˜XÚÙ[™ˆXYÛ›ÜİXËˆ]Z[ˆ
+KˆBˆBˆBŸB‚ˆÖØÙ™Ê\İ
+WB›[Ù\›Z[˜[Ùœ›ÛWÜÙ][Y[İ\İÈÂˆ\ÙHİ\\ŠÂˆ\ÙH^İ˜XÙWÜœÎ˜XÙNÂ‚ˆÖİ\İBˆÖİ˜XÙJ‘”‹LLËPPËLŒÈŠWBˆ›ˆ™Y\ÙYÜ™\ÜÚÙY\×Ú]×ÛÜ™[˜\WÜ™\İ[Ø[™ÙÙ[™\˜[Ü›İ]WÛØœÙ\˜][ÛŠ
+HÂˆ]™\ÜH[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[“›İ[Z]Y
+NÂˆ]ØœÙ\™YH™\ÜÚ]Ù^Xİ][Û—ØÛ\ÜÊÛÛYJ^Xİ]Y›İ]PÛ\ÜÎ‘Ù[™\˜[
+JNÂˆ]
+ØœÙ\™YÜ™\İ[™Y\ÙYÛ\ÜÊHBˆZÙWÛ˜]]™WÜ™]\›—ÛØœÙ\˜][ÛŠÚÎË[˜[^™T™Y\Ø[ŠØœÙ\™Y
+JNÂ‚ˆ\ÜÙ\J™Y\ÙY
+NÂˆ\ÜÙ\Ù\HJÛ\ÜËÛÛYJ^Xİ]Y›İ]PÛ\ÜÎ‘Ù[™\˜[
+JNÂˆ\ÜÙ\JX]Ú\ÈJˆØœÙ\™YÜ™\İ[ˆÚÊ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[“›İ[Z]Y
+JBˆ
+JNÂ‚ˆ]Ü™[˜\HH[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[“›İ[Z]Y
+NÂˆ]
+Ü™[˜\WÜ™\İ[Ü™[˜\WÜ™Y\ÙYÜ™[˜\WØÛ\ÜÊHBˆZÙWÛ˜]]™WÜ™]\›—ÛØœÙ\˜][ÛŠÚÎË[˜[^™T™Y\Ø[ŠÜ™[˜\JJNÂˆ\ÜÙ\Ù\HJÜ™[˜\WÜ™Y\ÙY™Y\ÙY
+NÂˆ\ÜÙ\Ù\HJÜ™[˜\WØÛ\ÜË›Û™JNÂˆ\ÜÙ\JX]Ú\ÈJˆÜ™[˜\WÜ™\İ[ˆÚÊ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[“›İ[Z]Y
+JBˆ
+JNÂˆB‚ˆÖİ\İBˆÖİ˜XÙJ‘”‹MŒŒKPPËLLŠWBˆ›ˆ\ÜÜÚ][Û—Ü›Ú™Xİ[Û—Ü™\Ù\™\×İWÙXÚY[™×Ø˜XÚÙ[™ÛÛ›WİÚ[—Ü™\Ù[
+
+HÂˆ]˜XÚÙ[™H˜XÚÙ[™Y›™]Ê™[™Ú[™K]]\™Y\ÙYŠNÂˆ]XYÛ›ÜİXÈHÂˆÛÛYJ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Ê[œİ\ÜYØÛÛœİXİ‹››İ^Y]Z[\[Y[YŠKˆ^[ØYˆ^[ØY“›Û™KˆJBˆNÂˆ]™Y\Ø[H[×İ\›Z[˜[
+[˜[^™T™XÛÜ™›ÙŠˆ™\]Y\İ[™^›™]Ê
+Kˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÙYÂˆÚ[™ˆ\ÜÜÚ][Û’Ú[™•[œİ\ÜYˆ˜XÚÙ[™ˆÛÛYJ˜XÚÙ[™˜ÛÛ™J
+JKˆXYÛ›ÜİXÎˆXYÛ›ÜİXÊ
+KˆJKˆ
+JNÂˆ\ÜÙ\Ù\HJ™Y\Ø[˜˜XÚÙ[™
+
+KÛÛYJ	˜˜XÚÙ[™
+JNÂˆ\ÜÙ\J™Y\Ø[œÙ]YØWÙ\ÜÜÚ][ÛŠ
+JNÂ‚ˆ]
+YZ\ÜÚ[Û‹™]Z[™Y
+HH[×İ\›Z[˜[İÚ]Ü™XÛÜ™[™Êˆ[˜[^™T™XÛÜ™›ÙŠˆ™\]Y\İ[™^›™]ÊJKˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÙYÂˆÚ[™ˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İˆ˜XÚÙ[™ˆ›Û™KˆXYÛ›ÜİXÎˆXYÛ›ÜİXÊ
+KˆJKˆ
+Kˆ	›]]™XÛÛ\]Yİ]ÛÛY\Î›™]Ê
+Kˆ
+NÂˆ\ÜÙ\Ù\HJYZ\ÜÚ[Û‹˜˜XÚÙ[™
+
+K›Û™JNÂˆ\ÜÙ\JYZ\ÜÚ[Û‹œÙ]YØWÙ\ÜÜÚ][ÛŠ
+JNÂˆ\ÜÙ\J™]Z[™Yš\×Û›Û™J
+JNÂˆBŸB‚ˆÖÚ[\[Y[Ê‘”‹LKPPËLHŠWBˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËLLÈ‹‘”‹LÍ‹PPËMŠWBˆÖÚ[\[Y[Ê‘”ÜXËQ”‹LÌÌKPPËNHŠWBˆÖÚ[\[Y[Ê‘”ÜXËQ”‹MLŒPPËLLˆŠWBˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÍÈŠWBˆÖÚ[\[Y[Ê‘”‹NMKPPËMN‹‘”‹MŒŒKPPËMˆŠWBˆÖÚ[\[Y[Ê‘”‹LLËPPËLŒÈŠWB™›ˆ[Šˆ[™Ú[™\Îˆ	‘[™Ú[™\Ëˆ][Nˆ[˜[^™R][O	×Ï‹ˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆÙ]Yˆ	›]]Ü˜]Nœ›İšY\”Ù]YˆXYÛ›ÜİX×Ù^Xİ][ÛˆÜ[ÛXYÛ›ÜİXÑ^Xİ][Û	×Ï‹ˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆÚXÚÜÚ[ˆ][PÚXÚÜÚ[	×Ï‹ˆØœÙ\™\ˆ	›]]Ü[Û[˜[^™T›İ]SØœÙ\™\	×Ï‹ˆ\Ù\ÎˆÜ[Û[˜[^™T\ÙSØœÙ\™\	×Ï‹ŠHOˆ™\İ[[˜[^™T™XÛÜ™[˜[^™T™Y\Ø[ˆÂˆYˆ]ÛÛYJØœÙ\™JHHØœÙ\™\‹˜\×Û]]
+
+HÂˆØœÙ\™J[˜[^™T›İ]SØœÙ\˜][ÛˆÂˆ™\]Y\İÚ[™^ˆ][Kš[™^ˆ˜XÚÙ[™ˆ][K™\ÜÜÚ][Û‹\™Ù]
+
+K›X\
+Ø[™Y]_Ø[™Y]KšY
+
+JKˆİYÙNˆ[˜[^™T›İ]TİYÙN][\Yˆ^Xİ][Û—ØÛ\ÜÎˆ›Û™KˆÖØÙ™Ê™X]\™HH™[™Ú[™K\›Ø™HŠWBˆÜ™\™YÙ\ØÛİ™\Nˆ›Û™KˆJNÂˆBˆ]XYÛ›ÜİX×Ü›İ]HH][K™XYÛ›ÜİX×Ø\XØX›J[™Ú[™\ÊNÂˆ][˜[^™R][HÂˆ[™^ˆÚ[™ˆ˜[Z[Kˆ[ÙKˆ\ÜÜÚ][Û‹ˆXYÛ›ÜİXËˆÛÜšËˆ™\]Z\™YˆËˆÛZ[KˆXœšYˆÜ\˜][Û—ØÛÛ˜XİÙš[š]WØ›İ[™Ø]˜Z[X›KˆXYÛ›ÜİX×ÙÜ˜[Ü™\]Z\™YˆËˆHH][NÂˆ]™XÛÜ™HÙ][Y[ÚÎË[˜[^™T™Y\Ø[Š[˜[^™T™XÛÜ™›ÙŠ[™^Ù][Y[
+JNÂˆ]\ÜÜÙYHÚ[™XYÛ›ÜİXßÂˆ™XÛÜ™
+[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÙYÂˆÚ[™ˆ˜XÚÙ[™ˆ›Û™KˆXYÛ›ÜİXËˆJJBˆNÂˆYˆ˜[Z[Kš\×Û›Û™WÛÜŠ˜[Z[_XØ\Xš[]WØ\Y\×İ×ÙXÛ\˜][ÛŠÚ[™˜[Z[JJHÂˆ]XYÛ›ÜİXÈH\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êš[˜[YØØ\Xš[]H‹š[˜\XØX›KZÚ[™ŠKˆ^[ØYˆ^[ØY’[˜\XØX›HÂˆ™\]Y\İÚ[™^ˆ[™^ˆØ\Xš[]NˆÚ[™ˆ˜[Z[KˆKˆNÂˆ™]\›ˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İÛÛYJXYÛ›ÜİXÊJNÂˆBˆYˆXœšYÂˆX]Ú	™\ÜÜÚ][ÛˆÂˆ›İ]Q\ÜÜÚ][Û•[œİ\ÜYYˆY[™Ú[™\Ëš\×ÚXœšYØØ[™Y]J
+HOˆÂˆ™]\›ˆ™XÛÜ™
+\›Z[˜[
+\›Z[˜[™XÛÜ™šXœšYÜ›İšY\—ØXœÙ[
+[™^
+JJNÂˆBˆ›İ]Q\ÜÜÚ][Û”İ\ÜY
+Ø[™Y]JBˆYˆ[™Ú[™\Ë™Ù]
+Ø[™Y]KšY
+
+JKš\×Û›Û™WÛÜŠ[™Ú[™_Âˆ[™Ú[™KšXœšYÜ›İšY\Š
+Kš\×Û›Û™J
+H	‰ˆ[™Ú[™KšXœšYÙ^Ú[™ÙJ
+Kš\×Û›Û™J
+BˆJHO‚ˆÂˆ™]\›ˆ™XÛÜ™
+\›Z[˜[
+\›Z[˜[™XÛÜ™šXœšYİÛÛİ[˜]˜Z[X›Jˆ[™^ˆØ[™Y]KšY
+
+K˜ÛÛ™J
+Kˆ
+JJNÂˆBˆÈOˆßBˆBˆBˆ]Ø[™Y]HHX]Ú\ÜÜÚ][ÛˆÂˆ›İ]Q\ÜÜÚ][Û”İ\ÜY
+Ø[™Y]JHOˆØ[™Y]Kˆ›İ]Q\ÜÜÚ][Û”™\]Z\™\Ğ›İ[™OˆÂˆ™]\›ˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™”™\]Z\™\Ğ›İ[™XYÛ›ÜİXÊBˆBˆ›İ]Q\ÜÜÚ][Û•[œİ\ÜYOˆ™]\›ˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™•[œİ\ÜYXYÛ›ÜİXÊKˆ›İ]Q\ÜÜÚ][Û’[˜[Y™\]Y\İOˆÂˆ™]\›ˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İXYÛ›ÜİXÊNÂˆBˆNÂˆ]˜XÚÙ[™HØ[™Y]KšY
+
+K˜ÛÛ™J
+NÂˆ]ÛÛYJ[™Ú[™JHH[™Ú[™\Ë™Ù]
+	˜˜XÚÙ[™
+H[ÙHÂˆ™]\›ˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İˆÛÛYJ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆ™YÛİX][ÛØ]\ÙN•[šÛ›İÛ˜XÚÙ[™
+˜XÚÙ[™˜ÛÛ™J
+JK˜ÛÙJ
+Kˆ^[ØYˆ^[ØY˜XÚÙ[™
+˜XÚÙ[™
+KˆJKˆ
+NÂˆNÂˆYˆY[™Ú[™K›[Ù\ÊÚ[™
+K˜ÛÛZ[œÊ	›[ÙJHÂˆ™]\›ˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İˆÛÛYJ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êš[˜[YØØ\Xš[]H‹š[˜ÛÛœÚ\İ[XØ[™Y]\ÈŠKˆ^[ØYˆ^[ØY’[˜ÛÛœÚ\İ[ÂˆØ[™Y]Nˆ˜XÚÙ[™ˆÚ[™ˆ[ÙKˆKˆJKˆ
+NÂˆBˆËÈHİ\ÜY][HÚ]›ÈÛÜšÈ\ÈÛ™HÚÜÙH][HY\\ˆZ[›ÂˆËÈ]˜[X]Üˆ›Üˆ]È\™Ù]ˆÛˆHXÚØYÙH›İ]H][˜ÛY\È[‚ˆËÈÜ\˜][Û‹XÛÛ˜Xİ][H˜[Z[™ÈHÛÛ˜Xİ›İšY\‹ÚXÚHXÚØYÙBˆËÈ›İ]HÙ\È›İY]Ù[™ÈH›İšY\ˆ
+TÓLLÍ
+NÈH›İ[™Y™XÜ‚ˆËÈÜİ][H›İ]YÈHÛÛ˜XİÚXÚÈ\È[ˆ]˜[X]Üˆ[™\ÂˆËÈ[œİÙ\™Y‚ˆ]ÛÛYJÛÜšÊHHÛÜšÈ[ÙHÂˆ™]\›ˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™•[œİ\ÜYÛÛYJ[œİ\ÜYÚÚ[™
+Ú[™
+JJNÂˆNÂˆ][›ÚÙ\×Û˜]]™HHX]Ú\ÈJ	ÛÜšË][UÛÜšÎ‘[™Ú[™JÊJNÂˆÖØÙ™Ê™X]\™HH™[™Ú[™K\›Ø™HŠWBˆ]ØœÙ\™WÙ\ØÛİ™\HH[›ÚÙ\×Û˜]]™H	‰ˆØœÙ\™\‹š\×ÜÛÛYJ
+NÂˆÖØÙ™Ê™X]\™HH™[™Ú[™K\›Ø™HŠWBˆ]Ü™\™YÙ\ØÛİ™\HHİ˜Ù[Ù[›™]Ê›Û™JNÂˆ]]]›İYWÛ˜]]™HHİYÙK^Xİ][Û—ØÛ\ÜßÂˆYˆ]ÛÛYJØœÙ\™JHHØœÙ\™\‹˜\×Û]]
+
+K™š[\Šß[›ÚÙ\×Û˜]]™JHÂˆØœÙ\™J[˜[^™T›İ]SØœÙ\˜][ÛˆÂˆ™\]Y\İÚ[™^ˆ[™^ˆ˜XÚÙ[™ˆÛÛYJ	˜˜XÚÙ[™
+KˆİYÙKˆ^Xİ][Û—ØÛ\ÜËˆÖØÙ™Ê™X]\™HH™[™Ú[™K\›Ø™HŠWBˆÜ™\™YÙ\ØÛİ™\NˆÜ™\™YÙ\ØÛİ™\K™Ù]
+
+KˆJNÂˆBˆNÂˆ›İYWÛ˜]]™J[˜[^™T›İ]TİYÙNYZ]Y›Û™JNÂˆËÈØ[\HHœ›Û[™XY[™H™Y›Ü™H[\š[™È\È][IÜÈÛÜšËˆBˆËÈÙ][Y[™XİÜˆX^HÛÛZ[ˆ›İšY\ˆ[œİÙ\œÈ›Üˆ]™\H][H[™XYKˆËÈ]ÜÙH[œİÙ\œÈ\™H›İ\›Z[˜[™XÛÜ™È[[\È][H\È›Ú™XİY‚ˆËÈYˆHXY[™H\È™XXÚY]\È›İ[™\K™\Ù\™HX\›Y\ˆ™XÛÜ™ÂˆËÈ[™Ù]H\È[™]\ˆİ\ÜY][\È\È[˜ÛÛ\]HÚ]İ]\ÚÚ[™ÂˆËÈ™\İ[X]\šX[^˜][ÛˆÈ[ˆ[™\ˆH™]ÛHØ[˜Ù[YÛÛ^‚ˆYˆ]ÛÛYJÛİ\˜ÙJHHÚXÚÜÚ[
+[™^
+K›Ü—Ù[ÙJØ[˜Ù[˜Ø]\ÙJ
+JHÂˆ]]][\œ\YH™XÛÜ™
+\›Z[˜[
+\›Z[˜[™XÛÜ™š[˜ÛÛ\]Jˆ[™^ˆ˜XÚÙ[™ˆ[\œ\YØØ]\ÙJÛİ\˜ÙJKˆ
+JJOÎÂˆYˆ]ÛÛYJÚÊ[œİÙ\ŠJHHÙ]Yœ™[[İ™J	š[™^
+HÂˆYˆ]ÛÛYJXØÛİ[[™ÊHH[œİÙ\‹š[×ØÜ›ÜÜ×ØÚXÚ×ØXØÛİ[[™Ê
+HÂˆ
+š[\œ\Y˜XØÛİ[[™ÈHÚÊXØÛİ[[™ÊNÂˆBˆBˆ™]\›ˆÚÊ[\œ\Y
+NÂˆBˆ]™\ÜHX]ÚÛÜšÈÂˆ][UÛÜšÎ‘[™Ú[™JÛÜšÊH][UÛÜšÎ”™\ÜÛ›JÛÜšÊHOˆÂˆ›İYWÛ˜]]™J[˜[^™T›İ]TİYÙN“˜]]™Q[K›Û™JNÂˆ]]˜[X][ÛˆH[˜[^™T\ÙN‘]˜[X][Û‹˜™YÚ[Š\Ù\Ë™š[\Šß[›ÚÙ\×Û˜]]™JJNÂˆ]^Xİ]HHÂˆÛÜšÊˆØ[˜Ù[ˆ[™Ú[™KˆÛZ[K˜\×Ü™YŠ
+KˆXYÛ›ÜİX×Ù^Xİ][Û‹™š[\ŠßXYÛ›ÜİX×Ü›İ]JKˆİ]]ØYZ\ÜÚ[Û‹ˆ\Ù\Ëˆ
+BˆNÂˆÖØÙ™Ê™X]\™HH™[™Ú[™K\›Ø™HŠWBˆ]İ]ÛÛYHHYˆØœÙ\™WÙ\ØÛİ™\HÂˆ]
+İ]ÛÛYKØœÙ\™Y
+HBˆœÛÙ[™Ú[™WÙ^XÚ]›[Ù[ØÚXÚÎœ›Ø™WÛÜ™\™YÙ\ØÛİ™\J^Xİ]JNÂˆÜ™\™YÙ\ØÛİ™\KœÙ]
+ØœÙ\™Y
+NÂˆİ]ÛÛYBˆH[ÙHÂˆ^Xİ]J
+BˆNÂˆÖØÙ™Ê›İ
+™X]\™HH™[™Ú[™K\›Ø™HŠJWBˆ]İ]ÛÛYHH^Xİ]J
+NÂˆ›Ü
+]˜[X][ÛŠNÂˆ]
+İ]ÛÛYK™Y\ÙY^Xİ][Û—ØÛ\ÜÊHHZÙWÛ˜]]™WÜ™]\›—ÛØœÙ\˜][ÛŠİ]ÛÛYJNÂˆ›İYWÛ˜]]™Jˆ[˜[^™T›İ]TİYÙN“˜]]™T™]\›™YÈ™Y\ÙYKˆ^Xİ][Û—ØÛ\ÜËˆ
+NÂˆİ]ÛÛYOÂˆBˆ][UÛÜšÎ”›İšY\ŠÛÜšÊHOˆÜ˜]Nœ›İšY\™š[š\Ú
+ˆ
+ÛÜšËˆÙ]Yœ™[[İ™J	š[™^
+KˆØ[˜Ù[ˆ[™Ú[™Kˆ^XËˆİ]]ØYZ\ÜÚ[Û‹ˆ
+OËˆNÂˆ]ÜÙ][Y[H[˜[^™T\ÙN”Ù][Y[˜™YÚ[Š\Ù\ÊNÂˆ]™\ÜHX]Ú™\ÜÂˆ[™Ú[™T™\Ü”Ù]Y
+]]™XÛÜ™
+HOˆÂˆ™XÛÜ™˜ÛZ[HHÛZ[NÂˆ™XÛÜ™™XYÛ›ÜİX×Ü›İ]HHXYÛ›ÜİX×Ü›İ]NÂˆ™]\›ˆÚÊ
+œ™XÛÜ™
+NÂˆBˆ™\ÜOˆ™\ÜˆNÂˆ]™\ÜHX]Ú
+™\ÜÚ[™Ü\˜][Û—ØÛÛ˜XİÙš[š]WØ›İ[™Ø]˜Z[X›JHÂˆ
+ˆ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[”™\]Z\™\Ğ›İ[™
+KˆØ\Xš[]N“Ü\˜][ÛÛÛ˜XİˆÛÛYJš[š]WØ›İ[™Ø]˜Z[X›JKˆ
+HOˆ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[“Ü\˜][ÛÛÛ˜Xİ™\]Z\™\Ğ›İ[™Âˆš[š]WØ›İ[™Ø]˜Z[X›Kˆ˜[YNˆ›Û™KˆJKˆ
+™\ÜËÊHOˆ™\ÜˆNÂˆÙ]WÙš[š\ÚYÜ™\Ü
+ˆ[™^ˆÚ[™ˆ[™Ú[™Kˆ™\ÜˆØ[˜Ù[ˆ^XËˆÛZ[KˆXYÛ›ÜİX×Ü›İ]Kˆ˜XÚÙ[™ˆİ]]ØYZ\ÜÚ[Û‹ˆ˜[ÙKˆÚXÚÜÚ[
+[™^
+Kˆ
+BŸB‚œXŠÜ˜]JH›ˆ\×Ü™\^WÛX]\šX[^˜][Û—Ù˜Z[\™J\œ›Üˆ	™œÛÜ™\^N”™\^T™Y\Ø[
+HOˆ›ÛÛÂˆX]Ú\ÈJˆ\œ›Ü‹ˆœÛÜ™\^N”™\^T™Y\Ø[“İ]]YZ\ÜÚ[ÛŠÊBˆœÛÜ™\^N”™\^T™Y\Ø[”™\^SX]\šX[^˜][Û’Üİ[ØØ][Û‘˜Z[YÈ‹ˆBˆœÛÜ™\^N”™\^T™Y\Ø[”™\^SX]\šX[^˜][Û”™\Ù\˜][Û”Ú^™Sİ™\™›İÂˆ
+BŸB‚™›ˆ\×Û›ÛœÜX›WØÛÛ˜XİÜİÜ
+İÜˆ	™œÛÙ]˜[œÚ[][][Û‘^[œÚ[Û‘˜Z[\™JHOˆ›ÛÛÂˆİÜ˜[ØØ][Û—Ü™\]Y\İY
+
+Kš\×ÜÛÛYJ
+BˆX]Ú\ÈJİÜœÛÙ]˜[œÚ[][][Û‘^[œÚ[Û‘˜Z[\™N‘˜][
+ÊJBŸB‚™›ˆ\×Û˜]]™WØÛÛ˜XİÜİÜ
+™Y\Ø[ˆÜ[Û	˜Ü˜]N˜ÛÛ˜XİØÚXÚÎÛÛ˜Xİ™Y\Ø[ŠHOˆ›ÛÛÂˆX]Ú\ÈJˆ™Y\Ø[ˆÛÛYJÜ˜]N˜ÛÛ˜XİØÚXÚÎÛÛ˜Xİ™Y\Ø[‘^[œÚ[ÛŠİÜ
+JHYˆ\×Û›ÛœÜX›WØÛÛ˜XİÜİÜ
+İÜ
+Bˆ
+BŸB‚™›ˆ›İšY\—Ú\×Û˜]]™WØÛÛ˜XİÜİÜ
+™\Üˆ	˜Ü˜]Nœ›İšY\”›İšY\”™\Ü
+HOˆ›ÛÛÂˆ\ÙHÜ˜]Nœ›İšY\”›İšY\”™\ÜÂˆX]Ú™\ÜÂˆ›İšY\”™\ÜXØÛİ[YÈ™\Ü‹ˆH›İšY\”™\Ü”™\ÜYÈ™\Ü‹ˆHOˆÂˆ›İšY\—Ú\×Û˜]]™WØÛÛ˜XİÜİÜ
+™\Ü
+BˆBˆ›İšY\”™\ÜÛÛ˜Xİ
+™\Ü
+HOˆ\×Û˜]]™WØÛÛ˜XİÜİÜ
+™\ÜŒ‹˜\×Ü™YŠ
+JKˆÈOˆ˜[ÙKˆBŸB‚™›ˆ]\İÜÙ]WÛÜšYÚ[˜[Ü™Y\Ø[
+™\Üˆ	‘[™Ú[™T™\Ü
+HOˆ›ÛÛÂˆX]Ú™\ÜÂˆ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[”™\^SX]\šX[^˜][ÛŠÊJHOˆYKˆ[™Ú[™T™\ÜÛÛ˜Xİ
+™\Ü
+HOˆ\×Û˜]]™WØÛÛ˜XİÜİÜ
+™\ÜŒ‹˜\×Ü™YŠ
+JKˆ[™Ú[™T™\Ü”›İšY\Š™\Ü
+HOˆ›İšY\—Ú\×Û˜]]™WØÛÛ˜XİÜİÜ
+™\Ü
+Kˆ[™Ú[™T™\ÜXØÛİ[YÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”™XÛÜ™[™ÒY[]HÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”Û]Ü›ÜÜĞÚXÚÙYÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\ÜÛÛœİ[Z[™Õ\ÙHÈÜšYÚ[˜[‹ˆHOˆ]\İÜÙ]WÛÜšYÚ[˜[Ü™Y\Ø[
+ÜšYÚ[˜[
+KˆÈOˆ˜[ÙKˆBŸB‚‹ËËÈHÜšYÚ[˜[š[˜[™\™XİØØ[˜Ù[][Ûˆ[™Ú\™YXZ[‹\™XÛÜ™Ù][Y[‚‹ËËÈ˜]]™HØÛÜYÙ][Y[Ø[È\È‘Q“Ô‘HÈÜ™[˜\H[ˆ[[YYX][H\Ù\Â‹ËËÈ\ÈØ[YHÛXŞHY\ˆ[™Ú[™HÛÜšËˆ›ÈXYÛ›ÜİXÈİÜ™XÛÛY\ÈH™\™Xİ‚ˆÖØ[İÊˆÛ\NÛ×ÛX[WØ\™İ[Y[Ëˆ™X\ÛÛˆH“[İ™HHÜšYÚ[˜[›İ][™ËÛZ[H[™˜XÚÙ[™Y]Y]HÚ]İ]HÙXÛÛ™ÛÛ^Û\ˆ‚ŠWBˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËLLÈ‹‘”‹LÍ‹PPËM‹‘”ÜXËQ”‹MÎKPPËLˆŠWBˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÍÈ‹‘”‹MŒŒKPPËMÈŠWB™›ˆÙ]WÙš[š\ÚYÜ™\Ü
+ˆ[™^ˆ™\]Y\İ[™^ˆÚ[™ˆØ\Xš[]Kˆ[™Ú[™Nˆ	‘[™Ú[™Kˆ™\Üˆ[™Ú[™T™\ÜˆØ[˜Ù[ˆ	Ø[˜Ù[ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ˆÛZ[NˆÜ[ÛØØİ\œ™[˜ÙRÙ^O‹ˆXYÛ›ÜİX×Ü›İ]Nˆ›ÛÛˆ˜XÚÙ[™ˆ˜XÚÙ[™Yˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆY™\—ØXØÛİ[[™Îˆ›ÛÛˆXY[™WÜİÜˆÜ[Ûš[[Y[Ù^XİØ[˜Ù[Ø]\ÙO‹ŠHOˆ™\İ[[˜[^™T™XÛÜ™[˜[^™T™Y\Ø[ˆÂˆYˆ]\İÜÙ]WÛÜšYÚ[˜[Ü™Y\Ø[
+	œ™\Ü
+HÂˆ™]\›ˆÙ]J[™^Ú[™[™Ú[™K™\Üİ]]ØYZ\ÜÚ[Û‹^XÊNÂˆBˆ]™XÛÜ™HÙ][Y[[˜[^™T™XÛÜ™›ÙŠ[™^Ù][Y[
+NÂˆËÈ›İØÛÛÙ][Y[Ø\\™\ÈÙ[Z[™H™\]Y\İØ[˜Ù[][Ûˆ™Y›Ü™H]ÂˆËÈXYÛ›ÜİXÈ\ÙKˆ]\ˆXYÛ›ÜİXÈÛÜšÈØ[››İXÜ]Z\™H]]Üš]Hİ™\‚ˆËÈ]Ù]Y™\™Xİ
+”‹LŒŠKˆİ\ˆ[™Ú[™\ÈÙY\”‹LÍ‰ÜÈ™\]Y\İ]š\ˆËÈ[NÈHÙ[Z[™H™\™Xİ\\ÙHØ[˜Ù[][Ûˆ™[XZ[œÈ]]Üš]]]™K‚ˆ]™\™XİØØ[˜Ù[HX]Ú	œ™\ÜÂˆËÈH˜]]™H™XÛÜ™[™ÈİÛ™\ˆ[™XYHÙ]Y]ÈÜšYÚ[˜[Ø[˜Ù[][Û‹ˆËÈ™\Ûİ\˜ÙHİÜÜˆ™\İ[ˆ™\Ù\™H]\›Z[˜[[™]ÈYZ]Y›İÜÎÂˆËÈ]\ˆØ[˜Ù[][Ûˆ™[Û™ÜÈÈÛÛ^X[™\İ[XÜ]Z\Ú][Û‹‚ˆ[™Ú[™T™\Ü‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJ™\Ü
+HYˆ™\Üœ™XÛÜ™[™×ÛİÛ™\‹š\×ÜÛÛYJ
+HOˆ›Û™KˆÈOˆXY[™WÜİÜ›Ü—Ù[ÙJÂˆ™\™XİØØ[˜Ù[][ÛŠ	œ™\Ü
+Bˆ›X\ÛÜ—Ù[ÙJØ[˜Ù[š\Y
+
+KÙ]YÙ]Y˜Ø]\ÙJ
+JBˆJKˆNÂˆYˆ]ÛÛYJÛİ\˜ÙJHH™\™XİØØ[˜Ù[Âˆ]^Ü™YH^Ü™YØÛİ[Ê	œ™\Ü
+NÂˆËÈH[™Ú[™H˜[ˆÙY\]ÈXØÛİ[[™ÈİÛ™\ˆÛÈH[˜ÛÛ\]H][BˆËÈİ[™\ÜÈ]È[Z]ËØ\›š[™ÜÈ[™ÛÛ
+”‹MŒŒKPPËLÍÊK‚ˆ]
+\›Z[˜[Ü™XÛÜ™İÛ™\ŠHHYˆX]Ú\ÈJ™\Ü[™Ú[™T™\Ü”›İšY\ŠÊJHÂˆ]˜[ˆHÙ]J[™^Ú[™[™Ú[™K™\Üİ]]ØYZ\ÜÚ[Û‹^XÊOÎÂˆ
+ˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]J[™^˜XÚÙ[™[\œ\YØØ]\ÙJÛİ\˜ÙJJKˆÛÛYJ
+œ˜[‹˜XØÛİ[[™ÊKˆ
+BˆH[ÙHÂˆ]İÛ™\ˆH™]Z[™YØXØÛİ[[™Ê	œ™\Ü
+K˜ÛÛ™Y
+
+NÂˆ
+Ø[˜Ù[Yİ\›Z[˜[
+™\Ü[™^˜XÚÙ[™Ûİ\˜ÙJKİÛ™\ŠBˆNÂˆ]]]Ø[˜Ù[YH™XÛÜ™
+\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+JNÂˆØ[˜Ù[Y™XYÛ›ÜİX×Ü›İ]HHXYÛ›ÜİX×Ü›İ]NÂˆØ[˜Ù[YœİÜYÙ^Ü˜][ÛˆH^Ü™YÂˆËÈÛ›HH™\İ[\Ù]YİÛ™\ˆØ\œšY\Èİ™\ˆH™\ÜÙ]X\›™YˆËÈ[ÈH\ÜÜÚ][ÛˆÛÈ\ÜÜÚ][ÛˆY[]KÚXÚHØ[˜Ù[YˆËÈ
+™\İ[\Ù]Y
+H][H]\İ›İ[š\š]‚ˆYˆ]ÛÛYJÚÊİÛ™\ŠJHHİÛ™\ˆÂˆYˆİÛ™\‹œÙ]YØJ
+HOHœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™ÔÙ][Y[”™\İ[Âˆ
+˜Ø[˜Ù[Y˜XØÛİ[[™ÈHÚÊİÛ™\ŠNÂˆBˆBˆYˆYY™\—ØXØÛİ[[™ÈÂˆÙ][Y[˜XØÛİ[[™Î™š[š\Ú
+	›]]Ø[˜Ù[Y[™Ú[™Kİ]]ØYZ\ÜÚ[Û‹^XÊNÂˆBˆ™]\›ˆÚÊØ[˜Ù[Y
+NÂˆBˆ]]]™XÛÜ™H[˜[^™T™XÛÜ™ÂˆÛZ[KˆXYÛ›ÜİX×Ü›İ]Kˆ‹œÙ]J[™^Ú[™[™Ú[™K™\Üİ]]ØYZ\ÜÚ[Û‹^XÊOÂˆNÂˆYˆYY™\—ØXØÛİ[[™ÈÂˆÙ][Y[˜XØÛİ[[™Î™š[š\Ú
+	›]]™XÛÜ™[™Ú[™Kİ]]ØYZ\ÜÚ[Û‹^XÊNÂˆBˆÚÊ™XÛÜ™
+BŸB‚‹ËËÈH˜]]™H™\™Xİ›İ[™\K™Y›Ü™H[™\[™[HİÛ™YXYÛ›ÜİXÜË‚‹ËËÈš[š]H™\^H[™™Z]š[ÜˆÛÛ™›Ü›X[˜ÙHØ\œHHØ[YHÜšYÚ[˜[˜]]™B‹ËËÈÙ][Y[\ÈH\™Xİ›İØÛÛ][NÈZ\ˆY\\œÈÈ›İØZ[ˆH]\‚‹ËËÈØ[˜Ù[][Ûˆ]]Üš]HY\™[HHÜ˜\[™È]Ù][Y[‚ˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËLLÈ‹‘”‹LÍ‹PPËMŠWB™›ˆ™\™XİØØ[˜Ù[][ÛŠˆ™\Üˆ	‘[™Ú[™T™\ÜŠHOˆÜ[ÛœÛÙ›İ[™][Û˜YÙ]•™\™XİØ[˜Ù[][ÛˆÂˆ]]]™\ÜH™\ÜÂˆÚ[H][™Ú[™T™\ÜXØÛİ[YÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”™XÛÜ™[™ÒY[]HÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”Û]Ü›ÜÜĞÚXÚÙYÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\ÜÛÛœİ[Z[™Õ\ÙHÈÜšYÚ[˜[‹ˆHH™\ÜˆÂˆ™\ÜHÜšYÚ[˜[ÂˆBˆX]Ú™\ÜÂˆ[™Ú[™T™\Ü”›İØÛÛ
+™XÛÜ™ÊHOˆ™XÛÜ™™\™XİØØ[˜Ù[][ÛŠ
+Kˆ[™Ú[™T™\Ü‘š[š]T™\^J™\Ü
+HOˆÂˆ\ÙHÜ˜]Nœ›İØÛÛØ[˜[\Ú\Î‘š[š]T™\^T™\ÜÂˆX]Ú™\Ü˜\×Ü™YŠ
+HÂˆš[š]T™\^T™\ÜÛZ[JÛZ[JHOˆÛZ[Bˆœ™Y]Yˆ˜\×Ü™YŠ
+Bˆ˜[™İ[Š™Y]Y™Y]Yœ™XÛÜ™™\™XİØØ[˜Ù[][ÛŠ
+JKˆš[š]T™\^T™\Ü•[™Yš[™Yİ\È™Y]Y‹ˆHOˆÂˆ™Y]Yœ™XÛÜ™™\™XİØØ[˜Ù[][ÛŠ
+BˆBˆš[š]T™\^T™\Ü”™\^YY
+ÊHš[š]T™\^T™\Ü‘XÛ[™YÈ‹ˆHOˆ›Û™KˆBˆBˆ[™Ú[™T™\Ü‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJ™\Ü
+HOˆ™\Ü\›Z[˜[™\™XİØØ[˜Ù[][ÛŠ
+KˆÈOˆ›Û™KˆBŸB‚‹ËËÈÚ]H[™Ú[™H^Ü™Y›Üˆ™\Üœ›ÛH]È™XÛÜ™Ü‹Ú\™HB‹ËËÈİ]ÛÛYHØ\È›İÙ]Yœ›ÛHHÛİ[ÈÙ\™\ÚYH]ÈXØÛİ[[™Ë‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËMÈŠWB™›ˆ^Ü™YØÛİ[Ê™\Üˆ	‘[™Ú[™T™\Ü
+HOˆÜ[ÛœÛÜ™\^N”[”İ]ÏˆÂˆ]]]™\ÜH™\ÜÂˆ]]]Ù\H›Û™NÂˆÛÜÂˆ™\ÜHX]Ú™\ÜÂˆ[™Ú[™T™\ÜXØÛİ[YÂˆÜšYÚ[˜[^Ü™Y‹‚ˆHOˆÂˆÙ\HÙ\›ÜŠ
+™^Ü™Y
+NÂˆÜšYÚ[˜[ˆBˆ[™Ú[™T™\Ü”™XÛÜ™[™ÒY[]HÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”Û]Ü›ÜÜĞÚXÚÙYÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\ÜÛÛœİ[Z[™Õ\ÙHÈÜšYÚ[˜[‹ˆHOˆÜšYÚ[˜[ˆÈOˆœ™XZËˆNÂˆBˆX]Ú™\ÜÂˆ[™Ú[™T™\Ü“[Ù[
+™XÛÜ™
+H[™Ú[™T™\ÜÛ]\ÙJ™XÛÜ™‹ŠHOˆ™XÛÜ™™^Ü˜][ÛŠ
+Kˆ[™Ú[™T™\Ü”›İØÛÛ
+™XÛÜ™ÊHOˆ™XÛÜ™™^Ü˜][ÛŠ
+Kˆ[™Ú[™T™\Ü”İ]QÜ˜\
+Ü˜\
+HOˆÛÛYJÜ˜\™^Ü˜][ÛŠKˆÈOˆ›Û™KˆBˆ›ÜŠÙ\
+BŸB‚‹ËËÈHXØÛİ[[™ÈİÛ™\ˆH™\Ü[™XYHØ\œšY\Ëİ]\›[Üİš\œİ‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÍÈŠWB™›ˆ™]Z[™YØXØÛİ[[™Êˆ™\Üˆ	‘[™Ú[™T™\ÜŠHOˆÜ[Ûˆ	”™\İ[ˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™ËˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™Ñ\œ›Ü‹ˆ‹ˆÂˆX]Ú™\ÜÂˆ[™Ú[™T™\ÜXØÛİ[YÈXØÛİ[[™Ë‹ˆHOˆÛÛYJXØÛİ[[™ÊKˆ[™Ú[™T™\Ü”™XÛÜ™[™ÒY[]HÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”Û]Ü›ÜÜĞÚXÚÙYÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\ÜÛÛœİ[Z[™Õ\ÙHÈÜšYÚ[˜[‹ˆHOˆ™]Z[™YØXØÛİ[[™ÊÜšYÚ[˜[
+KˆÈOˆ›Û™KˆBŸB‚‹ËËÈ™\Ù\™HH[™\[™[HİÛ™Yİ™X[HÚ[ˆÙ[Z[™H™\™XİØ[˜Ù[][Û‚‹ËËÈ™\XÙ\ÈÙ[X[XÈ]šY[˜ÙKˆ˜]]™H[Ù[™XÛÜ™È\™HÛÛœİ[YY\™XİK‹ËËÈ]›ÚY[™ÈZ\ˆÜ™[˜\H\›Z[˜[›Ú™Xİ[ÛˆY\ˆHİÜ‚ˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËLLÈ‹‘”‹LÍ‹PPËM‹‘”ÜXËQ”‹LÌÌKPPËNˆŠWB™›ˆØ[˜Ù[Yİ\›Z[˜[
+ˆ™\Üˆ[™Ú[™T™\Üˆ[™^ˆ™\]Y\İ[™^ˆ˜XÚÙ[™ˆ˜XÚÙ[™YˆÛİ\˜ÙNˆš[[Y[Ù^XİØ[˜Ù[Ø]\ÙKŠHOˆ\›Z[˜[™XÛÜ™ÂˆX]Ú™\ÜÂˆ[™Ú[™T™\ÜXØÛİ[YÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”™XÛÜ™[™ÒY[]HÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\Ü”Û]Ü›ÜÜĞÚXÚÙYÈÜšYÚ[˜[‹ˆBˆ[™Ú[™T™\ÜÛÛœİ[Z[™Õ\ÙHÈÜšYÚ[˜[‹ˆHOˆÂˆØ[˜Ù[Yİ\›Z[˜[
+
+›ÜšYÚ[˜[[™^˜XÚÙ[™Ûİ\˜ÙJBˆBˆ[™Ú[™T™\Ü”›İØÛÛ
+™XÛÜ™ÊHOˆÂˆœÛÜ™\^N˜Ø[˜Ù[YÛ[Ù[İ\›Z[˜[
+
+œ™XÛÜ™[™^˜XÚÙ[™Ûİ\˜ÙJBˆBˆ[™Ú[™T™\Ü‘š[š]T™\^J™\Ü
+HOˆÂˆ\ÙHÜ˜]Nœ›İØÛÛØ[˜[\Ú\Î‘š[š]T™\^T™\ÜÂˆX]Ú
+œ™\ÜÂˆš[š]T™\^T™\ÜÛZ[JÛZ[JHOˆX]ÚÛZ[Kœ™Y]YÂˆÛÛYJ™Y]Y
+HOˆœÛÜ™\^N˜Ø[˜Ù[YÛ[Ù[İ\›Z[˜[
+ˆ
+œ™Y]Yœ™XÛÜ™ˆ[™^ˆ˜XÚÙ[™ˆÛİ\˜ÙKˆ
+Kˆ›Û™HOˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]J[™^˜XÚÙ[™[\œ\YØØ]\ÙJÛİ\˜ÙJJKˆKˆš[š]T™\^T™\Ü•[™Yš[™Yİ\È™Y]Y‹ˆHOˆÂˆœÛÜ™\^N˜Ø[˜Ù[YÛ[Ù[İ\›Z[˜[
+
+œ™Y]Yœ™XÛÜ™[™^˜XÚÙ[™Ûİ\˜ÙJBˆBˆš[š]T™\^T™\Ü”™\^YY
+ÊHš[š]T™\^T™\Ü‘XÛ[™YÈ‹ˆHOˆÂˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]J[™^˜XÚÙ[™[\œ\YØØ]\ÙJÛİ\˜ÙJJBˆBˆBˆBˆ[™Ú[™T™\Ü‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJ™\Ü
+HOˆÂˆ™\Ü\›Z[˜[š[×ÜİÜY
+[\œ\YÜ™XÛÜ™
+Ûİ\˜ÙJJBˆBˆÈOˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]J[™^˜XÚÙ[™[\œ\YØØ]\ÙJÛİ\˜ÙJJKˆBŸB‚™›ˆ\›Z[˜[
+™XÛÜ™ˆ\›Z[˜[™XÛÜ™
+HOˆ[˜[\Ú\ÔÙ][Y[Âˆ[˜[\Ú\ÔÙ][Y[•\›Z[˜[
+›Ş›™]Ê™XÛÜ™
+JBŸB‚‹ËËÈÛÛ\]HXØÛİ[[™ÈÛ˜ÙH›ÜˆH›İØÛÛ™\™Xİ[™XYHXÚYYH]Â‹ËËÈÜšYÚ[˜[˜]]™HÜ\˜][Û‹™Y›Ü™H[™\[™[HİÛ™YXYÛ›ÜİXÈİ]]‚ˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËLÍÈ‹‘”‹LŒ‹PPËLLÈŠWBœXŠÜ˜]JH›ˆš[š\ÚÜ›İØÛÛØ[˜[\Ú\Êˆ[™^ˆ™\]Y\İ[™^ˆ[™Ú[™Nˆ	‘[™Ú[™Kˆ\›Z[˜[Ü™XÛÜ™ˆ\›Z[˜[™XÛÜ™ˆ\Y˜XİˆÜ[ÛÜ˜]Nœ›İØÛÛØ[˜[\Ú\Î”›İØÛÛ[˜[\Ú\Ğ\Y˜Xİ‹ˆXØÛİ[[™Îˆ™\İ[ˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™ËˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™Ñ\œ›Ü‹ˆ‹ˆİ]]ˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ[™Ú[™T™\ÜÂˆ]]]™XÛÜ™H[˜[^™T™XÛÜ™›ÙŠ[™^\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+JNÂˆ™XÛÜ™œ›İØÛÛØ[˜[\Ú\ÈH\Y˜Xİ›X\
+›Ş›™]ÊNÂˆ
+œ™XÛÜ™˜XØÛİ[[™ÈHXØÛİ[[™ÎÂˆÙ][Y[˜XØÛİ[[™Î™š[š\Ú
+	›]]™XÛÜ™[™Ú[™Kİ]]^XÊNÂˆ[™Ú[™T™\Ü”Ù]Y
+›Ş›™]Ê™XÛÜ™
+JBŸB‚™[[H˜]]™S[Ù[™][[ÛˆœÛÙ]˜[œÚ[][][Û”İXš™Xİ˜[œÚ][ÛˆÂˆY]Y]HÂˆÜšYÚ[˜[ˆ›Ş[Ù[ÚXÚÔ™XÛÜ™‹ˆ˜Z[\™Nˆš[[Y[Ù^Xİ”İÜˆKˆ\›Z[˜[
+›ŞœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›ÜŠKŸB‚‹ËËÈÙ]HH[Ù[XÚXÚÈ™XÛÜ™Ú]İ]™KY[\š[™ÈH\™ÙH™\Ü\Ü]Ú\‹‚ˆÖÚ[\[Y[Ê‘”‹MLÌKPPËLÌŠWB™›ˆÙ]WÛ[Ù[Ü™XÛÜ™
+ˆ[Ù[ˆ›Ş[Ù[ÚXÚÔ™XÛÜ™[Ù[˜[œÚ][Û‹ˆ[™^ˆ™\]Y\İ[™^ˆ˜XÚÙ[™ˆ˜XÚÙ[™Yˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[[˜[^™T™XÛÜ™[˜[^™T™Y\Ø[ˆÂˆ]
+\›Z[˜[Ü™XÛÜ™[Ù[
+HBˆ™]Z[—Û[Ù[Ü™XÛÜ™
+[Ù[[™^˜XÚÙ[™^XÊK›X\Ù\œŠ[Ù[Ü™][[Û—Ü™Y\Ø[
+OÎÂˆÚÊ[˜[^™T™XÛÜ™Âˆ[Ù[ØÚXÚÎˆÛÛYJ[Ù[
+Kˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+JBˆJBŸB‚‹ËËÈH]\È™\Ù\™Y›ÜˆH™]Z[™Y›İØÛÛÜˆ[Ù[™XÛÜ™Ú]]Â‹ËËÈXYÛ›ÜİXÈİ™X[H[›[™KÚ]]™\ˆ]ÈİÜ™Y^[İ]‚ˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËMˆ‹‘”‹LŒ‹PPËLMˆŠWB˜ÛÛœİ›ˆ[Ù[Ü™XÛÜ™ÜİÜ˜YÙWØ]\ÏˆœÛÙ]˜[œÚ[][][Û”İXš™Xİ˜[œÚ][ÛŠ
+HOˆ\Ú^™HÂˆİ›Y[NœÚ^™WÛÙˆ[Ù[ÚXÚÔ™XÛÜ™›İØÛÛXYÛ›ÜİXÔÛİ\˜ÙOœÛÜ™\^N”™XÛÜ™YXYÛ›ÜİXÔİ™X[O‹ˆŠ
+BŸB‚‹ËËÈH™]Z[™Y[Ù[\›Z[˜[™XÛÜ™™\ÚYHH™XÛÜ™]Ø\ÈÙ]Yœ›ÛK‚\H™]Z[™Y[Ù[™XÛÜ™ˆH
+ˆ\›Z[˜[™XÛÜ™ˆ›Ş[Ù[ÚXÚÔ™XÛÜ™›İØÛÛXYÛ›ÜİXÔÛİ\˜ÙO‹ŠNÂ‚‹ËËÈHØ[˜Ù[][Ûˆ[ˆ][HØ™^\È[™Hİ]][İØ[˜ÙH]Ü[™Ë‚œXŠÜ˜]JHİXİ][PÛÛ›Û	ØOˆÂˆXŠÜ˜]JHØ[˜Ù[ˆ	‰ØHš[[Y[Ù^XİØ[˜Ù[ˆXŠÜ˜]JHİ]]ÛİÛ™\ˆ	‰ØH]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ŸB‚ˆÖÚ[\[Y[Ê‘”‹LŒ‹PPËMˆ‹‘”‹LŒ‹PPËLMˆŠWB™›ˆ™]Z[—Û[Ù[Ü™XÛÜ™ˆœÛÙ]˜[œÚ[][][Û”İXš™Xİ˜[œÚ][ÛŠˆ[Ù[ˆ›Ş[Ù[ÚXÚÔ™XÛÜ™‹ˆ[™^ˆ™\]Y\İ[™^ˆ˜XÚÙ[™ˆ˜XÚÙ[™Yˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[™]Z[™Y[Ù[™XÛÜ™‹˜]]™S[Ù[™][[ÛˆÂˆËÈ™\Ù\™HHØ[›ÛšXØ[]šY[˜ÙK]˜[Y][Ûˆ™XÙY[˜ÙHİ™\ˆX]\šX[^˜][Û‹‚ˆYˆX]Ú\ÈJ[Ù[˜[YJ
+K›˜]]™Wİ˜[YJ
+K\›Z[˜[˜[YN”™Y]Y
+Bˆ	‰ˆ[Ù[˜Ûİ[\™^[\J
+Kš\×Û›Û™J
+Bˆ	‰ˆ[Ù[™š[™[™Ê
+Kš\×Û›Û™J
+BˆÂˆ™]\›ˆ\œŠ˜]]™S[Ù[™][[Û•\›Z[˜[
+›Ş›™]ÊˆœÛÜ™\^N“[Ù[ÚXÚÕ\›Z[˜[™][[Û‘\œ›Ü•\›Z[˜[ÂˆÜšYÚ[˜[ˆ
+›[Ù[ˆ™Y\Ø[ˆœÛÜ™\^N•\›Z[˜[™XÛÜ™™Y\Ø[”™Y]YÚ]İ]Ûİ[\™^[\KˆKˆ
+JJNÂˆBˆ]X\ÙHHX]Ú^XË˜›İ[™Ê
+KœÛ
+
+K˜[™İ[Š
+
+_Âˆ^XË˜Z[\Š
+Kœ™\Ù\™Jš[[Y[Ù^Xİ›[™İØ[[İ[
+ˆ[Ù[Ü™XÛÜ™ÜİÜ˜YÙWØ]\ÎŠ
+Kˆ
+JBˆJHÂˆÚÊX\ÙJHOˆX\ÙKˆ\œŠ˜Z[\™JHOˆÂˆ™]\›ˆ\œŠ˜]]™S[Ù[™][[Û“Y]Y]HÂˆÜšYÚ[˜[ˆ[Ù[ˆ˜Z[\™KˆJBˆBˆNÂˆ]
+\›Z[˜[ÜšYÚ[˜[
+HHœÛÜ™\^Nœ™]Z[—Û[Ù[İ\›Z[˜[
+ˆ
+›[Ù[ˆ[™^ˆ˜XÚÙ[™ˆ^XË˜›İ[™Ê
+Kˆ^XË˜Z[\Š
+Kˆİ™X[_İ™X[K›X\
+ß›İØÛÛXYÛ›ÜİXÔÛİ\˜ÙN•\›Z[˜[
+Kˆ
+Bˆ›X\Ù\œŠ\œ›ÜŸ˜]]™S[Ù[™][[Û•\›Z[˜[
+›Ş›™]Ê\œ›ÜŠJJOÎÂˆÚÊ
+\›Z[˜[ÜšYÚ[˜[š[×Ü™]Z[™YØ›Ş
+X\ÙJJJBŸB‚™›ˆ[Ù[Ü™][[Û—Ü™Y\Ø[
+\œ›Üˆ˜]]™S[Ù[™][[Û[Ù[˜[œÚ][ÛŠHOˆ[˜[^™T™Y\Ø[ÂˆX]Ú\œ›ÜˆÂˆ˜]]™S[Ù[™][[Û“Y]Y]HÈÜšYÚ[˜[˜Z[\™HHOˆÂˆ[˜[^™T™Y\Ø[“[Ù[Y]Y]T™][[ÛˆÈÜšYÚ[˜[˜Z[\™HBˆBˆ˜]]™S[Ù[™][[Û•\›Z[˜[
+\œ›ÜŠHOˆ[˜[^™T™Y\Ø[“[Ù[\›Z[˜[™][[ÛŠ\œ›ÜŠKˆBŸB‚™›ˆ›İØÛÛÜ™][[Û—Ü™Y\Ø[
+\œ›Üˆ˜]]™S[Ù[™][[Û›İØÛÛ˜[œÚ][ÛŠHOˆ[˜[^™T™Y\Ø[ÂˆX]Ú\œ›ÜˆÂˆ˜]]™S[Ù[™][[Û“Y]Y]HÈÜšYÚ[˜[˜Z[\™HHOˆÂˆ[˜[^™T™Y\Ø[”›İØÛÛY]Y]T™][[ÛˆÈÜšYÚ[˜[˜Z[\™HBˆBˆ˜]]™S[Ù[™][[Û•\›Z[˜[
+\œ›ÜŠHOˆ[˜[^™T™Y\Ø[”›İØÛÛ\›Z[˜[™][[ÛŠ\œ›ÜŠKˆBŸB‚‹ËËÈH[˜ÛÛ\]HØ]\ÙHÙˆHİÜYÛÛ^ˆHXY[™H\È[YYİ]B‹ËËÈØ[˜Ù[\ÈØ[˜Ù[YHÙX\˜Ú[Z]Ùˆ[ˆS‹MˆÜˆ™]Z[™Y\İ]HÙ][™Â‹ËËÈ\È[Z]™XXÚY˜[Z[™È]
+”ÜXÈ”‹MNPPËLŒ
+K[™]™\Hİ\ˆ›İ[™‹ËËÈİÜ\È™\Ûİ\˜ÙQ^]\İYˆ›Û™HÙˆ[H\ÈH™\™Xİ‚œXŠÜ˜]JH›ˆİÜØØ]\ÙJ™XÛÜ™ˆ	™œÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜ™XÛÜ™
+HOˆ[˜ÛÛ\]PØ]\ÙHÂˆ[˜ÛÛ\]PØ]\ÙN”İÜYÂˆİÜˆ›Ş›™]Ê™XÛÜ™˜ÛÛ™J
+JKˆBŸB‚œXŠÜ˜]JH›ˆ[\œ\YØØ]\ÙJØ]\ÙNˆš[[Y[Ù^XİØ[˜Ù[Ø]\ÙJHOˆ[˜ÛÛ\]PØ]\ÙHÂˆ[˜ÛÛ\]PØ]\ÙN”İÜYÂˆİÜˆ›Ş›™]Ê[\œ\YÜ™XÛÜ™
+Ø]\ÙJJKˆBŸB‚‹ËËÈH™XÛÜ™ÙˆHØ[\‰ÜÈØ[˜Ù[][ÛˆÜˆ^\™YXY[™K‚œXŠÜ˜]JH›ˆ[\œ\YÜ™XÛÜ™
+ˆØ]\ÙNˆš[[Y[Ù^XİØ[˜Ù[Ø]\ÙKŠHOˆœÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜ™XÛÜ™ÂˆœÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜ™XÛÜ™™œ›ÛWÚÙ\›™[
+ˆš[[Y[Ù^Xİ”İÜØ[˜Ù[YÈØ]\ÙHKˆœÛÙ›İ[™][Û”Ù][™Î“[Ù[ÚXÚÔÜ[Y[[ÜPÙZ[[™Ğ]\Ë›˜[YJ
+Kˆ
+Bˆ™^Xİ
+˜HØ[˜Ù[][Ûˆ\ÈHÛÛ[[ÛˆİÜŠBŸB‚œXŠÜ˜]JH›ˆÙ\›™[Ú[˜ÛÛ\]JİÜˆš[[Y[Ù^Xİ”İÜ
+HOˆ[˜ÛÛ\]PØ]\ÙHÂˆX]ÚœÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜ™XÛÜ™™œ›ÛWÚÙ\›™[
+ˆİÜˆœÛÙ›İ[™][Û”Ù][™Î“[Ù[ÚXÚÔÜ[Y[[ÜPÙZ[[™Ğ]\Ë›˜[YJ
+Kˆ
+HÂˆÚÊİÜ
+HOˆ[˜ÛÛ\]PØ]\ÙN”İÜYÂˆİÜˆ›Ş›™]ÊİÜ
+KˆKˆ\œŠÊHOˆ[˜ÛÛ\]PØ]\ÙN”™\Ûİ\˜ÙQ^]\İYˆBŸB‚‹ËËÈ”‹NMH‘›Ü›][HÛZ[\ÈˆH\›Z[˜[™XÛÜ™HXÚY[™È™\]Z\™Y‹ËËÈÛ]\ÙIÜÈ™XY[™È]˜[X][Û˜Ù]\ÈÚ[ˆ]™Y]\È›İ[™ËˆH™XY[™Â‹ËËÈ]™Y]\ÈØ\œšY\È]ÈÛİ[\™^[\H[™Ù]\È›İYÚS‹LIÜÈ™XÛÜ™‚ˆÖÙ\š]™JXYÊWB™[[HÛZ[U\›Z[˜[™Y\Ø[Âˆ[œ™]Z[™Y˜[Z[R[˜ÛÛ\]KŸB‚ˆÖÚ[\[Y[Ê‘”‹NMKPPËNŠWB™›ˆÛZ[Wİ\›Z[˜[
+ˆ]˜[X][Ûˆ	”™\İ[œÛÙ]˜[[\Ü˜[•[\Ü˜[İ]ÛÛYKœÛÙ]˜[[\Ü˜[•[\Ü˜[™Y\Ø[‹ˆ[™^ˆ™\]Y\İ[™^ˆ˜XÚÙ[™ˆ˜XÚÙ[™Yˆİ\ÎˆMŠHOˆ™\İ[\›Z[˜[™XÛÜ™ÛZ[U\›Z[˜[™Y\Ø[ˆÂˆ\ÙHœÛÙ]˜[[\Ü˜[•[\Ü˜[İ]ÛÛYH\Èİ]ÛÛYNÂˆ\ÙHœÛÜ™\^NÒ[˜ÛÛ˜Û\Ú]™PØ]\ÙK[Ù[ÚXÚÓ[Z][˜]˜Z[Xš[]PØ]\Ù_NÂˆÚÊX]Ú]˜[X][ÛˆÂˆÚÊİ]ÛÛYN’ÛÊHOˆ\›Z[˜[™XÛÜ™œ›İ™YØWÜ™\^J[™^˜XÚÙ[™İ\ÊKˆÚÊİ]ÛÛYN”[™[™ÊHOˆÂˆ\›Z[˜[™XÛÜ™š[˜ÛÛ˜Û\Ú]™J[™^˜XÚÙ[™[˜ÛÛ˜Û\Ú]™PØ]\ÙN•[\Ü˜[[™[™ÊBˆBˆÚÊİ]ÛÛYN’[œİY™šXÚY[]JÚÜ
+JHOˆ\›Z[˜[™XÛÜ™š[˜ÛÛ˜Û\Ú]™Jˆ[™^ˆ˜XÚÙ[™ˆ[˜ÛÛ˜Û\Ú]™PØ]\ÙN’[œİY™šXÚY[]HÂˆÛİ[ˆÚÜ™]K˜Ûİ[ˆZ[—ØÛİ[ˆÚÜ™]K›Z[—ØÛİ[ˆKˆ
+KˆÚÊİ]ÛÛYN“Z\ÜÚ[™Ñ˜Z\›™\ÜÔ™[Z\ÙHÈÛÛœİ˜Z[JHOˆ\›Z[˜[™XÛÜ™[œİ\ÜY
+ˆ[™^ˆ˜XÚÙ[™ˆ[˜]˜Z[Xš[]PØ]\ÙN“Z\ÜÚ[™Ñ˜Z\›™\ÜÔ™[Z\ÙHÂˆÛÛœİ˜Z[ˆÛÛœİ˜Z[˜ÛÛ™J
+KˆKˆ
+KˆÚÊİ]ÛÛYN’[˜ÛÛ\]JİÜ
+JHOˆÂˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]J[™^˜XÚÙ[™İÜØØ]\ÙJİÜ
+JBˆBˆÚÊİ]ÛÛYN•Ú[™İÓ[Z]™XXÚY
+™XXÚY
+JHOˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]Jˆ[™^ˆ˜XÚÙ[™ˆ[˜ÛÛ\]PØ]\ÙN”İÜYÂˆİÜˆ›Ş›™]Ê[Ù[ÚXÚÓ[Z]“X^Ú[™İÕ˜[Y\ËœİÜÜ™XÛÜ™
+™XXÚY›[Z]›Û™JJKˆKˆ
+KˆÚÊİ]ÛÛYN‘˜[Z[R[˜ÛÛ\]JÊJHOˆÂˆ™]\›ˆ\œŠÛZ[U\›Z[˜[™Y\Ø[•[œ™]Z[™Y˜[Z[R[˜ÛÛ\]JBˆBˆÚÊİ]ÛÛYN‘˜[Z[R[˜ÛÛ\]TÚ\™Y
+Ø]\ÙJJHOˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]Jˆ[™^ˆ˜XÚÙ[™ˆ[˜ÛÛ\]PØ]\ÙN”Ú\™Y˜[Z[TÙ[X[XÒ[˜ÛÛ\]JİœŞ[˜Î\˜Î˜ÛÛ™JØ]\ÙJJKˆ
+Kˆ\œŠ™Y\Ø[
+HOˆ\›Z[˜[™XÛÜ™™XÛ[™YİÚ]
+ˆ[™^ˆ˜XÚÙ[™ˆ›ÛÙ”™Y\Ø[Ø]\ÙN’[˜[Y[œ]ˆXÛ[™PÛÙN‘œÛ
+œÛÙ›İ[™][ÛÛÙN’[˜[Y[[YR[œ]
+Kˆ™Y\Ø[˜Ø][Ù×ØÛÙJ
+Kˆ
+KˆËÈHš[Û]YÜˆ[™Yš[™Y™XY[™ÈØ\œšY\È]ÈÛİ[\™^[\KÚXÚˆËÈÙ]\È›İYÚS‹LIÜÈ™XÛÜ™ÈÛ™HÚ]İ]]œ›ÚÙH[ˆ[˜\šX[‚ˆÚÊİ]ÛÛYN•š[Û]YÈ‹ˆHİ]ÛÛYN•[™Yš[™Y
+ÊJHOˆÂˆ\›Z[˜[™XÛÜ™™˜Z[Y
+[™^˜XÚÙ[™
+BˆBˆJBŸB‚™[[Hİ™\›^HÂˆXØÛİ[[™Êˆ›Şˆ™\İ[ˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™Î’][PXØÛİ[[™ËˆœÛÜ™\^N›İ]ÛÛYN˜XØÛİ[[™ÎXØÛİ[[™Ñ\œ›Ü‹ˆ‹ˆ‹ˆÜ[ÛœÛÜ™\^N”[”İ]Ï‹ˆ
+Kˆ™XÛÜ™[™ÒY[]JœÛÜ™\^NÛÛ™›Ü›X[˜ÙT™XÛÜ™[™ÒY[]JKˆÛ]Ü›ÜÜĞÚXÚÊœÛÜ™\^NÜ›ÜÜĞÚXÚÔ[ŠKˆÛ]\ÙJˆÜ[ÛØš™Xİ™Y™\™[˜ÙO‹ˆÜ[ÛœÛÜ™\^N“›Û–™[›Ï‹ˆÜ[ÛœÛÜ™\^N”™Y™\™[˜ÙSİ]]‹ˆ
+KˆÛÛœİ[Z[™Õ\ÙJˆ›ŞœÛÜXÚØYÙN›ØØİ\œ™[˜ÙWÜÛİ\˜ÙN•\ÙTÛİ\˜ÙT™Y\Ø[‹ˆØØİ\œ™[˜ÙRÙ^Kˆ
+KŸB‚‹ËËÈH™XÛÜ™˜[Y\È[™Ú[™XHÛ™H[™Ú[™\ØÛÈ›ÜˆH][IÜÂ‹ËËÈØ[™Y]Kˆ[ˆ][IÜÈY\\ˆ[™]Ø[™Y]HYÜ™YHHÛÛœİXİ[Û‚‹ËËÈ
+[˜[^™R][N›™]ØZÙ\ÈHY\\‰ÜÈİÛˆ˜XÚÙ[™Y
+NÈH]\™B‹ËËÈ[™Ú[™X˜Z]]\İ™\ÜH˜XÚÙ[™œ›ÛHH[™Ú[™H]˜[‹›İœ›ÛB‹ËËÈH][K‚ˆÖÚ[\[Y[Ê‘”‹L‹PPËMÈŠWBˆÖÚ[\[Y[Ê‘”ÜXËQ”‹MLŒPPËLMH‹‘”ÜXËQ”‹MÌÎKPPËLÈŠWBˆÖÚ[\[Y[Ê‘”‹LKPPËLÈŠWBˆÖÚ[\[Y[Ê‘”‹NMKPPËNŠWBˆÖÚ[\[Y[Ê‘”ÜXËQ”‹LÌÌKPPËNÈŠWBˆÖÚ[\[Y[Ê‘”‹MLÌKPPËLÌŠWBˆÖÚ[\[Y[Ê‘”‹MŒŒKPPËMˆŠWBˆÖÚ[\[Y[Ê‘”‹LŒÍËPPËLMˆŠWBˆÖÚ[\[Y[Ê‘”‹LMPPËLLˆŠWBˆÖÚ[\[Y[Ê‘”‹LMKPPËLHŠWBˆÖÚ[\[Y[Ê‘”‹LKPPËLÈŠWBˆÖÚ[\[Y[Ê‘”‹MÌÌKPPËLÈ‹‘”ÜXËQ”‹LLKPPËNHŠWBˆÖÚ[\[Y[Ê‘”‹LLPPËLŒŠWBˆÖÚ[\[Y[Ê‘”‹LÍM‹PPËNHŠWBˆÖÚ[\[Y[Ê‘”‹LLËPPËLŒÈŠWB™›ˆÙ]Jˆ[™^ˆ™\]Y\İ[™^ˆÚ[™ˆØ\Xš[]Kˆ[™Ú[™Nˆ	‘[™Ú[™Kˆ™\Üˆ[™Ú[™T™\Üˆİ]]ØYZ\ÜÚ[Ûˆ	›]]œÛÙ›İ[™][Û˜YÙ]“İ]]YZ\ÜÚ[Û‹ˆ^XÎˆ	‘]˜[ÛÛ^	×Ï‹ŠHOˆ™\İ[[˜[^™T™XÛÜ™[˜[^™T™Y\Ø[ˆÂˆËÈ[Ü˜\™\ÜXÛÜ˜]ÜœÈ]\˜]]™[HÈ]›ÚYÛ™H\™ÙHİXÚÈœ˜[YH\‚ˆËÈY\\ˆ^Y\‹‚ˆ]]]İ™\›^\ÈH™XÎ›™]Ê
+NÂˆ]]][™[™×Ü™\ÜH™\ÜÂˆ]™\ÜHÛÜÂˆX]Ú[™[™×Ü™\ÜÂˆ[™Ú[™T™\Ü‘^Xİ][ÛÛ\ÜÈÈÜšYÚ[˜[‹ˆHOˆÂˆ[™[™×Ü™\ÜH
+›ÜšYÚ[˜[ÂˆBˆ[™Ú[™T™\ÜXØÛİ[YÂˆÜšYÚ[˜[ˆXØÛİ[[™Ëˆ^Ü™YˆHOˆÂˆİ™\›^\Ëœ\Ú
+İ™\›^NXØÛİ[[™ÊXØÛİ[[™Ë^Ü™Y
+JNÂˆ[™[™×Ü™\ÜH
+›ÜšYÚ[˜[ÂˆBˆ[™Ú[™T™\Ü”™XÛÜ™[™ÒY[]HÈÜšYÚ[˜[Y[]HHOˆÂˆİ™\›^\Ëœ\Ú
+İ™\›^N”™XÛÜ™[™ÒY[]JY[]JJNÂˆ[™[™×Ü™\ÜH
+›ÜšYÚ[˜[ÂˆBˆ[™Ú[™T™\Ü”Û]Ü›ÜÜĞÚXÚÙYÈÜšYÚ[˜[[ˆHOˆÂˆİ™\›^\Ëœ\Ú
+İ™\›^N”Û]Ü›ÜÜĞÚXÚÊ[ŠJNÂˆ[™[™×Ü™\ÜH
+›ÜšYÚ[˜[ÂˆBˆ[™Ú[™T™\ÜÛÛœİ[Z[™Õ\ÙHÂˆÜšYÚ[˜[ˆ˜Z[\™KˆÛZ[KˆHOˆÂˆİ™\›^\Ëœ\Ú
+İ™\›^NÛÛœİ[Z[™Õ\ÙJ˜Z[\™KÛZ[JJNÂˆ[™[™×Ü™\ÜH
+›ÜšYÚ[˜[ÂˆBˆ[™Ú[™T™\ÜÛ]\ÙJ[Ù[İ™\‹›Û—Ş™[›ËÚ\™JHOˆÂˆİ™\›^\Ëœ\Ú
+İ™\›^NÛ]\ÙJİ™\‹›Û—Ş™[›ËÚ\™JJNÂˆ[™[™×Ü™\ÜH[™Ú[™T™\Ü“[Ù[
+[Ù[
+NÂˆBˆİ\ˆOˆœ™XZÈİ\‹ˆBˆNÂˆ]˜XÚÙ[™H[™Ú[™KšY
+
+K˜ÛÛ™J
+NÂˆ]™XÛÜ™HÙ][Y[[Ù[ØÚXÚß[˜[^™T™XÛÜ™Âˆ[Ù[ØÚXÚËˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^Ù][Y[
+BˆNÂˆ]\ÜÜÙYHÚ[™XYÛ›ÜİXÎˆ\ÜÜÚ][Û‘XYÛ›ÜİXË˜XÚÙ[™Âˆ™XÛÜ™
+ˆ[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+\ÜÜÙYÂˆÚ[™ˆ˜XÚÙ[™ˆÛÛYJ˜XÚÙ[™
+KˆXYÛ›ÜİXÎˆÛÛYJXYÛ›ÜİXÊKˆJKˆ›Û™Kˆ
+BˆNÂˆ]İ™\›^WØ˜XÚÙ[™H˜XÚÙ[™˜ÛÛ™J
+NÂˆ]]]Ù]Yˆ›Ş[˜[^™T™XÛÜ™ˆHX]Ú™\ÜÂˆ[™Ú[™T™\Ü”Ù]Y
+ÊHOˆÂˆ[œ™XXÚX›HJœ™K\Ù]Y›İØÛÛ™XÛÜ™È™]\›ˆ›İYÚ[ˆŠBˆBˆ[™Ú[™T™\ÜXØÛİ[YÈ‹ˆBˆ[™Ú[™T™\Ü‘^Xİ][ÛÛ\ÜÈÈ‹ˆBˆ[™Ú[™T™\Ü”™XÛÜ™[™ÒY[]HÈ‹ˆBˆ[™Ú[™T™\Ü”Û]Ü›ÜÜĞÚXÚÙYÈ‹ˆBˆ[™Ú[™T™\ÜÛ]\ÙJ‹ŠHOˆÂˆ[œ™XXÚX›HJœ™\ÜXÛÜ˜]ÜœÈ\™H[Ü˜\Y™Y›Ü™HÙ][Y[ŠBˆBˆ[™Ú[™T™\ÜÛÛœİ[Z[™Õ\ÙHÈ‹ˆHOˆÂˆ[œ™XXÚX›HJ˜ÛÛœİ[Z[™Ë]\ÙH™\ÜÈ\™H[Ü˜\Y™Y›Ü™HÙ][Y[ŠBˆBˆ[™Ú[™T™\Ü’\\Š\\‹Ú\™JHOˆ˜[X›WØ\›JÂˆ]
+\›Z[˜[Ü™XÛÜ™\\ŠHH\›Z[˜[™XÛÜ™\È\›Z[˜[™XÛÜ™Ù][Y[›Ù—Ú\\Šˆ[™^ˆ˜XÚÙ[™ˆ\\‹ˆ^XË˜›İ[™Ê
+Kˆ^XË˜Z[\Š
+Kˆ
+Bˆ›X\Ù\œŠ[˜[^™T™Y\Ø[’\\•\›Z[˜[™][[ÛŠOÎÂˆÚÎË[˜[^™T™Y\Ø[Š[˜[^™T™XÛÜ™Âˆ\\—ØÚXÚÎˆÛÛYJ\\ŠKˆ˜XÚÙ[™ØÛİ[\™^[\NˆÚ\™Kˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+JBˆJBˆJOËˆ[™Ú[™T™\Ü”™Yš[™[Y[
+[Ù[İ\ËÚ\™K™\^JHOˆ˜[X›WØ\›JÂˆ]
+Ù]Y™Yš[™[Y[
+HBˆ™]Z[—Û[Ù[Ü™XÛÜ™
+[Ù[[™^˜XÚÙ[™^XÊK›X\Ù\œŠ\œ›ÜŸX]Ú\œ›ÜˆÂˆ˜]]™S[Ù[™][[Û“Y]Y]HÈÜšYÚ[˜[˜Z[\™HHOˆÂˆ[˜[^™T™Y\Ø[”™Yš[™[Y[Y]Y]T™][[ÛˆÈÜšYÚ[˜[˜Z[\™HBˆBˆ˜]]™S[Ù[™][[Û•\›Z[˜[
+\œ›ÜŠHOˆÂˆ[˜[^™T™Y\Ø[”™Yš[™[Y[\›Z[˜[™][[ÛŠ\œ›ÜŠBˆBˆJOÎÂˆÚÎË[˜[^™T™Y\Ø[Š[˜[^™T™XÛÜ™Âˆ™Yš[™[Y[ØÚXÚÎˆÛÛYJ™Yš[™[Y[
+Kˆ™Yš[™[Y[Üİ\Îˆİ\Ëˆ™Yš[™[Y[Ü™\^Nˆ™\^Kˆ˜XÚÙ[™ØÛİ[\™^[\NˆÚ\™Kˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^\›Z[˜[
+Ù]Y
+JBˆJBˆJOËˆ[™Ú[™T™\Ü“[Ù[
+[Ù[
+HOˆÂˆ˜[X›WØ\›JÙ]WÛ[Ù[Ü™XÛÜ™
+[Ù[[™^˜XÚÙ[™^XÊJOÂˆBˆ[™Ú[™T™\Ü•˜[YJ™\Ü
+HOˆ›ŞYØ\›JÂˆ]
+Ù]YÜ™XÛÜ™Ûİ[\™^[\JHHÙ][Y[˜[YJ
+œ™\Ü[™^˜XÚÙ[™
+NÂˆ]]]Ù]YH™XÛÜ™
+\›Z[˜[
+Ù]YÜ™XÛÜ™
+K›Û™JNÂˆÙ]Y˜[YWØÚXÚÈHÛİ[\™^[\K›X\
+›Ş›™]ÊNÂˆÙ]YˆJKˆ[™Ú[™T™\Ü”›İšY\Š™\Ü
+HOˆ›ŞYØ\›JÂˆ]›İšY\ˆBˆÜ˜]Nœ›İšY\œÙ]WÜ™\Ü
+
+œ™\Ü[™^˜XÚÙ[™[™Ú[™K™\ØÜš\Ü‹œ\J
+JNÂˆ]]]Ù]YH™XÛÜ™
+\›Z[˜[
+›İšY\‹œ™XÛÜ™
+K›Û™JNÂˆÙ]Yœ›İšY\—ÙXYÛ›ÜİXÈH›İšY\‹™XYÛ›ÜİXË›X\
+›Ş›™]ÊNÂˆÙ]Y˜]]Ü™YÚ[™Xİ[ÛˆH›İšY\‹˜]]Ü™YÚ[™Xİ[ÛÂˆÙ]Yœ›İšY\—ØÚXÚÙ\ˆH›İšY\‹˜ÚXÚÙ\ÂˆYˆ]ÛÛYJXØÛİ[[™ÊHH›İšY\‹˜XØÛİ[[™ÈÂˆ
+œÙ]Y˜XØÛİ[[™ÈHÚÊXØÛİ[[™ÊNÂˆBˆÙ]Y˜ÛÛ˜XİÜ™Y\Ø[H›İšY\‹˜ÛÛ˜XİÜ™Y\Ø[ÂˆX]Ú›İšY\‹˜Ûİ[\™^[\HÂˆÛÛYJÜ˜]Nœ›İšY\”›İšY\Ûİ[\™^[\N\ÜÚYÛ›Y[Ê›İ[™
+JHOˆÂˆÙ]Y˜[YWØÚXÚÈHÛÛYJ›İ[™
+BˆBˆÛÛYJÜ˜]Nœ›İšY\”›İšY\Ûİ[\™^[\NÛÛ˜Xİ
+›İ[™
+JHOˆÂˆÙ]Y˜ÛÛ˜XİØÚXÚÈHÛÛYJ›İ[™
+BˆBˆÛÛYJÜ˜]Nœ›İšY\”›İšY\Ûİ[\™^[\N“Z\ÛX]Ú
+›İ[™
+JHOˆÂˆÙ]Yš[\™˜XÙWÛZ\ÛX]ÚHÛÛYJ›İ[™
+BˆBˆÛÛYJÜ˜]Nœ›İšY\”›İšY\Ûİ[\™^[\N•[\ØX›J™X\ÛÛŠJHOˆÂˆÙ]Y[\ØX›WØÛİ[\™^[\HHÛÛYJ™X\ÛÛŠBˆBˆ›Û™HOˆßBˆBˆÙ]YˆJKˆ[™Ú[™T™\ÜÛÛ˜Xİ
+™\Ü
+HOˆ›ŞYØ\›JÂˆ]
+Ù]YÜ™XÛÜ™Ûİ[\™^[\KÜšYÚ[˜[Ü™Y\Ø[
+HH
+œ™\ÜÂˆ]]]Ù]YH™XÛÜ™
+\›Z[˜[
+Ù]YÜ™XÛÜ™
+K›Û™JNÂˆÙ]Y˜ÛÛ˜XİÜ™Y\Ø[HÜšYÚ[˜[Ü™Y\Ø[ÂˆÙ]Y˜ÛÛ˜XİØÚXÚÈHÛİ[\™^[\K›X\
+
+›İ[™Ú\™J_Ü[YÂˆ›İ[™ˆ›Ş›™]Ê›İ[™
+KˆÚ\™KˆJNÂˆÙ]YˆJKˆ[™Ú[™T™\Ü”›İØÛÛ
+›İØÛÛİXš™Xİ
+HOˆ˜[X›WØ\›JÂˆ]
+Ù]Y›İØÛÛ
+HH™]Z[—Û[Ù[Ü™XÛÜ™
+›İØÛÛ[™^˜XÚÙ[™^XÊBˆ›X\Ù\œŠ›İØÛÛÜ™][[Û—Ü™Y\Ø[
+OÎÂˆÚÎË[˜[^™T™Y\Ø[Š[˜[^™T™XÛÜ™Âˆ›İØÛÛØÚXÚÎˆÛÛYJ›İØÛÛ
+Kˆ›İØÛÛÜİXš™XİˆİXš™Xİ›X\
+İXš™Xİ
+œİXš™Xİ
+Kˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^\›Z[˜[
+Ù]Y
+JBˆJBˆJOËˆ[™Ú[™T™\Ü”İ]\İXØ[
+İ]\İXØ[İ]]
+HOˆ›ŞYØ\›JÂˆ]]]\›Z[˜[Ü™XÛÜ™BˆœÛÜ™\^NœÙ]Nœİ]\İXØ[İ\›Z[˜[Ü™XÛÜ™
+
+œİ]\İXØ[[™^˜XÚÙ[™
+NÂˆYˆ]ÛÛYJ˜[œÚ][ÛŠHHİ]]˜[œÚ][ÛˆÂˆ\›Z[˜[Ü™XÛÜ™H\›Z[˜[Ü™XÛÜ™Ú]Ø˜XÚÙ[™İ˜[œÚ][ÛŠ˜[œÚ][ÛŠNÂˆBˆYˆ]ÛÛYJ™\™Xİ
+HHİ]]™\™XİÂˆ\›Z[˜[Ü™XÛÜ™H\›Z[˜[Ü™XÛÜ™Ú]Ø˜XÚÙ[™İ™\™Xİ
+™\™Xİ
+NÂˆBˆ™XÛÜ™
+\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+K›Û™JBˆJKˆ[™Ú[™T™\Ü‘š[š]T™\^J™\Ü
+HOˆ˜[X›WØ\›JÂˆ\ÙHÜ˜]Nœ›İØÛÛØ[˜[\Ú\Î‘š[š]T™\^T™\ÜÂˆ]]]™\^YYH›Û™NÂˆ]]]›İØÛÛØÚXÚÈH›Û™NÂˆ]]]›İØÛÛÜİXš™XİH›Û™NÂˆ]]]š[š]WÜ™\^HH›Û™NÂˆ]Ù]YÜ™XÛÜ™HX]Ú
+œ™\ÜÂˆš[š]T™\^T™\Ü”™\^YY
+İ\ÊHOˆÂˆ™\^YYHÛÛYJİ\ÊNÂˆ\›Z[˜[™XÛÜ™œ›İ™YØWÜ™\^J[™^˜XÚÙ[™İ\ÊBˆBˆš[š]T™\^T™\Ü‘XÛ[™YÂˆØ]\ÙKˆÜÚ][Û‹ˆ]ˆ™[]YˆHOˆÂˆ]XÛ[™YH\›Z[˜[™XÛÜ™™XÛ[™YİÚ]
+ˆ[™^ˆ˜XÚÙ[™ˆ›ÛÙ”™Y\Ø[Ø]\ÙN’[˜[Y[œ]ˆXÛ[™PÛÙN‘œÛ
+œÛÙ›İ[™][ÛÛÙN’[˜[Y[[YR[œ]
+KˆØ][ÙĞÛÙN›™]Êš[˜[YÜ[[YWÚ[œ]‹Ø]\ÙJKˆ
+NÂˆ]]]]Z[ˆÙ\™WÚœÛÛ“X\İš[™ËÙ\™WÚœÛÛ•˜[YOˆHÜÚ][Û‚ˆ›X\
+ÜÚ][ÛŸ
+œÜÚ][Ûˆ‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJÜÚ][ÛŠJJBˆš[×Ú]\Š
+Bˆ˜ÚZ[Š]›X\
+]
+œ]‹×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJ]
+JJJBˆ˜ÛÛXİ
+
+NÂˆYˆ]ÛÛYJ
+›ÙK™[][ÛœÚ\
+JHH™[]YÂˆ]Z[š[œÙ\
+››ÙH‹š[Ê
+K›ÙKš[Ê
+JNÂˆ]Z[š[œÙ\
+œ™[][ÛœÚ\‹š[Ê
+K™[][ÛœÚ\š[Ê
+JNÂˆBˆYˆ]Z[š\×Ù[\J
+HÂˆXÛ[™YˆH[ÙHÂˆXÛ[™YÚ]ÙXYÛ›ÜİX×Ù]Z[
+]Z[
+BˆBˆBˆš[š]T™\^T™\ÜÛZ[J]]ÛZ[JHOˆÂˆYˆÛZ[Kœ™Y]Yš\×Û›Û™J
+HÂˆÛZ[K™]˜[X][ÛˆHX]ÚÛZ[K™]˜[X][ÛˆÂˆÚÊİ]ÛÛYJHOˆÂˆX]Úİ]ÛÛYKWÜÚ\™WÙ˜[Z[J^XË˜›İ[™Ê
+K^XË˜Z[\Š
+JHÂˆÚÊİ]ÛÛYJHOˆÚÊİ]ÛÛYJKˆ\œŠ
+ÜšYÚ[˜[˜Z[\™JJHOˆÂˆÛZ[K™]˜[X][ÛˆHÚÊÜšYÚ[˜[
+NÂˆ]™XÛÜ™H^XËœÜX›WÜİÜ
+˜Z[\™K˜ÛÛ™J
+K›Û™JK›ÚÊ
+NÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[‘š[š]T™\^T™][[ÛˆÂˆÜšYÚ[˜[ˆÛZ[Kˆ˜Z[\™Kˆ™XÛÜ™ˆJNÂˆBˆBˆBˆ\œŠ™Y\Ø[
+HOˆ\œŠ™Y\Ø[
+KˆNÂˆBˆ]\›Z[˜[HX]ÚÛZ[Kœ™Y]YZÙJ
+HÂˆÛÛYJ™Y]Y
+HOˆÂˆ]
+\›Z[˜[˜]]™JHBˆ™]Z[—Û[Ù[Ü™XÛÜ™
+™Y]Yœ™XÛÜ™[™^˜XÚÙ[™^XÊBˆ›X\Ù\œŠ›İØÛÛÜ™][[Û—Ü™Y\Ø[
+OÎÂˆ›İØÛÛØÚXÚÈHÛÛYJ˜]]™JNÂˆ›İØÛÛÜİXš™XİH™Y]YœİXš™XİÂˆ\›Z[˜[ˆBˆ›Û™HOˆÂˆYˆX]Ú\ÈJˆ	˜ÛZ[K™]˜[X][Û‹ˆÚÊœÛÙ]˜[[\Ü˜[•[\Ü˜[İ]ÛÛYN’ÛÊBˆ
+HÂˆ™\^YYHÛÛYJÛZ[Kœİ\ÊNÂˆBˆX]ÚÛZ[Wİ\›Z[˜[
+	˜ÛZ[K™]˜[X][Û‹[™^˜XÚÙ[™ÛZ[Kœİ\ÊHÂˆÚÊ\›Z[˜[
+HOˆ\›Z[˜[ˆ\œŠÛZ[U\›Z[˜[™Y\Ø[•[œ™]Z[™Y˜[Z[R[˜ÛÛ\]JHOˆÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[‘š[š]T™\^TÛİ\˜ÙT\ÙJÛZ[JJBˆBˆBˆBˆNÂˆš[š]WÜ™\^HHÛÛYJš[š]T™\^Q]Z[Âˆ]˜[X][ÛˆÛÛYJÛZ[K™]˜[X][ÛŠKˆ[™Yš[™YİÚ\™Nˆ›Û™Kˆ[™Yš[™YØØ]\ÙNˆ›Û™KˆJNÂˆ\›Z[˜[ˆBˆš[š]T™\^T™\Ü•[™Yš[™Yİ\È™Y]Y]HOˆÂˆ][™Yš[™YØØ]\ÙHBˆ™Y]Yˆœ™XÛÜ™ˆ˜Ûİ[\™^[\J
+Bˆ˜[™İ[Š›İ[™X]Ú	™›İ[™šÚ[™ÂˆÛİ[\™^[\RÚ[™•[™Yš[™Y]˜[X][ÛŠ]˜[X][ÛŠHOˆÂˆÛÛYJ]˜[X][Û‹˜Ø]\ÙK˜ÛÛ™J
+JBˆBˆÈOˆ›Û™KˆJNÂˆ]
+\›Z[˜[˜]]™JHBˆ™]Z[—Û[Ù[Ü™XÛÜ™
+™Y]Yœ™XÛÜ™[™^˜XÚÙ[™^XÊBˆ›X\Ù\œŠ›İØÛÛÜ™][[Û—Ü™Y\Ø[
+OÎÂˆ›İØÛÛØÚXÚÈHÛÛYJ˜]]™JNÂˆ›İØÛÛÜİXš™XİH™Y]YœİXš™XİÂˆš[š]WÜ™\^HHÛÛYJš[š]T™\^Q]Z[Âˆ]˜[X][Ûˆ›Û™Kˆ[™Yš[™YİÚ\™NˆÛÛYJ]
+Kˆ[™Yš[™YØØ]\ÙKˆJNÂˆ\›Z[˜[ˆBˆNÂˆÚÎË[˜[^™T™Y\Ø[Š[˜[^™T™XÛÜ™Âˆ™\^YYÜİ\Îˆ™\^YYˆ›İØÛÛØÚXÚËˆ›İØÛÛÜİXš™Xİˆš[š]WÜ™\^Nˆš[š]WÜ™\^K›X\
+›Ş›™]ÊKˆ‹œ™XÛÜ™
+\›Z[˜[
+Ù]YÜ™XÛÜ™
+K›Û™JBˆJBˆJOËˆ[™Ú[™T™\Ü‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJ™\Ü
+BˆYˆ™\Ü›İ]]š\×ÜÛÛYJ
+H	‰ˆ™\ÜœÚ\™YÜ™XÛÜ™[™×Ûİ]]š\×ÜÛÛYJ
+HO‚ˆÂˆ]œ›ÚÙ[ˆHØ][ÙĞÛÙN›™]Êœ[[YWÚ[˜\šX[‹™\İX›\ÚYZ[˜\šX[Xœ›ÚÙ[ˆŠNÂˆ]˜Z[YH\›Z[˜[
+\›Z[˜[™XÛÜ™™˜Z[YİÚ]
+[™^˜XÚÙ[™œ›ÚÙ[ŠJNÂˆ™]\›ˆÚÊ™XÛÜ™
+˜Z[Y›Û™JJNÂˆBˆ[™Ú[™T™\Ü‘ÛØ˜[ÛÛ™›Ü›X[˜ÙJ™\Ü
+HOˆ›ŞYØ\›J[˜[^™T™XÛÜ™Âˆ™XÛÜ™[™×ÛİÛ™\ˆ™\Üœ™XÛÜ™[™×ÛİÛ™\‹›X\
+›Ş›™]ÊKˆÚ\™YÜ™XÛÜ™[™×Ûİ]]ˆ™\ÜœÚ\™YÜ™XÛÜ™[™×Ûİ]]ˆ›İØÛÛØÛÛ™›Ü›X[˜ÙNˆ™\Ü›İ]]›X\
+›Ş›™]ÊKˆ›İØÛÛØÛÛ™›Ü›X[˜ÙWØÛİ[\™^[\Nˆ™\Ü˜Ûİ[\™^[\Kˆ‹œ™XÛÜ™
+\›Z[˜[
+™\Ü\›Z[˜[
+K›Û™JBˆJKˆ[™Ú[™T™\Ü‘š[š]R\\Š™\Ü
+HOˆ›ŞYØ\›J[˜[^™T™XÛÜ™Âˆš[š]WÚ\\—ØÛİ[\™^[\Nˆ™\Ü˜Ûİ[\™^[\Kˆš[š]WÚ\\—ØÚXÚÙYˆ™\Ü˜ÚXÚÙYˆ‹œ™XÛÜ™
+\›Z[˜[
+™\Ü\›Z[˜[
+K›Û™JBˆJKˆ[™Ú[™T™\Ü‘^Xİ
+^Xİ
+HOˆ˜[X›WØ\›JÂˆ]™YÚ[Û—ØØ]\ÙHHX]Ú^Xİ˜\×Ü™YŠ
+HÂˆ^Xİ‘^Xİ™\Ü”Ù]Y
+İÜ
+HOˆİÜœ™YÚ[Û—ØØ]\ÙJ
+KˆÈOˆ›Û™KˆNÂˆ]
+Ù]YÜ™XÛÜ™]šY[˜ÙKÛİ[\™^[\JHH^XİœÙ]J[™^˜XÚÙ[™^XÊOÎÂˆ]]]Ù]YH™XÛÜ™
+\›Z[˜[
+Ù]YÜ™XÛÜ™
+K›Û™JNÂˆÙ]Yœ™YÚ[Û—ØØ]\ÙHH™YÚ[Û—ØØ]\ÙNÂˆÙ]Y™^XİÜ›Ø˜Xš[\İXÈH]šY[˜ÙNÂˆX]ÚÛİ[\™^[\HÂˆÛÛYJ^Xİ”Ü[YÚ]™\ÜÎ”™\^YYÂˆ›İ[™ˆÚ\™Kˆİ]]ˆJHOˆÂˆÙ]Y˜˜XÚÙ[™ØÛİ[\™^[\HHİ]]ÂˆÙ]Yœ›Ø˜Xš[\İX×ØÛİ[\™^[\HHÛÛYJÜ[YÈ›İ[™Ú\™HJNÂˆBˆÛÛYJ^Xİ”Ü[YÚ]™\ÜÎ•[˜ÚXÚÙYÂˆ›İ[™ˆÚ\™Kˆİ]]ˆJHOˆÂˆÙ]Y˜˜XÚÙ[™ØÛİ[\™^[\HHİ]]ÂˆÙ]Y[˜ÚXÚÙYÜ›Ø˜Xš[\İX×ØÛİ[\™^[\HBˆÛÛYJÜ[YÈ›İ[™Ú\™HJNÂˆBˆ›Û™HOˆßBˆBˆÚÎË[˜[^™T™Y\Ø[ŠÙ]Y
+BˆJOËˆ[™Ú[™T™\ÜÛÜÙY›Ü›J™\Ü
+HOˆ›ŞYØ\›JÂˆ]ØÚY[WÚ][NÛÜÙY›Ü›T™\ÜÂˆ\›Z[˜[ˆÙ]Yİ\›Z[˜[ˆİ]ÛÛYKˆZ\ÜËˆHH
+œ™\ÜÂˆ]Ù][Y[H\›Z[˜[
+Ù]Yİ\›Z[˜[
+NÂˆ[˜[^™T™XÛÜ™ÂˆÛÜÙYÙ›Ü›NˆÛÛYJ›Ş›™]Êİ]ÛÛYJJKˆØÚY[WÛZ\ÜÎˆZ\ÜË›X\
+›Ş›™]ÊKˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^Ù][Y[
+BˆBˆJKˆ[™Ú[™T™\Ü’XœšYØœÙ\˜][ÛŠ˜[YJHOˆ›ŞYØ\›JÂˆ]˜]]™HHYˆX]Ú\ÈJˆ˜[YK›˜]]™Wİ˜[YJ
+Kˆ\›Z[˜[˜[YN”›İ™YÈ‹ˆH\›Z[˜[˜[YN”™Y]Yˆ
+HÂˆ\›Z[˜[™XÛÜ™™˜Z[Y
+[™^˜XÚÙ[™
+BˆH[ÙHÂˆ\›Z[˜[™XÛÜ™™œ›ÛWÛ›Ûœ™Y][™×İ˜[YJ[™^˜XÚÙ[™˜ÛÛ™J
+K˜[YJBˆ[Ü˜\ÛÜ—Ù[ÙJß\›Z[˜[™XÛÜ™™˜Z[Y
+[™^˜XÚÙ[™
+JBˆNÂˆ[˜[^™T™XÛÜ™›ÙŠ[™^\›Z[˜[
+˜]]™JJBˆJKˆ[™Ú[™T™\Ü’XœšY
+™\Ü
+HOˆ›ŞYØ\›JÂˆ]XœšYÚ][N’XœšY™\ÜÂˆ\›Z[˜[ˆ˜]]™Wİ\›Z[˜[ˆÛİ[\™^[\KˆÚ\™KˆÙ\YšXØ]Kˆ\ØYÜ™Y[Y[ˆHH
+œ™\ÜÂˆ]Ù][Y[H\›Z[˜[
+˜]]™Wİ\›Z[˜[
+NÂˆ[˜[^™T™XÛÜ™ÂˆXœšYØÛİ[\™^[\NˆÛİ[\™^[\K›X\
+›İ[™Ü[YÈ›İ[™Ú\™HJKˆXœšYØÙ\YšXØ]NˆÙ\YšXØ]KˆXœšYÙ\ØYÜ™Y[Y[ˆ\ØYÜ™Y[Y[ˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^Ù][Y[
+BˆBˆJKˆ[™Ú[™T™\Ü•\ÚÔ›ÙXİ
+™\Ü›ÛÙ—İ˜[YJHOˆÂˆ›ŞYØ\›JÙ]WÙœ˜[Y\Î\Ú×Ü›ÙXİ
+[™^˜XÚÙ[™™\Ü›ÛÙ—İ˜[YJJBˆBˆ[™Ú[™T™\Ü”İ]QÜ˜\
+]]Ü˜\
+HOˆ˜[X›WØ\›JÂˆ]\›Z[˜[Ü™XÛÜ™HX]Ú\›Z[˜[™XÛÜ™›Ù—Üİ]WÙÜ˜\
+ˆ[™^ˆ˜XÚÙ[™ˆÜ˜\œ™XÛÜ™ˆ^XË˜›İ[™Ê
+Kˆ^XË˜Z[\Š
+Kˆ
+HÂˆÚÊ
+\›Z[˜[Ü™XÛÜ™ÜšYÚ[˜[
+JHOˆÂˆÜ˜\œ™XÛÜ™HÜšYÚ[˜[Âˆ\›Z[˜[Ü™XÛÜ™ˆBˆ\œŠÜšYÚ[˜[
+HOˆÂˆ]
+ÜšYÚ[˜[˜Z[\™JHH
+›ÜšYÚ[˜[ÂˆÜ˜\œ™XÛÜ™HÜšYÚ[˜[Âˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[‘Ü˜\˜[YT™][[ÛˆÂˆÜšYÚ[˜[ˆÜ˜\ˆ˜Z[\™KˆJNÂˆBˆNÂˆÚÎË[˜[^™T™Y\Ø[Š[˜[^™T™XÛÜ™Âˆİ]WÙÜ˜\ˆÛÛYJÜ˜\
+Kˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+JBˆJBˆJOËˆ[™Ú[™T™\Ü–›Û™J›Û™K›Û™WÛİ™\‹İ]]
+HOˆ˜[X›WØ\›JÂˆ]
+›Û™K\›Z[˜[Ü™XÛÜ™
+HH›Û™Bˆœ™]Z[—İ\›Z[˜[
+[™^˜XÚÙ[™^XË˜›İ[™Ê
+K^XË˜Z[\Š
+JBˆ›X\Ù\œŠ
+ÜšYÚ[˜[˜Z[\™J_[˜[^™T™Y\Ø[–›Û™U˜[YT™][[ÛˆÂˆÜšYÚ[˜[ˆ˜Z[\™KˆJOÎÂˆ]Ù][Y[H\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+NÂˆÚÎË[˜[^™T™Y\Ø[Š[˜[^™T™XÛÜ™Âˆ›Û™WØÚXÚÎˆÛÛYJ›Û™JKˆİ™\—Ü™Y™\™[˜ÙNˆ›Û™WÛİ™\‹ˆ˜XÚÙ[™ØÛİ[\™^[\Nˆİ]]ˆ‹[˜[^™T™XÛÜ™›ÙŠ[™^Ù][Y[
+BˆJBˆJOËˆËÈÙY\HÜ\˜][Û‹XÛÛ˜Xİ\ÜÜÚ][ÛˆÙ™ˆH™Y\Ø[œ˜[YN‚ˆËÈ]œ˜[YH[ÛÈÛÈ[\Ü˜\šY\È›Üˆ[œ™[]Y™Y\Ø[˜\šX[Ë‚ˆ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[“Ü\˜][ÛÛÛ˜Xİ™\]Z\™\Ğ›İ[™Âˆš[š]WØ›İ[™Ø]˜Z[X›Kˆ˜[YKˆJHOˆ›ŞYØ\›JÂˆYˆš[š]WØ›İ[™Ø]˜Z[X›HÂˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™”™\]Z\™\Ğ›İ[™ˆ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êœ™\]Z\™\×Ø›İ[™‹œ™\]Z\™\ËX›İ[™ŠKˆ^[ØYˆ˜[YK›X\ÛÜŠ^[ØY“›Û™K˜[Y_Âˆ^[ØY“Ü\˜][ÛÛÛ˜Xİ›İ[™Âˆ˜[YKˆİYÙÙ\İYİ\Nˆ’[ÛËWH‹ˆBˆJKˆKˆ˜XÚÙ[™ˆ
+BˆH[ÙHÂˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™•[œİ\ÜYˆ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Ê[œİ\ÜYÜ›Ú™Xİ[Ûˆ‹[˜›İ[™YY^[ŠKˆ^[ØYˆ^[ØY•[˜›İ[™YÂˆÚ[™ˆØ[™Y]Nˆ˜XÚÙ[™˜ÛÛ™J
+Kˆ[Ù\Îˆ[™Ú[™K›[Ù\ÊÚ[™
+Kˆ›İ[™ˆ›Û™KˆÜ\˜][Û—ØÛÛ˜XİØ›İ[™ˆ˜[YK›X\
+˜[Y_
+˜[YK’[ÛËWHŠJKˆKˆKˆ˜XÚÙ[™ˆ
+BˆBˆJKˆ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[
+HOˆ˜[X›WØ\›JÂˆÚÎË[˜[^™T™Y\Ø[ŠX]Ú™Y\Ø[Âˆ™Y\Ø[‘XÛ[™Y
+Ø]\ÙKÛÙKXYÛ›ÜİXÊHOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™™XÛ[™YİÚ]
+[™^˜XÚÙ[™Ø]\ÙKÛÙKXYÛ›ÜİXÊBˆJKˆ›Û™Kˆ
+Kˆ™Y\Ø[‘XÛ[™YÚ]]Z[
+Ø]\ÙKÛÙKXYÛ›ÜİXË]Z[
+HOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™™XÛ[™YİÚ]
+[™^˜XÚÙ[™Ø]\ÙKÛÙKXYÛ›ÜİXÊBˆÚ]ÙXYÛ›ÜİX×Ù]Z[
+
+™]Z[
+BˆJKˆ›Û™Kˆ
+KˆÖØÙ™Ê\İ
+WBˆ™Y\Ø[‘XÛ[™YÚ]YZ\ÜÚ[Û‘XYÛ›ÜİXÊˆØ]\ÙKˆÛÙKˆXYÛ›ÜİXËˆ]Z[ˆ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXËˆ
+HOˆ[˜[^™T™XÛÜ™Âˆ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXÎˆÛÛYJ][WØYZ\ÜÚ[Û—ÙXYÛ›ÜİXÊKˆ‹[˜[^™T™XÛÜ™›ÙŠˆ[™^ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™™XÛ[™YİÚ]
+[™^˜XÚÙ[™Ø]\ÙKÛÙKXYÛ›ÜİXÊBˆÚ]ÙXYÛ›ÜİX×Ù]Z[
+
+™]Z[
+BˆJKˆ
+BˆKˆ™Y\Ø[’Y[]J\œ›ÜŠHOˆÙ]WÙœ˜[Y\ÎšY[]WÜ™Y\Ø[
+[™^˜XÚÙ[™\œ›ÜŠKˆ™Y\Ø[‘XÛ[™YÚ]İ]ÛÛYQXYÛ›ÜİXÊØ]\ÙKÛÙKØ][ÙËXYÛ›ÜİXÊHOˆÂˆËÈ”‹LÌ‰ÜÈ[œ]]\ÈHÚ[\ˆÚ][ˆHØİ[Y[‚ˆËÈÛ›HH˜]]™HØİ[Y[Øİ\ÈØ\œšY\ÈHØ[\‰ÜÈš[K‚ˆ]]]]Z[HÙ\™WÚœÛÛ“X\›™]Ê
+NÂˆYˆ]ÛÛYJœÛÜ™\^N“İ]ÛÛYSØİ\Î‘Øİ[Y[ÈÚ[\‹‹ˆJHBˆXYÛ›ÜİXË›Øİ\Ê
+BˆÂˆ]Z[š[œÙ\
+ˆœ]‹×ÛİÛ™Y
+
+KˆÙ\™WÚœÛÛ•˜[YN”İš[™ÊÚ[\‹˜ÛÛ™J
+JKˆ
+NÂˆBˆ]]]™XÛÜ™H™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™™XÛ[™YİÚ]
+[™^˜XÚÙ[™Ø]\ÙKÛÙKØ][ÙÊBˆÚ]ÙXYÛ›ÜİX×Ù]Z[
+]Z[
+BˆJKˆ›Û™Kˆ
+NÂˆ™XÛÜ™š][WÙXYÛ›ÜİXÜËœ\Ú
+
+™XYÛ›ÜİXÊNÂˆ™XÛÜ™ˆBˆ™Y\Ø[”™XÛÜ™[™Ê\œ›ÜŠHOˆ
+™˜[X›WØ\›JÂˆ\ÙHš[[Y[ÜÙ[X[X×İ˜[YN˜Ø][ÙÎØ][ÙĞÛÙYÂˆ]™Yš^ÜİÜHX]Ú\œ›Ü‹›˜]]™WÜ™Yš^
+
+HÂˆÛÛYJœÛÜ™\^N“˜]]™T›İØÛÛ™Yš^™Y\Ø[”İÜYÈİÜ‹ˆJHOˆÂˆÛÛYJˆ^XËœÜX›WÜİÜ
+İÜ˜ÛÛ™J
+K›Û™JBˆ›X\Ù\œŠ˜Z[\™_[˜[^™T™Y\Ø[”™XÛÜ™[™ÔİÜ
+˜Z[\™KŒ
+JOËˆ
+BˆBˆÛÛYJœÛÜ™\^N“˜]]™T›İØÛÛ™Yš^™Y\Ø[”™XÛÜ™YİÜ
+İÜ
+JHOˆÂˆÛÛYJİÜ˜ÛÛ™J
+JBˆBˆÈOˆ›Û™KˆNÂˆ]\›Z[˜[Ü™XÛÜ™HX]Ú
+ˆ™Yš^ÜİÜˆ\œ›Ü‹›˜]]™WÚ›Ú[Š
+K˜[™İ[Š˜Z[\™_˜Z[\™K›[Z]
+
+JKˆ
+HÂˆ
+ÛÛYJİÜ
+KÊHOˆ\›Z[˜[™XÛÜ™š[˜ÛÛ\]Jˆ[™^ˆ˜XÚÙ[™ˆ[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜKˆ
+Kˆ
+›Û™KÛÛYJ[Z]
+JHOˆÂˆ]]Z[H[Z]ˆ˜Ø][Ù×ÙšY[Ê
+Bˆ[Ü˜\ÛÜ—ÙY˜][
+
+Bˆš[×Ú]\Š
+Bˆ›X\
+
+˜[YK˜[YJ_
+˜[YK×ÛİÛ™Y
+
+KÙ\™WÚœÛÛšœÛÛˆJ˜[YJJJBˆ˜ÛÛXİ
+
+NÂˆ\›Z[˜[™XÛÜ™™XÛ[™YİÚ]
+ˆ[™^ˆ˜XÚÙ[™ˆ›ÛÙ”™Y\Ø[Ø]\ÙN”™Y\ÙYˆXÛ[™PÛÙN‘œÛ
+œÛÙ›İ[™][ÛÛÙN”İYÙS[Z]^ÙYYY
+Kˆ[Z]˜Ø][Ù×ØÛÙJ
+Kˆ
+BˆÚ]ÙXYÛ›ÜİX×Ù]Z[
+]Z[
+BˆBˆ
+›Û™K›Û™JHOˆ\›Z[˜[™XÛÜ™™˜Z[YİÚ]
+ˆ[™^ˆ˜XÚÙ[™ˆØ][ÙĞÛÙN›™]Êœ[[YWÚ[˜\šX[‹™\İX›\ÚYZ[˜\šX[Xœ›ÚÙ[ˆŠKˆ
+KˆNÂˆ]]]Ù]YH™XÛÜ™
+\›Z[˜[
+\›Z[˜[Ü™XÛÜ™
+K›Û™JNÂˆÙ]Yœ™XÛÜ™[™×Ü™Y\Ø[HÛÛYJ\œ›ÜŠNÂˆÚÊÙ]Y
+BˆJOËˆ™Y\Ø[”™Y™\™[˜ÙSİ]]
+\œ›ÜŠHOˆÂˆÙ]WÜ™Y™\™[˜ÙWÛİ]]Ù\œ›ÜŠ[™^˜XÚÙ[™\œ›ÜŠBˆBˆ™Y\Ø[•\ÚÔ™\^J\œ›ÜŠHOˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[•\ÚÔ™\^J\œ›ÜŠJKˆ™Y\Ø[•\ÚĞÛİ[\™^[\UÚ\™J\œ›ÜŠHOˆÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[•\ÚĞÛİ[\™^[\UÚ\™J\œ›ÜŠJBˆBˆ™Y\Ø[”™\^SX]\šX[^˜][ÛŠÜšYÚ[˜[
+HOˆÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[”™\^SX]\šX[^˜][ÛŠÜšYÚ[˜[
+JBˆBˆ™Y\Ø[’[˜ÛÛ\]JØ]\ÙJHOˆ™XÛÜ™
+ˆ\›Z[˜[ØJ\›Z[˜[™XÛÜ™š[˜ÛÛ\]J[™^˜XÚÙ[™Ø]\ÙJJKˆ›Û™Kˆ
+Kˆ™Y\Ø[’Ù\›™[İÜ
+İÜ
+HOˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[•˜[YRÙ\›™[İÜ
+İÜ
+JKˆ™Y\Ø[[ØØ][ÛˆÂˆ™\]Y\İYˆØØ][Û‹ˆHOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™˜[ØØ][Û—Ù˜Z[YİÚ]ÛØØ][ÛŠˆ[™^ˆ˜XÚÙ[™ˆ™\]Y\İYˆØØ][Û‹˜\×Ü™YŠ
+Kˆ
+BˆJKˆ›Û™Kˆ
+Kˆ™Y\Ø[“˜]]™Q^XİZ[
+\ÜİYJHOˆX]Ú\ÜİYK˜[ØØ][ÛŠ
+HÂˆÛÛYJ
+™\]Y\İYØØ][ÛŠJHOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™˜[ØØ][Û—Ù˜Z[YİÚ]ÛØØ][ÛŠˆ[™^˜XÚÙ[™™\]Y\İYØØ][Û‹ˆ
+BˆJKˆ›Û™Kˆ
+Kˆ›Û™HOˆ™XÛÜ™
+ˆ\›Z[˜[ØJ\›Z[˜[™XÛÜ™™˜Z[YİÚ]
+[™^˜XÚÙ[™][\Î”“ÒÑSŠJKˆ›Û™Kˆ
+KˆKˆ™Y\Ø[‘Ü˜\İÜ™][[ÛˆÈÜšYÚ[˜[˜Z[\™HHOˆÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[‘Ü˜\İÜ™][[ÛˆÈÜšYÚ[˜[˜Z[\™HJNÂˆBˆ™Y\Ø[“˜]]™QÜ˜\ÛÛœİXİ[ÛˆÂˆÜšYÚ[˜[ˆÛÜšYÚ[˜[ˆİÜˆHOˆÙ]Jˆ[™^ˆÚ[™ˆ[™Ú[™Kˆ[™Ú[™T™\Ü”™Y\ÙY
+][\Î›˜]]™WØÛÛœİXİ[ÛŠİÜ
+JKˆİ]]ØYZ\ÜÚ[Û‹ˆ^XËˆ
+OËˆ™Y\Ø[“˜]]™QÜ˜\[ØØ][ÛˆÂˆÛÜšYÚ[˜[ˆËˆ™XÛÜ™ˆ[ØØ][Û‹ˆBˆ™Y\Ø[“˜]]™T™\^P[ØØ][ÛŠ[ØØ][ÛŠHOˆÂˆ]™Y\Ø[HØİ[Y[™Y™™XİÙXÚ\Ú[Û˜[ØØ][Û—Ü™Y\Ø[
+	˜[ØØ][ÛŠNÂˆÙ]Jˆ[™^ˆÚ[™ˆ[™Ú[™Kˆ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[
+Kˆİ]]ØYZ\ÜÚ[Û‹ˆ^XËˆ
+OÂˆBˆ™Y\Ø[“˜]]™T›ÙXİ
+ÜšYÚ[˜[
+HOˆÂˆ]™Y\Ø[HX]ÚÜšYÚ[˜[ÂˆœÛÜ™\^N”›ÙXİÛÜİ\™T™Y\Ø[“˜]]™PÛÛœİXİ[ÛŠİÜ
+HOˆÂˆ][\Î›˜]]™WØÛÛœİXİ[ÛŠİÜ
+BˆBˆœÛÜ™\^N”›ÙXİÛÜİ\™T™Y\Ø[YZ\ÜÚ[ÛŠ˜Z[\™JHOˆX]Ú˜Z[\™Bˆ˜\×Ü™YŠ
+BˆÂˆYZ\ÜÚ[Û‘˜Z[\™N”™Y\ÙY
+™XÛÜ™
+BˆYZ\ÜÚ[Û‘˜Z[\™N’[˜ÛÛ\]J™XÛÜ™
+HOˆÂˆØİ[Y[™Y™™XİÙXÚ\Ú[Û˜[ØØ][Û—Ü™Y\Ø[
+™XÛÜ™
+BˆBˆYZ\ÜÚ[Û‘˜Z[\™N‘˜][
+˜][
+HOˆ™Y\Ø[‘˜Z[Y
+˜][˜Ø][Ù×ØÛÙJ
+JKˆYZ\ÜÚ[Û‘˜Z[\™N”İÜY
+İÜ
+HOˆÂˆ][\ÎšÙ\›™[ÜİÜÜ™Y\Ø[
+İÜ˜ÛÛ™J
+JBˆBˆYZ\ÜÚ[Û‘˜Z[\™N”™XÛÜ™Y
+™XÛÜ™
+HOˆÂˆ][\ÎšÙ\›™[ÜİÜÜ™Y\Ø[
+™XÛÜ™
+BˆBˆKˆÈOˆ™Y\Ø[‘˜Z[Y
+][\Î”“ÒÑSŠKˆNÂˆÙ]Jˆ[™^ˆÚ[™ˆ[™Ú[™Kˆ[™Ú[™T™\Ü”™Y\ÙY
+™Y\Ø[
+Kˆİ]]ØYZ\ÜÚ[Û‹ˆ^XËˆ
+OÂˆBˆ™Y\Ø[“˜]]™Tİ]\İXØ[
+\ÜİYJHOˆX]Ú\ÜİYK˜[ØØ][ÛŠ
+HÂˆÛÛYJ
+™\]Y\İYØØ][ÛŠJHOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™˜[ØØ][Û—Ù˜Z[YİÚ]ÛØØ][ÛŠˆ[™^˜XÚÙ[™™\]Y\İYØØ][Û‹ˆ
+BˆJKˆ›Û™Kˆ
+Kˆ›Û™HOˆ™XÛÜ™
+ˆ\›Z[˜[ØJ\›Z[˜[™XÛÜ™™˜Z[YİÚ]
+[™^˜XÚÙ[™][\Î”“ÒÑSŠJKˆ›Û™Kˆ
+KˆKˆ™Y\Ø[‘˜Z[Y
+ÛÙJHOˆ™XÛÜ™
+ˆ\›Z[˜[ØJ\›Z[˜[™XÛÜ™™˜Z[YİÚ]
+[™^˜XÚÙ[™ÛÙJJKˆ›Û™Kˆ
+Kˆ™Y\Ø[”Ü[İÜ˜YÙJØ]\ÙJHOˆ™XÛÜ™
+ˆ\›Z[˜[ØJ\›Z[˜[™XÛÜ™œÜ[ÜİÜ˜YÙWÙ˜Z[Y
+[™^˜XÚÙ[™Ø]\ÙJJKˆ›Û™Kˆ
+Kˆ™Y\Ø[‘˜Z[YÚ]]Z[
+ÛÙK]Z[
+HOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™™˜Z[YİÚ]
+[™^˜XÚÙ[™ÛÙJBˆÚ]ÙXYÛ›ÜİX×Ù]Z[
+
+™]Z[
+BˆJKˆ›Û™Kˆ
+Kˆ™Y\Ø[•[œİ\ÜYÛÛœİXİ
+]]]Z[
+HOˆÂˆËÈ”ÜXÈ”‹LÌˆH›İšY\ˆÚÜÙHÛ\ÜÈ^ÛY\ÈHÛÛœİXİˆËÈİ[™ÈÚ\™HH›Ùš[HÛİ[‚ˆ]Z[š[œÙ\
+˜˜XÚÙ[™‹×ÛİÛ™Y
+
+K˜XÚÙ[™˜\×ÜİŠ
+Kš[Ê
+JNÂˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™šXœšYİ[œİ\ÜYØÛÛœİXİ
+[™^˜XÚÙ[™
+™]Z[
+BˆJKˆ›Û™Kˆ
+BˆBˆ™Y\Ø[•[œİ\ÜY
+ÛÙJHOˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™•[œİ\ÜYˆ\ÜÜÚ][Û‘XYÛ›ÜİXÎ›™]ÊÛÙJKˆ˜XÚÙ[™ˆ
+Kˆ™Y\Ø[’[˜[Y™\]Y\İ
+ÛÙJHOˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İˆ\ÜÜÚ][Û‘XYÛ›ÜİXÎ›™]ÊÛÙJKˆ˜XÚÙ[™ˆ
+Kˆ™Y\Ø[•[œİ\ÜYÚ]]Z[
+ÛÙK]]]Z[
+HOˆÂˆËÈ”Ó”‹LH‘[™Ú[™H™Y\Ø[ÈˆH™XÛÜ™˜[Y\ÈH[™Ú[™H]ˆËÈXÚYYH™Y\Ø[\ÈH]Z[[\ÜÈ[œİ\ÜYÙ\Ë‚ˆËÈ[ˆ[™Ú[™K\Ù]˜XÚÙ[™Y[X™\ˆ
+”ÜXÈ”‹LÌˆ˜[Y\ÈH›İšY\ˆ]ˆËÈ^ÛY\ÈHÛÛœİXİ
+H\ÈÙ\ÈH™XÛÜ™šY[˜[Y\ÈH[™Ú[™K‚ˆ]Z[ˆ™[J˜˜XÚÙ[™‹×ÛİÛ™Y
+
+JBˆ›Ü—Ú[œÙ\İÚ]
+˜XÚÙ[™˜\×ÜİŠ
+Kš[Ê
+JNÂˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™™\ÜÜÚ][Û—İ[œİ\ÜYØJˆ[™^ˆÛÛYJ˜XÚÙ[™
+KˆÛÙKˆ
+™]Z[ˆ
+BˆJKˆ›Û™Kˆ
+BˆBˆ™Y\Ø[•[˜]˜Z[X›Q[Z\ÜÚ[ÛŠ™Y\Ø[
+HOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆØİ[Y[[˜]˜Z[X›WÙÜ˜\İ\›Z[˜[
+ˆ[™^ˆ	‘Ü˜\[˜]˜Z[X›N‘[Z]™Y\ÙY
+™Y\Ø[
+Kˆ
+BˆJKˆ›Û™Kˆ
+Kˆ™Y\Ø[”™\^R[œ]]\Ê^ÙYYY
+HOˆ™XÛÜ™
+ˆ\›Z[˜[ØJÂˆ\›Z[˜[™XÛÜ™™\ÜÜÚ][Û—İ[˜]˜Z[X›WÙÜ˜\
+ˆ[™^ˆœÛÙ›İ[™][ÛÛÙN”İYÙS[Z]^ÙYYYˆš[[Y[ÜÙ[X[X×İ˜[YN˜Ø][ÙÎØ][ÙĞÛÙY˜Ø][Ù×ØÛÙJ	™^ÙYYY
+KˆØİ[Y[›[Z]Ù]Z[
+ˆ^ÙYYY×Üİš[™Ê
+Kˆš[[Y[ÜÙ[X[X×İ˜[YN˜Ø][ÙÎØ][ÙĞÛÙY˜Ø][Ù×ÙšY[Êˆ	™^ÙYYYˆ
+Kˆ
+Kˆ
+BˆJKˆ›Û™Kˆ
+Kˆ™Y\Ø[“›İ[Z]YOˆÂˆ]XYÛ›ÜİXÈH\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êˆ[œİ\ÜYÜ›Ú™Xİ[Ûˆ‹ˆ[œİ\ÜY\™\]Y\İYXØ\Xš[]H‹ˆ
+Kˆ^[ØYˆ^[ØY“›İ[Z]YÂˆÚ[™ˆ˜XÚÙ[™ˆ˜XÚÙ[™˜ÛÛ™J
+KˆKˆNÂˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™•[œİ\ÜYXYÛ›ÜİXË˜XÚÙ[™
+BˆBˆ™Y\Ø[’[˜[YÜ[Û•˜[YHÈÜ[Û‹˜[YHHOˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İˆ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êš[˜[YØØ\Xš[]H‹š[˜[Y[Ü[Û‹]˜[YHŠKˆ^[ØYˆ^[ØY“Ü[Û•˜[YHÂˆ™\]Y\İÚ[™^ˆ[™^ˆ˜XÚÙ[™ˆ˜XÚÙ[™˜ÛÛ™J
+KˆÜ[Û‹ˆ˜[YKˆKˆKˆ˜XÚÙ[™ˆ
+Kˆ™Y\Ø[“›İİ]\İXØ[Oˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™’[˜[Y™\]Y\İˆ\ÜÜÚ][Û‘XYÛ›ÜİXÎ›™]ÊØ][ÙĞÛÙN›™]Êˆš[˜[YØØ\Xš[]H‹ˆ››İ\İ]\İXØ[‹ˆ
+JKˆ˜XÚÙ[™ˆ
+Kˆ™Y\Ø[•[˜›İ[™›İØÛÛØ\XÚ]Y\ÊØ\XÚ]Y\ÊHOˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™”™\]Z\™\Ğ›İ[™ˆ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êœ™\]Z\™\×Ø›İ[™‹œ™\]Z\™\ËX›İ[™ŠKˆ^[ØYˆ^[ØY•[˜›İ[™›İØÛÛØ\XÚ]Y\ÊØ\XÚ]Y\ÊKˆKˆ˜XÚÙ[™ˆ
+Kˆ™Y\Ø[”›İØÛÛ™\]Z\™\Ğ›İ[™
+›İ[™
+HOˆÂˆ]XYÛ›ÜİXÈH\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Ê[œİ\ÜYÜ›Ú™Xİ[Ûˆ‹[˜›İ[™YY^[ŠKˆ^[ØYˆ^[ØY•[˜›İ[™YÂˆÚ[™ˆØ[™Y]Nˆ˜XÚÙ[™˜ÛÛ™J
+Kˆ[Ù\Îˆ[™Ú[™K›[Ù\ÊÚ[™
+Kˆ›İ[™ˆÛÛYJ›İ[™
+KˆÜ\˜][Û—ØÛÛ˜XİØ›İ[™ˆ›Û™KˆKˆNÂˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™•[œİ\ÜYXYÛ›ÜİXË˜XÚÙ[™
+BˆBˆ™Y\Ø[“Ü\˜][ÛÛÛ˜Xİ™\]Z\™\Ğ›İ[™È‹ˆHOˆÂˆ[œ™XXÚX›HJ›Ü\˜][Û‹XÛÛ˜Xİ›İ[™\ÜÜÚ][ÛœÈ]™HZ\ˆİÛˆœ˜[YHŠBˆBˆ™Y\Ø[”™\]Z\™\Ğ›İ[™OˆÂˆ]XYÛ›ÜİXÈH\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Ê[œİ\ÜYÜ›Ú™Xİ[Ûˆ‹[˜›İ[™YY^[ŠKˆ^[ØYˆ^[ØY•[˜›İ[™YÂˆÚ[™ˆØ[™Y]Nˆ˜XÚÙ[™˜ÛÛ™J
+Kˆ[Ù\Îˆ[™Ú[™K›[Ù\ÊÚ[™
+Kˆ›İ[™ˆ›Û™KˆÜ\˜][Û—ØÛÛ˜XİØ›İ[™ˆ›Û™KˆKˆNÂˆ\ÜÜÙY
+\ÜÜÚ][Û’Ú[™•[œİ\ÜYXYÛ›ÜİXË˜XÚÙ[™
+BˆBˆ™Y\Ø[”™\]Z\™\Ñš[š]R\\›İ[™È›İ[™›İ[™HOˆ\ÜÜÙY
+ˆ\ÜÜÚ][Û’Ú[™”™\]Z\™\Ğ›İ[™ˆ\ÜÜÚ][Û‘XYÛ›ÜİXÈÂˆÛÙNˆØ][ÙĞÛÙN›™]Êœ™\]Z\™\×Ø›İ[™‹œ™\]Z\™\ËX›İ[™ŠKˆ^[ØYˆ^[ØY‘š[š]R\\›İ[™È›İ[™›İ[™KˆKˆ˜XÚÙ[™ˆ
+KˆJBˆJOËˆNÂˆÙ]Y˜ÛÛ˜XİÜ™Y\Ø[HX]ÚÙ]Y˜ÛÛ˜XİÜ™Y\Ø[ZÙJ
+HÂˆÛÛYJÜ˜]N˜ÛÛ˜XİØÚXÚÎÛÛ˜Xİ™Y\Ø[‘^[œÚ[ÛŠİÜ
+JBˆYˆ\×Û›ÛœÜX›WØÛÛ˜XİÜİÜ
+	œİÜ
+HO‚ˆÂˆ™]\›ˆ\œŠ[˜[^™T™Y\Ø[ÛÛ˜Xİ˜]]™TİÜ
+İÜ
+JNÂˆBˆİ\ˆOˆİ\‹ˆNÂˆ›Üˆİ™\›^H[ˆİ™\›^\Ëš[×Ú]\Š
+Kœ™]Š
+HÂˆX]Úİ™\›^HÂˆİ™\›^NXØÛİ[[™ÊXØÛİ[[™Ë^Ü™Y
+HOˆÂˆÙ]Y˜XØÛİ[[™ÈHXØÛİ[[™ÎÂˆÙ]YœİÜYÙ^Ü˜][ÛˆHÙ]YœİÜYÙ^Ü˜][Û‹›ÜŠ^Ü™Y
+NÂˆBˆİ™\›^N”™XÛÜ™[™ÒY[]JY[]JHOˆÂˆYˆ[X]Ú\ÈJ	œÙ]YœÙ][Y[[˜[\Ú\ÔÙ][Y[‘\ÜÜÙY
+ÊJHÂˆÙ]Yœ™XÛÜ™[™×ÚY[]HHÛÛYJY[]JNÂˆBˆBˆİ™\›^NÛÛœİ[Z[™Õ\ÙJ˜Z[\™KÛZ[JHOˆÂˆ]\œ›ÜˆH›Ş›™]ÊœÛÜ™\^N”™Y™\™[˜ÙSİ]]\œ›Ü•\ÙTÛİ\˜ÙJ˜Z[\™JJNÂˆ]˜XÚÙ[™Hİ™\›^WØ˜XÚÙ[™˜ÛÛ™J
+NÂˆ]™Y\Ø[H›ŞYØ\›JÙ]WÜ™Y™\™[˜ÙWÛİ]]Ù\œ›ÜŠ[™^˜XÚÙ[™\œ›ÜŠJNÂˆÙ]YœÙ][Y[H™Y\Ø[œÙ][Y[ÂˆÙ]Yœ™Y™\™[˜ÙWÛİ]]Ù\œ›ÜˆH™Y\Ø[œ™Y™\™[˜ÙWÛİ]]Ù\œ›ÜÂˆÙ]Y˜˜XÚÙ[™ØÛİ[\™^[\HH›Û™NÂˆÙ]Y˜ÛZ[HHÛÛYJÛZ[JNÂˆBˆİ™\›^NÛ]\ÙJİ™\‹›Û—Ş™[›ËÚ\™JHOˆÂˆÙ]Y›İ™\—Ü™Y™\™[˜ÙHHİ™\ÂˆÙ]Y››Û—Ş™[›ÈH›Û—Ş™[›ÎÂˆÙ]Y˜˜XÚÙ[™ØÛİ[\™^[\HHÚ\™NÂˆBˆİ™\›^N”Û]Ü›ÜÜĞÚXÚÊ[ŠHOˆÂˆ]]]\ØYÜ™Y[Y[H˜[ÙNÂˆ
+œÙ]YH
+
+œÙ]Y
+K›X\İ\›Z[˜[
+™XÛÜ™Âˆ]™XÛÜ™HÜ˜]Nœ›İšY\˜\WØÜ›ÜÜ×ØÚXÚÊ
+œ™XÛÜ™[ŠNÂˆ\ØYÜ™Y[Y[HX]Ú\ÈJˆ™XÛÜ™˜[YJ
+KˆœÛÜ™\^N•\›Z[˜[˜[YN’[˜ÛÛ˜Û\Ú]™JˆœÛÜ™\^N’[˜ÛÛ˜Û\Ú]™PØ]\ÙNÜ›ÜÜĞÚXÚÑ\ØYÜ™Y[Y[È‹ˆBˆ
+Bˆ
+NÂˆ›Ş›™]Ê™XÛÜ™
+BˆJNÂˆYˆ\ØYÜ™Y[Y[ÂˆÙ]Y›[Ù[ØÚXÚÈH›Û™NÂˆÙ]Yš\\—ØÚXÚÈH›Û™NÂˆÙ]Y›İ™\—Ü™Y™\™[˜ÙHH›Û™NÂˆÙ]Y˜˜XÚÙ[™ØÛİ[\™^[\HH›Û™NÂˆBˆBˆBˆBˆÚÊ
+œÙ]Y
+BŸB‚š[˜ÛYHJ˜[˜[^™Wİ\İËœœÈŠNÂ‚ˆÖØÙ™Ê\İ
+WB›[ÙÜ\˜][Û—ØÛÛ˜XİØ›İ[™Ù]Z[İ\İÈÂˆ\ÙHİ\\ĞØ\Xš[]K[ÙK^[ØYNÂˆ\ÙHœÛÙ›İ[™][Û˜XÚÙ[™YÂˆ\ÙHÙ\™WÚœÛÛšœÛÛÂ‚ˆÖİ\İBˆ›ˆ[YÙ\—ÙšY[Ü™[YYWÜ™[XZ[œ×ÜÙ\\˜]WÛÛ—İ[˜›İ[™YÙ^[
+
+HÂˆ]^[ØYH^[ØY•[˜›İ[™YÂˆÚ[™ˆØ\Xš[]N“Ü\˜][ÛÛÛ˜XİˆØ[™Y]Nˆ˜XÚÙ[™Y›™]Ê˜ÛÛ˜XİXÚXÚÙ\ˆŠKˆ[Ù\Îˆ™XÈVÓ[ÙN›İ[™YKˆ›İ[™ˆ›Û™KˆÜ\˜][Û—ØÛÛ˜XİØ›İ[™ˆÛÛYJ
+“NÛİ[\‹˜[YH‹×ÛİÛ™Y
+
+K’[ÛËWHŠJKˆNÂ‚ˆ]]Z[H^[ØY™]Z[
+
+NÂˆ\ÜÙ\Ù\HJ]Z[™Ù]
+šÚ[™ŠKÛÛYJ	šœÛÛˆJ›Ü\˜][Û‹XÛÛ˜XİŠJJNÂˆ\ÜÙ\Ù\HJˆ]Z[™Ù]
+š[YÙ\—Ø›İ[™ŠKˆÛÛYJ	šœÛÛˆJÈ›˜[YHˆ“NÛİ[\‹˜[YH‹œİYÙÙ\İYİ\Hˆ’[ÛËWHŸJJBˆ
+NÂˆBŸB‚‹ËËÈ”‹MN[™”‹LŒÍNˆH\›Z[˜[˜[YHH\ÚË\›ÙXİ›ÛÙˆ][\‹ËËÈÙ]\Ëˆ›İ™YÛ›HÚ[ˆHÚXÚÙ\ˆXØÙ\YH[Z]YÙ\YšXØ]K‚ˆÖØÙ™Ê\İ
+WB›[Ù›ÛÙ—İ˜[YWİ\İÈÂˆ\ÙHİ\\\Ú×Ü›ÙXİÚ][NÔ›ÛÙ•™\™Xİ\ÚÔ›ÛÙŸNÂˆ\ÙHİ\\•\›Z[˜[˜[YNÂˆ\ÙHÜ˜]N›Û™WØÚXÚÎÕ\ÚÔ›ÙXİÙX\˜Úİ]ÛÛYK\ÚÔ›ÙXİÙX\˜ÚİÜNÂˆ\ÙHš[[Y[Ù^XİØ[˜Ù[Ø]\ÙNÂˆ\ÙHœÛÜ™\^NÂˆÙ\YšXØ]SØİ\ËÙ\YšXØ]T™Z™Xİ[Û‹Ù\YšXØ]T[K[˜ÛÛ\]PØ]\ÙKˆ[˜ÛÛ˜Û\Ú]™PØ]\ÙK[Ù[ÚXÚÓ[Z]›Û™PÙ\YšXØ]U™\™XİˆNÂˆ\ÙH^İ˜XÙWÜœÎ˜XÙNÂ‚ˆ›ˆ›ÛÙ—İ˜[YJˆ›ÛÙˆ\ÚÔ›ÛÙ‹ˆİ]ÛÛYNˆ	•\ÚÔ›ÙXİÙX\˜Úİ]ÛÛYKˆİˆ	™œÛÙ]˜[˜ÛÛ^‘]˜[ÛÛ^	×Ï‹ˆ
+HOˆÜ[Û\›Z[˜[˜[YOˆÂˆ›ÛÙ‚ˆš[×ÜÙ][Y[
+İ]ÛÛYKİ
+Bˆ™^Xİ
+HXÛ\™YİÛ™\ˆYZ]È\È›ÛÙˆš^\™HŠBˆŒBˆB‚ˆ›ˆ›ÛÙŠ™\™Xİˆ›ÛÙ•™\™Xİ
+HOˆ\ÚÔ›ÛÙˆÂˆ\ÚÔ›ÛÙÚ]İ]ØÙ\YšXØ]J™\™Xİ
+BˆB‚ˆËËÈHÛÛ˜Ü™]HÙX\˜Ú	ÜÈİ]ÛÛYNˆÛÜÙY
+™YÚ[ÛÛÜİ\™T™\]Z\™Y
+KÜ‚ˆËËÈİÜY™Y›Ü™HÛÜİ\™K‚ˆ›ˆİ]ÛÛYJÛÜÙYˆ›ÛÛ
+HOˆ\ÚÔ›ÙXİÙX\˜Úİ]ÛÛYHÂˆ\ÚÔ›ÙXİÙX\˜Úİ]ÛÛYN”İÜYÂˆØ]\ÙNˆYˆÛÜÙYÂˆ\ÚÔ›ÙXİÙX\˜ÚİÜ”™YÚ[ÛÛÜİ\™T™\]Z\™YˆH[ÙHÂˆ\ÚÔ›ÙXİÙX\˜ÚİÜ•[œ™\ÛÛ™YÚÚXÙBˆKˆœ›ÛY\ˆ™XÎ›™]Ê
+Kˆ^[™Yˆˆ˜[œÚ][ÛœÎˆˆBˆB‚ˆ›ˆ[Z]
+
+HOˆ[˜ÛÛ\]PØ]\ÙHÂˆ[˜ÛÛ\]PØ]\ÙN”İÜYÂˆİÜˆ›Ş›™]Ê[Ù[ÚXÚÓ[Z]–›Û™SX^ÚXÚÕÛÜšËœİÜÜ™XÛÜ™
+Ë›Û™JJKˆBˆB‚ˆÖİ˜XÙJ‘”‹LŒÍKPPËLH‹‘”‹LŒ‹PPËLMˆ‹‘”ÜXËQ”‹LÌÌKPPËNÈŠWBˆÖİ\İBˆ›ˆ™]Z[™YÜ›ÛÙ—ÜİÜ×Ü™\Ù\™WÛÛ™WÜÛİ\˜ÙWØ[™İWÛÜšYÚ[˜[ØYZ\ÜÚ[Û—Ü™Y\Ø[
+
+HÂˆ\ÙHİ\\\Ú×Ü›ÙXİÚ][N”›ÛÙ•™\™XİÂˆ\ÙHİœŞ[˜Î\˜ÎÂ‚ˆ›ÜˆÚXÚÙY[ˆÙ˜[ÙKYWHÂˆ]XZÙHHÂˆ]™\™XİHYˆÚXÚÙYÂˆ›ÛÙ•™\™XİÚXÚÙY
+›Û™PÙ\YšXØ]U™\™Xİ”İÜY
+[Z]
+
+JJBˆH[ÙHÂˆ›ÛÙ•™\™Xİ”İÜY
+[Z]
+
+JBˆNÂˆ]]]›ÛÙˆH›ÛÙŠ™\™Xİ
+NÂˆ›ÛÙ‹˜Ù\YšXØ]HHÛÛYJÙ\™WÚœÛÛ•˜[YN”İš[™Êˆœ™]Z[™YXÙ\YšXØ]K[Y]Y]H‹š[Ê
+Kˆ
+JNÂˆ›ÛÙ‚ˆNÂˆ]ÜšYÚ[˜[HXZÙJ
+NÂˆ]Ù\YšXØ]WÜÚ[\ˆHÜšYÚ[˜[ˆ˜Ù\YšXØ]Bˆ˜\×Ü™YŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜİŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜŠ
+NÂˆ]›İ]HHÜ˜]N\İØÛÛ^•\İ›Ûİ›™]Ê
+NÂˆ]YZ]YH›İ]K™^XÊ
+NÂˆ]
+™]Z[™Y˜[YJHHÜšYÚ[˜[ˆš[×ÜÙ][Y[
+	›İ]ÛÛYJXÚXÚÙY
+K	˜YZ]Y
+Bˆ™^Xİ
+HXÛ\™Yš[š]H™\]Y\İYZ]ÈÛ™H™]Z[™YİÜŠNÂˆ]ÛÛYJ\›Z[˜[˜[YN’[˜ÛÛ\]TÚ\™Y
+\›Z[˜[ÜÛİ\˜ÙJJHH˜[YH[ÙHÂˆ[šXÈJ˜›İXÚY[™ÈİÜ›İ]\È™]Z[ˆZ\ˆÜšYÚ[˜[[˜ÛÛ\]HØ]\ÙHŠNÂˆNÂˆ]›ÛÙ—ÜÛİ\˜ÙHHX]Ú	œ™]Z[™Y™\™XİÂˆ›ÛÙ•™\™XİÚXÚÙYİÜYÚ\™Y
+Ûİ\˜ÙJHYˆÚXÚÙYOˆÛİ\˜ÙKˆ›ÛÙ•™\™Xİ”İÜYÚ\™Y
+Ûİ\˜ÙJHYˆXÚXÚÙYOˆÛİ\˜ÙKˆİ\ˆOˆ[šXÈJHÚXÚÙYÜ\ÜÈİÜ\İ[˜İ[ÛˆÚ[™ÙYˆÛİ\ßHŠKˆNÂˆ\ÜÙ\J\˜Îœ—Ù\J›ÛÙ—ÜÛİ\˜ÙK	\›Z[˜[ÜÛİ\˜ÙJJNÂˆ\ÜÙ\JX]Ú\ÈJˆ›ÛÙ—ÜÛİ\˜ÙK˜\×Ü™YŠ
+K˜\×Ü™YŠ
+Kˆ[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜBˆYˆİÜœÙ][™ÈOHÛÛYJ[Ù[ÚXÚÓ[Z]–›Û™SX^ÚXÚÕÛÜšËœÙ][™Ê
+JBˆ	‰ˆİÜ˜›İ[™OHÛÛYJÊBˆ
+JNÂˆ\ÜÙ\Ù\HJˆ™]Z[™Yˆ˜Ù\YšXØ]Bˆ˜\×Ü™YŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜİŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜŠ
+KˆÙ\YšXØ]WÜÚ[\‚ˆ
+NÂˆ]
+™]Z[™Y˜[YJHH™]Z[™Yˆš[×ÜÙ][Y[
+	›İ]ÛÛYJXÚXÚÙY
+K	˜YZ]Y
+Bˆ™^Xİ
+H™]Z[™YÛİ\˜ÙH™]\Ù\È]È›İ[™YİÜ˜YÙHŠNÂˆ]ÛÛYJ\›Z[˜[˜[YN’[˜ÛÛ\]TÚ\™Y
+Y][Û˜[ÜÛİ\˜ÙJJHH˜[YH[ÙHÂˆ[šXÈJœ™]\Ú[™ÈH™]Z[™Y›ÛÙˆ]\İ™\Ù\™H]È[˜ÛÛ\]H˜[YHŠNÂˆNÂˆ\ÜÙ\J\˜Îœ—Ù\J	\›Z[˜[ÜÛİ\˜ÙK	˜Y][Û˜[ÜÛİ\˜ÙJJNÂˆ\ÜÙ\JX]Ú\ÈJˆ	œ™]Z[™Y™\™Xİˆ›ÛÙ•™\™XİÚXÚÙYİÜYÚ\™Y
+Ûİ\˜ÙJH›ÛÙ•™\™Xİ”İÜYÚ\™Y
+Ûİ\˜ÙJBˆYˆ\˜Îœ—Ù\JÛİ\˜ÙK	\›Z[˜[ÜÛİ\˜ÙJBˆ
+JNÂˆ]ÜšYÚ[˜[HXZÙJ
+NÂˆ]Ù\YšXØ]WÜÚ[\ˆHÜšYÚ[˜[ˆ˜Ù\YšXØ]Bˆ˜\×Ü™YŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜİŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜŠ
+NÂˆ]™Y\ÙYØ›İ[™ÈHœÛÜ™\^WÜÜ[™Nœ›İ]N\İØ›İ[™Ê
+NÂˆ]™Y\ÙYHœÛÜ™\^WÜÜ[™Nœ›İ]Nœ›İ]WØİ
+ˆ	œ™Y\ÙYØ›İ[™Ëˆš[[Y[Ù]˜[”İÜ˜YÙS[Z]ÈÂˆ[™[™×Ø]\ÎˆˆZ[\—Ø]\ÎˆˆKˆ
+NÂˆ]
+ÜšYÚ[˜[İÜ
+HHÜšYÚ[˜[ˆš[×ÜÙ][Y[
+	›İ]ÛÛYJXÚXÚÙY
+K	œ™Y\ÙY
+Bˆ™^XİÙ\œŠ™\›ÈZ[\ˆİÜ˜YÙH™Y\Ù\ÈÚ\™Yİ\İÙHŠNÂˆ\ÜÙ\JX]Ú\ÈJİÜš[[Y[Ù^Xİ”İÜ”\ÚXØ[
+ÊJJNÂˆ\ÜÙ\Ù\HJˆÜšYÚ[˜[ˆ˜Ù\YšXØ]Bˆ˜\×Ü™YŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜİŠ
+Bˆ[Ü˜\
+
+Bˆ˜\×ÜŠ
+KˆÙ\YšXØ]WÜÚ[\‚ˆ
+NÂˆX]ÚÜšYÚ[˜[™\™XİÂˆ›ÛÙ•™\™XİÚXÚÙY
+›Û™PÙ\YšXØ]U™\™Xİ”İÜY
+ˆ[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜKˆ
+JHYˆÚXÚÙYˆ	‰ˆİÜœÙ][™ÈOHÛÛYJ[Ù[ÚXÚÓ[Z]–›Û™SX^ÚXÚÕÛÜšËœÙ][™Ê
+JBˆ	‰ˆİÜ˜›İ[™OHÛÛYJÊHOˆßBˆ›ÛÙ•™\™Xİ”İÜY
+[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜJBˆYˆXÚXÚÙYˆ	‰ˆİÜœÙ][™ÈOHÛÛYJ[Ù[ÚXÚÓ[Z]–›Û™SX^ÚXÚÕÛÜšËœÙ][™Ê
+JBˆ	‰ˆİÜ˜›İ[™OHÛÛYJÊHOˆßBˆİ\ˆOˆ[šXÈJ˜YZ\ÜÚ[ÛˆÚ[™ÙYHÜšYÚ[˜[˜]]™HİÜˆÛİ\ßHŠKˆBˆBˆ][\ÙYØ›İ[™ÈHœÛÜ™\^WÜÜ[™Nœ›İ]N\İØ›İ[™Ê
+NÂˆ][\ÙYHœÛÜ™\^WÜÜ[™Nœ›İ]Nœ›İ]WØİ
+ˆ	[\ÙYØ›İ[™Ëˆš[[Y[Ù]˜[”İÜ˜YÙS[Z]ÈÂˆ[™[™×Ø]\ÎˆˆZ[\—Ø]\ÎˆˆKˆ
+NÂˆ]
+ÜšYÚ[˜[˜[YJHH›ÛÙŠ›ÛÙ•™\™Xİ”İÜY
+[Z]
+
+JJBˆš[×ÜÙ][Y[
+	›İ]ÛÛYJ˜[ÙJK	[\ÙY
+Bˆ™^Xİ
+˜[ˆ[\ÙY\ÜÈİÜ™YYÈ›È\XØ]HİÜ˜YÙHŠNÂˆ\ÜÙ\J˜[YKš\×Û›Û™J
+JNÂˆ\ÜÙ\JX]Ú\ÈJˆÜšYÚ[˜[™\™Xİˆ›ÛÙ•™\™Xİ”İÜY
+[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜJBˆYˆİÜœÙ][™ÈOHÛÛYJ[Ù[ÚXÚÓ[Z]–›Û™SX^ÚXÚÕÛÜšËœÙ][™Ê
+JBˆ	‰ˆİÜ˜›İ[™OHÛÛYJÊBˆ
+JNÂˆB‚ˆËËÈ”‹MNˆ›İ™YÛ›H›Üˆ[ˆXØÙ\YÙ\YšXØ]KÚ]]™\ˆBˆËËÈÛÛ˜Ü™]HÙX\˜ÚY‚ˆÖİ˜XÙJ‘”‹LŒÍKPPËLHŠWBˆÖİ\İBˆ›ˆ[—ØXØÙ\YØÙ\YšXØ]WÜÙ]\×Ü›İ™Y
+
+HÂˆ]›İ]HHÜ˜]N\İØÛÛ^•\İ›Ûİ›™]Ê
+NÂˆ]İH›İ]K™^XÊ
+NÂˆ›ÜˆÛÜÙY[ˆİYK˜[ÙWHÂˆ\ÜÙ\JX]Ú\ÈJˆ›ÛÙ—İ˜[YJˆ›ÛÙŠ›ÛÙ•™\™XİÚXÚÙY
+›Û™PÙ\YšXØ]U™\™XİXØÙ\Y
+JKˆ	›İ]ÛÛYJÛÜÙY
+Kˆ	˜İˆ
+KˆÛÛYJ\›Z[˜[˜[YN”›İ™YÈ‹ˆJBˆ
+JNÂˆBˆB‚ˆËËÈH™Z™XİYÙ\YšXØ]HÙ]\È[˜ÛÛ˜Û\Ú]™XÚ]HÚXÚÙ\‰ÜÈ[BˆËËÈ[™Øİ\ÎÈHÚXÚÙ\‰ÜÈİÛˆİÜÙ]\È[˜ÛÛ\]XÚ]]ÈØ]\ÙK‚ˆÖİ˜XÙJ‘”‹LŒÍKPPËLHŠWBˆÖİ\İBˆ›ˆWÜ™Z™Xİ[Û—Ø[™ØWØÚXÚÙ\—ÜİÜÜÙ]WİÚ]İWØÚXÚÙ\œ×ØØ]\ÙJ
+HÂˆ]›İ]HHÜ˜]N\İØÛÛ^•\İ›Ûİ›™]Ê
+NÂˆ]İH›İ]K™^XÊ
+NÂˆ›ÜˆÛÜÙY[ˆİYK˜[ÙWHÂˆ]™Z™XİYH›Û™PÙ\YšXØ]U™\™Xİ”™Z™XİY
+Ù\YšXØ]T™Z™Xİ[ÛˆÂˆ[NˆÙ\YšXØ]T[N”İXØÙ\ÜÛÜ“Z\ÜÚ[™Ëˆ]ˆÙ\YšXØ]SØİ\Î–›Û™S›ÙHÈ›ÙNˆÈKˆJNÂˆ]˜[YHH›ÛÙ—İ˜[YJˆ›ÛÙŠ›ÛÙ•™\™XİÚXÚÙY
+™Z™XİY
+JKˆ	›İ]ÛÛYJÛÜÙY
+Kˆ	˜İˆ
+Bˆ™^Xİ
+˜H™Z™XİYÚXÚÙ\ˆ™\™XİÙ]\ÈŠNÂˆ]\›Z[˜[˜[YN’[˜ÛÛ˜Û\Ú]™J[˜ÛÛ˜Û\Ú]™PØ]\ÙNÙ\YšXØ]T™Z™XİYÈ[K]JHBˆ˜[YBˆ[ÙHÂˆ[šXÈJHÜšYÚ[˜[ÚXÚÙ\ˆ™Z™Xİ[Ûˆ]\İÙ]HŠNÂˆNÂˆ\ÜÙ\Ù\HJ[KÙ\YšXØ]T[N”İXØÙ\ÜÛÜ“Z\ÜÚ[™ÊNÂˆ\ÜÙ\JX]Ú\ÈJˆ]˜\×ÛØİ\Ê
+KˆÙ\YšXØ]SØİ\Î–›Û™S›ÙHÈ›ÙNˆÈBˆ
+JNÂˆ]˜[YHH›ÛÙ—İ˜[YJˆ›ÛÙŠ›ÛÙ•™\™XİÚXÚÙY
+›Û™PÙ\YšXØ]U™\™Xİ”İÜY
+ˆ[Z]
+
+Kˆ
+JJKˆ	›İ]ÛÛYJÛÜÙY
+Kˆ	˜İˆ
+Bˆ™^Xİ
+˜HÚXÚÙ\ˆİÜÙ]\È]Z]\ˆÙX\˜Ú^[ŠNÂˆ\ÜÙ\JX]Ú\ÈJˆ˜[YKš[˜ÛÛ\]WØØ]\ÙJ
+KˆÛÛYJ[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜJBˆYˆİÜœÙ][™ÈOHÛÛYJ[Ù[ÚXÚÓ[Z]–›Û™SX^ÚXÚÕÛÜšËœÙ][™Ê
+JBˆ	‰ˆİÜ˜›İ[™OHÛÛYJÊBˆ
+JNÂˆBˆB‚ˆËËÈHŞ[X›ÛXÈ\ÜÉÜÈİÛˆİÜ
+HÛÜšÈ[Z]ÜˆHØ[˜Ù[
+H[™]È˜][ˆËËÈÙ]HÛ›HÛ˜ÙHHÛÛ˜Ü™]HÙX\˜Ú\ÈÛÜÙYÈ™Y›Ü™H]BˆËËÈÛÛ˜Ü™]HÙX\˜Ú	ÜÈİÛˆ™\İ[İ[™Ë‚ˆÖİ˜XÙJ‘”‹LŒÍKPPËLHŠWBˆÖİ\İBˆ›ˆWÜ\Ü×ÜİÜÛÜ—Ù˜][ÜÙ]\×ÛÛ›WİÚ[—İWÜÙX\˜ÚØÛÜÙY
+
+HÂˆ]›İ]HHÜ˜]N\İØÛÛ^•\İ›Ûİ›™]Ê
+NÂˆ]İH›İ]K™^XÊ
+NÂˆ]Ø]\Ù\ÎˆÙ›Š
+HOˆ[˜ÛÛ\]PØ]\ÙNÈ—HBˆÛ[Z]İ\\š[\œ\YØØ]\ÙJØ[˜Ù[Ø]\ÙN”™\]Y\İY
+WNÂˆ›ÜˆXZÙH[ˆØ]\Ù\ÈÂˆ]Ù]YH›ÛÙ—İ˜[YJ›ÛÙŠ›ÛÙ•™\™Xİ”İÜY
+XZÙJ
+JJK	›İ]ÛÛYJYJK	˜İ
+Bˆ™^Xİ
+˜H\ÜÈİÜÙ]\ÈÛ›HY\ˆÛÜİ\™HŠNÂˆX]ÚXZÙJ
+HÂˆ[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜBˆYˆİÜ˜Ø]\ÙHOHœÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜØ]\ÙNØ[˜Ù[YO‚ˆÂˆ\ÜÙ\JX]Ú\ÈJˆÙ]Yš[˜ÛÛ\]WØØ]\ÙJ
+KˆÛÛYJ[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜJHYˆİÜ˜Ø]\ÙHOHœÛÙ›İ[™][ÛœİÜÜ™XÛÜ™”İÜØ]\ÙNØ[˜Ù[Yˆ
+JBˆBˆ[˜ÛÛ\]PØ]\ÙN”İÜYÈ‹ˆHOˆ\ÜÙ\JX]Ú\ÈJˆÙ]Yš[˜ÛÛ\]WØØ]\ÙJ
+KˆÛÛYJ[˜ÛÛ\]PØ]\ÙN”İÜYÈİÜJBˆYˆİÜœÙ][™ÈOHÛÛYJ[Ù[ÚXÚÓ[Z]–›Û™SX^ÚXÚÕÛÜšËœÙ][™Ê
+JBˆ	‰ˆİÜ˜›İ[™OHÛÛYJÊBˆ
+JKˆİ\ˆOˆ[šXÈJ[™^XİYš^\™HİÜˆÛİ\ßHŠKˆBˆ\ÜÙ\Jˆ›ÛÙ—İ˜[YJ›ÛÙŠ›ÛÙ•™\™Xİ”İÜY
+XZÙJ
+JJK	›İ]ÛÛYJ˜[ÙJK	˜İ
+Kš\×Û›Û™J
+Bˆ
+NÂˆBˆ\ÜÙ\JX]Ú\ÈJˆ›ÛÙ—İ˜[YJ›ÛÙŠ›ÛÙ•™\™Xİ‘˜][
+K	›İ]ÛÛYJYJK	˜İ
+KˆÛÛYJ\›Z[˜[˜[YN‘˜Z[Y
+Bˆ
+JNÂˆ\ÜÙ\J›ÛÙ—İ˜[YJ›ÛÙŠ›ÛÙ•™\™Xİ‘˜][
+K	›İ]ÛÛYJ˜[ÙJK	˜İ
+Kš\×Û›Û™J
+JNÂˆB‚ˆËËÈHÙ]›ÈÙ\YšXØ]HÛİ™\œÈX]™\ÈHÛÛ˜Ü™]HÙX\˜Ú	ÜÈ™\İ[
+BˆËËÈÛÜÙYØ]HÙ]\ÈÙ\YšXØ]K][˜ÚXÚÙY[Ù]Ú\™JK‚ˆÖİ˜XÙJ‘”‹LŒÍKPPËLHŠWBˆÖİ\İBˆ›ˆ[—İ[˜Ù\YšYYÜÙ]ÛX]™\×İWØÛÛ˜Ü™]WÜ™\İ[
+
+HÂˆ]›İ]HHÜ˜]N\İØÛÛ^•\İ›Ûİ›™]Ê
+NÂˆ]İH›İ]K™^XÊ
+NÂˆ›ÜˆÛÜÙY[ˆİYK˜[ÙWHÂˆ\ÜÙ\Jˆ›ÛÙ—İ˜[YJ›ÛÙŠ›ÛÙ•™\™Xİ•[˜Ù\YšYY
+K	›İ]ÛÛYJÛÜÙY
+K	˜İ
+Kš\×Û›Û™J
+Bˆ
+NÂˆBˆBŸB‚ˆÖØÙ™Ê\İ
+WB›[ÙØ[\—ØÛİ[İ\İÈÂˆ\ÙHİ\\Ğ[˜[^™T™Y\Ø[[™Ú[™P›İ[™ËÙ][™ßNÂˆ\ÙH^İ˜XÙWÜœÎ˜XÙNÂ‚ˆÖİ\İBˆÖİ˜XÙJ‘”‹LMKPPËMHŠWBˆ›ˆ^XÚ]ÜÜ[ØÙZ[[™×Ûİ™\œšY\×İWİ\YÜÙX\˜ÚÛÜ[ÛŠ
+HÂˆ]]][Z]ÈHİ\\[˜[^™S[Z]ÎœX›\ÚY
+İ\\‘XY[™Tİ\N•[˜›İ[™Y
+NÂˆ[Z]Ë›[Ù[ØÚXÚ×ÜÙX\˜ÚœÜ[ÛY[[ÜWØÙZ[[™×Ø]\ÈHÛÛYJLLŠNÂˆ\ÜÙ\Ù\HJˆ[Z]Ë™Y™™Xİ]™WÛ[Ù[ØÚXÚ×ÜÙX\˜Ú
+
+Kˆ[Z]Ë›[Ù[ØÚXÚ×ÜÙX\˜Úˆ
+NÂˆ\ÜÙ\J[Z]Âˆ™[™Ú[™\ÂˆœÙ]
+Ù][™Î“[Ù[ÚXÚÔÜ[Y[[ÜPÙZ[[™Ğ]\ËÍÊJNÂˆ\ÜÙ\Ù\HJˆ[Z]Âˆ™Y™™Xİ]™WÛ[Ù[ØÚXÚ×ÜÙX\˜Ú
+
+BˆœÜ[ÛY[[ÜWØÙZ[[™×Ø]\ËˆÛÛYJÍÊBˆ
+NÂˆB‚ˆÖİ\İBˆÖİ˜XÙJ‘”‹LMKPPËMHŠWBˆ›ˆ[Ù[ØÚXÚ×ØÛİ[ØYZ\ÜÚ[Û—ÚÙY\×İWÙ^XİÜÙ][™×Ø[™Ø›İ[™\J
+HÂˆ]X^[][HH
+WİMLÊHHNÂˆ›ÜˆÙ][™È[ˆİ\\“SÑSĞÒPÒ×ĞÓÕS•ÈÂˆ]]]›İ[™ÈH[™Ú[™P›İ[™Î™Y˜][
+
+NÂˆ›Üˆ˜[YH[ˆÌKX^[][KX^[][H
+ÈWHÂˆ\ÜÙ\J›İ[™ËœÙ]
+Ù][™Ë˜[YJJNÂˆ]™\İ[H›İ[™Ë˜YZ]Ø›İ[™Ê
+NÂˆYˆ˜[YHˆX^[][H
+˜[YHOH	‰ˆÙ][™ÈOHÙ][™Î“[Ù[ÚXÚÕÚ]™\ÜÔØ[\\ÊHÂˆ\ÜÙ\JˆX]Ú\ÈJ™\İ[ˆ\œŠ[˜[^™T™Y\Ø[Ø[\›İ[™ÂˆÙ][™Îˆ˜[YKˆ™Y\Ø[ˆœÛÜ™\^NYÙ]™Y\Ø[“İ]Ù‘ÛXZ[ŠÙ^JKˆJHYˆ˜[YHOHÙ][™È	‰ˆÙ^HOHÙ][™Ë›˜[YJ
+JKˆÜÙ][™ßO^İ˜[Y_NˆÜ™\İ[ßH‚ˆ
+NÂˆH[ÙHÂˆ™\İ[[Ü˜\
+
+NÂˆBˆ\ÜÙ\Ù\HJ›İ[™Ë™Ù]
+Ù][™ÊKÛÛYJ˜[YJJNÂˆBˆBˆ]]]›İ[™ÈH[™Ú[™P›İ[™Î™Y˜][
+
+NÂˆ\ÜÙ\J›İ[™ËœÙ]
+Ù][™Î“[Ù[ÚXÚÕÚ]™\ÜÔØ[\\Ë
+JNÂˆ\ÜÙ\J›İ[™ËœÙ]
+Ù][™Î’Y[]R[œ]]\ËM“PV
+JNÂˆ›İ[™Ë˜YZ]Ø›İ[™Ê
+K[Ü˜\
+
+NÂˆ\ÜÙ\Ù\HJ›İ[™Ë™Ù]
+Ù][™Î’Y[]R[œ]]\ÊKÛÛYJM“PV
+JNÂˆBŸB‚ˆÖØÙ™Ê\İ
+WB›[ÙXÚØYÙWÜ™XYÜİÜİ\İÈÂˆ\ÙHİ\\Ğ[˜[^™T™Y\Ø[[™Ú[™P›İ[™ËÙ][™ßNÂˆ\ÙHš[[Y[ÜÙ[X[X×İ˜[YN˜Ø][ÙÎØ]YÛÜNÂˆ\ÙH^İ˜XÙWÜœÎ˜XÙNÂ‚ˆËËÈH›İ[™YXÚØYÙK\™XYİÜİ^\ÈHİÜ[™\È›İHXÚØYÙH™Y\Ø[‚ˆÖİ˜XÙJ‘”‹LM‹PPËLŠWBˆÖİ\İBˆ›ˆXÚØYÙWÜ™XYÜİÜÚ\×Ü™\ÜYØ\×Ú[˜ÛÛ\]J
+HÂˆ]™Y\Ø[H[˜[^™T™Y\Ø[‘Øİ[Y[
+ˆœÛÜÙ[X[XÜÎ›[Ù[›ØœÙ\˜][ÛYZ\ÜÚ[Û‘˜Z[\™N”İÜY
+ˆš[[Y[Ù^Xİ”İÜ•˜[YS[Z]Âˆ[Z]ˆš[[Y[Ù^Xİ“[Z]Ú[™•^[œ]]\Ëˆ›İ[™ˆ‹ˆ™YYYˆš[[Y[Ù^Xİ“™YYY]X\İ
+ÊKˆKˆ
+Kˆ
+NÂˆ]Øİ[Y[H™Y\Ø[™Øİ[Y[
+
+NÂˆ\ÜÙ\Ù\HJØİ[Y[˜Ø]YÛÜJ
+KØ]YÛÜN’[˜ÛÛ\]JNÂˆ]XYÛ›ÜİXÈH	™Øİ[Y[™XYÛ›ÜİXÜÊ
+VÌNÂˆ\ÜÙ\Ù\HJXYÛ›ÜİXË˜ÛÙJ
+Kœ™\Ûİ\˜ÙWÙ^]\İYŠNÂˆ\ÜÙ\Ù\HJXYÛ›ÜİXË˜Ø]\ÙJ
+KÛÛYJš[œİY™šXÚY[[™^XÚ\™ÙHŠJNÂˆBˆÖİ˜XÙJ‘”‹LNKPPËMˆ‹‘”‹LNKPPËMÈŠWBˆÖİ\İBˆ›ˆ›İšY\—İ[\Ü˜[ÚY[]WÜÙ][™×Ú\×Ù›ÜØ\™YİÚ]İ]ØÛ[\[™Ê
+HÂˆ]]]›İ[™ÈH[™Ú[™P›İ[™Î™Y˜][
+
+NÂˆ\ÜÙ\Ù\HJˆ›İ[™Ë[\Ü˜[Ú][J
+K›[Z]ËšY[]Kš[œ]Ø]\ËˆM—ÍÍÍ×ÌŒM‚ˆ
+NÂˆ›Üˆ›İ[™[ˆÌKM—ÍÍÍ×ÌŒMËM“PVHÂˆ\ÜÙ\J›İ[™ËœÙ]
+Ù][™Î’Y[]R[œ]]\Ë›İ[™
+JNÂˆ\ÜÙ\Ù\HJ›İ[™Ë[\Ü˜[Ú][J
+K›[Z]ËšY[]Kš[œ]Ø]\Ë›İ[™
+NÂˆBˆBŸB‚ˆÖØÙ™Ê\İ
+WB›[Ù›Ø˜Xš[\İX×Ù[™Ú[™WØ›İ[™×İ\İÈÂˆ\ÙHİ\\Ñ[™Ú[™P›İ[™ËÙ][™ßNÂˆ\ÙHÜ˜]N˜[˜[^™N™Øİ[Y[Âˆ^Xİ[Z]ÔÙ[Xİ[Û‹][TÙ[Xİ[Û‹›Ø˜Xš[\İXÓ[Z]šY[›Ø˜Xš[\İXÓ[Z]ÔÙ[Xİ[Û‹ˆ›Ø˜Xš[\İXÔÙ[Xİ[Û‹›Ø˜Xš[\İXÔÙ[Xİ[Û’[œ]ˆNÂˆ\ÙH^İ˜XÙWÜœÎ˜XÙNÂˆ\ÙHÙ\™WÚœÛÛšœÛÛÂ‚ˆÖİ˜XÙJ‘”‹LMKPPËLHŠWBˆÖİ\İBˆ›ˆ\YÜ›Ø˜Xš[\İX×Û[Z]Ü™\Ù[˜ÙWÜİ[ØÛÛ™›Xİ×İÚ]ØØ[\—Ø›İ[™
+
+HÂˆ]][HH][TÙ[Xİ[ÛˆÂˆ›Ø˜Xš[\İXÎˆÛÛYJœÛÛˆJÈ›[Z]ÈˆÈ›X^Üİ]\Èˆ›X[›Ü›YYŸ_JJKˆ›Ø˜Xš[\İX×Ú[œ]ˆÛÛYJ›Ø˜Xš[\İXÔÙ[Xİ[Û’[œ]ÂˆÙ[Xİ[Ûˆ\œŠ
+
+JKˆİ]YÛ[Z]Îˆ™XÈVÔ›Ø˜Xš[\İXÓ[Z]šY[“X^İ]\×KˆJKˆ‹’][TÙ[Xİ[Û™Y˜][
+
+BˆNÂ‚ˆ]]]›İ[™ÈH[™Ú[™P›İ[™Î™Y˜][
+
+NÂˆ\ÜÙ\J›İ[™ËœÙ]
+Ù][™Î‘^Xİ›Ø“X^İ]\ËL
+JNÂˆ\ÜÙ\Ù\HJˆ›İ[™Ë˜ÛÛ™›Xİ
+	–Ú][WJKˆÛÛYJ
+Ù][™Î‘^Xİ›Ø“X^İ]\ÊJBˆ
+NÂˆB‚ˆÖİ˜XÙJ‘”‹LMKPPËLHŠWBˆÖİ\İBˆ›ˆ\YÙ^XİÛ[Z]ØÛÛ™›Xİ×Ù]™[—İÚ]İ]Ü˜]×Üİ]YÛ[Z]Ü™\Ù[˜ÙJ
+HÂˆ]][HH][TÙ[Xİ[ÛˆÂˆ›Ø˜Xš[\İX×Ú[œ]ˆÛÛYJ›Ø˜Xš[\İXÔÙ[Xİ[Û’[œ]ÂˆÙ[Xİ[ÛˆÚÊ›Ø˜Xš[\İXÔÙ[Xİ[ÛˆÂˆ[Z]ÎˆÛÛYJ›Ø˜Xš[\İXÓ[Z]ÔÙ[Xİ[ÛˆÂˆ^XİˆÚÊ^Xİ[Z]ÔÙ[Xİ[ÛˆÂˆX^Üİ]\Îˆİ›[N“›Û–™\›ÕM›™]ÊLŠKˆX^İ˜[œÚ][ÛœÎˆ›Û™KˆX^Ø]]ÛX]Û—Üİ]\Îˆ›Û™KˆX^Ú]\˜][ÛœÎˆ›Û™Kˆ™XÚ\Ú[Û—Øš]Îˆ›Û™KˆX^Ü™XÚ\Ú[Û—Øš]Îˆ›Û™KˆX^Ü˜][Û˜[Øš]Îˆ›Û™KˆX^ÜÛXŞWÚ]\˜][ÛœÎˆ›Û™KˆX^İÚ]™\Ü×Ü]Îˆ›Û™KˆX^ØÛØÚÜÎˆ›Û™KˆX^ØÛØÚ×ÜØØ[Nˆ›Û™KˆX^ØÛØÚ×ØØ\ˆ›Û™KˆJKˆİ]\İXØ[ˆ\œŠ
+
+JKˆJKˆ‹”›Ø˜Xš[\İXÔÙ[Xİ[Û™Y˜][
+
+BˆJKˆİ]YÛ[Z]Îˆ™XÎ›™]Ê
+KˆJKˆ‹’][TÙ[Xİ[Û™Y˜][
+
+BˆNÂ‚ˆ]]]›İ[™ÈH[™Ú[™P›İ[™Î™Y˜][
+
+NÂˆ\ÜÙ\J›İ[™ËœÙ]
+Ù][™Î‘^Xİ›Ø“X^İ]\ËL
+JNÂˆ\ÜÙ\Ù\HJˆ›İ[™Ë˜ÛÛ™›Xİ
+	–Ú][WJKˆÛÛYJ
+Ù][™Î‘^Xİ›Ø“X^İ]\ÊJBˆ
+NÂˆBŸB‚ˆÖØÙ™Ê\İ
+WB›[Ù\›Z[˜[ÜİÜ˜YÙWİ\İÎÂ
