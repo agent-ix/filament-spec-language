@@ -204,6 +204,15 @@ impl CurrentPredicates {
     }
 
     #[implements("FR-1097-AC-10")]
+    pub(in super::super) fn has_compiled_preconditions(&self) -> bool {
+        self.preconditions.iter().flatten().any(|(_, predicate)| {
+            matches!(
+                predicate,
+                crate::simulation::runtime_contract::PreparedPredicate::Compiled(_)
+            )
+        })
+    }
+
     pub(in super::super) fn read_operation(
         &self,
         system: &ModelSystem<'_>,
@@ -213,6 +222,8 @@ impl CurrentPredicates {
         reference: &ObjectReference,
         rows: &RowObservations<'_>,
         pre: bool,
+        allow_provider: bool,
+        observe: bool,
         eval: &EvalContext<'_>,
     ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionFailure> {
         let clauses = if pre {
@@ -230,6 +241,14 @@ impl CurrentPredicates {
         }) else {
             return Ok(None);
         };
+        if !allow_provider
+            && matches!(
+                predicate,
+                crate::simulation::runtime_contract::PreparedPredicate::Compiled(_)
+            )
+        {
+            return Ok(None);
+        }
         let binding = &self.receivers[*receiver];
         let (parent, post) = rows.predicate_rows();
         if !pre
@@ -241,7 +260,19 @@ impl CurrentPredicates {
             return Ok(None);
         }
         let current = if pre { parent } else { post };
-        self.read(system, layout, predicate, parent, current, eval)
+        if observe {
+            self.read(system, layout, predicate, parent, current, eval)
+        } else {
+            Ok(
+                preparation::read(predicate, None, layout, parent, current, eval)?.map(|truth| {
+                    if truth {
+                        ClauseEvaluationVerdict::True
+                    } else {
+                        ClauseEvaluationVerdict::False
+                    }
+                }),
+            )
+        }
     }
 
     fn read(

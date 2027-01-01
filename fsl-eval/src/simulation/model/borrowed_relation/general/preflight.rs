@@ -77,32 +77,31 @@ pub(super) enum Event {
 }
 
 impl Preflight {
-    pub(super) fn finding(
+    pub(super) fn finding_shared(
         &mut self,
         occurrence: ActionOccurrence,
         label: &NativeScalarAction,
         candidate: Option<&crate::simulation::StateKey>,
         clause: String,
-        reason: ClauseOutcome,
+        outcome: Arc<ClauseOutcome>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Arc<ClauseOutcome>, ExpansionFailure> {
+    ) -> Result<(), ExpansionFailure> {
         let bytes = std::mem::size_of::<StagedFinding>()
             .saturating_add(label.key.len())
             .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
             .saturating_add(clause.len().saturating_mul(2))
-            .saturating_add(retained::arc_allocation(&reason));
+            .saturating_add(retained::arc_allocation(outcome.as_ref()));
         let lease = reserve(bytes, ctx)?;
         self.findings
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
         // The published finding and the rejection share this original
         // outcome through the existing retained-refusal API.
-        let outcome = Arc::new(reason);
         let finding = ModelFinding::ContractUndetermined {
             transition: label.transition.clone(),
             candidate: candidate.cloned(),
             clause: clause.clone(),
-            evaluation: SharedClauseOutcome::from_reading(Arc::clone(&outcome)),
+            evaluation: SharedClauseOutcome::from_reading(outcome),
         };
         self.findings.push(StagedFinding {
             occurrence,
@@ -116,7 +115,7 @@ impl Preflight {
             order: self.findings.len(),
             _lease: lease,
         });
-        Ok(outcome)
+        Ok(())
     }
 
     pub(super) fn event(

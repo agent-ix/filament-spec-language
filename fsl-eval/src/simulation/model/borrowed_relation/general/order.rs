@@ -236,6 +236,7 @@ impl CheckedOrder {
         let group = self.group(invocation.rank, transition, eval)?;
         let group = &mut self.groups.as_mut_slice()[group as usize];
         let fields = bind_fields(&relation.layout, frame, eval)?;
+        group.runs.reserve(1, eval)?;
         checked.take_domains(frame)?;
         checked.accept_all(width);
         group.runs.push(

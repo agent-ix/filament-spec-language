@@ -286,6 +286,10 @@ impl PackedPositions<'_> {
         self.positions.get(usize::try_from(binding).ok()?)?.as_ref()
     }
 
+    pub(super) fn binding_count(&self) -> usize {
+        self.positions.len()
+    }
+
     pub(super) fn label(&self, position: &Position<'_>) -> Option<&NativeScalarAction> {
         self.plan.action(position.index)
     }
