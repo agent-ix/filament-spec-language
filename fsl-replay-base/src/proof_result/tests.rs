@@ -7,6 +7,17 @@ use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as
 use filament_exact::CancelCause;
 
 #[test]
+#[trace("FSpec-FR-520-AC-28")]
+fn a_provider_cannot_claim_native_finite_induction() {
+    let result: Result<TerminalRecord, _> = TerminalRecord::from_plugin_proof(
+        RequestIndex::new(0),
+        BackendId::new("provider"),
+        ProofBasis::FiniteInduction,
+    );
+    assert!(matches!(result, Err(PluginResultRefusal::CoreOnlyBasis)));
+}
+
+#[test]
 #[trace("FR-621-AC-43")]
 fn weak_access_failure_writes_raw_shape_and_omits_absent_transition() {
     let failure = WeakAccessFailure {

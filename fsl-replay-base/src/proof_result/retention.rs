@@ -294,6 +294,7 @@ impl TerminalValue {
                         ProofBasis::BoundedComplete { depth: *depth }
                     }
                     ProofBasis::Inductive { depth } => ProofBasis::Inductive { depth: *depth },
+                    ProofBasis::FiniteInduction => ProofBasis::FiniteInduction,
                     ProofBasis::InductiveSolver { method } => {
                         ProofBasis::InductiveSolver { method: *method }
                     }

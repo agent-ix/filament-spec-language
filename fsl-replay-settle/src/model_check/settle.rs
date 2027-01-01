@@ -264,6 +264,9 @@ pub const EXPLICIT_STATE: &str = "explicit-state";
 /// The settlement method of an EN-3 induction record (FR-182).
 pub const K_INDUCTION: &str = "k-induction";
 
+/// Method for source-derived finite induction over the checked model.
+pub const FINITE_INDUCTION: &str = "finite-induction";
+
 /// A borrowed view of the original model-check outcome retained by a
 /// [`SettledModelCheck`].
 #[cfg(feature = "test-support")]
@@ -945,19 +948,39 @@ pub fn settle_model_check_induction(
     depth: std::num::NonZeroU64,
     limits: &ModelCheckLimits,
 ) -> ModelCheckRecord {
+    settle_induction_result(
+        ProofBasis::finite_induction(depth),
+        EXPLICIT_STATE,
+        Some(depth.get()),
+        limits,
+    )
+}
+
+/// Project an ordinary completed native finite-induction result to C6.
+#[implements("FR-127-AC-22", "FSpec-FR-520-AC-28")]
+pub fn settle_model_check_native_induction(limits: &ModelCheckLimits) -> ModelCheckRecord {
+    settle_induction_result(ProofBasis::FiniteInduction, FINITE_INDUCTION, None, limits)
+}
+
+fn settle_induction_result(
+    basis: ProofBasis,
+    method: &str,
+    depth: Option<u64>,
+    limits: &ModelCheckLimits,
+) -> ModelCheckRecord {
     model_record_from_parts(
         None,
         None,
         TerminalValue::Proved {
-            basis: fsl_replay_base::proof_result::ProofBasis::finite_induction(depth),
+            basis,
             certification: Certification::Uncertified,
         },
         ResultLabel::Proved,
         SettlementBasis::ClosedScope,
         Execution::Completed,
         Truth::Satisfied,
-        EXPLICIT_STATE.to_owned(),
-        Some(depth.get()),
+        method.to_owned(),
+        depth,
         limits.used(),
         None,
         Vec::new(),
@@ -3069,6 +3092,30 @@ fn unlimited_test_output_owner() -> OutputAdmission {
     OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         projected_nodes: u64::MAX,
     })
+}
+
+#[cfg(test)]
+mod native_induction_settlement_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-127-AC-22", "FSpec-FR-520-AC-28")]
+    fn ordinary_native_finite_induction_settles_only_its_closed_proof() {
+        let record = settle_model_check_native_induction(&ModelCheckLimits::default());
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::FiniteInduction,
+                certification: Certification::Uncertified,
+            }
+        ));
+        assert_eq!(record.basis(), SettlementBasis::ClosedScope);
+        assert_eq!(record.method(), FINITE_INDUCTION);
+        assert!(record.depth().is_none());
+        assert!(record.exploration().is_none());
+        assert!(!record.evidence_checked());
+    }
 }
 
 #[cfg(test)]

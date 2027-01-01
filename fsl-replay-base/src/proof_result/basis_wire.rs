@@ -33,6 +33,7 @@ enum BasisWire<'a, E> {
     Inductive {
         depth: u64,
     },
+    FiniteInduction,
     ClosedForm {
         analysis: ClosedFormAnalysis,
     },
@@ -88,6 +89,7 @@ impl Serialize for ProofBasis {
                 reductions,
             },
             Self::Inductive { depth } => BasisWire::Inductive { depth: *depth },
+            Self::FiniteInduction => BasisWire::FiniteInduction,
             Self::ClosedForm { analysis } => BasisWire::ClosedForm {
                 analysis: *analysis,
             },
@@ -126,4 +128,23 @@ pub fn serialize_bounded_solver<S: serde::Serializer>(
         exhaustive,
     }
     .serialize(serializer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProofBasis;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-520-AC-28")]
+    fn native_finite_induction_has_a_closed_wire_basis() {
+        assert_eq!(
+            serde_json::to_value(ProofBasis::FiniteInduction).unwrap(),
+            serde_json::json!({"type": "finite-induction"})
+        );
+        assert_eq!(
+            serde_json::to_value(ProofBasis::Inductive { depth: 2 }).unwrap(),
+            serde_json::json!({"type": "inductive", "depth": 2})
+        );
+    }
 }

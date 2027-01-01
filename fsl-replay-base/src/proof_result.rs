@@ -193,6 +193,8 @@ pub enum ProofBasis {
         /// Induction depth.
         depth: u64,
     },
+    /// Source-derived finite induction over the checked model.
+    FiniteInduction,
     /// A closed-form schedulability analysis whose evidence the core
     /// recomputed (ADR-026 RT-7).
     ClosedForm {
@@ -1813,6 +1815,7 @@ impl TerminalValue {
                     | ProofBasis::ZoneCertified
                     | ProofBasis::BoundedComplete { .. }
                     | ProofBasis::Inductive { .. }
+                    | ProofBasis::FiniteInduction
                     | ProofBasis::ClosedForm { .. }
                     | ProofBasis::ExactValue { .. }
                     | ProofBasis::ValueBounds { .. }

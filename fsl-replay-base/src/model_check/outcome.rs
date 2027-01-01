@@ -638,6 +638,15 @@ pub enum RuntimeOutcome<T: SubjectTransition = ModelTransition> {
         /// Positive depth of the established inductive argument.
         depth: std::num::NonZeroU64,
     },
+    /// Completed source-derived induction over checked cells.
+    NativeFiniteInduction {
+        /// The proof method's actual fixed-point rounds.
+        rounds: std::num::NonZeroU64,
+        /// Total initial, preservation and implication obligations checked.
+        final_obligations: std::num::NonZeroU64,
+        /// Cell/action preservation obligations within the total.
+        preservation_obligations: u64,
+    },
 }
 
 /// Independent work selected for an already established method result.
@@ -665,7 +674,7 @@ impl<T: SubjectTransition> RuntimeOutcome<T> {
         match self {
             Self::Exhaustive { stats } => Some(*stats),
             Self::Exploration(outcome) => Some(outcome.stats()),
-            Self::FiniteInduction { .. } => None,
+            Self::FiniteInduction { .. } | Self::NativeFiniteInduction { .. } => None,
         }
     }
 
@@ -678,7 +687,9 @@ impl<T: SubjectTransition> RuntimeOutcome<T> {
             return IndependentWork::Disabled;
         }
         match self {
-            Self::Exhaustive { .. } => IndependentWork::Unavailable,
+            Self::Exhaustive { .. } | Self::NativeFiniteInduction { .. } => {
+                IndependentWork::Unavailable
+            }
             Self::FiniteInduction { .. } => IndependentWork::Induction,
             Self::Exploration(outcome) => match outcome {
                 ModelCheckOutcome::Holds { .. } => IndependentWork::Certificate,
@@ -705,6 +716,43 @@ impl<T: SubjectTransition> RuntimeOutcome<T> {
 mod verification_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-127-AC-22", "FSpec-FR-520-AC-28")]
+    fn native_induction_keeps_method_counts_separate_from_exploration() {
+        use std::num::NonZeroU64;
+
+        let result: RuntimeOutcome = RuntimeOutcome::NativeFiniteInduction {
+            rounds: NonZeroU64::new(2).unwrap(),
+            final_obligations: NonZeroU64::new(7).unwrap(),
+            preservation_obligations: 4,
+        };
+        assert!(result.exploration_stats().is_none());
+        assert_eq!(
+            result.independent_work(EvidenceMode::Off),
+            IndependentWork::Disabled
+        );
+        assert_eq!(
+            result.independent_work(EvidenceMode::Checked),
+            IndependentWork::Unavailable
+        );
+        let RuntimeOutcome::NativeFiniteInduction {
+            rounds,
+            final_obligations,
+            preservation_obligations,
+        } = result
+        else {
+            panic!("expected completed native induction");
+        };
+        assert_eq!(
+            (
+                rounds.get(),
+                final_obligations.get(),
+                preservation_obligations
+            ),
+            (2, 7, 4)
+        );
+    }
 
     #[test]
     #[trace("FR-127-AC-22")]
