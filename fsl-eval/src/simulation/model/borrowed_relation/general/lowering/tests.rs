@@ -1717,3 +1717,102 @@ fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
     sink.writes.sort_unstable();
     assert_eq!(sink.writes, (0..=bound as u128).collect::<Vec<_>>());
 }
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_pages_reopen_the_selected_reference_result_rank() {
+    let bound = super::super::order::WINDOW_EDGES as i64;
+    let model = Model {
+        package: "test/checked-result-rank",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![("x", "ix://test/checked-result-rank/Digit".to_owned())],
+        operations: vec![Operation {
+            name: "assign",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post Pick using v on M::Cell::assign { result = M::Cell#\"b\" }",
+        )
+        .to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_population(&model, &[("b", model.initial.clone())], |document| {
+        document["types"][0]["operations"][0]["returns"] = json!({
+            "typeRef": model.ident("Cell"), "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+        });
+    });
+
+    struct Sink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        records: Vec<(Vec<u8>, Vec<u8>, u128)>,
+    }
+
+    impl SuccessorSink for Sink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("one live result always satisfies the postcondition: {other:?}"),
+            };
+            let Some(Value::Reference(result)) = step.exact_result else {
+                panic!("the prepared result must be the selected reference");
+            };
+            assert_eq!(result.object().as_str(), "b");
+            let NativeRank::Present(choice) = step.choice() else {
+                panic!("the original frame choice must be present");
+            };
+            let ordinal = step.occurrence().ordinal().0;
+            assert_eq!(choice, ordinal % self.relation.general.frame_stride);
+            self.records.push((
+                step.encode_transition(eval).unwrap().to_vec(),
+                self.relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                ordinal,
+            ));
+            Ok(())
+        }
+    }
+
+    let system = fixture.system();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = Sink {
+        relation: &relation,
+        records: Vec::new(),
+    };
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(summary.candidates, 2 * (bound as u64 + 1));
+    assert_eq!(sink.records.len(), 2 * (bound as usize + 1));
+    assert!(sink.records.windows(2).all(|pair| pair[0] < pair[1]));
+}
