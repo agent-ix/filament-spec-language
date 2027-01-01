@@ -3071,7 +3071,7 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
 
 /// Native settlement records every canonical root, and a later undecided
 /// root makes the fast path fall back to the ordinary exact route.
-#[trace("FR-875-AC-4")]
+#[trace("FR-203-AC-23", "FR-741-AC-3")]
 #[test]
 fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
     let claim =

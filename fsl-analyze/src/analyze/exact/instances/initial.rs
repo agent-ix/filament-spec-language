@@ -163,14 +163,7 @@ pub(super) fn settle(
             })
         })?;
         if ordinary::holds(bound, &one, exec)? {
-            let extremum = if matches!(claim.scheduler(), ProbScheduler::Every) {
-                Some(match bound {
-                    Bound::AtLeast(_) => Extremum::Min,
-                    Bound::AtMost(_) => Extremum::Max,
-                })
-            } else {
-                None
-            };
+            let extremum = scheduler_extremum(&claim.scheduler(), bound);
             let basis = ProofBasis::ExactValue {
                 value: ordinary::rational(&one, exec)?,
                 entries: vec![ExactEntry {
@@ -274,10 +267,20 @@ fn canonical_initials(
     Ok(ordered.into_values().collect())
 }
 
+fn scheduler_extremum(scheduler: &ProbScheduler, bound: &Bound) -> Option<Extremum> {
+    if !matches!(scheduler, ProbScheduler::Every) {
+        return None;
+    }
+    Some(match bound {
+        Bound::AtLeast(_) => Extremum::Min,
+        Bound::AtMost(_) => Extremum::Max,
+    })
+}
+
 /// Settle the fully decisive multi-root case without building a product graph.
 /// Every expected initial × binding × activation instance must be represented,
 /// within the state budget, and have both its guard and target true.
-#[implements("FR-875-AC-4")]
+#[implements("FR-203-AC-23")]
 fn settle_all_roots(
     system: &ModelSystem<'_>,
     claim: ClaimRef<'_>,
@@ -376,14 +379,7 @@ fn settle_all_roots(
     if !ordinary::holds(bound, &one, exec)? {
         return Ok(None);
     }
-    let extremum = if matches!(claim.scheduler(), ProbScheduler::Every) {
-        Some(match bound {
-            Bound::AtLeast(_) => Extremum::Min,
-            Bound::AtMost(_) => Extremum::Max,
-        })
-    } else {
-        None
-    };
+    let extremum = scheduler_extremum(&claim.scheduler(), bound);
     let value = ordinary::rational(&one, exec)?;
     let entries = covered
         .into_iter()
