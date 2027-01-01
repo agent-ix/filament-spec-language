@@ -403,9 +403,15 @@ SHALL project the category to a stable internal fault. This failure travels
 through the error channel before the next occurrence. It supplies no finding,
 disabled position or completed parent.
 
+By default the sink observes individual disabled positions. A sink MAY
+decline these observations. The cursor SHALL still charge any proved range
+of disabled positions against the original candidate limit before advancing,
+and SHALL preserve cancellation, enabled occurrences, findings and failures.
+
 ```rust
 trait SuccessorSink {
     type Error: From<ExpansionFailure>;
+    fn observes_disabled(&self) -> bool;
     fn preflight_complete(&mut self, eval: &mut EvalContext<'_>)
         -> Result<(), Self::Error>;
     fn native_provider_failure(&mut self, stop: NativeExpansionProviderStop)
