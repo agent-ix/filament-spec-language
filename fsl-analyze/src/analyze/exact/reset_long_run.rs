@@ -241,6 +241,22 @@ pub(super) fn run<'i>(
             reference,
         });
     }
+    if !exec.evidence_mode().is_checked() {
+        let parts = parts.iter().map(|part| ordinary::ProductValues {
+            product: &part.expanded.product,
+            values: &part.solution.values,
+            reference: part.reference.as_ref(),
+        });
+        let extremum = match bound {
+            Bound::AtLeast(_) => Extremum::Min,
+            Bound::AtMost(_) => Extremum::Max,
+        };
+        match ordinary::product_parts_basis(parts, bound, Some(extremum), exec) {
+            Ok(Some(basis)) => return ordinary::proof(basis, &system, exec),
+            Ok(None) => {}
+            Err(report) => return *report,
+        }
+    }
     let mut document = match document(
         item.clone(),
         bound,
@@ -283,10 +299,9 @@ pub(super) fn run<'i>(
             break;
         }
     }
-    let checker = match check_subject(&simulation, exec) {
-        Some(Ok(checker)) => checker,
-        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
-        None => return broken(),
+    let checker = match optional_check_subject(&simulation, exec) {
+        Ok(checker) => checker,
+        Err(report) => return *report,
     };
     if let Some((part, initial, state)) = failing {
         let subsystem =
@@ -318,6 +333,9 @@ pub(super) fn run<'i>(
         if let Some(tamper) = tamper_witness {
             tamper(&mut witness);
         }
+        let Some(checker) = checker else {
+            return unchecked_probability_output(witness, claim, &system, &[], exec);
+        };
         return finish_replay(
             checker.replay_witness(
                 &item,
@@ -337,6 +355,9 @@ pub(super) fn run<'i>(
             exec,
         );
     }
+    let Some(checker) = checker else {
+        return broken();
+    };
     let values = match document
         .certificate
         .values

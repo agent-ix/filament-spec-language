@@ -700,6 +700,7 @@ struct Builder<'r, 'i, 'c, 'p> {
     fairness_operations: Vec<FairnessOperationIdentity>,
     fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
     partial: bool,
+    unique_draw_successors: bool,
     omitted: Vec<(usize, OmittedEdge)>,
     /// The builder storage the keyed product retains, leased from the item
     /// and released when the builder drops.
@@ -836,6 +837,7 @@ impl Builder<'_, '_, '_, '_> {
         match self.explore() {
             Ok(initial) => {
                 let partial = self.partial;
+                let unique_draw_successors = self.unique_draw_successors;
                 let item = self.item;
                 let omitted = std::mem::take(&mut self.omitted);
                 let (product, monitor) = self.finish(initial);
@@ -845,6 +847,7 @@ impl Builder<'_, '_, '_, '_> {
                     ProbBuild::Partial {
                         product,
                         lower_product,
+                        unique_draw_successors,
                     }
                 } else {
                     ProbBuild::Built(product)
@@ -1981,6 +1984,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// The edges of one action of an MDP state.
+    #[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
     fn action(
         &mut self,
         at: usize,
@@ -2049,6 +2053,7 @@ impl Builder<'_, '_, '_, '_> {
                     });
                 }
                 _ => {
+                    self.unique_draw_successors &= draw.probability.is_zero();
                     let random = self.item.boxed(draw.random)?;
                     let probability = self.item.q(draw.probability)?;
                     let rewards = self.item.boxed(draw.rewards)?;

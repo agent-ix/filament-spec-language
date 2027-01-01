@@ -5,6 +5,7 @@ use crate::exact_probabilistic::Q;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::exact_probabilistic::item::ItemExec;
+use crate::exact_probabilistic::unbounded::{solve_sparse, Dense, SparseSystem, UnboundedError};
 use filament_exact::{Identifier, Rational, Value};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
@@ -26,6 +27,9 @@ pub struct Solution {
     pub recipe: Vec<(usize, ProductAction)>,
     pub witness_states: BTreeSet<usize>,
     pub tight_activates: bool,
+    /// The solved maximum is zero and no initial state can activate through
+    /// positive support of tight choices in the original free-delay graph.
+    pub strict_zero_covered: bool,
     selected_actions: Vec<Option<usize>>,
 }
 
@@ -238,6 +242,98 @@ impl Solution {
         }
         Ok(Some(ProducedWitness { entries, paths }))
     }
+
+    /// Validate the exact transformed payoff of the full finite path tree.
+    /// A path set whose distinct draws share a product-key walk is left to
+    /// the witness checker, which can price the canonicalized walk itself.
+    #[implements("FR-877-AC-9", "FR-877-AC-13", "FR-203-AC-42")]
+    pub fn finite_refutes(
+        &self,
+        product: &ProbProduct,
+        produced: &super::super::super::ProducedWitness,
+        q: &Rational,
+        maximum: bool,
+        limits: &ExactProbLimits,
+        item: &ItemExec<'_>,
+    ) -> Result<bool, ProductRefusal> {
+        let mut budget = Budget {
+            item,
+            bits: limits.max_rational_bits,
+            bytes: limits.document.storage_bytes,
+        };
+        let mut mass = item.zero()?;
+        let mut activation = item.zero()?;
+        let mut signed = item.zero()?;
+        let mut steps = 0_usize;
+        for path in &produced.paths {
+            budget.poll()?;
+            steps = steps.saturating_add(path.steps.len());
+            if steps > limits.model.limits.max_transitions
+                || path.probability.is_zero()
+                || path.probability.numerator().is_negative()
+            {
+                return Ok(false);
+            }
+            let last = path.steps.last().map_or(self.initial, |step| step.to);
+            let verdict = product
+                .decided
+                .binary_search_by_key(&last.index(), |(state, _)| state.index())
+                .ok()
+                .map(|at| product.decided[at].1);
+            let Some(value) = terminal(product, last.index(), q, verdict, item)? else {
+                return Ok(false);
+            };
+            mass = item.add(&mass, &path.probability)?;
+            budget.value(&mass)?;
+            if activated(product, last.index()) {
+                activation = item.add(&activation, &path.probability)?;
+                budget.value(&activation)?;
+            }
+            let weighted = item.mul(&path.probability, &value)?;
+            budget.value(&weighted)?;
+            signed = item.add(&signed, &weighted)?;
+            budget.value(&signed)?;
+        }
+        let negative = signed.numerator().is_negative();
+        let misses = if maximum { !negative } else { negative };
+        if mass != item.one()?
+            || activation.is_zero()
+            || self.values.get(self.initial.index()) != Some(&signed)
+            || !misses
+        {
+            return Ok(false);
+        }
+
+        let mut storage = PathStorage {
+            used: 0,
+            limit: budget.bytes,
+        };
+        storage.items::<&super::super::super::ProducedPath>(produced.paths.len())?;
+        let _lease = item.kernel(item.storage().reserve(storage.used))?;
+        let mut ordered = Vec::new();
+        ordered
+            .try_reserve_exact(produced.paths.len())
+            .map_err(|_| allocation_refusal())?;
+        ordered.extend(&produced.paths);
+        ordered.sort_unstable_by(|left, right| {
+            left.steps
+                .iter()
+                .map(|step| step.to.index())
+                .cmp(right.steps.iter().map(|step| step.to.index()))
+        });
+        for pair in ordered.windows(2) {
+            budget.poll()?;
+            if pair[0]
+                .steps
+                .iter()
+                .map(|step| step.to)
+                .eq(pair[1].steps.iter().map(|step| step.to))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// Conservative reservations cover both retained output and transient copies.
@@ -412,21 +508,21 @@ impl Budget<'_, '_> {
     }
 
     #[implements("FR-877-AC-10")]
-    fn matrix(&mut self, rows: usize) -> Result<Vec<Vec<Q>>, ProductRefusal> {
-        self.poll()?;
-        let bytes = rows
-            .checked_add(1)
-            .and_then(|columns| rows.checked_mul(columns))
-            .and_then(|cells| cells.checked_mul(std::mem::size_of::<Q>()))
-            .and_then(|bytes| u64::try_from(bytes).ok());
-        if bytes.is_none_or(|bytes| bytes > self.bytes) {
-            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+    fn solve_refusal(&self, error: UnboundedError) -> ProductRefusal {
+        match error {
+            UnboundedError::MaxWorkingBytes => ProductRefusal::Stopped(ProductStop::Limit {
                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                 value: self.bytes,
-            }));
+            }),
+            UnboundedError::MaxRationalBits => ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: self.bits,
+            }),
+            UnboundedError::Stopped(record) => {
+                ProductRefusal::Stopped(ProductStop::Record(record.0))
+            }
+            _ => fault("elapsed-transient-system-nonsingular"),
         }
-        let zero = self.item.zero()?;
-        Ok(vec![vec![zero; rows + 1]; rows])
     }
 }
 
@@ -490,15 +586,15 @@ fn terminal(
 }
 
 #[implements("FR-877-AC-8", "FR-877-AC-14")]
-fn expect(
-    option: &OptionRow,
-    values: &[Q],
+fn expect<'v>(
+    edges: &[(usize, Q)],
+    value: impl Fn(usize) -> &'v Q,
     budget: &mut Budget<'_, '_>,
 ) -> Result<Q, ProductRefusal> {
     let item = budget.item;
     let mut sum = item.zero()?;
-    for (next, probability) in &option.edges {
-        let weighted = item.mul(probability, &values[*next])?;
+    for (next, probability) in edges {
+        let weighted = item.mul(probability, value(*next))?;
         budget.value(&weighted)?;
         sum = item.add(&sum, &weighted)?;
         budget.value(&sum)?;
@@ -506,50 +602,66 @@ fn expect(
     Ok(sum)
 }
 
-#[implements("FR-877-AC-8", "FR-877-AC-14")]
-fn matrix_solve(
-    mut rows: Vec<Vec<Q>>,
+/// Check the original rows from every initial, including negative-valued
+/// roots. Quotient membership alone does not establish this coverage.
+#[implements("FR-877-AC-11", "FR-877-AC-13", "FR-203-AC-42")]
+fn tight_initials_inactive(
+    product: &ProbProduct,
+    graph: &[Vec<Choice>],
+    rewards: &[Option<Q>],
+    (quotient, values): (&[usize], &[Q]),
     budget: &mut Budget<'_, '_>,
-) -> Result<Vec<Q>, ProductRefusal> {
+) -> Result<bool, ProductRefusal> {
     let item = budget.item;
-    let count = rows.len();
-    for column in 0..count {
-        budget.step()?;
-        let pivot = (column..count)
-            .find(|row| !rows[*row][column].is_zero())
-            .ok_or_else(|| fault("elapsed-transient-system-nonsingular"))?;
-        rows.swap(column, pivot);
-        let divisor = rows[column][column].clone();
-        for entry in &mut rows[column][column..=count] {
-            let quotient = item
-                .div(entry, &divisor)?
-                .ok_or_else(|| fault("elapsed-pivot-nonzero"))?;
-            *entry = quotient;
-            budget.value(entry)?;
+    let mut storage = PathStorage {
+        used: 0,
+        limit: budget.bytes,
+    };
+    storage.items::<bool>(graph.len())?;
+    storage.items::<usize>(graph.len())?;
+    let _lease = item.kernel(item.storage().reserve(storage.used))?;
+    let mut visited = Vec::new();
+    let mut pending = Vec::new();
+    visited
+        .try_reserve_exact(graph.len())
+        .map_err(|_| allocation_refusal())?;
+    pending
+        .try_reserve_exact(graph.len())
+        .map_err(|_| allocation_refusal())?;
+    visited.resize(graph.len(), false);
+    for (_, _, initial) in &product.initial {
+        budget.poll()?;
+        if !visited[initial.index()] {
+            visited[initial.index()] = true;
+            pending.push(initial.index());
         }
-        let (before, pivot_and_after) = rows.split_at_mut(column);
-        let (pivot_row, after) = pivot_and_after.split_at_mut(1);
-        let pivot_row = &pivot_row[0];
-        for row in before.iter_mut().chain(after.iter_mut()) {
-            if row[column].is_zero() {
-                continue;
-            }
-            let factor = row[column].clone();
-            for (entry, pivot_entry) in row[column..=count]
-                .iter_mut()
-                .zip(&pivot_row[column..=count])
-            {
-                let scaled = item.mul(&factor, pivot_entry)?;
-                let next = item.sub(entry, &scaled)?;
-                *entry = next;
-                budget.value(entry)?;
+    }
+    while let Some(state) = pending.pop() {
+        budget.poll()?;
+        if activated(product, state) {
+            return Ok(false);
+        }
+        if rewards[state].is_some() {
+            continue;
+        }
+        for choice in &graph[state] {
+            budget.poll()?;
+            let expected = expect(&choice.edges, |next| &values[quotient[next]], budget)?;
+            if expected == values[quotient[state]] {
+                for (next, probability) in &choice.edges {
+                    budget.poll()?;
+                    if !probability.is_zero() && !visited[*next] {
+                        visited[*next] = true;
+                        pending.push(*next);
+                    }
+                }
             }
         }
     }
-    Ok(rows.into_iter().map(|row| row[count].clone()).collect())
+    Ok(true)
 }
 
-#[implements("FR-877-AC-14")]
+#[implements("FR-877-AC-8", "FR-877-AC-14", "FR-198-AC-3", "FR-203-AC-28")]
 fn evaluate(
     nodes: &[Node],
     policy: &[usize],
@@ -586,7 +698,11 @@ fn evaluate(
                 continue;
             }
             if !adjacency[state].contains(&state) {
-                values[state] = expect(&nodes[state].options[policy[state]], &values, budget)?;
+                values[state] = expect(
+                    &nodes[state].options[policy[state]].edges,
+                    |next| &values[next],
+                    budget,
+                )?;
                 budget.value(&values[state])?;
                 continue;
             }
@@ -596,20 +712,29 @@ fn evaluate(
             .enumerate()
             .map(|(index, state)| (*state, index))
             .collect();
-        let size = component.len();
-        let mut rows = budget.matrix(size)?;
+        let dense = Dense {
+            max_bytes: budget.bytes,
+            max_rational_bits: budget.bits,
+        };
+        let mut rows = SparseSystem::new(component.len(), dense, item)
+            .map_err(|error| budget.solve_refusal(error))?;
         for (row, state) in component.iter().enumerate() {
-            rows[row][row] = one.clone();
+            budget.step()?;
+            rows.update(row, row, &one, false, None, item)
+                .map_err(|error| budget.solve_refusal(error))?;
             for (next, probability) in &nodes[*state].options[policy[*state]].edges {
+                budget.poll()?;
                 if let Some(column) = positions.get(next) {
-                    rows[row][*column] = item.sub(&rows[row][*column], probability)?;
+                    rows.update(row, *column, probability, true, None, item)
+                        .map_err(|error| budget.solve_refusal(error))?;
                 } else {
                     let weighted = item.mul(probability, &values[*next])?;
-                    rows[row][size] = item.add(&rows[row][size], &weighted)?;
+                    rows.add_rhs(row, &weighted, item)
+                        .map_err(|error| budget.solve_refusal(error))?;
                 }
             }
         }
-        let solution = matrix_solve(rows, budget)?;
+        let solution = solve_sparse(rows, item).map_err(|error| budget.solve_refusal(error))?;
         for (state, value) in component.into_iter().zip(solution) {
             values[state] = value;
         }
@@ -736,6 +861,7 @@ pub fn solve_at(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+#[implements("FR-877-AC-11", "FR-203-AC-42")]
 fn solve_normalized(
     product: &ProbProduct,
     initial: super::super::ProbStateId,
@@ -911,7 +1037,7 @@ fn solve_normalized(
             }
             let mut best = values[state].clone();
             for (action, option) in node.options.iter().enumerate() {
-                let candidate = expect(option, &values, &mut budget)?;
+                let candidate = expect(&option.edges, |next| &values[next], &mut budget)?;
                 let better = if maximum {
                     item.gt(&candidate, &best)?
                 } else {
@@ -929,6 +1055,23 @@ fn solve_normalized(
         }
     }
     let start = initial.index();
+    let strict_zero_covered = maximum
+        && !item.evidence_mode().is_checked()
+        && !expand_policy
+        && analysis.is_some_and(|analysis| !analysis.source.lattice)
+        && product
+            .initial
+            .first()
+            .is_some_and(|(_, _, first)| *first == initial)
+        && product
+            .initial
+            .iter()
+            .any(|(_, _, root)| values[index[root.index()]].is_zero())
+        && product.initial.iter().all(|(_, _, root)| {
+            let value = &values[index[root.index()]];
+            value.is_zero() || value.numerator().is_negative()
+        })
+        && tight_initials_inactive(product, &graph, &rewards, (&index, &values), &mut budget)?;
     let mut reached = BTreeSet::from([index[start]]);
     let mut queue = VecDeque::from([index[start]]);
     let mut parent: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
@@ -943,7 +1086,7 @@ fn solve_normalized(
             break;
         }
         for (action, option) in nodes[state].options.iter().enumerate() {
-            if *expect(option, &values, &mut budget)? != *values[state] {
+            if expect(&option.edges, |next| &values[next], &mut budget)? != values[state] {
                 continue;
             }
             for (next, probability) in &option.edges {
@@ -1011,6 +1154,7 @@ fn solve_normalized(
         recipe,
         witness_states,
         tight_activates,
+        strict_zero_covered,
         selected_actions,
     })
 }

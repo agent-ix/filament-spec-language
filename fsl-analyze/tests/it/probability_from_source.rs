@@ -91,13 +91,26 @@ const FAIR_DELIVER: &str = "probabilistic DeliverFair using ev on M over (m: M::
      { probability >= rational(95, 100) [ eventually[0,2] holds(m.delivered) ] }";
 
 fn run(name: &str, claims: &str, items: Value) -> Value {
+    run_from(name, claims, LINK_START.to_vec(), items)
+}
+
+fn run_checked(name: &str, claims: &str, items: Value) -> Value {
+    run_link_document(
+        name,
+        claims,
+        LINK_START.to_vec(),
+        json!({"evidence": "checked", "items": items}),
+    )
+}
+
+fn run_link_document(name: &str, claims: &str, start: Vec<u8>, request_members: Value) -> Value {
     let ws = Workspace::new(name);
     let request = request_over(
         &ws,
         &unit(claims),
         LINK_MODEL,
-        &[LINK_START.to_vec()],
-        json!({"items": items}),
+        &[start],
+        request_members,
     );
     let run = analyze(&request);
     run.document()
@@ -143,7 +156,7 @@ fn run_pta(name: &str, claim: &str) -> Value {
         &unit,
         LINK_MODEL,
         &[LINK_START.to_vec()],
-        json!({"items": [{"claim": "TimedDelivery", "probabilistic": {"evidence": "exact"}}]}),
+        json!({"evidence": "checked", "items": [{"claim": "TimedDelivery", "probabilistic": {"evidence": "exact"}}]}),
     );
     analyze(&request).document()
 }
@@ -503,7 +516,7 @@ fn pta_from_source() {
 #[trace("FR-621-AC-37")]
 #[test]
 fn an_exact_item_settles_proved_with_its_certificate() {
-    let document = run(
+    let document = run_checked(
         "exact-eventually",
         EVENTUALLY,
         json!([{"claim": "Eventually", "probabilistic": {"evidence": "exact"}}]),
@@ -619,7 +632,7 @@ fn exact_proof_summary_and_obligation_identity_follow_the_claim() {
         "confidence parameters change the obligation identity",
     );
 
-    let precision_results = run(
+    let precision_results = run_checked(
         "exact-precision-identity",
         EVENTUALLY,
         json!([
@@ -636,6 +649,9 @@ fn exact_proof_summary_and_obligation_identity_follow_the_claim() {
         precision_items.iter().all(|item| label(item) == "proved"),
         "both precision variants prove: {precision_results}"
     );
+    assert!(precision_items
+        .iter()
+        .all(|item| item["certificate"]["identity"].is_object()));
     assert_eq!(
         precision_items[0]["certificate"]["identity"],
         precision_items[1]["certificate"]["identity"],
@@ -646,10 +662,11 @@ fn exact_proof_summary_and_obligation_identity_follow_the_claim() {
 /// Exact source routing covers bounded reachability, unbounded until, bounded
 /// always, and expected rewards. Each proved result carries its exact value in
 /// the accepted certificate document.
+#[trace("FR-203-AC-8", "FR-741-AC-2")]
 #[test]
 fn exact_finite_horizon_from_source() {
     let claims = format!("{FINITE}\n{UNTIL}\n{ALWAYS}\n{REWARD}");
-    let document = run(
+    let document = run_checked(
         "exact-finite-and-subforms",
         &claims,
         json!([
@@ -855,15 +872,7 @@ fn link_start(messages: &[(&str, bool)]) -> Vec<u8> {
 
 /// [`run`] over the `Link` unit with `claims` and a custom start snapshot.
 fn run_from(name: &str, claims: &str, start: Vec<u8>, items: Value) -> Value {
-    let ws = Workspace::new(name);
-    let request = request_over(
-        &ws,
-        &unit(claims),
-        LINK_MODEL,
-        &[start],
-        json!({"items": items}),
-    );
-    analyze(&request).document()
+    run_link_document(name, claims, start, json!({"items": items}))
 }
 
 /// The exact outcome item from a Kernel-checked fixture whose on-each guard
@@ -1083,11 +1092,11 @@ fn probabilistic_on_each_undefined_target_is_a_replayed_refutation() {
 #[test]
 fn probabilistic_on_each_reports_conditional_certificate_and_instance() {
     let start = || link_start(&[("m", false), ("n", true)]);
-    let proved = run_from(
+    let proved = run_link_document(
         "on-each-conditional",
         &on_each("rational(9, 10)"),
         start(),
-        json!([{"claim": "E"}]),
+        json!({"evidence": "checked", "items": [{"claim": "E"}]}),
     );
     let item = &proved["items"][0];
     assert_eq!(label(item), "proved", "{item}");
@@ -1710,15 +1719,11 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
 fn a_long_run_item_settles_with_a_long_run_certificate() {
     let claim = "probabilistic LongRun using inf on M over (m: M::Msg) under Even on origin \
          { long_run_fraction holds(m.delivered) >= rational(391, 400) }";
-    let ws = Workspace::new("long-run-from-source");
-    let request = request_over(
-        &ws,
-        &unit(claim),
-        LINK_MODEL,
-        &[LINK_START.to_vec()],
-        json!({"items": [{"claim": "LongRun", "probabilistic": {"evidence": "exact"}}]}),
+    let document = run_checked(
+        "long-run-from-source",
+        claim,
+        json!([{"claim": "LongRun", "probabilistic": {"evidence": "exact"}}]),
     );
-    let document = analyze(&request).document();
     let item = &document["items"][0];
     assert_eq!(label(item), "proved", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
@@ -1731,7 +1736,11 @@ fn a_long_run_item_settles_with_a_long_run_certificate() {
 #[trace("FSpec-TC-1766", "FSpec-FR-724-AC-2")]
 #[test]
 fn exact_every_scheduler_from_source() {
-    let document = run_unit("every-random-proved", &unit(EVERY));
+    let document = run_checked(
+        "every-random-proved",
+        EVERY,
+        json!([{"claim": "Every", "probabilistic": {"evidence": "exact"}}]),
+    );
     let item = &document["items"][0];
     assert_eq!(label(item), "proved", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
@@ -1764,7 +1773,7 @@ fn exact_fair_scheduler_from_source() {
         "FR-200 bounded fair event form: {:?}",
         claim.form()
     );
-    let document = run(
+    let document = run_checked(
         "fair-scheduler",
         FAIR_DELIVER,
         json!([{"claim": "DeliverFair", "probabilistic": {"evidence": "exact"}}]),
@@ -2327,7 +2336,7 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
         &unit(EVENTUALLY),
         LINK_MODEL,
         &[LINK_START.to_vec()],
-        json!({"items": [{"claim": "Eventually", "probabilistic": {"evidence": "exact"}}]}),
+        json!({"evidence": "checked", "items": [{"claim": "Eventually", "probabilistic": {"evidence": "exact"}}]}),
     );
     let proved = analyze(&request).document();
     let item = &proved["items"][0];
@@ -2396,7 +2405,7 @@ fn a_value_bounds_item_writes_its_counterpart_at_item_level() {
     const INTERVAL: &str =
         "probabilistic Interval using ev on M over (m: M::Msg) under Even on origin \
          { probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }";
-    let document = run(
+    let document = run_checked(
         "value-bounds-item",
         INTERVAL,
         json!([{"claim": "Interval", "probabilistic": {
@@ -2438,7 +2447,7 @@ fn a_partial_shifted_proof_writes_a_schema_valid_basis() {
     const PARTIAL: &str =
         "probabilistic Partial using ev on M over (m: M::Msg) under every scheduler on origin \
          { quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 4) <= 2 }";
-    let document = run(
+    let document = run_checked(
         "partial-shifted-basis",
         PARTIAL,
         json!([{"claim": "Partial", "probabilistic": {
@@ -2489,7 +2498,7 @@ fn a_partial_cyclic_reward_proof_writes_a_schema_valid_basis() {
             "../../../tools/fsl-probability-check/tests/fixtures/reward.semantic-ir.json"
         ),
         &[LINK_START.to_vec()],
-        json!({"items": [{"claim": "Likely", "probabilistic": {
+        json!({"evidence": "checked", "items": [{"claim": "Likely", "probabilistic": {
             "evidence": "exact", "limits": {"max_states": 1}}}]}),
     );
     let run = analyze(&request);
@@ -2886,6 +2895,18 @@ fn settles_at_the_profile_boundary(case: &str, item: &Value) {
 /// Analyze `claim` under `source`'s unit text with one undelivered message,
 /// and with an empty `msgs` population, requesting `request`.
 fn on_each_both(case: &str, source: &str, request: Value) -> (Value, Value) {
+    on_each_both_with(case, source, json!({"items": [request]}))
+}
+
+fn on_each_both_checked(case: &str, source: &str, request: Value) -> (Value, Value) {
+    on_each_both_with(
+        case,
+        source,
+        json!({"evidence": "checked", "items": [request]}),
+    )
+}
+
+fn on_each_both_with(case: &str, source: &str, request_members: Value) -> (Value, Value) {
     let over = |start: Vec<u8>, suffix: &str| {
         let ws = Workspace::new(&format!("on-each-{case}-{suffix}"));
         let path = request_over(
@@ -2893,7 +2914,7 @@ fn on_each_both(case: &str, source: &str, request: Value) -> (Value, Value) {
             source,
             LINK_MODEL,
             &[start],
-            json!({"items": [request.clone()]}),
+            request_members.clone(),
         );
         analyze(&path).document()["items"][0].clone()
     };
@@ -2944,7 +2965,7 @@ fn on_each_profile_control_is_proved_with_its_ratio_certificate() {
         "Even",
         "probability >= rational(9, 10) [ eventually holds(k.delivered) ]",
     ));
-    let (one, none) = on_each_both("control", &source, json!({"claim": "E"}));
+    let (one, none) = on_each_both_checked("control", &source, json!({"claim": "E"}));
     assert_eq!(label(&one), "proved", "{one}");
     assert_eq!(one["certificate"]["kind"], "conditional", "{one}");
     assert_eq!(
@@ -3047,7 +3068,7 @@ fn on_each_every_scheduler_certifies_both_conditioned_extrema() {
         ("<= rational(99, 100)", "99", "100", "maximum"),
     ] {
         let body = format!("probability {comparison} [ eventually holds(k.delivered) ]");
-        let (one, none) = on_each_both(
+        let (one, none) = on_each_both_checked(
             optimization,
             &unit(&on_each_form("E", "inf", "every scheduler", &body)),
             json!({"claim": "E", "probabilistic": {"evidence": "exact"}}),

@@ -38,6 +38,30 @@ fn general_each_workload_uses_original_chain_numerator_and_activation_probabilit
     }
 }
 
+#[trace("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
+#[test]
+fn ordinary_general_each_workload_settles_the_ratio_without_certificate_bytes() {
+    let world =
+        timed_world::general_original_share_world(true, ">= rational(1, 10)", "<= rational(1, 4)");
+    for name in ["Lower", "Upper"] {
+        let mut analysis_request = request(&world, name);
+        analysis_request.limits.document.bytes = 1;
+        let record = settle_in_mode(analysis_request, EvidenceMode::Off);
+        let terminal = record.terminal().expect("the workload ratio settles");
+        let TerminalValue::Proved {
+            basis: ProofBasis::ExactValue { value, entries, .. },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary workload ratio: {terminal:?}");
+        };
+        assert_eq!(value.value(), &ratio(1, 6));
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].binding.is_some() && entries[0].instance.is_some());
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+}
+
 #[trace("FR-921-AC-33", "FSpec-FR-725-AC-13")]
 #[test]
 fn general_workload_point_and_open_free_proposals_retain_their_objectives() {

@@ -880,17 +880,24 @@ fn package_retx_claim_matches_source_route(
                 "fields": {"phase": {"integer": "0"}, "inflight": {"boolean": false},
                     "late": {"boolean": false}, "retried": {"boolean": false}}}]}],
     });
+    let mut request_members = json!({"items": [{"claim": name}]});
+    if expected_label == "proved" {
+        request_members["evidence"] = json!("checked");
+    }
     let source_path = request_over(
         &ws,
         &unit,
         &model.to_string().into_bytes(),
         &[snapshot.to_string().into_bytes()],
-        json!({"items": [{"claim": name}]}),
+        request_members,
     );
     let source = analyze(&source_path);
     let source_item = source.item(0);
     assert_eq!(source.exit, expected_exit, "{}", source.document());
     assert_eq!(label(&source_item), expected_label, "{}", source.document());
+    if expected_label == "proved" {
+        assert!(source_item["certificate"].is_object(), "{source_item}");
+    }
     if expected_label == "incomplete" {
         assert_eq!(
             source_item["record"]["cause"]["kind"],

@@ -61,6 +61,8 @@ DecisionSafety ==
     /\ \A i \in Participants : participants[i] = "committed" => coordinator = "committed"
     /\ \A i \in Participants : participants[i] = "aborted" => coordinator = "aborted"
 
+TypeSafety == TypeOK /\ DecisionSafety
+
 ThreeFieldSafety ==
     (participants[1] = "committed" /\ participants[2] = "committed")
         => coordinator = "committed"

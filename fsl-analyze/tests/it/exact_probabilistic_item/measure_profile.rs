@@ -23,6 +23,99 @@ fn claim(name: &str, scheduler: &str, body: &str) -> String {
 fn steps() -> &'static str {
     "steps from holds(true) until holds(m.delivered) within 4"
 }
+
+fn strict_zero_choice(losing_weight: u32) -> prob_world::Model {
+    let operation = |name, parameters| prob_world::Operation {
+        name,
+        parameters,
+        modifies: vec!["phase"],
+        deletes: false,
+    };
+    prob_world::Model {
+        package: "test/quantile-choice",
+        object: "Msg",
+        population: "msgs",
+        key: "m",
+        integers: vec![("Phase", 0, 2)],
+        fields: vec![("phase", "ix://test/quantile-choice/Phase".into())],
+        operations: vec![
+            operation("a_skip", Vec::new()),
+            operation("z_go", Vec::new()),
+            operation("finish", vec![("won", prob_world::BOOLEAN.into())]),
+        ],
+        body: format!(
+            "pre Skip using v on M::Msg::a_skip {{ self.phase = 0 }}\n\
+             post Skipped using v on M::Msg::a_skip {{ self.phase = 0 }}\n\
+             pre Go using v on M::Msg::z_go {{ self.phase = 0 }}\n\
+             post Gone using v on M::Msg::z_go {{ self.phase = 1 }}\n\
+             pre Finish using v on M::Msg::finish {{ self.phase = 1 }}\n\
+             post Finished using v on M::Msg::finish {{ (won and self.phase = 2) or (not won and self.phase = 1) }}\n\
+             random Msg::finish(won) ~ {{ true:1, false:{losing_weight} }};\n\
+             reward cost on Msg::a_skip = 0;\n\
+             reward cost on Msg::z_go = 0;\n\
+             reward cost on Msg::finish = 2;\n{}{}",
+            claim(
+                "Steps",
+                "every scheduler",
+                "quantile 0.5 of (steps from holds(m.phase = 1) until holds(m.phase = 2) within 2) >= 2",
+            ),
+            claim(
+                "Reward",
+                "every scheduler",
+                "quantile 0.5 of (accumulate cost from holds(m.phase = 1) until holds(m.phase = 2) within 2) >= 3",
+            ),
+        ),
+        initial: json!({"phase": {"integer": "0"}}),
+    }
+}
+
+#[trace("FR-201-AC-5", "FR-203-AC-42", "FR-1043-AC-3")]
+#[test]
+fn ordinary_strict_zero_quantiles_inspect_all_tight_actions() {
+    for (losing_weight, activates_tightly) in [(3, false), (1, true)] {
+        let world = World::new(&strict_zero_choice(losing_weight));
+        for claim in ["Steps", "Reward"] {
+            let mut request = world.request(claim, ModelCheckLimits::default());
+            request.limits.document.bytes = 1;
+            let ordinary = settle_request_with_evidence(request, EvidenceMode::Off);
+            let checked = settle(&world, claim, ModelCheckLimits::default());
+            let ordinary = ordinary.terminal().expect("the ordinary quantile settles");
+            assert!(ordinary.exact_certificate_document().is_none());
+            if activates_tightly {
+                assert!(
+                    matches!(ordinary.value().native_value(), TerminalValue::Refuted),
+                    "the activating action ties with skip: {claim}: {ordinary:?}"
+                );
+                assert!(matches!(
+                    checked.terminal().unwrap().value().native_value(),
+                    TerminalValue::Refuted
+                ));
+                let witness = checked.probabilistic_counterexample.as_ref().unwrap();
+                assert_eq!(witness.mass(), Some(&ratio(1, 2)));
+            } else {
+                let TerminalValue::Proved {
+                    basis: basis @ ProofBasis::ExactValue { value, .. },
+                    certification: Certification::Uncertified,
+                } = ordinary.value().native_value()
+                else {
+                    panic!("only inactive choices are tight: {claim}: {ordinary:?}");
+                };
+                let checked = checked.terminal().unwrap();
+                let TerminalValue::Proved {
+                    basis: checked_basis,
+                    certification: Certification::Certified,
+                } = checked.value().native_value()
+                else {
+                    panic!("the independent checker must accept {claim}: {checked:?}");
+                };
+                assert_eq!(value.value(), &ratio(0, 1));
+                assert_eq!(basis, checked_basis);
+                assert!(checked.exact_certificate_document().is_some());
+            }
+        }
+    }
+}
+
 fn proof(world: &World, name: &str, expected: Rational) -> Value {
     let record = settle(world, name, ModelCheckLimits::default());
     let terminal = record
@@ -95,6 +188,110 @@ fn refuted(world: &World, name: &str) {
         terminal.value()
     );
     assert!(record.probabilistic_counterexample.is_some());
+}
+
+#[trace("FR-203-AC-12", "FR-203-AC-42", "FR-1043-AC-1", "FR-1043-AC-4")]
+#[test]
+fn ordinary_workload_quantile_misses_keep_activation_conditioning() {
+    let step_measure = "steps from holds(m.phase = 1) until holds(m.phase = 2) within 2";
+    let claims = claim(
+        "Holds",
+        "Steady",
+        &format!("quantile 0.4 of ({step_measure}) <= 1"),
+    ) + &claim(
+        "Closed",
+        "Steady",
+        &format!("quantile 0.6 of ({step_measure}) <= 1"),
+    ) + &claim(
+        "Strict",
+        "Steady",
+        "quantile 0.5 of (accumulate cost from holds(m.phase = 1) until holds(m.phase = 2) within 2) >= 3",
+    );
+    let operation = |name| prob_world::Operation {
+        name,
+        parameters: vec![("won", prob_world::BOOLEAN.into())],
+        modifies: vec!["phase"],
+        deletes: false,
+    };
+    let model = prob_world::Model {
+        package: "test/workload-activation",
+        object: "Msg",
+        population: "msgs",
+        key: "m",
+        integers: vec![("Phase", 0, 3)],
+        fields: vec![("phase", "ix://test/workload-activation/Phase".into())],
+        operations: vec![operation("enter"), operation("finish")],
+        body: format!(
+            "pre Enter using v on M::Msg::enter {{ self.phase = 0 }}\n\
+             post Entered using v on M::Msg::enter {{ (won and self.phase = 1) or (not won and self.phase = 3) }}\n\
+             pre Finish using v on M::Msg::finish {{ self.phase = 1 }}\n\
+             post Finished using v on M::Msg::finish {{ (won and self.phase = 2) or (not won and self.phase = 3) }}\n\
+             random Msg::enter(won) ~ {{ true:1, false:1 }};\n\
+             random Msg::finish(won) ~ {{ true:1, false:1 }};\n\
+             reward cost on Msg::enter = 0;\n\
+             reward cost on Msg::finish = 2;\n\
+             workload Steady on M {{ weight Msg::enter = 1; weight Msg::finish = 1; }}\n\
+             terminal Stop using v on M when {{ self.phase >= 2 }};\n{claims}"
+        ),
+        initial: json!({"phase": {"integer": "0"}}),
+    };
+    let world = World::new(&model);
+    let document = proof(&world, "Holds", ratio(1, 2));
+    for (part, denominator) in [("numerator", "4"), ("denominator", "2")] {
+        let part = &document["conditional"][part];
+        let initial = part["ranking"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["rank"] == 2)
+            .unwrap();
+        let value = part["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["state"] == initial["state"])
+            .unwrap();
+        assert_eq!(
+            value["value"],
+            json!({"numerator": "1", "denominator": denominator})
+        );
+    }
+
+    for claim in ["Closed", "Strict"] {
+        let checked = settle(&world, claim, ModelCheckLimits::default());
+        assert!(matches!(
+            checked.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ));
+        let witness = checked.probabilistic_counterexample.as_ref().unwrap();
+        assert_eq!(witness.mass(), Some(&ratio(3, 4)));
+        assert_eq!(witness.evidence().paths.len(), 2);
+
+        let mut request = world.request(claim, ModelCheckLimits::default());
+        request.limits.document.bytes = 1;
+        let ordinary = settle_request_with_evidence(request, EvidenceMode::Off);
+        let terminal = ordinary.terminal().expect("the ordinary ratio miss settles");
+        assert!(
+            matches!(terminal.value().native_value(), TerminalValue::Refuted),
+            "{claim}: {terminal:?}"
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+
+    let inactive = World::with_initials(&model, &[json!({"phase": {"integer": "3"}})]);
+    let mut request = inactive.request("Strict", ModelCheckLimits::default());
+    request.limits.document.bytes = 1;
+    let record = settle_request_with_evidence(request, EvidenceMode::Off);
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            }
+        ),
+        "the inactive start settles vacuously: {record:?}"
+    );
 }
 
 #[trace("TC-3152", "FR-1043-AC-1")]
@@ -317,6 +514,109 @@ fn comparison_event_and_fraction_mean_use_distinct_exact_payoffs() {
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
         "{checked:?}"
     );
+}
+
+#[trace("FR-203-AC-42", "FR-1043-AC-2", "FR-1043-AC-3")]
+#[test]
+fn ordinary_finite_measure_misses_refute_without_certificate_bytes() {
+    let mut model = retry(
+        &(claim(
+            "LowerEvent",
+            "every scheduler",
+            &format!("probability >= 0.4 [{} <= 1]", steps()),
+        ) + &claim(
+            "UpperEvent",
+            "Steady",
+            "probability <= 0.4 [accumulate cost from holds(true) until holds(m.delivered) within 4 <= 2]",
+        ) + &claim(
+            "ClosedQuantile",
+            "every scheduler",
+            &format!("quantile 0.5 of ({}) <= 2", steps()),
+        ) + &claim(
+            "StrictQuantile",
+            "every scheduler",
+            &format!("quantile 0.4 of ({}) >= 2", steps()),
+        )),
+    );
+    model.body.push_str("\nreward cost on Msg::fast = 2;\nreward cost on Msg::slow = 2;\n");
+    let world = World::new(&model);
+    let ordinary_request = |claim| {
+        let mut request = world.request(claim, ModelCheckLimits::default());
+        request.limits.document.bytes = 1;
+        request
+    };
+    for claim in ["LowerEvent", "UpperEvent", "ClosedQuantile", "StrictQuantile"] {
+        refuted(&world, claim);
+        let record = settle_request_with_evidence(ordinary_request(claim), EvidenceMode::Off);
+        let terminal = record.terminal().expect("an exact measure miss settles");
+        assert!(
+            matches!(terminal.value().native_value(), TerminalValue::Refuted),
+            "ordinary measure miss {claim}: {terminal:?}"
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+
+    let mut limited = ordinary_request("UpperEvent");
+    limited.limits.max_witness_paths = 0;
+    let record = settle_request_with_evidence(limited, EvidenceMode::Off);
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxWitnessPaths.setting())
+                    && stop.bound == Some(0)
+        ),
+        "an unfunded ordinary measure witness: {record:?}"
+    );
+}
+
+#[trace("FR-1042-AC-31", "FR-1043-AC-5", "FR-203-AC-24")]
+#[test]
+fn ordinary_measure_bounds_retain_the_checked_enclosures_without_document_bytes() {
+    let world = World::new(&retry(
+        &(claim(
+            "Mean",
+            "Steady",
+            "mean of (fraction holds(m.delivered) over [0,2]) >= rational(2,5)",
+        ) + &claim(
+            "Closed",
+            "every scheduler",
+            "quantile rational(1,3) of (steps from holds(true) until holds(m.delivered) within 4) <= 2",
+        ) + &claim(
+            "Strict",
+            "every scheduler",
+            "quantile rational(2,3) of (steps from holds(true) until holds(m.delivered) within 4) >= 2",
+        )),
+    ));
+    for (name, max_rational_bits) in [("Mean", 3), ("Closed", 3), ("Strict", 2)] {
+        let request = || {
+            let mut request = world.request(name, ModelCheckLimits::default());
+            request.limits.max_rational_bits = max_rational_bits;
+            request
+        };
+        let mut ordinary = request();
+        ordinary.limits.document.bytes = 1;
+        let ordinary = settle_request_with_evidence(ordinary, EvidenceMode::Off);
+        let checked = settle_request_with_evidence(request(), EvidenceMode::Checked);
+        let terminal = ordinary.terminal().expect("the ordinary measure settles");
+        let TerminalValue::Proved {
+            basis: basis @ ProofBasis::ValueBounds { .. },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary measure {name}: {terminal:?}");
+        };
+        let checked = checked.terminal().expect("the checked measure settles");
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked.value().native_value()
+        else {
+            panic!("checked measure {name}: {checked:?}");
+        };
+        assert_eq!(basis, checked_basis, "{name}");
+        assert!(terminal.exact_certificate_document().is_none());
+    }
 }
 
 #[trace("TC-3152", "FR-1043-AC-7")]

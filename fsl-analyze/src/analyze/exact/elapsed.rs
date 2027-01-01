@@ -9,16 +9,19 @@ use ix_trace_rs::implements;
 
 /// FR-877: refute an elapsed-quantile claim with a path set, under a scheduler
 /// attaining the transform's extremum, over the decided measures the refutation
-/// counts (`M > c` or censored for `<= c`, `M < c` for `>= c`). The checker's
-/// own replay of the same product must reproduce it.
+/// counts (`M > c` or censored for `<= c`, `M < c` for `>= c`). Checked
+/// evidence independently replays the selected finding.
 /// What `refute` reads: the claim over the built product and its transform values.
 struct Refutation<'a> {
     system: &'a ModelSystem<'a>,
-    checker: &'a ProbabilityCheckSubject<'a>,
     claim: fsl_replay::ClaimRef<'a>,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     at_least: bool,
+    q: &'a Rational,
+    /// Ordinary settlement over the exact source quotient, before the
+    /// selected path shape is known.
+    native: bool,
     binding: Option<&'a filament_exact::ObjectReference>,
     limits: &'a crate::exact_probabilistic::ExactProbLimits,
     cancel: &'a Cancel,
@@ -54,14 +57,57 @@ fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocum
     }
 }
 
+/// A completed measurement at the original initial observation takes no
+/// operation or given delay. The single path carries all the probability.
+#[implements("FR-203-AC-42", "FR-877-AC-9", "FR-877-AC-20")]
+fn given_initial_elapsed_path(
+    request: &Refutation<'_>,
+    solution: &crate::exact_probabilistic::elapsed_region::Solution,
+    exec: &ItemExec<'_>,
+) -> Result<Option<crate::exact_probabilistic::ProducedWitness>, ProductRefusal> {
+    use crate::exact_probabilistic::{ProducedPath, ProducedWitness};
+    if !request.native
+        || request.limits.max_witness_paths == 0
+        || single_initial(&request.product.initial)
+            .is_none_or(|(_, _, root)| *root != request.start)
+        || !matches!(
+            request.product.states[request.start.index()].monitor,
+            Some(MonitorState::Measure {
+                phase: MeasurePhase::Complete,
+                ..
+            })
+        )
+    {
+        return Ok(None);
+    }
+    let produced = ProducedWitness {
+        entries: Vec::new(),
+        paths: vec![ProducedPath {
+            steps: Vec::new(),
+            probability: exec.one()?,
+        }],
+    };
+    let refutes = solution.finite_refutes(
+        request.product,
+        &produced,
+        request.q,
+        request.at_least,
+        request.limits,
+        exec,
+    )?;
+    Ok(refutes.then_some(produced))
+}
+
 #[implements("FR-877-AC-9", "FR-877-AC-13", "FR-877-AC-14", "FR-877-AC-18")]
 #[implements("FR-877-AC-19")]
 #[implements("FR-877-AC-10", "FR-202-AC-4")]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+#[implements("FR-203-AC-42")]
 #[implements("FR-621-AC-37")]
-fn refute_symbolic(
-    request: Refutation<'_>,
+fn refute_symbolic<'a>(
+    request: Refutation<'a>,
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
+    checker: impl FnOnce() -> Step<ProbabilityCheckSubject<'a>>,
     region: bool,
     scale: u64,
     exec: &ItemExec<'_>,
@@ -70,16 +116,46 @@ fn refute_symbolic(
     if solution.initial != request.start {
         return broken();
     }
-    let finite = if crate::exact_probabilistic::every_delay_given(request.system, request.claim) {
-        Ok(None)
+    let given = crate::exact_probabilistic::every_delay_given(request.system, request.claim);
+    let finite = if given {
+        given_initial_elapsed_path(&request, solution, exec)
     } else {
         solution.finite_paths(request.product, request.limits, exec)
     };
     match finite {
         Ok(Some(produced)) => {
+            let native = if given {
+                // The zero-step candidate reached this arm only after its
+                // original transformed payoff was validated.
+                true
+            } else if request.native
+                && crate::exact_probabilistic::every_delay_free(request.system, request.claim)
+            {
+                match solution.finite_refutes(
+                    request.product,
+                    &produced,
+                    request.q,
+                    request.at_least,
+                    request.limits,
+                    exec,
+                ) {
+                    Ok(native) => native,
+                    Err(refusal) => return build_refusal(refusal, request.subject, exec),
+                }
+            } else {
+                false
+            };
+            let checker = if native {
+                None
+            } else {
+                match checker() {
+                    Ok(checker) => Some(checker),
+                    Err(report) => return *report,
+                }
+            };
             return replay_timed_paths(
                 request.system,
-                Some(request.checker),
+                checker.as_ref(),
                 request.claim,
                 request.product,
                 produced,
@@ -104,6 +180,10 @@ fn refute_symbolic(
         })) => {}
         Err(refusal) => return build_refusal(refusal, request.subject, exec),
     }
+    let checker = match checker() {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     let identity = match crate::engine_kernel::claim_identity::claim_identity(request.claim) {
         Ok(identity) => identity,
         Err(error) => {
@@ -246,7 +326,7 @@ fn refute_symbolic(
         tamper(&mut witness);
     }
     finish_replay(
-        request.checker.replay_witness(
+        checker.replay_witness(
             &identity,
             &witness,
             accounting::replay(accounting, request.limits),
@@ -266,6 +346,7 @@ fn refute_symbolic(
 }
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-42", "FR-877-AC-11")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-877-AC-6", "FR-940-AC-39")]
 #[implements(
@@ -328,7 +409,6 @@ pub(super) fn run<'i>(
         state_edge_visits: limits.max_state_edge_visits,
     };
     let admitted = crate::exact_probabilistic::admit_in_scope(simulation.clone(), exec, cancel);
-    let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
@@ -336,12 +416,14 @@ pub(super) fn run<'i>(
         Ok(system) => system,
         Err(failure) => return build_refusal(failure, subject, exec),
     };
-    let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::admission(failure), subject, exec)
-        }
-        None => return broken(),
+    let checker = || match check_subject(&simulation, exec) {
+        Some(Ok(checker)) => Ok(checker),
+        Some(Err(error)) => stop(build_refusal(
+            ProductRefusal::admission(error),
+            subject,
+            exec,
+        )),
+        None => stop(broken()),
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         &system,
@@ -435,7 +517,9 @@ pub(super) fn run<'i>(
     if starts.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     }
-    let optimization = objective(claim, &product, at_least);
+    // Symbolic continuation establishes source coverage, including the
+    // inactive states from which no positive-mass activation is reachable.
+    let native = !exec.evidence_mode().is_checked() && region_analysis.is_some();
     let activated = product.states.iter().any(|state| {
         matches!(
             state.monitor,
@@ -446,6 +530,13 @@ pub(super) fn run<'i>(
         )
     });
     if !activated {
+        if native {
+            return ordinary::proof(fsl_replay::ProofBasis::Exhaustive, &system, exec);
+        }
+        let checker = match checker() {
+            Ok(checker) => checker,
+            Err(report) => return *report,
+        };
         let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(identity) => identity,
             Err(error) => {
@@ -470,7 +561,7 @@ pub(super) fn run<'i>(
             event: None,
             failures: Vec::new(),
             reward: None,
-            optimization,
+            optimization: objective(claim, &product, at_least),
             timed: Some(TimedProbabilityObjective {
                 route: if region_route || at_least {
                     TimedProbabilityRoute::Region
@@ -530,6 +621,7 @@ pub(super) fn run<'i>(
         Ok(solution) => solution,
         Err(refusal) => return build_refusal(refusal, subject, exec),
     };
+    let strict_zero_covered = solved.strict_zero_covered;
     let values = solved.values.clone();
     let start_values = starts
         .iter()
@@ -558,7 +650,7 @@ pub(super) fn run<'i>(
             selected = Some((*start, *value));
         }
     }
-    let Some((start, _value)) = selected else {
+    let Some((start, worst_value)) = selected else {
         return broken();
     };
     // `quantile q of M <= c` holds exactly when the minimum is not negative and
@@ -581,7 +673,7 @@ pub(super) fn run<'i>(
     }
     // Tight activation is root-specific. A zero-valued inactive initial
     // cannot decide equality for another initial's activating strategy.
-    if at_least && violating.is_none() {
+    if at_least && violating.is_none() && !strict_zero_covered {
         for (candidate, value) in &start_values {
             let order = match super::arithmetic::compare(exec, value, &zero) {
                 Ok(order) => order,
@@ -611,6 +703,42 @@ pub(super) fn run<'i>(
         }
     }
     let misses_bound = violating.is_some();
+    if native && !misses_bound && (!at_least || !worst_value.is_zero() || strict_zero_covered) {
+        let binding = match claim_binding(&system, claim, exec) {
+            Ok(binding) => binding,
+            Err(error) => {
+                return document_failure(
+                    super::reward_admission::claim_subject_error(error),
+                    subject,
+                    exec,
+                )
+            }
+        };
+        let zero = match arithmetic::owned_copy(exec, &zero) {
+            Ok(zero) => zero,
+            Err(error) => return document_failure(arithmetic_error(error), subject, exec),
+        };
+        let (bound, extremum) = if at_least {
+            (Bound::AtMost(zero), Extremum::Max)
+        } else {
+            (Bound::AtLeast(zero), Extremum::Min)
+        };
+        let values = values
+            .into_iter()
+            .map(ExtRational::Finite)
+            .collect::<Vec<_>>();
+        return match ordinary::product_value_basis(
+            &product,
+            &values,
+            binding.as_ref(),
+            &bound,
+            Some(extremum),
+            exec,
+        ) {
+            Ok(basis) => ordinary::proof(basis, &system, exec),
+            Err(report) => *report,
+        };
+    }
     let start = violating.unwrap_or(start);
     if misses_bound && tamper.is_none() && solved.initial != start {
         solved = match crate::exact_probabilistic::elapsed_region::solve_at(
@@ -645,11 +773,12 @@ pub(super) fn run<'i>(
         };
         let refutation = Refutation {
             system: &system,
-            checker: &checker,
             claim,
             product: &product,
             start,
             at_least,
+            q,
+            native: native && tamper_witness.is_none(),
             binding: binding.as_ref().map(|binding| &binding.reference),
             limits: &limits,
             cancel,
@@ -660,12 +789,17 @@ pub(super) fn run<'i>(
         return refute_symbolic(
             refutation,
             &solved,
+            checker,
             region_route,
             certificate_scale,
             exec,
             accounting,
         );
     }
+    let checker = match checker() {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     let values = values
         .into_iter()
         .map(ExtRational::Finite)
@@ -733,7 +867,7 @@ pub(super) fn run<'i>(
         event: None,
         failures: Vec::new(),
         reward: None,
-        optimization,
+        optimization: objective(claim, &product, at_least),
         timed: Some(TimedProbabilityObjective {
             route: if region_route || at_least {
                 TimedProbabilityRoute::Region

@@ -652,6 +652,81 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
 }
 
 #[test]
+#[trace("FR-203-AC-8", "FR-203-AC-9")]
+fn exact_probability_ordinary_proofs_use_no_certificate_byte_budget() {
+    use fsl_command::command::{self, CommandLimits};
+    use fsl_foundation::Setting;
+
+    let (case, path) = finite_probability_case();
+    let mut checked_request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read the ordinary request"))
+            .expect("parse the ordinary request");
+    checked_request["request"]["evidence"] = json!("checked");
+    let checked_path = case.json("checked.json", &checked_request);
+
+    for rational_bits in [None, Some(4)] {
+        let mut limits = CommandLimits::analyze();
+        limits
+            .set(Setting::CertificateCheckMaxCertificateBytes, 1)
+            .expect("analyze exposes the certificate byte budget");
+        if let Some(bits) = rational_bits {
+            limits
+                .set(Setting::ExactProbMaxRationalBits, bits)
+                .expect("analyze exposes the exact rational bound");
+        }
+        let analyze = |request: &std::path::Path| {
+            command::analyze_with_providers_and_limits(
+                request,
+                RunLimits::default(),
+                &limits,
+                &mut crate::negotiation::Fr290,
+                Vec::new(),
+                &ProviderOptions::default(),
+                &Cancel::new(),
+            )
+            .expect("the request admits execution")
+        };
+        let ordinary = analyze(&path);
+        assert_eq!(results(ordinary.value.as_value()), ["proved"]);
+        assert_eq!(ordinary.exit_code, 0);
+        let checked = analyze(&checked_path);
+        assert_eq!(results(checked.value.as_value()), ["incomplete"]);
+    }
+}
+
+#[test]
+#[trace("FR-197-AC-3", "FR-203-AC-42")]
+fn exact_probability_stationary_product_skips_repeated_weighted_sums() {
+    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+
+    let (_case, path) = no_fault_probability_case(10);
+    let phases = std::cell::RefCell::new(Vec::new());
+    let observe = |event: AnalyzePhaseObservation| phases.borrow_mut().push(event.phase);
+    let outcome = command::with_analyze_execution_observing_phases(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        &observe,
+        |execution| execution.execute_observing_routes_and_phases(&mut |_| {}, &observe),
+    )
+    .expect("admit the stationary probability request")
+    .expect("execute the stationary probability request");
+    assert_eq!(results(outcome.value.as_value()), ["proved"]);
+    assert!(initial_exact_value_is(
+        &outcome.value.as_value()["items"][0],
+        &decimal_power(9_999_999, 10),
+        &decimal_power(10_000_000, 10),
+    ));
+    assert!(!phases
+        .into_inner()
+        .contains(&AnalyzePhase::SparseRepeatedMatrix));
+}
+
+#[test]
 #[trace("TC-638", "FR-203-AC-42")]
 fn exact_probability_deliver_scheduler_extrema_match_the_field() {
     use fsl_command::command::{self, CommandLimits};
@@ -718,7 +793,6 @@ fn exact_probability_observer_reports_large_sparse_control() {
     let phases = phases.into_inner();
     for phase in [
         AnalyzePhase::ExactProductConstruction,
-        AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
         AnalyzePhase::ExactValidation,
     ] {
@@ -784,7 +858,6 @@ fn exact_probability_observer_profiles_nofault_size_ladder() {
         let phases = phases.into_inner();
         for phase in [
             AnalyzePhase::ExactProductConstruction,
-            AnalyzePhase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve,
             AnalyzePhase::ExactValidation,
         ] {

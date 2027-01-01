@@ -3214,6 +3214,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     Ok(ProbBuild::Partial {
                         product,
                         lower_product,
+                        unique_draw_successors: false,
                     })
                 } else {
                     match self.finish(initial) {

@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Untimed on-each findings determined by the only instantiated initial read.
+
+use filament_checked::model::probabilistic::{CheckedPredicate, ProbForm, ReachTarget};
+use filament_checked::model::temporal::TemporalProfile;
+use filament_exact::{ObjectReference, Value, ValueType};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::{
+    ModelSimState, ModelSystem, PredicateReading, TimedSubjectRefusal, TimedSystem,
+};
+use fsl_eval::simulation::{ExpansionFailure, TransitionSystem};
+use fsl_package::ObligationIdentity;
+use fsl_replay::{
+    ClaimPredicate, ClaimRef, ExactEntry, ExactOrBounds, ExactProbBuildIssue,
+    ExactProbabilityGraphError, ModelCheckLimit, ProbabilisticCounterexample,
+    ProbabilityDocumentError, ProbabilityUndefinedWitness, ProbabilityWitnessPath, ProofBasis,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use ix_trace_rs::implements;
+
+use crate::engine_kernel::on_each_instancing::{
+    not_simulated, on_each_has_instance, OnEachInstances,
+};
+use crate::exact_probabilistic::{ExactProbLimits, Fail, ItemExec};
+
+use super::super::{
+    broken, candidate, claim_subject, keys, max_states_limit, native_witness_output, ordinary,
+    rational_bits_limit, settled, state_key_failure, stop, stopped, unchecked_probability_output,
+    EngineReport, ExactReport, Step,
+};
+use super::{failure, undefined_wire, SubjectLimits};
+
+/// An initial true guard and true target give activation and success mass one
+/// for every scheduler. An undefined initial read has a zero-step witness.
+#[implements(
+    "FR-203-AC-42",
+    "FR-875-AC-1",
+    "FR-875-AC-3",
+    "FR-875-AC-4",
+    "FR-875-AC-9",
+    "FR-875-AC-10"
+)]
+pub(super) fn settle(
+    system: &ModelSystem<'_>,
+    claim: ClaimRef<'_>,
+    item: &ObligationIdentity,
+    limits: &ExactProbLimits,
+    subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
+) -> Step<Option<EngineReport>> {
+    let document = |error| Box::new(failure(error, limits, subject, exec));
+    match on_each_has_instance(system, claim, exec.bounds(), exec.storage()).map_err(document)? {
+        OnEachInstances::NoInitialState => {
+            return Ok(Some(EngineReport::Exact(Box::new(
+                ExactReport::NoInitialState,
+            ))));
+        }
+        OnEachInstances::NoInstance => {
+            return Ok(Some(EngineReport::Exact(Box::new(ExactReport::NoInstance))));
+        }
+        OnEachInstances::Some => {}
+    }
+    let ProbForm::Reach {
+        bound,
+        target: ReachTarget::Eventually(target),
+    } = claim.form()
+    else {
+        return Ok(None);
+    };
+    if !claim.fairness().is_empty()
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+            != Some(TemporalProfile::InfiniteTrace)
+        || !matches!(
+            TimedSystem::for_subject(system, claim.subject(), &exec.ctx()),
+            Err(TimedSubjectRefusal::NoTimedModel { .. })
+        )
+    {
+        return Ok(None);
+    }
+    let workload =
+        claim_subject::claim_workload(system, claim).map_err(|error| document(error.into()))?;
+    let activation = claim.activation();
+    let Some(instance_type) = activation.value_type() else {
+        return Ok(None);
+    };
+    let mut initials = system
+        .try_initial(&mut exec.ctx_mut())
+        .map_err(|error| document(expansion(error)))?;
+    if initials.len() != 1 {
+        return Ok(None);
+    }
+    let Some(initial) = initials.pop() else {
+        return stop(broken());
+    };
+    let Some(instance) = one_reference(system, instance_type, exec).map_err(document)? else {
+        return Ok(None);
+    };
+    let binding = match claim.over() {
+        Some(over) => match one_reference(system, over.1, exec).map_err(document)? {
+            Some(binding) => Some(binding),
+            None => return Ok(None),
+        },
+        None => None,
+    };
+    if limits.model.limits.max_states == 0 {
+        return stop(max_states_limit(limits, subject, exec));
+    }
+    let read = |predicate| {
+        read(
+            system,
+            &initial,
+            predicate,
+            binding.as_ref(),
+            &instance,
+            exec,
+        )
+        .map_err(document)
+    };
+    let guard = match activation.guard() {
+        Some(guard) => read(guard)?,
+        None => PredicateReading::True,
+    };
+    let (active, undefined) = match guard {
+        PredicateReading::True => match read(target)? {
+            PredicateReading::True => (true, None),
+            PredicateReading::False => return Ok(None),
+            PredicateReading::Undefined { cause, .. } => (
+                true,
+                Some((
+                    UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
+                    cause,
+                )),
+            ),
+            PredicateReading::Refused(_) => return stop(broken()),
+        },
+        PredicateReading::False => return Ok(None),
+        PredicateReading::Undefined { cause, .. } => {
+            (false, Some((UndefinedLocus::Activation, cause)))
+        }
+        PredicateReading::Refused(_) => return stop(broken()),
+    };
+    if undefined.is_none() {
+        if limits.max_rational_bits == 0 {
+            return stop(rational_bits_limit(limits, subject, exec));
+        }
+        let one = exec.one().map_err(|error| {
+            Box::new(match error {
+                Fail::Stopped(record) => stopped(&record),
+                Fail::Kernel(_) => broken(),
+            })
+        })?;
+        if ordinary::holds(bound, &one, exec)? {
+            let basis = ProofBasis::ExactValue {
+                value: ordinary::rational(&one, exec)?,
+                entries: vec![ExactEntry {
+                    initial: 0,
+                    binding,
+                    instance: Some(instance),
+                    value: ExactOrBounds::Exact {
+                        value: ordinary::rational(&one, exec)?,
+                    },
+                    extremum: None,
+                }],
+                reductions: Vec::new(),
+            };
+            return Ok(Some(ordinary::proof(basis, system, exec)));
+        }
+        if workload.is_none() {
+            // The finding for an every-scheduler reset objective requires
+            // subsystem evidence, even when the root itself satisfies the target.
+            return Ok(None);
+        }
+        if limits.max_witness_paths == 0 {
+            return stop(settled(
+                ExactProbBuildIssue::Limit {
+                    limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
+                    value: limits.max_witness_paths,
+                },
+                subject,
+                exec,
+            ));
+        }
+    }
+    let identity = IdentityLimits::default();
+    let (model_key, state_key) = system
+        .state_key(&initial, identity, &exec.ctx())
+        .map_err(|error| document(state_key_failure(&exec.ctx(), error)))?;
+    let product_state = keys::on_each_state_key_with_budget(
+        binding.as_ref(),
+        &instance,
+        active,
+        &model_key,
+        identity,
+        &exec.ctx(),
+    )
+    .map_err(|error| document(candidate::key_refusal(&exec.ctx(), error)))?;
+    let path = ProbabilisticCounterexample {
+        item: item.clone(),
+        binding,
+        instance: Some(instance),
+        initial,
+        initial_key: product_state.clone(),
+        scheduler: Vec::new(),
+        paths: vec![ProbabilityWitnessPath { steps: Vec::new() }],
+        subsystem: None,
+    };
+    let Some((locus, cause)) = undefined else {
+        return Ok(Some(unchecked_probability_output(
+            path,
+            claim,
+            system,
+            &[],
+            exec,
+        )));
+    };
+    let witness = ProbabilityUndefinedWitness {
+        path,
+        evaluation: UndefinedEvaluation {
+            site: UndefinedSite {
+                position: 0,
+                state_key,
+                locus,
+                transition: None,
+                time: None,
+            },
+            cause,
+        },
+        product_state,
+    };
+    let wire = undefined_wire(system, claim, &witness, limits, subject, exec)?;
+    Ok(Some(native_witness_output(
+        witness.path,
+        wire,
+        system,
+        exec,
+    )))
+}
+
+#[implements("FR-125-AC-9", "FR-875-AC-1")]
+fn one_reference(
+    system: &ModelSystem<'_>,
+    value_type: &ValueType,
+    exec: &ItemExec<'_>,
+) -> Result<Option<ObjectReference>, ProbabilityDocumentError> {
+    let ValueType::Reference(object) = value_type else {
+        return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
+    };
+    let instances = system
+        .instances(value_type, exec.bounds(), exec.storage())
+        .map_err(not_simulated)?;
+    let [instance] = instances.as_slice() else {
+        return Ok(None);
+    };
+    let reference = system
+        .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
+        .map_err(|error| ProbabilityDocumentError::Stopped(Box::new(error)))?
+        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+    Ok(Some(reference))
+}
+
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
+fn read(
+    system: &ModelSystem<'_>,
+    initial: &ModelSimState,
+    predicate: &CheckedPredicate,
+    binding: Option<&ObjectReference>,
+    instance: &ObjectReference,
+    exec: &ItemExec<'_>,
+) -> Result<PredicateReading, ProbabilityDocumentError> {
+    let mut readings = system
+        .state_predicates_bound(
+            initial,
+            &[(predicate, binding, vec![Value::Reference(instance.clone())])],
+            &mut exec.ctx_mut(),
+        )
+        .map_err(expansion)?;
+    exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
+    match readings.pop() {
+        Some(PredicateReading::Refused(outcome)) => Err(ProbabilityDocumentError::Build(Box::new(
+            ExactProbBuildIssue::PredicateShared(outcome),
+        ))),
+        Some(reading) => Ok(reading),
+        None => Err(ProbabilityDocumentError::Malformed),
+    }
+}
+
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
+fn expansion(error: ExpansionFailure) -> ProbabilityDocumentError {
+    match error {
+        ExpansionFailure::Stopped(record) => ProbabilityDocumentError::Stopped(Box::new(record)),
+        other => ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(other))),
+    }
+}

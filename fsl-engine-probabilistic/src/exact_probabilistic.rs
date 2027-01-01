@@ -280,7 +280,6 @@ pub use fair::{
     FairUnboundedResult, SchedulerChoice,
 };
 pub use fair_interval::decide_fair_reachability_threshold;
-pub use finite_horizon::decide_bounded_event_observing_sparse_work;
 #[doc(hidden)]
 pub use finite_horizon::round as round_probability;
 pub use finite_horizon::ResetProcess;
@@ -290,7 +289,9 @@ pub use finite_horizon::{
 #[doc(hidden)]
 pub use finite_horizon::{
     build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
+    select_tight_measure_activation,
 };
+pub use finite_horizon::{decide_bounded_event_observing_sparse_work, stationary_bounded_roots};
 
 /// Build FR-196's activated reset process for focused integration tests.
 #[cfg(feature = "test-support")]
@@ -319,7 +320,7 @@ pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcom
 pub use route::{every_delay_free, every_delay_given};
 pub use rows::free_delays_choice;
 #[cfg(feature = "test-support")]
-pub use unbounded::polling_dense_elimination;
+pub use unbounded::solving_exact_equations;
 #[doc(hidden)]
 pub use unbounded::same_action;
 pub use unbounded::{
@@ -1241,6 +1242,11 @@ pub enum ProbBuild {
         /// A solver-only product that sends omitted successor mass to the
         /// objective's least continuation value.
         lower_product: ProbProduct,
+        /// The untimed builder established that every positive draw in the
+        /// prefix had one source successor.
+        /// The completion hides the destinations of omitted draws, so this
+        /// fact must be retained before those draws are redirected.
+        unique_draw_successors: bool,
     },
     /// The first product state, in breadth-first order, at which the claim
     /// reads an undefined value.

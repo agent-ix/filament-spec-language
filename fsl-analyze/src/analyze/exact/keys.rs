@@ -76,7 +76,7 @@ pub(super) fn model_state_key_with_budget(
     identity: IdentityLimits,
     exec: &EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, ModelKeyError> {
-    budgeted_key(binding, model_bytes, None, identity, exec)
+    budgeted_key(binding, None, model_bytes, None, identity, exec)
 }
 
 /// [`formula_state_key`] under the identity byte policy, the route's bounds
@@ -92,7 +92,29 @@ pub(super) fn formula_state_key_with_budget(
     identity: IdentityLimits,
     exec: &EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, ModelKeyError> {
-    budgeted_key(binding, model_bytes, Some(monitor), identity, exec)
+    budgeted_key(binding, None, model_bytes, Some(monitor), identity, exec)
+}
+
+/// An untimed `on each` phase key under the ordinary route's identity and
+/// storage bounds.
+#[implements("FR-196-AC-6", "FR-196-AC-9", "FR-203-AC-42")]
+pub(super) fn on_each_state_key_with_budget(
+    binding: Option<&ObjectReference>,
+    instance: &ObjectReference,
+    active: bool,
+    model_bytes: &[u8],
+    identity: IdentityLimits,
+    exec: &EvalContext<'_>,
+) -> Result<ProbabilityProductKey, ModelKeyError> {
+    let phase = if active { "active" } else { "waiting" };
+    budgeted_key(
+        binding,
+        Some((instance, phase)),
+        model_bytes,
+        None,
+        identity,
+        exec,
+    )
 }
 
 /// The key of an untimed model state of an `on each` instance's phase
@@ -382,8 +404,10 @@ fn budgeted_parse(
     })
 }
 
+#[implements("FR-196-AC-6", "FR-196-AC-9")]
 fn budgeted_key(
     binding: Option<&ObjectReference>,
+    activation: Option<(&ObjectReference, &'static str)>,
     model_bytes: &[u8],
     monitor: Option<&AutomatonStateKey>,
     identity: IdentityLimits,
@@ -402,7 +426,7 @@ fn budgeted_key(
     };
     let key = UntimedKey {
         binding,
-        activation: None,
+        activation,
         model: model.root(),
         monitor: monitor.as_ref().map(Document::root),
     };

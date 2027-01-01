@@ -5254,6 +5254,8 @@ fn fill_bound_stop(
 /// The item cause of an FR-331 incomplete cause.
 #[implements("FSpec-FR-331-AC-74", "FR-277-AC-4", "FR-621-AC-52")]
 fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
+    use fsl_foundation::native_execution_limits::NativeExecutionLimit;
+
     let kind = match cause {
         IncompleteCause::Stopped { stop } if stop_source(stop).is_some() => "cancelled",
         IncompleteCause::StoppedAtProducer { .. } => "stopped",
@@ -5264,6 +5266,13 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     match cause {
         // A reached search bound writes FR-331's `limit-reached` members
         // only: the result-entry reader admits no other.
+        IncompleteCause::Stopped { stop } if NativeExecutionLimit::from_stop(stop).is_some() => {
+            item = ItemCause::kind("stopped");
+            item.stop = Some(Box::new(
+                serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
+                    .expect("native resident admission stops have a portable JSON wire"),
+            ));
+        }
         IncompleteCause::Stopped { stop } => match ModelCheckLimit::reached(stop) {
             Some((limit, value)) if stop_source(stop).is_none() => {
                 item.limit = Some(CauseLimit::Name(limit.as_str()));
@@ -12769,3 +12778,106 @@ mod correction_projection_tests;
 
 #[cfg(test)]
 mod replay_settlement_tests;
+
+#[cfg(test)]
+mod native_resident_readback_tests {
+    use ix_trace_rs::trace;
+    use serde_json::Value;
+
+    #[test]
+    #[trace("TC-1161", "FR-255-AC-83")]
+    fn resident_stop_for_each_field_preserves_its_capacity_and_unit_on_readback() {
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentUsage,
+        };
+        use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
+        use fsl_foundation::{BackendId, RequestIndex, SettingLimits};
+        use super::OutcomeItem;
+        use fsl_replay_base::proof_result::TerminalRecord;
+        use fsl_replay_base::result::terminal_data::IncompleteCause;
+        use fsl_replay_spine::spine::native_result::read_result_entry_stop;
+
+        let usage = ResidentUsage {
+            candidate_tile_rows: 2,
+            candidate_tile_bytes: std::mem::size_of::<[[u64; 4]; 2]>() as u128,
+            staged_output_slots: 3,
+            staged_output_bytes: std::mem::size_of::<[[u64; 6]; 3]>() as u128,
+            merge_workspace_bytes: std::mem::size_of::<[usize; 10]>() as u128,
+            parent_task_descriptors: 1,
+        };
+        for (resource, needed, cause, unit) in [
+            (
+                NativeExecutionLimit::CandidateTileRows,
+                2,
+                StopCause::SearchLimit,
+                StopUnit::Count,
+            ),
+            (
+                NativeExecutionLimit::CandidateTileBytes,
+                std::mem::size_of::<[[u64; 4]; 2]>() as u64,
+                StopCause::StorageLimit,
+                StopUnit::Bytes,
+            ),
+            (
+                NativeExecutionLimit::StagedOutputSlots,
+                3,
+                StopCause::SearchLimit,
+                StopUnit::Count,
+            ),
+            (
+                NativeExecutionLimit::StagedOutputBytes,
+                std::mem::size_of::<[[u64; 6]; 3]>() as u64,
+                StopCause::StorageLimit,
+                StopUnit::Bytes,
+            ),
+            (
+                NativeExecutionLimit::MergeWorkspaceBytes,
+                std::mem::size_of::<[usize; 10]>() as u64,
+                StopCause::StorageLimit,
+                StopUnit::Bytes,
+            ),
+            (
+                NativeExecutionLimit::ParentTaskDescriptors,
+                1,
+                StopCause::SearchLimit,
+                StopUnit::Count,
+            ),
+        ] {
+            let setting = resource.setting();
+            let mut limits = NativeExecutionLimitsV1::default();
+            assert!(limits.set_bound(setting, needed - 1));
+            let budget = NativeExecutionBudget::new(limits);
+            let Err(reported) = budget.reserve(usage) else {
+                panic!("{setting} must stop one below the fixture capacity");
+            };
+            let mut terminal = TerminalRecord::incomplete(
+                RequestIndex::new(0),
+                BackendId::new("fsl-model-check"),
+                IncompleteCause::Stopped { stop: reported.clone() },
+            );
+            let item = serde_json::to_value(OutcomeItem::from_terminal(&mut terminal)).unwrap();
+            let cause_wire = &item["cause"];
+            assert_eq!(cause_wire["kind"], "stopped", "{item}");
+            let stop = read_result_entry_stop(&cause_wire["stop"])
+                .unwrap_or_else(|_| panic!("the common stop must read strictly: {cause_wire}"));
+            assert_eq!(&stop, reported.as_ref());
+            assert_eq!(stop.setting, Some(setting.name()));
+            assert_eq!(stop.cause, cause);
+            assert_eq!(stop.bound, Some(needed - 1));
+            assert_eq!(
+                stop.needed,
+                Some(StopNeeded {
+                    amount: filament_exact::Needed::Exact(needed),
+                    unit
+                })
+            );
+            assert_eq!(stop.position, None);
+
+            for bound in [needed, needed + 1] {
+                assert!(limits.set_bound(setting, bound));
+                let budget = NativeExecutionBudget::new(limits);
+                let _lease = budget.reserve(usage).unwrap();
+            }
+        }
+    }
+}
