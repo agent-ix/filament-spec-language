@@ -165,15 +165,10 @@ fn run(model: &Model) -> Graph {
 }
 
 fn retained(graph: &Graph, _model: &Model, id: ProductStateId) -> usize {
-    serde_json::from_slice(
-        graph
-            .state(id)
-            .expect("graph retains the key")
-            .key
-            .as_deref()
-            .expect("exact graph retains canonical key bytes"),
-    )
-    .expect("usize key is JSON encoded")
+    graph
+        .state(id)
+        .expect("graph retains the state")
+        .reconstruction
 }
 
 fn edges<'a>(graph: &'a Graph, model: &Model) -> Vec<(usize, &'a str, usize)> {
@@ -475,11 +470,7 @@ fn cancellation_and_model_stops_preserve_frontier_and_findings() {
         .iter()
         .map(|state| {
             fsl_eval::simulation::StateKey::from_canonical_bytes(
-                state
-                    .key
-                    .as_ref()
-                    .expect("exact graph retains keys")
-                    .clone(),
+                serde_json::to_vec(&state.reconstruction).expect("usize key is JSON encoded"),
             )
         })
         .collect();

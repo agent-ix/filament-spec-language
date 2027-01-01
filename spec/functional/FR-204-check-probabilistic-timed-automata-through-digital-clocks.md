@@ -313,6 +313,29 @@ unsupported cause `DelayDistribution{operation}`.
 
 ### The digital MDP
 
+The digital, region, and reset-position consumers SHALL use FR-196's shared
+row-admission contract. Their typed position identity includes the complete
+timed semantic remainder over the model-row identity: scaled clock values and
+deadline control on the digital route; canonical zone, elapsed or race-clock
+state, monitor control, reset/activation state, and any draw/post choice on the
+region or reset-position route. Two positions with equal discrete model rows
+but different timed remainders SHALL remain distinct unless the existing
+route-specific coverage rule proves one covers the other. C2 identity and
+publication do not replace DBM closure, zone inclusion, corner coverage,
+divergence or refinement semantics. A candidate zone SHALL be checked using
+the existing directional coverage relation before it is retained; coverage
+need not be symmetric.
+
+Each producer edge occurrence SHALL preserve its timed label, multiplicity and
+order. The consumer SHALL admit a complete target position before constructing
+or retaining its target representation, and shall retain a post row only
+after that position is admitted. A hit reuses the admitted position and keeps
+all requested incoming edge occurrences; a denied novel position retains no
+post row or partial product state. Search ordering remains owned by this
+consumer: temporal successor coverage, event time, and canonical tie rules
+remain intact when a row is reused or a later-discovered event has an earlier
+time.
+
 - EN-5 SHALL scale every constant to an integer by the least common
   denominator of the model's and the claim's constants, and give each clock
   integer values capped at its largest compared constant plus one. On the
@@ -766,6 +789,8 @@ position. FR-924 supplies independent elapsed and actual-observation progress.
 | FR-204-AC-59 | On FSpec FR-725-AC-23's Given Send under the original workload, the phase-1 delay-weighted mean over `[0,5 ms]` is 3/5: its `<= 0.5` claim is refuted and its `<= 0.6` claim is proved, with independently accepted exact duration evidence. The concrete multi-grid reading and sampled estimate are also 3/5. The scale-2, quiescent-suffix, endpoint, lock and zero-weight cases of FSpec FR-725-AC-24 preserve their stated readings; no item is `Unsupported(TimedFormShape)` merely because its admitted weight is Delay. | Test |
 | FR-204-AC-60 | The original unbounded mixed Overtake claim of FSpec FR-421-AC-10 retains maximum 1. While its region construction is unfinished, it returns exactly `Incomplete(RouteUnavailableRegionMdp)` with `RegionCause::MixedDelays`, never a generic unsupported result from an untimed candidate builder or an integer-grid proof. Original instancing and source admission precede this refusal; cancellation and actual setting-limited source/route work retain their original typed causes. The bounded mixed route remains independently decided. | Test |
 | FR-204-AC-61 | Over the strict `Retx` (`send` guarded `x > 1 ms`), the region product of a plain deadline claim, a window claim, an expected elapsed time, an elapsed quantile and a labelled formula builds no state whose tail is `idle-ready` or `idle-delayed`, and an elapsed event claim over the same subject settles `not_yet`. | Test |
+| FR-204-AC-62 | For digital and region products, two targets with the same model row but different clock/deadline or zone/monitor remainder are distinct product positions and each target is admitted before its post row is retained. A full-position hit keeps all incoming edge occurrences; a denied miss leaves no post row or partial edge. Existing directional zone coverage may subsume a candidate only in its defined direction and preserves its prior representative and search meaning. | Test |
+| FR-204-AC-63 | For the FR-249 task consumer, timed ordering survives shared row admission: a later-enqueued event with an earlier absolute time is processed first, and reversing equal-time producer arrival order preserves FR-249's earliest-miss, steps, task and job priority. Distinct edge occurrences and their timed labels remain available to that consumer. | Test |
 
 ## Worked example: given delays racing under weights
 

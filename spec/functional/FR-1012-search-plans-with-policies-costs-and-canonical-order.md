@@ -88,7 +88,7 @@ unsupported result until such a consumer exists.
 
 ## Shared runtime
 
-Planning SHALL consume the ordered enabled choices and retain policy state, objective costs and concrete step identities. Search costs remain part of the modeled objective. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+Planning SHALL consume the ordered enabled choices and retain policy state, objective costs and concrete step identities. Its typed product position SHALL include the complete plan-relevant remainder over the owner-scoped model-row identity, including policy monitor state, objective-relevant accumulated cost and any prefix identity needed to preserve the existing objective and canonical representative order. Equal model rows SHALL NOT collapse when these remainders differ. Shared row admission controls identity and publication only; this consumer retains its objective ordering, dominance rules, policy evaluation and path provenance. A target plan position SHALL be admitted before its target representation is constructed or retained, with a hit preserving the first representative and all requested incoming occurrences. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
 
 ## Acceptance Criteria
 
@@ -118,6 +118,7 @@ Planning SHALL consume the ordered enabled choices and retain policy state, obje
 | FR-1012-AC-22 | A counted event-position policy with Origin or Each activation, Boolean connectives and nested bounded past and future windows reads the original captures and final-state stutter. A bounded past read before position zero evaluates the compound operand using false atomic predicates. The source and strict-package routes agree and the independent checker rejects an altered policy answer. | Test |
 | FR-1012-AC-23 | In an empty timed tick plan with period 2 and `P` true, an Origin `eventually[2,2] P` and an unguarded Each `eventually(0,2] P` both hold, while Origin `eventually[1,1] P` fails. In a positive-length plan a co-stamped work activation can fail a captured past requirement that every subsequent tick and stutter activation satisfies. Source and strict-package results agree and the independent checker rejects the altered answers. | Test |
 | FR-1012-AC-24 | In an empty quiescent dense plan with `P` true, `always[1/2,1/2] not P` and `eventually[2,2] P` fail because some divergent continuations violate each. `always[0,1] P` and `eventually(3,*) P` hold on every divergent continuation, despite a Zeno run below time 3 that would violate the latter. The independent checker rejects each altered certificate answer. | Test |
+| FR-1012-AC-25 | Two reachable planning targets with the same model row but different policy state, objective-relevant cost or semantically relevant prefix remain distinct positions. A repeated target that is a full-position hit retains its first canonical representative and every ordered incoming step occurrence even at the novel-state cap; a denied novel target retains no target representation, predecessor or queue entry. Reported plans and objective values preserve FR-801/FR-804 order and the existing dominance semantics. | Test |
 
 ## Dependencies
 

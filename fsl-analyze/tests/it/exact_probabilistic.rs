@@ -1742,6 +1742,56 @@ fn a_draw_with_several_post_states_leads_to_an_intermediate_state() {
     }
 }
 
+#[trace("FR-196-AC-34", "FR-196-AC-35")]
+#[test]
+fn two_pending_draws_fill_the_state_ceiling_and_each_keeps_its_existing_post() {
+    let claim = "probabilistic Reach using inf on M over (n: M::Node) \
+                 under every scheduler on origin \
+                 { probability >= 0.5 [ eventually holds(n.spare) ] }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "false: 1, true: 3",
+        true,
+        claim,
+    ));
+    let mut limits = ModelCheckLimits::default();
+    // The two distinct draws share the root's model row but fill the two
+    // remaining slots. Each has the root and a novel post in its range.
+    limits.limits.max_states = 3;
+    let (product, lower) = partial(build_product(
+        world.request("Reach", limits),
+        &item_exec(&ExactProbLimits::default()),
+        &Cancel::new(),
+        crate::prob_world::native_operations::NativeProbabilityOperations,
+    ));
+    assert_eq!((product.states.len(), product.edges.len()), (3, 4));
+    assert_completion(&product, &lower);
+    let root = start(&product);
+    let [first, second] = product.outgoing(root) else {
+        panic!("two retained draw edges");
+    };
+    assert_ne!(first.to, second.to);
+    for (draw, fault, mass) in [(first, false, ratio(1, 4)), (second, true, ratio(3, 4))] {
+        assert_eq!(draw.probability.as_ref(), &mass);
+        let pending = &product.states[draw.to.index()];
+        assert_eq!(pending.model, product.states[root.index()].model);
+        assert_eq!(pending.monitor, product.states[root.index()].monitor);
+        let pending = pending.pending.as_ref().expect("an admitted draw");
+        assert_eq!(boolean_of(&pending.random[0]), fault);
+        let [kept] = product.outgoing(draw.to) else {
+            panic!("one existing post per draw");
+        };
+        assert_eq!(kept.to, root);
+        assert_eq!(kept.probability.as_ref(), &ratio(1, 1));
+        let [existing, omitted] = lower.outgoing(draw.to) else {
+            panic!("the completion preserves the full post range");
+        };
+        assert_eq!(existing.to, root);
+        assert_eq!(omitted.to.index(), product.states.len());
+        assert_eq!(omitted.probability.as_ref(), &ratio(1, 1));
+    }
+}
+
 const COIN: &str = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
      { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
 
