@@ -1623,6 +1623,7 @@ fn with_package_settlement<R>(
                     cancel,
                     &mut output_admission,
                     &mut walk,
+                    phases,
                 ) {
                     Ok(written) => simulated.push(written),
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(

@@ -74,8 +74,8 @@ pub struct UnavailablePhase {
 /// Resolve and observe one example through its command's native path.
 ///
 /// Missing intervals stay absent. Evaluation covers native Analyze adapters
-/// and snapshot-lasso Run clauses. Provider internals and standalone simulation
-/// work remain outside these intervals.
+/// and snapshot-lasso Run clauses. Simulation reports its own intervals.
+/// Provider internals remain outside these intervals.
 ///
 /// # Errors
 /// Returns an error on manifest resolution or canonical output encoding failure.
@@ -99,6 +99,9 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             AnalyzePhase::Intake => Phase::Intake,
             AnalyzePhase::Preparation => Phase::Preparation,
             AnalyzePhase::Evaluation => Phase::Evaluation,
+            AnalyzePhase::SimulationDraw => Phase::SimulationDraw,
+            AnalyzePhase::SimulationTraceProjection => Phase::SimulationTraceProjection,
+            AnalyzePhase::SimulationReferenceOutput => Phase::SimulationReferenceOutput,
             AnalyzePhase::ExactProductConstruction => Phase::ExactProductConstruction,
             AnalyzePhase::SparseRepeatedMatrix => Phase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve => Phase::ExactRationalSolve,
@@ -297,6 +300,12 @@ fn missing_phases(phases: &[PhaseObservation]) -> Vec<UnavailablePhase> {
         (
             Evaluation,
             "no observed native adapter or lasso evaluation was reached",
+        ),
+        (SimulationDraw, "no simulation draw was reached"),
+        (SimulationTraceProjection, "no simulation trace projection was reached"),
+        (
+            SimulationReferenceOutput,
+            "no simulation reference output was reached",
         ),
         (
             IdentityOrder,

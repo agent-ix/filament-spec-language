@@ -1590,6 +1590,8 @@ pub fn statistical_item<'a>(
             let mut route_exec = root.exec();
             match check_statistical_with_references(request, &mut route_exec) {
                 Ok((outcome, transition)) => {
+                    #[cfg(feature = "engine-probe")]
+                    super::statistical_probe::observe(index, &outcome);
                     let (seed, max_sample_steps) = match &outcome {
                         StatisticalOutcome::Completed(verdict) => {
                             (verdict.provenance.seed, verdict.provenance.max_sample_steps)
