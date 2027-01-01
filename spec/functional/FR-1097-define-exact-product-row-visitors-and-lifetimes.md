@@ -509,8 +509,35 @@ The projections of that cursor have the following obligations.
 | Projection | Delivery |
 | --- | --- |
 | Exhaustive | Visit every demanded invocation and residual candidate in the original semantic attempt order. Lend disabled positions and typed findings as applicable. Deliver every enabled occurrence, including an explicit self-loop, in canonical edge order. Preserve duplicate source occurrences. |
-| Grouped | Lend each checked invocation with its ordered legal alternatives, including a group with no legal alternative. Preserve original argument and choice ranks, exact weights and draw identity where applicable. Apply the same parent finding barrier. |
+| Grouped | Lend each checked invocation with its ordered alternatives, including an empty group. Preserve original argument and choice ranks. For a weighted draw before outcome resolution, lend the unresolved weighted alternatives and their occurrence multiplicity as specified below. Apply the same parent finding barrier. |
 | Selected | Authenticate the selected occurrence against its issuing visit and binding. Consume its checked result or resume the prepared occurrence directly. Preserve its original rank, label, effects and origin. Do not independently enumerate its siblings or make another draw. |
+
+#### Weighted group loan
+
+The prepared relation SHALL lend weighted groups through the same cursor.
+Each loan is bound to the original request, parent observation, visit,
+operation and group occurrence. It lends the checked choice positions in
+their original order, with argument and choice ranks, exact rational weights,
+and occurrence multiplicity. Equal values, labels or final rows SHALL
+preserve the multiplicity of their source positions. A consumer can retain a
+selected position only through a producer-issued choice bound to that loan.
+
+When the profile draws before resolving the outcome, the loan SHALL expose
+the checked weight and selection identity before running the outcome's
+prepared instructions. After the profile's demanded enabledness checks, the
+existing typed seeded or recorded draw source selects the position in the
+original support. The cursor SHALL authenticate the selection and resolve
+only the selected position. The chosen weight, original draw identity and
+typed outcome stay together, including on rejection or failure. Outcome
+resolution SHALL NOT discard or renormalize other positions before the
+draw, substitute another position, or consume another draw on resumption.
+The profile's empty and singleton rules still govern whether a draw occurs.
+
+Exact enumeration can demand the weighted outcomes through the same grouped
+loan. It SHALL consume no draw and lend each resolved occurrence with its
+exact weight and original multiplicity. The weighted engine owns probability
+aggregation and scheduling. The shared cursor owns occurrence selection and
+resolution, and the parent finding barrier still precedes child publication.
 
 Suspension for bounded delivery is distinct from completion or failure.
 Resume the unfinished cursor when output drains. Preserve already established
@@ -617,12 +644,13 @@ fn encode_transition(&self, out: &mut RowBuffer) -> Result<(), ExpansionFailure>
 
 `retain` SHALL use the producer's checked candidate adoption path and return a
 custody handle bound to the session and candidate. Choice execution SHALL run
-only the selected legal choice. Exhaustive enumeration consumes no draw; a
-single legal alternative consumes no draw. Seeded and recorded choices SHALL
-share the existing `RecordedDraws` choice-position and weight interpretation
-through a typed draw source. Parent preflight completion SHALL be delivered
-before discovery admissions, including ordered continuation for oversized
-parents.
+only the authenticated selected position. Exhaustive enumeration consumes no
+draw. An ordinary group with a single legal alternative consumes no draw.
+Weighted groups preserve the original support's deterministic choice rules.
+Seeded and recorded choices SHALL share the existing `RecordedDraws`
+choice-position and weight interpretation through a typed draw source. Parent
+preflight completion SHALL be delivered before discovery admissions, including
+ordered continuation for oversized parents.
 
 ### C4. Predicates
 
