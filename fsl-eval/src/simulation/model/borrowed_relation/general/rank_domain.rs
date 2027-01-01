@@ -5,6 +5,7 @@ use super::super::super::domain::Space;
 use super::*;
 use filament_exact::StorageLease;
 use filament_semantic_value::admission::PathStep;
+use std::{alloc::Layout, sync::atomic::AtomicUsize};
 use triomphe::Arc as TicketArc;
 
 pub(super) enum FixedDomain {
@@ -32,8 +33,14 @@ impl FixedDomain {
     pub(super) fn new(domain: Domain, eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
         let Some(bytes) = footprint(&domain, 0)
             .filter(|&bytes| bytes != 0)
-            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<SharedDomain>()))
-            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<usize>()))
+            .and_then(|bytes| {
+                // triomphe's Arc inner places an atomic count before its
+                // aligned payload. Include the padding of that allocation.
+                let (layout, _) = Layout::new::<AtomicUsize>()
+                    .extend(Layout::new::<SharedDomain>())
+                    .ok()?;
+                bytes.checked_add(layout.pad_to_align().size())
+            })
         else {
             return Ok(Self::Inline(domain));
         };

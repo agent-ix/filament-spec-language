@@ -1821,7 +1821,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         system,
                         layout,
                         post,
-                        &mut checked_results,
+                        &frame.references,
                         eval,
                     )? {
                         if selected.is_some() {
@@ -1857,7 +1857,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         observations,
                         post,
                         effects,
-                        &frame.references,
+                        &mut checked_results,
                         ordinal,
                         choice,
                         prepared_post.is_some(),
