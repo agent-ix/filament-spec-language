@@ -18,7 +18,7 @@ use fsl_eval::simulation::model::{
 use fsl_replay::plan_certificate::{
     Lent, PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
 };
-use fsl_replay::plan_certificate_transport::CertificateStep;
+use fsl_replay::plan_certificate_transport::{CertificateStep, PlanCertificateTransport};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
 struct NativePlanOperations;
@@ -954,6 +954,7 @@ impl PlanRules for Counter<'_> {
 /// actual certificate-verification rules.
 struct TestOnlyCertificateChecker<'a> {
     fault: Option<&'a PlanFault>,
+    capture: Option<&'a mut Option<PlanCertificateTransport>>,
 }
 
 impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>
@@ -961,11 +962,14 @@ impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>
 {
     fn check(
         &mut self,
-        _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        transport: PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
         _plan_value: Option<&Rational>,
         _exec: &mut EvalContext<'_>,
     ) -> Result<CertificateOutcome, PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
+        if let Some(capture) = &mut self.capture {
+            **capture = Some(transport);
+        }
         let rejected = match self.fault {
             Some(PlanFault::DropSuccessor { entry, .. })
             | Some(PlanFault::ForgeEntryState { entry, .. })
@@ -1012,7 +1016,10 @@ fn run_with(
     cancel: &Cancel,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
 {
-    let mut checker = TestOnlyCertificateChecker { fault };
+    let mut checker = TestOnlyCertificateChecker {
+        fault,
+        capture: None,
+    };
     search(
         system,
         &mut TestRoot::with_cancel(cancel).exec(),
@@ -1526,10 +1533,61 @@ fn the_canonical_exploration_pins_stopped_counts() {
     ));
 }
 
+#[test]
+#[trace("FR-1012-AC-27")]
+fn a_plan_position_hit_at_the_cap_keeps_both_edges_and_the_winning_prefix() {
+    let world = counter_world();
+    let system = world_system(&world);
+    for (cost, winner, value) in [
+        (Cost::Length, "inc", 1),
+        (Cost::FreeDouble, "double", 0),
+    ] {
+        let mut rules = Counter::new(&world, &system, 2);
+        rules.cost = cost;
+        rules.native = Some(native_order(&system, &["inc", "double"]).into());
+        let mut transport = None;
+        let result = search(
+            &system,
+            &mut TestRoot::new().exec(),
+            &mut rules,
+            &NativePlanOperations,
+            &mut TestOnlyCertificateChecker {
+                fault: None,
+                capture: Some(&mut transport),
+            },
+            PlanSearchRequest {
+                lengths: PlanLengths::new(1, 1).unwrap(),
+                limits: limited(PlanLimit::MaxStates, 2),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.status, PlanStatus::Optimal);
+        assert_eq!(result.explored.states, 2);
+        assert_eq!(result.objective, Some(integer(value)));
+        assert_eq!(operations(&rules, &result), [winner]);
+
+        let entries = transport.expect("search emits the exact-cap proof").entries;
+        let [root, goal] = entries.as_slice() else {
+            panic!("the two retained positions are the root and goal");
+        };
+        let successors = root
+            .successors
+            .iter()
+            .map(|(step, target)| (rules.operation(&step.invocation), *target))
+            .collect::<Vec<_>>();
+        assert_eq!(successors, [("inc", 1), ("double", 1)]);
+        let (parent, step) = goal.parent.as_ref().expect("the winning predecessor");
+        assert_eq!(*parent, 0);
+        assert_eq!(rules.operation(&step.invocation), winner);
+    }
+}
+
 /// FSpec FR-801: a denied evaluation of a dominated goal node's replacement
 /// value stages nothing: the node keeps its edge, prefix and goal value.
 #[test]
-#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-8")]
+#[trace("FR-1011-AC-2", "FR-1012-AC-27", "FSpec-FR-801-AC-8")]
 fn a_denied_dominated_goal_value_leaves_the_representative_whole() {
     let world = counter_world();
     let system = world_system(&world);
@@ -1543,7 +1601,7 @@ fn a_denied_dominated_goal_value_leaves_the_representative_whole() {
         &mut rules,
         &system,
         (0, 5),
-        PlanSearchLimits::default(),
+        limited(PlanLimit::MaxStates, 2),
         None,
     )
     .expect("a denied evaluation is a search result");
@@ -1555,6 +1613,8 @@ fn a_denied_dominated_goal_value_leaves_the_representative_whole() {
     ));
     assert_eq!(operations(&rules, &result), ["inc"]);
     assert_eq!(result.objective, Some(integer(1)));
+    assert_eq!(result.explored.states, 2);
+    assert!(result.certificate.is_none());
 }
 
 /// FSpec FR-650-AC-5/AC-7 and FR-755-AC-2: the certificate tamper seam makes
@@ -1971,7 +2031,10 @@ fn run_under(
     exec: &mut EvalContext<'_>,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
 {
-    let mut checker = TestOnlyCertificateChecker { fault };
+    let mut checker = TestOnlyCertificateChecker {
+        fault,
+        capture: None,
+    };
     search(
         system,
         exec,
@@ -4810,6 +4873,135 @@ fn positive_source_policies_preserve_witnesses_and_canonical_native_order() {
 #[trace("FSpec-FR-803-AC-3")]
 fn imported_operation_contracts_preserve_diamond_witnesses_and_proof() {
     assert_policy_diamond(false);
+}
+
+#[trace("FR-1012-AC-25")]
+#[test]
+fn converged_plan_rows_keep_the_prefix_that_wins_the_objective_and_policy() {
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    for (charged_operation, formula, expected_branch, expected_cost) in [
+        ("right", "always holds(c.number >= 0)", "left", 3),
+        ("left", "always holds(c.number >= 0)", "right", 3),
+        ("left", "eventually[0,3] holds(c.number = 2)", "left", 7),
+    ] {
+        let world = native_plan_world_with_clauses(
+            POLICY_DIAMOND_MODEL,
+            &format!(
+                "type Lengths = Int[3,3]; synthesis Reach using t grammar M::Counter domain Lengths \
+                 minimize Reach.steps.sum(s => if s.operation = M::Op::{charged_operation} then 5 else 1) \
+                 satisfies {{ forall(c in Reach.final.counters: c.number = 4) }};",
+            ),
+            &[model_world::Clause { activation: "on origin", formula }],
+            &[("c", json!({"number":{"integer":"0"}}))],
+        );
+        let system = world_system(&world);
+        let policy = &world.package.checked().temporal_clauses()[0];
+        let mut rules = CheckedPlanReader::new(
+            &world.package,
+            &world.package.checker_record().syntheses()[0],
+            &system,
+            vec![policy],
+            leaked_exec(),
+        )
+        .unwrap();
+        let result = search_source_with(
+            &world,
+            &system,
+            &mut rules,
+            vec![policy],
+            PlanSearchRequest {
+                lengths: PlanLengths::new(3, 3).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.status, PlanStatus::Optimal);
+        assert_eq!(result.objective, Some(integer(expected_cost)));
+        assert_eq!(
+            result.certificate.as_ref().unwrap().outcome,
+            CertificateOutcome::Accepted
+        );
+        let plan = result.plan.expect("the winning concrete prefix");
+        let operations: Vec<_> = plan
+            .steps
+            .iter()
+            .map(|step| rules.operation_name(step).unwrap())
+            .collect();
+        assert_eq!(operations, [expected_branch, "combine", "settle"]);
+        let numbers: Vec<_> = plan
+            .states
+            .iter()
+            .map(|state| world.extra.domain.integer(state, "c", "number"))
+            .collect();
+        assert_eq!(
+            numbers,
+            [0, if expected_branch == "left" { 2 } else { 1 }, 3, 4]
+        );
+    }
+}
+
+#[test]
+#[trace("FR-1012-AC-28")]
+fn a_whole_plan_objective_keeps_converged_prefixes_distinct() {
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    for (preferred, intermediate) in [("right", 1), ("left", 2)] {
+        let world = native_plan_world(
+            POLICY_DIAMOND_MODEL,
+            &format!(
+                concat!(
+                    "type Lengths = Int[3,3]; synthesis Reach using t grammar M::Counter domain Lengths ",
+                    "maximize Reach.steps.sum(s => if s.operation = M::Op::{preferred} then Reach.length else 0) ",
+                    "satisfies {{ forall(c in Reach.final.counters: c.number = 4) }};",
+                ),
+                preferred = preferred,
+            ),
+            &[("c", json!({"number": {"integer":"0"}}))],
+        );
+        let system = world_system(&world);
+        let mut rules = CheckedPlanReader::new(
+            &world.package,
+            &world.package.checker_record().syntheses()[0],
+            &system,
+            vec![],
+            leaked_exec(),
+        )
+        .unwrap();
+        assert_eq!(rules.objective_kind(), ObjectiveKind::General);
+        let result = search_source(
+            &world,
+            &system,
+            &mut rules,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(3, 3).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.status, PlanStatus::Optimal);
+        assert_eq!(result.objective, Some(integer(3)));
+        let plan = result.plan.expect("the preferred prefix is admissible");
+        let operations: Vec<_> = plan
+            .steps
+            .iter()
+            .map(|step| rules.operation_name(step).unwrap())
+            .collect();
+        assert_eq!(operations, [preferred, "combine", "settle"]);
+        let numbers: Vec<_> = plan
+            .states
+            .iter()
+            .map(|state| world.extra.domain.integer(state, "c", "number"))
+            .collect();
+        assert_eq!(numbers, [0, intermediate, 3, 4]);
+        let proof = result.certificate.expect("complete plan space is certified");
+        assert_eq!(proof.kind, CertificateKind::Closure);
+        assert_eq!(proof.outcome, CertificateOutcome::Accepted);
+    }
 }
 
 fn assert_policy_diamond(unit_contracts: bool) {

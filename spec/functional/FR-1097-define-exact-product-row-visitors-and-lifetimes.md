@@ -212,7 +212,7 @@ consumer-specific identity below when applicable:
 | --- | --- |
 | Safety over a bounded horizon | Property/monitor state, ordered binding identity, horizon position, and any progress or terminal-completion state that affects the next observation. |
 | Property, binding, and fairness | Property-machine state, full ordered binding tuple, fairness obligations and their current satisfaction/acceptance state. |
-| Refinement | Concrete and abstract state references, refinement history, alignment/mapping identity, and the ordered hidden candidate set with occurrence identity. |
+| Refinement | Concrete and abstract state references, refinement history, alignment/mapping identity, and the canonically state-key-sorted hidden candidate set. Incoming candidate occurrences remain ordered edge provenance. |
 | Protocol | Full protocol configuration, participant and slot identities, and the protocol-step position, including steps that do not advance the counted model horizon. |
 | Hyperproperty | Ordered trace tuple, alias partition, each per-trace property state, the full joint property-machine state, quantified witness-set configuration, and the alignment/observation position. |
 
@@ -976,6 +976,22 @@ stutter decisions, and `classify` for terminal observations and acceptance
 conditions when their mathematics requires those readings. These operations
 SHALL preserve duplicate edges and the complete context owner.
 
+For a refinement position, the complete typed remainder SHALL retain every
+future-relevant component alongside its ordered concrete-row tuple: the
+abstract row or canonically state-key-sorted hidden abstract candidate set,
+refinement history values, mapping/alignment identity, and enabled protocol
+configuration when the concrete subject is a protocol. Candidate visitation
+SHALL preserve the refinement's canonical order. Equal visible concrete and
+abstract rows with different history, mapping context, candidate keys, or
+protocol configuration SHALL remain different positions. Candidate step
+occurrences are ordered edge payloads, not additional identity for an equal
+candidate set. Product identity SHALL NOT substitute an abstract row's local
+ordinal for its owner-issued identity.
+FR-142's first bad mapped step, initial coverage, stutter rule and FR-143's
+fairness obligations remain authoritative; complete raw model enabledness
+precedes product filtering, terminal stutter is emitted before parent close,
+and SCC/lasso readers see only the closed ordered edge range.
+
 When a checked protocol product supplies a bounded-profile lasso, its C5
 producer SHALL provide an opaque `CompleteLoopObservation<'a, Request, Edge>`
 bound to the original checked request and exact nonempty ordered loop,
@@ -992,6 +1008,168 @@ admission for the protocol exception and SHALL NOT infer it from an edge's
 uncounted flag. The TL boundary SHALL map the checked admission into TL-owned
 types and SHALL continue to refuse ordinary bounded lassos. TL production
 code SHALL NOT depend on FSL.
+
+## Simulation and sampling on the shared runtime
+
+Each migrated caller SHALL use the C3 stepping boundary and C2 state store
+for root and successor admission. Ordinary exhaustive simulation uses the
+shared FIFO. Seeded walks, statistical sampling and guided testing own their
+path and selection policies. A repeated visit can reuse a physical row while
+retaining its original path position, occurrence and provenance. Move each
+public caller with its settlement and remove its superseded stepping and
+storage path in the same change.
+
+Qualify exhaustive simulation with a converging fixture whose duplicate
+roots, self-loop and alternate parents exercise first provenance. Where the
+caller implements parallel or spill execution, run the same fixture serially
+and in parallel, and in memory and with forced spill. Record route and storage
+mode. Compare canonical discovery order, first predecessor, retained
+occurrences, findings and settlement across those runs. Where reported,
+compare the ordered bounded frontier and retained tree leaves as well.
+
+Enabled transition facts can be shared only under the same checked relation
+owner and complete demanded observation context. Include pre-state, bindings,
+history, clocks, result and choice when they can affect enabledness or
+effects. A context-free cache entry requires preparation to establish which
+observations are irrelevant. A row match alone does not establish that proof.
+Only complete groups can be reused as complete. Disabled positions, empty
+groups, undefined readings, semantic refusals and provider faults retain
+their typed dispositions.
+
+At cutover, exercise the migrated caller with an A–B–A observation sequence
+over equal physical rows and distinct demanded provenance. Check that the
+first context still produces its own facts after visiting the second. For
+equal-label and equal-target checked occurrences, verify custody through the
+selected path as well as exhaustive enumeration using the same stepping
+boundary.
+
+Exhaustive traversal consumes no draws. A selected walk uses canonical
+groups and the caller's existing typed weights and draw source. Equal labels
+and post keys retain distinct authenticated occurrences and their original
+choice ordinals. The generic FR-101 transition system continues to coalesce
+identical untagged edges under its own contract.
+An empty or singleton choice consumes neither a record nor a choice index.
+For other choices the recorded source checks the original coordinates and
+the selection determined by the exact weights. The selected instruction
+applies once to its immutable predecessor and returns the complete row,
+effects and findings to the caller. Cursor resumption preserves the next
+occurrence and draw position.
+
+The statistical engine retains its workload and scheduler weights, trace
+index mapping, inference, and witness policy. Commit samples in logical
+test and trace order under FR-191 and FR-1073. Speculative work after the
+decision or retained stop cannot affect the committed prefix, estimates,
+or witnesses. Store reuse does not merge repeated sample observations.
+
+## Protocol exploration on the shared runtime
+
+Each migrated protocol caller SHALL use C3 for checked primitive transitions
+and C2 for admission, row retention and publication. Ordinary reachability,
+step-view discovery and the pending-delivery scan use the shared FIFO.
+Ordinary protocol checking publishes its roots and successors through the
+same ordered publisher, with its protocol product and settlement rules.
+At each caller cutover remove its displaced queue, admission, root handling
+and memory/spill implementations. Protocol message queues and weak-memory
+buffers are part of model state. The search FIFO carries pending work.
+
+Keep the caller's FR-205 identity policy. Concrete reachability retains
+delivery identity and the full state. A projected step view uses its checked
+cycle-key equivalence, including memory state and the observer's demanded
+distinctions. Keep the occurrence and target of each edge, even on a hit.
+Exact transitions carry their checked evidence. The projected view retains
+its labels and uses the existing independent lifting and replay rules.
+First discovery keeps the original parent and root provenance. Publish only
+the contiguous eligible prefix in canonical frontier order, even when
+workers finish out of order.
+Preserve reported bound frontiers and the typed precedence of findings,
+refusals and cuts. The step view refuses when closure is incomplete.
+
+The pending-delivery scan retains enough state and ancestry to return the
+first FIFO witness of an enabled Finish with an outstanding exactly-once
+obligation. Retain the original delivery and the path to its enabling
+state. Ordinary deadlock and clean closure keep their own criteria.
+FR-896 governs the join with the primary result. A cut or storage failure
+retains its cause, including when no witness was found in the admitted prefix.
+Independent witness replay remains separate from production discovery.
+
+Realizability retains its canonical depth-first play tree, root and
+successor ordinals, history observations and terminal leaves. Distinct plays
+can share a physical row. Retain their separate logical nodes and paths even
+when their current row and role observation are equal. Strategy decisions
+still group by the existing role-specific history equivalence. A distinct
+history that reaches the same row may require a distinct observation class.
+Keep the existing horizon, play bounds, first losing play and original
+evidence under FR-571 and FR-891.
+
+Protocol history diagnostics keep their own normalized configuration
+equivalence, including live controls, message and delivery distinctions,
+queue context and correlated producer evidence when required by the checked
+protocol. Use that normalized equivalence for visited membership in C2.
+Preserve the evidence that distinguishes a recurrent return, a pending
+obligation and terminal closure. A queue-local match with different
+observable message identities remains insufficient to certify a history
+recurrence.
+
+Qualify each public protocol caller with a receipt identifying the stepping
+and store route it executed. Where available, exercise serial and parallel
+workers, reverse completion on a competing frontier, and both in-memory and
+forced spill storage. Compare discovery and edge order, first provenance,
+reported frontier, conclusions and witness replay. For realizability compare
+the play leaves, observation classes and selected counterexample. Include
+a one-below closure limit and an early storage refusal as separate typed
+outcomes.
+
+## Ordered publication for worker and reduced clients
+
+The migrated callers SHALL use C3 for checked expansion and enforced reads
+and C2 for shared ordered admission. Retire the displaced batch producer
+and discovery path when their last live callers move. A worker may expand
+an immutable parent into bounded private output with worker-local scratch.
+One publisher consumes the contiguous eligible FIFO prefix. It resolves
+parent findings before admitting children, applies semantic search bounds
+in order, assigns discovery identities and retains first provenance.
+Within each parent it preserves unsigned canonical transition bytes, post
+key bytes and original occurrence order. Later completion, cache hits and
+spill do not replace the first committed predecessor.
+
+Reserve bounded staging, merge workspace and descriptor capacity before
+dispatch. The earliest uncommitted parent SHALL have a progress path with
+capacity that later parents cannot exhaust. When an early parent exceeds
+one batch, the coordinator can execute or drain it incrementally in the
+same occurrence order. Later work waits privately under backpressure.
+The publisher settles a failed parent or child at its canonical position
+and discards the uncommitted suffix. Search-bound stops preserve their
+semantic bound and retained prefix. Cancellation, resource failure and
+worker faults retain their own typed disposition without requiring the
+same polling or physical stop point across routes.
+
+When symmetry applies, the publisher uses the canonical product key under
+the admitted group and stabilizer before lookup or freshness checking.
+Retain the inverse transform of the committed predecessor and of each
+retained edge used in a lasso so the witness replays on the concrete
+subject. When partial-order reduction applies,
+derive full enabledness and dependency, visibility and fairness information
+before selecting an ample set. A pruned edge cannot establish deadlock.
+Recheck the FR-156 revisit proviso against the shared store at the
+parent's publication turn, including states discovered by earlier parents
+at the same depth. If a prepared choice has become invalid, apply FR-156
+to the now-current discovered set, including full expansion when no
+proper ample set is valid. Worker-local freshness is provisional.
+
+Qualify public exact Commit n=12 and n=14 at 1, 2 and 4 workers. Require
+539,634 states and 4,844,412 transitions at n=12, and 4,815,738 states and
+49,702,544 transitions at n=14. Compare ordered planted witnesses with the
+serial result. Record complete wall time, peak RSS and scaling relative
+to one worker.
+A qualification control SHALL observe actual concurrent execution at
+widths 2 and 4 on a broad level, independently of the requested setting.
+Exercise a delayed earliest parent with later staging full and an
+oversized result. Require completion or a typed stop. For reduced clients,
+compare the concrete witness and fairness result at the supported widths
+under deterministic completion reversal, memory and forced spill. Verify
+typed stops retain the ordered committed prefix. Include a later parent
+whose proposed ample successor becomes known when an earlier parent
+publishes.
 
 ## Compatibility and fallback
 
@@ -1024,12 +1202,26 @@ their existing exact paths and result contracts until their own cutover.
 | FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-8 | Forced collisions keep distinct keys. IDs and predecessor parents from another store are rejected. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order; key and predecessor visitors are fallible and borrowed. A failed insertion publishes nothing and does not materialize an existing candidate. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Direct, compiled and exact evaluated sites use one cursor for exhaustive, AllResults, grouped and selected delivery. AllResults retains each accepted result rank at its candidate ordinal, including equal post rows, and authenticates that occurrence's pre-state and post-state. Resumption preserves duplicate occurrences, empty groups, ranks and draws without adding semantic charges. Every successor callback pairs a producer-issued `StepRef` with the original mutable `EvalContext`. Parent preflight establishes findings before child admission, with undefined ahead of refusal. `SuccessorSink` errors, including the exact `RowLayoutError` and optional stop inside `RowKeyExpansionError`, propagate without erasure. Foreign steps, disabled actions, self-loops, undefined/refused results and provider faults have distinct dispositions. Independent exact fixtures preserve the same occurrence order, draws and enabledness. | Interface inspection, owner-mismatch and cursor parity tests, and Rust compile controls |
-| FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. Source and strict package activation and capture reads agree on the authenticated observation, declaration-order values, undefined unused captures and typed stops. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. A demanded temporal observation binds the receiver, including absence, once per position and instance for activation, capture and atom reads. Atom reads share one admission of their chosen capture vector. Source and strict package activation and capture reads agree on the authenticated observation, declaration-order values, undefined unused captures and typed stops. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
-| FR-1097-AC-12 | For each migrated admitted ordinary invariant request profile, including requests whose prepared and interpreted sites are mixed, interface and call-graph inspection finds one checked stepping implementation, one C2 exact publication implementation, and one ordinary BFS FIFO. The migration removes that profile's displaced route in the same change. An unmoved specialist caller and an independent reference implementation retain their existing algorithms and are not counted as duplicate routes for the migrated profile. | Test and Inspection |
-| FR-1097-AC-13 | Under forced fingerprint collisions, equal complete typed targets return the same stable owner-scoped ID and unequal rows or product remainders remain distinct, including across growth, compaction, or spill. A successful duplicate hit preserves the first predecessor and appends each required edge occurrence, even at the state cap. If a hit-edge reservation fails or precommit cancellation fires, no new edge is appended, the first predecessor and prior graph remain unchanged, and temporary reservations are released. On a miss, inject failure or cancellation at each fallible reservation/staging point: no row, ID, predecessor, edge, or FIFO entry is exposed and all reservations are released. A later successful retry publishes exactly once. Submit synthetic and alias targets with a foreign or stale issuer, parent, or context and verify typed refusal before any ID, predecessor, edge, or FIFO change. | Test and Inspection |
-| FR-1097-AC-14 | With a parent containing enabled, disabled, and enabled positions, suspend immediately before a disabled position and resume the same request-bound parent visit. The disabled occurrence is neither executed nor charged before resume; after resume it is observed once, subsequent findings and emissions are not repeated, and the original occurrence and canonical output orders match uninterrupted execution. A typed failure at the page boundary leaves the continuation failed and nonresumable, and releases its uncommitted page and reservations. Cancel one paused visit and drop a separate paused visit without resuming either; both continuations become nonresumable and release their uncommitted page, candidate, staging, and merge reservations. | Test |
-| FR-1097-AC-15 | With a variable-key parent whose output exceeds the total staging budget, candidate spill denied, and only a bounded page budget available, commit pages in parent/page order without staging the whole parent. First inject a parent finding during the full parent-finding preflight and verify that it settles before any child C2 publication, with zero child IDs published. In separate runs, inject a later-page storage refusal and cancellation. Each run preserves only the already committed prefix, does not release that parent's children to the FIFO, leaves its edge range unreadable, and releases all uncommitted staging/reservations; no completed result is reported. Resume a paused run under the same request and parent visit and verify no repeated evaluation or charge. | Test and Inspection |
+| FR-1097-AC-12 | Exhaustive simulation, seeded walks and statistical sampling use the shared stepping and admission contracts. In the A–B–A observation control, equal physical rows with unequal demanded observations produce independent transition facts. | Inspection and test |
+| FR-1097-AC-13 | Equal-label, equal-target checked occurrences retain distinct choice ordinals. Identical untagged generic edges coalesce before seeded selection, preserving the distinct alternatives' ordinals. A singleton between two weighted choices leaves both recorded coordinates unchanged; a missing, shifted or excess draw gives the typed disagreement. | Test |
+| FR-1097-AC-14 | A weighted statistical fixture retains the same ordered verdict, sample count and witness probabilities across worker widths. | Test |
+| FR-1097-AC-15 | The exhaustive simulation cutover fixture records the route and storage mode and retains identical order, provenance, occurrences, findings, settlement and any reported bounded frontier or tree leaves across supported worker and spill modes. | Demonstration |
+| FR-1097-AC-16 | Direct reachability retains ordered labelled edges and first parents at the exact state cap for one and multiple workers. A projected step view keeps both incoming edges to a shared terminal and refuses one below closure with the typed state limit. | Test |
+| FR-1097-AC-17 | Global conformance over source and strict package keeps the same pending-at-Finish witness and replay under memory and spill. An insufficient spill allowance returns the storage cut with no witness. | Test |
+| FR-1097-AC-18 | Two identical admitted roots exceed the least transition cap that admits the corresponding one-root realizability fixture. With sufficient budget, they double its play count, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
+| FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration and inspection |
+| FR-1097-AC-20 | The history diagnostic cutover preserves recurrence classifications on the FR-226 concrete-label and queue-cycle controls, including a queue-local match whose observable labels differ. | Test |
+| FR-1097-AC-21 | Refinement product identity retains the ordered concrete/abstract row tuple, history, mapping/alignment identity, canonically state-key-sorted hidden candidate keys, and enabled protocol configuration where applicable. With equal visible rows, changing only history, candidate keys, or mapping identity yields a distinct shared typed position; permuting the same candidate set preserves identity, and repeating the same complete tuple yields the same identity. | Shared `Position` identity control and Test (TC-547) |
+| FR-1097-AC-22 | The worker control uses one caller thread at width 1 and distinct overlapping workers at widths 2 and 4. Deliberately reversed completion leaves the returned positions and their typed outcomes in input order. | Test |
+| FR-1097-AC-23 | A ring's invisible successor is ample while its target is fresh. Publishing that target before the choice is used forces reconsideration and retains the visible alternative. | Test |
+| FR-1097-AC-24 | A finite symmetric counter subject retains the same concrete, replayable witness and semantic transition stop across worker requests and memory/spill, under symmetry, partial-order reduction and their admitted combination. | Test |
+| FR-1097-AC-25 | Public worker qualification records actual shared route use, real concurrency, the exact Commit counts and witnesses, wall and peak RSS, and completion or a typed stop with a delayed head, full staging and an oversized result. Reduced controls observe commit-time freshness and preserve concrete witnesses and fairness under reversed completion and forced spill. Inspection confirms that displaced worker and discovery plumbing is removed. | Demonstration and inspection |
+| FR-1097-AC-26 | For each migrated admitted ordinary invariant request profile, including requests whose prepared and interpreted sites are mixed, interface and call-graph inspection finds one checked stepping implementation, one C2 exact publication implementation, and one ordinary BFS FIFO. The migration removes that profile's displaced route in the same change. An unmoved specialist caller and an independent reference implementation retain their existing algorithms and are not counted as duplicate routes for the migrated profile. | Test and Inspection |
+| FR-1097-AC-27 | Under forced fingerprint collisions, equal complete typed targets return the same stable owner-scoped ID and unequal rows or product remainders remain distinct, including across growth, compaction, or spill. A successful duplicate hit preserves the first predecessor and appends each required edge occurrence, even at the state cap. If a hit-edge reservation fails or precommit cancellation fires, no new edge is appended, the first predecessor and prior graph remain unchanged, and temporary reservations are released. On a miss, inject failure or cancellation at each fallible reservation/staging point: no row, ID, predecessor, edge, or FIFO entry is exposed and all reservations are released. A later successful retry publishes exactly once. Submit synthetic and alias targets with a foreign or stale issuer, parent, or context and verify typed refusal before any ID, predecessor, edge, or FIFO change. | Test and Inspection |
+| FR-1097-AC-28 | With a parent containing enabled, disabled, and enabled positions, suspend immediately before a disabled position and resume the same request-bound parent visit. The disabled occurrence is neither executed nor charged before resume; after resume it is observed once, subsequent findings and emissions are not repeated, and the original occurrence and canonical output orders match uninterrupted execution. A typed failure at the page boundary leaves the continuation failed and nonresumable, and releases its uncommitted page and reservations. Cancel one paused visit and drop a separate paused visit without resuming either; both continuations become nonresumable and release their uncommitted page, candidate, staging, and merge reservations. | Test |
+| FR-1097-AC-29 | With a variable-key parent whose output exceeds the total staging budget, candidate spill denied, and only a bounded page budget available, commit pages in parent/page order without staging the whole parent. First inject a parent finding during the full parent-finding preflight and verify that it settles before any child C2 publication, with zero child IDs published. In separate runs, inject a later-page storage refusal and cancellation. Each run preserves only the already committed prefix, does not release that parent's children to the FIFO, leaves its edge range unreadable, and releases all uncommitted staging/reservations; no completed result is reported. Resume a paused run under the same request and parent visit and verify no repeated evaluation or charge. | Test and Inspection |
 
 ## Dependencies
 

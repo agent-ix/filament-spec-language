@@ -1270,6 +1270,46 @@ result.
 
 ## Behavior
 
+### Shared row admission and product custody
+
+Probability builders SHALL use the shared discrete-step producer and shared
+row store for model stepping and row publication. A product position is the
+typed pair of its owner-scoped model-row identity and its complete semantic
+product remainder: binding, instance and activation, monitor, accumulator,
+pending draw or resolution, timed control when present, and every other field
+that can change enabled choices, observations or future product behavior.
+Equality of model rows alone SHALL NOT merge product positions. These runtime
+identities do not replace the existing canonical `ProductKey` encoding or
+certificate bytes.
+
+The producer SHALL expose each grouped event as borrowed source and target row
+views with its original ordered edge occurrences and authenticated position
+identity. The product consumer SHALL admit the complete target position before
+constructing or retaining its target representation. Only after admission may
+the consumer retain the corresponding post row. A novel position SHALL reserve
+its row, index, product payload, predecessor, queue entry and requested edge
+custody as one all-or-nothing admission; a failed admission exposes none of
+them. A hit reuses the first admitted position and predecessor, and retains
+every requested edge occurrence even when the novel-position capacity is full.
+No deferred custody handle may own a post row for an unadmitted position.
+
+Every incoming edge occurrence SHALL retain its source position, target
+position and producer order. Parallel occurrences that reach one target remain
+distinct edges; their probability or multiplicity SHALL NOT be combined unless
+the existing probabilistic rule explicitly requires summation for draws with
+the same post-state and rewards. The consumer SHALL account for each returned
+edge range exactly once, including zero-post and multiple-post events. It SHALL
+not materialize a vector of target rows before checking position admission.
+Where the product semantics use a pending position, the consumer SHALL admit
+that draw or pending position before resolving its post-state. Direct
+single-post edges retain their existing edge representation, with borrowed
+target views passing the admission gate before target construction or row
+custody. A zero-post event retains no post and keeps its existing typed
+refusal. The minimum-position guard sweep SHALL use its own position domain
+and SHALL inspect the required range beyond an already decided control before
+product admission can hide a finding. The undefined-read barrier remains in
+force.
+
 - Under a workload, the product SHALL be a DTMC whose edges are FR-187's
   `weighted_steps`; a `NotMarkov` from FR-187 SHALL stop the build with
   `Unsupported(NotMarkov{…})`.
@@ -1541,6 +1581,10 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-31 | A Ready source with multiple conditioned Given racers has exactly one automatic Identity choice, named by the first complete canonical Schedule, and every positive complete Given vector is an outcome of that choice with its exact joint mass. Reordering the same eligible Schedule identities before canonical sorting preserves its bytes. The representative is not fired or observed on the draw, and no policy may select a Given vector through a PostState-to-Ready alias. The following scheduler cell preserves the whole current vector and complete original tied law. | Test |
 | FR-196-AC-32 | A finite delay-weighted window preserves the predicate of the last actual position across private delay moves and adds each legal duration clipped to the remaining horizon to its exact total and, when that predicate holds, true sum. Send at 2 ms followed by reply at 12 ms has sums 3 and 5 ms for the phase-1 window `[0,5 ms]`; splitting the waiting intervals adds no observation or weight twice. A post at the endpoint adds zero duration. Scale-2 sums 3 and 5 ticks encode physical durations 3/2 and 5/2 in the authenticated time unit. Existing reward-array accumulators retain their bytes. | Test |
 | FR-196-AC-33 | The region product of an expected elapsed time over a target that reads no clock, of an elapsed quantile and of a labelled formula builds no key whose tail is `"idle-entry"`, `"idle-ready"` or `"idle-delayed"` and no tail-entry key. | Test |
+| FR-196-AC-34 | Under the state ceiling, the two pending draws in the fixture share one model row and monitor but retain distinct draw values and distinct pending product positions. | Test |
+| FR-196-AC-35 | Each admitted pending position retains its existing root-post edge with exact mass; the omitted next post occurrence remains represented once in the lower completion graph. Existing exact draw masses and pending identities are preserved. | Test |
+| FR-196-AC-36 | A bounded event whose guard finding is first encountered beyond an already decided control is still reported by the minimum-position sweep before product admission can hide it. An ordinary request returns the existing semantic result without evidence checking; a request that explicitly opts into evidence checking returns the same mathematical status and independently checks its selected evidence. | Test |
+| FR-196-AC-37 | Zero-post and multiple-post events, repeated ordered occurrences to an admitted target, first-predecessor preservation on a hit at capacity, and denial of a novel post before any physical row custody or partial product publication are preserved across the shared producer boundary. | Test (pending shared-producer cutover) |
 
 ## Dependencies
 

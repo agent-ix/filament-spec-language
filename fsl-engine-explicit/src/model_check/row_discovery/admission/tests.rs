@@ -20,6 +20,51 @@ type Key = CompositeRowKey<Vec<u8>>;
 type MemoryPublisher<'p, 'r, 's, 'm> = ParentPublisher<'p, 'r, 's, 'm, MemoryBackend<Key>, Key>;
 
 #[test]
+#[trace("FR-1097-AC-27")]
+fn cancellation_during_root_retention_does_not_publish_c1_or_c2() {
+    let document = counter::document(false);
+    let source = format!(
+        "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+        counter::CONTRACT
+    );
+    let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("initial", &[("a", 0)])];
+    let subject = counter::subject(&package, &documents, initial, &["a"]);
+
+    with_ctx(|ctx| {
+        let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+        let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+        let relation = system
+            .borrowed_relation(&start, "Safe", ctx)
+            .unwrap()
+            .unwrap();
+        let mut store = ProductDiscoveryStore::new(&relation, 8);
+        let result = relation.with_admitted_root(&start, ctx, |root, ctx| {
+            Ok::<_, fsl_eval::simulation::model::RowKeyExpansionError>(store.discover_root(
+                root,
+                ctx,
+                |_, ctx| {
+                    ctx.bounds()
+                        .cancel()
+                        .cancel(filament_exact::CancelCause::Requested);
+                    Ok::<_, ()>(())
+                },
+            ))
+        }).unwrap();
+        assert!(matches!(
+            result,
+            Err(DiscoveryError::Cancelled(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
+        assert_eq!(store.store().len(), 0);
+        assert!(store.rows.arenas.lock().unwrap().is_empty());
+        assert!(store.row_ids.is_empty());
+        assert!(store.origins.is_empty());
+    });
+}
+
+#[test]
 #[trace("FR-1097-AC-8")]
 fn empty_composite_remainder_uses_the_same_exact_row_bytes() {
     let schema = RowSchema::try_new(1, 8).unwrap();

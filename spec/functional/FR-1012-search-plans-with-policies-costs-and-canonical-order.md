@@ -88,7 +88,51 @@ unsupported result until such a consumer exists.
 
 ## Shared runtime
 
-Planning SHALL consume the ordered enabled choices and retain policy state, objective costs and concrete step identities. Search costs remain part of the modeled objective. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+The migrated public synthesis caller SHALL use the shared C3 stepping
+interface for checked invocations and C2 for root and successor admission.
+Replace its private node index and admission in the same change. The
+planner retains its existing step-count layers and chooses work within each
+layer by exact per-step sum and canonical representative prefix where
+applicable. Canonical successor and final plan order remain the rules of
+FSpec FR-801 and FR-804, including delay, operation order, typed arguments
+and outcome ordinal. Physical insertion order and worker completion order
+carry no plan preference.
+
+Bind a logical position to its owner-scoped model row or exact distribution
+and its complete plan-relevant remainder. Preserve depth, policy monitors
+and their observation histories, admitted clock and delay regions, and
+prefix identity when the goal, objective or policy can distinguish it.
+Keep the exact accumulated value in the key when the existing equivalence
+requires it. Where cost dominance applies, the planner compares exact
+accumulated values explicitly and may replace the representative of an
+already admitted position on strict improvement. Equal-cost hits keep the
+canonical representative. A row hit alone establishes neither equivalent
+plan positions nor cost dominance.
+
+A full position hit at the novel-position cap retains each ordered incoming
+step occurrence, including the checked invocation, delay and outcome
+identity. Probe using the borrowed target view. On a miss, check the bounds
+and reserve capacity for the position, retained target, predecessor and
+frontier before constructing the retained representation. Publish them
+together. A failed admission releases its reservations and leaves no visible
+target, edge or work item. A representative replacement commits its new cost,
+concrete predecessor, prefix and any affected goal value together. A denied
+reservation or failed objective read leaves the previous representative and
+retained evidence intact. Preserve the defined semantic result and original
+source locus when an invocation, policy or objective refuses or is undefined.
+Use the retained concrete path for the selected plan under the existing
+settlement rules. Independent replay and certificate checking remain
+opt-in under FR-755 and FR-1081.
+
+Qualify the cutover with the public `run021` and `run021-refusal` inputs
+from FR-350-AC-79. With `NotFour`, synthesis selects the optimal plan
+`inc, inc, double, inc, inc` at exact integer cost 5 and concrete values
+`1, 2, 3, 6, 7, 8`. The checked run reproduces its potential certificate
+and selected path. The missing-policy input retains the typed
+`missing-name` refusal at the first policy entry. Record preparation time,
+invocation wall time, peak RSS and the actual stepping and admission route
+for the successful request. Inspect the live route for deletion of its
+displaced admission and index.
 
 ## Acceptance Criteria
 
@@ -118,6 +162,11 @@ Planning SHALL consume the ordered enabled choices and retain policy state, obje
 | FR-1012-AC-22 | A counted event-position policy with Origin or Each activation, Boolean connectives and nested bounded past and future windows reads the original captures and final-state stutter. A bounded past read before position zero evaluates the compound operand using false atomic predicates. The source and strict-package routes agree and the independent checker rejects an altered policy answer. | Test |
 | FR-1012-AC-23 | In an empty timed tick plan with period 2 and `P` true, an Origin `eventually[2,2] P` and an unguarded Each `eventually(0,2] P` both hold, while Origin `eventually[1,1] P` fails. In a positive-length plan a co-stamped work activation can fail a captured past requirement that every subsequent tick and stutter activation satisfies. Source and strict-package results agree and the independent checker rejects the altered answers. | Test |
 | FR-1012-AC-24 | In an empty quiescent dense plan with `P` true, `always[1/2,1/2] not P` and `eventually[2,2] P` fail because some divergent continuations violate each. `always[0,1] P` and `eventually(3,*) P` hold on every divergent continuation, despite a Zeno run below time 3 that would violate the latter. The independent checker rejects each altered certificate answer. | Test |
+| FR-1012-AC-25 | For converging plan prefixes with different costs, changing which branch carries the higher cost changes the selected prefix accordingly. The returned plan has the exact minimum objective and an accepted policy result. | Test |
+| FR-1012-AC-26 | At the novel-position cap, a full plan-position hit retains every ordered incoming step occurrence and the representative selected by the existing dominance rule, while a denied novel target retains no plan representation, predecessor or queue entry. | Test (pending shared-admission cutover) |
+| FR-1012-AC-27 | At a two-position cap, equal one-step counter successors retain both original edges. Lower cost selects the later invocation as representative, and equal costs retain the canonical earlier invocation. A denied replacement leaves the original plan and cost. | Test |
+| FR-1012-AC-28 | Over the converging policy diamond, a whole-plan objective that reads the first operation selects either prefix when that operation is rewarded, despite equal final rows. The exact objective, concrete history and independently accepted closure certificate agree. | Test |
+| FR-1012-AC-29 | Public `run021` and `run021-refusal` reproduce the recorded synthesis plan and missing-policy refusal. The successful run records shared route use, preparation time, invocation wall time and peak RSS. Inspection confirms retirement of the caller's private index and admission. | Demonstration and inspection |
 
 ## Dependencies
 

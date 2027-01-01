@@ -5,8 +5,10 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
-use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item_with_evidence, Engines};
+use fsl_analyze::exact_probabilistic::ProductRequest;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     CertificationPolicy, InconclusiveCause, ModelCheckLimits, TerminalValue, UndefinedLocus,
@@ -16,10 +18,14 @@ use ix_trace_rs::trace;
 use crate::prob_world::{self, World};
 
 fn world(claim: &str) -> World {
+    world_with_undefined_guard_at(claim, 1)
+}
+
+fn world_with_undefined_guard_at(claim: &str, level: u64) -> World {
     let mut model = prob_world::undetermined(claim);
     model.body = format!(
         "function undefined_remainder using vc(x: Integer): Integer pure {{ 6 mod x }}\n\
-         pre CanInc using vc on M::Cell::inc {{ undefined_remainder(1 - self.v) >= 0 }}\n\
+         pre CanInc using vc on M::Cell::inc {{ undefined_remainder({level} - self.v) >= 0 }}\n\
          post Inc using vc on M::Cell::inc {{ self.v - pre(self.v) = 1 }}\n\
          workload Even on M {{ weight Cell::inc = 1; }}\n{claim}"
     );
@@ -27,12 +33,26 @@ fn world(claim: &str) -> World {
 }
 
 fn record(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
+    record_with_evidence(
+        world.request(name, ModelCheckLimits::default()),
+        EvidenceMode::Checked,
+    )
+}
+
+fn record_with_evidence(
+    request: ProductRequest<'_>,
+    mode: EvidenceMode,
+) -> fsl_analyze::analyze::AnalyzeRecord {
     let engines = Engines::fsl().expect("engines");
-    let analysis_request = world.request(name, ModelCheckLimits::default());
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
+    let item = exact_probabilistic_item_with_evidence(
+        RequestIndex::new(0),
+        request,
+        output_limits.value,
+        mode,
+    );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let analysis_root = crate::route::TestRoot::new();
@@ -183,6 +203,81 @@ fn ue6_exact_bounded_event_stops_at_its_horizon() {
     assert!(
         matches!(value, Some(TerminalValue::Proved { .. })),
         "{value:?}"
+    );
+}
+
+#[trace("FR-196-AC-36")]
+#[test]
+fn bounded_event_sweep_at_state_capacity_preserves_the_finding_in_both_evidence_modes() {
+    let world = world_with_undefined_guard_at(
+        "probabilistic Cut using ev on M over (c: M::Cell) under Even on origin \
+         { probability >= 0.99 [ eventually[0,2] holds(c.v = 1) ] }\n\
+         probabilistic ReadsGuard using ev on M over (c: M::Cell) under Even on origin \
+         { probability >= 0.99 [ eventually[0,3] holds(c.v = 1) ] }",
+        2,
+    );
+    let mut limits = ModelCheckLimits::default();
+    // The product reaches decided control at v = 1 in its last state slot.
+    // The longer horizon reaches the guard at v = 2 through the sweep.
+    limits.limits.max_states = 2;
+    let cut = record_with_evidence(world.request("Cut", limits), EvidenceMode::Off);
+    assert!(matches!(
+        cut.terminal().expect("the short horizon settles").value(),
+        TerminalValue::Proved { .. }
+    ));
+
+    let ordinary = record_with_evidence(world.request("ReadsGuard", limits), EvidenceMode::Off);
+    let checked = record_with_evidence(world.request("ReadsGuard", limits), EvidenceMode::Checked);
+    for result in [&ordinary, &checked] {
+        assert!(
+            matches!(
+                result
+                    .terminal()
+                    .expect("the guard finding settles")
+                    .value(),
+                TerminalValue::Refuted
+            ),
+            "{:?}",
+            result.settlement
+        );
+    }
+    assert!(!ordinary.probabilistic_replay_completed());
+    let native = ordinary
+        .native_probabilistic_witness()
+        .expect("native path");
+    assert!(matches!(native.paths.as_slice(), [path] if path.steps.len() == 2));
+    let checked_witness = checked
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("independently replayed path");
+    let undefined = checked_witness.undefined().expect("undefined guard");
+    assert_eq!(undefined.evaluation.site.position, 2);
+    assert!(matches!(
+        &undefined.evaluation.site.locus,
+        UndefinedLocus::Contract(name) if name == "CanInc"
+    ));
+    assert!(undefined.evaluation.site.transition.is_some());
+    assert_eq!(
+        undefined.evaluation.cause,
+        UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+    );
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let root = crate::route::TestRoot::new();
+    let wire = |record: fsl_analyze::analyze::AnalyzeRecord| {
+        let mut output = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let item = record
+            .outcome_item(&world.package, &root.exec(), &mut output)
+            .expect("an outcome")
+            .expect("the finding spells");
+        serde_json::to_value(item).unwrap()
+    };
+    let checked_wire = wire(checked);
+    assert!(checked_wire["counterexample"].is_object());
+    assert_eq!(
+        wire(ordinary)["counterexample"],
+        checked_wire["counterexample"]
     );
 }
 

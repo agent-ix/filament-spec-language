@@ -1,0 +1,32 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {
+    "authority": "test",
+    "identity": "qsl-5100/stationary/start"
+  },
+  "model": {
+    "identity": "test/qsl-5100-stationary"
+  },
+  "observation": "current",
+  "anchor": {
+    "kind": "initialization",
+    "name": "start"
+  },
+  "populations": [
+    {
+      "population": "ix://test/qsl-5100-stationary/nodes",
+      "complete": true,
+      "objects": [
+        {
+          "key": "n",
+          "type": "ix://test/qsl-5100-stationary/Node",
+          "fields": {
+            "at": {
+              "integer": "0"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

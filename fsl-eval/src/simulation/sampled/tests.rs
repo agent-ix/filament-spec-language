@@ -210,7 +210,7 @@ fn integer_of(value: &Value) -> i64 {
 }
 
 #[test]
-#[trace("FR-188-AC-4", "FR-193-AC-7")]
+#[trace("FR-188-AC-4", "FR-193-AC-7", "FR-1097-AC-13")]
 fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_choices() {
     use super::{ChoicePoint, ChoiceSource, DrawError, Numbers, StepAt};
     crate::simulation::test_route::with_ctx(|ctx| {
@@ -224,11 +224,18 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
             trace: 2,
             step: 7,
         });
-        assert_eq!(source.choose(&weights[..1], ctx).unwrap(), 0);
         let selected = source.choose(&weights, ctx).unwrap();
+        assert_eq!(selected, 1);
+        assert_eq!(source.choose(&weights[..1], ctx).unwrap(), 0);
+        let reversed = [
+            numbers.rational(&Integer::from(3_u64)).unwrap(),
+            numbers.rational(&Integer::one()).unwrap(),
+        ];
+        let next = source.choose(&reversed, ctx).unwrap();
         let draws = source.finish().unwrap();
-        assert_eq!(draws.len(), 1);
+        assert_eq!(draws.len(), 2);
         assert_eq!(draws[0].choice, Some(0));
+        assert_eq!(draws[1].choice, Some(1));
         let at = ChoicePoint {
             seed: 5,
             trace: 2,
@@ -240,9 +247,27 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
             let invalid = numbers.rational(&Integer::from(value)).unwrap();
             assert!(replay.choose(&[invalid], ctx).is_err());
         }
-        assert_eq!(replay.choose(&weights[..1], ctx).unwrap(), 0);
         assert_eq!(replay.choose(&weights, ctx).unwrap(), selected);
+        assert_eq!(replay.choose(&weights[..1], ctx).unwrap(), 0);
+        assert_eq!(replay.choose(&reversed, ctx).unwrap(), next);
         assert!(replay.finish().unwrap().is_empty());
+        assert!(matches!(
+            ChoiceSource::recorded(at, &draws).choose(&reversed, ctx),
+            Err(DrawError::Parity(super::SampledDisagreement::Draw {
+                step: 7,
+                choice: Some(0)
+            }))
+        ));
+        let mut missing_second = ChoiceSource::recorded(at, &draws[..1]);
+        assert_eq!(missing_second.choose(&weights, ctx).unwrap(), selected);
+        assert_eq!(missing_second.choose(&weights[..1], ctx).unwrap(), 0);
+        assert!(matches!(
+            missing_second.choose(&reversed, ctx),
+            Err(DrawError::Parity(super::SampledDisagreement::Draw {
+                step: 7,
+                choice: Some(1)
+            }))
+        ));
         assert!(matches!(
             ChoiceSource::recorded(at, &draws).finish(),
             Err(DrawError::Parity(_))

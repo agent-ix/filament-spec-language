@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use fsl_engine_kernel::model_check::runtime_contract::Position;
 use fsl_eval::hyper::HyperFinding;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
@@ -33,4 +34,106 @@ fn qsl3561_refused_only_member_conjunction_is_undecided() {
         &hit.1,
         FirstHit::Violated(_) | FirstHit::Unstated
     ));
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SharedHyperIdentity {
+    aliases: Vec<u8>,
+    bindings: Vec<u8>,
+    per_trace_property: Vec<u8>,
+    joint_property: u8,
+    witness_sets: Vec<UniversalWitnessSet>,
+    pending_moves: Vec<u8>,
+    alignment_obligations: Vec<bool>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct WitnessMember {
+    tuple: Vec<u8>,
+    automaton_state: u8,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct UniversalWitnessSet {
+    universal_tuple: Vec<u8>,
+    members: Vec<WitnessMember>,
+}
+
+#[test]
+#[trace(
+    "TC-602",
+    "FR-177-AC-15"
+)]
+fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
+    let baseline = Position {
+        model: vec![10, 20, 30],
+        property: SharedHyperIdentity {
+            aliases: vec![0, 1, 1],
+            bindings: vec![1, 2, 3],
+            per_trace_property: vec![3, 4, 4],
+            joint_property: 5,
+            witness_sets: vec![
+                UniversalWitnessSet {
+                    universal_tuple: vec![10, 20, 30],
+                    members: vec![
+                        WitnessMember { tuple: vec![7], automaton_state: 1 },
+                        WitnessMember { tuple: vec![8], automaton_state: 2 },
+                    ],
+                },
+                UniversalWitnessSet {
+                    universal_tuple: vec![10, 20, 31],
+                    members: vec![WitnessMember { tuple: vec![9], automaton_state: 3 }],
+                },
+                UniversalWitnessSet {
+                    universal_tuple: vec![10, 20, 32],
+                    members: Vec::new(),
+                },
+            ],
+            pending_moves: vec![0, 2],
+            alignment_obligations: vec![true, false],
+        },
+    };
+
+    assert_eq!(baseline, baseline.clone());
+    let mut distinct = Vec::new();
+    let mut reordered = baseline.clone();
+    reordered.model.swap(0, 1);
+    distinct.push(reordered);
+    let mut changed = baseline.clone();
+    changed.property.aliases = vec![0, 0, 1];
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.bindings.reverse();
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.per_trace_property[1] = 6;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.joint_property = 6;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets[0].members.push(WitnessMember {
+        tuple: vec![9],
+        automaton_state: 3,
+    });
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets[0].members[0].automaton_state = 4;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets[2].universal_tuple[2] = 33;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.alignment_obligations[1] = true;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.pending_moves[1] = 3;
+    distinct.push(changed);
+
+    for position in distinct {
+        assert_ne!(
+            baseline, position,
+            "every ordered hyper component is identity"
+        );
+    }
 }

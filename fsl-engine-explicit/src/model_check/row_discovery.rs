@@ -406,6 +406,7 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
         let mut retained_limit = None;
         let mut charge = 0;
         let mut row_error = None;
+        let mut cancelled = None;
 
         let discovered = if let Some(row_id) = existing_row {
             // Every committed C1 row is paired with one committed C2 state.
@@ -452,6 +453,10 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
                             row_error = Some(error);
                             StoreError::new(StoreErrorCode::UnknownId)
                         })?;
+                        if let Err(stop) = ctx.poll() {
+                            cancelled = Some(*stop);
+                            return Err(StoreError::new(StoreErrorCode::UnknownId));
+                        }
                         Ok((reservation, (provisional_row_id, root_origins, payload)))
                     },
                 )?;
@@ -477,6 +482,9 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
         }
         if let Some(error) = row_error {
             return Err(DiscoveryError::Row(error));
+        }
+        if let Some(stop) = cancelled {
+            return Err(DiscoveryError::Cancelled(stop));
         }
         if let Some(limit) = retained_limit {
             return Err(DiscoveryError::RetainedBytes { limit });
@@ -715,6 +723,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         let mut retention_limit = None;
         let mut charge = 0;
         let mut row_error = None;
+        let mut cancelled = None;
         let parent = self.parent;
         let parent_row = self.parent_row;
 
@@ -773,6 +782,10 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                             row_error = Some(error);
                             StoreError::new(StoreErrorCode::UnknownId)
                         })?;
+                        if let Err(stop) = ctx.poll() {
+                            cancelled = Some(*stop);
+                            return Err(StoreError::new(StoreErrorCode::UnknownId));
+                        }
                         Ok((reservation, (provisional_row_id, origins, payload)))
                     },
                 )?;
@@ -801,6 +814,9 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         }
         if let Some(error) = row_error {
             return Err(DiscoveryError::Row(error));
+        }
+        if let Some(stop) = cancelled {
+            return Err(DiscoveryError::Cancelled(stop));
         }
         if let Some(limit) = retention_limit {
             return Err(DiscoveryError::RetainedBytes { limit });

@@ -1043,6 +1043,18 @@ impl Builder<'_, '_, '_, '_> {
     /// The truth of the claim's predicates at `state` under binding
     /// `binding`, or the first that has no value.
     fn truths(&mut self, state: &ModelSimState, binding: usize) -> Step<Result<Vec<bool>, Hit>> {
+        self.truths_with_model(state, binding)
+            .map(|(_, truths)| truths)
+    }
+
+    /// Read predicate truths while returning the canonical model bytes used
+    /// to cache them. Callers that also construct a product key can reuse the
+    /// bytes rather than keying the same arrival a second time.
+    fn truths_with_model(
+        &mut self,
+        state: &ModelSimState,
+        binding: usize,
+    ) -> Step<(Vec<u8>, Result<Vec<bool>, Hit>)> {
         let (model, state_key) = if self.key_policy.is_some() {
             (self.key_bytes(state)?, None)
         } else {
@@ -1057,7 +1069,7 @@ impl Builder<'_, '_, '_, '_> {
             .get(&binding)
             .and_then(|by_model| by_model.get(model.as_slice()))
         {
-            return Ok(Ok(known.clone()));
+            return Ok((model, Ok(known.clone())));
         }
         let over = self.bindings[binding].1.as_ref();
         let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = self
@@ -1084,12 +1096,15 @@ impl Builder<'_, '_, '_, '_> {
                             "legacy-reading-retains-state-key",
                         )
                     })?;
-                    return Ok(Err(Hit {
-                        read: read.clone(),
-                        cause,
-                        state_key,
-                        model,
-                    }));
+                    return Ok((
+                        model.clone(),
+                        Err(Hit {
+                            read: read.clone(),
+                            cause,
+                            state_key,
+                            model,
+                        }),
+                    ));
                 }
                 PredicateReading::Refused(outcome) => {
                     return Err(ProductRefusal::PredicateShared(outcome).into());
@@ -1100,8 +1115,8 @@ impl Builder<'_, '_, '_, '_> {
         self.readings
             .entry(binding)
             .or_default()
-            .insert(model, truths.clone());
-        Ok(Ok(truths))
+            .insert(model.clone(), truths.clone());
+        Ok((model, Ok(truths)))
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
@@ -1171,11 +1186,31 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn target(&mut self, arrival: Arrival, model: &ModelSimState, pending: usize) -> Step<Target> {
+        self.target_from(arrival, || model.clone(), pending)
+    }
+
+    /// Admit a target while transferring a newly produced model state into
+    /// its prepared target record instead of cloning the state on every edge.
+    fn target_owned(
+        &mut self,
+        arrival: Arrival,
+        model: ModelSimState,
+        pending: usize,
+    ) -> Step<Target> {
+        self.target_from(arrival, || model, pending)
+    }
+
+    fn target_from(
+        &mut self,
+        arrival: Arrival,
+        model: impl FnOnce() -> ModelSimState,
+        pending: usize,
+    ) -> Step<Target> {
         self.admit_edge(pending)?;
         let state = self.admit_partial_state(&arrival.key)?.then(|| {
             super::observe_target_construction();
             TargetState {
-                model: model.clone(),
+                model: model(),
                 truths: arrival.truths,
                 resolution: None,
             }
@@ -1386,21 +1421,22 @@ impl Builder<'_, '_, '_, '_> {
         step: Option<&TraceStep>,
     ) -> Step<Arrival> {
         let binding = self.binding_of(at)?;
-        let truths = match if self.plan.reads_post(self.nodes[at].key.monitor) {
-            self.truths(post, binding)?
+        let (model_bytes, truths) = match if self.plan.reads_post(self.nodes[at].key.monitor) {
+            let (model, truths) = self.truths_with_model(post, binding)?;
+            (Some(model), truths)
         } else {
-            Ok(Vec::new())
+            (None, Ok(Vec::new()))
         } {
-            Ok(truths) => truths,
-            Err(hit) => {
+            (model_bytes, Ok(truths)) => (model_bytes, truths),
+            (Some(model_bytes), Err(hit)) => {
                 let source = &self.nodes[at].key;
-                let key = self.key_of(
-                    post,
+                let key = self.key_from(
+                    model_bytes,
                     binding,
                     source.monitor,
                     source.accumulator.clone(),
                     None,
-                )?;
+                );
                 let resolved = step.is_none().then(|| key.clone());
                 return Err(self.undefined(
                     Some(at),
@@ -1410,6 +1446,12 @@ impl Builder<'_, '_, '_, '_> {
                     key,
                     hit,
                 ));
+            }
+            (None, Err(_)) => {
+                return Err(crate::exact_probabilistic::product_fault(
+                    "unread-post-state-has-no-predicate-hit",
+                )
+                .into());
             }
         };
         let source = &self.nodes[at];
@@ -1428,13 +1470,22 @@ impl Builder<'_, '_, '_, '_> {
                 if self.key_policy.is_some() {
                     return Err(Halt::UndefinedReading(cause));
                 }
-                let key = self.key_of(
-                    post,
-                    binding,
-                    source.key.monitor,
-                    source.key.accumulator.clone(),
-                    None,
-                )?;
+                let key = match model_bytes.as_ref() {
+                    Some(model) => self.key_from(
+                        model.clone(),
+                        binding,
+                        source.key.monitor,
+                        source.key.accumulator.clone(),
+                        None,
+                    ),
+                    None => self.key_of(
+                        post,
+                        binding,
+                        source.key.monitor,
+                        source.key.accumulator.clone(),
+                        None,
+                    )?,
+                };
                 let hit = Hit {
                     read: UndefinedRead::FractionValue,
                     cause,
@@ -1446,7 +1497,16 @@ impl Builder<'_, '_, '_, '_> {
             }
             Err(error) => return Err(error.into()),
         };
-        let key = self.key_of(post, binding, monitor, accumulator, None)?;
+        let key = self.key_from(
+            match model_bytes {
+                Some(model) => model,
+                None => self.key_bytes(post)?,
+            },
+            binding,
+            monitor,
+            accumulator,
+            None,
+        );
         Ok(Arrival { key, truths })
     }
 
@@ -1936,7 +1996,7 @@ impl Builder<'_, '_, '_, '_> {
                 probability: probability.clone(),
             };
             let arrival = self.advance(at, &step.post, &rewards, Some(&taken))?;
-            let target = self.target(arrival, &step.post, planned.len())?;
+            let target = self.target_owned(arrival, step.post, planned.len())?;
             target.observe_edge();
             planned.push(Planned {
                 choice: ProductAction::Identity(identity.clone()),
@@ -2040,7 +2100,7 @@ impl Builder<'_, '_, '_, '_> {
                         });
                         continue;
                     }
-                    let target = self.target(arrival, &post, planned.len())?;
+                    let target = self.target_owned(arrival, post, planned.len())?;
                     target.observe_edge();
                     planned.push(Planned {
                         choice: ProductAction::Identity(identity.clone()),

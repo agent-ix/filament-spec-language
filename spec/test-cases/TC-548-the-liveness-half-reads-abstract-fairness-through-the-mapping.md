@@ -15,7 +15,7 @@ Verify the second phase: no liveness half without `ensure` rows,
 terminal stutter independently of `terminal` declarations, a decided half
 (never `unsupported`) with hidden fields or a strong `F_A` constraint (FR-899), and the scheduler constraints in the `F_C` filter.
 
-Scope: FR-143-AC-1 to FR-143-AC-7.
+Scope: FR-143-AC-1 to FR-143-AC-9.
 
 ## Test Procedure
 
@@ -34,6 +34,7 @@ Fixtures: `CasRefinesCounter` and its divergence variant (ADR-020 §8);
    with `scheduling adversarial`.
 6. Check `Pair` with `ensure fair strong whole Spec::Pair::flipB`, with its safety half violated, and with `ensure fair weak` in its place; `RegisterHistory` without `prev` and with `ensure fair strong` (FR-143-AC-6).
 7. Inject a second-phase internal fault into a refinement whose safety half holds (FR-143-AC-7).
+8. On a nonterminal refinement parent with equal visible rows and a finite hidden candidate set, emit two distinct checked occurrences that reach the same candidate, plus one raw enabled model step that product filtering removes. Confirm the position coalesces, both edges remain in canonical order, and fairness records the filtered model step as enabled. Confirm the SCC/lasso consumer cannot observe the outgoing prefix before that parent closes. On a separate terminal parent, close its range with the synthetic terminal stutter and confirm it is visible only after close.
 
 Tag the tests `#[trace("TC-548", "FR-143-AC-n")]`.
 
@@ -52,3 +53,4 @@ Tag the tests `#[trace("TC-548", "FR-143-AC-n")]`.
   passes and is returned as the violation.
 - Step 6: safety `Holds{Exhaustive}`, liveness `Checked(Violated)` with the lasso looping `flipA, flipA` through `a = 0`; `None` beside a violated safety half; `Checked(HoldsReduced{reductions: []})` for the weak variant; for `RegisterHistory` a `Checked` liveness half by FR-899, never `Unsupported`.
 - Step 7: a refusal carrying the fault and no outcome; the item settles `failed`.
+- Step 8: one candidate position and two ordered edges on the nonterminal parent; no open-prefix SCC input; raw enabledness contains the filtered model step. The separate terminal parent exposes its stutter only after close.

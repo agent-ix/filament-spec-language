@@ -632,4 +632,50 @@ mod compile_controls {
         }
         let _ = checked_loop_contract::<(), ()>;
     }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct RefinementRemainder {
+        candidates: Vec<u8>,
+        history: Vec<u8>,
+        mapping_identity: u8,
+        protocol_configuration: Option<u8>,
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-21", "FR-142-AC-10")]
+    fn qsl5086_refinement_position_identity_keeps_canonical_candidate_set() {
+        let base = Position {
+            model: vec![1],
+            property: RefinementRemainder {
+                candidates: vec![4, 7],
+                history: vec![2],
+                mapping_identity: 3,
+                protocol_configuration: Some(5),
+            },
+        };
+
+        assert_eq!(base, base.clone(), "complete identities deduplicate");
+
+        let mut changed = base.clone();
+        changed.property.history[0] = 9;
+        assert_ne!(base, changed, "history is future-relevant product state");
+
+        let mut changed = base.clone();
+        changed.property.mapping_identity = 8;
+        assert_ne!(base, changed, "mapping identity is part of the product");
+
+        let mut changed = base.clone();
+        changed.property.candidates[1] = 8;
+        assert_ne!(base, changed, "hidden candidate keys are identity");
+
+        let mut permuted = base.clone();
+        permuted.property.candidates.reverse();
+        permuted.property.candidates.sort_unstable();
+        assert_eq!(base, permuted, "canonical candidate set order is stable");
+
+        let mut changed = base.clone();
+        changed.property.protocol_configuration = None;
+        assert_ne!(base, changed, "enabled protocol configuration is retained");
+    }
+
 }

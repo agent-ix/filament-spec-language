@@ -542,6 +542,69 @@ fn the_repaired_example_is_realized_by_a_table_the_walk_accepts() {
     );
 }
 
+#[trace("FR-1097-AC-18")]
+#[test]
+fn equal_protocol_roots_retain_separate_plays_in_one_observation_class() {
+    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+
+    let mut fixture = worked("exactly-once-premise", PICK, CANCELLED);
+    let single = witness(fixture.run());
+    assert!(single.closure.closed);
+    assert!(single.closure.plays >= 2);
+    // The transition cap applies to production exploration. The independent
+    // strategy walk supplies the witness play count after exploration.
+    let one_root_cap = (1..=128)
+        .find(|&cap| {
+            let mut request = fixture.request(64);
+            request.budget.max_transitions = cap;
+            match fixture.decide(request).1 {
+                AnalysisOutcome::Proved(_) => true,
+                AnalysisOutcome::Failed(RunLimit {
+                    limit: ModelCheckLimit::MaxTransitions,
+                    value,
+                }) if value == cap => false,
+                other => panic!("unexpected one-root result at cap {cap}: {other:?}"),
+            }
+        })
+        .expect("the one-root fixture closes within the calibration range");
+
+    let duplicate = fixture.documents.start("duplicate", &[("c", 0)]);
+    fixture.initial.push(duplicate);
+    let subject = fixture.subject();
+    let system = crate::fill::concrete_sc_system(&subject);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let roots = system.try_initial(&mut exec).expect("both roots settle");
+    assert_eq!(roots.len(), 2);
+    assert_eq!(
+        system.loop_state_key(&roots[0], &exec).unwrap(),
+        system.loop_state_key(&roots[1], &exec).unwrap()
+    );
+
+    let mut request = fixture.request(64);
+    request.budget.max_transitions = one_root_cap;
+    assert!(matches!(
+        fixture.decide(request).1,
+        AnalysisOutcome::Failed(RunLimit {
+            limit: ModelCheckLimit::MaxTransitions,
+            value,
+        }) if value == one_root_cap
+    ));
+
+    let repeated = witness(fixture.run());
+    assert!(repeated.closure.closed);
+    assert_eq!(repeated.closure.plays, 2 * single.closure.plays);
+    assert_eq!(repeated.strategies, single.strategies);
+    let replayed = replay_strategy(
+        &fixture.admitted,
+        fixture.request(64),
+        &repeated,
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the two-root strategy is admitted for replay");
+    assert_eq!(witness(replayed), repeated);
+}
+
 /// FR-218: every role holds the protocol captures, bound once when its
 /// instance starts, so two initial states that differ in a capture the
 /// `Seller`'s guard reads are told apart by the `Warehouse` too: before any

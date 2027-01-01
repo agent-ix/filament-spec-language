@@ -1811,6 +1811,48 @@ fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
     );
 }
 
+#[trace("FR-101-AC-5", "FR-1097-AC-13")]
+#[test]
+fn untagged_equal_edges_do_not_shift_seeded_choice_ordinals() {
+    let system = EdgeGraph::new(
+        vec!["a"],
+        vec![("a", op("t"), "a"), ("a", op("t"), "a"), ("a", op("t"), "b")],
+    );
+    let mut sampled = sample_request(
+        &system,
+        NO_DOMAINS,
+        &empty_types(),
+        1000,
+        &sampler_ref(),
+        2,
+        0,
+        1,
+        IdentityLimits::default(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("a bounded, generator-matched sample");
+    assert_eq!(sampled.steps.len(), 1);
+    assert_eq!(sampled.steps[0].ordinal, 1);
+    assert_eq!(sampled.steps[0].key, key("b"));
+    let check = |trace: &Trace<Transition, String>| {
+        replay(
+            &system,
+            trace,
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds()),
+        )
+    };
+    assert_eq!(check(&sampled), Ok(()));
+    sampled.steps[0].ordinal = 2;
+    assert_eq!(
+        check(&sampled),
+        Err(ReplayError::MissingTransition {
+            step: 0,
+            transition: op("t"),
+        })
+    );
+}
+
 /// TC-454 step 8, FR-101-AC-10: `sample_request` refuses a `DefinitionRef`
 /// naming a different identity, before any
 /// `TransitionSystem` method and any draw, and the refusal's catalog code

@@ -1333,7 +1333,7 @@ fn records_guards_and_channel_anchors_are_read() {
 /// Concrete duplicate/lose loops retain fresh delivery indices. A direct
 /// search refuses at its explicit state cap; the checker's cycle policy
 /// closes the same fixture at its measured five canonical states.
-#[trace("FR-126-AC-23", "FR-126-AC-24")]
+#[trace("FR-126-AC-23", "FR-126-AC-24", "FR-1097-AC-16")]
 #[test]
 fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
     let members = "channel ch from w to w carries Boolean \
@@ -1387,16 +1387,46 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
         );
     }
     let canonical = concrete.with_cycle_keys(BTreeSet::new());
+    let serial = canonical
+        .reachable(std::num::NonZeroUsize::MIN, 5, &|| root.exec())
+        .expect("the serial graph fits exactly");
+    assert_eq!(serial.states.len(), 5);
+    assert_eq!(serial.workers, 1);
+    assert!(serial
+        .states
+        .iter()
+        .flat_map(|state| &state.steps)
+        .any(|(step, _)| step.send_record().is_some()));
+    for (index, state) in serial.states.iter().enumerate().skip(1) {
+        let first_parent = serial.states[..index]
+            .iter()
+            .enumerate()
+            .find_map(|(parent, source)| {
+                source.steps.iter().find_map(|(step, target)| {
+                    (*target == index).then(|| (parent, step.clone()))
+                })
+            });
+        assert!(first_parent.is_some());
+        assert_eq!(state.parent, first_parent);
+    }
     for worker_limit in [1, 2, 4] {
         let workers = std::num::NonZeroUsize::new(worker_limit).expect("positive");
-        assert_eq!(
-            canonical
-                .reachable(workers, 5, &|| root.exec())
-                .expect("the finite graph fits exactly")
-                .states
-                .len(),
-            5
-        );
+        let reached = canonical
+            .reachable(workers, 5, &|| root.exec())
+            .expect("the finite graph fits exactly");
+        assert_eq!(reached.states.len(), serial.states.len());
+        if worker_limit > 1 {
+            assert!(reached.workers > 1, "the fixture has a parallel frontier");
+        }
+        for (actual, expected) in reached.states.iter().zip(&serial.states) {
+            assert_eq!(actual.key, expected.key);
+            assert_eq!(actual.steps, expected.steps);
+            assert_eq!(actual.parent, expected.parent);
+            for ((actual, _), (expected, _)) in actual.steps.iter().zip(&expected.steps) {
+                assert_eq!(actual.send_record(), expected.send_record());
+                assert_eq!(actual.delivery(), expected.delivery());
+            }
+        }
         assert_eq!(
             canonical.reachable(workers, 4, &|| root.exec()).err(),
             Some(ReachRefusal::Limit(Limit::States(4))),

@@ -1,0 +1,18 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile inf = "filament.temporal.infinite-trace/v1";
+model M = "test/qsl-5100-cyclic-dtmc";
+
+pre AtZero using v on M::Node::first { self.at = 0 }
+post FirstDraw using v on M::Node::first { self.at = dest }
+pre AtOne using v on M::Node::second { self.at = 1 }
+post SecondDraw using v on M::Node::second { self.at = dest }
+random Node::first(dest) ~ { 1: 1, 2: 1 };
+random Node::second(dest) ~ { 0: 1, 3: 1 };
+workload Coins on M { weight Node::first = 1; weight Node::second = 1; }
+reward cost on Node::first = 1;
+reward cost on Node::second = 2;
+
+probabilistic Cost using inf on M over (n: M::Node) under Coins on origin {
+  expected accumulate cost until holds(n.at >= 2) <= rational(8,3)
+}

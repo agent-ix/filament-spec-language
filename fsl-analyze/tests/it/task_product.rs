@@ -359,6 +359,65 @@ fn task_product_search_preserves_cancellation() {
     ));
 }
 
+#[trace("FR-249-AC-21")]
+#[test]
+fn the_task_frontier_keeps_the_earliest_absolute_time() {
+    let document = document(&["x"], &[("go", &["phase"])]);
+    let body = format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 and self.x >= 1 ms }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         time invariant Before when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 1 ms bcet 1 ms wcet 2 ms priority 1 lo; }}\n\
+         release Once.alpha on M::Call::go;\n\
+         schedulable OnceClaim on Once under fixed_priority;\n"
+    );
+    let world = world(&document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim", &exec).expect("checked task product");
+    assert!(!product.plan().has_fixed_work_demand());
+    let initial = product
+        .initial(&mut exec)
+        .expect("the initial task position");
+    let [initial] = initial.as_slice() else {
+        panic!("one initial task position");
+    };
+    let later = crate::zone_support::exact(3, 1);
+    let earlier = crate::zone_support::exact(1, 1);
+    assert_eq!(
+        product.next_event_delays(initial, &mut exec).unwrap(),
+        [earlier.fixture_copy(), later],
+        "both available event delays are ordered by absolute time"
+    );
+    let outcome = check_task_product(&product, 1, &mut exec).expect("bounded task search");
+    let TaskProductSearchOutcome::Stopped {
+        cause,
+        frontier,
+        expanded: 1,
+        ..
+    } = outcome
+    else {
+        panic!("the work limit preserves the next position: {outcome:?}");
+    };
+    assert!(cause.reached_step_bound());
+    let [next] = frontier.as_slice() else {
+        panic!("the next position is on the retained frontier: {frontier:?}");
+    };
+    assert!(next.trace.steps.is_empty());
+    assert_eq!(&*next.final_delay, &earlier);
+    let time_one = product
+        .delay(initial, &earlier, &mut exec)
+        .unwrap()
+        .expect("the earlier delay is admitted");
+    assert_eq!(
+        next.state_key,
+        product.search_state_key(&time_one, &exec).unwrap()
+    );
+}
+
 /// FR-249-AC-9: of several jobs missing at the same instant, the miss taken
 /// is the one with the least (task name, occurrence), not the first released.
 #[trace("FR-249-AC-9")]
