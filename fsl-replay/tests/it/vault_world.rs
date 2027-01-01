@@ -934,16 +934,16 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
     let under = emit.with_output_bytes(size - 1);
 
     assert!(held
-        .admitted_for(world.package(), &world.packages, &[], fitting)
+        .read_for(world.package(), &world.packages, &[], fitting)
         .is_some());
     assert!(held
-        .admitted_for(twin.package(), &world.packages, &[], fitting)
+        .read_for(twin.package(), &world.packages, &[], fitting)
         .is_none());
     assert!(held
-        .admitted_for(world.package(), &twin.packages, &[], fitting)
+        .read_for(world.package(), &twin.packages, &[], fitting)
         .is_none());
     assert!(held
-        .admitted_for(world.package(), &world.packages, &[], under)
+        .read_for(world.package(), &world.packages, &[], under)
         .is_none());
 
     let clause = world

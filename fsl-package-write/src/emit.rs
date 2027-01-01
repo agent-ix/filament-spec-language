@@ -19,7 +19,8 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
+    encode_checked_package_rows_v2, encode_checked_package_v2_with_protocol_requirement_occurrences,
+    ApplicationOperator,
     CheckedAbstractionConstructor, CheckedAbstractionConversion, CheckedAbstractionField,
     CheckedAbstractionFieldSelector, CheckedAbstractionFrame, CheckedAbstractionIdentity,
     CheckedAbstractionObject,
@@ -34,9 +35,10 @@ use filament_contract_model::{
     CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
     CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
     CheckedOperationAnchorBody, CheckedOriginalDeclarationId, CheckedPackageEvidence,
-    CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
+    CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageRowsV2, CheckedPackageSidecarsRef,
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
-    CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
+    CheckedRefinementStepRowRegion, CheckedRows, CheckedScopedDeletion, CheckedSelection,
+    CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
     CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
     ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm, ScalarTypeForm, StateForm,
@@ -5361,6 +5363,7 @@ fn inspection_source_map(
 ) -> Result<PackageSourceMap, EmitRefusal> {
     let (bounds, storage) = execution(use_budget);
     let mut mapped = Vec::with_capacity(entries.len());
+    let mut labels = fsl_package_base::internal::source::SourceTextIndex::default();
     // Known candidate roots retain their original native allocations. One
     // fallback memo shares every other entry's nested operands.
     let mut keys = ids.key_reader();
@@ -5393,7 +5396,7 @@ fn inspection_source_map(
         );
         let mut regions = Vec::with_capacity(entry.regions.len());
         for region in &entry.regions {
-            let source = crate::read::source_read::raw_source_ref(&region.source)
+            let source = labels.reference(&region.source)
                 .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             regions.push(
                 SourceRegion::new(source, region.start, region.end)
@@ -7336,20 +7339,26 @@ fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k N
 
 /// Resolve original producer keys only through the timed substitutions the
 /// writer actually applied. The shared index keeps its one key per final node
-/// so consumers that reverse it never choose between identity aliases.
+/// so consumers that reverse it never choose between identity aliases. Keep
+/// the source-to-final subset for the reader's evaluation-view join.
 fn producer_node_ids_after_timed_rekey(
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     substitutions: &[(NodeKey, NodeKey)],
-) -> Result<HashMap<NodeKey, CheckedNodeId>, EmitRefusal> {
+    source: &SourceCheckedGraph,
+) -> Result<(HashMap<NodeKey, CheckedNodeId>, HashMap<NodeKey, NodeKey>), EmitRefusal> {
     let mut producer_ids = emitted.clone();
+    let mut rekeys = HashMap::new();
     for (old, new) in substitutions.iter().rev() {
         let final_id = producer_ids
             .get(new)
             .cloned()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         producer_ids.insert(old.clone(), final_id);
+        let final_key = rekeys.get(new).unwrap_or(new).clone();
+        rekeys.insert(old.clone(), final_key);
     }
-    Ok(producer_ids)
+    rekeys.retain(|old, _| source.semantic_graph().node(old.clone()).is_some());
+    Ok((producer_ids, rekeys))
 }
 
 /// Index old node ids once so graph references use ordered lookup rather
@@ -9238,8 +9247,8 @@ fn emit_package_nodes_with(
     if let Some(refusal) = denied() {
         return Err(refusal);
     }
-    let producer_node_ids =
-        producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
+    let (producer_node_ids, source_rekeys) =
+        producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions, graph)?;
     let temporal_rows = temporal_binding_rows(
         graph,
         NodeIdMaps {
@@ -9446,20 +9455,10 @@ fn emit_package_nodes_with(
     ));
     let selected_exact_declaration_rows = package.selected_rows().declarations().to_vec();
     let selected_exact_field_rows = package.selected_rows().fields().to_vec();
-    let TypedGraph {
-        semantic_graph,
-        document_node_graph,
-        retained_nodes,
-        graph_node_count,
-    } = assemble_typed_graph(
-        nodes,
-        streaming_views,
-        operand_rows,
-        keep_nodes
-            || !selected_exact_declaration_rows.is_empty()
-            || !selected_exact_field_rows.is_empty(),
-        Admission { bounds, storage },
-    )?;
+    let graph_node_count = nodes.len();
+    let mut retained_nodes = retained_nodes_for_nodes(&nodes);
+    fsl_package_base::internal::retain_source_node_rekeys(&mut retained_nodes, package, source_rekeys);
+    let type_kinds = streaming_type_kinds(&nodes);
     let capability_report = [CheckedCapability {
         feature: root.into(),
         disposition: CheckedCapabilityDisposition::Available,
@@ -9495,45 +9494,41 @@ fn emit_package_nodes_with(
         graph.checked().package_name(),
         &lock,
         |name| {
-            encode_checked_package_v2_with_protocol_requirement_occurrences(
-                name,
-                &lock,
-                &semantic_graph,
-                CheckedPackageSourceCorrespondenceRef {
-                    source_map: &source_map,
-                    refinement_step_rows: (!step_rows.is_empty()).then_some(step_rows.as_slice()),
-                },
-                CheckedPackageSidecarsRef {
+            let refusal = std::cell::OnceCell::new();
+            let node_rows = SemanticNodeRows {
+                nodes: &nodes,
+                views: &streaming_views,
+                type_kinds: &type_kinds,
+                admission: Admission { bounds, storage },
+                refusal: &refusal,
+            };
+            encode_checked_package_rows_v2(
+                CheckedPackageRowsV2 {
+                    name,
+                    lock: &lock,
+                    graph_version: GRAPH_V2,
+                    nodes: &node_rows,
+                    operand_rows: &operand_rows.as_slice(),
+                    source_map: &source_map.as_slice(),
+                    refinement_step_rows: nonempty_rows(&step_rows.as_slice()),
                     checked_term_data: checked_term_data.as_ref(),
-                    temporal_bindings: (!temporal_bindings.is_empty())
-                        .then_some(temporal_bindings.as_slice()),
-                    temporal_clause_names: (!temporal_clause_names.is_empty())
-                        .then_some(temporal_clause_names.as_slice()),
-                    claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                    operation_effects: operation_effects.as_deref(),
-                    operation_bodies: operation_body_rows.as_deref(),
-                    schedulability_claims: (!schedulability_claim_rows.is_empty())
-                        .then_some(schedulability_claim_rows.as_slice()),
+                    temporal_bindings: nonempty_rows(&temporal_bindings.as_slice()),
+                    temporal_clause_names: nonempty_rows(&temporal_clause_names.as_slice()),
+                    claim_names: nonempty_rows(&claim_names.as_slice()),
+                    operation_effects: optional_rows(&operation_effects.as_deref()),
+                    operation_bodies: optional_rows(&operation_body_rows.as_deref()),
+                    schedulability_claims: nonempty_rows(&schedulability_claim_rows.as_slice()),
+                    requirement_items: nonempty_rows(&requirement_rows.as_slice()),
+                    protocol_correlation_occurrences: Some(&correlation_rows.as_slice()),
+                    path_condition_frames: nonempty_rows(&path_condition_frames.as_slice()),
+                    type_invariant_forms: optional_rows(&type_invariant_forms.as_deref()),
+                    protocol_requirement_occurrences: nonempty_rows(&protocol_requirements.as_slice()),
+                    capability_report: &capability_report,
+                    diagnostics: &diagnostics,
                 },
-                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-                Some(&correlation_rows),
-                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-                type_invariant_forms.as_deref(),
-                (!protocol_requirements.is_empty()).then_some(protocol_requirements.as_slice()),
-                &capability_report,
-                &diagnostics,
                 fsl_package_base::internal::canonical_limits(limits),
             )
-            .map_err(|error| {
-                semantic_graph
-                    .nodes
-                    .iter()
-                    .find_map(|node| node.body.stopped())
-                    .map_or_else(
-                        || fsl_package_base::EmitRefusal::from(error),
-                        |stop| fsl_package_base::EmitRefusal::from(stop.clone()),
-                    )
-            })
+            .map_err(|error| refusal.into_inner().unwrap_or(error))
         },
     )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
@@ -9546,9 +9541,18 @@ fn emit_package_nodes_with(
     // or for the identity-row selection when the acquisition selected
     // exact rows; otherwise they are dropped here, before the package is
     // returned and remembered.
-    let document = match document_node_graph {
-        Some(graph) => document_nodes(graph, probe)?,
-        None => Vec::new(),
+    let document = if keep_nodes
+        || !selected_exact_declaration_rows.is_empty()
+        || !selected_exact_field_rows.is_empty()
+    {
+        document_nodes(CheckedSemanticGraphV2 {
+            graph_version: GRAPH_V2.into(),
+            nodes,
+            operand_rows,
+        }, probe)?
+    } else {
+        drop((nodes, operand_rows));
+        Vec::new()
     };
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedDisposition));
     probe.event(EmitProbeEvent::RetainedCounts(S4RetainedCounts {
@@ -9621,27 +9625,18 @@ fn emit_package_nodes_with(
     Ok((emission, if keep_nodes { document } else { Vec::new() }))
 }
 
-/// The typed graph the encoder reads, with the facts retained beside it.
-struct TypedGraph<'a> {
-    semantic_graph: CheckedSemanticGraphV2<model_correspondence::StreamingBody<'a>>,
-    document_node_graph: Option<CheckedSemanticGraphV2>,
-    retained_nodes: RetainedNodes,
-    graph_node_count: usize,
+fn optional_rows<'a, T>(rows: &'a Option<&[T]>) -> Option<&'a dyn CheckedRows<T, EmitRefusal>> {
+    rows.as_ref().map(|rows| rows as _)
 }
 
-/// Streams model-correspondence bodies into the typed nodes and assembles the
-/// graph the encoder reads. `keep_document` retains a copy for document nodes.
-/// `#[string_edge]`: a node's `text` or `integer` semantic form selects the
-/// literal kind its streamed body is typed by.
+fn nonempty_rows<'a, T>(rows: &'a &[T]) -> Option<&'a dyn CheckedRows<T, EmitRefusal>> {
+    (!(*rows).is_empty()).then_some(rows as _)
+}
+
+/// `#[string_edge]`: scalar semantic forms select the streamed literal kinds.
 #[string_edge]
-fn assemble_typed_graph<'a>(
-    nodes: Vec<CheckedSemanticNodeV2>,
-    streaming_views: Vec<Option<&'a fsl_semantics::model::normalize::EffectiveView>>,
-    operand_rows: Vec<Vec<CheckedOperandEntry>>,
-    keep_document: bool,
-    admission: Admission<'_>,
-) -> Result<TypedGraph<'a>, EmitRefusal> {
-    let type_kinds = nodes
+fn streaming_type_kinds(nodes: &[CheckedSemanticNodeV2]) -> BTreeMap<CheckedNodeId, LiteralKind> {
+    nodes
         .iter()
         .filter(|node| {
             CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::ScalarType)
@@ -9654,69 +9649,58 @@ fn assemble_typed_graph<'a>(
             };
             Some((node.node_id.clone(), kind))
         })
-        .collect::<BTreeMap<_, _>>();
-    let document_node_graph = keep_document.then(|| CheckedSemanticGraphV2 {
-        graph_version: GRAPH_V2.into(),
-        nodes: nodes.clone(),
-        operand_rows: operand_rows.clone(),
-    });
-    let retained_nodes = retained_nodes_for_nodes(&nodes);
-    let graph_node_count = nodes.len();
-    let mut nodes = nodes
-        .into_iter()
-        .zip(streaming_views)
-        .map(|(node, view)| {
-            let CheckedSemanticNodeV2 {
-                node_id,
-                schema_version,
-                node_tag,
-                semantic_form,
-                semantic_type,
-                dependencies,
-                occurrences,
-                recursion_group,
-                declaration,
-                owner,
-                owner_model,
-                check_mode,
-                body,
-            } = node;
-            let body = model_correspondence::streaming_body(
-                body,
-                view,
-                &type_kinds,
-                admission,
-            )?;
-            Ok(CheckedSemanticNodeV2 {
-                node_id,
-                schema_version,
-                node_tag,
-                semantic_form,
-                semantic_type,
-                dependencies,
-                occurrences,
-                recursion_group,
-                declaration,
-                owner,
-                owner_model,
-                check_mode,
-                body,
-            })
-        })
-        .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    // The collection reuses the typed nodes' larger allocation.
-    nodes.shrink_to_fit();
-    let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: GRAPH_V2.into(),
-        nodes,
-        operand_rows,
-    };
-    Ok(TypedGraph {
-        semantic_graph,
-        document_node_graph,
-        retained_nodes,
-        graph_node_count,
-    })
+        .collect()
+}
+
+/// The canonical encoder borrows one typed node at a time. The settled
+/// graph remains the only owner of the complete node and operand rows.
+struct SemanticNodeRows<'a> {
+    nodes: &'a [CheckedSemanticNodeV2],
+    views: &'a [Option<&'a fsl_semantics::model::normalize::EffectiveView>],
+    type_kinds: &'a BTreeMap<CheckedNodeId, LiteralKind>,
+    admission: Admission<'a>,
+    refusal: &'a std::cell::OnceCell<EmitRefusal>,
+}
+
+impl<'a> CheckedRows<CheckedSemanticNodeV2<model_correspondence::StreamingBody<'a>>, EmitRefusal>
+    for SemanticNodeRows<'a>
+{
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    #[implements("NFR-160-AC-5")]
+    fn visit(
+        &self,
+        visitor: &mut dyn FnMut(
+            &CheckedSemanticNodeV2<model_correspondence::StreamingBody<'a>>,
+        ) -> Result<(), EmitRefusal>,
+    ) -> Result<(), EmitRefusal> {
+        for (node, view) in self.nodes.iter().zip(self.views) {
+            visitor(&CheckedSemanticNodeV2 {
+                node_id: node.node_id.clone(),
+                schema_version: node.schema_version.clone(),
+                node_tag: node.node_tag.clone(),
+                semantic_form: node.semantic_form.clone(),
+                semantic_type: node.semantic_type.clone(),
+                dependencies: node.dependencies.clone(),
+                occurrences: node.occurrences.clone(),
+                recursion_group: node.recursion_group.clone(),
+                declaration: node.declaration.clone(),
+                owner: node.owner.clone(),
+                owner_model: node.owner_model.clone(),
+                check_mode: node.check_mode,
+                body: model_correspondence::StreamingBody {
+                    term: &node.body,
+                    view: *view,
+                    type_kinds: self.type_kinds,
+                    admission: self.admission,
+                    refusal: self.refusal,
+                },
+            })?;
+        }
+        Ok(())
+    }
 }
 
 /// An analysis-only graph keeps the complete order and the unavailable causes

@@ -77,15 +77,15 @@ pub(crate) fn over_for_run(
         ));
     }
     if let Some(held) = simulation.input.source_read.and_then(|read| {
-        read.admitted_for(
+        read.read_for(
             package,
             simulation.packages,
             selections,
             simulation.limits.emit,
         )
     }) {
-        exec.bounds().poll()?;
-        return root_reading(held, claim, exec);
+        let root = held.clause_root(claim, exec.bounds())??;
+        return Ok((root.over().cloned(), root.captures().to_vec()));
     }
     let provision = provision.ok_or(ClauseRootRefusal::MissingProvision)?;
     exec.bounds().poll()?;

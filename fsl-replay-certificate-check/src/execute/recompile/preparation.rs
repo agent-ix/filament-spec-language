@@ -160,6 +160,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
         provision
             .get(&(source.authority(), source.identity()))
             .copied()
+            .map(super::OfferedSource::Borrowed)
     };
     let input = RecompileInput {
         package: &wire.package,

@@ -44,6 +44,7 @@ fsl-route = { path = "../fsl-route" }
 filament-exact = { workspace = true }
 triomphe = "=0.1.17"
 allocation-counter = { version = "0.8.1", optional = true }
+tracking-allocator = { version = "0.4.0", default-features = false, optional = true }
 # ADR-011 §6.1 layer C: the checked terms (FR-400) the benches build.
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
@@ -74,6 +75,7 @@ engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engi
 handoff-allocation = ["engine-probe", "fsl-engine-explicit/handoff-allocation"]
 capacity-measure = ["fsl-analyze/capacity-measure"]
 heap-probe = ["dep:allocation-counter"]
+writer-owner-profile = ["dep:tracking-allocator", "fsl-package/test-support"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 packed-row-memory = ["dep:allocation-counter"]
 # Test and fuzz-only harnesses: the grammar generator (`src/grammar_generator.rs`)
@@ -143,6 +145,10 @@ harness = false
 name = "packed-row-memory"
 path = "src/bin/packed-row-memory.rs"
 required-features = ["packed-row-memory"]
+
+[[bin]]
+name = "writer-owner-profile"
+required-features = ["writer-owner-profile"]
 
 [[bench]]
 name = "en4"

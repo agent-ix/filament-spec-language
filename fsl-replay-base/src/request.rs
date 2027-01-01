@@ -104,8 +104,7 @@ impl ByteProvision {
     /// accessor this type has; there is no path- or location-typed
     /// alternative.
     pub fn get(&self, source: &DefinitionSourceRef) -> Option<&[u8]> {
-        self.bytes
-            .get(&(source.authority().to_owned(), source.identity().to_owned()))
+        self.shared_source(source)
             .map(|bytes| bytes.as_slice())
     }
 
@@ -127,6 +126,9 @@ impl ByteProvision {
 /// Internal operations on [`ByteProvision`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ByteProvisionExt: Sized {
+    /// Borrow the original allocation selected by this exact source reference.
+    fn shared_source(&self, source: &DefinitionSourceRef) -> Option<&Arc<Vec<u8>>>;
+
     /// Every named source occurrence, retaining duplicates until replay has
     /// resolved whether they bind the same selected observation artifact.
     fn entries(&self) -> impl Iterator<Item = (&str, &str, &[u8])>;
@@ -138,6 +140,11 @@ pub trait ByteProvisionExt: Sized {
 }
 
 impl ByteProvisionExt for ByteProvision {
+    fn shared_source(&self, source: &DefinitionSourceRef) -> Option<&Arc<Vec<u8>>> {
+        self.bytes
+            .get(&(source.authority().to_owned(), source.identity().to_owned()))
+    }
+
     fn entries(&self) -> impl Iterator<Item = (&str, &str, &[u8])> {
         self.entries.iter().map(|(authority, identity, bytes)| {
             (authority.as_str(), identity.as_str(), bytes.as_slice())

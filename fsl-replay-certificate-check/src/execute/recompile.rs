@@ -560,7 +560,12 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
             ReplayRequestRefusal::AdmissionMismatch,
         ));
     }
-    let provide = |reference: &DefinitionSourceRef| request.byte_provision().get(reference);
+    let provide = |reference: &DefinitionSourceRef| {
+        request
+            .byte_provision()
+            .shared_source(reference)
+            .map(OfferedSource::Shared)
+    };
     let input = RecompileInput {
         package: request.package(),
         package_name: request.package_name(),
@@ -643,13 +648,13 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
                         identity: entry.identity().as_str().to_owned(),
                         source: labels(reference),
                         path: reference.identity().to_owned(),
-                        bytes: provided(reference)?.to_vec(),
+                        bytes: provided(reference)?.retain(),
                     })
                 })
                 .collect::<Result<Vec<_>, ReplayRefusal>>()
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
-    let dependencies = DependencyInput::new(libraries.iter().map(|units| {
+    let dependencies = DependencyInput::new_shared(libraries.iter().map(|units| {
         units
             .first()
             .expect("dependency sources are non-empty")
@@ -660,7 +665,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
         dependencies,
         |dependencies, (entry, units)| {
             dependencies
-                .with_library_units(entry.identity().as_str(), units)
+                .with_shared_library_units(entry.identity().as_str(), units)
                 .map_err(ReplayRefusal::DependencyInput)
         },
     )?;
@@ -686,7 +691,9 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     // Rule 4: the recompile.
     let package_name =
         LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
-    let units = supplied_source_units(&sources, &provided)?;
+    let units = supplied_source_units(&sources, |reference| {
+        provided(reference).map(OfferedSource::bytes)
+    })?;
     // FR-640-AC-8: without explicit selections the recompile reads its
     // clocks from the proving package's `temporal_bindings` rows; a replay
     // request carries no `clocks` member of its own.
@@ -977,11 +984,11 @@ fn canonical_sources<'a>(
     });
     Ok(canonical)
 }
-fn provide_source<'a>(
+fn provide_source<T>(
     exec: &Exec<'_>,
-    provision: &dyn Fn(&DefinitionSourceRef) -> Option<&'a [u8]>,
+    provision: &dyn Fn(&DefinitionSourceRef) -> Option<T>,
     reference: &DefinitionSourceRef,
-) -> Result<&'a [u8], ReplayRefusal> {
+) -> Result<T, ReplayRefusal> {
     poll(exec)?;
     // The decoded replay request requires a complete provision.
     provision(reference).ok_or_else(|| ReplayRefusal::Fault(InternalFault::new(
@@ -999,6 +1006,27 @@ fn supplied_source_units<'a>(
     }).collect()
 }
 
+enum OfferedSource<'a> {
+    Borrowed(&'a [u8]),
+    Shared(&'a std::sync::Arc<Vec<u8>>),
+}
+
+impl<'a> OfferedSource<'a> {
+    fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::Shared(bytes) => bytes.as_slice(),
+        }
+    }
+
+    fn retain(self) -> std::sync::Arc<Vec<u8>> {
+        match self {
+            Self::Borrowed(bytes) => std::sync::Arc::new(bytes.to_vec()),
+            Self::Shared(bytes) => std::sync::Arc::clone(bytes),
+        }
+    }
+}
+
 struct RecompileInput<'a> {
     package: &'a ReplayPackage,
     package_name: &'a str,
@@ -1006,7 +1034,7 @@ struct RecompileInput<'a> {
     dependencies: &'a [crate::request::DependencyEntry],
     refinement_internals: Option<&'a [filament_contract_model::CheckedRefinementInternal]>,
     documents: Vec<&'a [u8]>,
-    provide: &'a dyn Fn(&DefinitionSourceRef) -> Option<&'a [u8]>,
+    provide: &'a dyn Fn(&DefinitionSourceRef) -> Option<OfferedSource<'a>>,
     encoded_input_bytes: usize,
     replay_limits: ReplayLimits,
 }

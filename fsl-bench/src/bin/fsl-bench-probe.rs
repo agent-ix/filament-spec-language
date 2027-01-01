@@ -682,7 +682,9 @@ fn probe_isolated_replay(count: usize) -> ExitCode {
         .arg(&artifact_path)
         .output();
     match preparation {
-        Ok(output) if output.status.success() => {}
+        Ok(output) if output.status.success() => {
+            print!("{}", String::from_utf8_lossy(&output.stdout));
+        }
         Ok(output) => {
             eprintln!(
                 "replay fixture preparation failed: {}",
@@ -730,6 +732,7 @@ fn probe_isolated_replay(count: usize) -> ExitCode {
     }
 }
 
+#[implements("NFR-160-AC-4")]
 fn prepare_replay_probe_artifact(count: usize, path: &std::path::Path) -> ExitCode {
     let fixture = match package::fixture(count) {
         Ok(fixture) => fixture,
@@ -747,8 +750,12 @@ fn prepare_replay_probe_artifact(count: usize, path: &std::path::Path) -> ExitCo
             return ExitCode::FAILURE;
         }
     };
+    let started = Instant::now();
     match package::write_replay_probe_artifact(path, &request) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            report_replay_transport("write", count, path, &request, started.elapsed());
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             eprintln!("prepare replay probe artifact: {error}");
             ExitCode::FAILURE
@@ -756,7 +763,27 @@ fn prepare_replay_probe_artifact(count: usize, path: &std::path::Path) -> ExitCo
     }
 }
 
+fn report_replay_transport(
+    direction: &str,
+    count: usize,
+    path: &std::path::Path,
+    request: &fsl_replay::ReplayRequestWire,
+    elapsed: std::time::Duration,
+) {
+    let transport_bytes = std::fs::metadata(path).map_or_else(
+        |_| "unavailable".to_owned(),
+        |metadata| metadata.len().to_string(),
+    );
+    let package_bytes = request.package.bytes().len();
+    println!(
+        "replay-transport direction={direction} M={count} transport_bytes={transport_bytes} package_bytes={package_bytes} wall_ms={:.6}",
+        elapsed.as_secs_f64() * 1e3,
+    );
+}
+
+#[implements("NFR-160-AC-4")]
 fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
+    let read_started = Instant::now();
     let request = match package::read_replay_probe_artifact(path) {
         Ok(request) => request,
         Err(error) => {
@@ -764,6 +791,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    report_replay_transport("read", count, path, &request, read_started.elapsed());
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
     let packages = match package::packages_for_request(&request) {
         Ok(packages) => packages,
@@ -773,19 +801,25 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
         }
     };
     let started = Instant::now();
+    let decoded = fsl_replay::decode_replay_request(request, limits);
+    let decode_ms = started.elapsed().as_secs_f64() * 1e3;
+    let replay_started = Instant::now();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     #[cfg(feature = "counters")]
-    let (result, parse_calls) =
-        fsl_bench::counters::replay_with_parse_calls(request, &packages, limits, &mut output_owner);
+    let (result, parse_calls, _) = fsl_bench::counters::replay_with_decoded_parse_calls(
+        decoded,
+        &packages,
+        limits,
+        &mut output_owner,
+    );
     #[cfg(feature = "counters")]
     let parse_calls = Some(parse_calls);
     #[cfg(not(feature = "counters"))]
     let (result, parse_calls) = {
-        let decoded = fsl_replay::decode_replay_request(request, limits);
         let value_limits = decoded
             .as_ref()
             .map(|request| request.value_limits())
@@ -813,6 +847,10 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
         source_documents: 1,
         succeeded: result.as_ref().is_ok_and(package::replay_completed),
     };
+    println!(
+        "replay-stages M={count} request_decode_ms={decode_ms:.6} execution_ms={:.6}",
+        replay_started.elapsed().as_secs_f64() * 1e3
+    );
     println!("{row}");
     if row.peak_rss_kib.is_none() {
         eprintln!("replay/request requires a numeric peak RSS measurement");

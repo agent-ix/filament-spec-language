@@ -5,7 +5,7 @@ pub mod source;
 
 use alloc::vec::Vec;
 use filament_checked::model::temporal::TemporalProfile;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use filament_exact::NodeKey;
@@ -679,7 +679,32 @@ pub fn retained_nodes(
     RetainedNodes {
         node_count,
         function_modes: function_modes.into(),
+        source_rekeys: None,
     }
+}
+
+/// Retain only the source identities changed by structural settlement.
+pub fn retain_source_node_rekeys(
+    nodes: &mut RetainedNodes,
+    source: &crate::CheckedPackage,
+    keys: HashMap<NodeKey, NodeKey>,
+) {
+    if !keys.is_empty() {
+        nodes.source_rekeys = Some(Arc::new(crate::base::SourceNodeRekeys {
+            source: Arc::downgrade(&source.shared_graph()),
+            keys,
+        }));
+    }
+}
+
+/// The settlement correspondence for the checked graph that produced this
+/// emission, when the writer changed any source identities.
+pub fn source_node_rekeys<'a>(
+    emission: &'a crate::Emission,
+    source: &crate::CheckedPackage,
+) -> Option<&'a HashMap<NodeKey, NodeKey>> {
+    let rekeys = emission.retained_nodes.source_rekeys.as_ref()?;
+    std::ptr::eq(rekeys.source.as_ptr(), source.checker_record()).then_some(&rekeys.keys)
 }
 
 /// Writer-only construction input for one final emission carrier.

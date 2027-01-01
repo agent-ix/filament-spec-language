@@ -1827,7 +1827,58 @@ pub struct WireGraph {
     // use hash buckets and preserve the last graph position for duplicate keys.
     ordered_index: Vec<(NodeKey, u64)>,
     slots: SlotIndex,
-    rows: Vec<Vec<CheckedOperandEntry>>,
+    rows: OperandRows,
+}
+
+/// Each node owns the half-open range ending at the offset for its ordinal.
+/// Empty rows repeat the preceding end and have no allocation of their own.
+#[derive(Clone, Default)]
+struct OperandRows {
+    ends: Vec<usize>,
+    entries: Vec<CheckedOperandEntry>,
+}
+
+impl OperandRows {
+    #[implements("NFR-160-AC-2")]
+    fn try_from_rows(rows: &[Vec<CheckedOperandEntry>]) -> Result<Self, Stop> {
+        let mut table = Self::default();
+        let entry_count = rows.iter().try_fold(0_usize, |count, row| count.checked_add(row.len()))
+            .ok_or_else(|| Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            }))?;
+        reserve_operand_buffer(&mut table.ends, rows.len())?;
+        reserve_operand_buffer(&mut table.entries, entry_count)?;
+        for row in rows {
+            table.entries.extend_from_slice(row);
+            table.ends.push(table.entries.len());
+        }
+        Ok(table)
+    }
+
+    fn get(&self, position: usize) -> Option<&[CheckedOperandEntry]> {
+        let &end = self.ends.get(position)?;
+        let start = position.checked_sub(1).map_or(0, |previous| self.ends[previous]);
+        self.entries.get(start..end)
+    }
+
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+}
+
+fn reserve_operand_buffer<T>(buffer: &mut Vec<T>, capacity: usize) -> Result<(), Stop> {
+    let bytes = std::alloc::Layout::array::<T>(capacity).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::from_size(capacity as u128 * size_of::<T>() as u128),
+        })
+    })?.size();
+    buffer.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes: bytes })
+    })
 }
 
 /// One original slot-disambiguation index. The ordinary route keeps its
@@ -2501,7 +2552,7 @@ impl WireGraph {
             index,
             ordered_index: Vec::new(),
             slots: SlotIndex::default(),
-            rows: Vec::new(),
+            rows: OperandRows::default(),
         })
     }
 
@@ -2561,7 +2612,7 @@ impl WireGraph {
                 }
             }
         }
-        graph.rows = rows.to_vec();
+        graph.rows = OperandRows::try_from_rows(rows).map_err(WireIdError::Stopped)?;
         for (position, id) in ids.iter().enumerate() {
             provision.work()?;
             if id

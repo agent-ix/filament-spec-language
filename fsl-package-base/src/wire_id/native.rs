@@ -39,6 +39,12 @@ pub enum NativeWireGraphError<E> {
     SizeOverflow,
 }
 
+impl<E: From<Stop>> From<Stop> for NativeWireGraphError<E> {
+    fn from(stop: Stop) -> Self {
+        Self::Funding(stop.into())
+    }
+}
+
 /// Dense ranks for a borrowed batch of identities in the original native
 /// `CheckedNodeId` order. Equal identities have equal ranks; the ranks remain
 /// valid for the input batch only.
@@ -308,6 +314,11 @@ pub fn admit_node_key_comparisons_native<B: CheckedTraversalBudget + ?Sized>(
 }
 
 impl<B: CheckedTraversalBudget + ?Sized> RowProvision for Native<'_, B> {
+    fn admit_row_slot<T>(&mut self) -> Result<(), Self::Error> {
+        self.poll()?;
+        self.storage(size_of::<T>() as u128)
+    }
+
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn compare_ids(
         &mut self,

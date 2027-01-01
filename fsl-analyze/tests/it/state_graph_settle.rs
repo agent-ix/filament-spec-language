@@ -1306,16 +1306,16 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let packages = world.packages();
     let held = fsl_package::SourceRead::new(&read, packages, &selections);
     assert!(held
-        .admitted_for(package, packages, &selections, emit)
+        .read_for(package, packages, &selections, emit)
         .is_some());
-    assert!(held.admitted_for(package, packages, &[], emit).is_none());
+    assert!(held.read_for(package, packages, &[], emit).is_none());
     let size = emission.package().bytes().len();
     let under = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
         artifact_bytes: size - 1,
         ..emit.read_limits()
     });
     assert!(held
-        .admitted_for(package, packages, &selections, under)
+        .read_for(package, packages, &selections, under)
         .is_none());
 
     let mut subject = world.subject(&["a"]);

@@ -20,7 +20,7 @@
 use alloc::collections::btree_map::Entry;
 use alloc::collections::BTreeMap;
 
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use core::mem::replace;
 use hashbrown::HashMap;
@@ -65,10 +65,52 @@ pub enum InvalidProvenance {
 /// its authority and identity.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone)]
 pub struct RawSourceRef {
-    authority: String,
-    identity: String,
+    labels: Arc<str>,
+    /// A UTF-8 boundary in `labels`, captured before appending the identity.
+    authority_end: usize,
+}
+
+impl RawSourceRef {
+    fn parts(&self) -> (&str, &str) {
+        self.labels.split_at(self.authority_end)
+    }
+}
+
+impl fmt::Debug for RawSourceRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawSourceRef")
+            .field("authority", &self.authority())
+            .field("identity", &self.identity())
+            .finish()
+    }
+}
+
+impl PartialEq for RawSourceRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for RawSourceRef {}
+
+impl PartialOrd for RawSourceRef {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RawSourceRef {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.parts().cmp(&other.parts())
+    }
+}
+
+impl core::hash::Hash for RawSourceRef {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        core::hash::Hash::hash(&self.parts(), state);
+    }
 }
 
 /// FSpec FR-322 `RawSourceRef`, member for member: `authority` and
@@ -77,39 +119,42 @@ impl serde::Serialize for RawSourceRef {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut record = serializer.serialize_struct("RawSourceRef", 2)?;
-        record.serialize_field("authority", &self.authority)?;
-        record.serialize_field("identity", &self.identity)?;
+        record.serialize_field("authority", self.authority())?;
+        record.serialize_field("identity", self.identity())?;
         record.end()
     }
 }
 
 impl RawSourceRef {
     /// Name a source document. Refuses an empty authority or identity.
+    #[implements("NFR-160-AC-2")]
     pub fn new(
         authority: impl Into<String>,
         identity: impl Into<String>,
     ) -> Result<Self, InvalidProvenance> {
-        let (authority, identity) = (authority.into(), identity.into());
+        let (mut authority, identity) = (authority.into(), identity.into());
         if authority.is_empty() {
             return Err(InvalidProvenance::EmptyAuthority);
         }
         if identity.is_empty() {
             return Err(InvalidProvenance::EmptyIdentity);
         }
+        let authority_end = authority.len();
+        authority.push_str(&identity);
         Ok(Self {
-            authority,
-            identity,
+            labels: authority.into(),
+            authority_end,
         })
     }
 
     /// The source's authority.
     pub fn authority(&self) -> &str {
-        &self.authority
+        self.parts().0
     }
 
     /// The source's identity within that authority.
     pub fn identity(&self) -> &str {
-        &self.identity
+        self.parts().1
     }
 }
 
@@ -198,8 +243,8 @@ impl SourceRegion {
     /// The lexical key a region's equality compares.
     fn key(&self) -> (&str, &str, u64, u64) {
         (
-            &self.source.authority,
-            &self.source.identity,
+            self.source.authority(),
+            self.source.identity(),
             self.start,
             self.end,
         )
