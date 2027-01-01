@@ -229,6 +229,16 @@ Findings are ranked within one instance only.
 
 ## Shared runtime
 
+The product identity SHALL include the ordered universal and existential
+model-row tuple, alias partition, per-trace property state, complete joint
+property state, and each existential witness-set configuration. Reordering
+trace positions or changing a witness set changes identity unless an
+explicitly admitted symmetry proves equivalence. Witness-set updates SHALL
+remain attached to their canonical joint position and SHALL not be inferred
+from the model tuple alone. The shared C5 identity control
+`qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` exercises
+these distinct components.
+
 A quantified safety product SHALL preserve each universal position with the ordered surviving existential alternatives and the history required to recover its witness. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
 
 ## Acceptance Criteria

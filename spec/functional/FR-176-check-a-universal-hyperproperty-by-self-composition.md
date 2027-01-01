@@ -146,7 +146,7 @@ public outputs differ.
 
 ## Shared runtime
 
-A universal self-composition SHALL key ordered copies, aliases, bindings and residuals together. Reversing distinct copy positions changes identity unless an admitted symmetry proves equivalence. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+A universal self-composition SHALL key ordered model-row tuples, aliases, per-trace property states, the complete joint automaton state, bindings and residuals together. Reversing distinct copy positions changes identity unless an admitted symmetry proves equivalence. Hashes may select equality candidates but SHALL NOT decide product membership. The shared C5 control `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` verifies that changing any one of these components changes the complete position identity. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
 
 ## Acceptance Criteria
 

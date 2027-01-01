@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use fsl_engine_kernel::model_check::runtime_contract::Position;
 use fsl_eval::hyper::HyperFinding;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
+use std::collections::BTreeSet;
 
 use super::{finalize_refused_candidate, member_contract_candidates, Candidate, FirstHit};
 use crate::model_check::RetainedGraph;
@@ -33,4 +35,71 @@ fn qsl3561_refused_only_member_conjunction_is_undecided() {
         &hit.1,
         FirstHit::Violated(_) | FirstHit::Unstated
     ));
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SharedHyperIdentity {
+    aliases: Vec<u8>,
+    bindings: Vec<u8>,
+    per_trace_property: Vec<u8>,
+    joint_property: u8,
+    existential_witness_sets: Vec<BTreeSet<u8>>,
+    alignment_history: Vec<(usize, usize, bool)>,
+}
+
+#[test]
+#[trace(
+    "TC-601",
+    "TC-603",
+    "FR-1097-AC-11",
+    "FR-176-AC-1",
+    "FR-177-AC-1",
+    "FR-178-AC-2"
+)]
+fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
+    let baseline = Position {
+        model: vec![10, 20, 30],
+        property: SharedHyperIdentity {
+            aliases: vec![0, 1, 1],
+            bindings: vec![1, 2, 3],
+            per_trace_property: vec![3, 4, 4],
+            joint_property: 5,
+            existential_witness_sets: vec![BTreeSet::from([7, 8]), BTreeSet::from([9])],
+            alignment_history: vec![(0, 0, false), (1, 2, true)],
+        },
+    };
+
+    assert_eq!(baseline, baseline.clone());
+    let mut distinct = Vec::new();
+    let mut reordered = baseline.clone();
+    reordered.model.swap(0, 1);
+    distinct.push(reordered);
+    let mut changed = baseline.clone();
+    changed.property.aliases = vec![0, 0, 1];
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.bindings.reverse();
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.per_trace_property[1] = 6;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.joint_property = 6;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.existential_witness_sets[0].insert(9);
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.alignment_history[1].2 = false;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.alignment_history[1].1 = 3;
+    distinct.push(changed);
+
+    for position in distinct {
+        assert_ne!(
+            baseline, position,
+            "every ordered hyper component is identity"
+        );
+    }
 }

@@ -23,6 +23,7 @@ Fixtures: §8.1's vaults; the vault with `reset` (FR-176-AC-3); a subject where 
 3. The one-variable liveness clause with and without `fair { weak V::Vault::reset }`; the stutter-matching two-variable clause.
 4. The over-limit subject; the undefined-`match` model; step 1's leaky request twice.
 5. FR-176-AC-5's guarded secure vault with the undefined body, then with `NonInterference`'s body; replay the first counterexample.
+6. `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder`: hold all product components fixed, then independently reorder distinct trace rows and the binding tuple, change the alias partition, change one per-trace property state, and change the joint automaton state.
 
 Tag the tests `#[trace("TC-601", "FR-176-AC-n")]`.
 
@@ -33,3 +34,4 @@ Tag the tests `#[trace("TC-601", "FR-176-AC-n")]`.
 - Step 3: `Holds` and `Violated` with a `step(1)` loop; `a`'s stutter pairs only with `b`'s stutter.
 - Step 4: `Stopped(ResourceExhausted, MaxStates)` before the product; `Violated` with an `Undefined` counterexample (FSpec FR-400), a path for `a` and for `b` ending at the first joint step whose `a` step is `step(0)`, cause `division-by-zero`; byte-equal counterexamples.
 - Step 5: an `Undefined` counterexample at `trace_position` 0 whose locus is the body atom, which replays to `reproduced-with-evaluated-witness`; then one at the same tuple whose locus is `G` with `b`'s transition, naming `b` only.
+- Step 6: each changed ordered component or binding tuple is a distinct shared position; the unchanged complete tuple compares equal.

@@ -150,7 +150,16 @@ clause is proved.
 
 ## Shared runtime
 
-An aligned product SHALL retain each copy’s projection position, pending movement and alignment obligations. Equal current rows alone cannot establish alignment. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+An aligned product SHALL retain each copy’s projection position, pending
+movement, skipped-step history, and alignment obligations in its complete
+identity. Equal current rows alone cannot establish alignment. Reordering
+distinct trace components or changing whether a move was skipped changes the
+position identity. Lasso reconstruction SHALL preserve each trace’s own
+stem/loop split and skipped/visible marks; a shared joint loop position does
+not imply equal component loop positions. The shared C5 identity control
+`qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` exercises
+ordered tuple and alignment-history distinctions. See
+[FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
 
 ## Acceptance Criteria
 

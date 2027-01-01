@@ -26,6 +26,7 @@ Fixtures: §13's vault with `busy` and `mix`, and its leaky variant, each starte
 6. Step 1's `align skip` clause with the added `match` conjunct `false`.
 7. FR-178-AC-8's two requests, in which a rejecting state and an undefined `match` conjunct lie at one depth.
 8. FR-178-AC-5's request with both runs starting mid-operation.
+9. `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder`: independently change a trace tuple order, existential witness set, and the skipped/visible alignment history while keeping the other components fixed.
 
 Tag the tests `#[trace("TC-603", "FR-178-AC-n")]`.
 
@@ -39,3 +40,4 @@ Tag the tests `#[trace("TC-603", "FR-178-AC-n")]`.
 - Step 6: `Holds{Exhaustive}`, never `Undecided(VacuousMatch)`.
 - Step 7: the `Undefined` counterexample; the `Projected` counterexample.
 - Step 8: an unmarked `Undefined` counterexample whose paths each hold a skipped `mix` and `step(0)`, at position 1.
+- Step 9: each changed tuple, witness-set, or alignment-history component is a distinct shared position; unchanged complete components compare equal.
