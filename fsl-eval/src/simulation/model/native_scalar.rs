@@ -181,15 +181,11 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
         preparation: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Option<NativeScalarRelation<'_>>, FusedPrepareError> {
-        let [clause] = self.clauses.invariants.as_slice() else {
+        if self.scalar_invariant(invariant).is_none() {
             return Ok(None);
-        };
-        let entry = &self.input.state_clauses[clause.source_index];
+        }
         if !root.admitted_by(&self.observation_owner)
             || !self.input().permits_untimed_native_invariant()
-            || !self
-                .input()
-                .matches_native_invariant(invariant, &entry.identity, &entry.claim)
             || self.initial_domain
             || self.initial_base.len() != 1
             || !self.initial_stages.is_empty()
@@ -244,7 +240,10 @@ impl ModelSystem<'_> {
             .native_successors
             .get()
             .ok_or_else(|| FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into()))?;
-        let arithmetic_free = fused_predicates_without_arithmetic(&installed.model);
+        let index = self
+            .native_scalar_invariant_index(&installed.model, invariant)
+            .ok_or_else(|| FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into()))?;
+        let arithmetic_free = fused_predicates_without_arithmetic(&installed.model, index);
         check(preparation)?;
         if !arithmetic_free {
             return Ok(None);
@@ -304,11 +303,17 @@ impl ModelSystem<'_> {
         let Some(kernel) = self.native_successors.get() else {
             return Ok(None);
         };
-        let [clause] = self.clauses.invariants.as_slice() else {
+        let Some((clause, _)) = self.scalar_invariant(invariant) else {
             return Ok(None);
         };
-        if clause.name != invariant || !self.input().permits_untimed_native_invariant() {
+        if !self.input().permits_untimed_native_invariant() {
             return Ok(None);
+        }
+        if self
+            .native_scalar_invariant_index(&kernel.model, invariant)
+            .is_none()
+        {
+            return Err(super::walk::stop(super::BROKEN).into());
         }
         self.check_package_context_population_bound(root, clause, ctx)?;
         let Some(layout) = self.packed_layout(ctx)? else {
@@ -370,16 +375,41 @@ impl ModelSystem<'_> {
     /// table before trusting ordinal-only witness labels.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_matches(&self, ir: &NativeModelIr) -> bool {
-        let [property] = ir.invariants.as_slice() else {
-            return false;
-        };
-        let [selected] = self.clauses.invariants.as_slice() else {
-            return false;
-        };
-        if selected.identity != property.identity || selected.name != property.name {
-            return false;
-        }
         self.native_actions_match(ir)
+    }
+
+    /// Find the exact exported predicate for one selected checked invariant.
+    /// Other claim sites have their own selection and settlement.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-10")]
+    pub fn native_scalar_invariant_index(
+        &self,
+        ir: &NativeModelIr,
+        invariant: &str,
+    ) -> Option<usize> {
+        let (_, selected) = self.scalar_invariant(invariant)?;
+        let mut matches = ir.invariants.iter().enumerate().filter(|(_, clause)| {
+            clause.name == selected.name && clause.identity == selected.identity
+        });
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then_some(index)
+    }
+
+    pub(super) fn scalar_invariant(
+        &self,
+        invariant: &str,
+    ) -> Option<(&super::ClauseInfo, &super::StateClauseEntry)> {
+        let mut matches = self.clauses.invariants.iter().filter_map(|clause| {
+            let entry = self.input.state_clauses.get(clause.source_index)?;
+            (clause.name == invariant
+                && entry.name == invariant
+                && entry.invariant
+                && entry.operation.is_none()
+                && entry.observation == filament_checked::model::observation::Observation::Current
+                && clause.identity == entry.identity)
+                .then_some((clause, entry))
+        });
+        let selected = matches.next()?;
+        matches.next().is_none().then_some(selected)
     }
 
     fn native_actions_match(&self, ir: &NativeModelIr) -> bool {
@@ -514,10 +544,8 @@ impl ModelSystem<'_> {
 
 // The fused execution has no earlier contract-finding pass. Keep arithmetic
 // on the ordinary route until preparation proves every intermediate total.
-fn fused_predicates_without_arithmetic(model: &NativeModelIr) -> bool {
-    model
-        .invariants
-        .iter()
+fn fused_predicates_without_arithmetic(model: &NativeModelIr, selected: usize) -> bool {
+    std::iter::once(&model.invariants[selected])
         .chain(
             model
                 .operations
@@ -535,4 +563,57 @@ fn fused_predicates_without_arithmetic(model: &NativeModelIr) -> bool {
                     | NativeExpression::IntegerQuotient(..)
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::sampled::world::{Model, World, BOOLEAN};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1097-AC-10")]
+    fn scalar_selection_binds_each_claim_independently() {
+        let fixture = World::new(&Model {
+            package: "test/scalar-claims",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![],
+            fields: vec![("ready", BOOLEAN.to_owned())],
+            operations: vec![],
+            body: "invariant Second using v on M::Cell at current { self.ready }\n\
+                   invariant First using v on M::Cell at current { not self.ready }"
+                .to_owned(),
+            initial: json!({"ready": {"boolean": false}}),
+        });
+        let system = fixture.system();
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let mut ir = system
+                .native_model_ir(ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+                .unwrap()
+                .unwrap();
+            let first = system.native_scalar_invariant_index(&ir, "First").unwrap();
+            let second = system.native_scalar_invariant_index(&ir, "Second").unwrap();
+            assert_ne!(first, second);
+            assert_eq!(
+                ir.invariants[first].identity,
+                system.scalar_invariant("First").unwrap().1.identity
+            );
+            assert_eq!(
+                ir.invariants[second].identity,
+                system.scalar_invariant("Second").unwrap().1.identity
+            );
+            ir.invariants[second].nodes[0].expression = NativeExpression::IntegerAdd(0, 0);
+            assert!(fused_predicates_without_arithmetic(&ir, first));
+            assert!(!fused_predicates_without_arithmetic(&ir, second));
+            ir.invariants[second].identity = ir.invariants[first].identity.clone();
+            assert_eq!(system.native_scalar_invariant_index(&ir, "Second"), None);
+            assert_eq!(
+                system.native_scalar_invariant_index(&ir, "First"),
+                Some(first)
+            );
+        });
+    }
 }

@@ -88,11 +88,13 @@ impl ModelSystem<'_> {
             .ok_or_else(|| stop(BROKEN))?
             .model
             .as_ref();
-        let [clause] = self.clauses.invariants.as_slice() else {
+        let Some((_, claim)) = self.scalar_invariant(invariant) else {
             return Err(stop(BROKEN).into());
         };
-        let claim = &self.input.state_clauses[clause.source_index];
-        if model.invariants.len() != 1 || model.invariants[0].identity != claim.identity {
+        if self
+            .native_scalar_invariant_index(model, invariant)
+            .is_none()
+        {
             return Err(stop(BROKEN).into());
         }
         let word = plan.root().to_le_bytes();
