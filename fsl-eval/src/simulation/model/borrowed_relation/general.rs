@@ -878,6 +878,7 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
         self.prepare_general_workspace(parent, context, eval, scratch)?;
+        let observes_disabled = sink.observes_disabled();
         let mut window = order::EdgeWindow::default();
         let summary = if self.general.can_report_findings {
             let mut findings = preflight::Preflight::default();
@@ -889,6 +890,7 @@ impl BorrowedRelation<'_, '_> {
                 scratch,
                 Distribution::Stage {
                     sink,
+                    observes_disabled,
                     window: Some(&mut window),
                     findings: Some(&mut findings),
                     rejected: Rejections::Deferred(&mut rejections),
@@ -905,6 +907,7 @@ impl BorrowedRelation<'_, '_> {
                     scratch,
                     Distribution::Stage {
                         sink,
+                        observes_disabled,
                         window: None,
                         findings: None,
                         rejected: Rejections::Deferred(&mut rejections),
@@ -922,6 +925,7 @@ impl BorrowedRelation<'_, '_> {
                 scratch,
                 Distribution::Stage {
                     sink,
+                    observes_disabled,
                     window: Some(&mut window),
                     findings: None,
                     rejected: Rejections::Immediate,
@@ -963,6 +967,7 @@ impl BorrowedRelation<'_, '_> {
                 scratch,
                 Distribution::Stage {
                     sink,
+                    observes_disabled,
                     window: Some(&mut window),
                     findings: None,
                     rejected: Rejections::Ignore,
@@ -1054,6 +1059,7 @@ impl BorrowedRelation<'_, '_> {
             summary: ExpansionSummary::default(),
             distribution,
             stride: prepared.frame_stride,
+            packed_executed: false,
         };
         let members = live_members(self.system, &self.layout, parent, eval)?;
         let observations = RowObservations::new(
@@ -1137,6 +1143,10 @@ impl BorrowedRelation<'_, '_> {
                     )?;
                 }
             }
+        }
+        if traversal.packed_executed && !traversal.distribution.reselecting() {
+            self.action_execution
+                .fetch_or(PACKED_STAGED, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(traversal.summary)
     }
@@ -1235,6 +1245,7 @@ enum Distribution<'a, S> {
     Choices(&'a mut preflight::Preflight),
     Stage {
         sink: &'a mut S,
+        observes_disabled: bool,
         window: Option<&'a mut order::EdgeWindow>,
         findings: Option<&'a mut preflight::Preflight>,
         rejected: Rejections<'a>,
@@ -1254,6 +1265,16 @@ enum Rejections<'a> {
 }
 
 impl<S> Distribution<'_, S> {
+    fn observes_disabled(&self) -> bool {
+        matches!(
+            self,
+            Self::Stage {
+                observes_disabled: true,
+                ..
+            }
+        )
+    }
+
     fn reselecting(&self) -> bool {
         matches!(
             self,
@@ -1296,6 +1317,21 @@ struct Traversal<'a, 's, 'm, 'output, S> {
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
     stride: u128,
+    packed_executed: bool,
+}
+
+const PACKED_STAGED: u8 = 4;
+const PACKED_DIRECT: u8 = 8;
+
+impl BorrowedRelation<'_, '_> {
+    /// Whether a packed action actually ran in staged or direct delivery,
+    /// respectively, during expansion of this relation.
+    pub fn packed_action_execution(&self) -> (bool, bool) {
+        let observed = self
+            .action_execution
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (observed & PACKED_STAGED != 0, observed & PACKED_DIRECT != 0)
+    }
 }
 
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
@@ -1305,6 +1341,34 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         } else {
             self.candidates.advance(eval)
         }
+    }
+
+    fn charge_disabled_range(
+        &mut self,
+        count: u128,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        if count == 0 {
+            return Ok(());
+        }
+        if self.distribution.reselecting() {
+            return eval.bounds().poll().map_err(ExpansionFailure::from_stop);
+        }
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        let limit = self.candidates.limit();
+        let used = self.candidates.used();
+        if count > u128::from(limit - used) {
+            self.candidates.position = limit;
+            return Err(super::super::walk::exhausted(
+                crate::simulation::ExpansionLimit::MaxCandidates,
+                limit,
+                limit.saturating_add(1),
+            ));
+        }
+        let charged = u64::try_from(count).map_err(|_| stop(BROKEN))?;
+        self.candidates.position = used + charged;
+        self.summary.candidates += charged;
+        Ok(())
     }
 
     fn occurrence(&self, ordinal: u128) -> ActionOccurrence {
@@ -1418,8 +1482,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     eval,
                 )?;
                 let packed = packed.filter(|_| {
-                    frame.width() == 1
-                        && membership.deletions.is_empty()
+                    membership.deletions.is_empty()
                         && membership.creations.is_empty()
                         && invocation.action.application.declaration.result().is_none()
                 });
@@ -1449,6 +1512,38 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 } else {
                     None
                 };
+                let mut packed_post = [0_u8; 8];
+                let mut packed_choice = None;
+                let mut packed_range = None;
+                let selected_frame = if let Some((plan, position)) =
+                    packed.filter(|_| !self.distribution.observes_disabled())
+                {
+                    let width = frame.width();
+                    if width == 0 {
+                        continue;
+                    }
+                    self.charge_disabled_range(1, eval)?;
+                    let Some(rank) = self.resolve_packed_rank(
+                        plan,
+                        position,
+                        &frame,
+                        &mut packed_post,
+                        &mut assignment,
+                        start,
+                        eval,
+                    )?
+                    else {
+                        self.charge_disabled_range(width - 1, eval)?;
+                        continue;
+                    };
+                    self.charge_disabled_range(rank, eval)?;
+                    packed_choice = Some(Some(rank));
+                    packed_range = Some(width);
+                    local = rank;
+                    Some(rank)
+                } else {
+                    selected_frame
+                };
                 let mut choices =
                     frame.choices(compiled, selected_frame, &mut frame_digits, eval)?;
                 while let Some(choice_ranks) = choices.next() {
@@ -1457,59 +1552,60 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     let choice = selected.unwrap_or(local);
                     let ordinal = start.checked_add(choice).ok_or_else(|| stop(BROKEN))?;
                     local += 1;
-                    self.charge_attempt(eval)?;
-                    self.summary.candidates += 1;
+                    if packed_range.is_none() {
+                        self.charge_attempt(eval)?;
+                        self.summary.candidates += 1;
+                    }
                     if arms
                         .as_ref()
                         .is_some_and(|arms| !arms.admits(&choice_ranks))
                     {
+                        if packed_choice == Some(Some(choice)) {
+                            return Err(self.provider_failure(
+                                ordinal,
+                                NativeKernelProviderFailure::MalformedOutput,
+                            ));
+                        }
                         self.reject(self.occurrence(ordinal), None, eval)?;
                         if selected.is_some() {
                             return Ok(());
                         }
                         continue;
                     }
-                    let mut packed_post = [0_u8; 8];
                     let prepared_post = if let Some((plan, position)) = packed {
-                        let accepted = plan
-                            .execute(position, self.parent, &mut packed_post)
-                            .map_err(|failure| self.provider_failure(ordinal, failure))?;
-                        if !accepted {
+                        let malformed = NativeKernelProviderFailure::MalformedOutput;
+                        let rank = match packed_choice {
+                            Some(rank) => rank,
+                            None => {
+                                let rank = self.resolve_packed_rank(
+                                    plan,
+                                    position,
+                                    &frame,
+                                    &mut packed_post,
+                                    &mut assignment,
+                                    ordinal,
+                                    eval,
+                                )?;
+                                if rank.is_some_and(|rank| rank < choice) {
+                                    return Err(self.provider_failure(ordinal, malformed));
+                                }
+                                packed_choice = Some(rank);
+                                rank
+                            }
+                        };
+                        if rank != Some(choice) {
                             self.reject(self.occurrence(ordinal), None, eval)?;
                             continue;
                         }
                         if transition.is_none() {
-                            let label = plan.label(position).ok_or_else(|| {
-                                self.provider_failure(
-                                    ordinal,
-                                    NativeKernelProviderFailure::MalformedOutput,
-                                )
-                            })?;
+                            let label = plan
+                                .label(position)
+                                .ok_or_else(|| self.provider_failure(ordinal, malformed))?;
                             transition = Some(label.key.clone());
                         }
-                        let post = layout.validate(&packed_post).map_err(|_| {
-                            self.provider_failure(
-                                ordinal,
-                                NativeKernelProviderFailure::MalformedOutput,
-                            )
-                        })?;
-                        assignment.clear();
-                        for dimension in frame.dimensions.iter() {
-                            let (_, handle) = position
-                                .writes
-                                .iter()
-                                .find(|(field, _)| *field == &dimension.field.key)
-                                .ok_or_else(|| {
-                                    self.provider_failure(
-                                        ordinal,
-                                        NativeKernelProviderFailure::MalformedOutput,
-                                    )
-                                })?;
-                            let value = layout
-                                .materialize_field(post, handle, eval)
-                                .map_err(read_failure)?;
-                            assignment.push(value, eval)?;
-                        }
+                        let post = layout
+                            .validate(&packed_post)
+                            .map_err(|_| self.provider_failure(ordinal, malformed))?;
                         Some(post)
                     } else {
                         frame.assign(choice_ranks, &mut assignment, eval)?;
@@ -1543,33 +1639,53 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         }
                         continue;
                     }
-                    let origins = super::origins::successor_origins(
-                        system,
-                        self.parent_origins,
-                        effects.updates(),
-                        eval,
-                    )?;
-                    let observations = invocation.observations.with_post(
-                        system,
-                        post,
-                        removed.is_empty() && created.is_empty(),
-                        origins,
-                        eval,
-                    )?;
+                    let observed_post;
+                    let observations = if prepared_post.is_some() {
+                        // The packed proof excludes reference-valued state and
+                        // establishes the post verdict on this very row.
+                        invocation.observations
+                    } else {
+                        let origins = super::origins::successor_origins(
+                            system,
+                            self.parent_origins,
+                            effects.updates(),
+                            eval,
+                        )?;
+                        observed_post = invocation.observations.with_post(
+                            system,
+                            post,
+                            removed.is_empty() && created.is_empty(),
+                            origins,
+                            eval,
+                        )?;
+                        &observed_post
+                    };
                     self.complete(
                         &invocation,
-                        &observations,
+                        observations,
                         post,
                         effects,
                         &frame.references,
                         ordinal,
                         choice,
-                        packed.is_some(),
+                        prepared_post.is_some(),
                         &mut transition,
                         eval,
                     )?;
                     if selected.is_some() {
                         return Ok(());
+                    }
+                }
+                if let Some(width) = packed_range {
+                    self.charge_disabled_range(width - local, eval)?;
+                }
+                if let Some(Some(choice)) = packed_choice {
+                    if choice >= local {
+                        let ordinal = start.checked_add(choice).ok_or_else(|| stop(BROKEN))?;
+                        return Err(self.provider_failure(
+                            ordinal,
+                            NativeKernelProviderFailure::MalformedOutput,
+                        ));
                     }
                 }
             }
@@ -1785,6 +1901,9 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         reason: Option<Arc<ClauseOutcome>>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
+        if reason.is_none() && !self.distribution.observes_disabled() {
+            return Ok(());
+        }
         let occurrence = occurrence.disabled();
         match &mut self.distribution {
             Distribution::Choices(_) | Distribution::Selected { .. } => Ok(()),
@@ -1802,6 +1921,34 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 ..
             } => Ok(()),
         }
+    }
+
+    fn resolve_packed_rank(
+        &mut self,
+        plan: &PackedPositions<'_>,
+        position: &packed_positions::Position<'_>,
+        frame: &Frame<'_>,
+        packed_post: &mut [u8; 8],
+        assignment: &mut Scratch<FieldValue>,
+        ordinal: u128,
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<u128>, S::Error> {
+        let layout = &*self.relation.layout;
+        let malformed = NativeKernelProviderFailure::MalformedOutput;
+        self.packed_executed = true;
+        if !plan
+            .execute(position, self.parent, packed_post)
+            .map_err(|failure| self.provider_failure(ordinal, failure))?
+        {
+            return Ok(None);
+        }
+        let post = layout
+            .validate(packed_post)
+            .map_err(|_| self.provider_failure(ordinal, malformed))?;
+        let rank = frame
+            .packed_rank(layout, post, position, assignment, eval)?
+            .ok_or_else(|| self.provider_failure(ordinal, malformed))?;
+        Ok(Some(rank))
     }
 
     fn provider_failure(
@@ -2173,6 +2320,59 @@ impl FrameChoices<'_> {
 }
 
 impl<'a> Frame<'a> {
+    fn packed_rank(
+        &self,
+        layout: &PackedLayout,
+        post: RowRef<'_>,
+        position: &packed_positions::Position<'_>,
+        assignment: &mut Scratch<FieldValue>,
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<u128>, ExpansionFailure> {
+        if self.dimensions.len() != position.writes.len() {
+            return Ok(None);
+        }
+        assignment.clear();
+        let mut rank: u128 = 0;
+        for (dimension, &radix) in self.dimensions.iter().zip(self.radices.iter()) {
+            let Some((_, handle)) = position
+                .writes
+                .iter()
+                .find(|(field, _)| *field == &dimension.field.key)
+            else {
+                return Ok(None);
+            };
+            let value = layout
+                .materialize_field(post, handle, eval)
+                .map_err(read_failure)?;
+            let FieldValue::Present(payload) = &value else {
+                return Ok(None);
+            };
+            let Some(index) = dimension
+                .values
+                .index_of(payload, eval)
+                .map_err(construction_stop)?
+            else {
+                return Ok(None);
+            };
+            let digit = match &dimension.allowed {
+                frames::Allowed::All => index.checked_add(u128::from(dimension.field.optional)),
+                frames::Allowed::Range { start, .. } => index.checked_sub(*start),
+                frames::Allowed::Listed(indices) => {
+                    indices.iter().position(|&i| i == index).map(|i| i as u128)
+                }
+            };
+            let Some(digit) = digit.filter(|&digit| digit < radix) else {
+                return Ok(None);
+            };
+            rank = rank
+                .checked_mul(radix)
+                .and_then(|rank| rank.checked_add(digit))
+                .ok_or_else(|| stop(BROKEN))?;
+            assignment.push(value, eval)?;
+        }
+        Ok(Some(rank))
+    }
+
     fn of(
         system: &'a ModelSystem<'_>,
         invocation: &Invocation<'a>,
@@ -2313,7 +2513,7 @@ impl<'a> Frame<'a> {
             if self.radices.contains(&0) {
                 return Ok(FrameChoices::Empty);
             }
-            if self.radices.iter().all(|&radix| radix == 1) {
+            if selected.is_none() && self.radices.iter().all(|&radix| radix == 1) {
                 return Ok(FrameChoices::Direct);
             }
         }

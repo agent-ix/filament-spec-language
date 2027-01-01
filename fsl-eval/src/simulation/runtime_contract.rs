@@ -1008,6 +1008,13 @@ pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
 
+    /// Whether the consumer uses individual ordinary disabled positions.
+    /// A false answer permits a proved range of disabled positions to be
+    /// charged together. Typed findings and failures are still delivered.
+    fn observes_disabled(&self) -> bool {
+        true
+    }
+
     /// The producer finished the parent findings and can now lend candidates.
     fn preflight_complete(&mut self, _eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
         Ok(())
