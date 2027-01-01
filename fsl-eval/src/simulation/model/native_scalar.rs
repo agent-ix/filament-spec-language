@@ -31,14 +31,24 @@ pub enum FusedPrepareError {
 /// Execute one checked action binding against immutable predecessor bytes.
 /// C3 owns the action's occurrence, label, effects and row publication.
 pub trait NativeScalarPositionExecutor: Send + Sync {
-    /// Write the complete post row for this canonical plan index. Return
-    /// false for a disabled action and true for an enabled action, including identity.
+    /// Evaluate one canonical plan index and write its complete row if enabled.
     fn execute_position(
         &self,
         index: u32,
         parent: &[u8],
         post: &mut [u8],
-    ) -> Result<bool, super::NativeKernelProviderFailure>;
+    ) -> Result<NativeScalarPositionOutcome, super::NativeKernelProviderFailure>;
+}
+
+/// The checked result of one packed action position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeScalarPositionOutcome {
+    /// The precondition rejected the invocation before its candidate frame.
+    PreconditionFalse,
+    /// The precondition held, but no postcondition-accepted candidate exists.
+    PostconditionFalse,
+    /// The complete post row is present, including an enabled identity.
+    Enabled,
 }
 
 /// Only feed back the root and successors from this same prepared plan.

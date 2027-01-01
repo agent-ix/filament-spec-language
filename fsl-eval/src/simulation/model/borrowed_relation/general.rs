@@ -25,6 +25,7 @@ use super::super::{
     contracts,
     domain::{Domain, Odometer},
     frames, Application, ClauseOutcome, ModelKeyError, NativeCandidateMeter, NativeScalarAction,
+    NativeScalarPositionOutcome,
 };
 use super::observation::{live_members, read_failure, RowObservations};
 use super::scratch::Scratch;
@@ -1936,11 +1937,15 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         let layout = &*self.relation.layout;
         let malformed = NativeKernelProviderFailure::MalformedOutput;
         self.packed_executed = true;
-        if !plan
+        match plan
             .execute(position, self.parent, packed_post)
             .map_err(|failure| self.provider_failure(ordinal, failure))?
         {
-            return Ok(None);
+            NativeScalarPositionOutcome::PreconditionFalse => {
+                return Err(self.provider_failure(ordinal, malformed));
+            }
+            NativeScalarPositionOutcome::PostconditionFalse => return Ok(None),
+            NativeScalarPositionOutcome::Enabled => {}
         }
         let post = layout
             .validate(packed_post)

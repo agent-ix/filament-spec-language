@@ -5,7 +5,9 @@ use super::*;
 use crate::simulation::NativeKernelProviderFailure;
 use fsl_eval_kernel::row_view::RowField;
 
-use super::super::super::{native_ir::NativeFrameObject, NativeScalarPlan};
+use super::super::super::{
+    native_ir::NativeFrameObject, NativeScalarPlan, NativeScalarPositionOutcome,
+};
 
 pub(in crate::simulation::model::borrowed_relation) struct PackedPositions<'s> {
     pub(in crate::simulation::model::borrowed_relation) plan: Box<dyn NativeScalarPlan + 's>,
@@ -187,16 +189,17 @@ impl PackedPositions<'_> {
         position: &Position<'_>,
         parent: RowRef<'_>,
         post: &mut [u8; 8],
-    ) -> Result<bool, NativeKernelProviderFailure> {
+    ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
         let malformed = NativeKernelProviderFailure::MalformedOutput;
         let executor = self.plan.position_executor().ok_or(malformed)?;
-        if !executor.execute_position(position.index, parent.bytes(), post)? {
-            return Ok(false);
+        let outcome = executor.execute_position(position.index, parent.bytes(), post)?;
+        if outcome != NativeScalarPositionOutcome::Enabled {
+            return Ok(outcome);
         }
         let before = u64::from_le_bytes(parent.bytes().try_into().map_err(|_| malformed)?);
         if (before ^ u64::from_le_bytes(*post)) & !position.write_mask != 0 {
             return Err(malformed);
         }
-        Ok(true)
+        Ok(outcome)
     }
 }

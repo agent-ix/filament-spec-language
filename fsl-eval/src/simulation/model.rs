@@ -70,6 +70,7 @@ mod native_scalar;
 pub mod predicate_kernel;
 pub use native_scalar::{
     FusedPrepareError, NativeScalarAction, NativeScalarPlan, NativeScalarPositionExecutor,
+    NativeScalarPositionOutcome,
 };
 mod native_export;
 pub mod native_ir;
