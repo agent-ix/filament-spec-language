@@ -229,13 +229,16 @@ Findings are ranked within one instance only.
 
 ## Shared runtime
 
-The product identity SHALL include the ordered universal and existential
-model-row tuple, alias partition, per-trace property state, complete joint
-property state, and each existential witness-set configuration. Reordering
-trace positions or changing a witness set changes identity unless an
-explicitly admitted symmetry proves equivalence. Witness-set updates SHALL
-remain attached to their canonical joint position and SHALL not be inferred
-from the model tuple alone. The shared C5 identity control
+The product identity SHALL include the ordered universal tuple and each
+existential witness candidate's ordered model-row tuple paired with its
+automaton state, alias partition, per-trace property state, complete joint
+property state, and witness-set configuration. An empty witness set SHALL
+remain represented alongside its universal tuple and automaton state; it
+cannot be dropped as though the universal position were absent. Reordering
+trace positions or changing a witness set or its automaton state changes
+identity unless an explicitly admitted symmetry proves equivalence.
+Witness-set updates SHALL remain attached to their canonical joint position
+and SHALL not be inferred from the model tuple alone. The shared C5 identity control
 `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` exercises
 these distinct components.
 

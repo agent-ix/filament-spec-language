@@ -101,11 +101,11 @@ pub fn check_refinement(
 - The product SHALL be an FR-101 `TransitionSystem` whose state is
   (concrete state, history values, candidates) and whose key is (the
   concrete subject's state key, the history values, and the candidate
-  identities in canonical order). Each candidate identity SHALL pair its
-  abstract state identity with its owner-bound candidate occurrence. Equal
-  abstract state identities from distinct occurrences SHALL remain distinct
-  entries. Two product states with equal complete ordered keys SHALL be one
-  state.
+  state identities in canonical state-key order). Equal abstract state
+  identities reached by distinct incoming occurrences SHALL coalesce as one
+  candidate and one product state; the ordered incoming edge occurrences
+  remain in edge provenance. Two product states with equal complete keys
+  SHALL be one state.
 - Its initial states SHALL be, for each concrete initial state, the
   position `check_initial` gives. A `Fails` from `check_initial` SHALL end
   the phase with `Violated`, failure `InitialNotAbstract{initial}` and an

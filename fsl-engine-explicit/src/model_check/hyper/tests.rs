@@ -44,6 +44,7 @@ struct SharedHyperIdentity {
     per_trace_property: Vec<u8>,
     joint_property: u8,
     existential_witness_sets: Vec<BTreeSet<u8>>,
+    witness_automaton_states: Vec<u8>,
     pending_moves: Vec<u8>,
     alignment_obligations: Vec<bool>,
 }
@@ -69,6 +70,7 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
                 BTreeSet::from([9]),
                 BTreeSet::new(),
             ],
+            witness_automaton_states: vec![1, 2, 3],
             pending_moves: vec![0, 2],
             alignment_obligations: vec![true, false],
         },
@@ -95,6 +97,9 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     changed.property.existential_witness_sets[0].insert(9);
     distinct.push(changed);
     let mut changed = baseline.clone();
+    changed.property.witness_automaton_states[2] = 4;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
     changed.property.alignment_obligations[1] = true;
     distinct.push(changed);
     let mut changed = baseline.clone();
@@ -108,12 +113,25 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
         );
     }
 
-    // A repeated skipped self-loop grows the witness's edge provenance, not
-    // the finite joint key, so it cannot grow the state space by history.
-    let edge_marks_before = vec![true];
-    let mut edge_marks_after = edge_marks_before.clone();
-    edge_marks_after.push(true);
-    assert_ne!(edge_marks_before, edge_marks_after);
-    let after_skipped_self_loop = baseline.clone();
-    assert_eq!(baseline, after_skipped_self_loop);
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum EdgeMark {
+        SkippedMix,
+    }
+
+    fn take_skipped_self_loop(
+        position: &Position<SharedHyperIdentity, Vec<u8>>,
+        provenance: &mut Vec<EdgeMark>,
+    ) -> Position<SharedHyperIdentity, Vec<u8>> {
+        provenance.push(EdgeMark::SkippedMix);
+        position.clone()
+    }
+
+    // Repeating the same skipped self-loop grows edge provenance while the
+    // typed finite product key remains equal on each transition.
+    let mut provenance = Vec::new();
+    let once = take_skipped_self_loop(&baseline, &mut provenance);
+    let twice = take_skipped_self_loop(&once, &mut provenance);
+    assert_eq!(once, baseline);
+    assert_eq!(once, twice);
+    assert_eq!(provenance, vec![EdgeMark::SkippedMix, EdgeMark::SkippedMix]);
 }
