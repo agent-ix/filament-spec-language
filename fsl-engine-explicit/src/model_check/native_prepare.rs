@@ -2,6 +2,7 @@
 //! Bounded preparation for generated code in the shared EN-1 relation.
 
 use filament_exact::{Bounds, Needed};
+#[cfg(all(feature = "test-support", feature = "engine-probe"))]
 use fsl_eval::simulation::model::{compiled_rows::RowCoverage, BorrowedRelation};
 use fsl_eval::simulation::{
     ExpansionFailure, NativeKernelCompileError, NativeKernelPreparationMeter,
@@ -42,6 +43,7 @@ pub enum NativePreparationError {
 /// Install specializations on an already admitted borrowed relation. A
 /// capability miss keeps the interpreted relation. Preserve the caller's
 /// cancellation or generated-code limit if preparation stops.
+#[cfg(all(feature = "test-support", feature = "engine-probe"))]
 #[implements("FR-1070-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
 pub(super) fn prepare_borrowed_relation(
     relation: &mut BorrowedRelation<'_, '_>,
@@ -70,7 +72,7 @@ impl<'a> PreparationMeter<'a> {
         }
     }
 
-    fn take_failure(&mut self) -> NativePreparationError {
+    pub(super) fn take_failure(&mut self) -> NativePreparationError {
         self.failure
             .take()
             .unwrap_or(NativePreparationError::Compiler(

@@ -8,6 +8,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-120
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-1097
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-126
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-390
@@ -266,6 +268,16 @@ Preparation alone proves no executed route. Physical work and allocation
 diagnostics may be measured in explicit controls. Ordinary production
 execution requires no operation meter or operational stop parity.
 
+The evaluator and injected compiler SHALL share the checked stepping
+interface defined by [FR-1097](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+Prepared and interpreted sites SHALL emit through that interface, and an
+ordinary invariant search using this provider SHALL use FR-1097's exact state
+store and ordinary breadth-first FIFO. Native admission cannot introduce a
+second membership store, frontier, or settlement map. A per-site preparation
+decline remains exact evaluation inside the shared interface and SHALL NOT
+restart or switch an already-started search. See
+[FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -282,6 +294,7 @@ execution requires no operation meter or operational stop parity.
 | FR-1070-AC-14 | Vary one parent's candidate fanout and the number of empty parents independently, including a single heavy parent and a reversed diamond. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits, including pinned parents, variable keys, diagnostics, and continuation bytes. A bounded producer may suspend while output drains and resumes without a duplicate result. Record physical execution work only when explicitly requested. Deny candidate spill and exhaust the aggregate checked descriptor budget while a minimum tile/page/merge/descriptor working set still fits. A fanout larger than one tile and total staged-output capacity completes by exceptional reselection through the same cursor, preserving original ranks, findings and canonical delivery order. Provider calls, semantic charges and draws occur only once. No case requires all successors resident at once. | Test (TC-1169) |
 | FR-1070-AC-15 | Keep candidate tiles, staged output, merge workspace and parent/task descriptors within their configured resident bounds. A zero bound with no demand after empty/horizon handling produces no stop; an allocation that cannot fit stops before retention. Capacity, cancellation and deadline stops are route-local. A stop discards uncommitted private work and publishes no partial result as complete. | Test (TC-1169) |
 | FR-1070-AC-16 | The optional phase verifier is enabled only by an explicit caller request and is disabled by default. When requested, allocation and device failures remain operational `Provider(E)` errors; they do not become CPU semantic stops. Normal route execution does not require independent checking or evidence writing. | Test, Inspection |
+| FR-1070-AC-17 | For a finite model with prepared and interpreted action or predicate sites in one admitted ordinary invariant request, including a reversed diamond with disabled and duplicate occurrences, both site classes execute through the same checked stepping interface, exact state store, and BFS FIFO and preserve the FR-101 verdict, first finding, witness, and semantic limit counts. A typed preparation decline is interpreted within that search. At a depth-k boundary the depth-k parent is not started and no enabledness or predicate read is observed. After admission, an injected provider, resource, or cancellation failure returns its typed outcome without restarting or switching to another route. | Test and Inspection |
 
 ## Dependencies
 
