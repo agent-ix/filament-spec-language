@@ -13,7 +13,9 @@ pub(super) use borrowed::compile_predicates;
 
 use super::provider::{bind_clause_locals, PreparedNativeModel, RunError};
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+use fsl_eval::simulation::model::{
+    ModelKeyError, ModelKeyExpansionError, NativeScalarPositionExecutor,
+};
 use fsl_eval::simulation::{
     model::ModelSystem, NativeClause, NativeExpression as Expr, NativeFieldLayout,
     NativeFrameAction, NativeFrameObject, NativeKernelProviderFailure, NativeLiteral,
@@ -228,6 +230,10 @@ impl NativeScalarPlan for Plan<'_> {
             .map(|action| action.binding)
     }
 
+    fn position_executor(&self) -> Option<&dyn NativeScalarPositionExecutor> {
+        Some(self)
+    }
+
     fn retained_fused_bytes(&self) -> Option<u64> {
         let mut bytes = std::mem::size_of_val(self);
         add_table_bytes(&mut bytes, &self.actions)?;
@@ -250,6 +256,18 @@ impl NativeScalarPlan for Plan<'_> {
             bytes = bytes.checked_add(label.transition.retained_bytes())?;
         }
         u64::try_from(bytes).ok()
+    }
+}
+
+#[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+impl NativeScalarPositionExecutor for Plan<'_> {
+    fn execute_position(
+        &self,
+        index: u32,
+        parent: &[u8],
+        post: &mut [u8],
+    ) -> Result<bool, NativeKernelProviderFailure> {
+        emit::execute_position(self, index, parent, post)
     }
 }
 

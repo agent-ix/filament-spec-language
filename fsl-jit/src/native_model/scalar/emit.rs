@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Visit ordered action positions directly on a packed predecessor.
 
-use super::{ArithmeticComparison, PackedArithmeticField, Plan, PreparedArithmeticEffect};
+use super::{Action, ArithmeticComparison, PackedArithmeticField, Plan, PreparedArithmeticEffect};
 use super::{PreparedArithmeticExpr, PreparedArithmeticGuard};
 use fsl_eval::simulation::NativeKernelProviderFailure;
 use ix_trace_rs::implements;
@@ -16,50 +16,74 @@ pub(super) fn visit(
     emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
 ) -> Result<u32, NativeKernelProviderFailure> {
     let bytes = parent.to_le_bytes();
-    'actions: for (index, action) in plan.actions.iter().enumerate() {
+    for (index, action) in plan.actions.iter().enumerate() {
         let index = index as u32;
-        for predicate in &action.predicates {
-            if !plan
-                .model
-                .clauses
-                .evaluate(
-                    predicate.entry,
-                    &bytes,
-                    &bytes,
-                    &predicate.locals,
-                    predicate.receiver,
-                )
-                .map_err(|_| NativeKernelProviderFailure::Backend)?
-            {
-                if !emit(index, None) {
-                    return Ok(index + 1);
-                }
-                continue 'actions;
-            }
-        }
-        if parent & action.guard.mask != action.guard.value {
-            if !emit(index, None) {
-                return Ok(index + 1);
-            }
-            continue;
-        }
-
-        let successor = if let Some(effect) = &action.arithmetic {
-            arithmetic_successor(effect, parent)?
-        } else {
-            let mut successor = (parent & !action.write.mask) | action.write.value;
-            // Copy operands always come from the predecessor, even for a swap.
-            for copy in &action.copies {
-                let rank = (parent & copy.source_mask) >> copy.source_shift;
-                successor |= (rank + copy.bias) << copy.destination_shift;
-            }
-            Some(successor)
-        };
-        if !emit(index, successor) {
+        if !emit(index, successor(plan, action, parent, &bytes)?) {
             return Ok(index + 1);
         }
     }
     Ok(plan.actions.len() as u32)
+}
+
+pub(super) fn execute_position(
+    plan: &Plan<'_>,
+    index: u32,
+    parent: &[u8],
+    post: &mut [u8],
+) -> Result<bool, NativeKernelProviderFailure> {
+    let action = plan
+        .actions
+        .get(index as usize)
+        .ok_or(NativeKernelProviderFailure::Backend)?;
+    let parent: &[u8; 8] = parent
+        .try_into()
+        .map_err(|_| NativeKernelProviderFailure::Backend)?;
+    let post: &mut [u8; 8] = post
+        .try_into()
+        .map_err(|_| NativeKernelProviderFailure::Backend)?;
+    let Some(row) = successor(plan, action, u64::from_le_bytes(*parent), parent)? else {
+        return Ok(false);
+    };
+    *post = row.to_le_bytes();
+    Ok(true)
+}
+
+fn successor(
+    plan: &Plan<'_>,
+    action: &Action,
+    parent: u64,
+    bytes: &[u8; 8],
+) -> Result<Option<u64>, NativeKernelProviderFailure> {
+    for predicate in &action.predicates {
+        if !plan
+            .model
+            .clauses
+            .evaluate(
+                predicate.entry,
+                bytes,
+                bytes,
+                &predicate.locals,
+                predicate.receiver,
+            )
+            .map_err(|_| NativeKernelProviderFailure::Backend)?
+        {
+            return Ok(None);
+        }
+    }
+    if parent & action.guard.mask != action.guard.value {
+        return Ok(None);
+    }
+    if let Some(effect) = &action.arithmetic {
+        return arithmetic_successor(effect, parent);
+    }
+
+    let mut successor = (parent & !action.write.mask) | action.write.value;
+    // Copy operands always come from the predecessor, even for a swap.
+    for copy in &action.copies {
+        let rank = (parent & copy.source_mask) >> copy.source_shift;
+        successor |= (rank + copy.bias) << copy.destination_shift;
+    }
+    Ok(Some(successor))
 }
 
 fn arithmetic_successor(
@@ -136,9 +160,92 @@ fn arithmetic_bits(field: &PackedArithmeticField, value: i128) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Bits, PreparedArithmeticArm, PreparedArithmeticWrite};
     use super::*;
-    use crate::native_model::scalar::{PreparedArithmeticArm, PreparedArithmeticWrite};
+    use crate::NativeModelCompiler;
+    use fsl_eval::simulation::model::{
+        NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+    };
+    use fsl_eval::simulation::{
+        NativeInitialStates, NativeModelIr, NativeScalarPlan, NativeStateLayout,
+    };
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn prepared_position_writes_only_the_selected_complete_row() {
+        struct Meter;
+
+        impl NativeKernelPreparationMeter for Meter {
+            fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+                Ok(())
+            }
+
+            fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
+                Ok(())
+            }
+        }
+
+        let model = NativeModelCompiler
+            .prepare(
+                NativeModelIr {
+                    layout: NativeStateLayout {
+                        objects: vec![],
+                        references: vec![],
+                        bit_len: 64,
+                    },
+                    initial: NativeInitialStates::ReferenceGenerator,
+                    operations: vec![],
+                    invariants: vec![],
+                },
+                &mut Meter,
+            )
+            .unwrap();
+        let parent = (1_u64 << 63) | 1;
+        let plan = Plan {
+            model: &model,
+            root: parent,
+            actions: vec![
+                Action {
+                    guard: Bits { mask: 1, value: 0 },
+                    ..Action::default()
+                },
+                Action {
+                    write: Bits { mask: 3, value: 2 },
+                    ..Action::default()
+                },
+                Action::default(),
+            ],
+            labels: vec![],
+            invariant: 0,
+            locals: vec![],
+            shift: 0,
+            bits: 64,
+        };
+        let executor = plan.position_executor().unwrap();
+        let parent = parent.to_le_bytes();
+        let mut post = [0xff; 8];
+
+        assert!(!executor.execute_position(0, &parent, &mut post).unwrap());
+        assert_eq!(post, [0xff; 8]);
+        assert!(executor.execute_position(1, &parent, &mut post).unwrap());
+        assert_eq!(u64::from_le_bytes(post), (1_u64 << 63) | 2);
+        assert!(executor.execute_position(2, &parent, &mut post).unwrap());
+        assert_eq!(post, parent);
+        assert_eq!(
+            executor.execute_position(3, &parent, &mut post),
+            Err(NativeKernelProviderFailure::Backend)
+        );
+        assert_eq!(
+            executor.execute_position(1, &parent[..7], &mut post),
+            Err(NativeKernelProviderFailure::Backend)
+        );
+        assert_eq!(
+            executor.execute_position(1, &parent, &mut post[..7]),
+            Err(NativeKernelProviderFailure::Backend)
+        );
+        assert_eq!(post, parent);
+    }
 
     fn left_field() -> PackedArithmeticField {
         PackedArithmeticField {
