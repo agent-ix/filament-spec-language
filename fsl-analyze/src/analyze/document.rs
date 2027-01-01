@@ -5132,6 +5132,42 @@ pub struct AnalyzeRun<'a> {
     pub selections: &'a [ItemSelection],
 }
 
+/// Source items either carry their original command admission or are
+/// validated by the standalone reader at its own admission point.
+#[doc(hidden)]
+pub struct SourceRunAdmission<'a> {
+    run: AnalyzeRun<'a>,
+    facts: Option<super::request::InvocationFacts>,
+}
+
+impl<'a> From<AnalyzeRun<'a>> for SourceRunAdmission<'a> {
+    fn from(run: AnalyzeRun<'a>) -> Self {
+        Self { run, facts: None }
+    }
+}
+
+impl<'a> SourceRunAdmission<'a> {
+    /// Validate the resolved command selection before its execution context
+    /// is opened. The same owned selection proceeds to negotiation.
+    ///
+    /// # Errors
+    /// Returns the first engine-setting or invocation reference refusal.
+    #[implements("FR-620-AC-17", "FR-620-AC-22", "FR-255-AC-49")]
+    pub fn validate_command(run: AnalyzeRun<'a>) -> Result<Self, super::AnalyzeRefusal> {
+        run.limits.engines.admit_source_items(
+            run.package, &run.binding, run.selections, &run.items,
+        )?;
+        let model = fsl_eval::simulation::model::ModelCheckInput::source(run.package);
+        let facts = super::request::InvocationFacts::of(
+            run.package, &model, &run.binding, &run.items,
+        );
+        super::request::validate_invocation_references(
+            facts.requires_invocation(), run.invocation.as_ref(), run.source_observation.as_ref(),
+        )?;
+        Ok(Self { run, facts: Some(facts) })
+    }
+}
+
 /// A recording-only result acquisition refusal owning actual computation.
 #[derive(Debug)]
 pub struct RecordingPreparationFailure {
@@ -6118,7 +6154,7 @@ fn settle_run_for_operation<'a>(
     let ledger = SettledLedger::default();
     let (engines, limits) = (run.engines, run.limits);
     let settled = with_settlement(
-        run,
+        run.into(),
         negotiate,
         owner,
         evidence,
@@ -6223,7 +6259,7 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 pub fn with_admitted_source_and_checkpoint_with_native_kernel_compiler<'a, R>(
-    run: AnalyzeRun<'a>,
+    run: impl Into<SourceRunAdmission<'a>>,
     registry: &'a Registry,
     negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
@@ -6234,8 +6270,9 @@ pub fn with_admitted_source_and_checkpoint_with_native_kernel_compiler<'a, R>(
     native_kernel_compiler: Option<std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
-    let source_owner = run.package;
-    let certification = run.certification;
+    let run = run.into();
+    let source_owner = run.run.package;
+    let certification = run.run.certification;
     let cancel = owner.bounds().cancel().clone();
     with_settlement(
         run,
@@ -6289,7 +6326,7 @@ pub fn with_admitted_source_and_checkpoint_with_native_kernel_compiler<'a, R>(
 #[implements("FR-281-AC-28")]
 #[allow(clippy::too_many_arguments)]
 fn with_settlement<'a, R>(
-    run: AnalyzeRun<'a>,
+    admission: SourceRunAdmission<'a>,
     negotiate: &mut dyn Negotiate,
     owner: &'a mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
@@ -6311,6 +6348,7 @@ fn with_settlement<'a, R>(
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let cancel = owner.bounds().cancel().clone();
+    let SourceRunAdmission { run, facts: invocation_facts } = admission;
     let AnalyzeRun {
         package,
         binding,
@@ -6331,10 +6369,12 @@ fn with_settlement<'a, R>(
     })?;
     let items = Held::new(ledger, items);
     owner.poll().map_err(stopped_record)?;
-    limits
-        .engines
-        .admit_source_items(package, &binding, selections, &items)
-        .map_err(AnalyzeDocumentError::from)?;
+    if invocation_facts.is_none() {
+        limits
+            .engines
+            .admit_source_items(package, &binding, selections, &items)
+            .map_err(AnalyzeDocumentError::from)?;
+    }
     refuse_clock_claim_items(package, &items)?;
     // The source run's own route funds package read and later normalization.
     let mut exec = owner;
@@ -6391,43 +6431,16 @@ fn with_settlement<'a, R>(
             exec.builder(),
         )
         .map_err(|failure| binding_failure(exec, failure))?;
-    let requires_function_invocation = items.iter().any(|item| match item {
-        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
-            &analysis.model,
-            &binding,
-            &claim.item,
-            super::claim_item_family(package, &claim.item),
-        ),
-        _ => false,
-    });
-    if requires_function_invocation {
-        match invocation.as_ref() {
-            None => {
-                return Err(AnalyzeDocumentError::from(
-                    super::AnalyzeRefusal::InvocationRequired,
-                ));
-            }
-            Some(reference) if !reference.is_named() => {
-                return Err(AnalyzeDocumentError::from(
-                    super::AnalyzeRefusal::InvocationInvalid,
-                ));
-            }
-            _ => {}
+    let invocation_facts = match invocation_facts {
+        Some(facts) => facts,
+        None => {
+            let facts = super::request::InvocationFacts::of(package, &analysis.model, &binding, &items);
+            super::request::validate_invocation_references(
+                facts.requires_invocation(), invocation.as_ref(), source_observation.as_ref(),
+            ).map_err(AnalyzeDocumentError::from)?;
+            facts
         }
-        match source_observation.as_ref() {
-            None => {
-                return Err(AnalyzeDocumentError::from(
-                    super::AnalyzeRefusal::SourceObservationRequired,
-                ));
-            }
-            Some(reference) if reference.authority.is_empty() || reference.identity.is_empty() => {
-                return Err(AnalyzeDocumentError::from(
-                    super::AnalyzeRefusal::SourceObservationInvalid,
-                ));
-            }
-            _ => {}
-        }
-    }
+    };
     let Negotiation {
         components,
         gates,
@@ -6547,6 +6560,7 @@ fn with_settlement<'a, R>(
             evidence_mode,
             source_read: Some(source_read),
             source_catalog,
+            invocation_facts: Some(&invocation_facts),
             checkpoint,
         },
         |source_read, source_authored_induction_handoff, source_input, analyze| {

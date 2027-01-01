@@ -24,6 +24,8 @@ mod behaviours;
 mod claim_expansions;
 mod claim_preparation;
 #[cfg(feature = "test-support")]
+pub use claim_preparation::{take_preparation_counts, PreparationCounts};
+#[cfg(feature = "test-support")]
 pub use claim_expansions::{take_expansion_counts, ExpansionCounts};
 pub use claim_expansions::{CheckerExpansions, ExpansionReader};
 mod clock_domain;
@@ -2127,6 +2129,7 @@ pub struct ModelSystem<'a> {
     reconstruction_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
+    prepared_bindings: Option<Arc<claim_preparation::PreparedBindings>>,
     /// FR-125 "Instancing": the type of the member record the initial states
     /// admit for each (universe, key) that has one type across them.
     admitted_types: AdmittedTypes,
@@ -3981,6 +3984,7 @@ impl<'a> ModelSystem<'a> {
             admitted_types,
             split_identities,
             reference_bindings,
+            bindings: prepared_bindings,
         } = match preparation {
             Some(preparation) => preparation.get_or_admit(
                 &worker_request,
@@ -4226,6 +4230,7 @@ impl<'a> ModelSystem<'a> {
             packed_layout: std::sync::OnceLock::new(),
             reconstruction_layout: std::sync::OnceLock::new(),
             reference_bindings,
+            prepared_bindings,
             admitted_types,
             split_identities,
             applications: BTreeMap::new(),
@@ -6666,11 +6671,19 @@ impl<'a> ModelSystem<'a> {
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
-        footprints::universe::instances_legacy(
-            self,
-            parameter,
-            &footprints::universe::Legacy { bounds, storage },
-        )
+        let bind = || {
+            #[cfg(any(test, feature = "test-support"))]
+            claim_preparation::count(|counts| counts.bindings_enumerated += 1);
+            footprints::universe::instances_legacy(
+                self,
+                parameter,
+                &footprints::universe::Legacy { bounds, storage },
+            )
+        };
+        match &self.prepared_bindings {
+            Some(prepared) => prepared.get_or_bind(parameter, bounds, storage, bind),
+            None => bind(),
+        }
     }
 
     /// Original reference-only instance query under the SAME constructor's

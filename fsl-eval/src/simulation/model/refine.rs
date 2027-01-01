@@ -1517,6 +1517,7 @@ impl<'a> ModelSystem<'a> {
             ctx.builder(),
         )?;
         // Replacing the root population invalidates bindings to the old admission.
+        self.prepared_bindings = None;
         self.observation_owner = std::sync::Arc::new(());
         // The packed layouts embed the previous admission owner. Rebuild
         // both row and reconstruction layouts for the replacement roots.

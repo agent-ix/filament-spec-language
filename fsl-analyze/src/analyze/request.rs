@@ -714,6 +714,7 @@ pub fn analyze_with_evidence(
             evidence_mode,
             source_read: None,
             source_catalog: None,
+            invocation_facts: None,
             checkpoint: &|_| None,
         },
     );
@@ -830,10 +831,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
         evidence_mode,
         source_read,
         source_catalog,
+        invocation_facts,
         checkpoint,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
-    check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
+    check_invocation_requirements(&analysis, binding, requested, invocation_facts)
+        .map_err(StageFailure::Refused)?;
     let root = limits.route_root(cancel);
     let mut exec = root.exec();
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
@@ -1222,19 +1225,93 @@ fn check_invocation_requirements(
     analysis: &super::RunInput<'_>,
     binding: &super::SubjectBinding<'_>,
     requested: &[NegotiatedItem],
+    facts: Option<&InvocationFacts>,
 ) -> Result<(), super::AnalyzeRefusal> {
     let needs_invocation = requested.iter().any(|requested| {
-        let family = super::claim_item_family(analysis.package, &requested.item);
-        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item, family)
+        facts.and_then(|facts| facts.required_for(&requested.item)).unwrap_or_else(|| {
+            let family = super::claim_item_family(analysis.package, &requested.item);
+            super::claim_requires_function_invocation(&analysis.model, binding, &requested.item, family)
+        })
     });
-    match (needs_invocation, analysis.invocation.as_ref()) {
+    validate_invocation_references(
+        needs_invocation,
+        analysis.invocation.as_ref(),
+        analysis.source_observation.as_ref(),
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct InvocationFacts {
+    items: BTreeMap<RequestIndex, InvocationFact>,
+    any_required: bool,
+}
+
+struct InvocationFact {
+    claim: OccurrenceKey,
+    kind: Capability,
+    temporal: Option<(ItemKind, Option<ProtocolBinding>)>,
+    required: bool,
+}
+
+impl InvocationFacts {
+    pub(crate) fn of(
+        package: &fsl_package::CheckedPackage,
+        model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+        binding: &super::SubjectBinding<'_>,
+        items: &[super::document::ResolvedItem],
+    ) -> Self {
+        let mut facts = Self::default();
+        for item in items {
+            let super::document::ResolvedItem::Claim(resolved) = item else {
+                continue;
+            };
+            let item = &resolved.item;
+            let family = super::claim_item_family(package, item);
+            let temporal = match item.form.as_ref() {
+                Some(ItemForm::Temporal(form)) => Some((form.item_kind, form.protocol.clone())),
+                _ => None,
+            };
+            let required = super::claim_requires_function_invocation(model, binding, item, family);
+            facts.any_required |= required;
+            facts.items.insert(item.request_index, InvocationFact {
+                claim: item.claim.clone(),
+                kind: item.kind,
+                temporal,
+                required,
+            });
+        }
+        facts
+    }
+
+    pub(crate) fn requires_invocation(&self) -> bool {
+        self.any_required
+    }
+
+    fn required_for(&self, item: &ClaimItem) -> Option<bool> {
+        let held = self.items.get(&item.request_index)?;
+        let temporal = match item.form.as_ref() {
+            Some(ItemForm::Temporal(form)) => Some((form.item_kind, form.protocol.as_ref())),
+            _ => None,
+        };
+        (held.claim == item.claim && held.kind == item.kind
+            && held.temporal.as_ref().map(|(kind, protocol)| (*kind, protocol.as_ref())) == temporal)
+            .then_some(held.required)
+    }
+}
+
+pub(crate) fn validate_invocation_references(
+    needs_invocation: bool,
+    invocation: Option<&filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<&fsl_semantics::model::observation::DocumentRef>,
+) -> Result<(), super::AnalyzeRefusal> {
+    match (needs_invocation, invocation) {
         (true, None) => return Err(super::AnalyzeRefusal::InvocationRequired),
         (true, Some(reference)) if !reference.is_named() => {
             return Err(super::AnalyzeRefusal::InvocationInvalid);
         }
         _ => {}
     }
-    match (needs_invocation, analysis.source_observation.as_ref()) {
+    match (needs_invocation, source_observation) {
         (true, None) => return Err(super::AnalyzeRefusal::SourceObservationRequired),
         (true, Some(reference))
             if reference.authority.is_empty() || reference.identity.is_empty() =>
@@ -1261,6 +1338,7 @@ pub(crate) struct AnalyzeExecution<'a> {
     )>,
     /// The original source request's definition catalog, when supplied.
     pub(crate) source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
+    pub(crate) invocation_facts: Option<&'a InvocationFacts>,
 }
 
 struct SourceHandoffSidecars<'a> {

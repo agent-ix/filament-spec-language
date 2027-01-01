@@ -3856,16 +3856,6 @@ fn with_settled_items<'u, R>(
         &protocol_ordinals,
         &mut route_ctx,
     );
-    routed
-        .limits
-        .engines
-        .admit_source_items(
-            package,
-            &binding,
-            routed.items.as_deref().unwrap_or_default(),
-            &resolved,
-        )
-        .map_err(admission_cause)?;
     for item in &mut resolved {
         if let ResolvedItem::Claim(claim) = item {
             if let Some(fsl_analyze::analyze::ItemForm::FiniteHyper(form)) = &mut claim.item.form {
@@ -3879,34 +3869,6 @@ fn with_settled_items<'u, R>(
             }
         }
     }
-    let model = fsl_eval::simulation::model::ModelCheckInput::source(package);
-    let requires_function_target = resolved.iter().any(|resolved| match resolved {
-        ResolvedItem::Claim(claim) => fsl_analyze::analyze::claim_requires_function_invocation(
-            &model,
-            &binding,
-            &claim.item,
-            fsl_analyze::analyze::claim_item_family(package, &claim.item),
-        ),
-        ResolvedItem::SelectionStopped(..)
-        | ResolvedItem::Simulation(_)
-        | ResolvedItem::Composition(_)
-        | ResolvedItem::SettledClaim { .. }
-        | ResolvedItem::Settled { .. } => false,
-    });
-    if requires_function_target && routed.invocation.is_none() {
-        return Err(invalid(
-            "invocation",
-            "a selected function-target replay requires the caller-selected invocation DocumentRef",
-        ));
-    }
-    if requires_function_target && routed.source_observation.is_none() {
-        return Err(invalid(
-            "source_observation",
-            "a selected function-target replay requires the caller-selected source observation identity",
-        ));
-    }
-    let root = routed.limits.route_root(settle.cancel);
-    let mut owner = root.exec();
     let certification = CertificationPolicy::for_profile_selected(
         routed.certification,
         package.checker_record().assurance_profile_selected(),
@@ -3924,6 +3886,20 @@ fn with_settled_items<'u, R>(
         invocation: routed.invocation.clone(),
         source_observation: routed.source_observation.clone(),
     };
+    let run = fsl_analyze::analyze::document::SourceRunAdmission::validate_command(run)
+        .map_err(|refusal| match refusal {
+            fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired => invalid(
+                "invocation",
+                "a selected function-target replay requires the caller-selected invocation DocumentRef",
+            ),
+            fsl_analyze::analyze::AnalyzeRefusal::SourceObservationRequired => invalid(
+                "source_observation",
+                "a selected function-target replay requires the caller-selected source observation identity",
+            ),
+            other => admission_cause(other),
+        })?;
+    let root = routed.limits.route_root(settle.cancel);
+    let mut owner = root.exec();
     with_admitted_source_and_checkpoint_with_native_kernel_compiler(
         run,
         &registry,

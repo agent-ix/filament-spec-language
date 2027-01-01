@@ -428,6 +428,9 @@ mod tests {
     #[trace("FR-125-AC-9", "FR-940-AC-61", "FR-169-AC-20")]
     fn root_admission_is_shared_only_within_the_original_request() {
         fn check(plain: ModelSystem<'_>) {
+            use super::super::claim_preparation::{take_preparation_counts, PreparationCounts};
+
+            let _ = take_preparation_counts();
             let mut request = plain.worker_request.clone();
             request.input = request
                 .input
@@ -444,6 +447,25 @@ mod tests {
             assert!(first_root.admitted_by(&first.observation_owner));
             assert!(next_root.admitted_by(&next.observation_owner));
             assert!(!first_root.admitted_by(&next.observation_owner));
+
+            let declared = first.populations()[0].member_types[0].clone();
+            let parameter = first.model.type_identity(declared).unwrap();
+            let over = filament_exact::ValueType::Reference(parameter);
+            let bindings = |system: &ModelSystem<'_>| {
+                with_ctx(|ctx| system.instances(&over, ctx.bounds(), ctx.builder())).unwrap()
+            };
+            let original = bindings(&first);
+            assert_eq!(original.len(), 1);
+            assert_eq!(bindings(&next), original);
+            assert_eq!(
+                take_preparation_counts(),
+                PreparationCounts {
+                    root_sets_admitted: 1,
+                    root_sets_reused: 1,
+                    bindings_enumerated: 1,
+                    bindings_reused: 1,
+                }
+            );
 
             let mut checker_request = request.clone();
             checker_request.input = plain

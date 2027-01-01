@@ -7,7 +7,9 @@ use super::{
     ModelSimulationRequest, PopulationUniverse, ReferenceBindings, SplitIdentities,
 };
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, StorageBudget, ValueLimits};
+use filament_exact::{
+    length_amount, Bounds, EffectiveId, StorageBudget, StorageLease, ValueLimits,
+};
 use fsl_foundation::Code;
 use fsl_semantics::model::{
     intake::{ModelNormalizationLimits, NormalizedModel},
@@ -18,12 +20,16 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::model_subject::ModelInstance;
+use crate::simulation::NotSimulated;
+
 pub(super) struct AdmittedRoots {
     pub(super) universes: BTreeMap<DeclarationKey, Vec<String>>,
     pub(super) initial: Vec<ModelSimState>,
     pub(super) admitted_types: AdmittedTypes,
     pub(super) split_identities: SplitIdentities,
     pub(super) reference_bindings: ReferenceBindings,
+    pub(super) bindings: Option<Arc<PreparedBindings>>,
 }
 
 impl AdmittedRoots {
@@ -38,12 +44,72 @@ impl AdmittedRoots {
             admitted_types: self.admitted_types.clone(),
             split_identities: self.split_identities.clone(),
             reference_bindings: self.reference_bindings.clone(),
+            bindings: self.bindings.clone(),
         }
     }
 }
 
 #[derive(Default)]
 pub(super) struct SubjectPreparation(Mutex<Option<PreparedSubject>>);
+
+pub(super) struct PreparedBindings {
+    entries: Mutex<Vec<BindingEntry>>,
+    cache: StorageBudget,
+}
+
+struct BindingEntry {
+    parameter: EffectiveId,
+    values: ValueLimits,
+    builder_bytes: u64,
+    instances: Vec<ModelInstance>,
+    _lease: StorageLease,
+}
+
+impl PreparedBindings {
+    #[implements("FR-125-AC-19", "FR-125-AC-20")]
+    pub(super) fn get_or_bind(
+        &self,
+        parameter: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        bind: impl FnOnce() -> Result<Vec<ModelInstance>, NotSimulated>,
+    ) -> Result<Vec<ModelInstance>, NotSimulated> {
+        let mut held = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = held.iter().find(|entry| {
+            &entry.parameter == parameter
+                && entry.values == *bounds.limits()
+                && entry.builder_bytes == storage.bound()
+        }) {
+            bounds.poll().map_err(NotSimulated::from)?;
+            #[cfg(any(test, feature = "test-support"))]
+            count(|counts| counts.bindings_reused += 1);
+            return Ok(entry.instances.clone());
+        }
+        let instances = bind()?;
+        let bytes = instances.iter().fold(
+            length_amount(std::mem::size_of::<BindingEntry>()),
+            |bytes, item| {
+                bytes
+                    .saturating_add(length_amount(std::mem::size_of::<ModelInstance>()))
+                    .saturating_add(length_amount(item.population.package.len()))
+                    .saturating_add(length_amount(item.population.node.len()))
+                    .saturating_add(length_amount(item.key.len()))
+            },
+        );
+        if let Ok(lease) = self.cache.reserve(bytes) {
+            if held.try_reserve_exact(1).is_ok() {
+                held.push(BindingEntry {
+                    parameter: parameter.clone(),
+                    values: *bounds.limits(),
+                    builder_bytes: storage.bound(),
+                    instances: instances.clone(),
+                    _lease: lease,
+                });
+            }
+        }
+        Ok(instances)
+    }
+}
 
 enum SubjectOwner {
     Source(Arc<fsl_semantics::check::SourceCheckedGraph>),
@@ -111,13 +177,19 @@ impl SubjectPreparation {
                 && held.builder_bytes == storage.bound()
             {
                 bounds.poll()?;
+                #[cfg(any(test, feature = "test-support"))]
+                count(|counts| counts.root_sets_reused += 1);
                 return Ok(held.roots.copy_admission());
             }
             drop(prepared);
             return admit();
         }
 
-        let roots = admit()?;
+        let mut roots = admit()?;
+        roots.bindings = Some(Arc::new(PreparedBindings {
+            entries: Mutex::default(),
+            cache: input.cache_owner().clone(),
+        }));
         *prepared = Some(PreparedSubject {
             normalized: Arc::clone(normalized),
             owner,
@@ -151,6 +223,8 @@ pub(super) fn admit_roots(
     storage: &StorageBudget,
 ) -> Result<AdmittedRoots, AdmissionFailure> {
     let types = input.types;
+    #[cfg(any(test, feature = "test-support"))]
+    count(|counts| counts.root_sets_admitted += 1);
     let universes = finite_replay::admit_universes(
         request.universes.clone(),
         populations,
@@ -321,5 +395,44 @@ pub(super) fn admit_roots(
         admitted_types,
         split_identities,
         reference_bindings,
+        bindings: None,
     })
+}
+
+/// Scope-level counters for the calling test thread.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg(any(test, feature = "test-support"))]
+pub struct PreparationCounts {
+    /// Original root and universe admissions.
+    pub root_sets_admitted: u64,
+    /// Root and universe admissions borrowed from an earlier compatible item.
+    pub root_sets_reused: u64,
+    /// Original canonical instance enumerations.
+    pub bindings_enumerated: u64,
+    /// Canonical instance lists reused from the same admitted subject.
+    pub bindings_reused: u64,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static PREPARATION_COUNTS: std::cell::Cell<PreparationCounts> =
+        const { std::cell::Cell::new(PreparationCounts {
+            root_sets_admitted: 0,
+            root_sets_reused: 0,
+            bindings_enumerated: 0,
+            bindings_reused: 0,
+        }) };
+}
+
+/// Reset and return the calling test thread's preparation counts.
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_preparation_counts() -> PreparationCounts {
+    PREPARATION_COUNTS.take()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn count(event: impl FnOnce(&mut PreparationCounts)) {
+    let mut counts = PREPARATION_COUNTS.get();
+    event(&mut counts);
+    PREPARATION_COUNTS.set(counts);
 }
