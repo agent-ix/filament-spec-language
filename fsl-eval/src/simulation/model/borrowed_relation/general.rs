@@ -49,6 +49,7 @@ use super::NativeIrExportError;
 mod order;
 mod packed_positions;
 mod preflight;
+mod rank_domain;
 pub(super) use packed_positions::PackedPositions;
 pub(in crate::simulation) use preflight::StagedStep;
 
@@ -1584,7 +1585,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         }),
                     eval,
                 )?;
-                let frame = Frame::of(
+                let mut frame = Frame::of(
                     system,
                     &invocation,
                     live,
@@ -1599,9 +1600,12 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     && frame.width() <= u128::from(self.candidates.limit() - self.candidates.used())
                 {
                     if let Distribution::Stage { order, .. } = &mut self.distribution {
-                        if let Some(width) =
-                            order.stage_unconditional(self.relation, &invocation, &frame, eval)?
-                        {
+                        if let Some(width) = order.stage_unconditional(
+                            self.relation,
+                            &invocation,
+                            &mut frame,
+                            eval,
+                        )? {
                             self.charge_attempt_range(u128::from(width), eval)?;
                             self.summary.enabled = true;
                             return Ok(());
@@ -1811,6 +1815,9 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                             NativeKernelProviderFailure::MalformedOutput,
                         ));
                     }
+                }
+                if let Distribution::Stage { order, .. } = &mut self.distribution {
+                    order.finish_frame(invocation.rank, &mut frame)?;
                 }
             }
         }

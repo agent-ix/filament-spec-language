@@ -118,7 +118,7 @@ impl CheckedOrder {
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         invocation: &Invocation<'_>,
-        frame: &Frame<'_>,
+        frame: &mut Frame<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<Option<u64>, ExpansionFailure> {
         // This proof postpones the row-key demand until the first page.
@@ -146,10 +146,29 @@ impl CheckedOrder {
         let group = self.group(invocation.rank, transition, eval)?;
         let group = &mut self.groups.as_mut_slice()[group as usize];
         group.bind_fields(&relation.layout, frame, eval)?;
+        checked.take_domains(frame)?;
         checked.accept_all(width);
         group.frame = Some(checked);
         group.frame_checked = true;
         Ok(Some(width))
+    }
+
+    pub(super) fn finish_frame(
+        &mut self,
+        binding: u128,
+        frame: &mut Frame<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        if let Some(group) = self
+            .groups
+            .as_mut_slice()
+            .last_mut()
+            .filter(|group| group.binding == binding)
+        {
+            if let Some(checked) = group.frame.as_mut() {
+                checked.take_domains(frame)?;
+            }
+        }
+        Ok(())
     }
 
     #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]

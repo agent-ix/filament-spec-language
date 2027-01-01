@@ -114,12 +114,12 @@ pub(super) struct FrameField<'s> {
 }
 
 enum FieldDomain {
-    Fixed(Domain),
+    Fixed(super::rank_domain::FixedDomain),
     Live,
 }
 
 pub(super) enum FrameDomain<'a> {
-    Fixed(&'a Domain),
+    Fixed(&'a super::rank_domain::FixedDomain),
     Selected(Domain),
 }
 
@@ -224,7 +224,9 @@ impl<'s> LoweredFrame<'s> {
                     {
                         FieldDomain::Live
                     }
-                    Some(domain) => FieldDomain::Fixed(domain),
+                    Some(domain) => {
+                        FieldDomain::Fixed(super::rank_domain::FixedDomain::new(domain, ctx)?)
+                    }
                 };
                 writes
                     .try_reserve(1)

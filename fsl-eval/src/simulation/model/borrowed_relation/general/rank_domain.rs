@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Ownership and resident accounting for checked finite rank domains.
+
+use super::super::super::domain::Space;
+use super::*;
+use filament_exact::StorageLease;
+use filament_semantic_value::admission::PathStep;
+use triomphe::Arc as TicketArc;
+
+pub(super) enum FixedDomain {
+    Inline(Domain),
+    Shared(TicketArc<SharedDomain>),
+}
+
+pub(super) struct SharedDomain {
+    pub(super) domain: Domain,
+    _lease: StorageLease,
+}
+
+impl Deref for FixedDomain {
+    type Target = Domain;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Inline(domain) => domain,
+            Self::Shared(owner) => &owner.domain,
+        }
+    }
+}
+
+impl FixedDomain {
+    pub(super) fn new(domain: Domain, eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
+        let Some(bytes) = footprint(&domain, 0)
+            .filter(|&bytes| bytes != 0)
+            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<SharedDomain>()))
+            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<usize>()))
+        else {
+            return Ok(Self::Inline(domain));
+        };
+        // Sharing needs a retained storage reservation. An inline domain
+        // still serves the original frame if sharing cannot be admitted.
+        let Ok(lease) = eval.builder().reserve(bytes as u64) else {
+            return Ok(Self::Inline(domain));
+        };
+        let owner = TicketArc::try_new(SharedDomain {
+            domain,
+            _lease: lease,
+        })
+        .map_err(|_| allocation::<SharedDomain>())?;
+        Ok(Self::Shared(owner))
+    }
+}
+
+pub(super) fn reserve_selected(
+    domain: &Domain,
+    eval: &EvalContext<'_>,
+) -> Result<Option<StorageLease>, ExpansionFailure> {
+    let Some(bytes) = footprint(domain, 0) else {
+        return Ok(None);
+    };
+    eval.builder()
+        .reserve(bytes as u64)
+        .map(Some)
+        .map_err(ExpansionFailure::from_stop)
+}
+
+// Count owned descriptor arrays and nested boxes. Node keys, reference
+// identities and admitted type links share their own backing.
+fn footprint(domain: &Domain, depth: usize) -> Option<usize> {
+    if depth >= 64 {
+        return None;
+    }
+    match domain {
+        Domain::Boolean | Domain::Binary64 | Domain::SizeInteger { .. } => Some(0),
+        Domain::Int { lower, .. } => Some(lower.copy_footprint().bytes),
+        Domain::Reference(references) => array_bytes(references),
+        Domain::Option { inner, .. } => {
+            std::mem::size_of::<Domain>().checked_add(footprint(inner, depth + 1)?)
+        }
+        Domain::Sequence {
+            collection,
+            element,
+            ..
+        }
+        | Domain::Combinations {
+            collection,
+            element,
+            ..
+        }
+        | Domain::Arrangements {
+            collection,
+            element,
+            ..
+        } => {
+            let element_bytes = match collection.element() {
+                ValueType::Boolean
+                | ValueType::Integer
+                | ValueType::Float(_)
+                | ValueType::Composite(_)
+                | ValueType::Reference(_)
+                | ValueType::Option(_)
+                | ValueType::Collection(_) => 0,
+                ValueType::Int(interval) => interval
+                    .lower()
+                    .copy_footprint()
+                    .bytes
+                    .checked_add(interval.upper().copy_footprint().bytes)?,
+                _ => return None,
+            };
+            std::mem::size_of_val(collection.as_ref())
+                .checked_add(std::mem::size_of::<Domain>())?
+                .checked_add(element_bytes)?
+                .checked_add(footprint(element, depth + 1)?)
+        }
+        Domain::Listed(values) => listed(values),
+        Domain::Space(space) => {
+            std::mem::size_of::<Space>().checked_add(space_footprint(space, depth + 1)?)
+        }
+        _ => None,
+    }
+}
+
+fn space_footprint(space: &Space, depth: usize) -> Option<usize> {
+    if depth >= 64 {
+        return None;
+    }
+    match space {
+        Space::Plain(domain) => footprint(domain, depth + 1),
+        Space::Enum(values) => listed(values),
+        Space::Composite {
+            fields,
+            order,
+            selectors,
+            ..
+        } => {
+            let mut bytes = array_bytes(fields)?.checked_add(array_bytes(order)?)?;
+            if let Some(selectors) = selectors {
+                bytes = bytes.checked_add(array_bytes(selectors)?)?;
+                for selector in selectors {
+                    if let PathStep::Field(name) = selector {
+                        bytes = bytes.checked_add(name.capacity())?;
+                    }
+                }
+            }
+            fields.iter().try_fold(bytes, |bytes, (_, child)| {
+                bytes.checked_add(space_footprint(child, depth + 1)?)
+            })
+        }
+        Space::Union(_) => None,
+    }
+}
+
+fn listed(values: &Vec<Value>) -> Option<usize> {
+    values
+        .iter()
+        .try_fold(array_bytes(values)?, |bytes, value| {
+            let payload = match value {
+                Value::Boolean(_) | Value::Float(_) | Value::Enum(_) | Value::Reference(_) => 0,
+                Value::Integer(value) => value.copy_footprint().bytes,
+                _ => return None,
+            };
+            bytes.checked_add(payload)
+        })
+}
+
+fn array_bytes<T>(values: &Vec<T>) -> Option<usize> {
+    values.capacity().checked_mul(std::mem::size_of::<T>())
+}
