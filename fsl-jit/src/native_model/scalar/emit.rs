@@ -315,6 +315,7 @@ mod tests {
             shift: 0,
             bits: 64,
         };
+        assert!(plan.supports_invariant());
         let executor = plan.position_executor().unwrap();
         let parent = parent.to_le_bytes();
         let mut post = [0xff; 8];
@@ -375,6 +376,10 @@ mod tests {
                 (3, Some(u64::from_le_bytes(parent)))
             ]
         );
+
+        plan.invariant = None;
+        assert!(!plan.supports_invariant());
+        assert!(plan.position_executor().unwrap().supports_position(2));
 
         plan.actions[2].effect = None;
         plan.complete = false;
