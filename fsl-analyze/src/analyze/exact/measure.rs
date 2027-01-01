@@ -34,6 +34,7 @@ use ix_trace_rs::implements;
 #[implements("FR-201-AC-5", "FR-1043-AC-3")]
 #[implements("FR-1043-AC-1", "FR-1043-AC-4")]
 #[implements("FR-204-AC-56")]
+#[implements("FR-203-AC-10", "FR-1043-AC-10")]
 pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -197,6 +198,31 @@ pub(super) fn run<'item>(
             ..
         }
     );
+    let ordinary_timed_window = if !exec.evidence_mode().is_checked()
+        && steps_or_reward_quantile
+        && crate::exact_probabilistic::is_window_quantile(claim)
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
+        && claim.fairness().is_empty()
+        && !claim.activation().is_each()
+        && lower_product.is_none()
+        && single_initial(&product.initial).is_some()
+        && product.kind == crate::exact_probabilistic::ProductKind::Dtmc
+    {
+        match timed.as_ref().filter(|timed| !timed.carries_clocks()) {
+            Some(timed) => match crate::exact_probabilistic::route::conditions(
+                &system, timed, claim, exec,
+            ) {
+                Ok(conditions) => conditions.is_some_and(|conditions| {
+                    conditions.delays == DelayClass::Given
+                        && matches!(en5_admission(conditions), Admission::Digital)
+                }),
+                Err(error) => return build_refusal(ProductRefusal::expansion(error), subject, exec),
+            },
+            None => false,
+        }
+    } else {
+        false
+    };
     if matches!(claim.form(), ProbForm::Quantile { .. })
         && !product.states.iter().any(|state| {
             matches!(
@@ -213,7 +239,7 @@ pub(super) fn run<'item>(
             )
         })
     {
-        if ordinary_complete && steps_or_reward_quantile {
+        if (ordinary_complete || ordinary_timed_window) && steps_or_reward_quantile {
             return ordinary::proof(fsl_replay::ProofBasis::Exhaustive, &system, exec);
         }
         let checker = match check_subject(&simulation, exec) {
@@ -582,31 +608,7 @@ pub(super) fn run<'item>(
         }
     }
     let mut threshold_missed = false;
-    let timed_ratio = if !exec.evidence_mode().is_checked()
-        && crate::exact_probabilistic::is_window_quantile(claim)
-        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
-        && claim.fairness().is_empty()
-        && !claim.activation().is_each()
-        && lower_product.is_none()
-        && interval.is_none()
-        && single_initial(&product.initial).is_some()
-        && product.kind == crate::exact_probabilistic::ProductKind::Dtmc
-    {
-        match timed.as_ref().filter(|timed| !timed.carries_clocks()) {
-            Some(timed) => match crate::exact_probabilistic::route::conditions(
-                &system, timed, claim, exec,
-            ) {
-                Ok(conditions) => conditions.is_some_and(|conditions| {
-                    conditions.delays == DelayClass::Given
-                        && matches!(en5_admission(conditions), Admission::Digital)
-                }),
-                Err(error) => return build_refusal(ProductRefusal::expansion(error), subject, exec),
-            },
-            None => false,
-        }
-    } else {
-        false
-    };
+    let timed_ratio = ordinary_timed_window && interval.is_none();
     if (ordinary_exact || timed_ratio)
         && steps_or_reward_quantile
         && kind == MeasurePayoffKind::Satisfied

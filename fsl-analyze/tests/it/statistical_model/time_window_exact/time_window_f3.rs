@@ -230,6 +230,68 @@ fn d2i_timed_lower_quantile_checker_rejects_censored_positive_mass() {
     );
 }
 
+#[trace(
+    "TC-709",
+    "FR-203-AC-10",
+    "FR-203-AC-42",
+    "FR-204-AC-56",
+    "FR-1043-AC-10"
+)]
+#[test]
+fn ordinary_given_timed_quantiles_prove_unreachable_activation() {
+    use fsl_replay::{Certification, ProofBasis};
+
+    // Neither operation reaches phase 3. Reply is due just after the
+    // inclusive window endpoint, so the window closes on a given race.
+    for (measure, bound) in [("steps", "<= 2"), ("accumulate cost", ">= 3")] {
+        let world = send(&format!(
+            "quantile 0.5 of ({measure} from holds(c.phase = 3) until holds(c.phase = 2) within 11 ms) {bound}"
+        ));
+        let mut ordinary_request = request(&world);
+        ordinary_request.limits.document.bytes = 1;
+        let (ordinary, _ordinary_owner) =
+            analyze(fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
+                fsl_foundation::RequestIndex::new(0),
+                ordinary_request,
+                crate::route::value_limits(),
+                fsl_foundation::evidence::EvidenceMode::Off,
+            ));
+        let ordinary_terminal = ordinary.terminal().expect("an ordinary terminal");
+        assert!(
+            matches!(
+                ordinary_terminal.value().native_value(),
+                TerminalValue::Proved {
+                    basis: ProofBasis::Exhaustive,
+                    certification: Certification::Uncertified,
+                }
+            ),
+            "{measure}: {ordinary:#?}"
+        );
+        assert!(ordinary.exact_probabilistic.is_none());
+        assert!(ordinary_terminal.exact_certificate_document().is_none());
+
+        let (checked, _checked_owner) = settle(&world);
+        let checked_terminal = checked.terminal().expect("a checked terminal");
+        assert!(
+            matches!(
+                checked_terminal.value().native_value(),
+                TerminalValue::Proved {
+                    basis: ProofBasis::Exhaustive,
+                    certification: Certification::Certified,
+                }
+            ),
+            "{measure}: {checked:#?}"
+        );
+        let document: Json = serde_json::from_slice(
+            checked_terminal
+                .exact_certificate_document()
+                .expect("the checked vacuity document"),
+        )
+        .expect("the vacuity document JSON");
+        assert_eq!(document["conditional"], json!({"mode": "vacuous"}));
+    }
+}
+
 #[trace("TC-709", "FR-204-AC-56")]
 #[test]
 fn d2c_timed_quantile_is_vacuous_without_activation() {
