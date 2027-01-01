@@ -63,6 +63,151 @@ impl NativeKernelPreparationMeter for Meter {
     }
 }
 
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn parameterized_packed_step_reads_the_selected_native_invariant() {
+    use filament_exact::{Cancel, ValueLimits};
+    use fsl_eval::simulation::model::{BorrowedRelation, NativeExecutionProbe};
+    use fsl_eval::simulation::runtime_contract::StepRef;
+    use fsl_foundation::{setting::default_value_limits, stop_record::StopCause};
+
+    #[derive(Default, Debug)]
+    struct Reads(AtomicUsize);
+    impl NativeExecutionProbe for Reads {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_predicate(&self, compiled: bool) {
+            if compiled {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    struct Check<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        tight: &'a TestRoot,
+        reads: &'a Reads,
+        enabled: usize,
+    }
+    impl SuccessorSink for Check<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), ExpansionFailure> {
+            let ExpansionEvent::EnabledSelfLoop(step) = event else {
+                panic!("expected an enabled identity step, got {event:?}");
+            };
+            let read = |step: StepRef<'_>, eval: &mut EvalContext<'_>| {
+                self.relation.step_holds(NativeParentOrdinal(0), step, eval)
+            };
+            assert_eq!(step.argument_ranks(), &[NativeRank::Present(2)]);
+            assert_eq!(step.arguments().len(), 1);
+            let before = self.reads.0.load(Ordering::Relaxed);
+            assert!(read(step, eval)?);
+            let compiled = self.reads.0.load(Ordering::Relaxed);
+            assert!(compiled > before, "the selected C4 read must use the JIT");
+
+            // The selected Boolean invariant is compiled-eligible even at
+            // this limit. Only the destination argument exceeds it.
+            let error = read(step, &mut self.tight.exec()).unwrap_err();
+            assert!(
+                matches!(error, ExpansionFailure::Stopped(stop) if stop.cause == StopCause::ValueLimit)
+            );
+            assert_eq!(self.reads.0.load(Ordering::Relaxed), compiled);
+            self.enabled += 1;
+            Ok(())
+        }
+    }
+
+    let mut model = fsl_bench::mc::ring(1, 3, false, "");
+    model.operations[0].parameters = vec![("destination".into(), model.int("Level"))];
+    model
+        .fields
+        .push(("mark".into(), fsl_bench::world::BOOLEAN.into()));
+    model.body = concat!(
+        "pre Selected using v on M::Cell::step { destination = 2 }\n",
+        "post Keep using v on M::Cell::step { self.v = 0 }\n",
+        "invariant TypeSafety using v on M::Cell at current { not self.mark }\n",
+        "invariant Other using v on M::Cell at current { self.mark }\n",
+    )
+    .into();
+    let mut world =
+        fsl_bench::world::World::build_with_context(&model, &fsl_cst::ParserContext::new())
+            .unwrap();
+    // The benchmark model's snapshot builder only writes integer fields.
+    let snapshot = world.snapshots.get_mut(&world.initial[0]).unwrap();
+    let mut document: serde_json::Value = serde_json::from_slice(snapshot).unwrap();
+    document["populations"][0]["objects"][0]["fields"]["mark"] =
+        serde_json::json!({"boolean": false});
+    *snapshot = serde_json::to_vec(&document).unwrap();
+    let limits = default_value_limits();
+    let root = TestRoot::with_limits(limits, &Cancel::new());
+    let tight = TestRoot::with_limits(
+        ValueLimits {
+            integer_bits: 1,
+            ..limits
+        },
+        &Cancel::new(),
+    );
+    let mut eval = root.exec();
+    let reads = Arc::new(Reads::default());
+    let mut request = world.simulation();
+    request.input = request
+        .input
+        .with_native_probe(reads.clone())
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(request, &mut eval).unwrap();
+    let initial = &system.initial_states(&eval).unwrap()[0];
+    let mut relation = system
+        .borrowed_relation(initial, "TypeSafety", &mut eval)
+        .unwrap()
+        .unwrap();
+    relation
+        .prepare_invariant(initial, &mut eval, &mut Meter)
+        .unwrap();
+    let before = reads.0.load(Ordering::Relaxed);
+    assert!(relation
+        .root()
+        .with_row_view(|row| relation.holds(row, &mut tight.exec()))
+        .unwrap()
+        .unwrap());
+    assert!(
+        reads.0.load(Ordering::Relaxed) > before,
+        "the Boolean invariant must compile at the tight limit"
+    );
+    let mut sink = Check {
+        relation: &relation,
+        tight: &tight,
+        reads: &reads,
+        enabled: 0,
+    };
+    relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            relation.expand(
+                row,
+                &context,
+                &mut eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(sink.enabled, 1);
+    assert_eq!(relation.packed_action_execution(), (false, true));
+    assert!(relation.completed_delivery().unwrap().direct);
+}
+
 #[derive(PartialEq, Eq, Debug)]
 struct Write {
     population: DeclarationKey,
