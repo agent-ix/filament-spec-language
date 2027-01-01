@@ -1761,12 +1761,12 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     assert_eq!(candidate_ordinals, [0, 1, 2]);
     assert_eq!(successors[0].ordinal.0, 1);
     assert_eq!(successors[1].ordinal.0, 2);
-    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 }
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-226-AC-13", "FR-1097-AC-8")]
 fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_engine_kernel::model_check::runtime_contract::{CandidateDiscovery, Insertion};
     use fsl_engine_kernel::model_check::store::ExactStateStore;
     use fsl_eval::simulation::model::{

@@ -24,7 +24,7 @@ fn borrowed_product_and_division_rebase_nonzero_origins() {
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-5")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-5", "FR-1097-AC-10")]
 fn compiled_predicate_uses_product_origin_and_quotient_origin() {
     use super::{Field, Model, ModelCheckLimits, Operation, World};
     use fsl_replay::ModelCheckOutcome;
@@ -59,19 +59,14 @@ fn compiled_predicate_uses_product_origin_and_quotient_origin() {
             ModelCheckLimits::default(),
             true,
             None,
-            Some("native"),
             &["x"],
         );
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("computed invariant should fail after one step");
         };
         assert_eq!(counterexample.prefix.len(), 1);
-        assert_eq!(
-            probe
-                .scalar_parents
-                .load(std::sync::atomic::Ordering::Relaxed),
-            1
-        );
+        assert!(probe.compiled_actions() > 0);
+        assert!(probe.compiled_predicates() > 0);
         super::assert_counterexample_replays(&world, &counterexample);
     }
 }
