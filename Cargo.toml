@@ -225,6 +225,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)"] }
 [lints.clippy]
 all = "deny"
 
+[profile.benchmark]
+inherits = "release"
+
 # File and line numbers are enough for a backtrace. The rest of the debug
 # information makes test binaries larger and slower to build, and dependencies
 # outside the workspace carry none.

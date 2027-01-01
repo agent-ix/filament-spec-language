@@ -501,7 +501,7 @@ fn probe_longest_chains_at_default_ceilings() {
 }
 
 // Chains parse in time and memory linear in their length:
-// `cargo test --release -p fsl-cst --test it nesting_levels::probe_chain -- --ignored --nocapture`.
+// `cargo test --profile benchmark -p fsl-cst --test it nesting_levels::probe_chain -- --ignored --nocapture`.
 #[test]
 #[ignore = "make parser-nesting-probes: probe, wall-clock timings belong outside the default test run"]
 fn probe_chain_parse_time() {

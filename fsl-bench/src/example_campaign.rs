@@ -42,7 +42,7 @@ pub struct CampaignMetadata {
     pub lockfile_sha256_observed: Metric<String>,
     /// Rust compiler version observed on the collection host.
     pub runtime_rustc_version_observed: Metric<String>,
-    /// Compile-time debug/release mode of this executable.
+    /// Cargo profile selected when this executable was built.
     pub executable_profile: String,
     /// Operating system and kernel release.
     pub operating_system: Metric<String>,
@@ -539,11 +539,7 @@ fn collect_metadata(executable: &Path) -> CampaignMetadata {
         executable_sha256: sha256(executable),
         lockfile_sha256_observed: sha256(&manifest.join("../Cargo.lock")),
         runtime_rustc_version_observed: command_text("rustc", &["--version"]),
-        executable_profile: if cfg!(debug_assertions) {
-            "debug".to_owned()
-        } else {
-            "release".to_owned()
-        },
+        executable_profile: env!("FSL_BENCH_BUILD_PROFILE").to_owned(),
         operating_system: command_text("uname", &["-sr"]),
         cpu: cpu_model(),
         competing_clients: Metric::Unavailable {

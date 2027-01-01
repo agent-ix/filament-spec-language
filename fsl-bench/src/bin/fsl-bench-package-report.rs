@@ -25,6 +25,7 @@ const AXES: [Axis; 6] = [
 ];
 const ROUNDS: u8 = 3;
 const MARKER: &str = "package-run-start-nanos";
+const BENCHMARK_PROFILE: &str = "benchmark";
 
 /// One side of the A/B session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -332,7 +333,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             let target = required_path(&mut arguments, "artifact target directory")?;
             let (cargo_args, name, kind, filename) = if command == "build-bench" {
                 (
-                    &["--release", "-p", "fsl-bench", "--bench", "package"][..],
+                    &["-p", "fsl-bench", "--bench", "package"][..],
                     "package",
                     TargetKind::Bench,
                     "package-bench-executable",
@@ -340,7 +341,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             } else if command == "build-owner-probe" {
                 (
                     &[
-                        "--release", "-p", "fsl-bench", "--features", "writer-owner-profile,counters",
+                        "-p", "fsl-bench", "--features", "writer-owner-profile,counters",
                         "--bin", "writer-owner-profile",
                     ][..],
                     "writer-owner-profile",
@@ -350,7 +351,6 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             } else {
                 (
                     &[
-                        "--release",
                         "-p",
                         "fsl-bench",
                         "--features",
@@ -522,7 +522,7 @@ fn run_candidate(
     let mut results = CandidateResults {
         session_id: session_id.to_owned(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     persist_candidate_results(result_path, &results)?;
@@ -863,14 +863,14 @@ fn run_ab(
         side: Side::A,
         session_id: session_id.to_owned(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
         side: Side::B,
         session_id: session_id.to_owned(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let a_criterion_home = a_result_path.with_extension("criterion");
@@ -1044,14 +1044,14 @@ fn run_ab_cell(
         side: Side::A,
         session_id: session_id.clone(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
         side: Side::B,
         session_id,
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let run_round = |side: Side, round: u8| {
@@ -1613,6 +1613,8 @@ fn build_artifact(
         .args([
             "build",
             "--locked",
+            "--profile",
+            BENCHMARK_PROFILE,
             "-j",
             "4",
             "--message-format=json-render-diagnostics",
@@ -2424,7 +2426,7 @@ mod tests {
         let candidate = super::CandidateResults {
             session_id: "candidate-session".to_owned(),
             host: "fixture-host".to_owned(),
-            build_profile: "bench".to_owned(),
+            build_profile: BENCHMARK_PROFILE.to_owned(),
             rounds: side.rounds,
         };
         super::report_candidate(&candidate)

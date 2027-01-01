@@ -96,7 +96,7 @@ failure is CG-3 reopen condition 1:
 When `fsl-jit` is first built (Phase 4a), a sanity spike records these
 numbers for the Cranelift JIT, and confirms each CG-1 criterion, over the FR-295 parity program generator's
 10,000 units at the gate's default seed and their argument tuples, on each
-CG-1 item 6 target, release profile. The spike records numbers; it does not
+CG-1 item 6 target, benchmark profile. The spike records numbers; it does not
 re-run the choice:
 
 | Measure | Definition |

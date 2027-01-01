@@ -34,7 +34,7 @@ Implement as the Rust integration test
 3. Read the counter after complete normalization: retained facts. Read the child's peak resident set
    from `VmHWM` in `/proc/self/status` after the result is retained.
 4. Measure monotonic wall time in the child from package input admission through
-   retention of the complete result, in the release profile. Fixture generation,
+   retention of the complete result, in the benchmark profile. Fixture generation,
    process launch and compilation are outside the interval.
 
 ## Expected Results
