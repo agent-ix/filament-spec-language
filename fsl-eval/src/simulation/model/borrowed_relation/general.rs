@@ -796,7 +796,7 @@ struct ActionLabel<'a, 'm> {
 }
 
 impl ActionLabel<'_, '_> {
-    fn resolve(&self, ctx: &EvalContext<'_>) -> Result<NativeScalarAction, ModelKeyExpansionError> {
+    fn transition(&self, ctx: &EvalContext<'_>) -> Result<ModelTransition, ModelKeyExpansionError> {
         let receiver = super::super::encode::bounded::reference_text(
             &self.action.receiver,
             self.system.identity_limits(),
@@ -807,13 +807,17 @@ impl ActionLabel<'_, '_> {
             .iter()
             .map(|(_, value)| frames::text_of(value, self.system.typing()))
             .collect::<Result<_, _>>()?;
-        let transition = ModelTransition::new(
+        ModelTransition::new(
             self.action.application.text.clone(),
             Some(receiver),
             arguments,
             frames::text_limits(),
         )
-        .map_err(ModelKeyError::Transition)?;
+        .map_err(|error| ModelKeyError::Transition(error).into())
+    }
+
+    fn resolve(&self, ctx: &EvalContext<'_>) -> Result<NativeScalarAction, ModelKeyExpansionError> {
+        let transition = self.transition(ctx)?;
         let key = self.system.shared_transition_key(&transition)?;
         Ok(NativeScalarAction { key, transition })
     }
@@ -1119,6 +1123,7 @@ impl BorrowedRelation<'_, '_> {
             visit,
             candidates: &mut owner.candidates,
             charged_prefix: owner.charged_prefix,
+            frame_dispatched: &mut owner.frame_dispatched,
             summary: ExpansionSummary::default(),
             distribution,
             stride: prepared.frame_stride,
@@ -1552,6 +1557,7 @@ struct ParentCursor {
     visit: u64,
     candidates: NativeCandidateMeter,
     charged_prefix: u64,
+    frame_dispatched: Option<u128>,
 }
 
 impl ParentCursor {
@@ -1569,6 +1575,7 @@ impl ParentCursor {
             visit,
             candidates: relation.system.native_candidate_meter(),
             charged_prefix: 0,
+            frame_dispatched: None,
         })
     }
 }
@@ -1622,6 +1629,7 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
     visit: u64,
     candidates: &'cursor mut NativeCandidateMeter,
     charged_prefix: u64,
+    frame_dispatched: &'cursor mut Option<u128>,
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
     stride: u128,
@@ -1903,14 +1911,20 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 return self.reject(occurrence, rejected, eval);
             }
         }
-        if outcome.is_none() && !self.distribution.reselecting() && !invocation.revisited {
+        if outcome.is_none() && !self.distribution.reselecting() {
             self.execution.entered |= if compiled {
                 super::compiled_rows::COMPILED
             } else {
                 super::compiled_rows::INTERPRETED
             };
-            if let Some(probe) = system.input().native_probe() {
-                probe.borrowed_operation(compiled);
+            if self
+                .frame_dispatched
+                .is_none_or(|last| last < invocation.rank)
+            {
+                *self.frame_dispatched = Some(invocation.rank);
+                if let Some(probe) = system.input().native_probe() {
+                    probe.borrowed_operation(compiled);
+                }
             }
         }
         let narrowing = invocation.narrowing(system, live, eval)?;
