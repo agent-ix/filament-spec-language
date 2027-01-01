@@ -16,7 +16,8 @@ use fsl_eval::simulation::runtime_contract::{
     BorrowedRelationKey, ObservationContext, RetainedRowOrigins, StepRef,
 };
 use fsl_eval_kernel::model_rows::{
-    CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
+    CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, ModelRowReservation, ModelRowSlot,
+    SchemaRows,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema, SegmentSlice, ValueRef};
 use ix_trace_rs::implements;
@@ -88,13 +89,15 @@ impl ProductRows {
         Ok(None)
     }
 
-    /// Stage one admitted miss without registering its row. The owner
-    /// commits the C1 reservation only after the callback publishes C2.
+    /// Lend a prospective row ID for exact admission. The publisher stages
+    /// the row during admission and returns it for commit after publication.
     #[implements("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
-    fn reserve_admitted<T, E>(
+    fn reserve_admitted<'row, T, E>(
         &self,
-        row: RowRef<'_>,
-        publish: impl FnOnce(ModelRowId) -> Result<T, E>,
+        row: RowRef<'row>,
+        publish: impl for<'arena> FnOnce(
+            ModelRowSlot<'arena, 'row>,
+        ) -> Result<(ModelRowReservation<'arena>, T), E>,
     ) -> Result<Result<T, E>, ModelRowError> {
         if row.schema() != self.layout.row_schema() {
             return Err(ModelRowError::WrongSchema);
@@ -119,12 +122,15 @@ impl ProductRows {
         Ok(result)
     }
 
-    fn publish_reserved<T, E>(
+    #[implements("FR-1097-AC-8", "FR-203-AC-14")]
+    fn publish_reserved<'row, T, E>(
         &self,
         arena: &Arc<RwLock<ModelRowArena>>,
         owner: &mut ModelRowArena,
-        row: RowRef<'_>,
-        publish: impl FnOnce(ModelRowId) -> Result<T, E>,
+        row: RowRef<'row>,
+        publish: impl for<'arena> FnOnce(
+            ModelRowSlot<'arena, 'row>,
+        ) -> Result<(ModelRowReservation<'arena>, T), E>,
     ) -> Result<Result<T, E>, ModelRowError> {
         let mut rows = self
             .row_arenas
@@ -138,19 +144,22 @@ impl ProductRows {
         segments
             .try_reserve(1)
             .map_err(|_| ModelRowError::Allocation)?;
-        let reservation = owner.reserve_row(row)?;
-        let result = publish(reservation.id());
-        if result.is_ok() {
-            let id = reservation.commit();
-            rows.insert(id, Arc::clone(arena));
-            segments.insert(id.owner_id(), Arc::clone(arena));
-        }
-        Ok(result)
+        let (reservation, result) = match publish(owner.reserve_row_slot(row)?) {
+            Ok(published) => published,
+            Err(error) => return Ok(Err(error)),
+        };
+        let id = reservation.commit();
+        rows.insert(id, Arc::clone(arena));
+        segments.insert(id.owner_id(), Arc::clone(arena));
+        Ok(Ok(result))
     }
 
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8")]
     fn intern_admitted(&self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
-        self.reserve_admitted(row, Ok::<_, std::convert::Infallible>)
-            .map(|result| result.unwrap_or_else(|never| match never {}))
+        self.reserve_admitted(row, |slot| {
+            let id = slot.id();
+            Ok((slot.stage()?, id))
+        })?
     }
 
     fn intern_append(&self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
@@ -362,6 +371,7 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
     /// Discover a root and prepare typed caller data only on an exact miss.
     /// The callback runs before C2 publication; its payload is returned only
     /// when the root is newly published, so the caller can commit sidecars.
+    #[implements("FR-1097-AC-8", "FR-203-AC-14")]
     pub fn discover_root<T, E>(
         &mut self,
         root: AdmittedRoot<'_>,
@@ -392,12 +402,14 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
                 |_, _ordinal| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
             )
         } else {
+            ensure_slot(&self.store)?;
             let rows = &self.rows;
             let row_ids = &mut self.row_ids;
             let origins = &mut self.origins;
             let allowance = &mut self.allowance;
             let store = &mut self.store;
-            let result = rows.reserve_admitted(row, |provisional_row_id| {
+            let result = rows.reserve_admitted(row, |slot| {
+                let provisional_row_id = slot.id();
                 let fingerprint = row_id_fingerprint(provisional_row_id);
                 let discovered = store.discover_root_by_fingerprint(
                     fingerprint,
@@ -418,13 +430,21 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
                                 return Err(StoreError::new(StoreErrorCode::UnknownId));
                             }
                         };
-                        Ok((provisional_row_id, root_origins, payload))
+                        let reservation = slot.stage().map_err(|error| {
+                            row_error = Some(error);
+                            StoreError::new(StoreErrorCode::UnknownId)
+                        })?;
+                        Ok((reservation, (provisional_row_id, root_origins, payload)))
                     },
                 )?;
-                if matches!(discovered, TypedRootDiscovery::Existing(_)) {
-                    return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+                match discovered {
+                    TypedRootDiscovery::New(id, ordinal, (reservation, result)) => {
+                        Ok((reservation, TypedRootDiscovery::New(id, ordinal, result)))
+                    }
+                    TypedRootDiscovery::Existing(_) => {
+                        Err(StoreError::new(StoreErrorCode::KeyMismatch))
+                    }
                 }
-                Ok(discovered)
             });
             match result {
                 Ok(inner) => inner,
@@ -608,6 +628,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
     ParentPublisher<'p, 'r, 's, 'm, B>
 {
     /// Publish one successful step issued by the scoped parent visit.
+    #[implements("FR-1097-AC-8", "FR-203-AC-14")]
     pub fn discover_checked_step<T, E>(
         &mut self,
         step: StepRef<'_>,
@@ -654,6 +675,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                 |_| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
             )
         } else {
+            ensure_slot(self.store)?;
             let rows = &self.rows;
             let row_ids = &mut self.row_ids;
             let retained_origins = &mut self.origins;
@@ -661,7 +683,8 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             let store = &mut self.store;
             let callback_step = step.clone();
             let origin_step = step.clone();
-            let result = rows.reserve_admitted(candidate_row, |provisional_row_id| {
+            let result = rows.reserve_admitted(candidate_row, |slot| {
+                let provisional_row_id = slot.id();
                 let fingerprint = row_id_fingerprint(provisional_row_id);
                 let discovered = store.discover_step_by_fingerprint(
                     fingerprint,
@@ -689,13 +712,21 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                                 return Err(StoreError::new(StoreErrorCode::UnknownId));
                             }
                         };
-                        Ok((provisional_row_id, origins, payload))
+                        let reservation = slot.stage().map_err(|error| {
+                            row_error = Some(error);
+                            StoreError::new(StoreErrorCode::UnknownId)
+                        })?;
+                        Ok((reservation, (provisional_row_id, origins, payload)))
                     },
                 )?;
-                if matches!(discovered, TypedDiscovery::Existing(_)) {
-                    return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+                match discovered {
+                    TypedDiscovery::New(id, (reservation, result)) => {
+                        Ok((reservation, TypedDiscovery::New(id, result)))
+                    }
+                    TypedDiscovery::Existing(_) => {
+                        Err(StoreError::new(StoreErrorCode::KeyMismatch))
+                    }
                 }
-                Ok(discovered)
             });
             match result {
                 Ok(inner) => inner,
@@ -841,6 +872,18 @@ fn row_store_error(error: ModelRowError) -> StoreError {
         ModelRowError::OffsetOverflow => StoreError::new(StoreErrorCode::IdOverflow),
         _ => StoreError::new(StoreErrorCode::UnknownId),
     }
+}
+
+#[implements("FR-203-AC-14")]
+fn ensure_slot<K, B: ExactKeyBackend<K>, E>(
+    store: &ExactStateStore<K, B>,
+) -> Result<(), DiscoveryError<E>> {
+    if store.backend_len() >= store.max_states() {
+        return Err(DiscoveryError::Store(StoreError::new(
+            StoreErrorCode::Bound,
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -210,6 +210,83 @@ struct StagedModelRow {
     checkpoint: segments::RowStorageCheckpoint,
 }
 
+/// An exact row identity reserved without allocating row storage.
+#[must_use]
+pub struct ModelRowSlot<'arena, 'row> {
+    arena: &'arena mut ModelRowArena,
+    row: RowRef<'row>,
+    id: ModelRowId,
+    vacant_hash: Option<u64>,
+}
+
+impl<'arena> ModelRowSlot<'arena, '_> {
+    /// The exact row identity for the borrowed discovery query.
+    pub fn id(&self) -> ModelRowId {
+        self.id
+    }
+
+    /// Stage the borrowed row after admission, for commit or rollback.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
+    pub fn stage(self) -> Result<ModelRowReservation<'arena>, ModelRowError> {
+        let Self {
+            arena,
+            row,
+            id,
+            vacant_hash,
+        } = self;
+        let staged = if let Some(hash) = vacant_hash {
+            arena
+                .rows
+                .try_reserve(1)
+                .map_err(|_| ModelRowError::Allocation)?;
+            arena
+                .payloads
+                .try_reserve(row.payload_count())
+                .map_err(|_| ModelRowError::Allocation)?;
+            arena
+                .buckets
+                .try_reserve(usize::from(!arena.buckets.contains_key(&hash)))
+                .map_err(|_| ModelRowError::Allocation)?;
+            let new_bucket = if let Some(indices) = arena.buckets.get_mut(&hash) {
+                indices
+                    .try_reserve(1)
+                    .map_err(|_| ModelRowError::Allocation)?;
+                None
+            } else {
+                let mut indices = Vec::new();
+                indices
+                    .try_reserve_exact(1)
+                    .map_err(|_| ModelRowError::Allocation)?;
+                Some(indices)
+            };
+            let checkpoint = arena.checkpoint_row_storage();
+            let payload_start = arena.payloads.len();
+            let header = match arena.append_contents(row) {
+                Ok(header) => header,
+                Err(error) => {
+                    arena.rollback_row_storage(checkpoint);
+                    return Err(error);
+                }
+            };
+            Some(StagedModelRow {
+                record: RowRecord {
+                    issued: row.issued_by_layout(),
+                    schema: row.schema(),
+                    header,
+                    payload_start,
+                    payload_count: row.payload_count(),
+                },
+                hash,
+                new_bucket,
+                checkpoint,
+            })
+        } else {
+            None
+        };
+        Ok(ModelRowReservation { arena, id, staged })
+    }
+}
+
 /// Exclusive reservation for the C1 portion of one admitted discovery.
 #[must_use]
 pub struct ModelRowReservation<'a> {
@@ -309,6 +386,16 @@ impl ModelRowArena {
         &mut self,
         row: RowRef<'_>,
     ) -> Result<ModelRowReservation<'_>, ModelRowError> {
+        self.reserve_row_slot(row)?.stage()
+    }
+
+    /// Reserve the identity used by an admission query without copying bytes
+    /// or allocating row or index capacity.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
+    pub fn reserve_row_slot<'arena, 'row>(
+        &'arena mut self,
+        row: RowRef<'row>,
+    ) -> Result<ModelRowSlot<'arena, 'row>, ModelRowError> {
         row.check_publication()?;
         let schema = row.schema();
         let hash = self.row_hash(row);
@@ -317,65 +404,24 @@ impl ModelRowArena {
                 owner: self.owner,
                 index,
             };
-            return Ok(ModelRowReservation {
+            return Ok(ModelRowSlot {
                 arena: self,
+                row,
                 id,
-                staged: None,
+                vacant_hash: None,
             });
         }
 
         let index = u64::try_from(self.rows.len()).map_err(|_| ModelRowError::OffsetOverflow)?;
-        let payload_start = self.payloads.len();
-        self.rows
-            .try_reserve(1)
-            .map_err(|_| ModelRowError::Allocation)?;
-        self.payloads
-            .try_reserve(row.payload_count())
-            .map_err(|_| ModelRowError::Allocation)?;
-        self.buckets
-            .try_reserve(usize::from(!self.buckets.contains_key(&hash)))
-            .map_err(|_| ModelRowError::Allocation)?;
-        let new_bucket = if let Some(indices) = self.buckets.get_mut(&hash) {
-            indices
-                .try_reserve(1)
-                .map_err(|_| ModelRowError::Allocation)?;
-            None
-        } else {
-            let mut indices = Vec::new();
-            indices
-                .try_reserve_exact(1)
-                .map_err(|_| ModelRowError::Allocation)?;
-            Some(indices)
-        };
-        let checkpoint = self.checkpoint_row_storage();
-        let header = match self.append_contents(row) {
-            Ok(header) => header,
-            Err(error) => {
-                self.rollback_row_storage(checkpoint);
-                return Err(error);
-            }
-        };
-        let record = RowRecord {
-            issued: row.issued_by_layout(),
-            schema,
-            header,
-            payload_start,
-            payload_count: row.payload_count(),
-        };
         let id = ModelRowId {
             owner: self.owner,
             index,
         };
-        let staged = StagedModelRow {
-            record,
-            hash,
-            new_bucket,
-            checkpoint,
-        };
-        Ok(ModelRowReservation {
+        Ok(ModelRowSlot {
             arena: self,
+            row,
             id,
-            staged: Some(staged),
+            vacant_hash: Some(hash),
         })
     }
 
@@ -679,6 +725,44 @@ mod tests {
 
     fn checked_row(bytes: &[u8], schema: RowSchema) -> RowRef<'_> {
         RowRef::try_from_bytes(bytes, schema).expect("test row is canonical")
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
+    fn prospective_row_slot_copies_nothing_and_staged_row_rolls_back() {
+        use crate::row_view::{PayloadIssuer, RowBuffer};
+
+        let (schema, issuer) = PayloadIssuer::try_new(1, 8).unwrap();
+        let mut buffer = RowBuffer::new();
+        buffer.try_extend_from_slice(&[1]).unwrap();
+        buffer.try_push_payload(b"payload").unwrap();
+        issuer.finish(&mut buffer).unwrap();
+        let row = buffer.try_row(schema).unwrap();
+        let mut arena = ModelRowArena::new();
+
+        let slot = arena.reserve_row_slot(row).unwrap();
+        let id = slot.id();
+        assert!(slot.arena.segments.is_empty());
+        assert_eq!(slot.arena.rows.capacity(), 0);
+        assert_eq!(slot.arena.payloads.capacity(), 0);
+        assert_eq!(slot.arena.buckets.capacity(), 0);
+        let reservation = slot.stage().unwrap();
+        assert!(!reservation.arena.segments.is_empty());
+        assert_eq!(reservation.arena.payloads.len(), 1);
+        assert!(matches!(
+            reservation.arena.row(id),
+            Err(ModelRowError::UnknownRow)
+        ));
+        drop(reservation);
+        assert!(arena.segments.is_empty());
+        assert!(arena.payloads.is_empty());
+        assert!(matches!(arena.row(id), Err(ModelRowError::UnknownRow)));
+
+        let slot = arena.reserve_row_slot(row).unwrap();
+        assert_eq!(slot.id(), id);
+        assert_eq!(slot.stage().unwrap().commit(), id);
+        assert_eq!(arena.row(id).unwrap().bytes(), &[1]);
+        assert_eq!(arena.row(id).unwrap().payload_at(0).unwrap(), b"payload");
     }
 
     #[test]

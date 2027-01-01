@@ -103,29 +103,36 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 &mut self.row_ids,
                 &mut self.origins,
             )?;
-            let origins = root.retain_origins();
-            let (key, payload) = retain(root, ctx).map_err(DiscoveryError::Callback)?;
-            verify_remainder(&key, remainder)?;
             self.rows
-                .reserve_admitted(row, |row_id| {
+                .reserve_admitted(row, |slot| {
+                    let row_id = slot.id();
                     let query = CompositeRowKey {
                         row: row_id,
                         remainder,
                     };
+                    let mut reservation = None;
                     let result = self
                         .store
                         .discover_root_bytes(&query, || {
-                            Ok(CompositeRowKey {
-                                row: row_id,
-                                remainder: key,
-                            })
+                            let prepare = || {
+                                let origins = root.retain_origins();
+                                let (key, payload) =
+                                    retain(root, ctx).map_err(DiscoveryError::Callback)?;
+                                verify_remainder(&key, remainder)?;
+                                reservation = Some(slot.stage().map_err(DiscoveryError::Row)?);
+                                custody = Some((row_id, origins, charge, payload));
+                                Ok(CompositeRowKey {
+                                    row: row_id,
+                                    remainder: key,
+                                })
+                            };
+                            prepare().map_err(|error| capture(&mut failure, error))
                         })
                         .map_err(DiscoveryError::Store)?;
                     let Insertion::New(_) = result else {
                         return Err(key_mismatch());
                     };
-                    custody = Some((row_id, origins, charge, payload));
-                    Ok(result)
+                    Ok((reservation.ok_or_else(key_mismatch)?, result))
                 })
                 .map_err(DiscoveryError::Row)?
         };
@@ -336,12 +343,12 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 self.parent.row_ids,
                 self.parent.origins,
             )?;
-            // The rollback reservation supplies a provisional row ID for the
-            // borrowed composite query. C2 admits the miss before retaining
-            // the remainder, origins or payload. C1 publishes on success.
+            // The prospective row ID supports the borrowed composite query.
+            // Only the admitted miss stages the row and retains the payload.
             self.parent
                 .rows
-                .reserve_admitted(row, |row_id| {
+                .reserve_admitted(row, |slot| {
+                    let row_id = slot.id();
                     let query = CompositeRowKey {
                         row: row_id,
                         remainder,
@@ -350,11 +357,18 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                         .parent
                         .store
                         .discover_checked_row(parent_id, parent_row, step, &query, |_, _| {
-                            retain_position(row_id).map_err(|error| capture(&mut failure, error))
+                            let prepare = || {
+                                let (key, payload) = retain_position(row_id)?;
+                                let reservation = slot.stage().map_err(DiscoveryError::Row)?;
+                                Ok((key, (reservation, payload)))
+                            };
+                            prepare().map_err(|error| capture(&mut failure, error))
                         })
                         .map_err(DiscoveryError::Store)?;
                     match result {
-                        CheckedStepDiscovery::New(..) => Ok(result),
+                        CheckedStepDiscovery::New(id, (reservation, payload)) => {
+                            Ok((reservation, CheckedStepDiscovery::New(id, payload)))
+                        }
                         CheckedStepDiscovery::Existing(_) => Err(key_mismatch()),
                     }
                 })
@@ -373,18 +387,6 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
             }
         }
     }
-}
-
-#[implements("FR-203-AC-14")]
-fn ensure_slot<K, B: ExactKeyBackend<K>, E>(
-    store: &ExactStateStore<K, B>,
-) -> Result<(), DiscoveryError<E>> {
-    if store.backend_len() >= store.max_states() {
-        return Err(DiscoveryError::Store(StoreError::new(
-            StoreErrorCode::Bound,
-        )));
-    }
-    Ok(())
 }
 
 #[implements("FR-1097-AC-8", "FR-203-AC-14")]
