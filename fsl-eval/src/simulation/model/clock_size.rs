@@ -36,7 +36,6 @@ pub(super) fn collection_tag(kind: CollectionKind) -> &'static str {
     }
 }
 
-#[derive(Clone)]
 pub(super) struct SelectedPlace<'a> {
     pub(super) key: &'a NodeKey,
     pub(super) field: &'a CheckedClockField,

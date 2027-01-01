@@ -43,19 +43,28 @@ impl AdmittedRoots {
 }
 
 #[derive(Default)]
-pub(super) struct SubjectPreparation<'a>(Mutex<Option<PreparedSubject<'a>>>);
+pub(super) struct SubjectPreparation(Mutex<Option<PreparedSubject>>);
 
-struct PreparedSubject<'a> {
+enum SubjectOwner {
+    Source(Arc<fsl_semantics::check::SourceCheckedGraph>),
+    Package(Arc<fsl_package_read::BareWorld>),
+}
+
+impl SubjectOwner {
+    fn matches(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Source(left), Self::Source(right)) => Arc::ptr_eq(left, right),
+            (Self::Package(left), Self::Package(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+}
+
+struct PreparedSubject {
     normalized: Arc<Vec<NormalizedModel>>,
-    types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    source: Option<&'a fsl_package::CheckedPackage>,
-    package: Option<&'a filament_contract_model::CheckedPackageV2>,
-    package_world: Option<Arc<fsl_package_read::BareWorld>>,
-    selected_models: &'a [filament_checked::model::domain_package::DomainPackageRef],
-    source_models: &'a [fsl_semantics::model::domain_package::DomainPackage],
-    clock_declarations:
-        Option<&'a fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
-    clock_places: Vec<clock_size::SelectedPlace<'a>>,
+    owner: SubjectOwner,
+    selected_models: Vec<filament_checked::model::domain_package::DomainPackageRef>,
+    clock_places: Vec<filament_exact::NodeKey>,
     initial: Vec<DocumentRef>,
     universes: Vec<PopulationUniverse>,
     observation_limits: ObservationLimits,
@@ -65,45 +74,35 @@ struct PreparedSubject<'a> {
     roots: AdmittedRoots,
 }
 
-impl<'a> SubjectPreparation<'a> {
+impl SubjectPreparation {
     #[implements("FR-125-AC-9", "FR-940-AC-61")]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn get_or_admit(
         &self,
-        request: &ModelSimulationRequest<'a>,
-        input: &ModelCheckInput<'a>,
+        request: &ModelSimulationRequest<'_>,
+        input: &ModelCheckInput<'_>,
         normalized: &Arc<Vec<NormalizedModel>>,
-        clock_places: &[clock_size::SelectedPlace<'a>],
+        clock_places: &[clock_size::SelectedPlace<'_>],
         bounds: &Bounds,
         storage: &StorageBudget,
         admit: impl FnOnce() -> Result<AdmittedRoots, AdmissionFailure>,
     ) -> Result<AdmittedRoots, AdmissionFailure> {
-        let package_world = input
-            .package_owner()
-            .map(|owner| owner.refinement_world_owner());
+        let owner = if let Some(package) = input.package_owner() {
+            SubjectOwner::Package(Arc::clone(package.refinement_world_owner()))
+        } else if let Some(source) = input.reference_source_owner() {
+            SubjectOwner::Source(source.shared_graph())
+        } else {
+            return admit();
+        };
         let mut prepared = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(held) = prepared.as_ref() {
             if Arc::ptr_eq(&held.normalized, normalized)
-                && std::ptr::eq(held.types, input.types)
-                && same_owner(held.source, input.source_package())
-                && same_owner(held.package, input.admitted_package())
-                && same_owner(
-                    held.package_world.as_deref(),
-                    package_world.map(Arc::as_ref),
-                )
-                && std::ptr::eq(held.selected_models, input.model_selections)
-                && std::ptr::eq(held.source_models, input.source_packages)
-                && same_owner(held.clock_declarations, input.clock_declarations)
-                && held.clock_places.len() == clock_places.len()
+                && held.owner.matches(&owner)
+                && held.selected_models == input.model_selections
                 && held
                     .clock_places
                     .iter()
-                    .zip(clock_places)
-                    .all(|(held, place)| {
-                        held.key == place.key
-                            && std::ptr::eq(held.field, place.field)
-                            && held.cell == place.cell
-                    })
+                    .eq(clock_places.iter().map(|place| place.key))
                 && held.initial == request.initial
                 && held.universes == request.universes
                 && held.observation_limits == request.limits.observation
@@ -121,14 +120,9 @@ impl<'a> SubjectPreparation<'a> {
         let roots = admit()?;
         *prepared = Some(PreparedSubject {
             normalized: Arc::clone(normalized),
-            types: input.types,
-            source: input.source_package(),
-            package: input.admitted_package(),
-            package_world: package_world.cloned(),
-            selected_models: input.model_selections,
-            source_models: input.source_packages,
-            clock_declarations: input.clock_declarations,
-            clock_places: clock_places.to_vec(),
+            owner,
+            selected_models: input.model_selections.to_vec(),
+            clock_places: clock_places.iter().map(|place| place.key.clone()).collect(),
             initial: request.initial.clone(),
             universes: request.universes.clone(),
             observation_limits: request.limits.observation,
@@ -138,14 +132,6 @@ impl<'a> SubjectPreparation<'a> {
             roots: roots.copy_admission(),
         });
         Ok(roots)
-    }
-}
-
-fn same_owner<T>(left: Option<&T>, right: Option<&T>) -> bool {
-    match (left, right) {
-        (Some(left), Some(right)) => std::ptr::eq(left, right),
-        (None, None) => true,
-        _ => false,
     }
 }
 

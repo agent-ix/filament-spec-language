@@ -48,7 +48,7 @@ pub(super) struct ClaimExpansions<'a> {
     /// `None` for a set handed to a certificate checker alone.
     engine: Option<Arc<ReaderExpansions>>,
     checker: Arc<ReaderExpansions>,
-    preparation: Option<Arc<super::claim_preparation::SubjectPreparation<'a>>>,
+    preparation: Option<Arc<super::claim_preparation::SubjectPreparation>>,
 }
 
 /// A request's expansions as its certificate checkers hold them: those of
@@ -163,7 +163,7 @@ impl<'a> ClaimExpansions<'a> {
     pub(super) fn preparation(
         &self,
         request: &super::ModelSimulationRequest<'_>,
-    ) -> Option<&super::claim_preparation::SubjectPreparation<'a>> {
+    ) -> Option<&super::claim_preparation::SubjectPreparation> {
         if std::ptr::eq(self.packages, request.packages)
             && std::ptr::eq(self.snapshots, request.snapshots)
         {
