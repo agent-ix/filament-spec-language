@@ -189,7 +189,7 @@ mod tests {
                        temporal Progress using inf over (cell: M::Cell) clock \"model-steps\" \
                        on origin { capture expected: Boolean = true; always holds(cell.ready = expected) }"
                     .to_owned(),
-                initial: json!({"ready": false}),
+                initial: json!({"ready": {"boolean": false}}),
             },
             &[("inf", "filament.temporal.infinite-trace/v1")],
         );
