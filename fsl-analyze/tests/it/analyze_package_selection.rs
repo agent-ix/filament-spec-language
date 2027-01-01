@@ -643,6 +643,47 @@ fn the_claims_of_a_request_expand_each_state_once_for_engines_and_once_for_check
     }
 }
 
+#[trace("FR-125-AC-9", "FR-940-AC-61", "FR-169-AC-20")]
+#[test]
+fn compatible_clauses_reuse_preparation_on_source_and_package_routes() {
+    use fsl_eval::simulation::model::take_preparation_counts;
+
+    let body = format!(
+        "{}{}",
+        bounded(),
+        clause("NotFour", "", "always holds(c.value < 4)")
+    );
+    for package in [false, true] {
+        for checked in [false, true] {
+            let run_of = |names: &[&str]| {
+                let ws = Workspace::new(&format!("prepare-{package}-{checked}-{}", names.len()));
+                let items = names.iter().map(|claim| json!({"claim": claim})).collect();
+                let mut members = request_members(Some(items));
+                if checked {
+                    members["evidence"] = json!("checked");
+                }
+                let path = crate::analyze_cli_support::counter_request_with(
+                    &ws, &body, members.clone(),
+                );
+                let package_members = package.then(|| package_selection(&ws, &members).0);
+                let _ = take_preparation_counts();
+                let run = match package_members {
+                    Some(members) => analyze_members(&ws, "package-preparation.json", &members),
+                    None => analyze(&path),
+                };
+                for position in 0..names.len() {
+                    assert_eq!(label(&run.item(position)), "proved", "{}", run.document());
+                }
+                take_preparation_counts()
+            };
+            let single = run_of(&["Bounded"]);
+            let many = run_of(&["Bounded", "NotFour"]);
+            eprintln!("package={package} checked={checked} single={single:?} many={many:?}");
+            assert!(many.root_sets_reused > single.root_sets_reused);
+        }
+    }
+}
+
 /// FR-940-AC-11: the four state-graph claims, one of each form, with an
 /// `always possible` claim written without `from`.
 fn state_graph_claims() -> &'static str {
