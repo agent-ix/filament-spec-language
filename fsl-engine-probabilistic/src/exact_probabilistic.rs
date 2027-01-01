@@ -289,6 +289,7 @@ pub use finite_horizon::{
 #[doc(hidden)]
 pub use finite_horizon::{
     build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
+    select_tight_measure_activation,
 };
 pub use finite_horizon::{decide_bounded_event_observing_sparse_work, stationary_bounded_roots};
 

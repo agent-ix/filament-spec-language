@@ -10,14 +10,14 @@ use filament_exact::{Integer, IntegerArithmetic, Rational, StorageBox, StorageLe
 use super::item::{is_negative, is_positive, Fail, ItemExec};
 use super::rows::{Evaluation, RowsError};
 use super::unbounded::{
-    maximal_end_components_from, policy_iteration, Choice, Dense, Graph, PolicyBudget,
+    choice_value, maximal_end_components_from, policy_iteration, Choice, Dense, Graph, PolicyBudget,
     UnboundedError, UnboundedObjective,
 };
 use super::{
     ExactProbLimits, MonitorVerdict, ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind,
 };
 use filament_checked::model::probabilistic::Bound;
-use fsl_eval::probabilistic::MonitorState;
+use fsl_eval::probabilistic::{Accumulator, MonitorState};
 use ix_trace_rs::implements;
 
 mod stationary;
@@ -1502,6 +1502,81 @@ pub fn decide_measure_exact(
     })
 }
 
+/// Search every attaining action's positive support from `initial`. When it
+/// reaches an activation, select the tight actions on that path for replay.
+/// Other states retain their exact maximizing choices.
+#[implements("FR-201-AC-5", "FR-203-AC-42", "FR-1043-AC-3")]
+pub fn select_tight_measure_activation(
+    product: &ProbProduct,
+    initial: ProbStateId,
+    terminal: &[Option<Q>],
+    values: &[Q],
+    policy: &mut [Option<usize>],
+    item: &ItemExec<'_>,
+) -> Result<bool, FhError> {
+    let count = product.states.len();
+    if terminal.len() != count
+        || values.len() != count
+        || policy.len() != count
+        || initial.index() >= count
+    {
+        return Err(FhError::InvalidState);
+    }
+    let _lease = reserve(
+        item,
+        count.saturating_mul(
+            std::mem::size_of::<Option<(ProbStateId, usize)>>() + std::mem::size_of::<ProbStateId>(),
+        ),
+    )?;
+    let mut parents = vec![None; count];
+    let mut pending = VecDeque::with_capacity(count);
+    parents[initial.index()] = Some((initial, 0));
+    pending.push_back(initial);
+    while let Some(mut state) = pending.pop_front() {
+        item.poll()?;
+        let index = state.index();
+        if matches!(
+            product.states[index].accumulator,
+            Some(
+                Accumulator::Steps {
+                    activated: true, ..
+                } | Accumulator::Reward {
+                    activated: true, ..
+                }
+            )
+        ) {
+            while state != initial {
+                item.poll()?;
+                let (source, choice) = parents[state.index()].ok_or(FhError::InvalidState)?;
+                policy[source.index()] = Some(choice);
+                state = source;
+            }
+            return Ok(true);
+        }
+        if terminal[index].is_some() {
+            continue;
+        }
+        for (action, edges) in grouped_actions(product, state, item)?.into_iter().enumerate() {
+            item.poll()?;
+            let choice = Choice { edges };
+            if choice_value(&choice, values, item).map_err(policy_failure)? != values[index] {
+                continue;
+            }
+            for edge in choice.edges {
+                item.poll()?;
+                let parent = parents
+                    .get_mut(edge.to.index())
+                    .ok_or(FhError::InvalidState)?;
+                if parent.is_none() && is_positive(&edge.probability) {
+                    *parent = Some((state, action));
+                    pending.push_back(edge.to);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[implements("FR-197-AC-4", "FR-203-AC-23", "FR-203-AC-42")]
 fn induction(
     product: &ProbProduct,
@@ -1834,7 +1909,23 @@ fn topological_order(
     Ok((order, lease))
 }
 
+#[implements("FR-197-AC-4")]
 fn action_groups<'p>(
+    product: &'p ProbProduct,
+    state: ProbStateId,
+    item: &ItemExec<'_>,
+) -> Result<Vec<Vec<&'p ProbEdge>>, FhError> {
+    let groups = grouped_actions(product, state, item)?;
+    if product.kind == ProductKind::Mdp {
+        for group in &groups {
+            validate_probability_mass(group, item)?;
+        }
+    }
+    Ok(groups)
+}
+
+#[implements("FR-197-AC-4", "FR-201-AC-5")]
+fn grouped_actions<'p>(
     product: &'p ProbProduct,
     state: ProbStateId,
     item: &ItemExec<'_>,
@@ -1858,7 +1949,7 @@ fn action_groups<'p>(
             Ok(vec![group])
         };
     }
-    let mut groups: Vec<(ProductAction, Vec<&ProbEdge>)> = Vec::new();
+    let mut groups: Vec<(&ProductAction, Vec<&ProbEdge>)> = Vec::new();
     for edge in edges {
         item.poll()?;
         if is_negative(&edge.probability) {
@@ -1874,11 +1965,8 @@ fn action_groups<'p>(
         }
         match matching.and_then(|index| groups.get_mut(index)) {
             Some((_, group)) => group.push(edge),
-            None => groups.push((edge.choice.clone(), vec![edge])),
+            None => groups.push((&edge.choice, vec![edge])),
         }
-    }
-    for (_, group) in &groups {
-        validate_probability_mass(group, item)?;
     }
     Ok(groups.into_iter().map(|(_, edges)| edges).collect())
 }

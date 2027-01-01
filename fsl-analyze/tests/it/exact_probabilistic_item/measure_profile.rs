@@ -23,6 +23,99 @@ fn claim(name: &str, scheduler: &str, body: &str) -> String {
 fn steps() -> &'static str {
     "steps from holds(true) until holds(m.delivered) within 4"
 }
+
+fn strict_zero_choice(losing_weight: u32) -> prob_world::Model {
+    let operation = |name, parameters| prob_world::Operation {
+        name,
+        parameters,
+        modifies: vec!["phase"],
+        deletes: false,
+    };
+    prob_world::Model {
+        package: "test/quantile-choice",
+        object: "Msg",
+        population: "msgs",
+        key: "m",
+        integers: vec![("Phase", 0, 2)],
+        fields: vec![("phase", "ix://test/quantile-choice/Phase".into())],
+        operations: vec![
+            operation("a_skip", Vec::new()),
+            operation("z_go", Vec::new()),
+            operation("finish", vec![("won", prob_world::BOOLEAN.into())]),
+        ],
+        body: format!(
+            "pre Skip using v on M::Msg::a_skip {{ self.phase = 0 }}\n\
+             post Skipped using v on M::Msg::a_skip {{ self.phase = 0 }}\n\
+             pre Go using v on M::Msg::z_go {{ self.phase = 0 }}\n\
+             post Gone using v on M::Msg::z_go {{ self.phase = 1 }}\n\
+             pre Finish using v on M::Msg::finish {{ self.phase = 1 }}\n\
+             post Finished using v on M::Msg::finish {{ (won and self.phase = 2) or (not won and self.phase = 1) }}\n\
+             random Msg::finish(won) ~ {{ true:1, false:{losing_weight} }};\n\
+             reward cost on Msg::a_skip = 0;\n\
+             reward cost on Msg::z_go = 0;\n\
+             reward cost on Msg::finish = 2;\n{}{}",
+            claim(
+                "Steps",
+                "every scheduler",
+                "quantile 0.5 of (steps from holds(m.phase = 1) until holds(m.phase = 2) within 2) >= 2",
+            ),
+            claim(
+                "Reward",
+                "every scheduler",
+                "quantile 0.5 of (accumulate cost from holds(m.phase = 1) until holds(m.phase = 2) within 2) >= 3",
+            ),
+        ),
+        initial: json!({"phase": {"integer": "0"}}),
+    }
+}
+
+#[trace("FR-201-AC-5", "FR-203-AC-42", "FR-1043-AC-3")]
+#[test]
+fn ordinary_strict_zero_quantiles_inspect_all_tight_actions() {
+    for (losing_weight, activates_tightly) in [(3, false), (1, true)] {
+        let world = World::new(&strict_zero_choice(losing_weight));
+        for claim in ["Steps", "Reward"] {
+            let mut request = world.request(claim, ModelCheckLimits::default());
+            request.limits.document.bytes = 1;
+            let ordinary = settle_request_with_evidence(request, EvidenceMode::Off);
+            let checked = settle(&world, claim, ModelCheckLimits::default());
+            let ordinary = ordinary.terminal().expect("the ordinary quantile settles");
+            assert!(ordinary.exact_certificate_document().is_none());
+            if activates_tightly {
+                assert!(
+                    matches!(ordinary.value().native_value(), TerminalValue::Refuted),
+                    "the activating action ties with skip: {claim}: {ordinary:?}"
+                );
+                assert!(matches!(
+                    checked.terminal().unwrap().value().native_value(),
+                    TerminalValue::Refuted
+                ));
+                let witness = checked.probabilistic_counterexample.as_ref().unwrap();
+                assert_eq!(witness.mass(), Some(&ratio(1, 2)));
+            } else {
+                let TerminalValue::Proved {
+                    basis: basis @ ProofBasis::ExactValue { value, .. },
+                    certification: Certification::Uncertified,
+                } = ordinary.value().native_value()
+                else {
+                    panic!("only inactive choices are tight: {claim}: {ordinary:?}");
+                };
+                let checked = checked.terminal().unwrap();
+                let TerminalValue::Proved {
+                    basis: checked_basis,
+                    certification: Certification::Certified,
+                } = checked.value().native_value()
+                else {
+                    panic!("the independent checker must accept {claim}: {checked:?}");
+                };
+                assert_eq!(value.value(), &ratio(0, 1));
+                assert_eq!(basis, checked_basis);
+                assert!(checked.exact_certificate_document().is_some());
+            }
+        }
+    }
+}
+
 fn proof(world: &World, name: &str, expected: Rational) -> Value {
     let record = settle(world, name, ModelCheckLimits::default());
     let terminal = record

@@ -2783,7 +2783,8 @@ impl Drop for SolveScope {
     }
 }
 
-fn choice_value(
+#[implements("FR-198-AC-2", "FR-201-AC-5")]
+pub(super) fn choice_value(
     choice: &Choice<'_>,
     values: &[Q],
     item: &ItemExec<'_>,

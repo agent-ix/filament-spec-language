@@ -5,7 +5,8 @@ use super::measure_document::{
 };
 use super::*;
 use crate::exact_probabilistic::{
-    backward_induction, decide_measure_exact, Dyadic, FhError, FhObjective,
+    backward_induction, decide_measure_exact, select_tight_measure_activation, Dyadic, FhError,
+    FhObjective,
 };
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::temporal::TemporalProfile;
@@ -29,6 +30,7 @@ use ix_trace_rs::implements;
 #[implements("FR-920-AC-13")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[implements("FR-201-AC-5", "FR-1043-AC-3")]
 pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -186,9 +188,9 @@ pub(super) fn run<'item>(
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     };
-    let ordinary_untimed = !exec.evidence_mode().is_checked()
-        && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
-            == Some(TemporalProfile::EventPositionFalseExtension);
+    let untimed = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+        == Some(TemporalProfile::EventPositionFalseExtension);
+    let ordinary_untimed = !exec.evidence_mode().is_checked() && untimed;
     let ordinary_complete = ordinary_untimed && lower_product.is_none();
     let steps_or_reward_quantile = matches!(
         claim.form(),
@@ -480,7 +482,7 @@ pub(super) fn run<'item>(
         .into_iter()
         .take(product.states.len())
         .collect::<Vec<_>>();
-    let policy = policy
+    let mut policy = policy
         .into_iter()
         .take(product.states.len())
         .collect::<Vec<_>>();
@@ -524,6 +526,46 @@ pub(super) fn run<'item>(
         };
     }
     let ordinary_exact = ordinary_complete && interval.is_none();
+    let tight_activation = if untimed
+        && lower_product.is_none()
+        && interval.is_none()
+        && steps_or_reward_quantile
+        && kind == MeasurePayoffKind::Shifted
+        && matches!(optimization, ProbabilityObjective::Maximum)
+        && matches!(
+            claim.form(),
+            ProbForm::Quantile {
+                threshold: Bound::AtLeast(_), ..
+            }
+        )
+        && claim.fairness().is_empty()
+        && product.initial.len() == 1
+        && values
+            .get(initial.index())
+            .is_some_and(|value| value.is_zero())
+        && tamper.is_none()
+    {
+        match select_tight_measure_activation(
+            &product,
+            initial,
+            &lower_terminal,
+            &values,
+            &mut policy,
+            exec,
+        ) {
+            Ok(activates) => Some(activates),
+            Err(error) => {
+                return document_failure_at_claim(
+                    induction_failure(error, cancel),
+                    subject,
+                    claim,
+                    exec,
+                );
+            }
+        }
+    } else {
+        None
+    };
     if ordinary_complete && claim.fairness().is_empty() {
         if let Some((lower, upper, precision_bits)) = &interval {
             let basis = ordinary_measure_interval_basis(
@@ -590,7 +632,7 @@ pub(super) fn run<'item>(
             Err(report) => return *report,
         };
         let holds = match threshold {
-            Bound::AtLeast(_) => ordering.is_lt(),
+            Bound::AtLeast(_) => ordering.is_lt() || tight_activation == Some(false),
             Bound::AtMost(_) => !ordering.is_lt(),
         };
         if holds {
@@ -665,10 +707,24 @@ pub(super) fn run<'item>(
             }
         }
     }
-    let checker = match check_subject(&simulation, exec) {
-        Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::admission(error), subject, exec),
-        None => return broken(),
+    let native_tight_refutation =
+        ordinary_exact && tight_activation == Some(true) && tamper_witness.is_none();
+    let checker = if native_tight_refutation {
+        None
+    } else {
+        match check_subject(&simulation, exec) {
+            Some(Ok(checker)) => Some(checker),
+            Some(Err(error)) => return build_refusal(ProductRefusal::admission(error), subject, exec),
+            None => return broken(),
+        }
+    };
+    let key_limits = if native_tight_refutation {
+        ProbabilityDocumentLimits {
+            bytes: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+            ..document_limits
+        }
+    } else {
+        document_limits
     };
     for state in &mut product.states {
         let Some(control) = state.monitor else {
@@ -712,14 +768,48 @@ pub(super) fn run<'item>(
             sums,
             pending.as_deref(),
             reward.as_ref(),
-            document_limits,
+            key_limits,
             exec,
         ) {
             Ok(key) => key,
+            Err(ProbabilityDocumentError::Limit {
+                limit: fsl_replay::ProbabilityDocumentLimit::Bytes,
+                bound,
+                ..
+            }) if native_tight_refutation => {
+                return settled(
+                    ExactProbBuildIssue::Limit {
+                        limit: ModelCheckLimit::IdentityInputBytes,
+                        value: bound,
+                    },
+                    subject,
+                    exec,
+                );
+            }
             Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
         state.certificate_state = Some(key);
     }
+    let Some(checker) = checker else {
+        return refute(
+            &system,
+            None,
+            claim,
+            &product,
+            RefutationContext {
+                policy: &policy,
+                initial,
+                binding: reference,
+                limits: &limits,
+                cancel,
+                subject,
+                tamper: None,
+                storage,
+            },
+            exec,
+            accounting,
+        );
+    };
     let rows =
         |values: &[crate::exact_probabilistic::Q]| -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
             let mut rows = product
@@ -968,7 +1058,7 @@ pub(super) fn run<'item>(
         }
         return refute(
             &system,
-            &checker,
+            Some(&checker),
             claim,
             &product,
             RefutationContext {
@@ -1514,10 +1604,10 @@ struct RefutationContext<'a> {
     storage: u64,
 }
 
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FR-203-AC-42", "FR-1043-AC-3")]
 fn refute<'item>(
     system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
+    checker: Option<&ProbabilityCheckSubject<'_>>,
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     context: RefutationContext<'_>,
@@ -1746,7 +1836,7 @@ fn refute<'item>(
     replay_produced_witness(
         ReplayProducedWitness {
             system,
-            checker: Some(checker),
+            checker,
             claim,
             product,
             produced,
