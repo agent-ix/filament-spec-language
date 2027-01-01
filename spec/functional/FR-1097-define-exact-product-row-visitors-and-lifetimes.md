@@ -55,7 +55,7 @@ consumer-specific identity below when applicable:
 | --- | --- |
 | Safety over a bounded horizon | Property/monitor state, ordered binding identity, horizon position, and any progress or terminal-completion state that affects the next observation. |
 | Property, binding, and fairness | Property-machine state, full ordered binding tuple, fairness obligations and their current satisfaction/acceptance state. |
-| Refinement | Concrete and abstract state references, refinement history, alignment/mapping identity, and the ordered hidden candidate set with occurrence identity. |
+| Refinement | Concrete and abstract state references, refinement history, alignment/mapping identity, and the canonically state-key-sorted hidden candidate set. Incoming candidate occurrences remain ordered edge provenance. |
 | Protocol | Full protocol configuration, participant and slot identities, and the protocol-step position, including steps that do not advance the counted model horizon. |
 | Hyperproperty | Ordered trace tuple, alias partition, each per-trace property state, the full joint property-machine state, quantified witness-set configuration, and the alignment/observation position. |
 
@@ -553,6 +553,22 @@ stutter decisions, and `classify` for terminal observations and acceptance
 conditions when their mathematics requires those readings. These operations
 SHALL preserve duplicate edges and the complete context owner.
 
+For a refinement position, the complete typed remainder SHALL retain every
+future-relevant component alongside its ordered concrete-row tuple: the
+abstract row or canonically state-key-sorted hidden abstract candidate set,
+refinement history values, mapping/alignment identity, and enabled protocol
+configuration when the concrete subject is a protocol. Candidate visitation
+SHALL preserve the refinement's canonical order. Equal visible concrete and
+abstract rows with different history, mapping context, candidate keys, or
+protocol configuration SHALL remain different positions. Candidate step
+occurrences are ordered edge payloads, not additional identity for an equal
+candidate set. Product identity SHALL NOT substitute an abstract row's local
+ordinal for its owner-issued identity.
+FR-142's first bad mapped step, initial coverage, stutter rule and FR-143's
+fairness obligations remain authoritative; complete raw model enabledness
+precedes product filtering, terminal stutter is emitted before parent close,
+and SCC/lasso readers see only the closed ordered edge range.
+
 When a checked protocol product supplies a bounded-profile lasso, its C5
 producer SHALL provide an opaque `CompleteLoopObservation<'a, Request, Edge>`
 bound to the original checked request and exact nonempty ordered loop,
@@ -721,6 +737,7 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-18 | Two identical admitted roots exceed the least transition cap that admits the corresponding one-root realizability fixture. With sufficient budget, they double its play count, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
 | FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration and inspection |
 | FR-1097-AC-20 | The history diagnostic cutover preserves recurrence classifications on the FR-226 concrete-label and queue-cycle controls, including a queue-local match whose observable labels differ. | Test |
+| FR-1097-AC-21 | Refinement product identity retains the ordered concrete/abstract row tuple, history, mapping/alignment identity, canonically state-key-sorted hidden candidate keys, and enabled protocol configuration where applicable. With equal visible rows, changing only history, candidate keys, or mapping identity yields a distinct shared typed position; permuting the same candidate set preserves identity, and repeating the same complete tuple yields the same identity. | Shared `Position` identity control and Test (TC-547) |
 
 ## Dependencies
 

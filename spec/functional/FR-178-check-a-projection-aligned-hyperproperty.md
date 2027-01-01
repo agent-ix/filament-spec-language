@@ -150,7 +150,18 @@ clause is proved.
 
 ## Shared runtime
 
-An aligned product SHALL retain each copy’s projection position, pending movement and alignment obligations. Equal current rows alone cannot establish alignment. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+An aligned product SHALL retain each copy’s projection position, pending
+movement, and current alignment obligations in its complete identity. Equal
+current rows alone cannot establish alignment. Reordering distinct trace
+components or changing a pending move or obligation changes position identity.
+Skipped/visible marks and each trace’s own stem/loop split belong to retained
+edge and lasso provenance, not an unbounded sequence in product identity; a
+repeated skipped self-loop therefore cannot create a fresh key solely by
+extending history. A shared joint loop position does not imply equal component
+loop positions. The shared C5 identity control
+`qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` exercises
+ordered tuple, pending movement, and obligation distinctions. See
+[FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
 
 ## Acceptance Criteria
 
@@ -165,6 +176,8 @@ An aligned product SHALL retain each copy’s projection position, pending movem
 | FR-178-AC-7 | AC-1's `align skip` clause with the added `match` conjunct `false`, which no joint visible step satisfies, returns `Holds{Exhaustive}` and never `Undecided(VacuousMatch)`. | Test (TC-603) |
 | FR-178-AC-8 | Over idle starts with the body `always holds(v.l @ a = 0)` and AC-5's `match` conjunct, `step(1)` rejects and `step(0)` is the visible move on which the conjunct has no value; `step(0)` is canonically first, so the item returns the `Undefined` counterexample. Over idle starts with `l = 1`, the body `always holds(v.l @ a = 1)` and a `match` conjunct with no value where `a`'s input is 1, `step(0)` rejects and is canonically first, so the item returns the `Projected` counterexample. | Test (TC-603) |
 | FR-178-AC-9 | AC-5's request with both runs starting mid-operation, `(1, 0, true)`, returns an `Undefined` counterexample whose unmarked paths each hold a skipped `mix` and the visible `step(0)`, with `trace_position` and the evaluation position 1, the number of visible steps, not the moves that reach it. | Test (TC-603) |
+| FR-178-AC-10 | The shared product identity distinguishes reordered component rows and different current pending-move/alignment-obligation states, while a repeated skipped self-loop with no change to those finite states reuses the same position key. | Test (TC-603) |
+| FR-178-AC-11 | One producer parent expansion emits two checked skipped-step occurrences to the same projected target. Both remain in the closed range in producer order, while the equal finite successor components reuse the same product key. | Test (TC-603) |
 
 ## Dependencies
 

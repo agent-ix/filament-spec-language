@@ -12,7 +12,7 @@ relationships:
 
 Verify HP-6 against lockstep on ADR-023 §13's vault, a projected counterexample from a mid-operation start and from idle starts, three-valued prefix evaluation, move counting, determinism, the absence of vacuity and the ranking of rejecting and undefined states.
 
-Scope: FR-178-AC-1 to FR-178-AC-9.
+Scope: FR-178-AC-1 to FR-178-AC-11.
 
 ## Test Procedure
 
@@ -26,6 +26,8 @@ Fixtures: §13's vault with `busy` and `mix`, and its leaky variant, each starte
 6. Step 1's `align skip` clause with the added `match` conjunct `false`.
 7. FR-178-AC-8's two requests, in which a rejecting state and an undefined `match` conjunct lie at one depth.
 8. FR-178-AC-5's request with both runs starting mid-operation.
+9. `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder`: independently change ordered trace tuples, alias partition, per-trace and joint property state, a witness set including the empty set, a witness member's automaton state, and current pending-move/alignment-obligation state. Keep the other components fixed for each mutation.
+10. During one producer parent expansion, emit two checked skip-eligible occurrences to the same projected target. Keep projected position, pending movement, and alignment obligations unchanged across both targets. Compare their shared typed successor keys and inspect the closed edge range for both skipped marks in producer order.
 
 Tag the tests `#[trace("TC-603", "FR-178-AC-n")]`.
 
@@ -39,3 +41,5 @@ Tag the tests `#[trace("TC-603", "FR-178-AC-n")]`.
 - Step 6: `Holds{Exhaustive}`, never `Undecided(VacuousMatch)`.
 - Step 7: the `Undefined` counterexample; the `Projected` counterexample.
 - Step 8: an unmarked `Undefined` counterexample whose paths each hold a skipped `mix` and `step(0)`, at position 1.
+- Step 9: each changed typed identity component produces a distinct shared position, including the empty witness-set case; unchanged complete components compare equal.
+- Step 10: both successors reuse the same typed product key; the closed range contains two ordered skipped occurrences from one parent expansion.
