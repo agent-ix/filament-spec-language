@@ -48,6 +48,12 @@ mod finite_replay;
 pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 pub use domain::{finite_record_domain, FiniteRecordDomain};
+mod finite_domains;
+pub use finite_domains::{
+    FiniteActionRef, FiniteChoiceDomainsRef, FiniteDomainRanks, FiniteDomainRef,
+    FiniteDomainUnavailable, FiniteDomainsRef, FinitePopulationRef, FiniteTypeRef,
+    FiniteValueDomain, FiniteValueRanks,
+};
 pub(crate) mod encode;
 pub use encode::bounded::{NativeKeyProjection, NativePostKeyOutcome};
 #[cfg(test)]
