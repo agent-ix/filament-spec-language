@@ -8,15 +8,17 @@ use num_bigint::BigInt;
 
 use super::*;
 
-/// FR-239-AC-16: coverage is directional. A candidate that covers a retained
-/// zone is not itself covered unless the retained zone covers the candidate.
-#[trace("FR-239-AC-16")]
+/// FR-239-AC-18: a candidate that only covers a retained zone is not subsumed.
+#[trace("FR-239-AC-18")]
 #[test]
 fn an_asymmetric_candidate_is_not_subsumed_by_the_reverse_coverage_relation() {
     let world = crate::timed_world::world(
-        &crate::timed_world::document(&["x", "y"], &[]),
+        &crate::timed_world::document(&["x"], &[]),
         "profile tt = \"filament.temporal.timed/v1\";\n",
-        crate::timed_world::DENSE,
+        &format!(
+            "{}time invariant Bound when {{ true }} {{ self.x <= 2 ms }}\n",
+            crate::timed_world::DENSE
+        ),
     );
     let system = world.system();
     let setup = crate::zone_check::test_exec::bounds(Cancel::new());
@@ -26,7 +28,7 @@ fn an_asymmetric_candidate_is_not_subsumed_by_the_reverse_coverage_relation() {
     let mut ctx = crate::zone_check::test_exec::context(&bounds);
     let mut run = Run::new(
         &timed,
-        Judged::StateGraph,
+        Judged::SourceClosure,
         None,
         &[],
         ZoneCheckLimits::default(),
@@ -38,48 +40,23 @@ fn an_asymmetric_candidate_is_not_subsumed_by_the_reverse_coverage_relation() {
         panic!("one initial state")
     };
 
-    let point = |x: i64, y: i64| {
-        let mut zone = Dbm::zero(3);
+    let point = |x: i64| {
+        let mut zone = Dbm::zero(2);
         zone.up();
-        for (clock, value) in [(1, x), (2, y)] {
-            zone.constrain(clock, 0, Bound::le(BigInt::from(value)))
-                .expect("an upper clock bound");
-            zone.constrain(0, clock, Bound::le(BigInt::from(-value)))
-                .expect("a lower clock bound");
-        }
+        zone.constrain(1, 0, Bound::le(BigInt::from(x)))
+            .expect("an upper clock bound");
+        zone.constrain(0, 1, Bound::le(BigInt::from(-x)))
+            .expect("a lower clock bound");
         zone
     };
-    let mut pair = None;
-    for retained_x in 0..=8 {
-        for retained_y in 0..=8 {
-            let retained = point(retained_x, retained_y);
-            for candidate_x in 0..=8 {
-                for candidate_y in 0..=8 {
-                    let candidate = point(candidate_x, candidate_y);
-                    let candidate_is_covered_by_retained = candidate
-                        .alu_covered_by(&retained, &run.lower, &run.upper)
-                        .expect("matching dimensions");
-                    let retained_is_covered_by_candidate = retained
-                        .alu_covered_by(&candidate, &run.lower, &run.upper)
-                        .expect("matching dimensions");
-                    if retained_is_covered_by_candidate && !candidate_is_covered_by_retained {
-                        pair = Some((retained.clone(), candidate));
-                        break;
-                    }
-                }
-                if pair.is_some() {
-                    break;
-                }
-            }
-            if pair.is_some() {
-                break;
-            }
-        }
-        if pair.is_some() {
-            break;
-        }
-    }
-    let (retained, candidate) = pair.expect("the aLU relation has an asymmetric pair");
+    let retained = point(1);
+    let candidate = point(0);
+    assert!(retained
+        .alu_covered_by(&candidate, &run.lower, &run.upper)
+        .expect("matching dimensions"));
+    assert!(!candidate
+        .alu_covered_by(&retained, &run.lower, &run.upper)
+        .expect("matching dimensions"));
     assert!(matches!(
         run.insert_at(state.clone(), 0, retained, Some(0), None),
         Ok(Inserted::New(0))
