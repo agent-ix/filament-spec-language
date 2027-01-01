@@ -57,12 +57,16 @@ impl Bits {
 
 #[derive(Default)]
 struct Action {
-    binding: (usize, usize, usize),
     guard: Bits,
     predicates: Vec<BoundGuard>,
     write: Bits,
     copies: Vec<FieldCopy>,
     arithmetic: Option<PreparedArithmeticEffect>,
+}
+
+struct ActionSlot {
+    binding: (usize, usize, usize),
+    effect: Option<Action>,
 }
 
 // The arms share the action's checked binding and original label. Each arm
@@ -161,10 +165,11 @@ struct FieldCopy {
 struct Plan<'a> {
     model: &'a PreparedNativeModel,
     root: u64,
-    actions: Vec<Action>,
+    actions: Vec<ActionSlot>,
     labels: Vec<NativeScalarAction>,
-    invariant: usize,
+    invariant: Option<usize>,
     locals: Vec<Vec<u128>>,
+    complete: bool,
     shift: u32,
     bits: u32,
 }
@@ -176,14 +181,15 @@ impl NativeScalarPlan for Plan<'_> {
     }
 
     fn scalar_key(&self, row: u64) -> u64 {
-        if self.locals.len() == 1 {
+        let receivers = self.model.ir.layout.objects.len() as u32;
+        if receivers == 1 {
             return row >> self.shift;
         }
         // Constant membership and tag bits separate equal-width field runs.
-        let width = self.bits / self.locals.len() as u32;
+        let width = self.bits / receivers;
         let mask = (1_u64 << width) - 1;
         let mut key = 0;
-        for slot in 0..self.locals.len() as u32 {
+        for slot in 0..receivers {
             let offset = self.shift + slot * (self.shift + width);
             key |= ((row.checked_shr(offset).unwrap_or(0)) & mask) << (slot * width);
         }
@@ -207,12 +213,13 @@ impl NativeScalarPlan for Plan<'_> {
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
+        let invariant = self.invariant?;
         let bytes = state.to_le_bytes();
         for (receiver, locals) in self.locals.iter().enumerate() {
             if !self
                 .model
                 .clauses
-                .evaluate(self.invariant, &bytes, &bytes, locals, receiver as u64)
+                .evaluate(invariant, &bytes, &bytes, locals, receiver as u64)
                 .ok()?
             {
                 return Some(false);
@@ -238,7 +245,7 @@ impl NativeScalarPlan for Plan<'_> {
     fn retained_fused_bytes(&self) -> Option<u64> {
         let mut bytes = std::mem::size_of_val(self);
         add_table_bytes(&mut bytes, &self.actions)?;
-        for action in &self.actions {
+        for action in self.actions.iter().filter_map(|slot| slot.effect.as_ref()) {
             if let Some(effect) = &action.arithmetic {
                 effect.add_retained_bytes(&mut bytes)?;
             }
@@ -262,6 +269,12 @@ impl NativeScalarPlan for Plan<'_> {
 
 #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
 impl NativeScalarPositionExecutor for Plan<'_> {
+    fn supports_position(&self, index: u32) -> bool {
+        self.actions
+            .get(index as usize)
+            .is_some_and(|slot| slot.effect.is_some())
+    }
+
     fn execute_position(
         &self,
         index: u32,
@@ -575,13 +588,15 @@ fn pure_predicate_with_operation(
         Expr::Literal(NativeLiteral::EnumMember(rank)) => matches!(&node.domain,
             Domain::Enumeration { variants, .. } if (rank as usize) < variants.len()),
         Expr::Pre(_) => phase == NativeObservation::Post,
-        Expr::Literal(NativeLiteral::Integer(_) | NativeLiteral::Boolean(_))
-        | Expr::IntegerIdentity(_)
-        | Expr::IntegerAdd(..)
+        // The ordinary cursor can keep arithmetic preconditions exact until
+        // this compiler proves their demanded intermediates total.
+        Expr::IntegerAdd(..)
         | Expr::IntegerSubtract(..)
         | Expr::IntegerModulo(..)
         | Expr::IntegerMultiply(..)
-        | Expr::IntegerQuotient(..)
+        | Expr::IntegerQuotient(..) => phase != NativeObservation::Pre,
+        Expr::Literal(NativeLiteral::Integer(_) | NativeLiteral::Boolean(_))
+        | Expr::IntegerIdentity(_)
         | Expr::And(..)
         | Expr::Or(..)
         | Expr::Not(_)
@@ -602,7 +617,7 @@ struct Shape {
     largest: u64,
 }
 
-fn shape(model: &PreparedNativeModel, root: u64, property: &NativeClause) -> Option<Shape> {
+fn shape(model: &PreparedNativeModel, root: u64) -> Option<Shape> {
     let ir = &model.ir;
     if !ir.homogeneous_scalar_receivers() {
         return None;
@@ -611,11 +626,7 @@ fn shape(model: &PreparedNativeModel, root: u64, property: &NativeClause) -> Opt
     let [variant] = object.variants.as_slice() else {
         return None;
     };
-    if !pure_predicate(property, NativeObservation::Current)
-        || object.presence_bit != 0
-        || object.variant_bit != 1
-        || variant.effective.is_none()
-    {
+    if object.presence_bit != 0 || object.variant_bit != 1 || variant.effective.is_none() {
         return None;
     }
     let shift = object
@@ -624,8 +635,6 @@ fn shape(model: &PreparedNativeModel, root: u64, property: &NativeClause) -> Opt
     let mut end = 0usize;
     if ir.layout.bit_len > 64
         || root & (1u64.checked_shl(object.presence_bit.try_into().ok()?)?) == 0
-        || (variant.declaration != property.locus.declaration
-            && !variant.conforms_to.contains(&property.locus.declaration))
     {
         return None;
     }
@@ -690,19 +699,6 @@ fn shape(model: &PreparedNativeModel, root: u64, property: &NativeClause) -> Opt
         return None;
     }
     u32::try_from(ir.operations.len().checked_mul(ir.layout.objects.len())?).ok()?;
-    if ir.layout.objects.len() > 1
-        && ir.operations.iter().flat_map(|op| &op.frame).any(|frame| {
-            matches!(
-                frame,
-                NativeFrameAction::WriteField {
-                    object: NativeFrameObject::Fixed(_),
-                    ..
-                }
-            )
-        })
-    {
-        return None;
-    }
     Some(Shape {
         shift: shift as u32,
         bits: (end - shift * ir.layout.objects.len()) as u32,
@@ -1200,6 +1196,29 @@ fn lower_arithmetic_operation(
     Ok(Some(PreparedArithmeticEffect { arms }))
 }
 
+fn lower_site(
+    op: &NativeOperation,
+    fields: &[NativeFieldLayout],
+    pending: &mut Vec<usize>,
+    ranks: &[u128],
+    frame: u64,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Action>, ModelKeyExpansionError> {
+    let action = Action {
+        copies: reserved(fields.len())?,
+        ..Action::default()
+    };
+    if let Some(action) = lower_operation(op, fields, action, pending, ranks, frame) {
+        return Ok(Some(action));
+    }
+    Ok(
+        lower_arithmetic_operation(op, fields, ranks, frame, ctx)?.map(|arithmetic| Action {
+            arithmetic: Some(arithmetic),
+            ..Action::default()
+        }),
+    )
+}
+
 #[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 pub(super) fn prepare<'a>(
     model: &'a PreparedNativeModel,
@@ -1220,7 +1239,7 @@ pub(super) fn prepare<'a>(
     let Some(property) = ir.invariants.get(property_index) else {
         return Ok(None);
     };
-    let Some(shape) = shape(model, root, property) else {
+    let Some(shape) = shape(model, root) else {
         return Ok(None);
     };
     let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
@@ -1273,14 +1292,22 @@ pub(super) fn prepare<'a>(
         let fields = &object.variants[0].fields;
         for (operation, (op, &width)) in ir.operations.iter().zip(&widths).enumerate() {
             ctx.bounds().poll()?;
-            let Some(frame) = frame_mask(op, fields) else {
-                return Ok(None);
-            };
-            if !op.preconditions.iter().all(|clause| {
-                pure_predicate_with_operation(clause, NativeObservation::Pre, Some(op))
-            }) {
-                return Ok(None);
-            }
+            let fixed_receiver = ir.layout.objects.len() > 1
+                && op.frame.iter().any(|action| {
+                    matches!(
+                        action,
+                        NativeFrameAction::WriteField {
+                            object: NativeFrameObject::Fixed(_),
+                            ..
+                        }
+                    )
+                });
+            let frame = frame_mask(op, fields).filter(|_| {
+                !fixed_receiver
+                    && op.preconditions.iter().all(|clause| {
+                        pure_predicate_with_operation(clause, NativeObservation::Pre, Some(op))
+                    })
+            });
             let entries = model
                 .clauses
                 .precondition_indices(operation)
@@ -1298,41 +1325,29 @@ pub(super) fn prepare<'a>(
                     *rank = (remaining % count) as u128;
                     remaining /= count;
                 }
-                let action = Action {
-                    binding: (operation, receiver, tuple),
-                    copies: reserved(fields.len())?,
-                    ..Action::default()
+                let mut effect = match frame {
+                    Some(frame) => lower_site(op, fields, &mut pending, &ranks, frame, ctx)?,
+                    None => None,
                 };
-                let mut action =
-                    match lower_operation(op, fields, action, &mut pending, &ranks, frame) {
-                        Some(action) => action,
-                        None => {
-                            let Some(arithmetic) =
-                                lower_arithmetic_operation(op, fields, &ranks, frame, ctx)?
-                            else {
-                                return Ok(None);
-                            };
-                            Action {
-                                binding: (operation, receiver, tuple),
-                                arithmetic: Some(arithmetic),
-                                ..Action::default()
-                            }
-                        }
-                    };
-                action.predicates = reserved(entries.len())?;
-                for (&entry, clause) in entries.iter().zip(&op.preconditions) {
-                    let receiver = receiver as u64;
-                    let locals = bind_clause_locals(clause, Some(op), &ranks, ir, receiver)
-                        .map_err(binding_error)?;
-                    action.predicates.push(BoundGuard {
-                        entry,
-                        receiver,
-                        locals,
-                    });
+                if let Some(action) = &mut effect {
+                    action.predicates = reserved(entries.len())?;
+                    for (&entry, clause) in entries.iter().zip(&op.preconditions) {
+                        let receiver = receiver as u64;
+                        let locals = bind_clause_locals(clause, Some(op), &ranks, ir, receiver)
+                            .map_err(binding_error)?;
+                        action.predicates.push(BoundGuard {
+                            entry,
+                            receiver,
+                            locals,
+                        });
+                    }
                 }
                 pairs.push((
                     system.native_scalar_bound_action(ir, operation, receiver, &ranks, ctx)?,
-                    action,
+                    ActionSlot {
+                        binding: (operation, receiver, tuple),
+                        effect,
+                    },
                 ));
             }
         }
@@ -1357,17 +1372,30 @@ pub(super) fn prepare<'a>(
         actions.push(action);
     }
 
-    let mut locals = reserved(ir.layout.objects.len())?;
-    for receiver in 0..ir.layout.objects.len() {
-        locals.push(
-            bind_clause_locals(property, None, &[], ir, receiver as u64).map_err(binding_error)?,
-        );
-    }
-    let invariant = *model
-        .clauses
-        .invariant_indices()
-        .get(property_index)
-        .ok_or_else(invalid)?;
+    let variant = &ir.layout.objects[0].variants[0];
+    let legacy_property = pure_predicate(property, NativeObservation::Current)
+        && (variant.declaration == property.locus.declaration
+            || variant.conforms_to.contains(&property.locus.declaration));
+    let mut locals = Vec::new();
+    let invariant = if legacy_property {
+        locals = reserved(ir.layout.objects.len())?;
+        for receiver in 0..ir.layout.objects.len() {
+            locals.push(
+                bind_clause_locals(property, None, &[], ir, receiver as u64)
+                    .map_err(binding_error)?,
+            );
+        }
+        Some(
+            *model
+                .clauses
+                .invariant_indices()
+                .get(property_index)
+                .ok_or_else(invalid)?,
+        )
+    } else {
+        None
+    };
+    let complete = actions.iter().all(|slot| slot.effect.is_some());
     Ok(Some(Box::new(Plan {
         model,
         root,
@@ -1375,6 +1403,7 @@ pub(super) fn prepare<'a>(
         labels,
         invariant,
         locals,
+        complete,
         shift: shape.shift,
         bits: shape.bits,
     })))
