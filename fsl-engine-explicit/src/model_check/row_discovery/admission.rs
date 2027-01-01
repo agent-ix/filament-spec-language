@@ -935,6 +935,7 @@ where
             if let Some(allowance) = parent.allowance {
                 allowance.used = allowance.used.saturating_add(charge);
             }
+            self.physical = Some(row_id);
             return Ok(CheckedStepDiscovery::New(id, output));
         };
         if let Some(error) = projection_failure {
@@ -1137,48 +1138,49 @@ mod typed_step_tests {
             let root = self.root;
             let fingerprint = self.fingerprint;
             let remainder = 7;
-            for is_new in [true, false] {
-                let result = self
-                    .publisher
-                    .discover_product_step(
-                        step,
-                        |_| fingerprint,
-                        |id, row| {
-                            if id == root {
-                                product
-                                    .root_collisions
-                                    .set(product.root_collisions.get() + 1);
+            self.publisher
+                .with_prepared_step(step, ctx, |publisher, ctx| {
+                    for is_new in [true, false] {
+                        let result = publisher.discover_prepared(
+                            |_| fingerprint,
+                            |id, row| {
+                                if id == root {
+                                    product
+                                        .root_collisions
+                                        .set(product.root_collisions.get() + 1);
+                                }
+                                Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
+                            },
+                            ctx,
+                            |id, row| {
+                                assert!(!is_new);
+                                assert_eq!(product.state.get(), Some((id, row, remainder)));
+                                Ok(Commit {
+                                    product,
+                                    new_state: None,
+                                })
+                            },
+                            |_, row, _, _| {
+                                assert!(is_new);
+                                assert!(product.state.get().is_none());
+                                Ok(Commit {
+                                    product,
+                                    new_state: Some((row, remainder)),
+                                })
+                            },
+                        )?;
+                        let (expected, _, _) = product.state.get().unwrap();
+                        match (is_new, result) {
+                            (true, CheckedStepDiscovery::New(id, committed)) => {
+                                assert_eq!((id, committed), (expected, expected));
                             }
-                            Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
-                        },
-                        ctx,
-                        |id, row| {
-                            assert!(!is_new);
-                            assert_eq!(product.state.get(), Some((id, row, remainder)));
-                            Ok(Commit {
-                                product,
-                                new_state: None,
-                            })
-                        },
-                        |_, row, _, _| {
-                            assert!(is_new);
-                            assert!(product.state.get().is_none());
-                            Ok(Commit {
-                                product,
-                                new_state: Some((row, remainder)),
-                            })
-                        },
-                    )
-                    .unwrap();
-                let (expected, _, _) = product.state.get().unwrap();
-                match (is_new, result) {
-                    (true, CheckedStepDiscovery::New(id, committed)) => {
-                        assert_eq!((id, committed), (expected, expected));
+                            (false, CheckedStepDiscovery::Existing(id)) => assert_eq!(id, expected),
+                            _ => panic!("the first target is new and the second is an exact hit"),
+                        }
                     }
-                    (false, CheckedStepDiscovery::Existing(id)) => assert_eq!(id, expected),
-                    _ => panic!("the first target is new and the second is an exact hit"),
-                }
-            }
+                    Ok(())
+                })
+                .unwrap();
             Ok(())
         }
     }
