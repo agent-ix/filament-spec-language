@@ -948,7 +948,7 @@ impl BorrowedRelation<'_, '_> {
                 },
             )?
         };
-        order.publish(self, parent, context, eval, sink)?;
+        order.publish(self, parent, context, &mut scratch.successor, eval, sink)?;
         Ok(summary)
     }
 
@@ -1357,14 +1357,14 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             }
             NativeScalarPositionOutcome::PostconditionFalse => {
                 return self
-                    .charge_disabled_range(frame.width, eval)
+                    .charge_attempt_range(frame.width, eval)
                     .map_err(Into::into);
             }
             NativeScalarPositionOutcome::Enabled => position
                 .direct_rank(frame, bytes)
                 .ok_or_else(|| self.provider_failure(start, malformed))?,
         };
-        self.charge_disabled_range(choice + 1, eval)?;
+        self.charge_attempt_range(choice + 1, eval)?;
         let ordinal = start.checked_add(choice).ok_or_else(|| stop(BROKEN))?;
         let post_state = layout
             .validate(&bytes)
@@ -1429,7 +1429,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             eval,
         )?;
         self.summary.enabled = true;
-        self.charge_disabled_range(frame.width - choice - 1, eval)?;
+        self.charge_attempt_range(frame.width - choice - 1, eval)?;
         Ok(())
     }
 
@@ -1437,7 +1437,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         self.candidates.advance(eval)
     }
 
-    fn charge_disabled_range(
+    fn charge_attempt_range(
         &mut self,
         count: u128,
         eval: &EvalContext<'_>,
@@ -1593,6 +1593,20 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     narrowing.as_ref(),
                     eval,
                 )?;
+                if packed.is_none()
+                    && membership.deletions.is_empty()
+                    && membership.creations.is_empty()
+                {
+                    if let Distribution::Stage { order, .. } = &mut self.distribution {
+                        if let Some(width) =
+                            order.stage_scalar_run(self.relation, &invocation, &frame, eval)?
+                        {
+                            self.charge_attempt_range(u128::from(width), eval)?;
+                            self.summary.enabled = true;
+                            return Ok(());
+                        }
+                    }
+                }
                 let selected_frame = if let Some(choice) = selected {
                     let rank = choice - local;
                     let width = frame.width();
@@ -1629,7 +1643,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     if width == 0 {
                         continue;
                     }
-                    self.charge_disabled_range(1, eval)?;
+                    self.charge_attempt_range(1, eval)?;
                     let Some(rank) = self.resolve_packed_rank(
                         position,
                         &frame,
@@ -1640,10 +1654,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         eval,
                     )?
                     else {
-                        self.charge_disabled_range(width - 1, eval)?;
+                        self.charge_attempt_range(width - 1, eval)?;
                         continue;
                     };
-                    self.charge_disabled_range(rank, eval)?;
+                    self.charge_attempt_range(rank, eval)?;
                     packed_choice = Some(Some(rank));
                     packed_range = Some(width);
                     local = rank;
@@ -1785,7 +1799,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     }
                 }
                 if let Some(width) = packed_range {
-                    self.charge_disabled_range(width - local, eval)?;
+                    self.charge_attempt_range(width - local, eval)?;
                 }
                 if let Some(Some(choice)) = packed_choice {
                     if choice >= local {

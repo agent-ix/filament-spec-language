@@ -736,6 +736,93 @@ fn lowered_action_lends_the_first_edge_under_a_small_builder() {
 }
 
 #[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_scalar_run_advances_across_pages_without_reentering_the_action() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, _: bool) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let bound = (2 * super::super::order::WINDOW_EDGES) as i64;
+    let fixture = integer_frame_fixture(bound, "");
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, bound as u64 + 2).unwrap();
+    let root = initial(&system);
+    let (relation, foreign) = crate::simulation::test_route::with_ctx(|eval| {
+        let other = system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        (
+            system
+                .borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap(),
+            other.discovery_key(),
+        )
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = RecordingSink {
+        relation: &relation,
+        foreign,
+        parent: row,
+        context: std::ptr::from_ref(&eval).cast(),
+        preflight: false,
+        events: Vec::new(),
+    };
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert!(summary.enabled);
+    assert!(!summary.finding);
+    assert_eq!(summary.candidates, bound as u64 + 1);
+    assert_eq!(probe.0.load(Ordering::Relaxed), 1);
+    let mut choices = Vec::new();
+    for event in &sink.events {
+        let Recorded::Enabled {
+            ordinal,
+            choice: NativeRank::Present(choice),
+            effects,
+            ..
+        } = event
+        else {
+            panic!("only the unconditional frame's enabled rows are expected")
+        };
+        assert_eq!(ordinal.0, *choice);
+        assert_eq!(effects[0].1, *choice as i128);
+        choices.push(*choice);
+    }
+    assert!(sink
+        .events
+        .windows(2)
+        .all(|pair| pair[0].edge_key() < pair[1].edge_key()));
+    choices.sort_unstable();
+    assert_eq!(choices, (0..=bound as u128).collect::<Vec<_>>());
+}
+
+#[test]
 #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
 fn lowered_action_solves_overlapping_disjunctions_at_original_ranks() {
     use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
