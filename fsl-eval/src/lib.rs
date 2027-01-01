@@ -304,7 +304,6 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
     fsl_foundation::diagnostic::CatalogCode::new("missing_declaration", "missing-name"),
     fsl_foundation::diagnostic::CatalogCode::new("resource_exhausted", "allocation-failed"),
-    fsl_foundation::diagnostic::CatalogCode::new("resource_exhausted", "candidate-order-run-storage"),
     fsl_foundation::diagnostic::CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
     fsl_foundation::diagnostic::CatalogCode::new(
         "runtime_invariant",

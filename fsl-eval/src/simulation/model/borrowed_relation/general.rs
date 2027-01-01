@@ -39,6 +39,7 @@ use crate::value::OperationClause;
 
 mod lowering;
 use super::NativeIrExportError;
+mod order;
 mod preflight;
 pub(in crate::simulation) use preflight::StagedStep;
 
@@ -553,9 +554,7 @@ fn allocation<T>() -> ExpansionFailure {
     ExpansionFailure::allocation(std::mem::size_of::<T>())
 }
 
-pub(super) fn try_collect<T>(
-    items: impl IntoIterator<Item = T>,
-) -> Result<Vec<T>, ExpansionFailure> {
+fn try_collect<T>(items: impl IntoIterator<Item = T>) -> Result<Vec<T>, ExpansionFailure> {
     let mut values = Vec::new();
     for item in items {
         values.try_reserve(1).map_err(|_| allocation::<T>())?;
@@ -565,6 +564,14 @@ pub(super) fn try_collect<T>(
 }
 
 impl ActionBinding<'_> {
+    fn can_report_findings(&self) -> bool {
+        let clauses = &self.application.clauses;
+        !clauses.pre.is_empty()
+            || !clauses.requires.is_empty()
+            || !clauses.post.is_empty()
+            || !clauses.ensures.is_empty()
+    }
+
     fn arguments_at(
         &self,
         binding: u128,
@@ -711,17 +718,53 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
         let out = &mut scratch.successor;
-        let mut preflight = preflight::Preflight::default();
+        let mut findings = preflight::Preflight::default();
+        self.traverse_general(
+            parent,
+            context,
+            eval,
+            out,
+            Distribution::<S>::Findings(&mut findings),
+        )?;
+        let finding = findings.publish_findings(eval, sink)?;
+        drop(findings);
+        let mut window = order::EdgeWindow::default();
         let mut summary = self.traverse_general(
             parent,
             context,
             eval,
             out,
-            Distribution::<S>::Staged(&mut preflight),
+            Distribution::Scan {
+                window: &mut window,
+                rejected: Some(&mut *sink),
+            },
         )?;
-        summary.finding = preflight.publish(self, parent, context, eval, sink)?;
+        summary.finding = finding;
+        loop {
+            let (mut edges, more) = window.drain();
+            let Some(last) = edges.pop() else { break };
+            for edge in edges {
+                self.replay_candidate(parent, context, eval, out, sink, edge.ordinal, Some(&edge))?;
+            }
+            self.replay_candidate(parent, context, eval, out, sink, last.ordinal, Some(&last))?;
+            if !more {
+                break;
+            }
+            window.advance(last);
+            self.traverse_general::<S>(
+                parent,
+                context,
+                eval,
+                out,
+                Distribution::Scan {
+                    window: &mut window,
+                    rejected: None,
+                },
+            )?;
+        }
         Ok(summary)
     }
+
     #[implements("FR-1097-AC-9")]
     pub(super) fn execute_streamed_choice<S: SuccessorSink>(
         &self,
@@ -734,15 +777,29 @@ impl BorrowedRelation<'_, '_> {
     ) -> Result<ExpansionSummary, S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         sink.preflight_complete(eval)?;
+        self.replay_candidate(parent, context, eval, out, sink, ordinal, None)
+    }
+
+    fn replay_candidate<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        out: &mut RowBuffer,
+        sink: &mut S,
+        ordinal: u128,
+        expected: Option<&order::EdgeKey>,
+    ) -> Result<ExpansionSummary, S::Error> {
         let summary = self.traverse_general(
             parent,
             context,
             eval,
             out,
-            Distribution::Selected {
+            Distribution::Replay {
                 sink,
                 context,
                 ordinal,
+                expected,
             },
         )?;
         if !summary.enabled {
@@ -770,6 +827,14 @@ impl BorrowedRelation<'_, '_> {
             return Err(stop(BROKEN).into());
         }
         let prepared = &self.general;
+        if distribution.only_findings()
+            && !prepared
+                .actions
+                .iter()
+                .any(ActionBinding::can_report_findings)
+        {
+            return Ok(ExpansionSummary::default());
+        }
         let mut traversal = Traversal {
             relation: self,
             parent,
@@ -798,6 +863,9 @@ impl BorrowedRelation<'_, '_> {
             None => &prepared.actions,
         };
         for action in actions {
+            if traversal.distribution.only_findings() && !action.can_report_findings() {
+                continue;
+            }
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let active = self
                 .layout
@@ -942,21 +1010,31 @@ impl Invocation<'_> {
     }
 }
 
-// A choice group retains its alternatives. A full expansion captures each checked event once.
+// The choice-group consumer deliberately retains its full group. Expansion
+// first collects only canonical findings, then lends one current successor.
 enum Distribution<'a, S> {
     Choices(&'a mut preflight::Preflight),
-    Staged(&'a mut preflight::Preflight),
-    Selected {
+    Findings(&'a mut preflight::Preflight),
+    Scan {
+        window: &'a mut order::EdgeWindow,
+        rejected: Option<&'a mut S>,
+    },
+    Replay {
         sink: &'a mut S,
         context: &'a ObservationContext<'a>,
         ordinal: u128,
+        expected: Option<&'a order::EdgeKey>,
     },
 }
 
 impl<S> Distribution<'_, S> {
+    fn only_findings(&self) -> bool {
+        matches!(self, Self::Findings(_))
+    }
+
     fn ordinal(&self) -> Option<u128> {
         match self {
-            Self::Selected { ordinal, .. } => Some(*ordinal),
+            Self::Replay { ordinal, .. } => Some(*ordinal),
             _ => None,
         }
     }
@@ -1061,6 +1139,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         let mut created = Scratch::default();
         let mut frame_digits = Scratch::default();
         let mut assignment = Scratch::default();
+        let mut transition = None;
         while let Some(deleted) = deletions.next_borrowed() {
             removed.replace(
                 membership
@@ -1188,6 +1267,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         &frame.references,
                         ordinal,
                         choice,
+                        &mut transition,
                         eval,
                     )?;
                     if selected.is_some() {
@@ -1208,6 +1288,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         references: &[ObjectReference],
         ordinal: u128,
         choice: u128,
+        transition: &mut Option<Arc<[u8]>>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let system = self.relation.system;
@@ -1291,9 +1372,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 Verdict::True => {}
             }
             let layout = &*self.relation.layout;
-            let grouped = matches!(&self.distribution, Distribution::Choices(_));
             match &mut self.distribution {
-                Distribution::Choices(preflight) | Distribution::Staged(preflight) => {
+                Distribution::Choices(preflight) => {
                     self.relation
                         .validate_canonical_key(post, eval)
                         .map_err(super::canonical::expansion_failure)?;
@@ -1314,17 +1394,50 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     )?;
                     let step =
                         triomphe::Arc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
-                    if grouped {
-                        preflight.event(preflight::Event::Enabled(step), eval)?;
-                    } else {
-                        preflight.enabled(step, self.relation, self.parent, eval)?;
-                    }
+                    preflight.event(preflight::Event::Enabled(step), eval)?;
                 }
-                Distribution::Selected { sink, context, .. } => {
-                    let label = action_label(system, invocation);
-                    self.relation
-                        .validate_canonical_key(post, eval)
+                Distribution::Scan { window, .. } => {
+                    if transition.is_none() {
+                        *transition =
+                            Some(action_label(system, invocation).encode(eval).map_err(
+                                |error| super::canonical::expansion_failure(error.into()),
+                            )?);
+                    }
+                    let post = self
+                        .relation
+                        .canonical_key_bytes(post, eval)
                         .map_err(super::canonical::expansion_failure)?;
+                    window.insert(
+                        transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
+                        post,
+                        ordinal,
+                        eval,
+                    )?;
+                }
+                Distribution::Replay {
+                    sink,
+                    context,
+                    expected,
+                    ..
+                } => {
+                    let action_label = action_label(system, invocation);
+                    let label: &dyn TransitionLabel = if let Some(expected) = expected {
+                        let matched = PackedLayout::match_canonical_key(&expected.post, |sink| {
+                            self.relation.write_canonical_key(post, eval, sink)
+                        })
+                        .map_err(super::canonical::expansion_failure)?;
+                        // The ordinal binds the original action and its exact
+                        // argument ranks, so the scanned transition is reusable.
+                        if expected.ordinal != ordinal || !matched {
+                            return Err(stop(BROKEN).into());
+                        }
+                        *expected
+                    } else {
+                        self.relation
+                            .validate_canonical_key(post, eval)
+                            .map_err(super::canonical::expansion_failure)?;
+                        &action_label
+                    };
                     let unchanged = layout
                         .equivalent_rows(self.parent, layout, post)
                         .map_err(read_failure)?;
@@ -1342,12 +1455,13 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         context,
                         layout,
                         system.types,
-                        &label,
+                        label,
                         unchanged,
                         eval,
                         *sink,
                     )?;
                 }
+                Distribution::Findings(_) => return Ok(()),
             }
             self.summary.enabled = true;
             return Ok(());
@@ -1363,11 +1477,12 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let occurrence = occurrence.disabled();
         match &mut self.distribution {
-            Distribution::Staged(preflight) => {
-                preflight.event(preflight::Event::Rejected(occurrence, reason), eval)?;
-                Ok(())
-            }
-            Distribution::Choices(_) | Distribution::Selected { .. } => Ok(()),
+            Distribution::Choices(_) | Distribution::Findings(_) => Ok(()),
+            Distribution::Scan {
+                rejected: Some(sink),
+                ..
+            } => observe_rejection(occurrence, reason.as_deref(), eval, *sink),
+            Distribution::Scan { rejected: None, .. } | Distribution::Replay { .. } => Ok(()),
         }
     }
 
@@ -1380,12 +1495,19 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         eval: &EvalContext<'_>,
     ) -> Result<Option<Arc<ClauseOutcome>>, ExpansionFailure> {
         let preflight = match &mut self.distribution {
-            Distribution::Staged(preflight) | Distribution::Choices(preflight) => preflight,
-            Distribution::Selected { .. } => return Ok(None),
+            Distribution::Choices(preflight) | Distribution::Findings(preflight) => preflight,
+            Distribution::Scan {
+                rejected: Some(_), ..
+            } => {
+                return Ok(partials.drain().next().map(|(_, reason)| Arc::new(reason)));
+            }
+            Distribution::Scan { rejected: None, .. } | Distribution::Replay { .. } => {
+                return Ok(None)
+            }
         };
         let label = action_label(self.relation.system, invocation)
             .resolve(eval)
-            .map_err(construction_stop)?;
+            .map_err(|error| super::canonical::expansion_failure(error.into()))?;
         let state_key = candidate
             .map(|row| self.relation.canonical_key_bytes(row, eval))
             .transpose()
@@ -2002,9 +2124,10 @@ impl StepLoan<'_> {
             .transpose()?;
         let ranks = action.ranks(self.invocation.rank);
         let effects = try_collect(self.effects.updates())?;
+        let post_state = layout.canonical_row_view(self.post).map_err(read_failure)?;
         let step = StepRef {
             parent,
-            post_state: self.post,
+            post_state,
             operation: &action.application.key,
             receiver: Some(&action.receiver),
             arguments: &arguments,

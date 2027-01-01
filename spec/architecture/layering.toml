@@ -1029,7 +1029,6 @@ exact_normal = [
     "serde",
     "serde_json",
     "sha2",
-    "tempfile",
     "thiserror",
     "triomphe",
     "unicode-normalization",

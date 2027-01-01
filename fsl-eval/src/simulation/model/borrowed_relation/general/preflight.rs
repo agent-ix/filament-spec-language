@@ -7,18 +7,12 @@ use fsl_eval_kernel::row_view::RetainedRow;
 use triomphe::Arc as TicketArc;
 
 use super::super::super::{retained, walk::ContractFinding, ModelFinding, SharedClauseOutcome};
-use super::super::{canonical, ordered::OrderedSuccessors, ordered_runs::OrderedRuns};
 use super::*;
-
-mod spool;
-use spool::StepRuns;
 
 #[derive(Default)]
 pub(super) struct Preflight {
     findings: Vec<StagedFinding>,
     events: Vec<(Event, StorageLease)>,
-    successful: Option<OrderedSuccessors<TicketArc<StagedStep>>>,
-    runs: Option<StepRuns>,
 }
 
 struct StagedFinding {
@@ -30,7 +24,6 @@ struct StagedFinding {
 
 pub(super) enum Event {
     Enabled(TicketArc<StagedStep>),
-    Rejected(ActionOccurrence, Option<Arc<ClauseOutcome>>),
     CompleteGroup {
         binding: u128,
         arguments: Vec<(String, Value)>,
@@ -141,7 +134,6 @@ impl Preflight {
                         prepared: Some(step),
                     });
                 }
-                Event::Rejected(..) => {}
                 Event::CompleteGroup { binding, arguments } => {
                     let action = prepared.action_at(binding)?;
                     visit(
@@ -158,72 +150,6 @@ impl Preflight {
             }
         }
         Ok(())
-    }
-
-    pub(super) fn enabled(
-        &mut self,
-        step: TicketArc<StagedStep>,
-        relation: &BorrowedRelation<'_, '_>,
-        parent: RowRef<'_>,
-        eval: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let label = step
-            .label(relation)?
-            .encode(eval)
-            .map_err(|error| canonical::expansion_failure(error.into()))?;
-        let successful = self.successful.get_or_insert_with(OrderedSuccessors::new);
-        // The staged step already owns its builder charge. Scratch headroom
-        // can prompt a run, while an in-memory push charges only the new entry.
-        if self.runs.is_none() && successful.needs_run(label.len(), eval) {
-            if let Some(runs) = OrderedRuns::try_new(eval) {
-                let mut runs = StepRuns::new(runs);
-                let tile = std::mem::replace(successful, OrderedSuccessors::new());
-                for (label, _, step) in tile.into_unsorted() {
-                    runs.push(&step, &label, relation, parent, eval)?;
-                }
-                self.runs = Some(runs);
-            }
-        }
-        if let Some(runs) = &mut self.runs {
-            runs.push(&step, &label, relation, parent, eval)
-        } else {
-            successful.push(label, step.occurrence.ordinal(), 0, eval, || Ok(step))
-        }
-    }
-
-    pub(super) fn publish<S: SuccessorSink>(
-        mut self,
-        relation: &BorrowedRelation<'_, '_>,
-        parent: RowRef<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        sink: &mut S,
-    ) -> Result<bool, S::Error> {
-        let finding = self.publish_findings(eval, sink)?;
-        for (event, _) in self.events {
-            match event {
-                Event::Rejected(occurrence, reason) => {
-                    observe_rejection(occurrence, reason.as_deref(), eval, sink)?
-                }
-                _ => return Err(stop(BROKEN).into()),
-            }
-        }
-        if let Some(runs) = self.runs {
-            runs.publish(relation, parent, context, eval, sink)?;
-        } else if let Some(successful) = self.successful {
-            successful.publish(
-                eval,
-                |step, eval| {
-                    relation
-                        .project_canonical_key(step.post_row(parent)?, eval)
-                        .map_err(canonical::expansion_failure)
-                },
-                |step, _, eval| {
-                    StagedStep::publish(&step, relation, parent, context, false, eval, sink)
-                },
-            )?;
-        }
-        Ok(finding)
     }
 
     pub(super) fn publish_findings<S: SuccessorSink>(
@@ -253,17 +179,12 @@ pub(in crate::simulation) struct StagedStep {
     choice: u128,
     arguments: Vec<(String, Value)>,
     result: Option<Value>,
-    post: Option<StagedPost>,
+    post: Option<RetainedRow>,
     unchanged: bool,
     limits: filament_exact::ValueLimits,
     effects: Vec<Effect>,
     origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     _lease: StorageLease,
-}
-
-enum StagedPost {
-    Retained(RetainedRow),
-    Scratch(RowBuffer),
 }
 
 enum Effect {
@@ -318,35 +239,6 @@ impl Effect {
 }
 
 impl StagedStep {
-    fn post_row<'loan>(
-        &'loan self,
-        parent: RowRef<'loan>,
-    ) -> Result<RowRef<'loan>, ExpansionFailure> {
-        self.post
-            .as_ref()
-            .map(|row| {
-                match row {
-                    StagedPost::Retained(row) => row.row(),
-                    StagedPost::Scratch(row) => row.try_row(parent.schema()),
-                }
-                .map_err(|_| stop(BROKEN))
-            })
-            .transpose()
-            .map(|row| row.unwrap_or(parent))
-    }
-
-    fn label<'loan, 'model>(
-        &'loan self,
-        relation: &'loan BorrowedRelation<'_, 'model>,
-    ) -> Result<ActionLabel<'loan, 'model>, ExpansionFailure> {
-        let action = relation.general.action_at(self.binding)?;
-        Ok(ActionLabel {
-            system: relation.system,
-            action,
-            arguments: &self.arguments,
-        })
-    }
-
     pub(super) fn capture(
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
@@ -380,7 +272,6 @@ impl StagedStep {
         let post = retain
             .then(|| {
                 post.retain()
-                    .map(StagedPost::Retained)
                     .map_err(|_| ExpansionFailure::allocation(row_bytes))
             })
             .transpose()?;
@@ -415,17 +306,19 @@ impl StagedStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
-        expose_prepared_choice: bool,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
         let step = &**staged;
-        let label = step.label(relation)?;
-        let action = label.action;
+        let action = relation.general.action_at(step.binding)?;
+        let post = step
+            .post
+            .as_ref()
+            .map(|row| row.row().map_err(|_| stop(BROKEN)))
+            .transpose()?
+            .unwrap_or(parent);
         let layout = &*relation.layout;
-        let post_state = layout
-            .canonical_row_view(step.post_row(parent)?)
-            .map_err(read_failure)?;
+        let post_state = layout.canonical_row_view(post).map_err(read_failure)?;
         let loans = try_collect(
             step.arguments
                 .iter()
@@ -441,6 +334,11 @@ impl StagedStep {
             .transpose()?;
         let ranks = action.ranks(step.binding);
         let effects = try_collect(step.effects.iter().map(Effect::view))?;
+        let label = ActionLabel {
+            system: relation.system,
+            action,
+            arguments: &step.arguments,
+        };
         let loan = StepRef {
             parent,
             post_state,
@@ -454,7 +352,7 @@ impl StagedStep {
             result: result.as_ref().map(ValueLoan::view),
             exact_result: step.result.as_ref(),
             effects: &effects,
-            prepared: expose_prepared_choice.then_some(staged),
+            prepared: Some(staged),
             parent_origins: context.parent_origins,
             origins: step.origins.as_ref(),
             history: context.history,
@@ -492,7 +390,6 @@ fn reserve(bytes: usize, ctx: &EvalContext<'_>) -> Result<StorageLease, Expansio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::runtime_contract::ActionKernel;
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
     use crate::simulation::{StateKey, TransitionSystem};
@@ -551,59 +448,91 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1070-AC-14", "FR-1097-AC-9", "FR-126-AC-26")]
-    fn enabled_steps_follow_transition_then_post_key_without_renumbering() {
+    #[trace("FR-101-AC-1", "FR-1070-AC-14", "FR-1097-AC-9", "FR-126-AC-26")]
+    fn compiled_and_interpreted_successors_share_the_bounded_ordered_window() {
+        use filament_exact::{StorageBudget, StorageClass};
+
+        let window = super::super::order::WINDOW_EDGES;
+        let fanout = window + 3;
         let package = "test/ordered-successors";
         let digit = format!("ix://{package}/Digit");
-        let fixture = |maximum| {
-            World::new(&Model {
-                package,
-                object: "Node",
-                population: "nodes",
-                key: "x",
-                integers: vec![("Digit", 0, maximum)],
-                fields: vec![("x", digit.clone())],
-                operations: vec![
-                    Operation {
-                        name: "bind",
-                        parameters: vec![("n", digit.clone())],
-                        modifies: Vec::new(),
-                    },
-                    Operation {
-                        name: "write",
-                        parameters: Vec::new(),
-                        modifies: vec!["x"],
-                    },
-                ],
-                body: "invariant Live using v on M::Node at current { self.x = self.x }".to_owned(),
-                initial: json!({"x": {"integer": "0"}}),
-            })
-        };
+        let fixture = World::new(&Model {
+            package,
+            object: "Node",
+            population: "nodes",
+            key: "x",
+            integers: vec![("Digit", 0, i64::try_from(fanout - 1).unwrap())],
+            fields: vec![("x", digit.clone())],
+            operations: vec![
+                Operation {
+                    name: "bind",
+                    parameters: vec![("n", digit)],
+                    modifies: Vec::new(),
+                },
+                Operation {
+                    name: "blocked",
+                    parameters: Vec::new(),
+                    modifies: Vec::new(),
+                },
+                Operation {
+                    name: "write",
+                    parameters: Vec::new(),
+                    modifies: vec!["x"],
+                },
+            ],
+            body: "invariant Live using v on M::Node at current { self.x = self.x }\n\
+                pre Blocked using v on M::Node::blocked { false }"
+                .to_owned(),
+            initial: json!({"x": {"integer": "0"}}),
+        });
 
-        #[derive(Default)]
-        struct Capture {
+        struct Capture<'a, 's, 'm> {
+            relation: &'a BorrowedRelation<'s, 'm>,
+            preflight_complete: bool,
+            rejected: usize,
+            first_edge_live: Option<u64>,
+            keys: Vec<(Arc<[u8]>, Vec<u8>, NativeRowOrdinal)>,
             arguments: Vec<(u128, NativeRowOrdinal)>,
             choices: Vec<(u128, NativeRowOrdinal)>,
         }
 
-        impl SuccessorSink for Capture {
+        impl SuccessorSink for Capture<'_, '_, '_> {
             type Error = ExpansionFailure;
+
+            fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+                assert!(!self.preflight_complete);
+                self.preflight_complete = true;
+                Ok(())
+            }
 
             fn observe(
                 &mut self,
                 event: ExpansionEvent<'_>,
-                _: &mut EvalContext<'_>,
+                eval: &mut EvalContext<'_>,
             ) -> Result<(), Self::Error> {
-                let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
-                else {
-                    panic!("the fixture has only successful occurrences: {event:?}");
+                assert!(self.preflight_complete);
+                let step = match event {
+                    ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                    ExpansionEvent::Disabled { .. } => {
+                        self.rejected += 1;
+                        return Ok(());
+                    }
+                    other => panic!("unexpected fixture event: {other:?}"),
                 };
+                self.first_edge_live.get_or_insert(eval.builder().live());
                 let ordinal = step.occurrence().ordinal();
+                self.keys.push((
+                    step.encode_transition(eval).unwrap(),
+                    self.relation
+                        .canonical_key_bytes(step.post_state(), eval)
+                        .unwrap(),
+                    ordinal,
+                ));
                 match step.argument_ranks() {
                     [NativeRank::Present(rank)] => self.arguments.push((*rank, ordinal)),
                     [] => {
                         let NativeRank::Present(rank) = step.choice() else {
-                            panic!("the write exposes its original frame choice");
+                            panic!("the write must preserve its original frame choice");
                         };
                         self.choices.push((rank, ordinal));
                     }
@@ -613,110 +542,66 @@ mod tests {
             }
         }
 
+        let system = fixture.system();
+        let root = initial(&system);
         crate::simulation::test_route::with_ctx(|ctx| {
-            use filament_exact::{StorageBudget, StorageClass};
-
-            use super::super::super::ordered_runs::{
-                take_opened_for_test, with_scratch_denied_for_test,
-            };
-
-            for (maximum, constrained_builder) in
-                [(10, false), (32, false), (194, false), (2_048, true)]
-            {
-                let fixture = fixture(maximum);
-                let system = fixture.system();
-                let root = initial(&system);
-                let relation = system
-                    .borrowed_relation(&root, "Live", ctx)
-                    .unwrap()
-                    .unwrap();
+            for interpreted in [false, true] {
+                let relation = if interpreted {
+                    system.interpreted_borrowed_relation(&root, "Live", ctx)
+                } else {
+                    system.borrowed_relation(&root, "Live", ctx)
+                }
+                .unwrap()
+                .unwrap();
+                assert_eq!(
+                    relation
+                        .prepared_actions()
+                        .any(|(_, _, decline)| decline.is_none()),
+                    !interpreted,
+                );
                 let row = relation.root().row_view().unwrap();
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
-                let mut captured = Capture::default();
-                let builder_bytes = if constrained_builder {
-                    256 * 1024
-                } else {
-                    crate::simulation::test_route::storage().builder_bytes
+                let storage = StorageBudget::new(StorageClass::Builder, 512 * 1024);
+                let mut eval = EvalContext::route_root_with_owner(ctx.bounds(), storage.clone());
+                let mut sink = Capture {
+                    relation: &relation,
+                    preflight_complete: false,
+                    rejected: 0,
+                    first_edge_live: None,
+                    keys: Vec::new(),
+                    arguments: Vec::new(),
+                    choices: Vec::new(),
                 };
-                let storage = StorageBudget::new(StorageClass::Builder, builder_bytes);
-                let mut eval = EvalContext::route_root_with_owner(ctx.bounds(), storage);
-                take_opened_for_test();
-                let result = with_scratch_denied_for_test(true, || {
-                    relation.expand(
+                let summary = relation
+                    .expand(
                         row,
                         &context,
                         &mut eval,
                         &mut ExpansionScratch::new(&mut []),
-                        &mut captured,
+                        &mut sink,
                     )
-                });
-                if constrained_builder {
-                    assert_eq!(
-                        result
-                            .as_ref()
-                            .expect_err("the available builder capacity cannot hold the parent")
-                            .limit(),
-                        Some(ExpansionLimit::Storage(StorageClass::Builder)),
-                    );
-                    assert!(captured.arguments.is_empty() && captured.choices.is_empty());
-                    assert_eq!(take_opened_for_test(), 0);
-                    continue;
-                }
-                let summary = result.unwrap();
-                assert!(summary.enabled);
-                let mut expected: Vec<_> = (0..=maximum as u128).collect();
-                expected.sort_by_key(|rank| rank.to_string());
-                assert_eq!(take_opened_for_test(), 0);
-                for sequence in [captured.arguments, captured.choices] {
-                    assert_eq!(
-                        sequence.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
-                        expected
-                    );
-                    let position =
-                        |rank| sequence.iter().find(|(value, _)| *value == rank).unwrap().1;
-                    assert!(position(10) > position(2));
-                }
-
-                if maximum == 10 {
-                    let mut steps = Vec::new();
-                    relation
-                        .visit_choices(&context, &mut eval, |_, choice| {
-                            let step = choice.prepared.unwrap();
-                            if !step.arguments.is_empty() && steps.len() < 2 {
-                                steps.push(step);
-                            }
-                            Ok(())
-                        })
-                        .unwrap();
-                    let [first, second]: [TicketArc<StagedStep>; 2] =
-                        steps.try_into().ok().unwrap();
-                    let label_len = |step: &StagedStep| {
-                        step.label(&relation).unwrap().encode(&eval).unwrap().len()
-                    };
-                    assert_eq!(label_len(&first), label_len(&second));
-                    let expected = [first.occurrence.ordinal(), second.occurrence.ordinal()];
-
-                    let mut preflight = Preflight::default();
-                    let live = eval.builder().live();
-                    preflight.enabled(first, &relation, row, &mut eval).unwrap();
-                    let entry_bytes = eval.builder().live() - live;
-                    let headroom = eval.builder().bound() - eval.builder().live();
-                    // Leave space for the second entry and no space for scratch headroom.
-                    let pressure = eval.builder().reserve(headroom - entry_bytes).unwrap();
-                    with_scratch_denied_for_test(true, || {
-                        preflight.enabled(second, &relation, row, &mut eval)
-                    })
                     .unwrap();
-                    assert_eq!(eval.builder().live(), eval.builder().bound());
-                    assert!(preflight.runs.is_none());
-                    drop(pressure);
-
-                    let mut captured = Capture::default();
-                    preflight
-                        .publish(&relation, row, &context, &mut eval, &mut captured)
-                        .unwrap();
-                    assert_eq!(captured.arguments, [(0, expected[0]), (1, expected[1])]);
-                    assert!(captured.choices.is_empty());
+                assert!(summary.enabled);
+                assert!(!summary.finding);
+                assert_eq!(summary.candidates, (2 * fanout + 1) as u64);
+                assert_eq!(sink.rejected, 1);
+                assert_eq!(sink.keys.len(), 2 * fanout);
+                assert!(sink.keys.windows(2).all(|pair| pair[0] < pair[1]));
+                let key_bytes: usize = sink
+                    .keys
+                    .iter()
+                    .take(window)
+                    .map(|(transition, post, _)| transition.len() + post.len())
+                    .sum();
+                assert!(sink.first_edge_live.unwrap() >= filament_exact::length_amount(key_bytes));
+                assert_eq!(storage.live(), 0);
+                for mut ranks in [sink.arguments, sink.choices] {
+                    ranks.sort_unstable();
+                    assert_eq!(
+                        ranks.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
+                        (0..fanout as u128).collect::<Vec<_>>()
+                    );
+                    assert!(ranks.windows(2).all(|pair| pair[0].1 < pair[1].1));
                 }
             }
         });

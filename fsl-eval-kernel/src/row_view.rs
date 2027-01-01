@@ -235,15 +235,6 @@ impl RowObject {
 #[derive(Debug)]
 pub struct PayloadIssuer(RowSchema);
 
-/// Failure while reopening one layout-issued row from producer scratch.
-#[derive(Debug)]
-pub enum ScratchRowError {
-    /// The fixed row or its payload directory could not be built.
-    Row(RowBufferError),
-    /// The original clock universe could not be reopened under the caller's bounds.
-    Clock(filament_exact::Stop),
-}
-
 impl PayloadIssuer {
     /// Require layout validation even for a packed row without segments.
     #[implements("FR-1097-AC-7")]
@@ -262,53 +253,6 @@ impl PayloadIssuer {
         let mut row = RowRef::try_from_bytes(bytes, self.0)?;
         row.issued = true;
         Ok(row)
-    }
-
-    /// Reopen a row written to private producer scratch by this issuer.
-    /// Payloads carry the original clock offsets and checked universe wire identities.
-    #[implements("FR-1097-AC-7", "FR-1097-AC-9")]
-    pub fn reopen_scratch_row<'a>(
-        &self,
-        fixed: &[u8],
-        payloads: impl IntoIterator<Item = (&'a [u8], &'a [(usize, &'a str)])>,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-    ) -> Result<RowBuffer, ScratchRowError> {
-        let mut buffer = RowBuffer::new();
-        buffer
-            .try_extend_from_slice(fixed)
-            .map_err(ScratchRowError::Row)?;
-        for (bytes, tokens) in payloads {
-            let _lease = storage
-                .reserve(filament_exact::length_amount(tokens.len().saturating_mul(
-                    core::mem::size_of::<(usize, filament_exact::UniverseId)>(),
-                )))
-                .map_err(ScratchRowError::Clock)?;
-            let mut clocks = Vec::new();
-            clocks
-                .try_reserve_exact(tokens.len())
-                .map_err(|_| ScratchRowError::Row(RowBufferError::Allocation))?;
-            for &(offset, identity) in tokens {
-                let root = fsl_foundation::node_wire::node_key_from_text(identity, bounds, storage)
-                    .map_err(ScratchRowError::Clock)?;
-                let universe = filament_exact::UniverseId::construct(root, bounds, storage)
-                    .map_err(ScratchRowError::Clock)?;
-                clocks.push((offset, universe));
-            }
-            self.push_checked_payload(&mut buffer, bytes, &clocks)
-                .map_err(ScratchRowError::Row)?;
-        }
-        buffer.last_component = self
-            .0
-            .components
-            .checked_sub(1)
-            .map(|ordinal| RowComponentId {
-                schema: self.0.id(),
-                ordinal,
-            });
-        self.finish(&mut buffer)
-            .map_err(|_| ScratchRowError::Row(RowBufferError::WrongSchema))?;
-        Ok(buffer)
     }
 
     /// Attach the checked universe of each clock at its payload-relative value offset.

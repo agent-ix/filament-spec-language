@@ -11,8 +11,6 @@ mod general;
 pub(in crate::simulation) use general::StagedStep;
 mod membership;
 mod observation;
-mod ordered;
-mod ordered_runs;
 mod origins;
 mod results;
 mod root_loan;
@@ -385,7 +383,7 @@ impl BorrowedRelation<'_, '_> {
                 return Err(stop(BROKEN).into());
             }
             sink.preflight_complete(eval)?;
-            StagedStep::publish(&prepared, self, row, context, true, eval, sink)?;
+            StagedStep::publish(&prepared, self, row, context, eval, sink)?;
             return Ok(ExpansionSummary {
                 candidates: 1,
                 enabled: true,
