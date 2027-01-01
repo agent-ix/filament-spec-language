@@ -4684,8 +4684,9 @@ struct Built {
     monitor: Option<PropertyMonitor>,
 }
 
-/// Take the build's product or settle its early outcome. An ordinary bounded
-/// lower proof uses the rejecting completion once any early finding is handled.
+/// Take the build's product or settle its early outcome. Origin-bounded always
+/// retains its early witness path. Other ordinary bounded lower proofs use the
+/// rejecting completion.
 #[implements("FR-203-AC-8", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 fn resolve_build(
     cx: &ProductCx<'_>,
@@ -4730,7 +4731,7 @@ fn resolve_build(
                 )
             {
                 if is_origin_bounded_always_formula(claim) {
-                    if let Some(report) = try_early_bounded_always_refutation(
+                    let report = try_early_bounded_always_refutation(
                         EarlyBoundedRefutation {
                             simulation,
                             claim,
@@ -4744,9 +4745,8 @@ fn resolve_build(
                             exec,
                         },
                         accounting,
-                    ) {
-                        return stop(report);
-                    }
+                    );
+                    return stop(report.unwrap_or_else(|| max_states_limit(&limits, subject, exec)));
                 }
                 let ordinary_bounded_lower = bounded_formula.is_some()
                     && !shape.bounded_fair
