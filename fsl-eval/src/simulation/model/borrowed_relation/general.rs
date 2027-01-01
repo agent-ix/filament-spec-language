@@ -1596,6 +1596,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 if packed.is_none()
                     && membership.deletions.is_empty()
                     && membership.creations.is_empty()
+                    && frame.width() <= u128::from(self.candidates.limit() - self.candidates.used())
                 {
                     if let Distribution::Stage { order, .. } = &mut self.distribution {
                         if let Some(width) =
