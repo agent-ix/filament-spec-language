@@ -190,6 +190,110 @@ fn refuted(world: &World, name: &str) {
     assert!(record.probabilistic_counterexample.is_some());
 }
 
+#[trace("FR-203-AC-12", "FR-203-AC-42", "FR-1043-AC-1", "FR-1043-AC-4")]
+#[test]
+fn ordinary_workload_quantile_misses_keep_activation_conditioning() {
+    let step_measure = "steps from holds(m.phase = 1) until holds(m.phase = 2) within 2";
+    let claims = claim(
+        "Holds",
+        "Steady",
+        &format!("quantile 0.4 of ({step_measure}) <= 1"),
+    ) + &claim(
+        "Closed",
+        "Steady",
+        &format!("quantile 0.6 of ({step_measure}) <= 1"),
+    ) + &claim(
+        "Strict",
+        "Steady",
+        "quantile 0.5 of (accumulate cost from holds(m.phase = 1) until holds(m.phase = 2) within 2) >= 3",
+    );
+    let operation = |name| prob_world::Operation {
+        name,
+        parameters: vec![("won", prob_world::BOOLEAN.into())],
+        modifies: vec!["phase"],
+        deletes: false,
+    };
+    let model = prob_world::Model {
+        package: "test/workload-activation",
+        object: "Msg",
+        population: "msgs",
+        key: "m",
+        integers: vec![("Phase", 0, 3)],
+        fields: vec![("phase", "ix://test/workload-activation/Phase".into())],
+        operations: vec![operation("enter"), operation("finish")],
+        body: format!(
+            "pre Enter using v on M::Msg::enter {{ self.phase = 0 }}\n\
+             post Entered using v on M::Msg::enter {{ (won and self.phase = 1) or (not won and self.phase = 3) }}\n\
+             pre Finish using v on M::Msg::finish {{ self.phase = 1 }}\n\
+             post Finished using v on M::Msg::finish {{ (won and self.phase = 2) or (not won and self.phase = 3) }}\n\
+             random Msg::enter(won) ~ {{ true:1, false:1 }};\n\
+             random Msg::finish(won) ~ {{ true:1, false:1 }};\n\
+             reward cost on Msg::enter = 0;\n\
+             reward cost on Msg::finish = 2;\n\
+             workload Steady on M {{ weight Msg::enter = 1; weight Msg::finish = 1; }}\n\
+             terminal Stop using v on M when {{ self.phase >= 2 }};\n{claims}"
+        ),
+        initial: json!({"phase": {"integer": "0"}}),
+    };
+    let world = World::new(&model);
+    let document = proof(&world, "Holds", ratio(1, 2));
+    for (part, denominator) in [("numerator", "4"), ("denominator", "2")] {
+        let part = &document["conditional"][part];
+        let initial = part["ranking"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["rank"] == 2)
+            .unwrap();
+        let value = part["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["state"] == initial["state"])
+            .unwrap();
+        assert_eq!(
+            value["value"],
+            json!({"numerator": "1", "denominator": denominator})
+        );
+    }
+
+    for claim in ["Closed", "Strict"] {
+        let checked = settle(&world, claim, ModelCheckLimits::default());
+        assert!(matches!(
+            checked.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ));
+        let witness = checked.probabilistic_counterexample.as_ref().unwrap();
+        assert_eq!(witness.mass(), Some(&ratio(3, 4)));
+        assert_eq!(witness.evidence().paths.len(), 2);
+
+        let mut request = world.request(claim, ModelCheckLimits::default());
+        request.limits.document.bytes = 1;
+        let ordinary = settle_request_with_evidence(request, EvidenceMode::Off);
+        let terminal = ordinary.terminal().expect("the ordinary ratio miss settles");
+        assert!(
+            matches!(terminal.value().native_value(), TerminalValue::Refuted),
+            "{claim}: {terminal:?}"
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+
+    let inactive = World::with_initials(&model, &[json!({"phase": {"integer": "3"}})]);
+    let mut request = inactive.request("Strict", ModelCheckLimits::default());
+    request.limits.document.bytes = 1;
+    let record = settle_request_with_evidence(request, EvidenceMode::Off);
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            }
+        ),
+        "the inactive start settles vacuously: {record:?}"
+    );
+}
+
 #[trace("TC-3152", "FR-1043-AC-1")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-9")]
 #[test]

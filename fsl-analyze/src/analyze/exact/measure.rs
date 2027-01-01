@@ -31,6 +31,7 @@ use ix_trace_rs::implements;
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 #[implements("FR-201-AC-5", "FR-1043-AC-3")]
+#[implements("FR-1043-AC-1", "FR-1043-AC-4")]
 pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -583,6 +584,7 @@ pub(super) fn run<'item>(
             }
         }
     }
+    let mut threshold_missed = false;
     if ordinary_exact && steps_or_reward_quantile && kind == MeasurePayoffKind::Satisfied {
         let denominator = match activation_values(
             &system,
@@ -597,7 +599,7 @@ pub(super) fn run<'item>(
             Ok(values) => values,
             Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
-        match ordinary_ratio_basis(
+        match ordinary_ratio_outcome(
             claim,
             &product,
             &values,
@@ -606,12 +608,12 @@ pub(super) fn run<'item>(
             document_limits.scalar_bits,
             exec,
         ) {
-            Ok(Some(basis)) => return ordinary::proof(basis, &system, exec),
-            Ok(None) => {}
+            Ok(RatioOutcome::Proved(basis)) => return ordinary::proof(basis, &system, exec),
+            Ok(RatioOutcome::Missed) => threshold_missed = true,
+            Ok(RatioOutcome::Unsettled) => {}
             Err(report) => return *report,
         }
     }
-    let mut threshold_missed = false;
     if ordinary_exact
         && steps_or_reward_quantile
         && kind == MeasurePayoffKind::Shifted
@@ -1320,8 +1322,14 @@ fn activation_values<'a>(
     }
 }
 
-#[implements("FR-203-AC-12")]
-fn ordinary_ratio_basis(
+enum RatioOutcome {
+    Proved(fsl_replay::ProofBasis),
+    Missed,
+    Unsettled,
+}
+
+#[implements("FR-203-AC-12", "FR-203-AC-42", "FR-1043-AC-1", "FR-1043-AC-4")]
+fn ordinary_ratio_outcome(
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     numerator: &[crate::exact_probabilistic::Q],
@@ -1329,12 +1337,15 @@ fn ordinary_ratio_basis(
     binding: Option<&fsl_replay::ClaimBinding>,
     scalar_bits: u64,
     exec: &ItemExec<'_>,
-) -> Step<Option<fsl_replay::ProofBasis>> {
+) -> Step<RatioOutcome> {
     let ProbForm::Quantile { threshold, q, .. } = &claim.form() else {
         return stop(broken());
     };
     if numerator.len() != product.states.len() || denominator.len() != product.states.len() {
         return stop(broken());
+    }
+    if product.kind != crate::exact_probabilistic::ProductKind::Dtmc {
+        return Ok(RatioOutcome::Unsettled);
     }
     let strict_upper = matches!(threshold, Bound::AtLeast(_));
     let mut entries = Vec::with_capacity(product.initial.len());
@@ -1374,11 +1385,16 @@ fn ordinary_ratio_basis(
             .max(value.denominator().magnitude_bits())
             > scalar_bits
         {
-            return Ok(None);
+            return Ok(RatioOutcome::Unsettled);
         }
         let ordering = ordinary::compare(exec, &value, q)?;
         if (strict_upper && !ordering.is_lt()) || (!strict_upper && ordering.is_lt()) {
-            return Ok(None);
+            // Finite-measure replay authenticates one original initial and
+            // a strict refutation requires positive counted violation mass.
+            if product.initial.len() == 1 && (!strict_upper || !numerator.is_zero()) {
+                return Ok(RatioOutcome::Missed);
+            }
+            return Ok(RatioOutcome::Unsettled);
         }
         let replace = match worst.as_ref() {
             Some(previous) => {
@@ -1405,9 +1421,9 @@ fn ordinary_ratio_basis(
         }
     }
     let Some(value) = worst else {
-        return Ok(None);
+        return Ok(RatioOutcome::Unsettled);
     };
-    Ok(Some(fsl_replay::ProofBasis::ExactValue {
+    Ok(RatioOutcome::Proved(fsl_replay::ProofBasis::ExactValue {
         value: ordinary::rational(&value, exec)?,
         entries,
         reductions: Vec::new(),
@@ -1624,6 +1640,7 @@ struct RefutationContext<'a> {
 }
 
 #[implements("FR-621-AC-37", "FR-203-AC-42", "FR-1043-AC-2", "FR-1043-AC-3")]
+#[implements("FR-1043-AC-1", "FR-1043-AC-4")]
 fn refute<'item>(
     system: &ModelSystem<'_>,
     checker: Option<&ProbabilityCheckSubject<'_>>,
