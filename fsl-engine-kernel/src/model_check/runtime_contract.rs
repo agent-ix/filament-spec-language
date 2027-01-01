@@ -632,9 +632,15 @@ mod compile_controls {
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
+    struct CandidateOccurrence {
+        concrete_operation: &'static str,
+        abstract_operation: &'static str,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
     struct RefinementCandidate {
         abstract_row: u8,
-        occurrence: u8,
+        occurrence: CandidateOccurrence,
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -654,11 +660,17 @@ mod compile_controls {
                 candidates: vec![
                     RefinementCandidate {
                         abstract_row: 4,
-                        occurrence: 0,
+                        occurrence: CandidateOccurrence {
+                            concrete_operation: "commitA",
+                            abstract_operation: "inc",
+                        },
                     },
                     RefinementCandidate {
                         abstract_row: 4,
-                        occurrence: 1,
+                        occurrence: CandidateOccurrence {
+                            concrete_operation: "commitB",
+                            abstract_operation: "inc",
+                        },
                     },
                 ],
                 history: vec![2],
@@ -682,7 +694,7 @@ mod compile_controls {
         assert_ne!(base, changed, "hidden candidate order is retained");
 
         let mut changed = base.clone();
-        changed.property.candidates[1].occurrence = 2;
+        changed.property.candidates[1].occurrence.concrete_operation = "retryB";
         assert_ne!(base, changed, "candidate occurrence identity is retained");
 
         let mut changed = base.clone();
