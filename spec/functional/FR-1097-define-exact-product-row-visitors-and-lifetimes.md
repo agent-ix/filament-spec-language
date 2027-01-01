@@ -799,6 +799,47 @@ established before it. Activation and capture reads SHALL preserve the typed
 in the error channel. Successful readings and their values may be retained
 without re-evaluating the original occurrence.
 
+#### Scoped materialized reads for state graphs
+
+For a state-graph predicate or terminal read that requires a `ModelSimState`,
+`BorrowedRelation` SHALL materialize the demanded observation under its owner.
+
+```rust
+fn with_materialized_observation<R, E: From<ExpansionFailure>>(
+    &self,
+    context: &ObservationContext<'_>,
+    eval: &mut EvalContext<'_>,
+    read: impl FnOnce(&ModelSimState, &mut EvalContext<'_>) -> Result<R, E>,
+) -> Result<R, E>;
+```
+
+The relation SHALL authenticate the original root, parent or successor
+observation before lending a transient state with exact typed values and
+original origin metadata. For a retained parent, its origin custody SHALL
+remain bound to the committed C1 row and C2 occurrence. Equal model rows may
+carry different origin metadata. A synthetic alias SHALL retain the origin
+custody of its authenticated source occurrence under its own new identity.
+The callback SHALL receive the original mutable
+evaluation context. Preserve the predicate's or terminal's checked position
+restrictions and typed outcomes. Authentication or materialization failure
+SHALL reach the error channel before the callback. Callback failure SHALL
+propagate unchanged.
+
+The general row representation SHALL preserve the difference between an
+omitted population and a listed empty population in exact C1 identity,
+action observations, and materialized reads. Creating a member of an
+omitted population lists it. Deleting the last member leaves the population
+listed. Listed relationship extents SHALL preserve their checked identity,
+completeness, and instances with endpoint positions in the same row
+identity and observation. Deleting a member removes the instances incident
+to that member and leaves the extent listed.
+
+State-graph stepping SHALL use the shared general C3 cursor. This C4 read
+SHALL neither select nor enumerate actions, replace a producer-issued step,
+or restart the request through a materialized explorer. C5 SHALL schedule
+reads at their demanded positions and make terminal decisions only after
+the parent findings and actual enabledness are established.
+
 ### C5. Products
 
 The engine kernel SHALL admit zero, one or many ordered initial and successor
@@ -1062,7 +1103,7 @@ their existing exact paths and result contracts until their own cutover.
 | FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-8 | Forced collisions keep distinct keys. IDs and predecessor parents from another store are rejected. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order; key and predecessor visitors are fallible and borrowed. A failed insertion publishes nothing and does not materialize an existing candidate. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Direct, compiled and exact evaluated sites use one cursor for exhaustive, AllResults, grouped and selected delivery. AllResults retains each accepted result rank at its candidate ordinal, including equal post rows, and authenticates that occurrence's pre-state and post-state. Resumption preserves duplicate occurrences, empty groups, ranks and draws without adding semantic charges. Every successor callback pairs a producer-issued `StepRef` with the original mutable `EvalContext`. Parent preflight establishes findings before child admission, with undefined ahead of refusal. `SuccessorSink` errors, including the exact `RowLayoutError` and optional stop inside `RowKeyExpansionError`, propagate without erasure. Foreign steps, disabled actions, self-loops, undefined/refused results and provider faults have distinct dispositions. Independent exact fixtures preserve the same occurrence order, draws and enabledness. | Interface inspection, owner-mismatch and cursor parity tests, and Rust compile controls |
-| FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. Source and strict package activation and capture reads agree on the authenticated observation, declaration-order values, undefined unused captures and typed stops. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. Source and strict package activation and capture reads agree on the authenticated observation, declaration-order values, undefined unused captures and typed stops. Scoped state-graph reads preserve exact values, available origins and typed constraint and terminal outcomes. A foreign observation invokes no callback, and a failed read initiates no second traversal. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 | FR-1097-AC-12 | Exhaustive simulation, seeded walks and statistical sampling use the shared stepping and admission contracts. In the A–B–A observation control, equal physical rows with unequal demanded observations produce independent transition facts. | Inspection and test |
 | FR-1097-AC-13 | Equal-label, equal-target checked occurrences retain distinct choice ordinals. Identical untagged generic edges coalesce before seeded selection, preserving the distinct alternatives' ordinals. A singleton between two weighted choices leaves both recorded coordinates unchanged; a missing, shifted or excess draw gives the typed disagreement. | Test |
