@@ -299,7 +299,7 @@ mod tests {
             key: "node",
             integers: vec![("Rank", 0, i64::try_from(FANOUT - 1).unwrap())],
             fields: vec![
-                ("padding", "ix://filament/native/Text".to_owned()),
+                ("padding", "ix://filament/native/String".to_owned()),
                 (
                     "rank",
                     "ix://test/segmented-successor-order/Rank".to_owned(),
@@ -312,7 +312,7 @@ mod tests {
             }],
             body: "invariant Live using v on M::Node at current { true }".to_owned(),
             initial: json!({
-                "padding": {"kind": "text", "text": "x".repeat(COMMON_BYTES)},
+                "padding": {"kind": "string", "text": "x".repeat(COMMON_BYTES)},
                 "rank": {"integer": "0"},
             }),
         });
