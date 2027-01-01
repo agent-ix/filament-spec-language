@@ -1242,7 +1242,7 @@ impl BorrowedRelation<'_, '_> {
         {
             return Err(stop(BROKEN));
         }
-        let exact = matches!(context.origin_custody, OriginCustody::Committed(_))
+        let exact = matches!(context.origin_custody, OriginCustody::Committed)
             || (context.origin_custody.is_authenticated()
                 && (self.layout.has_reference_fields() || context.parent_origins.is_some()));
         let matches = if exact {

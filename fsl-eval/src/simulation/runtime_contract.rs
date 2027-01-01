@@ -6,7 +6,7 @@ use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus
 use super::model::{FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
 use super::model::{NativeExpansionProviderStop, NativeKernelProviderFailure};
-use super::NativeRowOrdinal;
+use super::{NativeParentOrdinal, NativeRowOrdinal};
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
@@ -22,6 +22,7 @@ pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Stable code for a semantic row-layout failure.
@@ -268,7 +269,7 @@ pub struct ObservationContext<'a> {
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
-    pub(super) origin_custody: OriginCustody<'a>,
+    pub(super) origin_custody: OriginCustody,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -281,13 +282,13 @@ pub struct ObservationContext<'a> {
 
 /// Authority for the reference origins carried by this observation.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum OriginCustody<'a> {
+pub(super) enum OriginCustody {
     Unbound,
     Original,
-    Committed(&'a RetainedRowOrigins),
+    Committed,
 }
 
-impl OriginCustody<'_> {
+impl OriginCustody {
     pub(super) fn is_authenticated(self) -> bool {
         !matches!(self, Self::Unbound)
     }
@@ -877,13 +878,89 @@ pub struct RetainedObservation {
 
 /// Producer-issued reference-origin custody without a copied model row.
 ///
-/// This token is scoped to one admitted root or successful step and may be
-/// paired with the row retained by a separate C1 owner.
+/// Only the graph store's publisher can stamp this token with its committed
+/// C1 row and C2 ordinal.
 #[derive(Clone, Debug)]
 pub struct RetainedRowOrigins {
     pub(super) relation: BorrowedRelationKey,
-    pub(super) origins: Option<std::sync::Arc<ReferenceOriginIndices>>,
-    pub(super) committed: Option<(ModelRowId, super::NativeParentOrdinal)>,
+    pub(super) origins: Option<Arc<ReferenceOriginIndices>>,
+    pub(super) authenticated: bool,
+    pub(super) committed: Option<RetainedOriginBinding>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct RetainedOriginBinding {
+    publisher: Arc<()>,
+    row: ModelRowId,
+    ordinal: NativeParentOrdinal,
+}
+
+/// Origin custody for the novel positions of one C2 graph store.
+///
+/// The store keeps this capability private and supplies the original token
+/// and exact row ID only after committing a novel position.
+pub struct RetainedOriginPublisher {
+    relation: BorrowedRelationKey,
+    identity: Arc<()>,
+    next_ordinal: u128,
+}
+
+impl RetainedOriginPublisher {
+    pub(super) fn new(relation: BorrowedRelationKey) -> Self {
+        Self {
+            relation,
+            identity: Arc::new(()),
+            next_ordinal: 0,
+        }
+    }
+
+    /// Bind origin custody to this store's next committed position.
+    ///
+    /// A previously bound token is accepted only as an alias of the same
+    /// committed row from an earlier position in this publisher.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn publish_new(
+        &mut self,
+        row_id: ModelRowId,
+        mut origins: RetainedRowOrigins,
+    ) -> Result<RetainedRowOrigins, ExpansionFailure> {
+        let broken = || ExpansionFailure::fault(super::model::BROKEN);
+        if origins.relation != self.relation || !origins.authenticated {
+            return Err(broken());
+        }
+        if let Some(source) = &origins.committed {
+            if !Arc::ptr_eq(&source.publisher, &self.identity)
+                || source.row != row_id
+                || source.ordinal.0 >= self.next_ordinal
+            {
+                return Err(broken());
+            }
+        }
+        let next = self.next_ordinal.checked_add(1).ok_or_else(broken)?;
+        origins.committed = Some(RetainedOriginBinding {
+            publisher: Arc::clone(&self.identity),
+            row: row_id,
+            ordinal: NativeParentOrdinal(self.next_ordinal),
+        });
+        self.next_ordinal = next;
+        Ok(origins)
+    }
+
+    pub(super) fn owns(
+        &self,
+        relation: BorrowedRelationKey,
+        row: ModelRowId,
+        ordinal: NativeParentOrdinal,
+        origins: &RetainedRowOrigins,
+    ) -> bool {
+        self.relation == relation
+            && origins.relation == relation
+            && origins.committed.as_ref().is_some_and(|binding| {
+                Arc::ptr_eq(&binding.publisher, &self.identity)
+                    && binding.row == row
+                    && binding.ordinal == ordinal
+            })
+    }
 }
 
 impl RetainedObservation {
@@ -1017,7 +1094,8 @@ impl<'a> StepRef<'a> {
         };
         Ok(RetainedRowOrigins {
             relation: BorrowedRelationKey(relation),
-            origins: self.origins.cloned().map(std::sync::Arc::new),
+            origins: self.origins.cloned().map(Arc::new),
+            authenticated: self.authenticated_origins,
             committed: None,
         })
     }

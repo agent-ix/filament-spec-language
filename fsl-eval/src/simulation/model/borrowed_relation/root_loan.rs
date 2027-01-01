@@ -77,6 +77,7 @@ impl<'loan> AdmittedRoot<'loan> {
         RetainedRowOrigins {
             relation: self.owner,
             origins: self.origins.cloned().map(std::sync::Arc::new),
+            authenticated: true,
             committed: None,
         }
     }

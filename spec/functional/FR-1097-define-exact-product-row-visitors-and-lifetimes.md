@@ -955,10 +955,14 @@ fn with_materialized_observation<R, E: From<ExpansionFailure>>(
 
 The relation SHALL authenticate the original root, parent or successor
 observation before lending a transient state with exact typed values and
-original origin metadata. For a retained parent, its origin custody SHALL
-remain bound to the committed C1 row and C2 occurrence. Equal model rows may
-carry different origin metadata. A synthetic alias SHALL retain the origin
-custody of its authenticated source occurrence under its own new identity.
+original origin metadata. The C2 graph store SHALL privately hold its
+relation-scoped origin publisher. Only a novel committed position SHALL
+append custody, in C2 discovery order, with the publisher assigning the
+ordinal. Comparison hits and refused publications SHALL leave the publisher
+unchanged. Equal model rows may carry different origin metadata. A synthetic
+alias SHALL reuse custody from an earlier occurrence with the same publisher
+and C1 row, under its own new ordinal. Reopening a retained graph parent SHALL
+authenticate its publisher, committed C1 row, and C2 ordinal together.
 The callback SHALL receive the original mutable
 evaluation context. Preserve the predicate's or terminal's checked position
 restrictions and typed outcomes. Authentication or materialization failure

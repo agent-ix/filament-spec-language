@@ -93,7 +93,8 @@ mod materialized_tests {
     use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::model::{AnchorKind, RowKeyExpansionError};
     use crate::simulation::runtime_contract::{
-        ExpansionEvent, ExpansionScratch, RetainedRowOrigins, SuccessorSink,
+        ExpansionEvent, ExpansionScratch, RetainedOriginPublisher, RetainedRowOrigins,
+        SuccessorSink,
     };
     use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
     use crate::simulation::test_route;
@@ -139,6 +140,8 @@ mod materialized_tests {
                 .borrowed_product_relation(&initial, eval)
                 .unwrap()
                 .unwrap();
+            let mut publisher = relation.graph_origin_publisher().unwrap();
+            let mut other_publisher = relation.graph_origin_publisher().unwrap();
             relation
                 .with_admitted_root(&initial, eval, |loan, eval| {
                     let root_ordinal = NativeParentOrdinal(0);
@@ -148,8 +151,30 @@ mod materialized_tests {
                     let row = loan.row();
                     let root = arena.intern(row).unwrap();
                     assert_eq!(arena.intern(row).unwrap(), root);
-                    let root_origins =
-                        relation.retain_root_origins(&loan, &arena, root, root_ordinal)?;
+                    let raw_origins = loan.retain_origins();
+                    assert!(relation
+                        .context_with_bound_origins(
+                            root_ordinal,
+                            &arena,
+                            root,
+                            &raw_origins,
+                            &publisher,
+                        )
+                        .is_err());
+                    let root_origins = publisher.publish_new(root, raw_origins.clone())?;
+                    assert!(other_publisher
+                        .publish_new(root, root_origins.clone())
+                        .is_err());
+                    let other_origins = other_publisher.publish_new(root, raw_origins.clone())?;
+                    assert!(relation
+                        .context_with_bound_origins(
+                            root_ordinal,
+                            &arena,
+                            root,
+                            &other_origins,
+                            &publisher,
+                        )
+                        .is_err());
                     let raw = relation.context(root_ordinal, row)?;
                     assert_origin_read_refused(&relation, &raw, eval);
                     let parent = relation.context_with_bound_origins(
@@ -157,12 +182,13 @@ mod materialized_tests {
                         &arena,
                         root,
                         &root_origins,
+                        &publisher,
                     )?;
                     let mut child_arena = ModelRowArena::new();
                     let mut sink = CommitGraphStep {
                         relation: &relation,
                         arena: &mut child_arena,
-                        root_arena: &arena,
+                        publisher: &mut publisher,
                         root,
                         ordinal: step_ordinal,
                         retained: None,
@@ -175,68 +201,82 @@ mod materialized_tests {
                         &mut sink,
                     )?;
                     let (child, child_origins) = sink.retained.take().unwrap();
-
-                    let committed = relation.context_with_bound_origins(
-                        root_ordinal,
-                        &arena,
-                        root,
-                        &root_origins,
-                    )?;
-                    let alias = relation.retain_alias_origins(&committed, alias_ordinal)?;
+                    assert!(publisher.publish_new(child, root_origins.clone()).is_err());
+                    let alias = publisher.publish_new(root, root_origins.clone())?;
                     assert!(std::sync::Arc::ptr_eq(
                         root_origins.origins.as_ref().unwrap(),
                         alias.origins.as_ref().unwrap(),
                     ));
                     assert!(relation
-                        .context_with_bound_origins(alias_ordinal, &arena, root, &root_origins)
+                        .context_with_bound_origins(
+                            alias_ordinal,
+                            &arena,
+                            root,
+                            &root_origins,
+                            &publisher,
+                        )
                         .is_err());
                     assert!(relation
-                        .context_with_bound_origins(root_ordinal, &arena, child, &root_origins)
+                        .context_with_bound_origins(root_ordinal, &arena, root, &alias, &publisher,)
+                        .is_err());
+                    assert!(relation
+                        .context_with_bound_origins(
+                            root_ordinal,
+                            &child_arena,
+                            child,
+                            &root_origins,
+                            &publisher,
+                        )
                         .is_err());
                     assert!(relation
                         .context_with_bound_origins(
                             root_ordinal,
                             &ModelRowArena::new(),
                             root,
-                            &root_origins
+                            &root_origins,
+                            &publisher,
                         )
                         .is_err());
                     assert!(foreign
-                        .retain_alias_origins(&committed, alias_ordinal)
-                        .is_err());
-                    assert!(foreign
-                        .context_with_bound_origins(root_ordinal, &arena, root, &root_origins)
-                        .is_err());
-                    assert!(relation
-                        .retain_root_origins(&loan, &child_arena, child, step_ordinal)
+                        .context_with_bound_origins(
+                            root_ordinal,
+                            &arena,
+                            root,
+                            &root_origins,
+                            &publisher,
+                        )
                         .is_err());
 
-                    let alias_view =
-                        relation.context_with_bound_origins(alias_ordinal, &arena, root, &alias)?;
+                    let alias_view = relation.context_with_bound_origins(
+                        alias_ordinal,
+                        &arena,
+                        root,
+                        &alias,
+                        &publisher,
+                    )?;
                     let successor = relation.context_with_bound_origins(
                         step_ordinal,
                         &child_arena,
                         child,
                         &child_origins,
+                        &publisher,
                     )?;
-                    for context in [&committed, &alias_view, &successor] {
+                    for context in [&parent, &alias_view, &successor] {
                         relation.with_materialized_observation(context, eval, |state, _| {
                             assert!(state.origin_custody().is_some());
                             Ok::<_, ExpansionFailure>(())
                         })?;
                     }
 
-                    let legacy_origins = loan.retain_origins();
-                    let legacy =
-                        relation.context_with_origins(root_ordinal, row, &legacy_origins)?;
+                    let legacy = relation.context_with_origins(root_ordinal, row, &raw_origins)?;
                     assert_origin_read_refused(&relation, &legacy, eval);
                     assert!(relation
-                        .retain_alias_origins(&legacy, alias_ordinal)
+                        .context_with_origins(root_ordinal, row, &root_origins)
                         .is_err());
                     let mut rejected = RejectLegacyGraphStep {
                         relation: &relation,
                         root_ordinal,
-                        arena: &child_arena,
+                        publisher: &mut publisher,
                         child,
                         step_ordinal,
                         observed: false,
@@ -249,6 +289,16 @@ mod materialized_tests {
                         &mut rejected,
                     )?;
                     assert!(rejected.observed);
+                    let next = publisher.publish_new(root, alias)?;
+                    assert!(relation
+                        .context_with_bound_origins(
+                            NativeParentOrdinal(3),
+                            &arena,
+                            root,
+                            &next,
+                            &publisher,
+                        )
+                        .is_ok());
                     Ok(())
                 })
                 .unwrap();
@@ -258,7 +308,7 @@ mod materialized_tests {
     struct CommitGraphStep<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
         arena: &'a mut ModelRowArena,
-        root_arena: &'a ModelRowArena,
+        publisher: &'a mut RetainedOriginPublisher,
         root: ModelRowId,
         ordinal: NativeParentOrdinal,
         retained: Option<(ModelRowId, RetainedRowOrigins)>,
@@ -278,16 +328,10 @@ mod materialized_tests {
             assert!(self.retained.is_none());
             let child = self.arena.intern(step.post_state()).unwrap();
             assert_ne!(child, self.root);
-            assert!(self
-                .relation
-                .retain_step_origins(step, self.root_arena, self.root, self.ordinal)
-                .is_err());
             let snapshot = step.retain_observation()?;
             let unregistered = self.relation.retained_context(self.ordinal, &snapshot)?;
             assert_origin_read_refused(self.relation, &unregistered, eval);
-            let origins =
-                self.relation
-                    .retain_step_origins(step, self.arena, child, self.ordinal)?;
+            let origins = self.publisher.publish_new(child, step.retain_origins()?)?;
             self.retained = Some((child, origins));
             Ok(())
         }
@@ -296,7 +340,7 @@ mod materialized_tests {
     struct RejectLegacyGraphStep<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
         root_ordinal: NativeParentOrdinal,
-        arena: &'a ModelRowArena,
+        publisher: &'a mut RetainedOriginPublisher,
         child: ModelRowId,
         step_ordinal: NativeParentOrdinal,
         observed: bool,
@@ -318,8 +362,8 @@ mod materialized_tests {
                 .step_observation_context(self.root_ordinal, step)?;
             assert_origin_read_refused(self.relation, &successor, eval);
             assert!(self
-                .relation
-                .retain_step_origins(step, self.arena, self.child, self.step_ordinal)
+                .publisher
+                .publish_new(self.child, step.retain_origins()?)
                 .is_err());
             let retained = step.retain_observation()?;
             let parent = self
