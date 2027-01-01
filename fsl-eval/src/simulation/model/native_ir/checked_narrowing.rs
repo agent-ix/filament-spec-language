@@ -135,7 +135,9 @@ fn endpoints(node: &Node) -> Option<(i64, i64)> {
     Some((lower.parse().ok()?, upper.parse().ok()?))
 }
 
-fn pre_field(nodes: &[Node], mut i: usize) -> Option<(Option<u32>, u32)> {
+type PreField = (Option<u32>, u32);
+
+fn pre_field(nodes: &[Node], mut i: usize) -> Option<PreField> {
     let mut pre = false;
     loop {
         match nodes[i].expression {
@@ -165,6 +167,21 @@ fn pre_field(nodes: &[Node], mut i: usize) -> Option<(Option<u32>, u32)> {
     }
 }
 
+enum PreRangeBasis {
+    Field(PreField),
+    Sum(PreField, PreField),
+}
+
+fn pre_range_basis(nodes: &[Node], index: usize) -> Option<PreRangeBasis> {
+    if let Expr::IntegerAdd(left, right) = nodes[index].expression {
+        let left = pre_field(nodes, left)?;
+        let right = pre_field(nodes, right)?;
+        (left.0 == right.0).then_some(PreRangeBasis::Sum(left, right))
+    } else {
+        pre_field(nodes, index).map(PreRangeBasis::Field)
+    }
+}
+
 fn proves_range(
     nodes: &[Node],
     guard_nodes: &[Node],
@@ -173,14 +190,19 @@ fn proves_range(
     target: usize,
     cross_clause: Option<(&[super::NativeParameter], &[super::NativeParameter])>,
 ) -> Option<bool> {
-    let (field, delta) = match nodes[value].expression {
-        Expr::IntegerAdd(field, rhs) | Expr::IntegerSubtract(field, rhs, _) => {
+    let (basis, delta) = match nodes[value].expression {
+        Expr::IntegerAdd(..)
+            if matches!(pre_range_basis(nodes, value), Some(PreRangeBasis::Sum(..))) =>
+        {
+            (value, 0)
+        }
+        Expr::IntegerAdd(basis, rhs) | Expr::IntegerSubtract(basis, rhs, _) => {
             let (lo, hi) = endpoints(&nodes[rhs])?;
             if lo != hi {
                 return None;
             }
             (
-                field,
+                basis,
                 if matches!(nodes[value].expression, Expr::IntegerAdd(..)) {
                     lo
                 } else {
@@ -190,7 +212,7 @@ fn proves_range(
         }
         _ => return None,
     };
-    let (mut lo, mut hi) = endpoints(&nodes[field])?;
+    let (mut lo, mut hi) = endpoints(&nodes[basis])?;
     let (read, limit) = match guard_nodes[guard].expression {
         Expr::Less(a, b)
         | Expr::LessEqual(a, b)
@@ -198,17 +220,13 @@ fn proves_range(
         | Expr::GreaterEqual(a, b) => (a, b),
         _ => return None,
     };
-    let (read_slot, read_field) = pre_field(guard_nodes, read)?;
-    let (value_slot, value_field) = pre_field(nodes, field)?;
-    if read_field != value_field {
+    // An inherited operation can have a more narrowly applicable guard.
+    if cross_clause.is_some()
+        && guard_nodes[guard].locus.declaration != nodes[target].locus.declaration
+    {
         return None;
     }
-    if let Some((value_parameters, guard_parameters)) = cross_clause {
-        // An inherited operation can have a more narrowly applicable guard.
-        // Both lowering paths record the clause's receiver context here.
-        if guard_nodes[guard].locus.declaration != nodes[target].locus.declaration {
-            return None;
-        }
+    let same_field = |(value_slot, value_field): PreField, (read_slot, read_field): PreField| {
         let is_self = |slot: Option<u32>, parameters: &[super::NativeParameter]| {
             slot.is_none_or(|slot| {
                 parameters
@@ -216,10 +234,25 @@ fn proves_range(
                     .any(|p| p.slot == slot && p.name.as_deref() == Some("self"))
             })
         };
-        if !is_self(read_slot, guard_parameters) || !is_self(value_slot, value_parameters) {
-            return None;
+        value_field == read_field
+            && match cross_clause {
+                Some((value_parameters, guard_parameters)) => {
+                    is_self(value_slot, value_parameters) && is_self(read_slot, guard_parameters)
+                }
+                None => value_slot == read_slot,
+            }
+    };
+    let matches = match (
+        pre_range_basis(nodes, basis)?,
+        pre_range_basis(guard_nodes, read)?,
+    ) {
+        (PreRangeBasis::Field(value), PreRangeBasis::Field(read)) => same_field(value, read),
+        (PreRangeBasis::Sum(a, b), PreRangeBasis::Sum(c, d)) => {
+            same_field(a, c) && same_field(b, d)
         }
-    } else if read_slot != value_slot {
+        _ => false,
+    };
+    if !matches {
         return None;
     }
     let (min, max) = endpoints(&guard_nodes[limit])?;
@@ -323,6 +356,28 @@ mod tests {
                 result.unwrap();
                 assert_eq!(nodes[6].domain, int(1, 3));
                 assert_eq!(nodes[6].expression, Expr::IntegerIdentity(5));
+            } else {
+                assert!(matches!(result, Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression, locus: actual,
+                }) if actual == locus));
+            }
+        }
+        for (guard_sum, root, admitted) in [
+            (8, Expr::And(10, 7), true),
+            (9, Expr::And(10, 7), false),
+            (8, Expr::And(7, 10), false),
+        ] {
+            let mut nodes = template.clone();
+            nodes[5] = node(Expr::IntegerAdd(0, 1), int(0, 4));
+            nodes.push(node(Expr::IntegerAdd(0, 1), int(0, 4)));
+            nodes.push(node(Expr::IntegerAdd(0, 0), int(0, 4)));
+            nodes.push(node(Expr::LessEqual(guard_sum, 3), Domain::Boolean));
+            nodes.push(node(root, Domain::Boolean));
+            let result = prove(&mut nodes, 11, &[6], &[], &[], &mut || Ok::<(), ()>(()));
+            if admitted {
+                result.unwrap();
+                assert_eq!(nodes[6].expression, Expr::IntegerIdentity(5));
+                assert_eq!(nodes[6].domain, int(0, 4));
             } else {
                 assert!(matches!(result, Err(NativeIrExportError::Unsupported {
                     kind: NativeIrUnsupported::Expression, locus: actual,

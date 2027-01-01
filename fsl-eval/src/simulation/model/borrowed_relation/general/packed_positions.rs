@@ -640,6 +640,87 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    #[trace("FR-1070-AC-5", "FR-1097-AC-9")]
+    fn classic_die_hard_exports_guarded_pours_for_both_claims() {
+        let package = "example/qsl-5114/die-hard";
+        let program = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fsl-bench/models/qsl-5114/requests/die-hard/program.fsl"
+        ));
+        let (_, clauses) = program.split_once("\ninvariant ").unwrap();
+        let world = World::new(&Model {
+            package,
+            object: "Jugs",
+            population: "states",
+            key: "a",
+            integers: vec![("Big", 0, 5), ("Small", 0, 3)],
+            fields: vec![
+                ("big", format!("ix://{package}/Big")),
+                ("small", format!("ix://{package}/Small")),
+            ],
+            operations: [
+                ("fillBig", vec!["big"]),
+                ("fillSmall", vec!["small"]),
+                ("emptyBig", vec!["big"]),
+                ("emptySmall", vec!["small"]),
+                ("pourBigToSmall", vec!["big", "small"]),
+                ("pourSmallToBig", vec!["big", "small"]),
+            ]
+            .into_iter()
+            .map(|(name, modifies)| Operation {
+                name,
+                parameters: Vec::new(),
+                modifies,
+            })
+            .collect(),
+            body: format!("invariant {clauses}"),
+            initial: json!({"big": {"integer": "0"}, "small": {"integer": "0"}}),
+        });
+        let check = |system: ModelSystem<'_>| {
+            with_ctx(|eval| {
+                let ir = system
+                    .native_model_ir(eval, &mut || Ok::<(), ExpansionFailure>(()))
+                    .expect("the authored guarded narrowing exports")
+                    .expect("the classic model has a native layout");
+                assert_eq!(ir.operations.len(), 6);
+                for claim in ["TypeOK", "NotSolved"] {
+                    let index = system.native_scalar_invariant_index(&ir, claim).unwrap();
+                    assert_eq!(ir.invariants[index].name, claim);
+                }
+                for pour in ["pourBigToSmall", "pourSmallToBig"] {
+                    let operation = ir
+                        .operations
+                        .iter()
+                        .find(|op| op.declaration.node.rsplit('/').next() == Some(pour))
+                        .unwrap();
+                    let [post] = operation.postconditions.as_slice() else {
+                        panic!("expected one postcondition for {pour}");
+                    };
+                    assert!(matches!(post.nodes[post.root].expression, Expr::Or(..)));
+                    let retained_arithmetic = post.nodes.iter().filter_map(|node| {
+                        let Expr::IntegerIdentity(child) = node.expression else {
+                            return None;
+                        };
+                        Some(&post.nodes[child].expression)
+                    });
+                    let mut addition = false;
+                    let mut subtraction = false;
+                    for expression in retained_arithmetic {
+                        addition |= matches!(expression, Expr::IntegerAdd(..));
+                        subtraction |= matches!(expression, Expr::IntegerSubtract(..));
+                    }
+                    assert!(
+                        addition && subtraction,
+                        "both guarded arms of {pour} export"
+                    );
+                }
+            });
+        };
+        check(world.system());
+        world.with_package_system(check);
+    }
+
+    #[test]
     #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
     fn authored_packed_ranks_keep_checked_narrowing_boundaries() {
         let package = "test/packed-frame-ranks";
