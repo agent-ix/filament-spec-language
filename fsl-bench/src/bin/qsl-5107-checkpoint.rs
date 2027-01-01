@@ -94,7 +94,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-126-AC-26")]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-9")]
     fn small_commit_completes_through_ordered_row_discovery() {
         let directory = tempfile::tempdir().unwrap();
         let dir = directory.path();
