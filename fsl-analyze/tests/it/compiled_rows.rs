@@ -523,9 +523,7 @@ fn engine_preparation_preserves_code_limit_and_executes_compiled_commit() {
     assert!(coverage.predicates > 0);
 }
 
-#[test]
-#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
-fn a_residual_operation_does_not_displace_the_compiled_assignment() {
+fn mixed_borrowed_model() -> fsl_bench::world::Model {
     let mut source = fsl_bench::mc::ring(1, 3, false, "");
     source.operations.push(fsl_bench::world::Operation {
         name: "choose".into(),
@@ -541,7 +539,13 @@ fn a_residual_operation_does_not_displace_the_compiled_assignment() {
         "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
     )
     .into();
-    compare_with(source, 2, true, |relation, _, _| {
+    source
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn a_residual_operation_does_not_displace_the_compiled_assignment() {
+    compare_with(mixed_borrowed_model(), 2, true, |relation, _, _| {
         let mut sites = relation.prepared_actions().collect::<Vec<_>>();
         sites.sort_unstable_by(|left, right| left.0.cmp(right.0));
         let [(choose, receiver, Some((NativeIrUnsupported::NoActionFrame, locus))), (step, same, None)] =
@@ -559,6 +563,75 @@ fn a_residual_operation_does_not_displace_the_compiled_assignment() {
         );
         relation.compile(&mut Meter).unwrap().unwrap()
     });
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10", "FR-127-AC-23")]
+fn public_ordered_product_reports_mixed_action_dispatch() {
+    use fsl_analyze::analyze::{Engines, ExecutedRouteClass};
+    use fsl_engine_explicit::model_check::{
+        check_model_retaining_system_with_accounting, ModelCheckRequest,
+    };
+    use fsl_foundation::{budget::Budget, evidence::EvidenceMode, RequestIndex};
+    use fsl_replay::{CallerLimits, InvariantClause, ModelCheckItem, ModelCheckOutcome};
+    use fsl_replay_base::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = fsl_bench::world::World::build_with_context(
+        &mixed_borrowed_model(),
+        &fsl_cst::ParserContext::new(),
+    )
+    .expect("checked mixed model");
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "TypeSafety")
+        .expect("selected invariant");
+    let observed = Arc::new(Executed::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_native_probe(observed.clone());
+    let mut request = ModelCheckRequest {
+        subject,
+        workers: 1,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::Invariant {
+            clause: InvariantClause::of(invariant),
+        },
+        max_depth: None,
+        limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        reductions: Default::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    Engines::fsl()
+        .unwrap()
+        .with_native_model_compiler(Arc::new(fsl_jit::NativeModelCompiler))
+        .bind_model_request(&mut request);
+
+    let cancel = filament_exact::Cancel::new();
+    let budget = Budget::from_settings(&CallerLimits::default(), &cancel);
+    let mut accounting = ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result);
+    let run = check_model_retaining_system_with_accounting(
+        request,
+        false,
+        EvidenceMode::Off,
+        &budget,
+        None,
+        &mut accounting,
+        &mut TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the ordered mixed product completes");
+    let ModelCheckOutcome::HoldsUnchecked { stats } = run.outcome else {
+        panic!("expected exact closure, got {:?}", run.outcome);
+    };
+    assert_eq!(stats.product_states, 2);
+    assert_eq!(run.execution_class, Some(ExecutedRouteClass::Mixed));
+    assert!(observed.compiled.load(Ordering::Relaxed) > 0);
+    assert!(observed.general.load(Ordering::Relaxed) > 0);
+    assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
 }
 
 #[derive(Debug)]
