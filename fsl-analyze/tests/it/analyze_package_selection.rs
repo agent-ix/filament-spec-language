@@ -9,8 +9,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_under_replay_bytes, below_three, bounded, clause, counter_request, label,
-    package_selection, request_members, Run, Workspace, HANDOFF,
+    analyze, analyze_under_replay_bytes, below_three, bounded, clause, counter_request,
+    counter_request_with, label, package_selection, request_members, Run, Workspace, HANDOFF,
 };
 
 fn at_most_two() -> String {
@@ -1160,16 +1160,16 @@ fn deadlock_item(identity: &str) -> Value {
     json!({"claim": identity, "temporal": {"item_kind": "deadlock-freedom"}})
 }
 
-/// Analyze `unit` over `model` from counter `a` at 0 with `items`, from
+/// Analyze `unit` over `model` from counter `a` at 0 with `request`, from
 /// source and from its handoff directory; returns both runs.
-fn both_routes(name: &str, unit: &str, model: &[u8], items: &Value) -> (Run, Run) {
+fn both_routes(name: &str, unit: &str, model: &[u8], request: Value) -> (Run, Run) {
     let ws = Workspace::new(name);
     let path = crate::analyze_cli_support::request_over(
         &ws,
         unit,
         model,
         &[crate::analyze_cli_support::counter_snapshot(&[("a", 0)])],
-        json!({ "items": items }),
+        request,
     );
     let source = analyze(&path);
     let (members, _) = package_selection(&ws, &request_of(&path));
@@ -1198,7 +1198,7 @@ fn a_package_request_settles_temporal_and_deadlock_items_as_the_source_route() {
         "package-route-families",
         &unit,
         &crate::counter::document(false),
-        &items,
+        json!({"items": items, "evidence": "checked"}),
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_eq!(label(&source.item(1)), "refuted", "{}", source.document());
@@ -1219,7 +1219,7 @@ fn a_package_request_settles_temporal_and_deadlock_items_as_the_source_route() {
         "package-route-deadlock",
         &crate::counter::unit_text(&bounded()),
         &still.document,
-        &json!([deadlock_item("test/counter")]),
+        json!({"items": [deadlock_item("test/counter")], "evidence": "checked"}),
     );
     assert_eq!(label(&source.item(0)), "refuted", "{}", source.document());
     assert_eq!(package.item(0)["replay"]["reproduced"], true);
@@ -1295,7 +1295,9 @@ fn bounded_step_intervals_settle_from_bytes_as_from_source() {
         .map(|(name, _, _)| json!({"claim": name}))
         .collect();
     let ws = Workspace::new("package-bounded-step-intervals");
-    let path = counter_request(&ws, &body, json!(items));
+    let mut members = request_members(Some(json!(items)));
+    members["evidence"] = json!("checked");
+    let path = counter_request_with(&ws, &body, members);
     let source = analyze(&path);
     let (members, _) = package_selection(&ws, &request_of(&path));
     std::fs::remove_file(ws.path("program.fsl")).expect("remove authored source");
@@ -1345,7 +1347,7 @@ fn a_package_simulation_follows_a_supported_clause() {
             "package-route-simulation",
             &unit,
             &crate::counter::document(false),
-            &items,
+            json!({"items": items}),
         );
         assert_eq!(package.exit, source.exit, "{}", package.document());
         assert_eq!(label(&package.item(0)), "proved", "{}", package.document());
@@ -1428,7 +1430,7 @@ fn a_package_request_names_its_model_by_identity_and_settles_an_alias_model_alia
         "package-model-identity",
         &unit,
         &crate::counter::document(false),
-        &identity,
+        json!({"items": identity}),
     );
     for index in 0..2 {
         assert_eq!(
@@ -1443,7 +1445,7 @@ fn a_package_request_names_its_model_by_identity_and_settles_an_alias_model_alia
         "package-model-alias",
         &unit,
         &crate::counter::document(false),
-        &aliased,
+        json!({"items": aliased}),
     );
     assert_eq!(
         source_alias.item(1)["record"],
