@@ -16,7 +16,7 @@ mod observation;
 mod origins;
 mod results;
 mod root_loan;
-pub use root_loan::AdmittedRoot;
+pub use root_loan::{AdmittedRoot, SelectedInvariantFinding};
 mod scalar;
 pub use scalar::NativeScalarRelation;
 mod scratch;

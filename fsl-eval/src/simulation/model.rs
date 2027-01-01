@@ -63,12 +63,14 @@ mod input;
 pub(super) use borrowed_relation::{FrameArmWorkspace, StagedStep};
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
-    CanonicalKeyProjection, NativeScalarRelation,
+    CanonicalKeyProjection, NativeScalarRelation, SelectedInvariantFinding,
 };
 mod native_expansion;
 mod native_scalar;
 pub mod predicate_kernel;
-pub use native_scalar::{FusedPrepareError, NativeScalarAction, NativeScalarPlan};
+pub use native_scalar::{
+    FusedPrepareError, NativeScalarAction, NativeScalarPlan, NativeScalarPositionExecutor,
+};
 mod native_export;
 pub mod native_ir;
 mod native_stored_range;

@@ -28,6 +28,19 @@ pub enum FusedPrepareError {
     Binding(ModelKeyExpansionError),
 }
 
+/// Execute one checked action binding against immutable predecessor bytes.
+/// C3 owns the action's occurrence, label, effects and row publication.
+pub trait NativeScalarPositionExecutor: Send + Sync {
+    /// Write the complete post row for this canonical plan index. Return
+    /// false for a disabled action and true for an enabled action, including identity.
+    fn execute_position(
+        &self,
+        index: u32,
+        parent: &[u8],
+        post: &mut [u8],
+    ) -> Result<bool, super::NativeKernelProviderFailure>;
+}
+
 /// Only feed back the root and successors from this same prepared plan.
 /// The full padded little-endian row is the exact state identity.
 pub trait NativeScalarPlan: Send + Sync {
@@ -67,6 +80,11 @@ pub trait NativeScalarPlan: Send + Sync {
     /// Checked operation, physical receiver and finite argument tuple ordinals.
     /// Plans without these bindings cannot issue fused packed successors.
     fn action_binding(&self, _index: u32) -> Option<(usize, usize, usize)> {
+        None
+    }
+    /// Lend the optional checked implementation for one prepared position.
+    /// Absence is a capability decline before execution begins.
+    fn position_executor(&self) -> Option<&dyn NativeScalarPositionExecutor> {
         None
     }
     /// Bytes retained by the plan and its immutable tables, excluding code
@@ -128,6 +146,10 @@ impl NativeScalarPlan for Observed<'_> {
 
     fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
         self.inner.action_binding(index)
+    }
+
+    fn position_executor(&self) -> Option<&dyn NativeScalarPositionExecutor> {
+        self.inner.position_executor()
     }
 
     fn retained_fused_bytes(&self) -> Option<u64> {
