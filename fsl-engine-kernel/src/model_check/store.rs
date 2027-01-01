@@ -1372,6 +1372,56 @@ where
         let output = prepared.commit(id);
         Ok(TypedDiscovery::New(id, output))
     }
+
+    /// Discover a typed synthetic successor whose C1 row is already retained
+    /// by its parent. The product callback commits under the same C2-issued
+    /// ID as predecessor history and FIFO publication.
+    pub fn discover_synthetic_step_prepared_by_fingerprint<P, E>(
+        &mut self,
+        parent: StoreProductStateId,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        retain: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+    ) -> Result<TypedDiscovery<P::Output>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+        P: PreparedProductCommit,
+    {
+        let parent_index = self.validate_backend_id(parent)?;
+        if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
+            on_existing(id)?.commit(id);
+            return Ok(TypedDiscovery::Existing(id));
+        }
+        let index = self.backend.typed_len();
+        if index >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound).into());
+        }
+        let id = StoreProductStateId::new(self.owner, index);
+        self.backend
+            .reserve_typed_insert(fingerprint)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        let queued = self
+            .queue
+            .as_mut()
+            .map(|queue| queue.prepare(index))
+            .transpose()?;
+        let prepared = retain(id)?;
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors.push(PredecessorRecord::Step {
+            parent: parent_index,
+            action: None,
+        });
+        if let (Some(queue), Some(prepared_queue)) = (&mut self.queue, queued) {
+            queue.commit(prepared_queue);
+        }
+        let output = prepared.commit(id);
+        Ok(TypedDiscovery::New(id, output))
+    }
 }
 
 fn exact_key_error_to_store(error: ExactKeyAccessError) -> StoreError {
