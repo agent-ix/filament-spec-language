@@ -1524,7 +1524,27 @@ mod typed_step_tests {
     #[test]
     #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
     fn typed_alias_keeps_row_custody_for_fifo_reopen() {
-        let document = counter::document(false);
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&counter::document(false)).unwrap();
+        let counter_type = counter::key("Counter").node;
+        let object_type = document["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == counter_type)
+            .unwrap();
+        object_type["fields"].as_array_mut().unwrap().push(serde_json::json!({
+            "identity": counter::key("Counter/link").node,
+            "name": "link",
+            "typeRef": counter_type,
+            "presence": "optional",
+            "nullable": false,
+            "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": {"generated": {"generatorIdentity": "test/counter/Counter/link",
+                "generatorVersion": "1.0.0", "inputIdentities": ["test/counter/Counter/link"]}},
+        }));
+        let document = serde_json::to_vec(&document).unwrap();
         let source = format!(
             "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
             counter::CONTRACT,
@@ -1540,7 +1560,8 @@ mod typed_step_tests {
                 .borrowed_relation(&start, "Safe", ctx)
                 .unwrap()
                 .unwrap();
-            let mut store = ProductDiscoveryStore::new(&relation, 2);
+            let mut store = ProductDiscoveryStore::new(&relation, 8);
+            assert!(store.origin_publisher.is_some());
             let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
                     Ok(store
@@ -1551,10 +1572,41 @@ mod typed_step_tests {
             let CheckedStepDiscovery::New(root, ()) = root else {
                 panic!("new root")
             };
-            let root_row = store.row_id(root).unwrap();
+            store
+                .with_parent(root, |row, _, _| {
+                    assert!(!row.bytes().is_empty());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            let physical_ids = store
+                .with_parent(root, |row, observation, publisher| {
+                    let mut sink = OriginStepSink {
+                        publisher,
+                        published: Vec::new(),
+                    };
+                    relation.expand(
+                        row,
+                        &observation,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .expect("reference-bearing physical expansion succeeds");
+                    Ok::<_, DiscoveryError<()>>(sink.published)
+                })
+                .unwrap()
+                .unwrap();
+            let step = *physical_ids.first().expect("physical successor exists");
+            let step_row = store.row_id(step).unwrap();
+            store
+                .with_parent(step, |row, _, _| {
+                    assert!(!row.bytes().is_empty());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
             let product = Product::default();
             let alias = store
-                .with_parent(root, |_, _, publisher| {
+                .with_parent(step, |_, _, publisher| {
                     publisher.discover_alias_prepared(
                         29,
                         |_, row| {
@@ -1585,7 +1637,7 @@ mod typed_step_tests {
                 panic!("typed alias must be new")
             };
             assert_eq!(committed, alias);
-            assert_eq!(store.row_id(alias).unwrap(), root_row);
+            assert_eq!(store.row_id(alias).unwrap(), step_row);
             store
                 .with_parent(alias, |row, _, _| {
                     assert!(row.bytes().len() > 0);
@@ -1593,6 +1645,34 @@ mod typed_step_tests {
                 })
                 .unwrap();
         });
+    }
+
+    struct OriginStepSink<'a, 'p, 'r, 's, 'm> {
+        publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
+        published: Vec<StoreProductStateId>,
+    }
+
+    impl SuccessorSink for OriginStepSink<'_, '_, '_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                _ => return Ok(()),
+            };
+            let discovered = self
+                .publisher
+                .discover_checked_step(step, ctx, |_, _| Ok::<_, ()>(()))
+                .expect("origin-bearing step publishes under its exact parent visit");
+            self.published.push(match discovered {
+                CheckedStepDiscovery::New(id, ()) | CheckedStepDiscovery::Existing(id) => id,
+            });
+            Ok(())
+        }
     }
 
     struct CancelAfterStage<'a, 'p, 'r, 's, 'm> {
