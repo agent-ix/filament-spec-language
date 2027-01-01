@@ -384,6 +384,9 @@ impl Position<'_> {
         self.writes.iter().try_fold(0_u128, |rank, write| {
             let field = write.native;
             let radix = radix(&field.domain)?;
+            if field.bit_width == 0 {
+                return (radix == 1).then_some(rank);
+            }
             let mask = u64::MAX.checked_shr(u64::BITS.checked_sub(u32::from(field.bit_width))?)?;
             let digit = u128::from((row >> field.bit_offset) & mask);
             (digit < radix).then_some(rank.checked_mul(radix)?.checked_add(digit)?)
@@ -641,6 +644,7 @@ mod tests {
         let package = "test/packed-frame-ranks";
         let small = format!("ix://{package}/Small");
         let large = format!("ix://{package}/Large");
+        let fixed = format!("ix://{package}/Fixed");
         let conservation = "self.x + self.y = pre(self.x) + pre(self.y)
                             and (self.x = 0 or self.y = 5)";
         let world = World::new(&Model {
@@ -648,9 +652,9 @@ mod tests {
             object: "Jugs",
             population: "jugs",
             key: "a",
-            integers: vec![("Small", 0, 3), ("Large", 0, 5)],
-            fields: vec![("x", small.clone()), ("y", large)],
-            operations: ["pour", "priorTarget", "otherClause", "move"]
+            integers: vec![("Small", 0, 3), ("Large", 0, 5), ("Fixed", 0, 0)],
+            fields: vec![("x", small.clone()), ("y", large), ("fixed", fixed)],
+            operations: ["pour", "priorTarget", "otherClause", "move", "fixedOnly"]
                 .into_iter()
                 .map(|name| Operation {
                     name,
@@ -659,10 +663,10 @@ mod tests {
                     } else {
                         Vec::new()
                     },
-                    modifies: if name == "move" {
-                        vec!["x"]
-                    } else {
-                        vec!["x", "y"]
+                    modifies: match name {
+                        "move" => vec!["x"],
+                        "fixedOnly" => vec!["fixed"],
+                        _ => vec!["x", "y"],
                     },
                 })
                 .collect(),
@@ -675,7 +679,7 @@ mod tests {
                  pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
                  post Move using v on M::Jugs::move {{ self.x = destination }}"
             ),
-            initial: json!({"x": {"integer": "2"}, "y": {"integer": "4"}}),
+            initial: json!({"x": {"integer": "2"}, "y": {"integer": "4"}, "fixed": {"integer": "0"}}),
         });
         let system = world.system();
         with_ctx(|eval| {
@@ -720,9 +724,9 @@ mod tests {
                         .iter()
                         .position(|field| field.key == *write.declaration)
                 });
-                let frame = direct_frame(operation, &writes, true);
+                let frame = direct_frame(operation, &writes, !operation.postconditions.is_empty());
                 match name {
-                    "pour" | "move" => {
+                    "pour" | "move" | "fixedOnly" => {
                         let frame = frame.unwrap_or_else(|| {
                             let expressions: Vec<_> = operation
                                 .postconditions
@@ -734,10 +738,13 @@ mod tests {
                         });
                         assert_eq!(
                             (frame.width, frame.full_domain),
-                            if name == "pour" {
-                                (24, true)
-                            } else {
-                                (1, false)
+                            match name {
+                                "pour" => (24, true),
+                                "fixedOnly" => {
+                                    assert_eq!(writes[0].native.bit_width, 0);
+                                    (1, true)
+                                }
+                                _ => (1, false),
                             }
                         );
                         frames.insert(
@@ -807,7 +814,10 @@ mod tests {
                     &mut sink,
                 )
                 .unwrap();
-            assert_eq!(sink.visits, BTreeMap::from([("move", 3), ("pour", 1)]));
+            assert_eq!(
+                sink.visits,
+                BTreeMap::from([("fixedOnly", 1), ("move", 3), ("pour", 1)])
+            );
         });
     }
 }
