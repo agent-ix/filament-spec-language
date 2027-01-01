@@ -1405,11 +1405,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     }
                     let post = self
                         .relation
-                        .canonical_key_bytes(post, eval)
+                        .project_canonical_key(post, eval)
                         .map_err(super::canonical::expansion_failure)?;
                     window.insert(
                         transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
-                        post,
+                        &post,
                         ordinal,
                         eval,
                     )?;
