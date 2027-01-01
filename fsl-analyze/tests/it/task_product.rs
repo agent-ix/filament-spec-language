@@ -359,9 +359,9 @@ fn task_product_search_preserves_cancellation() {
     ));
 }
 
-#[trace("FR-204-AC-63")]
+#[trace("FR-249-AC-21")]
 #[test]
-fn the_task_frontier_takes_the_later_offered_earlier_absolute_time() {
+fn the_task_frontier_keeps_the_earliest_absolute_time() {
     let document = document(&["x"], &[("go", &["phase"])]);
     let body = format!(
         "{DENSE}\
@@ -389,8 +389,8 @@ fn the_task_frontier_takes_the_later_offered_earlier_absolute_time() {
     let earlier = crate::zone_support::exact(1, 1);
     assert_eq!(
         product.next_event_delays(initial, &mut exec).unwrap(),
-        [later, earlier.fixture_copy()],
-        "the upper admissible bound is offered before the release opens"
+        [earlier.fixture_copy(), later],
+        "both available event delays are ordered by absolute time"
     );
     let outcome = check_task_product(&product, 1, &mut exec).expect("bounded task search");
     let TaskProductSearchOutcome::Stopped {
