@@ -29,8 +29,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Outcome, Stop, Value, ValueType};
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::{catalog::InternalFault, declaration::EnvironmentError};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::footprint::{
     FootprintDerivationError, FootprintRefusal, SymbolicLocation,
@@ -284,7 +284,17 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
             if !system
                 .types
                 .admits(value_type, value, ctx.bounds(), ctx.builder())
-                .map_err(crate::simulation::ExpansionFailure::from_stop)?
+                .map_err(|error| match error {
+                    EnvironmentError::Stopped(stop) => super::BorrowedPredicateError::Expansion(
+                        crate::simulation::ExpansionFailure::from_stop(stop),
+                    ),
+                    EnvironmentError::Failure(failure) => {
+                        crate::value::TemporalUseFailure::from(filament_eval::CallFailure::Body(
+                            Box::new(filament_eval::BodyFailure::FsvEnvironment { failure }),
+                        ))
+                        .into()
+                    }
+                })?
             {
                 return Err(super::BorrowedPredicateError::CaptureType { index });
             }
