@@ -27,6 +27,7 @@ use fsl_eval::simulation::{
     NativeParentOrdinal, StateKey, SubjectSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
+use fsl_eval_kernel::model_check::ordered_frontier::{self, OrderedProducer};
 use fsl_eval_kernel::model_rows::ModelRowError;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::evidence::EvidenceMode;
@@ -42,7 +43,6 @@ use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSema
 use ix_trace_rs::implements;
 
 use super::super::native_prepare::{NativePreparationError, PreparationMeter};
-use super::super::ordered_frontier::{self, OrderedProducer, PendingState};
 #[cfg(feature = "engine-probe")]
 use super::super::probe::{
     self, OrderedDiscoveryCounts, OrderedDiscoveryProduct, OrderedDiscoveryStorage,
@@ -65,6 +65,12 @@ struct Successors<'a, Publish> {
     stats: &'a mut RunStats,
     selected: &'a mut Option<PendingFinding>,
     preflight_done: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PendingState {
+    id: StoreProductStateId,
+    depth: usize,
 }
 
 struct PendingFinding {
@@ -651,7 +657,7 @@ impl<
         'system,
         'model,
         B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>,
-    > OrderedProducer for BorrowedProducer<'run, 'relation, 'system, 'model, B>
+    > OrderedProducer<EvalContext<'_>> for BorrowedProducer<'run, 'relation, 'system, 'model, B>
 {
     type Frontier = ProductDiscoveryStore<'relation, 'system, 'model, B>;
     type Error = ModelCheckRefusal;
@@ -697,6 +703,10 @@ impl<
         ctx: &mut EvalContext<'_>,
     ) -> Result<bool, Self::Error> {
         let index = id.index();
+        #[cfg(feature = "test-support")]
+        fsl_eval::simulation::model::record_product_boundary(
+            fsl_eval::simulation::model::ProductRouteBoundary::OrderedParent(index),
+        );
         if index == self.level_end {
             self.level_end = self.store.store().backend_len();
             self.depth += 1;
@@ -932,7 +942,7 @@ struct MaterializedProducer<'run, 'input, 'capture, S: SubjectSystem + RetainedT
     prefetched: std::vec::IntoIter<IndexedExpansion<S::TransitionId, S::State>>,
 }
 
-impl<S> OrderedProducer for MaterializedProducer<'_, '_, '_, S>
+impl<S> OrderedProducer<EvalContext<'_>> for MaterializedProducer<'_, '_, '_, S>
 where
     S: SubjectSystem + RetainedTransitionSystem + Sync,
     S::State: Send,

@@ -2,8 +2,7 @@
 //! C1 row ownership at the C2 exact discovery boundary.
 
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CheckedStepDiscovery, DiscoveryFrontier, RootOrdinal, StoreError, StoreErrorCode,
-    StoreProductStateId,
+    CheckedStepDiscovery, RootOrdinal, StoreError, StoreErrorCode, StoreProductStateId,
 };
 pub use fsl_engine_kernel::model_check::store::PreparedProductCommit;
 use fsl_engine_kernel::model_check::store::{
@@ -17,6 +16,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::runtime_contract::{
     BorrowedRelationKey, ObservationContext, RetainedRowOrigins, StepRef,
 };
+use fsl_eval_kernel::model_check::ordered_frontier::DiscoveryFrontier;
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, ModelRowReservation, ModelRowSlot,
     SchemaRows,
@@ -627,11 +627,14 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
 }
 
 impl<B: ExactKeyBackend<K>, K> DiscoveryFrontier for ProductDiscoveryStore<'_, '_, '_, B, K> {
-    fn next_parent(&mut self) -> Result<Option<StoreProductStateId>, StoreError> {
+    type Id = StoreProductStateId;
+    type Error = StoreError;
+
+    fn next_parent(&mut self) -> Result<Option<Self::Id>, Self::Error> {
         self.store.next_parent()
     }
 
-    fn finish_parent(&mut self, parent: StoreProductStateId) -> Result<(), StoreError> {
+    fn finish_parent(&mut self, parent: Self::Id) -> Result<(), Self::Error> {
         self.store.finish_parent(parent)
     }
 }
