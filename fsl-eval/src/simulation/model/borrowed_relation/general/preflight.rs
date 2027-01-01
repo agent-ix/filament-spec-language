@@ -542,10 +542,10 @@ mod tests {
             }
         }
 
-        let system = fixture.system();
-        let root = initial(&system);
-        crate::simulation::test_route::with_ctx(|ctx| {
-            for interpreted in [false, true] {
+        let ledgers = crate::simulation::test_route::with_ctx(|ctx| {
+            [false, true].map(|interpreted| {
+                let system = fixture.system();
+                let root = initial(&system);
                 let relation = if interpreted {
                     system.interpreted_borrowed_relation(&root, "Live", ctx)
                 } else {
@@ -594,7 +594,6 @@ mod tests {
                     .map(|(transition, post, _)| transition.len() + post.len())
                     .sum();
                 assert!(sink.first_edge_live.unwrap() >= filament_exact::length_amount(key_bytes));
-                assert_eq!(storage.live(), 0);
                 for mut ranks in [sink.arguments, sink.choices] {
                     ranks.sort_unstable();
                     assert_eq!(
@@ -603,8 +602,13 @@ mod tests {
                     );
                     assert!(ranks.windows(2).all(|pair| pair[0].1 < pair[1].1));
                 }
-            }
+                storage
+            })
         });
+        drop(fixture);
+        for storage in ledgers {
+            assert_eq!(storage.live(), 0);
+        }
     }
 
     #[test]

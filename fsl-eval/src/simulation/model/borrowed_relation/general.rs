@@ -742,7 +742,7 @@ impl BorrowedRelation<'_, '_> {
         summary.finding = finding;
         loop {
             let (mut edges, more) = window.drain();
-            let Some(last) = edges.pop() else { break };
+            let Some(last) = edges.pop_last() else { break };
             for edge in edges {
                 self.replay_candidate(parent, context, eval, out, sink, edge.ordinal, Some(&edge))?;
             }
