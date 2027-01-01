@@ -1822,7 +1822,7 @@ fn a_replay_over_the_input_bytes_bound_settles_replay_refused_on_both_routes() {
         &unit,
         &crate::counter::document(false),
         &[crate::analyze_cli_support::counter_snapshot(&[("a", 0)])],
-        json!({ "items": items }),
+        json!({"items": items, "evidence": "checked"}),
     );
     let (members, package) = package_selection(&ws, &request_of(&path));
     let package_path = ws.write(
@@ -1874,10 +1874,12 @@ fn a_replay_over_the_input_bytes_bound_settles_replay_refused_on_both_routes() {
 #[test]
 fn a_replay_emitter_fault_settles_only_the_replaying_item_failed() {
     let ws = Workspace::new("replay-emitter-fault");
-    let path = counter_request(
+    let mut members = request_members(Some(json!([{"claim": "Bounded"}, {"claim": "AtMostTwo"}])));
+    members["evidence"] = json!("checked");
+    let path = crate::analyze_cli_support::counter_request_with(
         &ws,
         &format!("{}{}", bounded(), at_most_two()),
-        json!([{"claim": "Bounded"}, {"claim": "AtMostTwo"}]),
+        members,
     );
     let control = analyze(&path);
     assert_eq!(label(&control.item(0)), "proved");
