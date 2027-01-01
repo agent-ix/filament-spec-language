@@ -4,7 +4,7 @@
 use std::{ops::ControlFlow, sync::Arc};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::ObjectReference;
+use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
 use fsl_eval_kernel::row_view::{RowObject, RowRef};
 use ix_trace_rs::implements;
@@ -796,6 +796,8 @@ impl BorrowedRelation<'_, '_> {
         eval.poll()
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
         let mut exact = None;
+        let mut admitted_bindings = None;
+        let selected_claim = selected.is_some() && selected == self.predicates.selected;
         let indices = selected.map_or(0..self.predicates.clauses.len(), |index| index..index + 1);
         for index in indices {
             let bound = &self.predicates.clauses[index];
@@ -828,11 +830,14 @@ impl BorrowedRelation<'_, '_> {
                     choice: step.map(StepRef::choice),
                     phase: context.phase(),
                 };
-                // The ordinary clause checks bound values before evaluating
-                // even an expression that does not read those values.
-                let prepared = if step.is_none_or(|step| {
-                    step.exact_arguments.is_empty() && step.exact_result.is_none()
-                }) {
+                let admitted = *admitted_bindings.get_or_insert_with(|| {
+                    step.is_none_or(|step| {
+                        step.exact_result.is_none()
+                            && (step.exact_arguments.is_empty()
+                                || (selected_claim && inline_arguments_admitted(step, eval)))
+                    })
+                });
+                let prepared = if admitted {
                     self.predicates
                         .read(self.system, &self.layout, predicate, parent, row, eval)?
                 } else {
@@ -859,6 +864,21 @@ impl BorrowedRelation<'_, '_> {
         }
         Ok(())
     }
+}
+
+// The exact clause admits every argument before evaluating even a state-only
+// expression. Inline scalars have no reference origins or retained payload
+// to copy. Their value admission uses the same Exact limits as checked_copy.
+// An unsupported value or failed admission keeps the original exact reading.
+fn inline_arguments_admitted(step: StepRef<'_>, eval: &EvalContext<'_>) -> bool {
+    step.exact_arguments.iter().all(|(_, value)| {
+        let inline = match value {
+            Value::Boolean(_) => true,
+            Value::Integer(integer) => integer.to_i128().is_some(),
+            _ => false,
+        };
+        inline && value.checked_retained_bytes(eval.bounds()).is_ok()
+    })
 }
 
 fn invariant_finding(

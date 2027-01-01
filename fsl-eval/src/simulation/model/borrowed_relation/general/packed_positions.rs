@@ -384,6 +384,9 @@ impl Position<'_> {
         self.writes.iter().try_fold(0_u128, |rank, write| {
             let field = write.native;
             let radix = radix(&field.domain)?;
+            if field.bit_width == 0 {
+                return (radix == 1).then_some(rank);
+            }
             let mask = u64::MAX.checked_shr(u64::BITS.checked_sub(u32::from(field.bit_width))?)?;
             let digit = u128::from((row >> field.bit_offset) & mask);
             (digit < radix).then_some(rank.checked_mul(radix)?.checked_add(digit)?)
@@ -414,19 +417,9 @@ fn direct_frame(
             full_domain: false,
         });
     }
-    // Two post-reading arms do not qualify as a pre-state guard in the
-    // checked frame narrowing. Without any other clause every field remains
-    // at its original full-domain radix.
-    if narrow {
-        let [clause] = operation.postconditions.as_slice() else {
-            return None;
-        };
-        let Expr::Or(left, right) = clause.nodes.get(clause.root)?.expression else {
-            return None;
-        };
-        if !reads_post(clause, left, 0) || !reads_post(clause, right, 0) {
-            return None;
-        }
+    // Checked narrowing starts a new defined prefix at each clause.
+    if narrow && !operation.postconditions.iter().all(leaves_full_domain) {
+        return None;
     }
     let width = writes.iter().try_fold(1_u128, |width, write| {
         width.checked_mul(radix(&write.native.domain)?)
@@ -435,6 +428,53 @@ fn direct_frame(
         width,
         full_domain: true,
     })
+}
+
+/// Prove that checked post-target collection stops before its first target.
+/// This only proves rank shape. The prepared position executor still owns
+/// semantic eligibility and the postcondition verdict.
+fn leaves_full_domain(clause: &NativeClause) -> bool {
+    let mut index = clause.root;
+    for _ in 0..64 {
+        let Some(node) = clause.nodes.get(index) else {
+            return false;
+        };
+        match node.expression {
+            // Target collection visits the left conjunct first. If it stops
+            // there without a target, the right conjunct cannot narrow.
+            Expr::And(left, _) => index = left,
+            Expr::Or(left, right) => {
+                return reads_post(clause, left, 0) && reads_post(clause, right, 0);
+            }
+            // A comparison of two arithmetic expressions has neither an
+            // orientable field target nor the plain operands needed to
+            // continue the defined prefix.
+            Expr::Equal(left, right) => {
+                return integer_computation(clause, left) && integer_computation(clause, right);
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn integer_computation(clause: &NativeClause, mut index: usize) -> bool {
+    for _ in 0..64 {
+        let Some(node) = clause.nodes.get(index) else {
+            return false;
+        };
+        if !matches!(node.domain, NativeValueDomain::Integer { .. }) {
+            return false;
+        }
+        match node.expression {
+            Expr::IntegerAdd(..) | Expr::IntegerSubtract(..) => return true,
+            Expr::Pre(child) | Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. } => {
+                index = child;
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn singleton_assignments(
@@ -452,10 +492,10 @@ fn singleton_assignments(
     };
     let target = |index: usize| match clause.nodes.get(index).map(|node| &node.expression) {
         Some(Expr::Field {
-            object: None,
+            object,
             field,
             observation: NativeObservation::Post,
-        }) => Some(*field),
+        }) if receiver(clause, *object) => Some(*field),
         _ => None,
     };
     let (field, source) = match node.expression {
@@ -510,16 +550,29 @@ fn pre_only(clause: &NativeClause, index: usize, pre: bool, depth: usize) -> boo
             Expr::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) | Expr::Local(_),
         ) => true,
         Some(Expr::Field {
-            object: None,
+            object,
             observation,
             ..
-        }) => pre || *observation == NativeObservation::Pre,
+        }) => receiver(clause, *object) && (pre || *observation == NativeObservation::Pre),
         Some(Expr::Pre(child)) => pre_only(clause, *child, true, depth + 1),
-        Some(Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. }) => {
-            pre_only(clause, *child, pre, depth + 1)
-        }
+        // IntegerIdentity can come from an explicit conversion. Checked
+        // post-target collection treats that form as opaque outside pre.
+        Some(Expr::IntegerIdentity(child)) if pre => pre_only(clause, *child, pre, depth + 1),
+        Some(Expr::Coerce { value: child, .. }) => pre_only(clause, *child, pre, depth + 1),
         _ => false,
     }
+}
+
+fn receiver(clause: &NativeClause, object: Option<usize>) -> bool {
+    object.is_none_or(|object| {
+        let Some(Expr::Local(slot)) = clause.nodes.get(object).map(|node| &node.expression) else {
+            return false;
+        };
+        clause
+            .parameters
+            .iter()
+            .any(|parameter| parameter.slot == *slot && parameter.name.as_deref() == Some("self"))
+    })
 }
 
 fn reads_post(clause: &NativeClause, index: usize, depth: usize) -> bool {
@@ -573,4 +626,303 @@ fn interval(domain: &NativeValueDomain) -> Option<(i128, i128)> {
         return None;
     };
     Some((lower.parse().ok()?, upper.parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::{
+        runtime_contract::ActionKernel,
+        sampled::world::{initial, Model, Operation, World},
+        test_route::with_ctx,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-1070-AC-5", "FR-1097-AC-9")]
+    fn classic_die_hard_exports_guarded_pours_for_both_claims() {
+        let package = "example/qsl-5114/die-hard";
+        let program = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fsl-bench/models/qsl-5114/requests/die-hard/program.fsl"
+        ));
+        let (_, clauses) = program.split_once("\ninvariant ").unwrap();
+        let world = World::new(&Model {
+            package,
+            object: "Jugs",
+            population: "states",
+            key: "a",
+            integers: vec![("Big", 0, 5), ("Small", 0, 3)],
+            fields: vec![
+                ("big", format!("ix://{package}/Big")),
+                ("small", format!("ix://{package}/Small")),
+            ],
+            operations: [
+                ("fillBig", vec!["big"]),
+                ("fillSmall", vec!["small"]),
+                ("emptyBig", vec!["big"]),
+                ("emptySmall", vec!["small"]),
+                ("pourBigToSmall", vec!["big", "small"]),
+                ("pourSmallToBig", vec!["big", "small"]),
+            ]
+            .into_iter()
+            .map(|(name, modifies)| Operation {
+                name,
+                parameters: Vec::new(),
+                modifies,
+            })
+            .collect(),
+            body: format!("invariant {clauses}"),
+            initial: json!({"big": {"integer": "0"}, "small": {"integer": "0"}}),
+        });
+        let check = |system: ModelSystem<'_>| {
+            with_ctx(|eval| {
+                let ir = system
+                    .native_model_ir(eval, &mut || Ok::<(), ExpansionFailure>(()))
+                    .expect("the authored guarded narrowing exports")
+                    .expect("the classic model has a native layout");
+                assert_eq!(ir.operations.len(), 6);
+                for claim in ["TypeOK", "NotSolved"] {
+                    let index = system.native_scalar_invariant_index(&ir, claim).unwrap();
+                    assert_eq!(ir.invariants[index].name, claim);
+                }
+                for pour in ["pourBigToSmall", "pourSmallToBig"] {
+                    let operation = ir
+                        .operations
+                        .iter()
+                        .find(|op| op.declaration.node.rsplit('/').next() == Some(pour))
+                        .unwrap();
+                    let [post] = operation.postconditions.as_slice() else {
+                        panic!("expected one postcondition for {pour}");
+                    };
+                    assert!(matches!(post.nodes[post.root].expression, Expr::Or(..)));
+                    let retained_arithmetic = post.nodes.iter().filter_map(|node| {
+                        let Expr::IntegerIdentity(child) = node.expression else {
+                            return None;
+                        };
+                        Some(&post.nodes[child].expression)
+                    });
+                    let mut addition = false;
+                    let mut subtraction = false;
+                    for expression in retained_arithmetic {
+                        addition |= matches!(expression, Expr::IntegerAdd(..));
+                        subtraction |= matches!(expression, Expr::IntegerSubtract(..));
+                    }
+                    assert!(
+                        addition && subtraction,
+                        "both guarded arms of {pour} export"
+                    );
+                }
+            });
+        };
+        check(world.system());
+        world.with_package_system(check);
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn authored_packed_ranks_keep_checked_narrowing_boundaries() {
+        let package = "test/packed-frame-ranks";
+        let small = format!("ix://{package}/Small");
+        let large = format!("ix://{package}/Large");
+        let fixed = format!("ix://{package}/Fixed");
+        let conservation = "self.x + self.y = pre(self.x) + pre(self.y)
+                            and (self.x = 0 or self.y = 5)";
+        let world = World::new(&Model {
+            package,
+            object: "Jugs",
+            population: "jugs",
+            key: "a",
+            integers: vec![("Small", 0, 3), ("Large", 0, 5), ("Fixed", 0, 0)],
+            fields: vec![("x", small.clone()), ("y", large), ("fixed", fixed)],
+            operations: [
+                "pour",
+                "priorTarget",
+                "otherClause",
+                "move",
+                "convertMove",
+                "fixedOnly",
+            ]
+            .into_iter()
+            .map(|name| Operation {
+                name,
+                parameters: match name {
+                    "move" | "convertMove" => vec![("destination", small.clone())],
+                    _ => Vec::new(),
+                },
+                modifies: match name {
+                    "move" | "convertMove" => vec!["x"],
+                    "fixedOnly" => vec!["fixed"],
+                    _ => vec!["x", "y"],
+                },
+            })
+            .collect(),
+            body: format!(
+                "invariant TypeOK using v on M::Jugs at current {{ self.x >= 0 }}
+                 post Pour using v on M::Jugs::pour {{ {conservation} }}
+                 post Prior using v on M::Jugs::priorTarget {{ self.x = 0 and ({conservation}) }}
+                 post One using v on M::Jugs::otherClause {{ {conservation} }}
+                 post Two using v on M::Jugs::otherClause {{ self.x = 0 }}
+                 pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
+                 post Move using v on M::Jugs::move {{ self.x = destination }}
+                 post ConvertMove using v on M::Jugs::convertMove {{
+                    convert<Integer>(self.x) = convert<Integer>(destination)
+                 }}"
+            ),
+            initial: json!({"x": {"integer": "2"}, "y": {"integer": "4"}, "fixed": {"integer": "0"}}),
+        });
+        let system = world.system();
+        with_ctx(|eval| {
+            let ir = system
+                .native_model_ir(eval, &mut || Ok::<(), ExpansionFailure>(()))
+                .unwrap()
+                .expect("native IR");
+            let layout = system.packed_layout(eval).unwrap().expect("packed layout");
+            let object = &ir.layout.objects[0];
+            let reference = &ir.layout.references[0].reference;
+            let mut frames = BTreeMap::new();
+            for operation in &ir.operations {
+                let name = operation.declaration.node.rsplit('/').next().unwrap();
+                let mut writes = Vec::new();
+                for action in &operation.frame {
+                    let super::super::super::super::native_ir::NativeFrameAction::WriteField {
+                        field,
+                        ..
+                    } = action
+                    else {
+                        panic!("expected a field write");
+                    };
+                    let native = object.variants[0]
+                        .fields
+                        .iter()
+                        .find(|candidate| candidate.index == *field)
+                        .unwrap();
+                    let field = layout
+                        .field_id(&object.identity.population, reference, &native.declaration)
+                        .and_then(|field| layout.field(field))
+                        .unwrap();
+                    writes.push(Write {
+                        declaration: &native.declaration,
+                        field,
+                        native,
+                    });
+                }
+                let type_key = system.type_key_of(reference).unwrap();
+                let fields = &system.fields[type_key];
+                writes.sort_unstable_by_key(|write| {
+                    fields
+                        .iter()
+                        .position(|field| field.key == *write.declaration)
+                });
+                let frame = direct_frame(operation, &writes, !operation.postconditions.is_empty());
+                match name {
+                    "pour" | "move" | "fixedOnly" => {
+                        let frame = frame.unwrap_or_else(|| {
+                            let expressions: Vec<_> = operation
+                                .postconditions
+                                .iter()
+                                .flat_map(|clause| &clause.nodes)
+                                .map(|node| (&node.expression, &node.domain))
+                                .collect();
+                            panic!("{name} must have a direct rank: {expressions:?}");
+                        });
+                        assert_eq!(
+                            (frame.width, frame.full_domain),
+                            match name {
+                                "pour" => (24, true),
+                                "fixedOnly" => {
+                                    assert_eq!(writes[0].native.bit_width, 0);
+                                    (1, true)
+                                }
+                                _ => (1, false),
+                            }
+                        );
+                        frames.insert(
+                            name,
+                            (
+                                frame,
+                                Position {
+                                    index: 0,
+                                    custody_index: 0,
+                                    arguments: Vec::new(),
+                                    ranks: Vec::new(),
+                                    writes,
+                                    write_mask: 0,
+                                    direct_frame: Some(frame),
+                                },
+                            ),
+                        );
+                    }
+                    "priorTarget" | "otherClause" => assert!(frame.is_none(), "{name}"),
+                    "convertMove" => {
+                        let [clause] = operation.postconditions.as_slice() else {
+                            panic!("expected one authored conversion clause");
+                        };
+                        let Expr::Equal(_, rhs) = clause.nodes[clause.root].expression else {
+                            panic!("expected the authored equality");
+                        };
+                        assert!(matches!(
+                            clause.nodes[rhs].expression,
+                            Expr::IntegerIdentity(_)
+                        ));
+                        assert!(!pre_only(clause, rhs, false, 0));
+                        assert!(frame.is_none(), "explicit conversion must stay staged");
+                    }
+                    _ => panic!("unexpected operation {name}"),
+                }
+            }
+
+            struct Ranks<'a, 's> {
+                frames: &'a BTreeMap<&'s str, (DirectFrame, Position<'s>)>,
+                visits: BTreeMap<&'s str, usize>,
+            }
+            impl SuccessorSink for Ranks<'_, '_> {
+                type Error = ExpansionFailure;
+
+                fn observe(
+                    &mut self,
+                    event: ExpansionEvent<'_>,
+                    _: &mut EvalContext<'_>,
+                ) -> Result<(), Self::Error> {
+                    if let ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) =
+                        event
+                    {
+                        let name = step.operation().node.rsplit('/').next().unwrap();
+                        if let Some((&name, (frame, position))) = self.frames.get_key_value(name) {
+                            let row = step.post_state().bytes().try_into().unwrap();
+                            let rank = position.direct_rank(*frame, row).unwrap();
+                            assert_eq!(step.choice(), NativeRank::Present(rank));
+                            *self.visits.entry(name).or_default() += 1;
+                        }
+                    }
+                    Ok(())
+                }
+            }
+            let start = initial(&system);
+            let relation = system
+                .interpreted_borrowed_relation(&start, "TypeOK", eval)
+                .unwrap()
+                .unwrap();
+            let parent = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), parent).unwrap();
+            let mut sink = Ranks {
+                frames: &frames,
+                visits: BTreeMap::new(),
+            };
+            relation
+                .expand(
+                    parent,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert_eq!(
+                sink.visits,
+                BTreeMap::from([("fixedOnly", 1), ("move", 3), ("pour", 1)])
+            );
+        });
+    }
 }
