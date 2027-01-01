@@ -779,6 +779,132 @@ fn public_ordered_product_reports_mixed_action_dispatch() {
     assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
 }
 
+#[cfg(feature = "engine-probe")]
+#[test]
+#[trace("FR-1070-AC-17", "FR-1097-AC-9", "FR-1097-AC-10", "FR-127-AC-23")]
+fn ordinary_invariant_sparse_stride_and_cross_word_controls() {
+    use fsl_analyze::analyze::Engines;
+    use fsl_bench::world::{Operation, World};
+    use fsl_engine_explicit::model_check::{
+        check_model_retaining_system_with_accounting, probe_ordered_discovery,
+        with_generic_fixed_stride, ModelCheckRequest, OrderedDiscoveryProduct,
+        OrderedDiscoveryStorage,
+    };
+    use fsl_foundation::{
+        budget::Budget, evidence::EvidenceMode, setting::default_value_limits, RequestIndex,
+    };
+    use fsl_replay::{CallerLimits, InvariantClause, ModelCheckItem, ModelCheckOutcome};
+    use fsl_replay_base::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    for (wide, force_stride) in [(false, false), (false, true), (true, true)] {
+        let mut model = fsl_bench::mc::ring(1, 3, false, "");
+        model.operations.push(Operation {
+            name: "reset".into(),
+            modifies: vec!["v".into()],
+            parameters: vec![],
+        });
+        model.body = concat!(
+            "pre Ready using v on M::Cell::step { self.v = 0 }\n",
+            "post Advance using v on M::Cell::step { self.v = 2 }\n",
+            "pre AtEnd using v on M::Cell::reset { self.v = 2 }\n",
+            "post Back using v on M::Cell::reset { self.v = 0 }\n",
+            "invariant TypeSafety using v on M::Cell at current { self.v != 1 }\n",
+        )
+        .into();
+        if wide {
+            let prefix = model.int("Prefix");
+            model.integers.push(("Prefix".into(), 0, (1_i64 << 62) - 1));
+            model.fields.insert(0, ("pad".into(), prefix));
+            model.objects[0].1.insert(0, ("pad".into(), 0));
+        }
+        let world = World::build_with_context(&model, &fsl_cst::ParserContext::new())
+            .expect("checked ring model");
+        let cancel = filament_exact::Cancel::new();
+        let root = TestRoot::with_limits(default_value_limits(), &cancel);
+        if wide {
+            let mut ctx = root.exec();
+            let system = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+            let ir = system
+                .native_model_ir(&ctx, &mut || Ok::<(), ()>(()))
+                .unwrap()
+                .expect("checked multi-word layout");
+            let field = ir.layout.objects[0].variants[0]
+                .fields
+                .iter()
+                .find(|field| field.name == "v")
+                .expect("writable ring field");
+            assert_eq!((field.bit_offset, field.bit_width), (63, 2));
+        }
+        let invariant = world
+            .package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name() == "TypeSafety")
+            .expect("selected invariant");
+        let observed = Arc::new(Executed::default());
+        let mut subject = world.subject();
+        subject.simulation.input = subject.simulation.input.with_native_probe(observed.clone());
+        let mut request = ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::Invariant {
+                clause: InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: Default::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        };
+        Engines::fsl()
+            .unwrap()
+            .with_native_model_compiler(Arc::new(fsl_jit::NativeModelCompiler))
+            .bind_model_request(&mut request);
+        let budget = Budget::from_settings(&CallerLimits::default(), &cancel);
+        let mut accounting = ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result);
+        let execute = || {
+            probe_ordered_discovery(|| {
+                check_model_retaining_system_with_accounting(
+                    request,
+                    false,
+                    EvidenceMode::Off,
+                    &budget,
+                    None,
+                    &mut accounting,
+                    &mut root.exec(),
+                )
+            })
+        };
+        let (run, counts) = if force_stride {
+            with_generic_fixed_stride(0, execute)
+        } else {
+            execute()
+        };
+        let run = run.expect("ordinary invariant completes");
+        assert!(matches!(run.outcome, ModelCheckOutcome::HoldsUnchecked { .. }));
+        let counts = counts.expect("ordered invariant uses the shared exact store");
+        eprintln!("wide={wide} forced_stride={force_stride}: {counts:?} {observed:?}");
+        // Without a spill ceiling the ordinary store constructs the sparse
+        // MemoryBackend. The second edge revisits the root through exact lookup.
+        assert_eq!(counts.storage, OrderedDiscoveryStorage::Memory);
+        assert_eq!(counts.product, OrderedDiscoveryProduct::ModelRow);
+        assert_eq!(counts.workers, 1);
+        assert_eq!((counts.states, counts.positions, counts.transitions), (2, 4, 2));
+        assert_eq!(counts.row_stride_bytes, if wide { 16 } else { 8 });
+        assert_eq!(counts.row_bits, if wide { 65 } else { 3 });
+        assert_eq!(counts.scalar_specialized, !force_stride);
+        if !force_stride {
+            assert_eq!((counts.direct, counts.staged), (Some(true), Some(false)));
+            assert_eq!(observed.compiled.load(Ordering::Relaxed), 4);
+            assert_eq!(observed.general.load(Ordering::Relaxed), 0);
+        }
+    }
+}
+
 #[derive(Debug)]
 enum Rebound {
     Foreign,
