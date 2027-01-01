@@ -106,6 +106,47 @@ fn dispatch_request_explores_the_heavy_root_and_skewed_frontier() {
 }
 
 #[test]
+#[trace("TC-1161", "FR-255-AC-83")]
+fn dispatch_request_preserves_the_native_resident_stop_on_readback() {
+    use fsl_foundation::native_execution_limits::NativeExecutionLimit;
+    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
+    use fsl_replay_spine::spine::native_result::read_result_entry_stop;
+
+    let (_directory, root) = materialize();
+    let mut limits = command::CommandLimits::analyze();
+    let setting = NativeExecutionLimit::StagedOutputSlots.setting();
+    limits.set(setting, 0).unwrap();
+    let run = command::analyze_with_limits(
+        &root.join("dispatch-frontier/analyze.json"),
+        command::RunLimits::default(),
+        &limits,
+        &mut LinkedModelCheck,
+        &Cancel::new(),
+    )
+    .expect("the request settles with a resident denial");
+    let result = run.value.as_value();
+    assert_eq!(run.exit_code, 22, "{result}");
+    assert_eq!(
+        result["items"][0]["record"]["result"], "incomplete",
+        "{result}"
+    );
+    let cause = &result["items"][0]["record"]["cause"];
+    assert_eq!(cause["kind"], "stopped", "{result}");
+    let stop = read_result_entry_stop(&cause["stop"]).expect("the common stop reads strictly");
+    assert_eq!(stop.setting, Some(setting.name()));
+    assert_eq!(stop.cause, StopCause::SearchLimit);
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(
+        stop.needed,
+        Some(StopNeeded {
+            amount: filament_exact::Needed::Exact(1),
+            unit: StopUnit::Count
+        })
+    );
+    assert_eq!(stop.position, None);
+}
+
+#[test]
 #[trace("NFR-141-AC-34")]
 fn cold_chain_records_preserve_a_week_of_samples_and_the_partial_observations() {
     let (_directory, root) = materialize();

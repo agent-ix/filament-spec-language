@@ -5254,6 +5254,8 @@ fn fill_bound_stop(
 /// The item cause of an FR-331 incomplete cause.
 #[implements("FSpec-FR-331-AC-74", "FR-277-AC-4", "FR-621-AC-52")]
 fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
+    use fsl_foundation::native_execution_limits::NativeExecutionLimit;
+
     let kind = match cause {
         IncompleteCause::Stopped { stop } if stop_source(stop).is_some() => "cancelled",
         IncompleteCause::StoppedAtProducer { .. } => "stopped",
@@ -5264,6 +5266,13 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     match cause {
         // A reached search bound writes FR-331's `limit-reached` members
         // only: the result-entry reader admits no other.
+        IncompleteCause::Stopped { stop } if NativeExecutionLimit::from_stop(stop).is_some() => {
+            item = ItemCause::kind("stopped");
+            item.stop = Some(Box::new(
+                serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
+                    .expect("native resident admission stops have a portable JSON wire"),
+            ));
+        }
         IncompleteCause::Stopped { stop } => match ModelCheckLimit::reached(stop) {
             Some((limit, value)) if stop_source(stop).is_none() => {
                 item.limit = Some(CauseLimit::Name(limit.as_str()));

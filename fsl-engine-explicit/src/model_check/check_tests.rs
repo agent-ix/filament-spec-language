@@ -100,6 +100,98 @@ mod worker_determinism_tests {
     }
 
     #[test]
+    #[trace("TC-1161", "TC-1169", "FR-255-AC-83", "FR-1070-AC-14")]
+    fn native_resident_limits_deny_adjacent_capacity_in_declaration_order() {
+        use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
+        use fsl_foundation::stop_record::StopUnit;
+        use fsl_foundation::SettingLimits;
+
+        let document = counter::document(false);
+        let source = "pre CanInc using v on M::Counter::inc { self.value < 1 }\n\
+                      post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n\
+                      invariant Nonnegative using v on M::Counter at current { self.value >= 0 }";
+        let package = counter::package_with_mode(&document, source, CheckMode::Linked);
+        let invariant = &package.checked().state_clauses()[0];
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = documents.start("initial", &[("a", 0)]);
+        let run = |native_execution_limits| {
+            with_ctx(|ctx| {
+                let request = ModelCheckRequest {
+                    native_execution_limits,
+                    subject: counter::subject(&package, &documents, vec![initial.clone()], &["a"]),
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::Invariant {
+                        clause: InvariantClause::of(invariant),
+                    },
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                };
+                check_model_with_probe(
+                    request,
+                    false,
+                    EvidenceMode::Off,
+                    &published_budget(ctx),
+                    None,
+                    NativePreparationLimits::default(),
+                    #[cfg(feature = "engine-probe")]
+                    None,
+                    None,
+                    &mut None,
+                    ctx,
+                )
+                .unwrap()
+                .outcome
+            })
+        };
+        assert!(matches!(run(NativeExecutionLimitsV1::default()), ModelCheckOutcome::HoldsUnchecked { .. }));
+        for resource in NativeExecutionLimit::ALL {
+            let setting = resource.setting();
+            let mut capacities = NativeExecutionLimitsV1::default();
+            let mut bound = 0;
+            let mut last_denied = None;
+            loop {
+                assert!(capacities.set_bound(setting, bound));
+                match run(capacities) {
+                    ModelCheckOutcome::Stopped { stop, .. } => {
+                        assert_eq!(stop.setting, Some(setting.name()));
+                        assert_eq!(stop.bound, Some(bound));
+                        assert_eq!(stop.position, None);
+                        let needed = stop.needed.expect("resident denial has a needed capacity");
+                        let (cause, unit) = match resource {
+                            NativeExecutionLimit::CandidateTileRows
+                            | NativeExecutionLimit::StagedOutputSlots
+                            | NativeExecutionLimit::ParentTaskDescriptors => (StopCause::SearchLimit, StopUnit::Count),
+                            _ => (StopCause::StorageLimit, StopUnit::Bytes),
+                        };
+                        assert_eq!((stop.cause, needed.unit), (cause, unit));
+                        let filament_exact::Needed::Exact(next) = needed.amount else {
+                            panic!("the finite fixture has an exact demand");
+                        };
+                        assert!(next > bound, "{setting}");
+                        bound = next;
+                        last_denied = Some(stop);
+                    }
+                    ModelCheckOutcome::HoldsUnchecked { .. } => break,
+                    other => panic!("unexpected result for {setting}: {other:?}"),
+                }
+            }
+            let mut expected = last_denied.expect("each fixture resource has nonzero demand");
+            assert!(capacities.set_bound(setting, bound - 1));
+            expected.bound = Some(bound - 1);
+            let ModelCheckOutcome::Stopped { stop, .. } = run(capacities) else {
+                panic!("{setting} must deny one unit below the minimum");
+            };
+            assert_eq!(stop, expected);
+        }
+    }
+
+    #[test]
     #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-35")]
     fn zero_spill_ceiling_is_refused_before_model_exploration() {
         let document = counter::document(false);
@@ -111,6 +203,7 @@ mod worker_determinism_tests {
         let refusal = with_ctx(|ctx| {
             check_model(
                 ModelCheckRequest {
+                    native_execution_limits: Default::default(),
                     subject,
                     workers: 1,
                     temporal_clock_selections: &[],
@@ -203,6 +296,7 @@ mod worker_determinism_tests {
         );
         let outcome = check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 subject,
                 workers: 1,
                 temporal_clock_selections: &[],
@@ -305,6 +399,7 @@ mod worker_determinism_tests {
         let (stats, checked) = with_ctx(|ctx| {
             let outcome = check_model(
                 ModelCheckRequest {
+                    native_execution_limits: Default::default(),
                     subject,
                     workers: 1,
                     temporal_clock_selections: &[],
@@ -386,6 +481,7 @@ mod worker_determinism_tests {
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
         let request = || ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
             workers: 1,
             temporal_clock_selections: &[],
@@ -456,6 +552,7 @@ mod worker_determinism_tests {
                 let retained = published_budget(ctx);
                 check_model_with_probe(
                     ModelCheckRequest {
+                        native_execution_limits: Default::default(),
                         subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
                         workers: 1,
                         temporal_clock_selections: &[],
@@ -580,6 +677,7 @@ mod worker_determinism_tests {
         let outcome = with_ctx(|ctx| {
             check_model(
                 ModelCheckRequest {
+                    native_execution_limits: Default::default(),
                     subject,
                     workers: 1,
                     temporal_clock_selections: &[],
@@ -616,6 +714,7 @@ mod worker_determinism_tests {
         let outcome = with_ctx(|ctx| {
             check_model(
                 ModelCheckRequest {
+                    native_execution_limits: Default::default(),
                     subject,
                     workers: 1,
                     temporal_clock_selections: &[],
@@ -735,6 +834,7 @@ mod worker_determinism_tests {
             }
             check_model(
                 ModelCheckRequest {
+                    native_execution_limits: Default::default(),
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
                     subject,

@@ -250,6 +250,7 @@ pub(crate) fn found_from_checked(fixture: &Fixture) -> TemporalCounterexample {
         .expect("the checked clause has letters");
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -408,6 +409,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         )));
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -1190,6 +1192,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
     let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
     let outcome = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

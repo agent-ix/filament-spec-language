@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Capacity bounds for resident resources in native EN-1 execution.
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use ix_trace_rs::implements;
 
+use crate::stop_record::{StopCause, StopRecord, StopUnit};
 use crate::{Setting, SettingLimits};
 
 /// The native consumer's independently configurable resident capacities.
@@ -41,6 +42,14 @@ pub enum NativeExecutionLimit {
 }
 
 impl NativeExecutionLimit {
+    /// Identify the resident resource named by a typed stop.
+    #[must_use]
+    pub fn from_stop(stop: &StopRecord) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|resource| stop.setting == Some(resource.setting().name()))
+    }
+
     /// Resources in the request's declaration order.
     pub const ALL: [Self; 6] = [
         Self::CandidateTileRows,
@@ -103,6 +112,45 @@ impl Default for NativeExecutionLimitsV1 {
                 .expect("native resident settings have finite defaults");
         }
         limits
+    }
+}
+
+impl NativeExecutionLimitsV1 {
+    /// Admit the live size of one resident resource before taking ownership.
+    /// The caller supplies capacity, not accumulated work or visits.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource's typed stop when the live size exceeds its bound.
+    #[implements("FR-1070-AC-13", "FR-255-AC-83")]
+    pub fn admit(
+        mut self,
+        resource: NativeExecutionLimit,
+        needed: u128,
+    ) -> Result<(), Box<StopRecord>> {
+        let bound = *resource.field(&mut self);
+        if needed <= u128::from(bound) {
+            return Ok(());
+        }
+        let setting = resource.setting().name();
+        let record = match resource {
+            NativeExecutionLimit::CandidateTileRows
+            | NativeExecutionLimit::StagedOutputSlots
+            | NativeExecutionLimit::ParentTaskDescriptors => {
+                StopRecord::search_limit(setting, bound, needed)
+            }
+            NativeExecutionLimit::CandidateTileBytes
+            | NativeExecutionLimit::StagedOutputBytes
+            | NativeExecutionLimit::MergeWorkspaceBytes => StopRecord::named_limit(
+                StopCause::StorageLimit,
+                setting,
+                bound,
+                needed,
+                StopUnit::Bytes,
+            )
+            .expect("native byte limits have a registered setting"),
+        };
+        Err(Box::new(record))
     }
 }
 

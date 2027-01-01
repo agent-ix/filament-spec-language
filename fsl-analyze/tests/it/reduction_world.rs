@@ -459,6 +459,7 @@ impl World {
         };
         check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -495,6 +496,7 @@ impl World {
             letters: &letters,
         };
         let request = ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

@@ -19,6 +19,8 @@ use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema, SegmentSlice, ValueRef};
+use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -39,6 +41,8 @@ pub enum DiscoveryError<E> {
     Callback(E),
     /// The next distinct row would exceed the item's retained-state allowance.
     RetainedBytes { limit: u64 },
+    /// One native resident resource cannot admit the next allocation or loan.
+    Resident(Box<StopRecord>),
 }
 
 /// One layout-bound owner for product rows. Row equality remains the C1
@@ -314,6 +318,7 @@ pub struct ProductDiscoveryStore<
     row_ids: Vec<ModelRowId>,
     origins: Vec<RetainedRowOrigins>,
     allowance: Option<RetainedAllowance>,
+    native_execution: Option<NativeExecutionLimitsV1>,
     relation: BorrowedRelationKey,
     producer: &'relation BorrowedRelation<'system, 'model>,
 }
@@ -344,6 +349,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             row_ids: Vec::new(),
             origins: Vec::new(),
             allowance: None,
+            native_execution: None,
             relation,
             producer,
         }
@@ -353,6 +359,15 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
     pub(crate) fn with_retained_limit(mut self, limit: u64) -> Self {
         self.allowance = Some(RetainedAllowance { limit, used: 0 });
         self
+    }
+
+    pub(crate) fn with_native_execution_limits(mut self, limits: NativeExecutionLimitsV1) -> Self {
+        self.native_execution = Some(limits);
+        self
+    }
+
+    pub(crate) fn native_execution_limits(&self) -> Option<NativeExecutionLimitsV1> {
+        self.native_execution
     }
 }
 
@@ -409,6 +424,10 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
         let mut retained_limit = None;
         let mut charge = 0;
         let result = self.store.discover_root_bytes(key, || {
+            if let Err(error) = admit_staged(self.native_execution, row, key) {
+                callback_error = Some(error);
+                return Err(StoreError::new(StoreErrorCode::UnknownId));
+            }
             charge = check_retention(&self.allowance, row, key, &mut retained_limit)?;
             let loan = root
                 .take()
@@ -469,6 +488,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
 
     /// Lend one retained parent row, its producer context and a publisher
     /// scoped to that exact parent. The three loans expire together.
+    #[implements("FR-1070-AC-14")]
     pub fn with_parent<T, E>(
         &mut self,
         parent: StoreProductStateId,
@@ -494,11 +514,23 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             row_ids,
             origins: retained_origins,
             allowance,
+            native_execution,
             relation: relation_key,
             producer: relation,
         } = self;
         let result = rows
             .with_pinned_row(row_id, |_, parent_row| {
+                if let Some(limits) = *native_execution {
+                    let bytes = parent_row.retention_bytes().ok_or_else(|| {
+                        DiscoveryError::Store(StoreError::new(StoreErrorCode::IdOverflow))
+                    })?;
+                    limits
+                        .admit(NativeExecutionLimit::CandidateTileBytes, bytes as u128)
+                        .map_err(DiscoveryError::Resident)?;
+                    limits
+                        .admit(NativeExecutionLimit::ParentTaskDescriptors, 1)
+                        .map_err(DiscoveryError::Resident)?;
+                }
                 let context = relation
                     .context_with_origins(
                         fsl_eval::simulation::NativeParentOrdinal(ordinal as u128),
@@ -512,6 +544,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
                     row_ids,
                     origins: retained_origins,
                     allowance,
+                    native_execution: *native_execution,
                     relation: *relation_key,
                     producer: relation,
                     parent,
@@ -596,6 +629,7 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     row_ids: &'p mut Vec<ModelRowId>,
     origins: &'p mut Vec<RetainedRowOrigins>,
     allowance: &'p mut Option<RetainedAllowance>,
+    native_execution: Option<NativeExecutionLimitsV1>,
     relation: BorrowedRelationKey,
     producer: &'r BorrowedRelation<'s, 'm>,
     parent: StoreProductStateId,
@@ -687,6 +721,10 @@ impl<B: ExactKeyBackend<K>, K> ParentPublisher<'_, '_, '_, '_, B, K> {
                 Ok::<_, std::convert::Infallible>(std::ptr::eq(row.bytes(), candidate_row.bytes()))
             },
             |_, _| {
+                if let Err(error) = admit_staged(self.native_execution, candidate_row, candidate_key) {
+                    callback_error = Some(error);
+                    return Err(StoreError::new(StoreErrorCode::UnknownId));
+                }
                 charge = check_retention(
                     self.allowance,
                     candidate_row,
@@ -788,6 +826,27 @@ struct RetainedAllowance {
 }
 
 /// Check the existing projection and row size before the owner retains either.
+#[implements("FR-1070-AC-14", "FR-255-AC-83")]
+fn admit_staged<E>(
+    limits: Option<NativeExecutionLimitsV1>,
+    row: RowRef<'_>,
+    key: &(impl ExactKeyView + ?Sized),
+) -> Result<(), DiscoveryError<E>> {
+    let Some(limits) = limits else { return Ok(()) };
+    limits
+        .admit(NativeExecutionLimit::StagedOutputSlots, 1)
+        .map_err(DiscoveryError::Resident)?;
+    let row_bytes = row.retention_bytes().ok_or_else(|| {
+        DiscoveryError::Store(StoreError::new(StoreErrorCode::IdOverflow))
+    })?;
+    let key_bytes = key
+        .exact_len()
+        .map_err(|_| DiscoveryError::Store(StoreError::new(StoreErrorCode::Read)))?;
+    limits
+        .admit(NativeExecutionLimit::StagedOutputBytes, row_bytes as u128 + u128::from(key_bytes))
+        .map_err(DiscoveryError::Resident)
+}
+
 fn check_retention(
     allowance: &Option<RetainedAllowance>,
     row: RowRef<'_>,
@@ -938,6 +997,7 @@ mod tests {
                 row_ids: Vec::new(),
                 origins: Vec::new(),
                 allowance: None,
+                native_execution: None,
                 relation: relation.discovery_key(),
                 producer: &relation,
             };

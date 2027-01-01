@@ -72,6 +72,7 @@ fn run_over(
     let mut exec = root.exec();
     check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -413,6 +414,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
     let mut exec = root.exec();
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -778,6 +780,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         }
         for reduced in [false, true] {
             let run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters, exec: &mut fsl_eval::context::EvalContext<'_>| check_model(ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 workers: 1, temporal_clock_selections: &[],
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: simulation.clone(), proof_bounds: Vec::new(),
@@ -866,6 +869,7 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
     let mut exec = root.exec();
     let refused = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

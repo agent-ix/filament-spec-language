@@ -390,6 +390,7 @@ impl<'a> ClauseSubject<'a> {
                         clocks: subject.settlement_clocks(),
                         evidence_mode,
                         request: ModelCheckRequest {
+                            native_execution_limits: subject.limits.engines.native_execution_limits(),
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
@@ -1946,6 +1947,7 @@ impl<'a> PackageClauseSubject<'a> {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         evidence_mode,
                         request: ModelCheckRequest {
+                            native_execution_limits: subject.limits.engines.native_execution_limits(),
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,

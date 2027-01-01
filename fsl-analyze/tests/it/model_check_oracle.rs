@@ -46,6 +46,7 @@ mod catalogue_verdicts {
         };
         check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &[],
@@ -187,6 +188,7 @@ mod catalogue_verdicts {
                 .expect("the invariant is checked");
             let actual = check_model(
                 ModelCheckRequest {
+                    native_execution_limits: Default::default(),
                     subject: world.subject(&["x"]),
                     workers: 1,
                     temporal_clock_selections: &[],
@@ -296,6 +298,7 @@ mod catalogue_verdicts {
             .expect("the invariant checks");
         let finite = check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &[],
@@ -410,6 +413,7 @@ mod catalogue_verdicts {
         };
         let lasso = check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
@@ -737,6 +741,7 @@ mod catalogue_verdicts {
             };
             let actual = check_model(
                 ModelCheckRequest {
+                    native_execution_limits: Default::default(),
                     subject: world.subject(&["x"]),
                     workers: 1,
                     temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(

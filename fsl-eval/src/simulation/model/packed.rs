@@ -24,6 +24,7 @@ use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
 use fsl_eval_kernel::row_view::{
     FieldId, PayloadIssuer, RowBuffer, RowRef, RowReference, RowReferenceUniverse, RowSchema,
 };
+use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
@@ -1721,6 +1722,7 @@ impl PackedLayout {
         RowLayoutError {
             code: RowLayoutErrorCode::Allocation,
             stop: Some(Stop::Physical(PhysicalStop::Allocation { requested_bytes })),
+            resident: None,
         }
     }
 
@@ -3245,9 +3247,13 @@ impl PackedLayout {
         pending: RowRef<'_>,
         changed_payloads: &[(usize, u64)],
         bounds: &Bounds,
+        mut admit: impl FnMut(u128) -> Result<(), PackedLayoutEncodeError>,
     ) -> Result<RowBuffer, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
+        let fixed_bytes = pending.bytes().len() as u128;
+        let mut canonical_bytes = fixed_bytes;
+        admit(fixed_bytes)?;
         let mut fixed = Vec::new();
         fixed
             .try_reserve_exact(pending.bytes().len())
@@ -3331,6 +3337,8 @@ impl PackedLayout {
                                     payload,
                                     value_type,
                                 )?;
+                                canonical_bytes += RowBuffer::payload_retention_bytes(payload, clocks.len());
+                                admit(canonical_bytes)?;
                                 let location = self
                                     .schema
                                     .payload_issuer
@@ -3365,6 +3373,7 @@ impl PackedLayout {
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
             }
         }
+        admit(canonical_bytes + fixed_bytes)?;
         canonical
             .try_extend_from_slice(&fixed)
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
@@ -3489,7 +3498,7 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        self.apply_update_sequence(parent, updates.iter().copied(), updates.len(), out, bounds)
+        self.apply_update_sequence(parent, updates.iter().copied(), updates.len(), out, bounds, None)
     }
 
     pub(super) fn apply_update_sequence<'a>(
@@ -3499,8 +3508,17 @@ impl PackedLayout {
         update_count: usize,
         out: &mut RowBuffer,
         bounds: &Bounds,
+        resident: Option<(NativeExecutionLimitsV1, u128)>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
+        let admit = |candidate_bytes| {
+            if let Some((limits, pinned_bytes)) = resident {
+                limits
+                    .admit(NativeExecutionLimit::CandidateTileBytes, pinned_bytes + candidate_bytes)
+                    .map_err(RowLayoutError::resident)?;
+            }
+            Ok(())
+        };
 
         #[derive(Clone, Eq, PartialEq)]
         enum Target {
@@ -3668,6 +3686,9 @@ impl PackedLayout {
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 }
             }
+            let fixed_bytes = parent_bytes.len() as u128;
+            let mut pending_bytes = fixed_bytes;
+            admit(pending_bytes)?;
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(parent_bytes.len())
@@ -3949,6 +3970,8 @@ impl PackedLayout {
                                 })?;
                                 let encoded = self
                                     .payload_for_typed_value(value, value_type, ordinal, bounds)?;
+                                pending_bytes += RowBuffer::payload_retention_bytes(&encoded.bytes, encoded.clocks.len());
+                                admit(pending_bytes)?;
                                 let location = self
                                     .schema
                                     .payload_issuer
@@ -4035,6 +4058,8 @@ impl PackedLayout {
                                 })?;
                                 payload.extend_from_slice(&ordinal.to_le_bytes());
                                 payload.push(22);
+                                pending_bytes += RowBuffer::payload_retention_bytes(&payload, 0);
+                                admit(pending_bytes)?;
                                 let location = out.try_push_payload(&payload).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
@@ -4059,13 +4084,20 @@ impl PackedLayout {
                 }
             }
 
+            admit(pending_bytes + fixed_bytes)?;
             out.try_extend_from_slice(&bytes)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            drop(bytes);
             let source = out
                 .try_row(self.schema.row)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-            let canonical =
-                self.canonicalize_pending_payloads(parent, source, &changed_payloads, bounds)?;
+            let canonical = self.canonicalize_pending_payloads(
+                parent,
+                source,
+                &changed_payloads,
+                bounds,
+                |bytes| admit(pending_bytes + bytes),
+            )?;
             *out = canonical;
             self.schema
                 .payload_issuer

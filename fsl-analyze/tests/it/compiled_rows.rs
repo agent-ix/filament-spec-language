@@ -366,6 +366,7 @@ fn public_commit_settles_with_compiled_actions_and_predicates() {
             .with_independent_evidence(false)
             .with_native_probe(observed.clone());
         let mut request = ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -592,6 +593,7 @@ fn public_ordered_product_reports_mixed_action_dispatch() {
     let mut subject = world.subject();
     subject.simulation.input = subject.simulation.input.with_native_probe(observed.clone());
     let mut request = ModelCheckRequest {
+        native_execution_limits: Default::default(),
         subject,
         workers: 1,
         temporal_clock_selections: &[],

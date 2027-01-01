@@ -1846,6 +1846,7 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

@@ -1410,6 +1410,14 @@ fn read_with_capture<'d>(
         return Err(invalid("evidence", "evidence is an execution-only request member"));
     }
     let certification = read_certification_override(request.require_certified.take())?;
+    if request.package.is_some()
+        || engine_set == Some(EngineSet::Empty)
+        || certification == Some(CertificationPolicy::RequireCertified)
+    {
+        caller
+            .require_no_native_execution_limits()
+            .map_err(|error| invalid(error.setting.name(), error.to_string()))?;
+    }
     if capture.is_some() {
         require_protocol_capture(&request, engine_set)?;
     }

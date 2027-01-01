@@ -200,6 +200,8 @@ pub(super) use fsl_eval::simulation::BOUND_POSITIONS;
 
 /// One EN-1 run (FR-126 Inputs).
 pub struct ModelCheckRequest<'a> {
+    /// Capacity for simultaneously live native search resources.
+    pub native_execution_limits: fsl_foundation::native_execution_limits::NativeExecutionLimitsV1,
     /// The model subject.
     pub subject: ModelSubject<'a>,
     /// Number of concurrent state expansions; results still commit in

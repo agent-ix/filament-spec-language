@@ -1101,12 +1101,15 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 54] = {
-    let mut settings = [Setting::IdentityInputBytes; 54];
+pub const ENGINE_SETTINGS: [Setting; 60] = {
+    use fsl_foundation::native_execution_limits::NativeExecutionLimit;
+    let mut settings = [Setting::IdentityInputBytes; 60];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
     counts.copy_from_slice(&MODEL_CHECK_COUNTS);
+    let (native, other) = other.split_at_mut(NativeExecutionLimit::SETTINGS.len());
+    native.copy_from_slice(&NativeExecutionLimit::SETTINGS);
     other.copy_from_slice(&[
         Setting::HybridMaxSolverSteps,
         Setting::HybridMaxSolverTime,
@@ -1188,15 +1191,20 @@ impl EngineBounds {
         self.get(Setting::AnalysisPackingWorkspaceBytes)
     }
 
-    /// The published native execution defaults at the analysis boundary.
-    ///
-    /// An explicit override requires a search that enforces these capacities.
+    /// The published native execution defaults with the supplied overrides.
     #[must_use]
     #[implements("FR-255-AC-83")]
     pub fn native_execution_limits(
         &self,
     ) -> fsl_foundation::native_execution_limits::NativeExecutionLimitsV1 {
-        fsl_foundation::native_execution_limits::NativeExecutionLimitsV1::default()
+        use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
+        let mut limits = NativeExecutionLimitsV1::default();
+        for setting in NativeExecutionLimit::SETTINGS {
+            if let Some(bound) = self.get(setting) {
+                fsl_foundation::SettingLimits::set_bound(&mut limits, setting, bound);
+            }
+        }
+        limits
     }
 
     /// The caller's admitted solver bounds over the existing FR-315 defaults.

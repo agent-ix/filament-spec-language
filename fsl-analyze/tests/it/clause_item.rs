@@ -747,6 +747,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         .expect("the multi-unit clause letters");
     let raw = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

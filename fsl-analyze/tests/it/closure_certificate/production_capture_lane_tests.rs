@@ -100,6 +100,7 @@ fn run(
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject: ModelSubject {
                 simulation: subject.simulation.clone(),
                 proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),

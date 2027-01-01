@@ -15,6 +15,7 @@ fn parity(
     let check = |fingerprint, spill_memory_ceiling_bytes| {
         check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 fingerprint,
                 spill_memory_ceiling_bytes,
                 workers: 1,

@@ -131,6 +131,7 @@ fn outcome(
     let letters = CounterZeroLetters { world };
     check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             subject,
@@ -195,6 +196,7 @@ fn admitted_invariant_executes_compiled_actions_and_predicates() {
         .with_independent_evidence(false);
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -270,6 +272,7 @@ fn multi_object_native_preparation_limit_stops_before_search() {
         .with_independent_evidence(false);
     let outcome = check_model_with_native_preparation_limits(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -360,6 +363,7 @@ fn named_constraint_does_not_exclude_independent_predicate_preparation() {
         .with_independent_evidence(false);
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -3508,6 +3512,7 @@ fn invariant_for_keys(
         .expect("checked invariant");
     let result = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers,
             temporal_clock_selections: &[],
@@ -3811,6 +3816,7 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
         }
         let outcome = check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 subject,
                 workers: 1,
                 temporal_clock_selections: &[],
@@ -3936,6 +3942,7 @@ fn one_worker_invariant_commits_the_first_of_two_compiled_violations() {
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     let result = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -4118,6 +4125,7 @@ fn check_compiled_frame_cancellation(initial: i64) {
     let mut ctx = root.exec();
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -4242,6 +4250,7 @@ fn linked_invariant_preparation_preserves_optional_checked_evidence() {
             .with_independent_evidence(independent_evidence);
         assert!(subject.simulation.input.native_kernel_compiler().is_none());
         let request = ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],

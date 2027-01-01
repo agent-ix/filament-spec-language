@@ -42,6 +42,7 @@ fn run_item(world: &world::World, clause_name: &str) -> Result<(Duration, u64, u
     let started = Instant::now();
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(),

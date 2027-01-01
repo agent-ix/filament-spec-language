@@ -779,6 +779,7 @@ fn the_race_freedom_item_over_a_model_subject_is_refused() {
     let subject = model_subject(&package, &documents, vec![start], &["c"]);
     let refusal = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

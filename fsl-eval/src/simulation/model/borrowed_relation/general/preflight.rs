@@ -13,6 +13,8 @@ use super::*;
 pub(super) struct Preflight {
     findings: Vec<StagedFinding>,
     events: Vec<(Event, StorageLease)>,
+    limits: Option<NativeExecutionLimitsV1>,
+    finding_bytes: u128,
 }
 
 struct StagedFinding {
@@ -31,6 +33,13 @@ pub(super) enum Event {
 }
 
 impl Preflight {
+    pub(super) fn new(limits: Option<NativeExecutionLimitsV1>) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn finding(
         &mut self,
         occurrence: ActionOccurrence,
@@ -45,6 +54,18 @@ impl Preflight {
             .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
             .saturating_add(clause.len().saturating_mul(2))
             .saturating_add(retained::arc_allocation(&reason));
+        let next_bytes = self.finding_bytes + bytes as u128;
+        if let Some(limits) = self.limits {
+            limits
+                .admit(
+                    NativeExecutionLimit::StagedOutputSlots,
+                    self.findings.len() as u128 + 1,
+                )
+                .map_err(|stop| ExpansionFailure::Stopped(*stop))?;
+            limits
+                .admit(NativeExecutionLimit::StagedOutputBytes, next_bytes)
+                .map_err(|stop| ExpansionFailure::Stopped(*stop))?;
+        }
         let lease = reserve(bytes, ctx)?;
         self.findings
             .try_reserve_exact(1)
@@ -70,6 +91,7 @@ impl Preflight {
             order: self.findings.len(),
             _lease: lease,
         });
+        self.finding_bytes = next_bytes;
         Ok(outcome)
     }
 
@@ -168,6 +190,7 @@ impl Preflight {
                 eval,
             )?;
         }
+        self.finding_bytes = 0;
         sink.preflight_complete(eval)?;
         Ok(finding)
     }

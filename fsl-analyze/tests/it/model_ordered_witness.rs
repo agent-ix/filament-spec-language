@@ -96,6 +96,7 @@ fn check_ordered_with_options<R>(
     );
     let run = check_model_retaining_system_with_accounting(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             subject,
             workers: 1,
             temporal_clock_selections: &[],

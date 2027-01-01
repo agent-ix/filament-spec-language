@@ -1172,6 +1172,7 @@ fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
     with_production_letters(world, |production| {
         held(check_model(
             ModelCheckRequest {
+                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,

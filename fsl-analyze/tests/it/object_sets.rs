@@ -978,6 +978,7 @@ fn prove_and_check(
     let limits = ModelCheckLimits::default();
     let outcome = check_model(
         ModelCheckRequest {
+            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
