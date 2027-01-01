@@ -218,7 +218,6 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             .expect("production source letters");
         let encoding = SmtEncodingLimits::default();
         let request = |limits| ModelCheckRequest {
-            native_execution_limits: Default::default(),
             subject: original(),
             workers: 1,
             temporal_clock_selections: &clocks,

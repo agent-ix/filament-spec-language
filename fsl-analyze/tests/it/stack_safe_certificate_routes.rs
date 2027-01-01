@@ -340,7 +340,6 @@ impl Counter {
     fn proof(&self, letters: &dyn ModelLetters, limits: ModelCheckLimits) -> ProofCertificate {
         let outcome = check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(),

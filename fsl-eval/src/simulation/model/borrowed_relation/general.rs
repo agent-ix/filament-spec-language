@@ -13,7 +13,6 @@ use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowBuffer, RowObject, ValueRef};
-use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
@@ -30,7 +29,7 @@ use super::super::{
 use super::observation::{live_members, read_failure, RowObservations};
 use super::scratch::Scratch;
 use super::{
-    stop, ActionOccurrence, Arc, BorrowedRelation, BoundChoice,
+    checked_write_sequence, stop, ActionOccurrence, Arc, BorrowedRelation, BoundChoice,
     EvalContext, ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary,
     ModelKeyExpansionError, ModelSystem, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
     ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate, StepRef, SuccessorSink,
@@ -787,7 +786,6 @@ impl BorrowedRelation<'_, '_> {
             context,
             eval,
             &mut RowBuffer::new(),
-            None,
             Distribution::<NoSink>::Choices(&mut preflight),
         )?;
         preflight.publish_groups(&self.general, parent, eval, offer)
@@ -802,32 +800,23 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
-        let limits = scratch.native_execution;
-        let mut scoped_successor;
-        let out = if limits.is_some() {
-            scoped_successor = RowBuffer::new();
-            &mut scoped_successor
-        } else {
-            &mut scratch.successor
-        };
-        let mut findings = preflight::Preflight::new(limits);
+        let out = &mut scratch.successor;
+        let mut findings = preflight::Preflight::default();
         self.traverse_general(
             parent,
             context,
             eval,
             out,
-            limits,
             Distribution::<S>::Findings(&mut findings),
         )?;
         let finding = findings.publish_findings(eval, sink)?;
         drop(findings);
-        let mut window = order::EdgeWindow::new(limits);
+        let mut window = order::EdgeWindow::default();
         let mut summary = self.traverse_general(
             parent,
             context,
             eval,
             out,
-            limits,
             Distribution::Scan {
                 window: &mut window,
                 rejected: Some(&mut *sink),
@@ -838,9 +827,9 @@ impl BorrowedRelation<'_, '_> {
             let (mut edges, more) = window.drain();
             let Some(last) = edges.pop_last() else { break };
             for edge in edges {
-                self.replay_candidate(parent, context, eval, out, sink, edge.ordinal, Some(&edge), limits)?;
+                self.replay_candidate(parent, context, eval, out, sink, edge.ordinal, Some(&edge))?;
             }
-            self.replay_candidate(parent, context, eval, out, sink, last.ordinal, Some(&last), limits)?;
+            self.replay_candidate(parent, context, eval, out, sink, last.ordinal, Some(&last))?;
             if !more {
                 break;
             }
@@ -850,7 +839,6 @@ impl BorrowedRelation<'_, '_> {
                 context,
                 eval,
                 out,
-                limits,
                 Distribution::Scan {
                     window: &mut window,
                     rejected: None,
@@ -872,10 +860,9 @@ impl BorrowedRelation<'_, '_> {
     ) -> Result<ExpansionSummary, S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         sink.preflight_complete(eval)?;
-        self.replay_candidate(parent, context, eval, out, sink, ordinal, None, None)
+        self.replay_candidate(parent, context, eval, out, sink, ordinal, None)
     }
 
-    #[allow(clippy::too_many_arguments, reason = "Replay uses the live parent, output row and canonical occurrence.")]
     fn replay_candidate<S: SuccessorSink>(
         &self,
         parent: RowRef<'_>,
@@ -885,14 +872,12 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
         ordinal: u128,
         expected: Option<&order::EdgeKey>,
-        limits: Option<NativeExecutionLimitsV1>,
     ) -> Result<ExpansionSummary, S::Error> {
         let summary = self.traverse_general(
             parent,
             context,
             eval,
             out,
-            limits,
             Distribution::Replay {
                 sink,
                 context,
@@ -912,7 +897,6 @@ impl BorrowedRelation<'_, '_> {
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
         out: &mut RowBuffer,
-        limits: Option<NativeExecutionLimitsV1>,
         distribution: Distribution<'_, S>,
     ) -> Result<ExpansionSummary, S::Error> {
         let (binding, parent_id, visit, expected) = context.relation.ok_or_else(|| stop(BROKEN))?;
@@ -934,11 +918,6 @@ impl BorrowedRelation<'_, '_> {
         {
             return Ok(ExpansionSummary::default());
         }
-        let parent_bytes = if limits.is_some() {
-            parent.retention_bytes().ok_or_else(|| stop(BROKEN))? as u128
-        } else {
-            0
-        };
         let mut traversal = Traversal {
             relation: self,
             parent,
@@ -949,8 +928,6 @@ impl BorrowedRelation<'_, '_> {
             summary: ExpansionSummary::default(),
             distribution,
             stride: prepared.frame_stride,
-            limits,
-            parent_bytes,
         };
         let members = live_members(self.system, &self.layout, parent, eval)?;
         let observations = RowObservations::new(
@@ -1004,11 +981,6 @@ impl BorrowedRelation<'_, '_> {
                 }
                 if !live_arguments {
                     continue;
-                }
-                if let Some(limits) = limits {
-                    limits
-                        .admit(NativeExecutionLimit::CandidateTileRows, 1)
-                        .map_err(|stop| ExpansionFailure::Stopped(*stop))?;
                 }
                 traversal.candidates.advance(eval)?;
                 let invocation = Invocation {
@@ -1175,8 +1147,6 @@ struct Traversal<'a, 's, 'm, 'output, S> {
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
     stride: u128,
-    limits: Option<NativeExecutionLimitsV1>,
-    parent_bytes: u128,
 }
 
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
@@ -1338,14 +1308,13 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     let post = if effects.len() == 0 {
                         self.parent
                     } else {
-                        super::write_candidate_row(
+                        checked_write_sequence(
                             layout,
                             self.parent,
                             effects.updates(),
                             effects.len(),
                             out,
                             eval,
-                            self.limits.map(|limits| (limits, self.parent_bytes)),
                         )?;
                         out.try_row(layout.row_schema()).map_err(|_| stop(BROKEN))?
                     };
@@ -1518,25 +1487,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                                 |error| super::canonical::expansion_failure(error.into()),
                             )?);
                     }
-                    let post = match self.limits {
-                        Some(limits) => {
-                            let post_bytes = if post.bytes().as_ptr() == self.parent.bytes().as_ptr() {
-                                0
-                            } else {
-                                post.retention_bytes().ok_or_else(|| stop(BROKEN))? as u128
-                            };
-                            self.relation.candidate_key_bytes(
-                                post,
-                                self.parent_bytes + post_bytes,
-                                limits,
-                                eval,
-                            )?
-                        }
-                        None => self
-                            .relation
-                            .canonical_key_bytes(post, eval)
-                            .map_err(super::canonical::expansion_failure)?,
-                    };
+                    let post = self
+                        .relation
+                        .canonical_key_bytes(post, eval)
+                        .map_err(super::canonical::expansion_failure)?;
                     window.insert(
                         transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
                         post,

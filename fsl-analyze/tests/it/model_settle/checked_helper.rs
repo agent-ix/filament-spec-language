@@ -48,7 +48,6 @@ fn original_kernel_helper_is_undefined_in_bounded_package_analysis_and_cold_repl
         .expect("original authored atom");
     let native = check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             subject: subject(),
             item: ModelCheckItem::Clause {
                 clause: node.clause(),

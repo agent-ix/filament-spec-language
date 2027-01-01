@@ -742,6 +742,15 @@ fn read_routed(
     if items.is_empty() {
         return Err(invalid("items", "is a non-empty array of analysis items"));
     }
+    let certification =
+        super::analyze::read_certification_override(request.require_certified.take())?;
+    if certification == Some(fsl_replay::CertificationPolicy::RequireCertified)
+        || evidence_mode.is_checked()
+    {
+        caller
+            .require_no_native_execution_limits()
+            .map_err(|error| invalid(error.setting.name(), error.to_string()))?;
+    }
     let mut limits = super::analyze::analyze_limits(
         &wire::AnalyzeRequestLimitOverrides::default(),
         Some(request.deadline_ms.map_or(caller.deadline_ms(), |given| {
@@ -754,8 +763,6 @@ fn read_routed(
     let (documents, population_paths) =
         super::analyze::read_documents(intake, &request.documents, Some(&items))?;
     let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
-    let certification =
-        super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
         evidence_mode,
         bounds: intake.bounds().clone(),
@@ -1753,6 +1760,14 @@ where
                 crate::Sources::default(),
             ))
         })?;
+    if options.engine_set == fsl_analyze::provider::EngineSet::Empty {
+        caller.require_no_native_execution_limits().map_err(|error| {
+            RunError::unlocated(
+                fsl_replay::Operation::Monitor,
+                invalid(error.setting.name(), error.to_string()),
+            )
+        })?;
+    }
     let engines = super::analyze::engines_with(providers, options).map_err(|cause| {
         Box::new(RunError::new(
             fsl_replay::Operation::Monitor,

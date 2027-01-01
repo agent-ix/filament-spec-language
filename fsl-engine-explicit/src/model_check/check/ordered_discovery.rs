@@ -28,7 +28,6 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_eval_kernel::model_rows::ModelRowError;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::evidence::EvidenceMode;
-use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::model_check::counterexample::{
@@ -482,7 +481,6 @@ fn adapter_failure(error: DiscoveryError<DiscoveryFailure>, max_states: usize) -
         DiscoveryError::Row(_) => discovery_fault("ordered-discovery-row-owner").into(),
         DiscoveryError::Projection(error) => DiscoveryFailure::Projection(error),
         DiscoveryError::Callback(error) => error,
-        DiscoveryError::Resident(stop) => ExpansionFailure::Stopped(*stop).into(),
         DiscoveryError::RetainedBytes { limit } => ExpansionFailure::Stopped(
             ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit, None),
         )
@@ -769,11 +767,7 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
 
 impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
     fn stop(&mut self, stop: StopRecord) {
-        let native_denial = NativeExecutionLimit::from_stop(&stop).is_some();
-        if self.selected.is_none()
-            || native_denial
-            || fsl_foundation::stop_record::is_interruption(&stop)
-        {
+        if self.selected.is_none() || fsl_foundation::stop_record::is_interruption(&stop) {
             self.exit = DiscoveryExit::Stopped(stop);
         }
     }
@@ -826,10 +820,6 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
     max_depth: Option<usize>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DiscoveryRun, ModelCheckRefusal> {
-    let mut scratch = ExpansionScratch::new(&mut []);
-    if let Some(limits) = store.native_execution_limits() {
-        scratch = scratch.with_native_execution_limits(limits);
-    }
     let mut producer = BorrowedProducer {
         system,
         relation,
@@ -838,7 +828,7 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
         invariant,
         limits,
         max_depth,
-        scratch,
+        scratch: ExpansionScratch::new(&mut []),
         selected: None,
         stats: RunStats::default(),
         exit: DiscoveryExit::Exhausted,
@@ -881,7 +871,6 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
                 limits,
                 request.max_depth,
                 request.spill_memory_ceiling_bytes,
-                request.native_execution_limits,
                 retained.held_bound(fsl_foundation::held_setting!(
                     Setting::AnalysisRetainedBytes
                 )),
@@ -1007,7 +996,6 @@ fn decide_borrowed_invariant<'a>(
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
     spill: Option<u64>,
-    native_execution: NativeExecutionLimitsV1,
     retained_limit: u64,
     native_meter: &mut PreparationMeter<'_>,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1103,8 +1091,7 @@ fn decide_borrowed_invariant<'a>(
             SeenSetBackend::new(spill),
             spill,
         )
-        .with_retained_limit(retained_limit)
-        .with_native_execution_limits(native_execution);
+        .with_retained_limit(retained_limit);
         settle_rows(
             system,
             &relation,
@@ -1119,8 +1106,7 @@ fn decide_borrowed_invariant<'a>(
         )
     } else {
         let adapter = ProductDiscoveryStore::new(&relation, limits.limits.max_states)
-            .with_retained_limit(retained_limit)
-            .with_native_execution_limits(native_execution);
+            .with_retained_limit(retained_limit);
         settle_rows(
             system,
             &relation,

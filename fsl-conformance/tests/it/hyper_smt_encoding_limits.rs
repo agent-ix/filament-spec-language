@@ -66,7 +66,6 @@ fn model_check_request_smt_limits_have_the_specified_identity_effects() {
 
     let world = World::new(&["v"], false, &non_interference("", ""));
     let request = |smt_encoding, smt_run| ModelCheckRequest {
-        native_execution_limits: Default::default(),
         fingerprint: None,
         spill_memory_ceiling_bytes: None,
         workers: 1,

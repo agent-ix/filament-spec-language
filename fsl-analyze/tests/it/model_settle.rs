@@ -1006,7 +1006,6 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -1137,7 +1136,6 @@ fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         let outcome = check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 fingerprint,
                 spill_memory_ceiling_bytes,
                 workers: 1,

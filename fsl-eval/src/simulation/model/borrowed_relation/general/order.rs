@@ -8,10 +8,7 @@ use std::sync::Arc;
 use filament_exact::{length_amount, StorageLease};
 use ix_trace_rs::implements;
 
-use super::{
-    allocation, EvalContext, ExpansionFailure, ModelKeyExpansionError, NativeExecutionLimit,
-    NativeExecutionLimitsV1, TransitionLabel,
-};
+use super::{allocation, EvalContext, ExpansionFailure, ModelKeyExpansionError, TransitionLabel};
 
 pub(super) const WINDOW_EDGES: usize = 256;
 const SLOT_BYTES: u64 = std::mem::size_of::<EdgeKey>() as u64;
@@ -61,8 +58,6 @@ pub(super) struct EdgeWindow {
     heap: BinaryHeap<EdgeKey>,
     backing: Option<StorageLease>,
     more: bool,
-    limits: Option<NativeExecutionLimitsV1>,
-    key_bytes: u128,
 }
 
 pub(super) struct OrderedEdges {
@@ -89,13 +84,6 @@ fn available(eval: &EvalContext<'_>) -> u64 {
 }
 
 impl EdgeWindow {
-    pub(super) fn new(limits: Option<NativeExecutionLimitsV1>) -> Self {
-        Self {
-            limits,
-            ..Self::default()
-        }
-    }
-
     // Equal transition/post bytes remain separate occurrences by original position.
     #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
     pub(super) fn insert(
@@ -141,30 +129,14 @@ impl EdgeWindow {
             if order >= last.order() {
                 return Ok(());
             }
-            if let Some(key) = self.heap.pop() {
-                self.key_bytes -= u128::from(key._lease.bytes());
-            }
-        }
-        let slot = if self.heap.len() == self.heap.capacity() {
-            SLOT_BYTES
-        } else {
-            0
-        };
-        let bytes_with_key = self.resident_bytes() + u128::from(bytes);
-        if let Some(limits) = self.limits {
-            limits
-                .admit(
-                    NativeExecutionLimit::MergeWorkspaceBytes,
-                    bytes_with_key + u128::from(slot),
-                )
-                .map_err(|stop| ExpansionFailure::Stopped(*stop))?;
+            self.heap.pop();
         }
         let lease = eval
             .builder()
             .reserve(bytes)
             .map_err(ExpansionFailure::from_stop)?;
         if self.heap.len() == self.heap.capacity() {
-            self.grow_backing(eval, bytes_with_key)?;
+            self.grow_backing(eval)?;
         }
         self.heap.push(EdgeKey {
             transition,
@@ -172,7 +144,6 @@ impl EdgeWindow {
             ordinal,
             _lease: lease,
         });
-        self.key_bytes += u128::from(bytes);
         Ok(())
     }
 
@@ -182,36 +153,16 @@ impl EdgeWindow {
         } else {
             0
         };
-        let additional = bytes.saturating_add(slot);
-        additional <= available(eval)
-            && self.limits.is_none_or(|limits| {
-                self.resident_bytes() + u128::from(additional)
-                    <= u128::from(limits.merge_workspace_bytes)
-            })
+        bytes.saturating_add(slot) <= available(eval)
     }
 
-    fn resident_bytes(&self) -> u128 {
-        self.key_bytes
-            + u128::from(self.after.as_ref().map_or(0, |key| key._lease.bytes()))
-            + self.heap.capacity() as u128 * u128::from(SLOT_BYTES)
-    }
-
-    fn grow_backing(
-        &mut self,
-        eval: &EvalContext<'_>,
-        bytes_with_key: u128,
-    ) -> Result<(), ExpansionFailure> {
+    fn grow_backing(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
         let capacity = self.heap.capacity();
         let affordable = usize::try_from(available(eval) / SLOT_BYTES).unwrap_or(usize::MAX);
-        let resident_slots = self.limits.map_or(usize::MAX, |limits| {
-            let room = u128::from(limits.merge_workspace_bytes).saturating_sub(bytes_with_key);
-            usize::try_from(room / u128::from(SLOT_BYTES)).unwrap_or(usize::MAX)
-        });
         let growth = capacity
             .max(4)
             .min(WINDOW_EDGES - capacity)
             .min(affordable)
-            .min(resident_slots)
             .max(1);
         self.charge_backing(capacity + growth, eval)?;
         if self.heap.try_reserve_exact(growth).is_err() {
@@ -244,7 +195,6 @@ impl EdgeWindow {
     }
 
     pub(super) fn drain(&mut self) -> (OrderedEdges, bool) {
-        self.key_bytes = 0;
         let edges = std::mem::take(&mut self.heap).into_sorted_vec().into_iter();
         let more = std::mem::take(&mut self.more);
         (

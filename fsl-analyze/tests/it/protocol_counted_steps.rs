@@ -1150,7 +1150,6 @@ fn a_model_subject_counts_every_step() {
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&case.checked);
         let outcome = check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -4047,7 +4046,6 @@ fn a_model_subject_step_read_is_refused_before_exploration() {
         .expect("the checked clause has model letters");
     let refusal = check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

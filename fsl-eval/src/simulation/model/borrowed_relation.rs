@@ -543,33 +543,31 @@ fn checked_write(
     out: &mut fsl_eval_kernel::row_view::RowBuffer,
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
-    write_candidate_row(
+    checked_write_sequence(
         layout,
         parent,
         effects.iter().copied(),
         effects.len(),
         out,
         eval,
-        None,
     )
 }
 
-fn write_candidate_row<'a>(
+fn checked_write_sequence<'a>(
     layout: &PackedLayout,
     parent: RowRef<'_>,
     effects: impl Iterator<Item = RowUpdate<'a>> + Clone,
     effect_count: usize,
     out: &mut fsl_eval_kernel::row_view::RowBuffer,
     eval: &EvalContext<'_>,
-    resident: Option<(fsl_foundation::native_execution_limits::NativeExecutionLimitsV1, u128)>,
 ) -> Result<(), ExpansionFailure> {
     layout
-        .apply_update_sequence(parent, effects, effect_count, out, eval.bounds(), resident)
+        .apply_update_sequence(parent, effects, effect_count, out, eval.bounds())
         .map_err(|error| match error.code {
-            RowLayoutErrorCode::Stopped => error.resident.map_or_else(
-                || error.stop.map(ExpansionFailure::from_stop).unwrap_or_else(|| stop(BROKEN)),
-                |stop| ExpansionFailure::Stopped(*stop),
-            ),
+            RowLayoutErrorCode::Stopped => error
+                .stop
+                .map(ExpansionFailure::from_stop)
+                .unwrap_or_else(|| stop(BROKEN)),
             RowLayoutErrorCode::Allocation => ExpansionFailure::allocation(parent.bytes().len()),
             _ => eval
                 .bounds()

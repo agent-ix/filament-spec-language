@@ -451,14 +451,6 @@ impl Default for RowBuffer {
 }
 
 impl RowBuffer {
-    /// Bytes retained by one payload in a row snapshot, including its locators.
-    #[must_use]
-    pub fn payload_retention_bytes(payload: &[u8], clocks: usize) -> u128 {
-        (std::mem::size_of::<Vec<u8>>() + std::mem::size_of::<PayloadEntry>()) as u128
-            + payload.len() as u128
-            + clocks as u128 * std::mem::size_of::<(usize, filament_exact::UniverseId)>() as u128
-    }
-
     /// Create an empty row buffer.
     #[must_use]
     pub fn new() -> Self {

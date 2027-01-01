@@ -2,6 +2,7 @@
 //! Capacity bounds for resident resources in native EN-1 execution.
 
 use alloc::{boxed::Box, vec::Vec};
+use core::cell::Cell;
 use ix_trace_rs::implements;
 
 use crate::stop_record::{StopCause, StopRecord, StopUnit};
@@ -116,14 +117,16 @@ impl Default for NativeExecutionLimitsV1 {
 }
 
 impl NativeExecutionLimitsV1 {
-    /// Admit the live size of one resident resource before taking ownership.
-    /// The caller supplies capacity, not accumulated work or visits.
-    ///
-    /// # Errors
-    ///
-    /// Returns the resource's typed stop when the live size exceeds its bound.
-    #[implements("FR-1070-AC-13", "FR-255-AC-83")]
-    pub fn admit(
+    /// The first bound differing from its published default.
+    #[must_use]
+    pub fn configured(mut self) -> Option<Setting> {
+        NativeExecutionLimit::ALL.into_iter().find_map(|resource| {
+            let setting = resource.setting();
+            (Some(*resource.field(&mut self)) != setting.default_bound()).then_some(setting)
+        })
+    }
+
+    fn admit(
         mut self,
         resource: NativeExecutionLimit,
         needed: u128,
@@ -154,6 +157,111 @@ impl NativeExecutionLimitsV1 {
     }
 }
 
+/// Capacity a producer or publication must keep resident at one time.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ResidentUsage {
+    /// Candidate rows kept in the tile.
+    pub candidate_tile_rows: u128,
+    /// Candidate rows, pinned parents and candidate-local buffers in bytes.
+    pub candidate_tile_bytes: u128,
+    /// Staged successor or finding slots.
+    pub staged_output_slots: u128,
+    /// Staged successors, keys, findings and diagnostics in bytes.
+    pub staged_output_bytes: u128,
+    /// Ordered merge records and continuation storage in bytes.
+    pub merge_workspace_bytes: u128,
+    /// Parent and task descriptors retained at once.
+    pub parent_task_descriptors: u128,
+}
+
+impl ResidentUsage {
+    fn amounts(self) -> [u128; 6] {
+        [
+            self.candidate_tile_rows,
+            self.candidate_tile_bytes,
+            self.staged_output_slots,
+            self.staged_output_bytes,
+            self.merge_workspace_bytes,
+            self.parent_task_descriptors,
+        ]
+    }
+}
+
+/// The shared resident capacity policy for one ordered search.
+///
+/// The coordinator owns the budget and reserves space for a tile, stage or
+/// scratch owner before allocation. The coordinator can reserve a worker's
+/// capacity before dispatch and retain its lease through retirement.
+pub struct NativeExecutionBudget {
+    limits: NativeExecutionLimitsV1,
+    live: Cell<[u128; 6]>,
+}
+
+impl NativeExecutionBudget {
+    /// Create an empty budget under the request's resident limits.
+    #[must_use]
+    pub fn new(limits: NativeExecutionLimitsV1) -> Self {
+        Self {
+            limits,
+            live: Cell::new([0; 6]),
+        }
+    }
+
+    /// Reserve additional resident capacity before an owner takes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first exhausted resource in declaration order. All existing
+    /// reservations retain their original capacity on refusal.
+    #[implements("FR-1070-AC-14", "FR-255-AC-83")]
+    pub fn reserve(&self, additional: ResidentUsage) -> Result<ResidentLease<'_>, Box<StopRecord>> {
+        let mut lease = ResidentLease {
+            budget: self,
+            held: [0; 6],
+        };
+        lease.resize(additional)?;
+        Ok(lease)
+    }
+}
+
+/// A live reservation whose capacity returns to its search when dropped.
+#[must_use = "the lease keeps capacity reserved until the owner releases it"]
+pub struct ResidentLease<'a> {
+    budget: &'a NativeExecutionBudget,
+    held: [u128; 6],
+}
+
+impl ResidentLease<'_> {
+    /// Replace this owner's reservation. Reserve growth before allocating and
+    /// release capacity after discarding or transferring the corresponding data.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first exhausted dimension, with this lease and the budget
+    /// unchanged.
+    pub fn resize(&mut self, usage: ResidentUsage) -> Result<(), Box<StopRecord>> {
+        let next = usage.amounts();
+        let mut live = self.budget.live.get();
+        for (index, resource) in NativeExecutionLimit::ALL.into_iter().enumerate() {
+            live[index] = (live[index] - self.held[index]).saturating_add(next[index]);
+            self.budget.limits.admit(resource, live[index])?;
+        }
+        self.budget.live.set(live);
+        self.held = next;
+        Ok(())
+    }
+}
+
+impl Drop for ResidentLease<'_> {
+    fn drop(&mut self) {
+        let mut live = self.budget.live.get();
+        for (total, released) in live.iter_mut().zip(self.held) {
+            *total -= released;
+        }
+        self.budget.live.set(live);
+    }
+}
+
 impl SettingLimits for NativeExecutionLimitsV1 {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let mut values = *self;
@@ -173,5 +281,62 @@ impl SettingLimits for NativeExecutionLimitsV1 {
         };
         *resource.field(self) = bound;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-1169", "FR-1070-AC-14")]
+    fn combined_reservations_deny_in_declaration_order_and_release_on_drop() {
+        let mut limits = NativeExecutionLimitsV1::default();
+        for setting in NativeExecutionLimit::SETTINGS {
+            assert!(limits.set_bound(setting, 0));
+        }
+        let demanded = ResidentUsage {
+            candidate_tile_rows: 1,
+            candidate_tile_bytes: 1,
+            staged_output_slots: 1,
+            staged_output_bytes: 1,
+            merge_workspace_bytes: 1,
+            parent_task_descriptors: 1,
+        };
+        let zero_budget = NativeExecutionBudget::new(limits);
+        let _unused = zero_budget.reserve(ResidentUsage::default()).unwrap();
+        for setting in NativeExecutionLimit::SETTINGS {
+            let budget = NativeExecutionBudget::new(limits);
+            let Err(stop) = budget.reserve(demanded) else {
+                panic!("{setting} must stop with zero capacity");
+            };
+            assert_eq!(stop.setting, Some(setting.name()));
+            assert!(limits.set_bound(setting, 1));
+        }
+
+        let budget = NativeExecutionBudget::new(limits);
+        let mut lease = budget.reserve(demanded).unwrap();
+        let partial = ResidentUsage {
+            staged_output_slots: 1,
+            ..ResidentUsage::default()
+        };
+        lease.resize(partial).unwrap();
+        let mut pinned = budget
+            .reserve(ResidentUsage {
+                candidate_tile_bytes: 1,
+                ..ResidentUsage::default()
+            })
+            .unwrap();
+        let stop = pinned.resize(demanded).unwrap_err();
+        assert_eq!(
+            stop.setting,
+            Some(NativeExecutionLimit::StagedOutputSlots.setting().name())
+        );
+        assert_eq!(budget.live.get(), [0, 1, 1, 0, 0, 0]);
+        drop(lease);
+        pinned.resize(demanded).unwrap();
+        drop(pinned);
+        let _retired = budget.reserve(demanded).unwrap();
     }
 }

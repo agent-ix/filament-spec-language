@@ -615,7 +615,6 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
             .expect("actual model letters");
         let outcome = check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,

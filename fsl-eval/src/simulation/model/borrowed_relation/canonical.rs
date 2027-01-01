@@ -3,7 +3,6 @@
 
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_foundation::diagnostic::{CatalogCode, EncodingRefusal};
-use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use ix_trace_rs::implements;
 
@@ -109,27 +108,6 @@ pub(super) fn expansion_failure(error: RowKeyExpansionError) -> ExpansionFailure
 }
 
 impl BorrowedRelation<'_, '_> {
-    pub(super) fn candidate_key_bytes(
-        &self,
-        row: RowRef<'_>,
-        live_row_bytes: u128,
-        limits: NativeExecutionLimitsV1,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<u8>, ExpansionFailure> {
-        let mut key = CandidateKey {
-            bytes: Vec::new(),
-            live_row_bytes,
-            limits,
-            refusal: None,
-        };
-        let encoded = self.write_canonical_key(row, ctx, &mut key);
-        if let Some(stop) = key.refusal {
-            return Err(ExpansionFailure::Stopped(*stop));
-        }
-        encoded.map_err(expansion_failure)?;
-        Ok(key.bytes)
-    }
-
     /// Write the full semantic key of an admitted root or successor.
     ///
     /// The requesting evaluation context supplies the original bounds and
@@ -213,53 +191,6 @@ impl BorrowedRelation<'_, '_> {
 }
 
 struct Discard;
-
-struct CandidateKey {
-    bytes: Vec<u8>,
-    live_row_bytes: u128,
-    limits: NativeExecutionLimitsV1,
-    refusal: Option<Box<StopRecord>>,
-}
-
-impl Sink for CandidateKey {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let length = self
-            .bytes
-            .len()
-            .checked_add(bytes.len())
-            .ok_or(Error::Allocation {
-                requested: usize::MAX,
-            })?;
-        if length <= self.bytes.capacity() {
-            self.bytes.extend_from_slice(bytes);
-            return Ok(());
-        }
-        if let Err(stop) = self.limits.admit(
-            NativeExecutionLimit::CandidateTileBytes,
-            self.live_row_bytes + length as u128,
-        ) {
-            self.refusal = Some(stop);
-            return Err(Error::ReservationDenied {
-                requested: bytes.len(),
-            });
-        }
-        let available = u128::from(self.limits.candidate_tile_bytes) - self.live_row_bytes;
-        let capacity = self
-            .bytes
-            .capacity()
-            .saturating_mul(2)
-            .max(16)
-            .min(usize::try_from(available).unwrap_or(usize::MAX))
-            .max(length);
-        self.bytes
-            .try_reserve_exact(capacity - self.bytes.len())
-            .map_err(|_| Error::Allocation {
-                requested: capacity,
-            })?;
-        self.bytes.extend_from_slice(bytes);
-        Ok(())
-    }
-}
 
 impl Sink for Discard {
     fn write_bytes(&mut self, _: &[u8]) -> Result<(), Error> {

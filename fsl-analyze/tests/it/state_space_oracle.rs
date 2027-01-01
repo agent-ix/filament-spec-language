@@ -18,7 +18,6 @@ fn engine_counts(case: &Case) -> Counts {
     let root = TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             subject: world.subject(&["x"]),

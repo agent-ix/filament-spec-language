@@ -317,7 +317,6 @@ impl World {
         let letters = Constant(holds);
         check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -1350,7 +1349,6 @@ impl World {
             .expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -1391,7 +1389,6 @@ impl World {
             .expect("a clause");
         check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -1813,7 +1810,6 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let run = |subject, clause, letters| {
             check_model(
                 ModelCheckRequest {
-                    native_execution_limits: Default::default(),
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
                     workers: 1,
@@ -2151,7 +2147,6 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
             .expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
-                native_execution_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -2345,7 +2340,6 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
 
     let checked = check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

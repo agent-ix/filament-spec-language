@@ -112,7 +112,6 @@ fn closure(mutation: u8, index: usize) {
     };
     let outcome = check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(),

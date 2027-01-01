@@ -58,30 +58,19 @@ pub struct RowLayoutError {
     pub code: RowLayoutErrorCode,
     /// Original kernel stop when a bounded row operation failed.
     pub stop: Option<filament_exact::Stop>,
-    /// Resident admission refusal from the native coordinator.
-    pub(super) resident: Option<Box<fsl_foundation::stop_record::StopRecord>>,
 }
 
 impl RowLayoutError {
     /// Construct a typed layout failure.
     #[must_use]
     pub const fn new(code: RowLayoutErrorCode) -> Self {
-        Self { code, stop: None, resident: None }
+        Self { code, stop: None }
     }
 
     pub(super) fn stopped(stop: filament_exact::Stop) -> Self {
         Self {
             code: RowLayoutErrorCode::Stopped,
             stop: Some(stop),
-            resident: None,
-        }
-    }
-
-    pub(super) fn resident(stop: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
-        Self {
-            code: RowLayoutErrorCode::Stopped,
-            stop: None,
-            resident: Some(stop),
         }
     }
 }
@@ -482,7 +471,6 @@ impl<'a> ObservationContext<'a> {
 pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
     pub(super) successor: RowBuffer,
-    pub(super) native_execution: Option<fsl_foundation::native_execution_limits::NativeExecutionLimitsV1>,
 }
 
 impl<'a> ExpansionScratch<'a> {
@@ -492,18 +480,7 @@ impl<'a> ExpansionScratch<'a> {
         Self {
             bytes,
             successor: RowBuffer::new(),
-            native_execution: None,
         }
-    }
-
-    /// Apply the native coordinator's capacity bounds to this expansion scratch.
-    #[must_use]
-    pub fn with_native_execution_limits(
-        mut self,
-        limits: fsl_foundation::native_execution_limits::NativeExecutionLimitsV1,
-    ) -> Self {
-        self.native_execution = Some(limits);
-        self
     }
 
     /// The fixed slice cannot grow beyond the caller's allocation.

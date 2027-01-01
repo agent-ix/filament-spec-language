@@ -1171,7 +1171,6 @@ fn independent_decimal_witnesses(
                 .expect("the original checked atoms");
             let outcome = check_model(
                 ModelCheckRequest {
-                    native_execution_limits: Default::default(),
                     subject: subject(),
                     workers: 1,
                     temporal_clock_selections: &clocks,

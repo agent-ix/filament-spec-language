@@ -107,43 +107,89 @@ fn dispatch_request_explores_the_heavy_root_and_skewed_frontier() {
 
 #[test]
 #[trace("TC-1161", "FR-255-AC-83")]
-fn dispatch_request_preserves_the_native_resident_stop_on_readback() {
-    use fsl_foundation::native_execution_limits::NativeExecutionLimit;
+fn resident_stop_for_each_field_preserves_its_capacity_and_unit_on_readback() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentUsage,
+    };
     use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
+    use fsl_foundation::SettingLimits;
     use fsl_replay_spine::spine::native_result::read_result_entry_stop;
 
-    let (_directory, root) = materialize();
-    let mut limits = command::CommandLimits::analyze();
-    let setting = NativeExecutionLimit::StagedOutputSlots.setting();
-    limits.set(setting, 0).unwrap();
-    let run = command::analyze_with_limits(
-        &root.join("dispatch-frontier/analyze.json"),
-        command::RunLimits::default(),
-        &limits,
-        &mut LinkedModelCheck,
-        &Cancel::new(),
-    )
-    .expect("the request settles with a resident denial");
-    let result = run.value.as_value();
-    assert_eq!(run.exit_code, 22, "{result}");
-    assert_eq!(
-        result["items"][0]["record"]["result"], "incomplete",
-        "{result}"
-    );
-    let cause = &result["items"][0]["record"]["cause"];
-    assert_eq!(cause["kind"], "stopped", "{result}");
-    let stop = read_result_entry_stop(&cause["stop"]).expect("the common stop reads strictly");
-    assert_eq!(stop.setting, Some(setting.name()));
-    assert_eq!(stop.cause, StopCause::SearchLimit);
-    assert_eq!(stop.bound, Some(0));
-    assert_eq!(
-        stop.needed,
-        Some(StopNeeded {
-            amount: filament_exact::Needed::Exact(1),
-            unit: StopUnit::Count
-        })
-    );
-    assert_eq!(stop.position, None);
+    let usage = ResidentUsage {
+        candidate_tile_rows: 2,
+        candidate_tile_bytes: std::mem::size_of::<[[u64; 4]; 2]>() as u128,
+        staged_output_slots: 3,
+        staged_output_bytes: std::mem::size_of::<[[u64; 6]; 3]>() as u128,
+        merge_workspace_bytes: std::mem::size_of::<[usize; 10]>() as u128,
+        parent_task_descriptors: 1,
+    };
+    for (resource, needed, cause, unit) in [
+        (
+            NativeExecutionLimit::CandidateTileRows,
+            2,
+            StopCause::SearchLimit,
+            StopUnit::Count,
+        ),
+        (
+            NativeExecutionLimit::CandidateTileBytes,
+            std::mem::size_of::<[[u64; 4]; 2]>() as u64,
+            StopCause::StorageLimit,
+            StopUnit::Bytes,
+        ),
+        (
+            NativeExecutionLimit::StagedOutputSlots,
+            3,
+            StopCause::SearchLimit,
+            StopUnit::Count,
+        ),
+        (
+            NativeExecutionLimit::StagedOutputBytes,
+            std::mem::size_of::<[[u64; 6]; 3]>() as u64,
+            StopCause::StorageLimit,
+            StopUnit::Bytes,
+        ),
+        (
+            NativeExecutionLimit::MergeWorkspaceBytes,
+            std::mem::size_of::<[usize; 10]>() as u64,
+            StopCause::StorageLimit,
+            StopUnit::Bytes,
+        ),
+        (
+            NativeExecutionLimit::ParentTaskDescriptors,
+            1,
+            StopCause::SearchLimit,
+            StopUnit::Count,
+        ),
+    ] {
+        let setting = resource.setting();
+        let mut limits = NativeExecutionLimitsV1::default();
+        assert!(limits.set_bound(setting, needed - 1));
+        let budget = NativeExecutionBudget::new(limits);
+        let Err(reported) = budget.reserve(usage) else {
+            panic!("{setting} must stop one below the fixture capacity");
+        };
+        let wire = serde_json::to_value(reported.wire(|_| Value::Null)).unwrap();
+        let stop = read_result_entry_stop(&wire)
+            .unwrap_or_else(|_| panic!("the common stop must read strictly: {wire}"));
+        assert_eq!(&stop, reported.as_ref());
+        assert_eq!(stop.setting, Some(setting.name()));
+        assert_eq!(stop.cause, cause);
+        assert_eq!(stop.bound, Some(needed - 1));
+        assert_eq!(
+            stop.needed,
+            Some(StopNeeded {
+                amount: filament_exact::Needed::Exact(needed),
+                unit
+            })
+        );
+        assert_eq!(stop.position, None);
+
+        for bound in [needed, needed + 1] {
+            assert!(limits.set_bound(setting, bound));
+            let budget = NativeExecutionBudget::new(limits);
+            let _lease = budget.reserve(usage).unwrap();
+        }
+    }
 }
 
 #[test]

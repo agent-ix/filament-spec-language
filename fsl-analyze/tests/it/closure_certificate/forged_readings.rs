@@ -187,7 +187,6 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
     subject.simulation.input.evaluator = &b;
     let searched = check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             workers: 1,
             temporal_clock_selections: &[],
             fingerprint: None,

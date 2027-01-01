@@ -182,7 +182,6 @@ pub fn deadlock_model_item<'a>(
     let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
     let search = limits.effective_model_check_search();
     let request = ModelCheckRequest {
-        native_execution_limits: limits.engines.native_execution_limits(),
         fingerprint: search.fingerprint,
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
@@ -385,7 +384,6 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
         };
         let search = self.limits.effective_model_check_search();
         let request = ModelCheckRequest {
-            native_execution_limits: self.limits.engines.native_execution_limits(),
             fingerprint: search.fingerprint,
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             workers: 1,

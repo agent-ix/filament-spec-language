@@ -118,7 +118,6 @@ fn run(
     let root = crate::route::TestRoot::with_cancel(cancel);
     check_model(
         ModelCheckRequest {
-            native_execution_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
