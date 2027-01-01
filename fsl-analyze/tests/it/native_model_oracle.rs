@@ -268,9 +268,7 @@ fn multi_object_native_preparation_limit_stops_before_search() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        NativePreparationLimits {
-            code_bytes: 0,
-        },
+        NativePreparationLimits { code_bytes: 0 },
         &mut TestRoot::new().exec(),
     )
     .expect("the selected native preparation limit is reported as an outcome");
@@ -292,10 +290,7 @@ fn multi_object_native_preparation_limit_stops_before_search() {
         stop.cause,
         fsl_foundation::stop_record::StopCause::StorageLimit
     );
-    assert_eq!(
-        stop.setting,
-        Some("model_check.native_prepare_code_bytes")
-    );
+    assert_eq!(stop.setting, Some("model_check.native_prepare_code_bytes"));
     assert_eq!(stop.bound, Some(0));
     assert_eq!(
         stop.needed.is_some_and(|needed| {
@@ -371,9 +366,7 @@ fn state_constraint_uses_reference_before_native_preparation_metering() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        NativePreparationLimits {
-            code_bytes: 0,
-        },
+        NativePreparationLimits { code_bytes: 0 },
         &mut TestRoot::new().exec(),
     )
     .expect("the reference route runs without native preparation work");
@@ -890,7 +883,10 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .iter()
         .find(|(_, state)| world.value(state, "x", "f0") == 1)
         .expect("the reference operation on x is enabled");
-    assert_eq!(recomputed_key, reference.shared_transition_key(label).unwrap());
+    assert_eq!(
+        recomputed_key,
+        reference.shared_transition_key(label).unwrap()
+    );
 
     for split in 0..=expected.len() {
         let mut cursor_ctx = root.exec();
@@ -1023,7 +1019,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
         .pull(&setup_ctx)
         .expect("the generated root is admitted")
         .expect("the singleton fixture has one root");
-    let mut strict_layout_ctx = fsl_replay_spine::route::route_ctx(
+    let strict_layout_ctx = fsl_replay_spine::route::route_ctx(
         root.bounds(),
         filament_eval::StorageLimits {
             pending_bytes: crate::route::STORAGE_BYTES,
@@ -1031,11 +1027,23 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
         },
     );
     let strict_layout_failure = system
-        .materialize_native_expansion(&root_state, &mut strict_layout_ctx)
-        .expect_err("native layout storage failure stays typed");
+        .native_packed_layout(&strict_layout_ctx)
+        .and_then(|layout| {
+            layout
+                .expect("the finite state has a native packed layout")
+                .pack_strict(
+                    root_state.state(),
+                    strict_layout_ctx.bounds(),
+                    strict_layout_ctx.builder(),
+                )
+                .map_err(ExpansionFailure::from_stop)
+        })
+        .err()
+        .expect("strict packing preserves the native layout storage failure");
     assert!(matches!(
         strict_layout_failure,
-        fsl_eval::simulation::NativeExpansionError::Semantic(_)
+        ExpansionFailure::Stopped(stop)
+            if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     let layout = system
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
@@ -1759,9 +1767,9 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
 #[test]
 #[trace("FR-1070-AC-1", "FR-226-AC-13", "FR-1097-AC-8")]
 fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_engine_kernel::model_check::runtime_contract::{CandidateDiscovery, Insertion};
     use fsl_engine_kernel::model_check::store::ExactStateStore;
-    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
         SubjectRunLimits,
@@ -1934,10 +1942,22 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             writes
         })
         .expect("packed state row remains live");
-    let mut materialize_ctx = root.exec();
-    let materialized = system
-        .materialize_native_expansion(&state, &mut materialize_ctx)
-        .expect("synchronous producer materializes reference successors");
+    let mut ordinary_ctx = root.exec();
+    let ordinary = system
+        .successors(&state, &mut ordinary_ctx)
+        .expect("the exact evaluator produces the reference successors");
+    let expected_count = ordinary.successors.len();
+    let mut expected_successors = BTreeMap::<_, Vec<_>>::new();
+    for (transition, successor) in ordinary.successors {
+        let label = system.shared_transition_key(&transition).unwrap();
+        let concrete = system
+            .state_key_bytes_with_budget(&successor, system.identity_limits(), &ordinary_ctx)
+            .unwrap();
+        expected_successors
+            .entry((label, concrete))
+            .or_default()
+            .push(successor);
+    }
     let (base_indices, _) = state.product_test_origin_custody().unwrap();
     let population = &system.populations()[0].key;
     let holder = base_indices
@@ -2014,7 +2034,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let mut sidecar_identity = None;
     let mut page_writes = Vec::new();
     let mut successors_checked = 0;
-    let mut discovered = ExactStateStore::<Vec<u8>>::new(materialized.successors.len());
+    let mut discovered = ExactStateStore::<Vec<u8>>::new(expected_count);
     let mut child = None;
     let mut inherited = None;
     let mut pages = Vec::new();
@@ -2085,14 +2105,22 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                 NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
                 failure => panic!("post key failed: {failure:?}"),
             };
-            let expected = &materialized.successors[successors_checked].1;
+            let label = system
+                .native_transition_key_for_candidate(row, &delta_ctx)
+                .unwrap();
+            let expected = expected_successors
+                .get_mut(&(label, key.bytes().collect()))
+                .and_then(Vec::pop)
+                .expect("the provider's transition and post key match an exact successor");
             successors_checked += 1;
             let (concrete, _) = system
-                .state_key(expected, system.identity_limits(), &delta_ctx)
+                .state_key(&expected, system.identity_limits(), &delta_ctx)
                 .unwrap();
             let existing = discovered.lookup_projection(concrete.as_slice()).unwrap();
             let id = match (
-                discovered.discover_root_bytes(&key, || Ok(concrete)).unwrap(),
+                discovered
+                    .discover_root_bytes(&key, || Ok(concrete))
+                    .unwrap(),
                 existing,
             ) {
                 (Insertion::New(id), None) => id,
@@ -2238,7 +2266,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     assert!(idle_custody.indices().shares_storage_with(base_indices));
     assert!(has_origin(idle_custody.indices()));
     assert!(!has_origin(next_page.origin_custody().unwrap().indices()));
-    assert_eq!(successors_checked, materialized.successors.len());
+    assert_eq!(successors_checked, expected_count);
     assert_eq!(repeated_terminal.parent, NativeParentOrdinal(91));
     assert!(matches!(
         &repeated_terminal.state,
@@ -3353,14 +3381,7 @@ fn invariant_run_expecting_route(
     compiled: bool,
     expected_route: &str,
 ) -> fsl_replay::ModelCheckOutcome {
-    invariant_with_expansion_bound(
-        world,
-        workers,
-        limits,
-        compiled,
-        None,
-        Some(expected_route),
-    )
+    invariant_with_expansion_bound(world, workers, limits, compiled, None, Some(expected_route))
 }
 
 fn assert_counterexample_replays(
@@ -3458,7 +3479,8 @@ fn invariant_with_expansion_bound(
     bound: Option<u64>,
     expected_route: Option<&str>,
 ) -> fsl_replay::ModelCheckOutcome {
-    invariant_with_expansion_bound_observed(world, workers, limits, compiled, bound, expected_route).0
+    invariant_with_expansion_bound_observed(world, workers, limits, compiled, bound, expected_route)
+        .0
 }
 
 fn invariant_with_expansion_bound_observed(
@@ -3472,7 +3494,15 @@ fn invariant_with_expansion_bound_observed(
     fsl_replay::ModelCheckOutcome,
     std::sync::Arc<AdmissionProbe>,
 ) {
-    invariant_for_keys(world, workers, limits, compiled, bound, expected_route, &["x"])
+    invariant_for_keys(
+        world,
+        workers,
+        limits,
+        compiled,
+        bound,
+        expected_route,
+        &["x"],
+    )
 }
 
 fn invariant_for_keys(
@@ -3483,13 +3513,13 @@ fn invariant_for_keys(
     bound: Option<u64>,
     expected_route: Option<&str>,
     keys: &[&str],
-) -> (fsl_replay::ModelCheckOutcome, std::sync::Arc<AdmissionProbe>) {
+) -> (
+    fsl_replay::ModelCheckOutcome,
+    std::sync::Arc<AdmissionProbe>,
+) {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(keys);
-    subject.simulation.input = subject
-        .simulation
-        .input
-        .with_independent_evidence(false);
+    subject.simulation.input = subject.simulation.input.with_independent_evidence(false);
     if let Some(bound) = bound {
         subject.simulation.limits.expansion.max_candidates = bound;
     }
@@ -3537,7 +3567,10 @@ fn invariant_for_keys(
         assert_eq!(route, ["excluded-request"]);
     } else {
         assert!(
-            matches!(route[0].as_str(), "native" | "no-layout" | "relation-profile"),
+            matches!(
+                route[0].as_str(),
+                "native" | "no-layout" | "relation-profile"
+            ),
             "{route:?}"
         );
     }
@@ -4016,7 +4049,9 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         "the packed scalar expansion callback ran for the root"
     );
     assert_eq!(
-        probe.native_parents.load(std::sync::atomic::Ordering::Relaxed),
+        probe
+            .native_parents
+            .load(std::sync::atomic::Ordering::Relaxed),
         2,
         "both ordered roots were expanded before the first FIFO failure; prep={:?}",
         probe.route.lock().unwrap(),
@@ -4058,8 +4093,14 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
         Some(0),
         Some("native"),
     );
-    let reference =
-        invariant_with_expansion_bound(&world, 1, ModelCheckLimits::default(), false, Some(0), None);
+    let reference = invariant_with_expansion_bound(
+        &world,
+        1,
+        ModelCheckLimits::default(),
+        false,
+        Some(0),
+        None,
+    );
     let fsl_replay::ModelCheckOutcome::Violated {
         counterexample: native_counterexample,
         ..
@@ -4321,14 +4362,13 @@ fn linked_invariant_selects_native_or_checked_reference_route() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         };
-        let certificate = independent_evidence
-            .then(|| {
-                request
-                    .certificate_request(None, |subject| {
-                        fsl_replay::checked_subject(&subject.simulation, Vec::new())
-                    })
-                    .expect("checked evidence request")
-            });
+        let certificate = independent_evidence.then(|| {
+            request
+                .certificate_request(None, |subject| {
+                    fsl_replay::checked_subject(&subject.simulation, Vec::new())
+                })
+                .expect("checked evidence request")
+        });
         let item = ModelItem {
             request,
             evidence_mode: if independent_evidence {
@@ -4455,13 +4495,8 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
             }
         }
         for workers in [1, 3, 8] {
-            let actual = invariant_run_expecting_route(
-                &world,
-                workers,
-                limits,
-                true,
-                "excluded-request",
-            );
+            let actual =
+                invariant_run_expecting_route(&world, workers, limits, true, "excluded-request");
             assert_same_model_check_verdict(
                 &expected,
                 &actual,
@@ -4552,8 +4587,14 @@ fn scalar_imported_contracts_decline_before_compiler_installation() {
             Some("relation-profile"),
             &["x"],
         );
-        assert_eq!(std::mem::discriminant(&actual), std::mem::discriminant(&expected));
-        assert_eq!(actual.stats().product_states, expected.stats().product_states);
+        assert_eq!(
+            std::mem::discriminant(&actual),
+            std::mem::discriminant(&expected)
+        );
+        assert_eq!(
+            actual.stats().product_states,
+            expected.stats().product_states
+        );
         assert_eq!(actual.stats().product_edges, actual.stats().stutter_edges);
         assert_eq!(actual.stats().product_edges, expected.stats().product_edges);
         assert_eq!(
@@ -5165,9 +5206,7 @@ fn discovery_rejects_a_step_from_another_relation_on_the_same_row() {
                         step.post_state().bytes(),
                         row,
                         step,
-                        || {
-                        panic!("foreign step must refuse before retention")
-                        },
+                        || panic!("foreign step must refuse before retention"),
                     )
                     .unwrap_err();
                 assert_eq!(refusal.code, StoreErrorCode::UnknownId);
