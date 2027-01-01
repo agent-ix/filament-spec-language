@@ -12,7 +12,7 @@ relationships:
 
 Verify HP-2 checking on ADR-023 §8.1, without `match`, with a vacuous match, with per-variable fairness, with terminal stutter, the pre-check, an undefined `match`, and determinism.
 
-Scope: FR-176-AC-1 to FR-176-AC-5.
+Scope: FR-176-AC-1 to FR-176-AC-5 and FR-176-AC-9.
 
 ## Test Procedure
 
@@ -24,6 +24,7 @@ Fixtures: §8.1's vaults; the vault with `reset` (FR-176-AC-3); a subject where 
 4. The over-limit subject; the undefined-`match` model; step 1's leaky request twice.
 5. FR-176-AC-5's guarded secure vault with the undefined body, then with `NonInterference`'s body; replay the first counterexample.
 6. `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder`: hold all product components fixed, then independently reorder distinct trace rows and the binding tuple, change the alias partition, change one per-trace property state, and change the joint automaton state.
+7. Over a fair joint SCC whose first trace has a two-edge cycle and whose second trace has a one-edge self-loop, reconstruct the joint lasso and inspect each per-trace path and loop-entry position.
 
 Tag the tests `#[trace("TC-601", "FR-176-AC-n")]`.
 
@@ -35,3 +36,4 @@ Tag the tests `#[trace("TC-601", "FR-176-AC-n")]`.
 - Step 4: `Stopped(ResourceExhausted, MaxStates)` before the product; `Violated` with an `Undefined` counterexample (FSpec FR-400), a path for `a` and for `b` ending at the first joint step whose `a` step is `step(0)`, cause `division-by-zero`; byte-equal counterexamples.
 - Step 5: an `Undefined` counterexample at `trace_position` 0 whose locus is the body atom, which replays to `reproduced-with-evaluated-witness`; then one at the same tuple whose locus is `G` with `b`'s transition, naming `b` only.
 - Step 6: each changed ordered component or binding tuple is a distinct shared position; the unchanged complete tuple compares equal.
+- Step 7: both per-trace lassos replay; the first uses its two-edge cycle and the second its one-edge loop, with each loop entry preserved independently.

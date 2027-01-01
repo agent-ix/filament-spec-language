@@ -146,6 +146,12 @@ public outputs differ.
 
 ## Shared runtime
 
+The complete product key SHALL retain the ordered trace tuple, alias
+partition, per-trace property state, and joint automaton state. A lasso witness
+SHALL retain each trace's own path and loop-entry position; the joint SCC's
+loop entry SHALL NOT be copied to every trace when their component cycles
+have different lengths.
+
 A universal self-composition SHALL key ordered model-row tuples, aliases, per-trace property states, the complete joint automaton state, bindings and residuals together. Reversing distinct copy positions changes identity unless an admitted symmetry proves equivalence. Hashes may select equality candidates but SHALL NOT decide product membership. The shared C5 control `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` verifies that changing any one of these components changes the complete position identity. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
 
 ## Acceptance Criteria
@@ -160,6 +166,7 @@ A universal self-composition SHALL key ordered model-row tuples, aliases, per-tr
 | FR-176-AC-6 | Instances of a universal clause. `pets` declares `Thing`, which has the subtype `Lamp`; its universe is `[l, m]`; the model has no operation; the one initial state holds a `Lamp` under `l`. `forall trace a of M forall trace b of M { always holds(present(lookup<M::Thing>(M::pets, v) absent empty) @ a) }` with `v: M::Thing` has the one instance `l` (FR-125): `check_hyper` returns `Holds` with a certificate for `l` and none for `m`, and the source `native-analyze/1` item settles `proved`, exit 0. | Test (TC-3219) |
 | FR-176-AC-7 | The universal package route. A `package` request over the handoff directory of AC-6's unit settles an item record equal to the source route's: `proved`, exit 0, certificate accepted, for the instance `l` and none for `m`. Over FR-125-AC-19's subject, `forall trace x of M forall trace y of M { always holds(present(lookup<M::Thing>(M::P1, v) absent empty) @ x) }` settles on both routes `refuted` at the instance `a`, with a counterexample that replays and no instance binding naming `u`. FR-172-AC-11's parameter type, in a two-universal clause, settles `inconclusive`, `no-instance`, on both routes. | Test (TC-3219) |
 | FR-176-AC-8 | The first refuted instance in order decides. `Counter`'s `value` is `Int[0, 5]`; `inc` raises its receiver's value by 1 and is enabled below 3; `idle` changes nothing and is always enabled; the universe is `[p, q]`, with one initial state; the clause is `forall trace a of M` with `v: M::Counter` and no fairness set. With `p` at 0 and `q` at 2, `always holds((v.value <= 1) @ a)` returns `Violated` for the instance `p`, on a trace on which `p` reaches 2, although `q` is violated at position 0, and the item settles `refuted`. With `p` at 0 and `q` at 4, `always holds((v.value <= 3) @ a)` with `max_depth` 1, where `p` is bounded by the search horizon, returns `Violated` for the instance `q` and settles `refuted`, never `inconclusive`. | Test (TC-3219) |
+| FR-176-AC-9 | In a fair joint SCC where one trace component has a two-edge cycle and another a one-edge self-loop, lasso reconstruction retains each component's exact path and loop-entry position. The product key remains the ordered current tuple and property state; the per-trace loop split is witness provenance. | Test (TC-601) |
 
 ## Dependencies
 

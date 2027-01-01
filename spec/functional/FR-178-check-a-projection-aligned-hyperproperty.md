@@ -177,7 +177,7 @@ ordered tuple, pending movement, and obligation distinctions. See
 | FR-178-AC-8 | Over idle starts with the body `always holds(v.l @ a = 0)` and AC-5's `match` conjunct, `step(1)` rejects and `step(0)` is the visible move on which the conjunct has no value; `step(0)` is canonically first, so the item returns the `Undefined` counterexample. Over idle starts with `l = 1`, the body `always holds(v.l @ a = 1)` and a `match` conjunct with no value where `a`'s input is 1, `step(0)` rejects and is canonically first, so the item returns the `Projected` counterexample. | Test (TC-603) |
 | FR-178-AC-9 | AC-5's request with both runs starting mid-operation, `(1, 0, true)`, returns an `Undefined` counterexample whose unmarked paths each hold a skipped `mix` and the visible `step(0)`, with `trace_position` and the evaluation position 1, the number of visible steps, not the moves that reach it. | Test (TC-603) |
 | FR-178-AC-10 | The shared product identity distinguishes reordered component rows and different current pending-move/alignment-obligation states, while a repeated skipped self-loop with no change to those finite states reuses the same position key. | Test (TC-603) |
-| FR-178-AC-11 | A repeated skipped self-loop remains as two ordered edge occurrences with skipped marks in the closed range. Lasso reconstruction preserves each copy's own stem/loop split and skipped mark. | Test (TC-603) |
+| FR-178-AC-11 | One producer parent expansion emits two checked skipped-step occurrences to the same projected target. Both remain in the closed range in producer order, while the equal finite successor components reuse the same product key. | Test (TC-603) |
 
 ## Dependencies
 
