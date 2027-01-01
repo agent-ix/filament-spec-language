@@ -70,6 +70,21 @@ where
     B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
     K: ExactKeyFingerprint,
 {
+    /// Lend one original root loan and a reusable publisher for its complete
+    /// zero-to-many typed product batch. The batch allocates its C2 root
+    /// ordinal before invoking `visit`, including when no branch is emitted.
+    pub fn with_product_root<'root, T, E>(
+        &mut self,
+        root: AdmittedRoot<'root>,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(
+            &mut ProductRootPublisher<'_, 'root, 'r, 's, 'm, B, K>,
+            &mut EvalContext<'_>,
+        ) -> Result<T, DiscoveryError<E>>,
+    ) -> Result<T, DiscoveryError<E>> {
+        self.with_root_batch(root, ctx, |_root, publisher, ctx| visit(publisher, ctx))
+    }
+
     /// Run one zero-to-many root publication batch under a shared C2 source
     /// ordinal. The producer root remains borrowed for the whole batch, while
     /// each exact miss stages C1 and product data before C2 publishes its ID.
@@ -120,6 +135,11 @@ where
     B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
     K: ExactKeyFingerprint,
 {
+    /// The exact original root loan shared by this batch.
+    pub fn root(&self) -> &AdmittedRoot<'root> {
+        self.root
+    }
+
     /// Source-root ordinal shared by each branch in this scoped batch.
     pub fn ordinal(&self) -> RootOrdinal {
         self.ordinal
@@ -206,13 +226,15 @@ where
                     retained_origins = Some(root.retain_origins());
                     on_miss(id, row_id, ordinal, root, ctx).map_err(ExactStoreError::Projection)
                 },
-                || match bounds.poll() {
-                    Ok(()) => Ok(()),
-                    Err(stop) => {
-                        cancellation = Some(stop);
-                        Err(ExactStoreError::Store(StoreError::new(
-                            StoreErrorCode::Cancelled,
-                        )))
+                || {
+                    match bounds.poll() {
+                        Ok(()) => Ok(()),
+                        Err(stop) => {
+                            cancellation = Some(stop);
+                            Err(ExactStoreError::Store(StoreError::new(
+                                StoreErrorCode::Cancelled,
+                            )))
+                        }
                     }
                 },
             )
@@ -349,7 +371,41 @@ where
             Err(ExactStoreError::Projection(error)) => Err(DiscoveryError::Callback(error)),
         }
     }
+
+    /// Publish one typed root branch through this original-root batch.
+    /// The root ordinal is shared by every call on this publisher.
+    pub fn discover<P, E>(
+        &mut self,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId, RootOrdinal) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            RootOrdinal,
+            &AdmittedRoot<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        let root = self.root;
+        self.discover_prepared(
+            root,
+            fingerprint,
+            equals_retained,
+            ctx,
+            on_existing,
+            on_miss,
+        )
+    }
 }
+
+/// Scoped root publisher for every C5 branch emitted by one admitted root.
+pub type ProductRootPublisher<'a, 'root, 'r, 's, 'm, B, K> =
+    PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K>;
 
 impl<'p, 'r, 's, 'm, B, K> ParentPublisher<'p, 'r, 's, 'm, B, K>
 where
@@ -753,7 +809,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
     /// Admit the step's original C1 row and supplied full logical remainder.
     /// The caller supplies the remainder only; it cannot name a different row.
     #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
-    pub fn discover<Q: ExactKeyView + ?Sized, T, E>(
+    pub fn discover_bytes<Q: ExactKeyView + ?Sized, T, E>(
         &mut self,
         remainder: &Q,
         ctx: &mut EvalContext<'_>,
@@ -844,6 +900,33 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
             }
         }
     }
+
+    /// Publish one typed C5 target through this authenticated, reusable step
+    /// scope. The scope performs the physical C1 lookup once; each call uses
+    /// that row identity for an independent full-composite C2 probe.
+    pub fn discover<P, E>(
+        &mut self,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            StepRef<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        let mut publisher = PreparedStepPublisher {
+            step: self.step,
+            physical: self.physical,
+            parent: &mut *self.parent,
+        };
+        publisher.discover_prepared(fingerprint, equals_retained, ctx, on_existing, on_miss)
+    }
 }
 
 impl<'a, 'step, 'p, 'r, 's, 'm, B, K> PreparedStepPublisher<'a, 'step, 'p, 'r, 's, 'm, B, K>
@@ -922,15 +1005,13 @@ where
                     })?);
                     on_miss(id, row_id, step, ctx).map_err(ExactStoreError::Projection)
                 },
-                || {
-                    match bounds.poll() {
-                        Ok(()) => Ok(()),
-                        Err(stop) => {
-                            cancellation = Some(stop);
-                            Err(ExactStoreError::Store(StoreError::new(
-                                StoreErrorCode::Cancelled,
-                            )))
-                        }
+                || match bounds.poll() {
+                    Ok(()) => Ok(()),
+                    Err(stop) => {
+                        cancellation = Some(stop);
+                        Err(ExactStoreError::Store(StoreError::new(
+                            StoreErrorCode::Cancelled,
+                        )))
                     }
                 },
             )
@@ -1212,7 +1293,6 @@ mod typed_step_tests {
     struct Product {
         state: Cell<Option<(StoreProductStateId, ModelRowId, u8)>>,
         edges: Cell<usize>,
-        root_collisions: Cell<usize>,
     }
 
     struct Commit<'a> {
@@ -1235,8 +1315,6 @@ mod typed_step_tests {
     struct PublishStep<'a, 'p, 'r, 's, 'm> {
         publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
         product: &'a Product,
-        root: StoreProductStateId,
-        fingerprint: u64,
     }
 
     impl SuccessorSink for PublishStep<'_, '_, '_, '_, '_> {
@@ -1251,50 +1329,38 @@ mod typed_step_tests {
                 return Ok(());
             };
             let product = self.product;
-            let root = self.root;
-            let fingerprint = self.fingerprint;
-            let remainder = 7;
             self.publisher
-                .with_prepared_step(step, ctx, |publisher, ctx| {
-                    for is_new in [true, false] {
-                        let result = publisher.discover_prepared(
-                            |_| fingerprint,
+                .with_product_step(step, ctx, |mut publisher, ctx| {
+                    for remainder in [7, 8] {
+                        let candidate = vec![remainder];
+                        let result = publisher.discover(
+                            |row| {
+                                exact_key_view_fingerprint(&CompositeRowKey::new(row, &candidate))
+                                    .unwrap()
+                            },
                             |id, row| {
-                                if id == root {
-                                    product
-                                        .root_collisions
-                                        .set(product.root_collisions.get() + 1);
-                                }
                                 Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
                             },
                             ctx,
-                            |id, row| {
-                                assert!(!is_new);
-                                assert_eq!(product.state.get(), Some((id, row, remainder)));
+                            |_id, _row| {
                                 Ok(Commit {
                                     product,
                                     new_state: None,
                                 })
                             },
                             |_, row, _, _| {
-                                assert!(is_new);
-                                assert!(product.state.get().is_none());
                                 Ok(Commit {
                                     product,
                                     new_state: Some((row, remainder)),
                                 })
                             },
                         )?;
-                        let (expected, _, _) = product.state.get().unwrap();
-                        match (is_new, result) {
-                            (true, CheckedStepDiscovery::New(id, committed)) => {
-                                assert_eq!((id, committed), (expected, expected));
-                            }
-                            (false, CheckedStepDiscovery::Existing(id)) => assert_eq!(id, expected),
-                            _ => panic!("the first target is new and the second is an exact hit"),
-                        }
+                        let CheckedStepDiscovery::New(id, committed) = result else {
+                            panic!("both distinct targets must be new C2 positions");
+                        };
+                        assert_eq!(id, committed);
                     }
-                    Ok(())
+                    Ok::<_, DiscoveryError<()>>(())
                 })
                 .unwrap();
             Ok(())
@@ -1303,7 +1369,7 @@ mod typed_step_tests {
 
     #[test]
     #[trace("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
-    fn typed_product_step_commits_new_and_existing_edges_once() {
+    fn scoped_typed_step_publishes_multiple_branches_from_one_visit() {
         let document = counter::document(false);
         let source = format!(
             "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
@@ -1320,26 +1386,40 @@ mod typed_step_tests {
                 .borrowed_relation(&start, "Safe", ctx)
                 .unwrap()
                 .unwrap();
-            let mut store = ProductDiscoveryStore::new(&relation, 2);
+            let mut store = CompositeDiscoveryStore::new_composite(&relation, 4);
+            let product = Product::default();
             let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
-                    Ok(store
-                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
-                        .unwrap())
+                    Ok(store.with_product_root(root, ctx, |publisher, ctx| {
+                        let candidate = vec![0];
+                        publisher.discover(
+                            |row| {
+                                exact_key_view_fingerprint(&CompositeRowKey::new(row, &candidate))
+                                    .unwrap()
+                            },
+                            |_, _| Ok::<_, ()>(false),
+                            ctx,
+                            |_, _, _| panic!("the first root branch cannot already exist"),
+                            |_, row, _, _, _| {
+                                Ok::<_, ()>(Commit {
+                                    product: &product,
+                                    new_state: Some((row, 0)),
+                                })
+                            },
+                        )
+                    }))
                 })
                 .unwrap();
-            let CheckedStepDiscovery::New(root, ()) = root else {
+            let CheckedStepDiscovery::New(root, root_commit) = root.unwrap() else {
                 panic!("new root");
             };
+            assert_eq!(root_commit, root);
             let root_row = store.row_id(root).unwrap();
-            let product = Product::default();
             store
                 .with_parent(root, |row, context, publisher| {
                     let mut sink = PublishStep {
                         publisher,
                         product: &product,
-                        root,
-                        fingerprint: super::super::row_id_fingerprint(root_row),
                     };
                     relation.expand(
                         row,
@@ -1350,13 +1430,47 @@ mod typed_step_tests {
                     )
                 })
                 .unwrap();
-            assert!(product.root_collisions.get() > 0);
-            assert_eq!(product.edges.get(), 2);
+            assert_eq!(product.edges.get(), 3);
             let (id, row, _) = product.state.get().unwrap();
             assert_ne!(root_row, row);
             assert_eq!(store.row_id(id).unwrap(), row);
-            assert_eq!(store.store().backend_len(), 2);
+            assert_eq!(store.store().backend_len(), 3);
             assert_eq!(store.rows.row_arenas.lock().unwrap().len(), 2);
+        });
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
+    fn scoped_product_root_allocates_one_ordinal_for_zero_branches() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT,
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+            let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+            let relation = system
+                .borrowed_relation(&start, "Safe", ctx)
+                .unwrap()
+                .unwrap();
+            let mut store = CompositeDiscoveryStore::new_composite(&relation, 2);
+            let ordinal = relation
+                .with_admitted_root(&start, ctx, |root, ctx| {
+                    Ok(store.with_product_root(root, ctx, |publisher, _| {
+                        Ok::<_, DiscoveryError<()>>(publisher.ordinal())
+                    }))
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(ordinal, RootOrdinal(1));
+            assert_eq!(store.store().backend_len(), 0);
+            assert!(store.rows.row_arenas.lock().unwrap().is_empty());
+            assert!(store.rows.arenas.lock().unwrap().is_empty());
         });
     }
 
@@ -1382,7 +1496,9 @@ mod typed_step_tests {
             let mut store = ProductDiscoveryStore::new(&relation, 2);
             let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
-                    Ok(store.discover_root(root, ctx, |_, _| Ok::<_, ()>(())).unwrap())
+                    Ok(store
+                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                        .unwrap())
                 })
                 .unwrap();
             let CheckedStepDiscovery::New(root, ()) = root else {
@@ -1394,7 +1510,14 @@ mod typed_step_tests {
                 .with_parent(root, |_, _, publisher| {
                     publisher.discover_alias_prepared(
                         29,
-                        |_, row| Ok::<_, ()>(product.state.get().is_some_and(|(_, retained, _)| retained == row)),
+                        |_, row| {
+                            Ok::<_, ()>(
+                                product
+                                    .state
+                                    .get()
+                                    .is_some_and(|(_, retained, _)| retained == row),
+                            )
+                        },
                         ctx,
                         |_id, _row| {
                             Ok(Commit {
@@ -1448,23 +1571,30 @@ mod typed_step_tests {
             }
             let product = self.product;
             let fingerprint = self.fingerprint;
-            let result = self.publisher.with_prepared_step(step, ctx, |publisher, ctx| {
-                publisher.discover_prepared(
-                    |_| fingerprint,
-                    |_, _| Ok::<_, ()>(false),
-                    ctx,
-                    |_, _| Ok(Commit { product, new_state: None }),
-                    |_, row, _, ctx| {
-                        ctx.bounds()
-                            .cancel()
-                            .cancel(filament_exact::CancelCause::Requested);
-                        Ok(Commit {
-                            product,
-                            new_state: Some((row, 5)),
-                        })
-                    },
-                )
-            });
+            let result = self
+                .publisher
+                .with_prepared_step(step, ctx, |publisher, ctx| {
+                    publisher.discover_prepared(
+                        |_| fingerprint,
+                        |_, _| Ok::<_, ()>(false),
+                        ctx,
+                        |_, _| {
+                            Ok(Commit {
+                                product,
+                                new_state: None,
+                            })
+                        },
+                        |_, row, _, ctx| {
+                            ctx.bounds()
+                                .cancel()
+                                .cancel(filament_exact::CancelCause::Requested);
+                            Ok(Commit {
+                                product,
+                                new_state: Some((row, 5)),
+                            })
+                        },
+                    )
+                });
             assert!(matches!(result, Err(DiscoveryError::Cancelled(_))));
             self.cancelled = true;
             Ok(())
@@ -1493,7 +1623,9 @@ mod typed_step_tests {
             let mut store = ProductDiscoveryStore::new(&relation, 3);
             let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
-                    Ok(store.discover_root(root, ctx, |_, _| Ok::<_, ()>(())).unwrap())
+                    Ok(store
+                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                        .unwrap())
                 })
                 .unwrap();
             let CheckedStepDiscovery::New(root, ()) = root else {
@@ -1549,41 +1681,43 @@ mod typed_step_tests {
             }
             let product = self.product;
             let fingerprints = self.fingerprints;
-            let result = self.publisher.with_prepared_step(step, ctx, |publisher, ctx| {
-                for (index, remainder) in [3u8, 4].into_iter().enumerate() {
-                    let result = publisher.discover_prepared(
-                        |_| fingerprints[index],
-                        |id, row| {
-                            Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
-                        },
-                        ctx,
-                        |_id, _row| {
-                            Ok(Commit {
-                                product,
-                                new_state: None,
-                            })
-                        },
-                        |_, row, _, _| {
-                            Ok(Commit {
-                                product,
-                                new_state: Some((row, remainder)),
-                            })
-                        },
-                    )?;
-                    assert!(matches!(result, CheckedStepDiscovery::New(_, _)));
-                    if index == 0 {
-                        let allowance = publisher.parent.allowance.as_mut().unwrap();
-                        allowance.limit = allowance
-                            .used
-                            .checked_add(super::super::super::check::EN1_STATE_OVERHEAD_BYTES)
-                            .unwrap();
-                    } else {
-                        let allowance = publisher.parent.allowance.as_ref().unwrap();
-                        assert_eq!(allowance.used, allowance.limit);
+            let result = self
+                .publisher
+                .with_prepared_step(step, ctx, |publisher, ctx| {
+                    for (index, remainder) in [3u8, 4].into_iter().enumerate() {
+                        let result = publisher.discover_prepared(
+                            |_| fingerprints[index],
+                            |id, row| {
+                                Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
+                            },
+                            ctx,
+                            |_id, _row| {
+                                Ok(Commit {
+                                    product,
+                                    new_state: None,
+                                })
+                            },
+                            |_, row, _, _| {
+                                Ok(Commit {
+                                    product,
+                                    new_state: Some((row, remainder)),
+                                })
+                            },
+                        )?;
+                        assert!(matches!(result, CheckedStepDiscovery::New(_, _)));
+                        if index == 0 {
+                            let allowance = publisher.parent.allowance.as_mut().unwrap();
+                            allowance.limit = allowance
+                                .used
+                                .checked_add(super::super::super::check::EN1_STATE_OVERHEAD_BYTES)
+                                .unwrap();
+                        } else {
+                            let allowance = publisher.parent.allowance.as_ref().unwrap();
+                            assert_eq!(allowance.used, allowance.limit);
+                        }
                     }
-                }
-                Ok::<_, DiscoveryError<()>>(())
-            });
+                    Ok::<_, DiscoveryError<()>>(())
+                });
             assert!(result.is_ok(), "typed remainder publication failed");
             self.admitted = true;
             Ok(())
@@ -1612,7 +1746,9 @@ mod typed_step_tests {
             let mut store = ProductDiscoveryStore::new(&relation, 3).with_retained_limit(u64::MAX);
             let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
-                    Ok(store.discover_root(root, ctx, |_, _| Ok::<_, ()>(())).unwrap())
+                    Ok(store
+                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                        .unwrap())
                 })
                 .unwrap();
             let CheckedStepDiscovery::New(root, ()) = root else {

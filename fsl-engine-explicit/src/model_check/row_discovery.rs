@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, RwLock};
 mod admission;
 pub use admission::{
     CheckedProductPublisher, CompositeDiscoveryStore, CompositeRowKey, PreparedRootBatch,
-    PreparedStepPublisher,
+    PreparedStepPublisher, ProductRootPublisher,
 };
 
 /// Failure from row ownership, exact discovery, producer custody, or a miss hook.
@@ -635,7 +635,6 @@ impl<B: ExactKeyBackend<K>, K> DiscoveryFrontier for ProductDiscoveryStore<'_, '
         self.store.finish_parent(parent)
     }
 }
-
 
 /// Publication capability bound to one pinned parent row and C3 visit.
 pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u8>> {
