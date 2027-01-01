@@ -430,7 +430,7 @@ impl StagedStep {
             choice: NativeRank::Present(step.choice),
             result: result.as_ref().map(ValueLoan::view),
             exact_result: step.result.as_ref(),
-            effects: &effects,
+            effects: StepEffects::Bound(&effects),
             prepared: Some(staged),
             parent_origins: context.parent_origins,
             origins: step.origins.as_ref(),

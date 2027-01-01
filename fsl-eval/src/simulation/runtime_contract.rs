@@ -636,6 +636,19 @@ pub(super) trait TransitionLabel {
         -> Result<std::sync::Arc<[u8]>, ModelKeyExpansionError>;
 }
 
+pub(super) trait DeferredStepEffects {
+    fn visit<'a>(
+        &'a self,
+        visit: &mut dyn FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure>;
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum StepEffects<'a> {
+    Bound(&'a [RowUpdate<'a>]),
+    Deferred(&'a dyn DeferredStepEffects),
+}
+
 /// A selected deterministic choice, issued only for a legal successor.
 #[derive(Clone)]
 pub struct BoundChoice<'a> {
@@ -815,7 +828,7 @@ pub struct StepRef<'a> {
     pub(super) choice: NativeRank,
     pub(super) result: Option<ValueRef<'a>>,
     pub(super) exact_result: Option<&'a Value>,
-    pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) effects: StepEffects<'a>,
     pub(super) prepared: Option<&'a triomphe::Arc<super::model::StagedStep>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     pub(super) origins: Option<&'a ReferenceOriginIndices>,
@@ -943,9 +956,12 @@ impl<'a> StepRef<'a> {
     /// Visit actual writes, including writes that leave a field unchanged.
     pub fn visit_effects(
         self,
-        visit: impl FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
+        mut visit: impl FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        self.effects.iter().copied().try_for_each(visit)
+        match self.effects {
+            StepEffects::Bound(effects) => effects.iter().copied().try_for_each(visit),
+            StepEffects::Deferred(effects) => effects.visit(&mut visit),
+        }
     }
     /// Only a selected witness, retained edge or requested evidence needs a label.
     #[implements("FR-1097-AC-9")]

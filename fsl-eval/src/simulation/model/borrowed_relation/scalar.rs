@@ -571,7 +571,9 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 choice: NativeRank::Absent,
                 result: None,
                 exact_result: None,
-                effects: updates.as_slice(),
+                effects: crate::simulation::runtime_contract::StepEffects::Bound(
+                    updates.as_slice(),
+                ),
                 prepared: None,
                 parent_origins: None,
                 origins: None,

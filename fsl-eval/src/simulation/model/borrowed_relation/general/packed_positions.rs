@@ -2,23 +2,45 @@
 //! Bind and lend the checked deterministic packed action positions through C3.
 
 use super::*;
+use crate::simulation::runtime_contract::DeferredStepEffects;
 use crate::simulation::NativeKernelProviderFailure;
 use fsl_eval_kernel::row_view::RowField;
+use std::cell::OnceCell;
 
 use super::super::super::{
-    native_ir::NativeFrameObject, NativeScalarPlan, NativeScalarPositionOutcome,
+    native_ir::{
+        NativeClause, NativeExpression as Expr, NativeFieldLayout, NativeFrameObject,
+        NativeLiteral, NativeOperation, NativeValueDomain,
+    },
+    NativeScalarPlan, NativeScalarPositionOutcome,
 };
 
 pub(in crate::simulation::model::borrowed_relation) struct PackedPositions<'s> {
     pub(in crate::simulation::model::borrowed_relation) plan: Box<dyn NativeScalarPlan + 's>,
     positions: Vec<Option<Position<'s>>>,
+    direct_order: Vec<u128>,
+    variable_bits: u64,
 }
 
 pub(super) struct Position<'s> {
     index: u32,
     pub(super) arguments: Vec<(String, Value)>,
-    pub(super) writes: Vec<(&'s DeclarationKey, RowField)>,
+    pub(super) writes: Vec<Write<'s>>,
+    pub(super) ranks: Vec<NativeRank>,
     write_mask: u64,
+    direct_frame: Option<DirectFrame>,
+}
+
+pub(super) struct Write<'s> {
+    pub(super) declaration: &'s DeclarationKey,
+    pub(super) field: RowField,
+    native: &'s NativeFieldLayout,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DirectFrame {
+    pub(super) width: u128,
+    full_domain: bool,
 }
 
 impl<'s> PreparedActions<'s> {
@@ -33,16 +55,30 @@ impl<'s> PreparedActions<'s> {
         if layout.has_reference_fields() || !model.homogeneous_scalar_receivers() {
             return Ok(None);
         }
+        let variable_bits = model
+            .layout
+            .objects
+            .iter()
+            .flat_map(|object| &object.variants[0].fields)
+            .try_fold(0_u64, |mask, field| Some(mask | field_bits(field)?));
+        let Some(variable_bits) = variable_bits else {
+            return Ok(None);
+        };
         let count = plan.action_count();
         let total = self.actions.last().map_or(0, |action| action.bindings.end);
         if total != u128::from(count) {
             return Ok(None);
         }
         let mut positions = Vec::new();
+        let mut direct_order = Vec::new();
         positions
             .try_reserve_exact(count as usize)
             .map_err(|_| allocation::<Option<Position<'_>>>())?;
         positions.resize_with(count as usize, || None);
+        direct_order
+            .try_reserve_exact(count as usize)
+            .map_err(|_| allocation::<u128>())?;
+        let mut direct_charge = Some(0_u128);
         for index in 0..count {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let (operation, receiver, tuple) =
@@ -85,7 +121,7 @@ impl<'s> PreparedActions<'s> {
             let mut writes = Vec::new();
             writes
                 .try_reserve_exact(operation.frame.len())
-                .map_err(|_| allocation::<(&DeclarationKey, RowField)>())?;
+                .map_err(|_| allocation::<Write<'_>>())?;
             for effect in &operation.frame {
                 let super::super::super::native_ir::NativeFrameAction::WriteField {
                     object: target,
@@ -106,11 +142,7 @@ impl<'s> PreparedActions<'s> {
                     .iter()
                     .find(|candidate| candidate.index == *field)
                     .ok_or_else(|| stop(BROKEN))?;
-                let bits = u64::BITS
-                    .checked_sub(u32::from(field.bit_width))
-                    .and_then(|unused| u64::MAX.checked_shr(unused))
-                    .and_then(|mask| mask.checked_shl(u32::try_from(field.bit_offset).ok()?))
-                    .ok_or_else(|| stop(BROKEN))?;
+                let bits = field_bits(field).ok_or_else(|| stop(BROKEN))?;
                 if write_mask & bits != 0 {
                     return Err(stop(BROKEN).into());
                 }
@@ -119,15 +151,44 @@ impl<'s> PreparedActions<'s> {
                     .field_id(&action.population, reference, &field.declaration)
                     .and_then(|field| layout.field(field))
                     .map_err(read_failure)?;
-                writes.push((&field.declaration, handle));
+                writes.push(Write {
+                    declaration: &field.declaration,
+                    field: handle,
+                    native: field,
+                });
             }
+            // Native frame export partitions receiver and type-wide effects.
+            // The C3 rank orders their union by checked effective field order.
+            let type_key = system.type_key_of(reference).ok_or_else(|| stop(BROKEN))?;
+            let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
+            writes.sort_unstable_by_key(|write| {
+                fields
+                    .iter()
+                    .position(|field| &field.key == write.declaration)
+            });
+            let narrow = match action.frame(true) {
+                InvocationFrame::Interpreted(frame) => frame.narrow,
+                InvocationFrame::Compiled(frame) => frame.narrow,
+            };
+            let direct_frame = (arguments.len() <= 4
+                && arguments
+                    .iter()
+                    .all(|(_, value)| matches!(value, Value::Boolean(_) | Value::Integer(_))))
+            .then(|| direct_frame(operation, &writes, narrow))
+            .flatten();
+            direct_charge = direct_charge
+                .zip(direct_frame)
+                .and_then(|(charge, frame)| charge.checked_add(1)?.checked_add(frame.width));
+            direct_order.push(binding);
             let slot = &mut positions[usize::try_from(binding).map_err(|_| stop(BROKEN))?];
             if slot
                 .replace(Position {
                     index,
+                    ranks: action.ranks(binding),
                     arguments,
                     writes,
                     write_mask,
+                    direct_frame,
                 })
                 .is_some()
             {
@@ -137,7 +198,17 @@ impl<'s> PreparedActions<'s> {
         if positions.iter().any(Option::is_none) {
             return Err(stop(BROKEN).into());
         }
-        Ok(Some(PackedPositions { plan, positions }))
+        if !direct_charge
+            .is_some_and(|charge| charge <= u128::from(system.native_candidate_meter().limit()))
+        {
+            direct_order = Vec::new();
+        }
+        Ok(Some(PackedPositions {
+            plan,
+            positions,
+            direct_order,
+            variable_bits,
+        }))
     }
 
     pub(in crate::simulation::model::borrowed_relation) fn install_packed_positions(
@@ -161,7 +232,13 @@ impl PackedPositions<'_> {
                 position
                     .writes
                     .capacity()
-                    .checked_mul(std::mem::size_of::<(&DeclarationKey, RowField)>())?,
+                    .checked_mul(std::mem::size_of::<Write<'_>>())?,
+            )?;
+            bytes = bytes.checked_add(
+                position
+                    .ranks
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<NativeRank>())?,
             )?;
             bytes = bytes.checked_add(
                 position
@@ -173,7 +250,22 @@ impl PackedPositions<'_> {
                 bytes = bytes.checked_add(name.capacity())?;
             }
         }
+        bytes = bytes.checked_add(
+            self.direct_order
+                .capacity()
+                .checked_mul(std::mem::size_of::<u128>())?,
+        )?;
         u64::try_from(bytes).ok()
+    }
+
+    pub(super) fn direct_order(&self) -> Option<&[u128]> {
+        (!self.direct_order.is_empty()).then_some(self.direct_order.as_slice())
+    }
+
+    pub(super) fn admits_parent(&self, parent: RowRef<'_>) -> bool {
+        <[u8; 8]>::try_from(parent.bytes()).is_ok_and(|bytes| {
+            (self.plan.root() ^ u64::from_le_bytes(bytes)) & !self.variable_bits == 0
+        })
     }
 
     pub(super) fn position(&self, binding: u128) -> Option<&Position<'_>> {
@@ -202,4 +294,259 @@ impl PackedPositions<'_> {
         }
         Ok(outcome)
     }
+}
+
+fn field_bits(field: &NativeFieldLayout) -> Option<u64> {
+    if field.bit_width == 0 {
+        return Some(0);
+    }
+    let unused = u64::BITS.checked_sub(u32::from(field.bit_width))?;
+    u64::MAX
+        .checked_shr(unused)?
+        .checked_shl(u32::try_from(field.bit_offset).ok()?)
+}
+
+pub(super) struct PackedEffects<'a> {
+    pub(super) layout: &'a PackedLayout,
+    pub(super) post: RowRef<'a>,
+    pub(super) action: &'a ActionBinding<'a>,
+    pub(super) position: &'a Position<'a>,
+    pub(super) bounds: &'a filament_exact::Bounds,
+    pub(super) builder: &'a filament_exact::StorageBudget,
+    pub(super) values: OnceCell<Scratch<FieldValue>>,
+}
+
+impl DeferredStepEffects for PackedEffects<'_> {
+    fn visit<'a>(
+        &'a self,
+        visitor: &mut dyn FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        if self.values.get().is_none() {
+            let eval = EvalContext::route_root_with_owner(self.bounds, self.builder.clone());
+            let mut values = Scratch::default();
+            values.reserve(self.position.writes.len(), &eval)?;
+            for write in &self.position.writes {
+                let value = self
+                    .layout
+                    .materialize_field(self.post, &write.field, &eval)
+                    .map_err(read_failure)?;
+                values.push(value, &eval)?;
+            }
+            self.values.set(values).map_err(|_| stop(BROKEN))?;
+        }
+        let values = self.values.get().ok_or_else(|| stop(BROKEN))?;
+        for (write, value) in self.position.writes.iter().zip(values.iter()) {
+            visitor(RowUpdate::Field {
+                population: &self.action.population,
+                object: &self.action.receiver,
+                field: write.declaration,
+                value,
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Position<'_> {
+    pub(super) fn direct_frame(&self) -> Option<DirectFrame> {
+        self.direct_frame
+    }
+
+    pub(super) fn direct_rank(&self, frame: DirectFrame, row: [u8; 8]) -> Option<u128> {
+        if !frame.full_domain {
+            return Some(0);
+        }
+        let row = u64::from_le_bytes(row);
+        self.writes.iter().try_fold(0_u128, |rank, write| {
+            let field = write.native;
+            let radix = radix(&field.domain)?;
+            let mask = u64::MAX.checked_shr(u64::BITS.checked_sub(u32::from(field.bit_width))?)?;
+            let digit = u128::from((row >> field.bit_offset) & mask);
+            (digit < radix).then_some(rank.checked_mul(radix)?.checked_add(digit)?)
+        })
+    }
+}
+
+fn direct_frame(
+    operation: &NativeOperation,
+    writes: &[Write<'_>],
+    narrow: bool,
+) -> Option<DirectFrame> {
+    if writes.iter().any(|write| write.native.optional) {
+        return None;
+    }
+    let fields = writes.iter().try_fold(0_u64, |set, write| {
+        Some(set | 1_u64.checked_shl(write.native.index)?)
+    })?;
+    let mut assigned = 0;
+    let singleton = operation
+        .postconditions
+        .iter()
+        .all(|clause| singleton_assignments(clause, clause.root, writes, &mut assigned, 0))
+        && assigned == fields;
+    if singleton && (narrow || writes.is_empty()) {
+        return Some(DirectFrame {
+            width: 1,
+            full_domain: false,
+        });
+    }
+    // Two post-reading arms do not qualify as a pre-state guard in the
+    // checked frame narrowing. Without any other clause every field remains
+    // at its original full-domain radix.
+    if narrow {
+        let [clause] = operation.postconditions.as_slice() else {
+            return None;
+        };
+        let Expr::Or(left, right) = clause.nodes.get(clause.root)?.expression else {
+            return None;
+        };
+        if !reads_post(clause, left, 0) || !reads_post(clause, right, 0) {
+            return None;
+        }
+    }
+    let width = writes.iter().try_fold(1_u128, |width, write| {
+        width.checked_mul(radix(&write.native.domain)?)
+    })?;
+    Some(DirectFrame {
+        width,
+        full_domain: true,
+    })
+}
+
+fn singleton_assignments(
+    clause: &NativeClause,
+    index: usize,
+    writes: &[Write<'_>],
+    assigned: &mut u64,
+    depth: usize,
+) -> bool {
+    if depth == 64 {
+        return false;
+    }
+    let Some(node) = clause.nodes.get(index) else {
+        return false;
+    };
+    let target = |index: usize| match clause.nodes.get(index).map(|node| &node.expression) {
+        Some(Expr::Field {
+            object: None,
+            field,
+            observation: NativeObservation::Post,
+        }) => Some(*field),
+        _ => None,
+    };
+    let (field, source) = match node.expression {
+        Expr::Literal(NativeLiteral::Boolean(true)) => return true,
+        Expr::And(left, right) => {
+            return singleton_assignments(clause, left, writes, assigned, depth + 1)
+                && singleton_assignments(clause, right, writes, assigned, depth + 1);
+        }
+        Expr::Equal(left, right) => match (target(left), target(right)) {
+            (Some(field), None) => (field, Some(right)),
+            (None, Some(field)) => (field, Some(left)),
+            _ => return false,
+        },
+        Expr::Field { .. } | Expr::Not(_) => {
+            let direct = match node.expression {
+                Expr::Not(field) => field,
+                _ => index,
+            };
+            let Some(field) = target(direct) else {
+                return false;
+            };
+            (field, None)
+        }
+        _ => return false,
+    };
+    let Some(write) = writes.iter().find(|write| write.native.index == field) else {
+        return false;
+    };
+    let admitted = match source {
+        Some(source) => {
+            pre_only(clause, source, false, depth + 1)
+                && includes(&write.native.domain, &clause.nodes[source].domain)
+        }
+        None => matches!(write.native.domain, NativeValueDomain::Boolean),
+    };
+    let Some(bit) = 1_u64.checked_shl(field) else {
+        return false;
+    };
+    if !admitted || *assigned & bit != 0 {
+        return false;
+    }
+    *assigned |= bit;
+    true
+}
+
+fn pre_only(clause: &NativeClause, index: usize, pre: bool, depth: usize) -> bool {
+    if depth == 64 {
+        return false;
+    }
+    match clause.nodes.get(index).map(|node| &node.expression) {
+        Some(
+            Expr::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) | Expr::Local(_),
+        ) => true,
+        Some(Expr::Field {
+            object: None,
+            observation,
+            ..
+        }) => pre || *observation == NativeObservation::Pre,
+        Some(Expr::Pre(child)) => pre_only(clause, *child, true, depth + 1),
+        Some(Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. }) => {
+            pre_only(clause, *child, pre, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+fn reads_post(clause: &NativeClause, index: usize, depth: usize) -> bool {
+    if depth == 64 {
+        return false;
+    }
+    match clause.nodes.get(index).map(|node| &node.expression) {
+        Some(Expr::Field {
+            observation: NativeObservation::Post,
+            ..
+        }) => true,
+        Some(
+            Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. } | Expr::Not(child),
+        ) => reads_post(clause, *child, depth + 1),
+        Some(
+            Expr::And(left, right)
+            | Expr::Or(left, right)
+            | Expr::Equal(left, right)
+            | Expr::IntegerAdd(left, right)
+            | Expr::IntegerSubtract(left, right, _),
+        ) => reads_post(clause, *left, depth + 1) || reads_post(clause, *right, depth + 1),
+        _ => false,
+    }
+}
+
+fn radix(domain: &NativeValueDomain) -> Option<u128> {
+    match domain {
+        NativeValueDomain::Boolean => Some(2),
+        NativeValueDomain::Integer { .. } => {
+            let (low, high) = interval(domain)?;
+            high.abs_diff(low).checked_add(1)
+        }
+        _ => None,
+    }
+}
+
+fn includes(target: &NativeValueDomain, source: &NativeValueDomain) -> bool {
+    if matches!(
+        (target, source),
+        (NativeValueDomain::Boolean, NativeValueDomain::Boolean)
+    ) {
+        return true;
+    }
+    interval(target)
+        .zip(interval(source))
+        .is_some_and(|((lo, hi), (min, max))| lo <= min && max <= hi)
+}
+
+fn interval(domain: &NativeValueDomain) -> Option<(i128, i128)> {
+    let NativeValueDomain::Integer { lower, upper, .. } = domain else {
+        return None;
+    };
+    Some((lower.parse().ok()?, upper.parse().ok()?))
 }

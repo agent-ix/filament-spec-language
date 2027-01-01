@@ -36,7 +36,9 @@ use super::{
     ObservationContext, PackedLayout, PackedModelState, RowRef, RowUpdate, StepRef, SuccessorSink,
     TransitionLabel, BROKEN,
 };
-use crate::simulation::runtime_contract::{ChoiceGroupEvent, PreparedAction, RowLayout};
+use crate::simulation::runtime_contract::{
+    ChoiceGroupEvent, PreparedAction, RowLayout, StepEffects,
+};
 use crate::simulation::{
     NativeExpansionOrdinal, NativeExpansionProviderStop, NativeKernelProviderFailure,
 };
@@ -355,6 +357,16 @@ impl<'s> PreparedActions<'s> {
     ) -> Result<NativeScalarAction, ModelKeyExpansionError> {
         let binding = index / self.frame_stride;
         let action = self.action_at(binding)?;
+        if let Some(label) = self.packed_positions.as_ref().and_then(|plan| {
+            plan.position(binding)
+                .and_then(|position| plan.label(position))
+        }) {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            return Ok(NativeScalarAction {
+                key: label.key.clone(),
+                transition: label.transition.clone(),
+            });
+        }
         let arguments = action.arguments_at(binding, ctx)?;
         ActionLabel {
             system,
@@ -878,8 +890,27 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
-        self.prepare_general_workspace(parent, context, eval, scratch)?;
+        self.validate_general_parent(parent, context)?;
         let observes_disabled = sink.observes_disabled();
+        if !observes_disabled
+            && self.root_limits == *eval.bounds().limits()
+            && self
+                .general
+                .packed_positions
+                .as_ref()
+                .is_some_and(|plan| plan.admits_parent(parent) && plan.direct_order().is_some())
+        {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            sink.preflight_complete(eval)?;
+            return self.traverse_general(
+                parent,
+                context,
+                eval,
+                scratch,
+                Distribution::Direct { sink, context },
+            );
+        }
+        scratch.frame_arms.prepare(self, eval)?;
         let mut window = order::EdgeWindow::default();
         let summary = if self.general.can_report_findings {
             let mut findings = preflight::Preflight::default();
@@ -1062,6 +1093,23 @@ impl BorrowedRelation<'_, '_> {
             stride: prepared.frame_stride,
             packed_executed: false,
         };
+        if matches!(traversal.distribution, Distribution::Direct { .. }) {
+            let plan = prepared
+                .packed_positions
+                .as_ref()
+                .ok_or_else(|| stop(BROKEN))?;
+            let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
+            let builder = eval.builder().clone();
+            for &rank in order {
+                let action = prepared.action_at(rank)?;
+                let position = plan.position(rank).ok_or_else(|| stop(BROKEN))?;
+                traversal.direct_position(plan, position, action, rank, &builder, eval)?;
+            }
+            self.action_execution
+                .fetch_or(PACKED_DIRECT, std::sync::atomic::Ordering::Relaxed);
+            self.observe_action_execution(true);
+            return Ok(traversal.summary);
+        }
         let members = live_members(self.system, &self.layout, parent, eval)?;
         let observations = RowObservations::new(
             self.system,
@@ -1094,7 +1142,9 @@ impl BorrowedRelation<'_, '_> {
                 let packed = prepared
                     .packed_positions
                     .as_ref()
-                    .filter(|_| self.root_limits == *eval.bounds().limits())
+                    .filter(|plan| {
+                        self.root_limits == *eval.bounds().limits() && plan.admits_parent(parent)
+                    })
                     .filter(|_| matches!(traversal.distribution, Distribution::Stage { .. }))
                     .and_then(|plan| plan.position(rank).map(|position| (plan, position)));
                 let ordinary_arguments = packed
@@ -1244,6 +1294,10 @@ impl Invocation<'_> {
 // Grouped, exhaustive and selected delivery share the same invocation walk.
 enum Distribution<'a, S> {
     Choices(&'a mut preflight::Preflight),
+    Direct {
+        sink: &'a mut S,
+        context: &'a ObservationContext<'a>,
+    },
     Stage {
         sink: &'a mut S,
         observes_disabled: bool,
@@ -1336,6 +1390,109 @@ impl BorrowedRelation<'_, '_> {
 }
 
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn direct_position(
+        &mut self,
+        plan: &PackedPositions<'_>,
+        position: &packed_positions::Position<'_>,
+        action: &ActionBinding<'_>,
+        binding: u128,
+        builder: &filament_exact::StorageBudget,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), S::Error> {
+        let layout = &*self.relation.layout;
+        let malformed = NativeKernelProviderFailure::MalformedOutput;
+        let start = binding * self.stride;
+        let frame = position.direct_frame().ok_or_else(|| stop(BROKEN))?;
+        let mut bytes = [0_u8; 8];
+        self.charge_attempt(eval)?;
+        let outcome = self.execute_packed_position(plan, position, &mut bytes, start)?;
+        if let Some(probe) = self.relation.system.input().native_probe() {
+            probe.borrowed_operation(true);
+        }
+        let choice = match outcome {
+            NativeScalarPositionOutcome::PreconditionFalse => {
+                self.summary.candidates += 1;
+                return Ok(());
+            }
+            NativeScalarPositionOutcome::PostconditionFalse => {
+                return self
+                    .charge_disabled_range(frame.width, eval)
+                    .map_err(Into::into);
+            }
+            NativeScalarPositionOutcome::Enabled => position
+                .direct_rank(frame, bytes)
+                .ok_or_else(|| self.provider_failure(start, malformed))?,
+        };
+        self.charge_disabled_range(choice + 1, eval)?;
+        let ordinal = start.checked_add(choice).ok_or_else(|| stop(BROKEN))?;
+        let post_state = layout
+            .validate(&bytes)
+            .map_err(|_| self.provider_failure(ordinal, malformed))?;
+        let label = plan
+            .label(position)
+            .ok_or_else(|| self.provider_failure(ordinal, malformed))?;
+        let mut arguments = [ValueRef::Bool(false); 4];
+        for (out, (_, argument)) in arguments.iter_mut().zip(&position.arguments) {
+            *out = match argument {
+                Value::Boolean(value) => ValueRef::Bool(*value),
+                Value::Integer(value) => ValueRef::BoundedInteger {
+                    lower: value,
+                    offset: 0,
+                },
+                _ => return Err(stop(BROKEN).into()),
+            };
+        }
+        let Distribution::Direct { sink, context } = &mut self.distribution else {
+            return Err(stop(BROKEN).into());
+        };
+        let effects = packed_positions::PackedEffects {
+            layout,
+            post: post_state,
+            action,
+            position,
+            bounds: eval.bounds(),
+            builder,
+            values: Default::default(),
+        };
+        let step = StepRef {
+            parent: self.parent,
+            post_state,
+            occurrence: ActionOccurrence::general(
+                self.relation.binding,
+                self.parent_id,
+                self.visit,
+                NativeRowOrdinal(ordinal),
+            ),
+            operation: &action.application.key,
+            receiver: Some(&action.receiver),
+            arguments: &arguments[..position.arguments.len()],
+            exact_arguments: &position.arguments,
+            argument_ranks: &position.ranks,
+            choice: NativeRank::Present(choice),
+            result: None,
+            exact_result: None,
+            effects: StepEffects::Deferred(&effects),
+            prepared: None,
+            parent_origins: context.parent_origins,
+            origins: context.parent_origins,
+            history: context.history,
+            clocks: context.clocks,
+            label,
+        };
+        sink.observe(
+            if bytes.as_slice() == self.parent.bytes() {
+                ExpansionEvent::EnabledSelfLoop(step)
+            } else {
+                ExpansionEvent::Enabled(step)
+            },
+            eval,
+        )?;
+        self.summary.enabled = true;
+        self.charge_disabled_range(frame.width - choice - 1, eval)?;
+        Ok(())
+    }
+
     fn charge_attempt(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
         if self.distribution.reselecting() {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)
@@ -1889,6 +2046,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     )?;
                 }
                 Distribution::Stage { window: None, .. } => {}
+                Distribution::Direct { .. } => return Err(stop(BROKEN).into()),
             }
             self.summary.enabled = true;
             return Ok(());
@@ -1907,7 +2065,9 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         }
         let occurrence = occurrence.disabled();
         match &mut self.distribution {
-            Distribution::Choices(_) | Distribution::Selected { .. } => Ok(()),
+            Distribution::Choices(_)
+            | Distribution::Selected { .. }
+            | Distribution::Direct { .. } => Ok(()),
             Distribution::Stage {
                 sink,
                 rejected: Rejections::Immediate,
@@ -1936,11 +2096,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     ) -> Result<Option<u128>, S::Error> {
         let layout = &*self.relation.layout;
         let malformed = NativeKernelProviderFailure::MalformedOutput;
-        self.packed_executed = true;
-        match plan
-            .execute(position, self.parent, packed_post)
-            .map_err(|failure| self.provider_failure(ordinal, failure))?
-        {
+        match self.execute_packed_position(plan, position, packed_post, ordinal)? {
             NativeScalarPositionOutcome::PreconditionFalse => {
                 return Err(self.provider_failure(ordinal, malformed));
             }
@@ -1956,18 +2112,29 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         Ok(Some(rank))
     }
 
+    fn execute_packed_position(
+        &mut self,
+        plan: &PackedPositions<'_>,
+        position: &packed_positions::Position<'_>,
+        packed_post: &mut [u8; 8],
+        ordinal: u128,
+    ) -> Result<NativeScalarPositionOutcome, S::Error> {
+        self.packed_executed = true;
+        plan.execute(position, self.parent, packed_post)
+            .map_err(|failure| self.provider_failure(ordinal, failure))
+    }
+
     fn provider_failure(
         &mut self,
         ordinal: u128,
         failure: NativeKernelProviderFailure,
     ) -> S::Error {
         match &mut self.distribution {
-            Distribution::Stage { sink, .. } => {
-                sink.native_provider_failure(NativeExpansionProviderStop {
+            Distribution::Stage { sink, .. } | Distribution::Direct { sink, .. } => sink
+                .native_provider_failure(NativeExpansionProviderStop {
                     ordinal: NativeExpansionOrdinal(ordinal),
                     failure,
-                })
-            }
+                }),
             _ => stop(BROKEN).into(),
         }
     }
@@ -1996,7 +2163,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 rejected: Rejections::Ignore,
                 ..
             }
-            | Distribution::Selected { .. } => return Ok(None),
+            | Distribution::Selected { .. }
+            | Distribution::Direct { .. } => return Ok(None),
         };
         let label = action_label(self.relation.system, invocation)
             .resolve(eval)
@@ -2339,15 +2507,15 @@ impl<'a> Frame<'a> {
         assignment.clear();
         let mut rank: u128 = 0;
         for (dimension, &radix) in self.dimensions.iter().zip(self.radices.iter()) {
-            let Some((_, handle)) = position
+            let Some(write) = position
                 .writes
                 .iter()
-                .find(|(field, _)| *field == &dimension.field.key)
+                .find(|write| write.declaration == &dimension.field.key)
             else {
                 return Ok(None);
             };
             let value = layout
-                .materialize_field(post, handle, eval)
+                .materialize_field(post, &write.field, eval)
                 .map_err(read_failure)?;
             let FieldValue::Present(payload) = &value else {
                 return Ok(None);
@@ -2683,7 +2851,7 @@ impl StepLoan<'_> {
             choice: NativeRank::Present(self.choice),
             result: result.as_ref().map(ValueLoan::view),
             exact_result: self.result,
-            effects: &effects,
+            effects: StepEffects::Bound(&effects),
             prepared: None,
             parent_origins: context.parent_origins,
             origins: self.origins,
