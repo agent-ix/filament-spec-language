@@ -1820,7 +1820,7 @@ fn the_attempts_maximum_equals_the_authored_count_at_the_boundaries() {
     for (count, expected) in [("3", 3), ("1", 1), ("18446744073709551615", u64::MAX)] {
         let fixture = fixture_with_attempts(count);
         let package = &*fixture.admitted;
-        let templates = &fixture.protocol().obligations().compensations();
+        let templates = fixture.protocol().obligations().compensations();
         assert_eq!(templates.len(), 2);
         for (declared, name) in [("Refund", "Refund"), ("PartialRefund", "PartialRefund")] {
             let template = templates.iter().find(|t| t.name() == name).unwrap();
