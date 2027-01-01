@@ -1,33 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admit a full C2 identity before retaining its authoritative C1 row.
 
-use fsl_engine_kernel::model_check::runtime_contract::Insertion;
-use fsl_engine_kernel::model_check::store::{exact_key_view_fingerprint, ExactKeyAccessError};
-use fsl_eval::simulation::NativeParentOrdinal;
-
 use super::*;
+use filament_exact::Stop;
+use fsl_engine_kernel::model_check::runtime_contract::Insertion;
+use fsl_engine_kernel::model_check::store::{
+    exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyFingerprint,
+    ExactKeyView, ExactStoreError,
+};
 
 /// A private membership representation pairing an issued C1 row with the
 /// consumer's full logical remainder. Its bytes are local to discovery.
 pub struct CompositeRowKey<R> {
-    row: ModelRowId,
+    row_id_bytes: [u8; 16],
     remainder: R,
 }
 
+impl<R> CompositeRowKey<R> {
+    #[implements("FR-1097-AC-8")]
+    fn new(row: ModelRowId, remainder: R) -> Self {
+        let mut row_id_bytes = [0; 16];
+        row_id_bytes[..8].copy_from_slice(&row.owner_id().to_le_bytes());
+        row_id_bytes[8..].copy_from_slice(&row.offset().to_le_bytes());
+        Self {
+            row_id_bytes,
+            remainder,
+        }
+    }
+}
+
+impl AsRef<[u8]> for CompositeRowKey<[u8; 0]> {
+    #[implements("FR-1097-AC-8")]
+    fn as_ref(&self) -> &[u8] {
+        &self.row_id_bytes
+    }
+}
+
 impl<R: ExactKeyView> ExactKeyView for CompositeRowKey<R> {
+    #[implements("FR-1097-AC-8")]
     fn visit_chunks<V>(&self, visit: &mut V) -> Result<(), ExactKeyAccessError>
     where
         V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
     {
-        visit(&self.row.owner_id().to_le_bytes())?;
-        visit(&self.row.offset().to_le_bytes())?;
+        visit(&self.row_id_bytes)?;
         self.remainder.visit_chunks(visit)
     }
 
+    #[implements("FR-1097-AC-8")]
     fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
         self.remainder
             .exact_len()?
-            .checked_add(16)
+            .checked_add(self.row_id_bytes.len() as u64)
             .ok_or(ExactKeyAccessError::Read)
     }
 }
@@ -41,6 +64,465 @@ impl<R: ExactKeyView> ExactKeyFingerprint for CompositeRowKey<R> {
 /// The original C2 owner with full composite membership.
 pub type CompositeDiscoveryStore<'r, 's, 'm, R = Vec<u8>> =
     ProductDiscoveryStore<'r, 's, 'm, MemoryBackend<CompositeRowKey<R>>, CompositeRowKey<R>>;
+
+impl<'r, 's, 'm, B, K> ProductDiscoveryStore<'r, 's, 'm, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: ExactKeyFingerprint,
+{
+    /// Lend one original root loan and a reusable publisher for its complete
+    /// zero-to-many typed product batch. The batch allocates its C2 root
+    /// ordinal before invoking `visit`, including when no branch is emitted.
+    pub fn with_product_root<'root, T, E>(
+        &mut self,
+        root: AdmittedRoot<'root>,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(
+            &mut ProductRootPublisher<'_, 'root, 'r, 's, 'm, B, K>,
+            &mut EvalContext<'_>,
+        ) -> Result<T, DiscoveryError<E>>,
+    ) -> Result<T, DiscoveryError<E>> {
+        self.with_root_batch(root, ctx, |_root, publisher, ctx| visit(publisher, ctx))
+    }
+
+    /// Run one zero-to-many root publication batch under a shared C2 source
+    /// ordinal. The producer root remains borrowed for the whole batch, while
+    /// each exact miss stages C1 and product data before C2 publishes its ID.
+    pub fn with_root_batch<'root, T, E>(
+        &mut self,
+        root: AdmittedRoot<'root>,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(
+            &AdmittedRoot<'root>,
+            &mut PreparedRootBatch<'_, 'root, 'r, 's, 'm, B, K>,
+            &mut EvalContext<'_>,
+        ) -> Result<T, DiscoveryError<E>>,
+    ) -> Result<T, DiscoveryError<E>> {
+        self.check_root(&root).map_err(DiscoveryError::Store)?;
+        if root.row().schema() != self.rows.layout.row_schema() {
+            return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
+        }
+        let ordinal = self
+            .store
+            .begin_root_batch()
+            .map_err(DiscoveryError::Store)?;
+        let ProductDiscoveryStore {
+            store,
+            rows,
+            row_ids,
+            origins,
+            allowance,
+            relation,
+            producer,
+        } = self;
+        let mut publisher = PreparedRootBatch {
+            root: &root,
+            store,
+            rows,
+            row_ids,
+            origins,
+            allowance,
+            relation: *relation,
+            producer,
+            ordinal,
+        };
+        visit(&root, &mut publisher, ctx)
+    }
+}
+
+impl<'a, 'root, 'r, 's, 'm, B, K> PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: ExactKeyFingerprint,
+{
+    /// The exact original root loan shared by this batch.
+    pub fn root(&self) -> &AdmittedRoot<'root> {
+        self.root
+    }
+
+    /// Source-root ordinal shared by each branch in this scoped batch.
+    pub fn ordinal(&self) -> RootOrdinal {
+        self.ordinal
+    }
+
+    fn record_row(
+        &mut self,
+        id: StoreProductStateId,
+        row_id: ModelRowId,
+        origins: RetainedRowOrigins,
+    ) -> Result<(), StoreError> {
+        let ordinal = self.store.discovery_ordinal(id)?;
+        if ordinal != self.row_ids.len() || self.row_ids.len() != self.origins.len() {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
+        self.row_ids.push(row_id);
+        self.origins.push(origins);
+        Ok(())
+    }
+
+    /// Publish one typed root branch. Exact hits call `on_existing`; exact
+    /// misses reserve C1 and the caller's product sidecar before C2 makes the
+    /// new ID visible. `PreparedProductCommit::commit` is infallible and runs
+    /// under the C2 publication call.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
+    pub fn discover_prepared<P, E>(
+        &mut self,
+        root: &AdmittedRoot<'root>,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        mut equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId, RootOrdinal) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            RootOrdinal,
+            &AdmittedRoot<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        if !std::ptr::eq(self.root, root)
+            || root.discovery_key() != self.relation
+            || self.producer.discovery_key() != self.relation
+        {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::UnknownId,
+            )));
+        }
+        let row = root.row();
+        let physical = self.rows.lookup(row).map_err(DiscoveryError::Row)?;
+        let mut retained_origins = None;
+        let mut retention_limit = None;
+        let mut charge = 0;
+        let bounds = ctx.bounds().clone();
+        let mut cancellation: Option<Stop> = None;
+        let result = if let Some(row_id) = physical {
+            if self.store.backend_len() != self.row_ids.len()
+                || self.row_ids.len() != self.origins.len()
+            {
+                return Err(DiscoveryError::Store(StoreError::new(
+                    StoreErrorCode::KeyMismatch,
+                )));
+            }
+            self.store.discover_root_branch_prepared_by_fingerprint(
+                self.ordinal,
+                fingerprint(row_id),
+                |id| equals_retained(id, row_id),
+                |id| on_existing(id, row_id, self.ordinal).map_err(ExactStoreError::Projection),
+                |id, ordinal| {
+                    charge = check_position_retention(self.allowance, &mut retention_limit)?;
+                    self.row_ids.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                            ModelRowId,
+                        >()))
+                    })?;
+                    self.origins.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                            RetainedRowOrigins,
+                        >()))
+                    })?;
+                    retained_origins = Some(root.retain_origins());
+                    on_miss(id, row_id, ordinal, root, ctx).map_err(ExactStoreError::Projection)
+                },
+                || {
+                    match bounds.poll() {
+                        Ok(()) => Ok(()),
+                        Err(stop) => {
+                            cancellation = Some(stop);
+                            Err(ExactStoreError::Store(StoreError::new(
+                                StoreErrorCode::Cancelled,
+                            )))
+                        }
+                    }
+                },
+            )
+        } else {
+            ensure_slot(self.store)?;
+            let rows = self.rows;
+            let store = &mut *self.store;
+            let row_ids = &mut *self.row_ids;
+            let origins = &mut *self.origins;
+            let allowance = &*self.allowance;
+            let ordinal = self.ordinal;
+            let mut row_failure = None;
+            let mut callback_failure = None;
+            let row_result = rows.reserve_admitted(row, |slot| {
+                let mut reservation = None;
+                if store.backend_len() != row_ids.len() || row_ids.len() != origins.len() {
+                    return Err(DiscoveryError::Store(StoreError::new(
+                        StoreErrorCode::KeyMismatch,
+                    )));
+                }
+                let row_id = slot.id();
+                let result = store.discover_root_branch_prepared_by_fingerprint(
+                    ordinal,
+                    fingerprint(row_id),
+                    |id| equals_retained(id, row_id),
+                    |id| on_existing(id, row_id, ordinal).map_err(ExactStoreError::Projection),
+                    |id, branch_ordinal| {
+                        charge = check_row_retention(allowance, row, &mut retention_limit)?;
+                        row_ids.try_reserve(1).map_err(|_| {
+                            ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                                ModelRowId,
+                            >(
+                            )))
+                        })?;
+                        origins.try_reserve(1).map_err(|_| {
+                            ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                                RetainedRowOrigins,
+                            >(
+                            )))
+                        })?;
+                        retained_origins = Some(root.retain_origins());
+                        let prepared = on_miss(id, row_id, branch_ordinal, root, ctx)
+                            .map_err(ExactStoreError::Projection)?;
+                        reservation = Some(slot.stage().map_err(|error| {
+                            row_failure = Some(error);
+                            ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?);
+                        Ok(prepared)
+                    },
+                    || match bounds.poll() {
+                        Ok(()) => Ok(()),
+                        Err(stop) => {
+                            cancellation = Some(stop);
+                            Err(ExactStoreError::Store(StoreError::new(
+                                StoreErrorCode::Cancelled,
+                            )))
+                        }
+                    },
+                );
+                match result {
+                    Ok(TypedRootDiscovery::New(id, branch_ordinal, output)) => {
+                        let staged = reservation.take().ok_or_else(|| {
+                            DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?;
+                        let origins = retained_origins.take().ok_or_else(|| {
+                            DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?;
+                        Ok((staged, (id, branch_ordinal, row_id, origins, output)))
+                    }
+                    Ok(TypedRootDiscovery::Existing(_)) => Err(DiscoveryError::Store(
+                        StoreError::new(StoreErrorCode::KeyMismatch),
+                    )),
+                    Err(ExactStoreError::Store(error)) => Err(DiscoveryError::Store(error)),
+                    Err(ExactStoreError::Projection(error)) => {
+                        callback_failure = Some(error);
+                        Err(DiscoveryError::Store(StoreError::new(
+                            StoreErrorCode::UnknownId,
+                        )))
+                    }
+                }
+            });
+            if let Some(stop) = cancellation {
+                return Err(DiscoveryError::Cancelled(
+                    *crate::model_check::exec::record(ctx, stop)
+                        .expect("a poll refusal is a canonical stop"),
+                ));
+            }
+            if let Some(error) = row_failure {
+                return Err(DiscoveryError::Row(error));
+            }
+            if let Some(error) = callback_failure {
+                return Err(DiscoveryError::Callback(error));
+            }
+            if let Some(limit) = retention_limit {
+                return Err(DiscoveryError::RetainedBytes { limit });
+            }
+            let admitted = row_result.map_err(DiscoveryError::Row)?;
+            let (id, branch_ordinal, row_id, origins, output) = admitted?;
+            self.record_row(id, row_id, origins)
+                .map_err(DiscoveryError::Store)?;
+            if let Some(allowance) = self.allowance {
+                allowance.used = allowance.used.saturating_add(charge);
+            }
+            debug_assert_eq!(branch_ordinal, self.ordinal);
+            return Ok(CheckedStepDiscovery::New(id, output));
+        };
+        if let Some(stop) = cancellation {
+            return Err(DiscoveryError::Cancelled(
+                *crate::model_check::exec::record(ctx, stop)
+                    .expect("a poll refusal is a canonical stop"),
+            ));
+        }
+        if let Some(limit) = retention_limit {
+            return Err(DiscoveryError::RetainedBytes { limit });
+        }
+        match result {
+            Ok(TypedRootDiscovery::Existing(id)) => Ok(CheckedStepDiscovery::Existing(id)),
+            Ok(TypedRootDiscovery::New(id, branch_ordinal, output)) => {
+                let origins = retained_origins.ok_or_else(|| {
+                    DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                })?;
+                let row_id = physical.ok_or_else(|| {
+                    DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                })?;
+                self.record_row(id, row_id, origins)
+                    .map_err(DiscoveryError::Store)?;
+                if let Some(allowance) = self.allowance {
+                    allowance.used = allowance.used.saturating_add(charge);
+                }
+                debug_assert_eq!(branch_ordinal, self.ordinal);
+                Ok(CheckedStepDiscovery::New(id, output))
+            }
+            Err(ExactStoreError::Store(error)) => Err(DiscoveryError::Store(error)),
+            Err(ExactStoreError::Projection(error)) => Err(DiscoveryError::Callback(error)),
+        }
+    }
+
+    /// Publish one typed root branch through this original-root batch.
+    /// The root ordinal is shared by every call on this publisher.
+    pub fn discover<P, E>(
+        &mut self,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId, RootOrdinal) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            RootOrdinal,
+            &AdmittedRoot<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        let root = self.root;
+        self.discover_prepared(
+            root,
+            fingerprint,
+            equals_retained,
+            ctx,
+            on_existing,
+            on_miss,
+        )
+    }
+}
+
+/// Scoped root publisher for every C5 branch emitted by one admitted root.
+pub type ProductRootPublisher<'a, 'root, 'r, 's, 'm, B, K> =
+    PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K>;
+
+impl<'p, 'r, 's, 'm, B, K> ParentPublisher<'p, 'r, 's, 'm, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: ExactKeyFingerprint,
+{
+    /// Publish a synthetic typed target over the retained parent row.
+    /// Exact equality and both prepared callbacks are handled by the shared
+    /// C2 typed index; the miss callback runs only after C2 reserves capacity.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
+    pub fn discover_alias_prepared<P, E>(
+        &mut self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            RowRef<'p>,
+            ObservationContext<'p>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        if self.producer.discovery_key() != self.relation {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::UnknownId,
+            )));
+        }
+        let ordinal = self
+            .store
+            .discovery_ordinal(self.parent)
+            .map_err(DiscoveryError::Store)?;
+        if self.store.backend_len() != self.row_ids.len()
+            || self.row_ids.len() != self.origins.len()
+        {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::KeyMismatch,
+            )));
+        }
+        let row_id = *self.row_ids.get(ordinal).ok_or_else(key_mismatch)?;
+        let mut retained_origins = None;
+        let mut retained_limit = None;
+        let mut charge = 0;
+        let parent = self.parent;
+        let parent_row = self.parent_row;
+        let parent_context = self.parent_context;
+        let bounds = ctx.bounds().clone();
+        let mut cancellation: Option<Stop> = None;
+        let row_ids = &mut self.row_ids;
+        let origins = &mut self.origins;
+        let allowance = &self.allowance;
+        let store = &mut *self.store;
+        let result = store
+            .discover_synthetic_step_prepared_by_fingerprint(
+                parent,
+                fingerprint,
+                |id| equals_retained(id, row_id),
+                |id| on_existing(id, row_id).map_err(ExactStoreError::Projection),
+                |id| {
+                    charge = check_position_retention(allowance, &mut retained_limit)?;
+                    row_ids.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(
+                            std::mem::size_of::<ModelRowId>(),
+                        ))
+                    })?;
+                    origins.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(
+                            std::mem::size_of::<RetainedRowOrigins>(),
+                        ))
+                    })?;
+                    retained_origins = Some(
+                        origins.get(ordinal).cloned().ok_or_else(|| {
+                            ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?,
+                    );
+                    on_miss(id, row_id, parent_row, parent_context, ctx)
+                        .map_err(ExactStoreError::Projection)
+                },
+                || match bounds.poll() {
+                    Ok(()) => Ok(()),
+                    Err(stop) => {
+                        cancellation = Some(stop);
+                        Err(ExactStoreError::Store(StoreError::new(
+                            StoreErrorCode::Cancelled,
+                        )))
+                    }
+                },
+            )
+            .map_err(|error| match error {
+                ExactStoreError::Store(error) => DiscoveryError::Store(error),
+                ExactStoreError::Projection(error) => DiscoveryError::Callback(error),
+            });
+        if let Some(stop) = cancellation {
+            return Err(DiscoveryError::Cancelled(
+                *crate::model_check::exec::record(ctx, stop)
+                    .expect("a poll refusal is a canonical stop"),
+            ));
+        }
+        if let Some(limit) = retained_limit {
+            return Err(DiscoveryError::RetainedBytes { limit });
+        }
+        match result? {
+            TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
+            TypedDiscovery::New(id, output) => {
+                self.record_row(id, row_id, retained_origins)?;
+                if let Some(allowance) = self.allowance {
+                    allowance.used = allowance.used.saturating_add(charge);
+                }
+                Ok(CheckedStepDiscovery::New(id, output))
+            }
+        }
+    }
+}
 
 impl<'r, 's, 'm, R: ExactKeyView> CompositeDiscoveryStore<'r, 's, 'm, R> {
     /// Bind composite positions to one prepared C3 relation and row owner.
@@ -68,10 +550,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         let mut custody = None;
         let mut failure = None;
         let result = if let Some(row_id) = physical {
-            let query = CompositeRowKey {
-                row: row_id,
-                remainder,
-            };
+            let query = CompositeRowKey::new(row_id, remainder);
             self.store
                 .discover_root_bytes(&query, || {
                     let prepare = || {
@@ -86,10 +565,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                         let (key, payload) = retain(root, ctx).map_err(DiscoveryError::Callback)?;
                         verify_remainder(&key, remainder)?;
                         custody = Some((row_id, origins, charge, payload));
-                        Ok(CompositeRowKey {
-                            row: row_id,
-                            remainder: key,
-                        })
+                        Ok(CompositeRowKey::new(row_id, key))
                     };
                     prepare().map_err(|error| capture(&mut failure, error))
                 })
@@ -103,29 +579,30 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 &mut self.row_ids,
                 &mut self.origins,
             )?;
-            let origins = root.retain_origins();
-            let (key, payload) = retain(root, ctx).map_err(DiscoveryError::Callback)?;
-            verify_remainder(&key, remainder)?;
             self.rows
-                .reserve_admitted(row, |row_id| {
-                    let query = CompositeRowKey {
-                        row: row_id,
-                        remainder,
-                    };
+                .reserve_admitted(row, |slot| {
+                    let row_id = slot.id();
+                    let query = CompositeRowKey::new(row_id, remainder);
+                    let mut reservation = None;
                     let result = self
                         .store
                         .discover_root_bytes(&query, || {
-                            Ok(CompositeRowKey {
-                                row: row_id,
-                                remainder: key,
-                            })
+                            let prepare = || {
+                                let origins = root.retain_origins();
+                                let (key, payload) =
+                                    retain(root, ctx).map_err(DiscoveryError::Callback)?;
+                                verify_remainder(&key, remainder)?;
+                                reservation = Some(slot.stage().map_err(DiscoveryError::Row)?);
+                                custody = Some((row_id, origins, charge, payload));
+                                Ok(CompositeRowKey::new(row_id, key))
+                            };
+                            prepare().map_err(|error| capture(&mut failure, error))
                         })
                         .map_err(DiscoveryError::Store)?;
                     let Insertion::New(_) = result else {
                         return Err(key_mismatch());
                     };
-                    custody = Some((row_id, origins, charge, payload));
-                    Ok(result)
+                    Ok((reservation.ok_or_else(key_mismatch)?, result))
                 })
                 .map_err(DiscoveryError::Row)?
         };
@@ -156,7 +633,7 @@ impl<
 {
     /// Admit a new logical remainder on the parent's C1 row and its exact
     /// per-discovery origin custody.
-    #[implements("FR-1097-AC-11", "FR-203-AC-14")]
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
     pub fn discover_alias<Q: ExactKeyView + ?Sized, T, E>(
         &mut self,
         remainder: &Q,
@@ -168,7 +645,7 @@ impl<
             .discovery_ordinal(self.parent)
             .map_err(DiscoveryError::Store)?;
         let row = *self.row_ids.get(ordinal).ok_or_else(key_mismatch)?;
-        let query = CompositeRowKey { row, remainder };
+        let query = CompositeRowKey::new(row, remainder);
         let mut failure = None;
         let mut charge = 0;
         let result = self
@@ -189,13 +666,7 @@ impl<
                         .ok_or_else(key_mismatch)?;
                     let (key, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
                     verify_remainder(&key, remainder)?;
-                    Ok((
-                        CompositeRowKey {
-                            row,
-                            remainder: key,
-                        },
-                        (origins, payload),
-                    ))
+                    Ok((CompositeRowKey::new(row, key), (origins, payload)))
                 };
                 prepare().map_err(|error| capture(&mut failure, error))
             });
@@ -214,7 +685,7 @@ impl<
 
     /// Lend the authenticated step and a publisher for zero or many logical
     /// successors. Physical and composite checks use the same retained owner.
-    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
+    #[implements("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
     pub fn with_product_step<T, E>(
         &mut self,
         step: StepRef<'_>,
@@ -224,15 +695,9 @@ impl<
             &mut EvalContext<'_>,
         ) -> Result<T, DiscoveryError<E>>,
     ) -> Result<T, DiscoveryError<E>> {
-        let ordinal = self
-            .store
-            .discovery_ordinal(self.parent)
-            .map_err(DiscoveryError::Store)?;
-        if !step.is_successor_of(
-            self.relation,
-            self.parent_row,
-            NativeParentOrdinal(ordinal as u128),
-        ) {
+        if self.producer.discovery_key() != self.relation
+            || !step.is_successor_of_context(&self.parent_context)
+        {
             return Err(DiscoveryError::Store(StoreError::new(
                 StoreErrorCode::UnknownId,
             )));
@@ -252,11 +717,69 @@ impl<
     }
 }
 
+impl<B, K> ParentPublisher<'_, '_, '_, '_, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: ExactKeyFingerprint,
+{
+    /// Admit one C5 target of the original producer-issued step. The publisher
+    /// supplies the C1 identity to the target's fingerprint and exact comparison.
+    /// The existing and miss callbacks stage per-occurrence product commits.
+    /// An exact hit commits its edge under the retained ID without adding a state.
+    ///
+    /// # Errors
+    /// Returns a typed error from step validation, admission, or a callback.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
+    pub fn discover_product_step<P, E>(
+        &mut self,
+        step: StepRef<'_>,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            StepRef<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        self.with_prepared_step(step, ctx, |publisher, ctx| {
+            publisher.discover_prepared(fingerprint, equals_retained, ctx, on_existing, on_miss)
+        })
+    }
+}
+
 /// Publication authority scoped to one producer-issued StepRef.
 pub struct CheckedProductPublisher<'a, 'step, 'p, 'r, 's, 'm, B, R> {
     parent: &'a mut ParentPublisher<'p, 'r, 's, 'm, B, CompositeRowKey<R>>,
     step: StepRef<'step>,
     physical: Option<ModelRowId>,
+}
+
+/// Reusable C2 publisher for every typed product target emitted by one
+/// authenticated physical step. It owns no alternate store or key bytes.
+pub struct PreparedStepPublisher<'a, 'step, 'p, 'r, 's, 'm, B, K> {
+    pub(super) parent: &'a mut ParentPublisher<'p, 'r, 's, 'm, B, K>,
+    pub(super) step: StepRef<'step>,
+    pub(super) physical: Option<ModelRowId>,
+}
+
+/// Scoped publisher for every product branch emitted by one source root.
+/// Its ordinal is allocated once and shared by all branch publications.
+pub struct PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K> {
+    root: &'a AdmittedRoot<'root>,
+    store: &'a mut ExactStateStore<K, B>,
+    rows: &'a ProductRows,
+    row_ids: &'a mut Vec<ModelRowId>,
+    origins: &'a mut Vec<RetainedRowOrigins>,
+    allowance: &'a mut Option<RetainedAllowance>,
+    relation: BorrowedRelationKey,
+    producer: &'r BorrowedRelation<'s, 'm>,
+    ordinal: RootOrdinal,
 }
 
 impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R>>>
@@ -277,7 +800,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
             .map(|row| {
                 self.parent
                     .store
-                    .lookup_bytes(&CompositeRowKey { row, remainder })
+                    .lookup_bytes(&CompositeRowKey::new(row, remainder))
             })
             .transpose()
             .map(Option::flatten)
@@ -286,7 +809,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
     /// Admit the step's original C1 row and supplied full logical remainder.
     /// The caller supplies the remainder only; it cannot name a different row.
     #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
-    pub fn discover<Q: ExactKeyView + ?Sized, T, E>(
+    pub fn discover_bytes<Q: ExactKeyView + ?Sized, T, E>(
         &mut self,
         remainder: &Q,
         ctx: &mut EvalContext<'_>,
@@ -298,11 +821,19 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         let parent_row = self.parent.parent_row;
         let mut charge = 0;
         let mut failure = None;
+        let retain_position = |row_id| {
+            let (retained, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
+            verify_remainder(&retained, remainder)?;
+            let origins = step
+                .retain_origins()
+                .map_err(|error| DiscoveryError::Projection(error.into()))?;
+            Ok((
+                CompositeRowKey::new(row_id, retained),
+                (row_id, origins, payload),
+            ))
+        };
         let result = if let Some(row_id) = self.physical {
-            let query = CompositeRowKey {
-                row: row_id,
-                remainder,
-            };
+            let query = CompositeRowKey::new(row_id, remainder);
             self.parent
                 .store
                 .discover_checked_row(parent_id, parent_row, step, &query, |_, _| {
@@ -314,18 +845,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                             self.parent.row_ids,
                             self.parent.origins,
                         )?;
-                        let (retained, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
-                        verify_remainder(&retained, remainder)?;
-                        let origins = step
-                            .retain_origins()
-                            .map_err(|error| DiscoveryError::Projection(error.into()))?;
-                        Ok((
-                            CompositeRowKey {
-                                row: row_id,
-                                remainder: retained,
-                            },
-                            (row_id, origins, payload),
-                        ))
+                        retain_position(row_id)
                     };
                     prepare().map_err(|error| capture(&mut failure, error))
                 })
@@ -339,33 +859,29 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 self.parent.row_ids,
                 self.parent.origins,
             )?;
-            let (retained, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
-            verify_remainder(&retained, remainder)?;
-            let origins = step
-                .retain_origins()
-                .map_err(|error| DiscoveryError::Projection(error.into()))?;
+            // The prospective row ID supports the borrowed composite query.
+            // Only the admitted miss stages the row and retains the payload.
             self.parent
                 .rows
-                .reserve_admitted(row, |row_id| {
-                    let query = CompositeRowKey {
-                        row: row_id,
-                        remainder,
-                    };
+                .reserve_admitted(row, |slot| {
+                    let row_id = slot.id();
+                    let query = CompositeRowKey::new(row_id, remainder);
                     let result = self
                         .parent
                         .store
                         .discover_checked_row(parent_id, parent_row, step, &query, |_, _| {
-                            Ok((
-                                CompositeRowKey {
-                                    row: row_id,
-                                    remainder: retained,
-                                },
-                                (row_id, origins, payload),
-                            ))
+                            let prepare = || {
+                                let (key, payload) = retain_position(row_id)?;
+                                let reservation = slot.stage().map_err(DiscoveryError::Row)?;
+                                Ok((key, (reservation, payload)))
+                            };
+                            prepare().map_err(|error| capture(&mut failure, error))
                         })
                         .map_err(DiscoveryError::Store)?;
                     match result {
-                        CheckedStepDiscovery::New(..) => Ok(result),
+                        CheckedStepDiscovery::New(id, (reservation, payload)) => {
+                            Ok((reservation, CheckedStepDiscovery::New(id, payload)))
+                        }
                         CheckedStepDiscovery::Existing(_) => Err(key_mismatch()),
                     }
                 })
@@ -386,16 +902,310 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
     }
 }
 
-#[implements("FR-203-AC-14")]
-fn ensure_slot<K, B: ExactKeyBackend<K>, E>(
-    store: &ExactStateStore<K, B>,
-) -> Result<(), DiscoveryError<E>> {
-    if store.backend_len() >= store.max_states() {
-        return Err(DiscoveryError::Store(StoreError::new(
-            StoreErrorCode::Bound,
-        )));
+impl<
+        R: ExactKeyView + ExactKeyFingerprint,
+        B: ExactKeyBackend<CompositeRowKey<R>> + TypedExactKeyBackend<CompositeRowKey<R>>,
+    > CheckedProductPublisher<'_, '_, '_, '_, '_, '_, B, R>
+{
+    /// Publish one typed C5 target through this authenticated, reusable step
+    /// scope. The scope performs the physical C1 lookup once; each call uses
+    /// that row identity for an independent full-composite C2 probe.
+    pub fn discover<P, E>(
+        &mut self,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            StepRef<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        let mut publisher = PreparedStepPublisher {
+            step: self.step,
+            physical: self.physical,
+            parent: &mut *self.parent,
+        };
+        let result =
+            publisher.discover_prepared(fingerprint, equals_retained, ctx, on_existing, on_miss);
+        self.physical = publisher.physical;
+        result
     }
-    Ok(())
+}
+
+impl<'a, 'step, 'p, 'r, 's, 'm, B, K> PreparedStepPublisher<'a, 'step, 'p, 'r, 's, 'm, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: ExactKeyFingerprint,
+{
+    /// Borrow the authenticated producer step for ordered transition metadata.
+    pub fn step(&self) -> StepRef<'_> {
+        self.step
+    }
+
+    /// Publish one logical C5 target through this reusable step boundary.
+    /// C1 row identity is derived from the authenticated post-state; C2 uses
+    /// the supplied fingerprint only to select candidates and calls the full
+    /// retained-product equality callback before any miss reservation.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
+    pub fn discover_prepared<P, E>(
+        &mut self,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        mut equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            StepRef<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        let step = self.step;
+        let physical = self.physical;
+        let candidate_row = step.post_state();
+        let parent = &mut *self.parent;
+        let mut retention_limit = None;
+        let mut retained_origins = None;
+        let mut projection_failure = None;
+        let mut charge = 0;
+        let bounds = ctx.bounds().clone();
+        let mut cancellation: Option<Stop> = None;
+        let discovered = if let Some(row_id) = physical {
+            if parent.store.backend_len() != parent.row_ids.len()
+                || parent.row_ids.len() != parent.origins.len()
+            {
+                return Err(DiscoveryError::Store(StoreError::new(
+                    StoreErrorCode::KeyMismatch,
+                )));
+            }
+            parent.store.discover_step_prepared_by_fingerprint(
+                fingerprint(row_id),
+                parent.parent,
+                parent.parent_row,
+                step,
+                |id| equals_retained(id, row_id),
+                |id| on_existing(id, row_id).map_err(ExactStoreError::Projection),
+                |id| {
+                    // This branch reuses an admitted C1 row. Charge its new
+                    // C2 position overhead without charging the row image again.
+                    charge = check_position_retention(&parent.allowance, &mut retention_limit)?;
+                    parent.row_ids.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                            ModelRowId,
+                        >()))
+                    })?;
+                    parent.origins.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                            RetainedRowOrigins,
+                        >()))
+                    })?;
+                    retained_origins = Some(step.retain_origins().map_err(|error| {
+                        projection_failure = Some(RowKeyExpansionError::from(error));
+                        ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                    })?);
+                    on_miss(id, row_id, step, ctx).map_err(ExactStoreError::Projection)
+                },
+                || match bounds.poll() {
+                    Ok(()) => Ok(()),
+                    Err(stop) => {
+                        cancellation = Some(stop);
+                        Err(ExactStoreError::Store(StoreError::new(
+                            StoreErrorCode::Cancelled,
+                        )))
+                    }
+                },
+            )
+        } else {
+            ensure_slot(parent.store)?;
+            let rows = &parent.rows;
+            let row_ids = &mut parent.row_ids;
+            let origins = &mut parent.origins;
+            let allowance = &parent.allowance;
+            let store = &mut parent.store;
+            let parent_id = parent.parent;
+            let parent_row = parent.parent_row;
+            let mut row_failure = None;
+            let mut callback_failure = None;
+            let result = rows.reserve_admitted(candidate_row, |slot| {
+                let mut row_reservation = None;
+                if store.backend_len() != row_ids.len() || row_ids.len() != origins.len() {
+                    return Err(DiscoveryError::Store(StoreError::new(
+                        StoreErrorCode::KeyMismatch,
+                    )));
+                }
+                let row_id = slot.id();
+                let result = store.discover_step_prepared_by_fingerprint(
+                    fingerprint(row_id),
+                    parent_id,
+                    parent_row,
+                    step,
+                    |id| equals_retained(id, row_id),
+                    |id| on_existing(id, row_id).map_err(ExactStoreError::Projection),
+                    |id| {
+                        charge =
+                            check_row_retention(allowance, candidate_row, &mut retention_limit)?;
+                        row_ids.try_reserve(1).map_err(|_| {
+                            ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                                ModelRowId,
+                            >(
+                            )))
+                        })?;
+                        origins.try_reserve(1).map_err(|_| {
+                            ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
+                                RetainedRowOrigins,
+                            >(
+                            )))
+                        })?;
+                        retained_origins = Some(step.retain_origins().map_err(|error| {
+                            projection_failure = Some(RowKeyExpansionError::from(error));
+                            ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?);
+                        let prepared =
+                            on_miss(id, row_id, step, ctx).map_err(ExactStoreError::Projection)?;
+                        row_reservation = Some(slot.stage().map_err(|error| {
+                            row_failure = Some(error);
+                            ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?);
+                        Ok(prepared)
+                    },
+                    || {
+                        match bounds.poll() {
+                            Ok(()) => Ok(()),
+                            Err(stop) => {
+                                cancellation = Some(stop);
+                                Err(ExactStoreError::Store(StoreError::new(
+                                    StoreErrorCode::Cancelled,
+                                )))
+                            }
+                        }
+                    },
+                );
+                match result {
+                    Ok(TypedDiscovery::New(id, output)) => {
+                        let reservation = row_reservation.take().ok_or_else(|| {
+                            DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?;
+                        let origins = retained_origins.take().ok_or_else(|| {
+                            DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?;
+                        Ok((reservation, (id, row_id, origins, output)))
+                    }
+                    Ok(TypedDiscovery::Existing(_)) => Err(DiscoveryError::Store(StoreError::new(
+                        StoreErrorCode::KeyMismatch,
+                    ))),
+                    Err(ExactStoreError::Store(error)) => Err(DiscoveryError::Store(error)),
+                    Err(ExactStoreError::Projection(error)) => {
+                        callback_failure = Some(error);
+                        Err(DiscoveryError::Store(StoreError::new(
+                            StoreErrorCode::UnknownId,
+                        )))
+                    }
+                }
+            });
+            if let Some(stop) = cancellation {
+                return Err(DiscoveryError::Cancelled(
+                    *crate::model_check::exec::record(ctx, stop)
+                        .expect("a poll refusal is a canonical stop"),
+                ));
+            }
+            if let Some(error) = row_failure {
+                return Err(DiscoveryError::Row(error));
+            }
+            if let Some(error) = callback_failure {
+                return Err(DiscoveryError::Callback(error));
+            }
+            if let Some(error) = projection_failure {
+                return Err(DiscoveryError::Projection(error));
+            }
+            if let Some(limit) = retention_limit {
+                return Err(DiscoveryError::RetainedBytes { limit });
+            }
+            let admitted = result.map_err(DiscoveryError::Row)?;
+            let (id, row_id, origins, output) = admitted?;
+            parent.record_row(id, row_id, Some(origins))?;
+            if let Some(allowance) = parent.allowance {
+                allowance.used = allowance.used.saturating_add(charge);
+            }
+            self.physical = Some(row_id);
+            return Ok(CheckedStepDiscovery::New(id, output));
+        };
+        if let Some(error) = projection_failure {
+            return Err(DiscoveryError::Projection(error));
+        }
+        if let Some(stop) = cancellation {
+            return Err(DiscoveryError::Cancelled(
+                *crate::model_check::exec::record(ctx, stop)
+                    .expect("a poll refusal is a canonical stop"),
+            ));
+        }
+        if let Some(limit) = retention_limit {
+            return Err(DiscoveryError::RetainedBytes { limit });
+        }
+        match discovered {
+            Ok(TypedDiscovery::Existing(id)) => Ok(CheckedStepDiscovery::Existing(id)),
+            Ok(TypedDiscovery::New(id, output)) => {
+                let origins = retained_origins.ok_or_else(|| {
+                    DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                })?;
+                let row_id = physical.ok_or_else(|| {
+                    DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                })?;
+                parent.record_row(id, row_id, Some(origins))?;
+                if let Some(allowance) = parent.allowance {
+                    allowance.used = allowance.used.saturating_add(charge);
+                }
+                Ok(CheckedStepDiscovery::New(id, output))
+            }
+            Err(ExactStoreError::Store(error)) => Err(DiscoveryError::Store(error)),
+            Err(ExactStoreError::Projection(error)) => Err(DiscoveryError::Callback(error)),
+        }
+    }
+}
+
+/// Exact retained-key validation for the unmoved composite C5 path.
+fn verify_retained_key(
+    key: &impl ExactKeyView,
+    query: &(impl ExactKeyView + ?Sized),
+) -> Result<(), StoreError> {
+    if exact_key_views_equal(key, query).map_err(|_| StoreError::new(StoreErrorCode::Read))? {
+        Ok(())
+    } else {
+        Err(StoreError::new(StoreErrorCode::KeyMismatch))
+    }
+}
+
+/// Retained-key accounting remains local to the unmoved composite C5 path.
+fn check_retention_bytes(
+    allowance: &Option<RetainedAllowance>,
+    row_bytes: u64,
+    key: &(impl ExactKeyView + ?Sized),
+    denied: &mut Option<u64>,
+) -> Result<u64, StoreError> {
+    let Some(allowance) = allowance else {
+        return Ok(0);
+    };
+    let key_bytes = key
+        .exact_len()
+        .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
+    let charge = row_bytes
+        .checked_add(key_bytes)
+        .and_then(|bytes| bytes.checked_add(crate::model_check::check::EN1_STATE_OVERHEAD_BYTES));
+    match charge.filter(|charge| *charge <= allowance.limit - allowance.used) {
+        Some(charge) => Ok(charge),
+        None => {
+            *denied = Some(allowance.limit);
+            Err(StoreError::new(StoreErrorCode::Bound))
+        }
+    }
 }
 
 #[implements("FR-1097-AC-8", "FR-203-AC-14")]
@@ -471,3 +1281,546 @@ fn capture<E>(failure: &mut Option<DiscoveryError<E>>, error: DiscoveryError<E>)
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod typed_step_tests {
+    use std::cell::Cell;
+
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    };
+    use fsl_eval::simulation::{test_route::with_ctx, ExpansionFailure, TransitionSystem};
+    use ix_trace_rs::trace;
+
+    use crate::counter::{self, CounterStarts as _};
+
+    use super::*;
+
+    type CompositeMemoryPublisher<'p, 'r, 's, 'm> = ParentPublisher<
+        'p,
+        'r,
+        's,
+        'm,
+        MemoryBackend<CompositeRowKey<Vec<u8>>>,
+        CompositeRowKey<Vec<u8>>,
+    >;
+
+    #[derive(Default)]
+    struct Product {
+        state: Cell<Option<(StoreProductStateId, ModelRowId, u8)>>,
+        edges: Cell<usize>,
+    }
+
+    struct Commit<'a> {
+        product: &'a Product,
+        new_state: Option<(ModelRowId, u8)>,
+    }
+
+    impl PreparedProductCommit for Commit<'_> {
+        type Output = StoreProductStateId;
+
+        fn commit(self, id: StoreProductStateId) -> Self::Output {
+            if let Some((row, remainder)) = self.new_state {
+                self.product.state.set(Some((id, row, remainder)));
+            }
+            self.product.edges.set(self.product.edges.get() + 1);
+            id
+        }
+    }
+
+    struct PublishStep<'a, 'p, 'r, 's, 'm> {
+        publisher: &'a mut CompositeMemoryPublisher<'p, 'r, 's, 'm>,
+        product: &'a Product,
+    }
+
+    impl SuccessorSink for PublishStep<'_, '_, '_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            let product = self.product;
+            self.publisher
+                .with_product_step(step, ctx, |mut publisher, ctx| {
+                    for remainder in [7, 8] {
+                        let candidate = vec![remainder];
+                        let result = publisher.discover(
+                            |row| {
+                                exact_key_view_fingerprint(&CompositeRowKey::new(row, &candidate))
+                                    .unwrap()
+                            },
+                            |id, row| {
+                                Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
+                            },
+                            ctx,
+                            |_id, _row| {
+                                Ok(Commit {
+                                    product,
+                                    new_state: None,
+                                })
+                            },
+                            |_, row, _, _| {
+                                Ok(Commit {
+                                    product,
+                                    new_state: Some((row, remainder)),
+                                })
+                            },
+                        )?;
+                        let CheckedStepDiscovery::New(id, committed) = result else {
+                            panic!("both distinct targets must be new C2 positions");
+                        };
+                        assert_eq!(id, committed);
+                    }
+                    // The store is now at its three-position limit (root plus
+                    // two branches). Repeating an exact target must probe the
+                    // retained composite before attempting any reservation.
+                    let candidate = vec![8];
+                    let repeated = publisher.discover(
+                        |row| {
+                            exact_key_view_fingerprint(&CompositeRowKey::new(row, &candidate))
+                                .unwrap()
+                        },
+                        |id, row| Ok::<_, ()>(product.state.get() == Some((id, row, 8))),
+                        ctx,
+                        |_id, _row| {
+                            Ok(Commit {
+                                product,
+                                new_state: None,
+                            })
+                        },
+                        |_, row, _, _| {
+                            Ok(Commit {
+                                product,
+                                new_state: Some((row, 8)),
+                            })
+                        },
+                    )?;
+                    assert!(matches!(repeated, CheckedStepDiscovery::Existing(_)));
+                    Ok::<_, DiscoveryError<()>>(())
+                })
+                .unwrap();
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
+    fn scoped_typed_step_publishes_multiple_branches_from_one_visit() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT,
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+            let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+            let relation = system
+                .borrowed_relation(&start, "Safe", ctx)
+                .unwrap()
+                .unwrap();
+            let mut store = CompositeDiscoveryStore::new_composite(&relation, 3);
+            let product = Product::default();
+            let root = relation
+                .with_admitted_root(&start, ctx, |root, ctx| {
+                    Ok(store.with_product_root(root, ctx, |publisher, ctx| {
+                        let candidate = vec![0];
+                        publisher.discover(
+                            |row| {
+                                exact_key_view_fingerprint(&CompositeRowKey::new(row, &candidate))
+                                    .unwrap()
+                            },
+                            |_, _| Ok::<_, ()>(false),
+                            ctx,
+                            |_, _, _| panic!("the first root branch cannot already exist"),
+                            |_, row, _, _, _| {
+                                Ok::<_, ()>(Commit {
+                                    product: &product,
+                                    new_state: Some((row, 0)),
+                                })
+                            },
+                        )
+                    }))
+                })
+                .unwrap();
+            let CheckedStepDiscovery::New(root, root_commit) = root.unwrap() else {
+                panic!("new root");
+            };
+            assert_eq!(root_commit, root);
+            let root_row = store.row_id(root).unwrap();
+            store
+                .with_parent(root, |row, context, publisher| {
+                    let mut sink = PublishStep {
+                        publisher,
+                        product: &product,
+                    };
+                    relation.expand(
+                        row,
+                        &context,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                })
+                .unwrap();
+            assert_eq!(product.edges.get(), 4);
+            let (id, row, _) = product.state.get().unwrap();
+            assert_ne!(root_row, row);
+            assert_eq!(store.row_id(id).unwrap(), row);
+            assert_eq!(store.store().backend_len(), 3);
+            assert_eq!(store.rows.row_arenas.lock().unwrap().len(), 2);
+        });
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
+    fn scoped_product_root_allocates_one_ordinal_for_zero_branches() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT,
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+            let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+            let relation = system
+                .borrowed_relation(&start, "Safe", ctx)
+                .unwrap()
+                .unwrap();
+            let mut store = CompositeDiscoveryStore::<Vec<u8>>::new_composite(&relation, 2);
+            let ordinal = relation
+                .with_admitted_root(&start, ctx, |root, ctx| {
+                    Ok(store.with_product_root(root, ctx, |publisher, _| {
+                        Ok::<_, DiscoveryError<()>>(publisher.ordinal())
+                    }))
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(ordinal, RootOrdinal(0));
+            assert_eq!(store.store().backend_len(), 0);
+            assert!(store.rows.row_arenas.lock().unwrap().is_empty());
+            assert!(store.rows.arenas.lock().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
+    fn typed_alias_keeps_row_custody_for_fifo_reopen() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT,
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+            let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+            let relation = system
+                .borrowed_relation(&start, "Safe", ctx)
+                .unwrap()
+                .unwrap();
+            let mut store = ProductDiscoveryStore::new(&relation, 2);
+            let root = relation
+                .with_admitted_root(&start, ctx, |root, ctx| {
+                    Ok(store
+                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                        .unwrap())
+                })
+                .unwrap();
+            let CheckedStepDiscovery::New(root, ()) = root else {
+                panic!("new root")
+            };
+            let root_row = store.row_id(root).unwrap();
+            let product = Product::default();
+            let alias = store
+                .with_parent(root, |_, _, publisher| {
+                    publisher.discover_alias_prepared(
+                        29,
+                        |_, row| {
+                            Ok::<_, ()>(
+                                product
+                                    .state
+                                    .get()
+                                    .is_some_and(|(_, retained, _)| retained == row),
+                            )
+                        },
+                        ctx,
+                        |_id, _row| {
+                            Ok(Commit {
+                                product: &product,
+                                new_state: None,
+                            })
+                        },
+                        |_, row, _, _, _| {
+                            Ok(Commit {
+                                product: &product,
+                                new_state: Some((row, 3)),
+                            })
+                        },
+                    )
+                })
+                .unwrap();
+            let CheckedStepDiscovery::New(alias, committed) = alias else {
+                panic!("typed alias must be new")
+            };
+            assert_eq!(committed, alias);
+            assert_eq!(store.row_id(alias).unwrap(), root_row);
+            store
+                .with_parent(alias, |row, _, _| {
+                    assert!(row.bytes().len() > 0);
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+        });
+    }
+
+    struct CancelAfterStage<'a, 'p, 'r, 's, 'm> {
+        publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
+        product: &'a Product,
+        fingerprint: u64,
+        cancelled: bool,
+    }
+
+    impl SuccessorSink for CancelAfterStage<'_, '_, '_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            if self.cancelled {
+                return Ok(());
+            }
+            let product = self.product;
+            let fingerprint = self.fingerprint;
+            let result = self
+                .publisher
+                .with_prepared_step(step, ctx, |publisher, ctx| {
+                    publisher.discover_prepared(
+                        |_| fingerprint,
+                        |_, _| Ok::<_, ()>(false),
+                        ctx,
+                        |_, _| {
+                            Ok(Commit {
+                                product,
+                                new_state: None,
+                            })
+                        },
+                        |_, row, _, ctx| {
+                            ctx.bounds()
+                                .cancel()
+                                .cancel(filament_exact::CancelCause::Requested);
+                            Ok(Commit {
+                                product,
+                                new_state: Some((row, 5)),
+                            })
+                        },
+                    )
+                });
+            assert!(matches!(result, Err(DiscoveryError::Cancelled(_))));
+            self.cancelled = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
+    fn cancellation_after_staging_does_not_publish_product_or_edge() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT,
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+            let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+            let relation = system
+                .borrowed_relation(&start, "Safe", ctx)
+                .unwrap()
+                .unwrap();
+            let mut store = ProductDiscoveryStore::new(&relation, 3);
+            let root = relation
+                .with_admitted_root(&start, ctx, |root, ctx| {
+                    Ok(store
+                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                        .unwrap())
+                })
+                .unwrap();
+            let CheckedStepDiscovery::New(root, ()) = root else {
+                panic!("new root")
+            };
+            let root_row = store.row_id(root).unwrap();
+            let product = Product::default();
+            store
+                .with_parent(root, |row, context, publisher| {
+                    let mut sink = CancelAfterStage {
+                        publisher,
+                        product: &product,
+                        fingerprint: super::super::row_id_fingerprint(root_row),
+                        cancelled: false,
+                    };
+                    relation.expand(
+                        row,
+                        &context,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )?;
+                    assert!(sink.cancelled);
+                    Ok::<_, ExpansionFailure>(())
+                })
+                .unwrap();
+            assert_eq!(store.store().backend_len(), 1);
+            assert_eq!(product.edges.get(), 0);
+            assert_eq!(store.rows.row_arenas.lock().unwrap().len(), 1);
+        });
+    }
+
+    struct DifferentRemainders<'a, 'p, 'r, 's, 'm> {
+        publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
+        product: &'a Product,
+        fingerprints: [u64; 2],
+        admitted: bool,
+    }
+
+    impl SuccessorSink for DifferentRemainders<'_, '_, '_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            if self.admitted {
+                return Ok(());
+            }
+            let product = self.product;
+            let fingerprints = self.fingerprints;
+            let result = self
+                .publisher
+                .with_prepared_step(step, ctx, |publisher, ctx| {
+                    for (index, remainder) in [3u8, 4].into_iter().enumerate() {
+                        let result = publisher.discover_prepared(
+                            |_| fingerprints[index],
+                            |id, row| {
+                                Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
+                            },
+                            ctx,
+                            |_id, _row| {
+                                Ok(Commit {
+                                    product,
+                                    new_state: None,
+                                })
+                            },
+                            |_, row, _, _| {
+                                Ok(Commit {
+                                    product,
+                                    new_state: Some((row, remainder)),
+                                })
+                            },
+                        )?;
+                        assert!(matches!(result, CheckedStepDiscovery::New(_, _)));
+                        if index == 0 {
+                            let allowance = publisher.parent.allowance.as_mut().unwrap();
+                            allowance.limit = allowance
+                                .used
+                                .checked_add(super::super::super::check::EN1_STATE_OVERHEAD_BYTES)
+                                .unwrap();
+                        } else {
+                            let allowance = publisher.parent.allowance.as_ref().unwrap();
+                            assert_eq!(allowance.used, allowance.limit);
+                        }
+                    }
+                    Ok::<_, DiscoveryError<()>>(())
+                });
+            assert!(result.is_ok(), "typed remainder publication failed");
+            self.admitted = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
+    fn new_remainder_on_retained_row_does_not_charge_row_again() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT,
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+            let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+            let relation = system
+                .borrowed_relation(&start, "Safe", ctx)
+                .unwrap()
+                .unwrap();
+            let mut store = ProductDiscoveryStore::new(&relation, 3).with_retained_limit(u64::MAX);
+            let root = relation
+                .with_admitted_root(&start, ctx, |root, ctx| {
+                    Ok(store
+                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                        .unwrap())
+                })
+                .unwrap();
+            let CheckedStepDiscovery::New(root, ()) = root else {
+                panic!("new root")
+            };
+            let root_row = store.row_id(root).unwrap();
+            let product = Product::default();
+            store
+                .with_parent(root, |row, context, publisher| {
+                    let mut sink = DifferentRemainders {
+                        publisher,
+                        product: &product,
+                        fingerprints: [31, 32],
+                        admitted: false,
+                    };
+                    relation.expand(
+                        row,
+                        &context,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )?;
+                    assert!(sink.admitted);
+                    Ok::<_, ExpansionFailure>(())
+                })
+                .unwrap();
+            assert_eq!(store.store().backend_len(), 3);
+            assert_eq!(store.row_id(root).unwrap(), root_row);
+            assert_eq!(store.rows.row_arenas.lock().unwrap().len(), 2);
+        });
+    }
+}

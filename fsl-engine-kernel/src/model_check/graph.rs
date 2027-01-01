@@ -1061,6 +1061,7 @@ fn identity_store_failure(error: StoreError) -> SpillStorageError {
         StoreErrorCode::IdOverflow => ("publish", "id_overflow"),
         StoreErrorCode::KeyMismatch => ("verify", "key_mismatch"),
         StoreErrorCode::UnknownId => ("verify", "unknown_id"),
+        StoreErrorCode::Cancelled => ("cancel", "cancelled"),
     };
     SpillStorageError {
         store: "exact-state-store",
@@ -2588,20 +2589,21 @@ mod frontier_payload_tests {
             let mut ctx = crate::test_route::root(&bounds);
             let system = Chain(Arc::new(AtomicUsize::new(0)));
             fsl_replay_base::model_check::spill::inject_failure_once("frontier", operation);
-            let error = retain_with_fingerprint(
+            let Err(error) = retain_with_fingerprint(
                 &system,
                 RetainConfig {
                     limits: ExplorationLimits::default(),
                     identity: IdentityLimits::default(),
                     max_depth: None,
                     fingerprint: None,
-                    spill_memory_ceiling_bytes: Some(1024),
+                    spill_memory_ceiling_bytes: Some(AdmittedSpill(1024)),
                 },
                 || false,
                 None,
                 &mut ctx,
-            )
-            .expect_err("successful exploration must report queue finalization failures");
+            ) else {
+                panic!("successful exploration must report queue finalization failures");
+            };
             let RetainError::SpillStorage(error) = error else {
                 panic!("expected structured spill failure");
             };
@@ -2615,7 +2617,7 @@ mod frontier_payload_tests {
     #[trace("FR-126-AC-34", "FR-126-AC-35")]
     fn retained_graph_storage_close_preserves_backend_close_and_remove_causes() {
         let bounds = crate::test_route::bounds();
-        for operation in ["close", "remove"] {
+        for (store, operation) in [("seen-set", "close"), ("frontier", "remove")] {
             let mut ctx = crate::test_route::root(&bounds);
             let system = Chain(Arc::new(AtomicUsize::new(0)));
             let mut exploration = retain_with_fingerprint(
@@ -2625,19 +2627,18 @@ mod frontier_payload_tests {
                     identity: IdentityLimits::default(),
                     max_depth: None,
                     fingerprint: None,
-                    spill_memory_ceiling_bytes: Some(1024),
+                    spill_memory_ceiling_bytes: Some(AdmittedSpill(1024)),
                 },
                 || false,
                 None,
                 &mut ctx,
             )
             .unwrap();
-            fsl_replay_base::model_check::spill::inject_failure_once("seen-set", operation);
+            fsl_replay_base::model_check::spill::inject_failure_once(store, operation);
             let error = exploration.graph.close_storage().unwrap_err();
-            assert_eq!(
-                error.storage.map(|storage| storage.operation),
-                Some(operation)
-            );
+            let storage = error.storage.expect("structured spill failure");
+            assert_eq!(storage.store, store);
+            assert_eq!(storage.operation, operation);
             exploration.graph.close_storage().unwrap();
         }
     }
@@ -2656,7 +2657,7 @@ mod frontier_payload_tests {
                 identity: IdentityLimits::default(),
                 max_depth: None,
                 fingerprint: None,
-                spill_memory_ceiling_bytes: Some(1024),
+                spill_memory_ceiling_bytes: Some(AdmittedSpill(1024)),
             },
             || false,
             None,
