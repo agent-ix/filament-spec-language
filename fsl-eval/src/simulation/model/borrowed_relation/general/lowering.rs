@@ -545,6 +545,19 @@ pub(super) struct FrameArmScratch {
     arm_ends: Scratch<usize>,
 }
 
+impl FrameArmScratch {
+    pub(super) fn reserve(
+        &mut self,
+        plan: &PreparedFrameArms<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        self.bindings.reserve(plan.max_operands, ctx)?;
+        self.anchors.reserve(plan.max_operands, ctx)?;
+        self.ranks.reserve(plan.max_ranks, ctx)?;
+        self.arm_ends.reserve(plan.arms.len(), ctx)
+    }
+}
+
 pub(super) struct ArmRanks<'a> {
     ranks: &'a [(usize, u128)],
     arm_ends: &'a [usize],
@@ -568,7 +581,11 @@ enum BoundOperand {
     Write(usize),
 }
 
-pub(super) struct PreparedFrameArms<'s>(Vec<PreparedFrameArm<'s>>);
+pub(super) struct PreparedFrameArms<'s> {
+    arms: Vec<PreparedFrameArm<'s>>,
+    max_operands: usize,
+    max_ranks: usize,
+}
 
 struct PreparedFrameArm<'s> {
     operands: Vec<PreparedFrameOperand<'s>>,
@@ -645,8 +662,13 @@ impl<'s> PreparedFrameArms<'s> {
                 }
             }
         };
-        let mut arms = Vec::new();
-        arms.try_reserve_exact(alternatives.0.len())
+        let mut plan = Self {
+            arms: Vec::new(),
+            max_operands: 0,
+            max_ranks: 0,
+        };
+        plan.arms
+            .try_reserve_exact(alternatives.0.len())
             .map_err(|_| allocation::<PreparedFrameArm<'_>>())?;
         for arm in &alternatives.0 {
             let mut prepared = PreparedFrameArm {
@@ -677,9 +699,19 @@ impl<'s> PreparedFrameArms<'s> {
             for operand in 0..prepared.components.len() {
                 prepared.components[operand] = component(&prepared.components, operand);
             }
-            arms.push(prepared);
+            plan.max_operands = plan.max_operands.max(prepared.operands.len());
+            let writes = prepared
+                .operands
+                .iter()
+                .filter(|operand| operand.post_field().is_some())
+                .count();
+            plan.max_ranks = plan
+                .max_ranks
+                .checked_add(writes)
+                .ok_or_else(allocation::<(usize, u128)>)?;
+            plan.arms.push(prepared);
         }
-        Ok(Self(arms))
+        Ok(plan)
     }
 }
 
@@ -788,9 +820,10 @@ pub(super) fn solve_arms<'a>(
             }
         }
     }
+    scratch.reserve(alternatives, ctx)?;
     scratch.arm_ends.clear();
     let mut rank_end = 0;
-    'arms: for arm in &alternatives.0 {
+    'arms: for arm in &alternatives.arms {
         scratch.bindings.clear();
         for operand in &arm.operands {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
