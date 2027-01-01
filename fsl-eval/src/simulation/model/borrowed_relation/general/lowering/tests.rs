@@ -2121,7 +2121,7 @@ fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
             .map(|name| Operation {
                 name,
                 parameters: Vec::new(),
-                modifies: vec!["x"],
+                modifies: Vec::new(),
             })
             .collect(),
         body: concat!(
@@ -2139,7 +2139,14 @@ fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
             &long_key,
             json!({"x": {"integer": "0"}, "ready": {"boolean": true}}),
         )],
-        |_| {},
+        |document| {
+            let operations = fixture_object(document, &model)["operations"]
+                .as_array_mut()
+                .unwrap();
+            for operation in operations {
+                operation["frame"]["modifies_receiver"] = json!([model.ident("Cell/x")]);
+            }
+        },
     );
     let system = fixture.system_within(12);
     let root = initial(&system);
