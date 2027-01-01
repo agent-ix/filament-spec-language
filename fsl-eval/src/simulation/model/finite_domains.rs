@@ -2,14 +2,19 @@
 //! Finite-domain loans from the admitted model, along with the checked
 //! ranker used by the lowered action path.
 
+use std::ops::Range;
+
 use filament_exact::StorageLease;
 use fsl_semantics::model::state::StatePopulation;
+use ix_trace_rs::implements;
 
+use super::claim_preparation::LayoutReferences;
 use super::domain::Domain;
+use super::packed::reference_population;
 use super::{
     BoundActionRef, DeclarationKey, EffectiveId, EvalContext, ExpansionFailure,
-    ModelKeyExpansionError, ModelSystem, ObjectReference, OperationEffect, PackedLayout,
-    StateField, Stop, Value, ValueType,
+    ModelKeyExpansionError, ModelSystem, ObjectReference, OperationEffect, StateField, Stop, Value,
+    ValueType, BROKEN,
 };
 
 /// One immutable model's declared universes, effective fields and bound actions.
@@ -31,6 +36,7 @@ pub struct FiniteTypeRef<'model> {
     system: &'model ModelSystem<'model>,
     key: &'model DeclarationKey,
     effective: &'model EffectiveId,
+    fields: &'model [StateField],
 }
 
 /// One effective action together with its original parameter and frame owners.
@@ -77,31 +83,38 @@ pub enum FiniteDomainUnavailable {
 }
 
 /// The result of resolving a value descriptor against the model's rank space.
-pub enum FiniteValueDomain {
+pub enum FiniteValueDomain<'model> {
     /// An exact domain of possible values in the model's universe.
-    Ranked(FiniteValueRanks),
+    Ranked(FiniteValueRanks<'model>),
     /// An explicit gap, distinct from a ranked domain with zero values.
     Unavailable(FiniteDomainUnavailable),
 }
 
 /// Exact ranks in the checked domain's existing order. Reference-bearing
 /// ranks use potential objects across all rows. C3 determines actual scope.
-pub struct FiniteValueRanks {
+pub struct FiniteValueRanks<'model> {
     domain: Domain,
     len: u128,
+    _descriptor: FiniteDomainRef<'model>,
 }
 
 /// The model's checked reference pool in C3 order, prepared once for use
 /// by any of its field, argument or result domains.
 pub struct FiniteDomainRanks<'model> {
     system: &'model ModelSystem<'model>,
-    pool: Option<ReceiverPool>,
+    pool: Option<ReceiverPool<'model>>,
 }
 
-struct ReceiverPool {
-    layout: triomphe::Arc<PackedLayout>,
+struct ReceiverPool<'model> {
     references: Vec<ObjectReference>,
+    ranges: Vec<PopulationRanks<'model>>,
+    complete: bool,
     _lease: StorageLease,
+}
+
+struct PopulationRanks<'model> {
+    population: &'model DeclarationKey,
+    interval: Option<Range<usize>>,
 }
 
 impl ModelSystem<'_> {
@@ -109,6 +122,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     /// Returns the original evaluation stop if the route has stopped.
+    #[implements("FR-1097-AC-30")]
     pub fn finite_domains<'model>(
         &'model self,
         eval: &EvalContext<'_>,
@@ -130,7 +144,7 @@ impl<'model> FiniteDomainsRef<'model> {
             })
     }
 
-    /// Effective types with bound action tables, including empty tables.
+    /// Admitted effective types, including those with empty action tables.
     pub fn types(self) -> impl Iterator<Item = FiniteTypeRef<'model>> {
         self.system
             .applications
@@ -146,25 +160,34 @@ impl<'model> FiniteDomainsRef<'model> {
             system: self.system,
             key,
             effective,
+            fields: self.system.fields.get(key)?.as_slice(),
         })
     }
 
-    /// Prepare possible receivers from the existing C1 owner. A model
-    /// without a complete C1 reference pool can still expose scalar ranks.
+    /// Prepare possible receivers from the existing C1 reference inputs.
+    /// An incomplete population leaves independent value ranks available.
     ///
     /// # Errors
     /// Preserves the original bound and allocation errors from preparation.
+    #[implements("FR-1097-AC-30")]
     pub fn prepare_ranks(
         self,
         eval: &EvalContext<'_>,
     ) -> Result<FiniteDomainRanks<'model>, ExpansionFailure> {
         eval.bounds().poll()?;
-        let pool = self
-            .system
-            .native_packed_layout(eval)?
-            .map(|layout| ReceiverPool::new(self.system, layout, eval))
-            .transpose()?
-            .flatten();
+        let prepare = || self.system.prepare_packed_references(true, eval);
+        let pool = if let Some(facts) = &self.system.prepared_model_facts {
+            let references = facts.layout_references(eval.bounds(), eval.builder(), prepare)?;
+            references
+                .as_deref()
+                .map(|references| ReceiverPool::new(self.system, references, eval))
+                .transpose()?
+        } else {
+            prepare()?
+                .as_ref()
+                .map(|references| ReceiverPool::new(self.system, references, eval))
+                .transpose()?
+        };
         Ok(FiniteDomainRanks {
             system: self.system,
             pool,
@@ -206,7 +229,7 @@ impl<'model> FiniteTypeRef<'model> {
     pub fn fields(
         self,
     ) -> impl ExactSizeIterator<Item = (&'model StateField, FiniteDomainRef<'model>)> {
-        self.system.fields[self.key].iter().map(move |field| {
+        self.fields.iter().map(move |field| {
             (
                 field,
                 FiniteDomainRef {
@@ -247,7 +270,8 @@ impl<'model> FiniteActionRef<'model> {
             .map(move |(name, ty)| (name.as_str(), self.value_domain(ty)))
     }
 
-    /// The checked result domain if the action returns a value.
+    /// The declared candidate result domain if the action returns a value.
+    /// Result constraints and ordering of accepted results belong to C3.
     pub fn result(self) -> Option<FiniteDomainRef<'model>> {
         self.action
             .declaration()
@@ -291,6 +315,7 @@ impl<'model> FiniteChoiceDomainsRef<'model> {
         >,
         Stop,
     > {
+        eval.bounds().poll()?;
         let system = self.action.system;
         if !std::ptr::eq(system, object_type.system) {
             return Ok(Err(FiniteDomainUnavailable::ForeignOwner));
@@ -330,6 +355,7 @@ impl<'model> FiniteDomainRanks<'model> {
     ///
     /// # Errors
     /// Returns a typed gap if a complete receiver universe cannot be loaned.
+    #[implements("FR-1097-AC-30")]
     pub fn receivers(
         &self,
         population: FinitePopulationRef<'model>,
@@ -345,24 +371,28 @@ impl<'model> FiniteDomainRanks<'model> {
             .pool
             .as_ref()
             .ok_or(FiniteDomainUnavailable::ReceiverUniverse)?;
-        let populations = pool.layout.population_references();
-        let start = populations
-            .range(..&population.population.key)
-            .map(|(_, references)| references.len())
-            .sum::<usize>();
-        let len = populations[&population.population.key].len();
-        Ok(&pool.references[start..start + len])
+        let key = &population.population.key;
+        let index = pool
+            .ranges
+            .binary_search_by(|entry| entry.population.cmp(key))
+            .map_err(|_| FiniteDomainUnavailable::ReceiverUniverse)?;
+        let interval = pool.ranges[index]
+            .interval
+            .clone()
+            .ok_or(FiniteDomainUnavailable::ReceiverUniverse)?;
+        Ok(&pool.references[interval])
     }
 
     /// Resolve the descriptor through the same checked ranker as C3.
     ///
     /// # Errors
     /// Preserves the original preparation or rank-count failure.
+    #[implements("FR-1097-AC-30")]
     pub fn rank(
         &self,
         descriptor: FiniteDomainRef<'model>,
         eval: &EvalContext<'_>,
-    ) -> Result<FiniteValueDomain, ModelKeyExpansionError> {
+    ) -> Result<FiniteValueDomain<'model>, ModelKeyExpansionError> {
         use super::super::runtime_contract::RowLayoutErrorCode;
 
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
@@ -371,7 +401,7 @@ impl<'model> FiniteDomainRanks<'model> {
                 FiniteDomainUnavailable::ForeignOwner,
             ));
         }
-        let references = if let Some(pool) = &self.pool {
+        let references = if let Some(pool) = self.pool.as_ref().filter(|pool| pool.complete) {
             pool.references.as_slice()
         } else {
             match super::packed::checked_type_has_references(
@@ -417,11 +447,15 @@ impl<'model> FiniteDomainRanks<'model> {
                 FiniteDomainUnavailable::RankCeiling,
             ));
         }
-        Ok(FiniteValueDomain::Ranked(FiniteValueRanks { domain, len }))
+        Ok(FiniteValueDomain::Ranked(FiniteValueRanks {
+            domain,
+            len,
+            _descriptor: descriptor,
+        }))
     }
 }
 
-impl FiniteValueRanks {
+impl FiniteValueRanks<'_> {
     /// The exact number of present values.
     pub const fn len(&self) -> u128 {
         self.len
@@ -441,63 +475,106 @@ impl FiniteValueRanks {
         rank: u128,
         eval: &EvalContext<'_>,
     ) -> Result<Option<Value>, ModelKeyExpansionError> {
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         if rank >= self.len {
             return Ok(None);
         }
-        self.domain.nth(rank, eval)
+        self.domain
+            .nth(rank, eval)?
+            .map(Some)
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN).into())
     }
 }
 
-impl ReceiverPool {
+impl<'model> ReceiverPool<'model> {
     fn new(
-        system: &ModelSystem<'_>,
-        layout: triomphe::Arc<PackedLayout>,
+        system: &'model ModelSystem<'_>,
+        source: &LayoutReferences,
         eval: &EvalContext<'_>,
-    ) -> Result<Option<Self>, ExpansionFailure> {
-        let populations = layout.population_references();
-        for population in &system.populations {
-            eval.bounds().poll()?;
-            let Some(keys) = system.universes.get(&population.key) else {
-                return Ok(None);
-            };
-            let expected = keys.len().checked_mul(population.member_types.len());
-            let actual = populations.get(&population.key).map_or(0, Vec::len);
-            if expected != Some(actual) {
-                return Ok(None);
-            }
-        }
-
-        let count = populations
+    ) -> Result<Self, ExpansionFailure> {
+        let count = source
             .values()
             .try_fold(0_usize, |count, references| {
                 count.checked_add(references.len())
             })
             .ok_or_else(|| ExpansionFailure::allocation(usize::MAX))?;
-        let bytes = count
-            .checked_mul(std::mem::size_of::<ObjectReference>())
+        let slot_bytes = bytes_for::<(&DeclarationKey, &ObjectReference)>(count)?;
+        let _slots = reserve(eval, slot_bytes)?;
+        let mut slots = Vec::new();
+        slots
+            .try_reserve_exact(count)
+            .map_err(|_| ExpansionFailure::allocation(slot_bytes))?;
+        for reference in source.values().flatten() {
+            eval.bounds().poll()?;
+            if let Some(population) =
+                reference_population(&system.populations, &system.universes, reference)
+            {
+                slots.push((population, reference));
+            }
+        }
+        slots.sort_unstable_by(|(population, left), (other_population, right)| {
+            population
+                .cmp(other_population)
+                .then_with(|| left.object().as_str().cmp(right.object().as_str()))
+                .then_with(|| left.object_type().cmp(right.object_type()))
+        });
+
+        let population_count = system.populations.len();
+        let reference_bytes = bytes_for::<ObjectReference>(slots.len())?;
+        let range_bytes = bytes_for::<PopulationRanks<'_>>(population_count)?;
+        let retained_bytes = reference_bytes
+            .checked_add(range_bytes)
             .ok_or_else(|| ExpansionFailure::allocation(usize::MAX))?;
-        let lease = eval
-            .builder()
-            .reserve(u64::try_from(bytes).map_err(|_| ExpansionFailure::allocation(bytes))?)?;
+        let lease = reserve(eval, retained_bytes)?;
         let mut references = Vec::new();
         references
-            .try_reserve_exact(count)
-            .map_err(|_| ExpansionFailure::allocation(bytes))?;
-        for population in populations.values() {
+            .try_reserve_exact(slots.len())
+            .map_err(|_| ExpansionFailure::allocation(reference_bytes))?;
+        let mut ranges = Vec::new();
+        ranges
+            .try_reserve_exact(population_count)
+            .map_err(|_| ExpansionFailure::allocation(range_bytes))?;
+        for population in &system.populations {
             eval.bounds().poll()?;
-            let start = references.len();
-            references.extend(population.iter().cloned());
-            references[start..].sort_unstable_by(|left, right| {
-                left.object()
-                    .as_str()
-                    .cmp(right.object().as_str())
-                    .then_with(|| left.object_type().cmp(right.object_type()))
+            let key = &population.key;
+            let start = slots.partition_point(|(owner, _)| *owner < key);
+            let end = slots.partition_point(|(owner, _)| *owner <= key);
+            let expected = system
+                .universes
+                .get(key)
+                .and_then(|keys| keys.len().checked_mul(population.member_types.len()));
+            ranges.push(PopulationRanks {
+                population: key,
+                interval: (expected == Some(end - start)).then_some(start..end),
             });
         }
-        Ok(Some(Self {
-            layout,
+        ranges.sort_unstable_by_key(|entry| entry.population);
+        for (_, reference) in slots {
+            eval.bounds().poll()?;
+            references.push(reference.clone());
+        }
+        let complete = ranges.iter().all(|entry| entry.interval.is_some());
+        Ok(Self {
             references,
+            ranges,
+            complete,
             _lease: lease,
-        }))
+        })
     }
 }
+
+fn bytes_for<T>(count: usize) -> Result<usize, ExpansionFailure> {
+    count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| ExpansionFailure::allocation(usize::MAX))
+}
+
+fn reserve(eval: &EvalContext<'_>, bytes: usize) -> Result<StorageLease, ExpansionFailure> {
+    let bytes = u64::try_from(bytes).map_err(|_| ExpansionFailure::allocation(bytes))?;
+    eval.builder()
+        .reserve(bytes)
+        .map_err(ExpansionFailure::from_stop)
+}
+
+#[cfg(test)]
+mod tests;
