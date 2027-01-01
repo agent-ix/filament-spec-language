@@ -35,7 +35,7 @@ impl BorrowedRelation<'_, '_> {
     /// Report actual frame dispatch independently of compilation coverage.
     #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
     pub fn action_execution(&self) -> Option<ActionExecution> {
-        match self.action_execution.load(Ordering::Relaxed) {
+        match self.action_execution.load(Ordering::Relaxed) & BOTH {
             INTERPRETED => Some(ActionExecution::Interpreted),
             COMPILED => Some(ActionExecution::Compiled),
             BOTH => Some(ActionExecution::Mixed),
