@@ -340,6 +340,38 @@ impl ExactKeyBackend<Key> for FailingInsert {
     }
 }
 
+impl TypedExactKeyBackend<Key> for FailingInsert {
+    fn typed_len(&self) -> usize {
+        TypedExactKeyBackend::typed_len(&self.keys)
+    }
+
+    fn lookup_by_fingerprint(
+        &self,
+        fingerprint: u64,
+        equals_retained: &mut dyn FnMut(usize) -> bool,
+    ) -> Result<Option<usize>, ExactKeyAccessError> {
+        TypedExactKeyBackend::lookup_by_fingerprint(&self.keys, fingerprint, equals_retained)
+    }
+
+    fn reserve_typed_insert(&mut self, fingerprint: u64) -> Result<(), ExactKeyAccessError> {
+        if matches!(self.failure.get(), FailurePoint::Reserve) {
+            return Err(ExactKeyAccessError::Allocation { requested_bytes: 1 });
+        }
+        TypedExactKeyBackend::reserve_typed_insert(&mut self.keys, fingerprint)
+    }
+
+    fn insert_by_fingerprint(
+        &mut self,
+        fingerprint: u64,
+        handle: usize,
+    ) -> Result<(), ExactKeyAccessError> {
+        if matches!(self.failure.get(), FailurePoint::Insert) {
+            return Err(ExactKeyAccessError::Write);
+        }
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.keys, fingerprint, handle)
+    }
+}
+
 struct CheckFailedPublication<'a, 'p, 'r, 's, 'm> {
     publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm, FailingInsert, Key>,
     code: StoreErrorCode,
