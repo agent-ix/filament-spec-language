@@ -6239,7 +6239,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .refinement_check
             .take()
-            .and_then(|record| record.into_counterexample())
+            .and_then(|record| record.into_counterexample_or_finding())
         {
             return Some(Counterexample::Refinement(found));
         }

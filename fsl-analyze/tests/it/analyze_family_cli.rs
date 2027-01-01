@@ -263,6 +263,147 @@ fn a_strong_abstract_fairness_refinement_settles_the_library_result() {
     assert_eq!(label(&item), "proved", "{item}");
 }
 
+fn strong_fairness_request(ws: &Workspace, program: &str) -> std::path::PathBuf {
+    let spec = include_str!("native_model_oracle/fixtures/tank.semantic-ir.json")
+        .replace("example/tank", "example/tank-spec");
+    ws.write("tank-spec.semantic-ir.json", spec.as_bytes());
+    ws.write(
+        "tank.semantic-ir.json",
+        include_str!("native_model_oracle/fixtures/tank.semantic-ir.json").as_bytes(),
+    );
+    ws.write(
+        "tank-0.json",
+        include_str!("native_model_oracle/fixtures/tank-0.json").as_bytes(),
+    );
+    ws.write("refine-strong.fsl", program.as_bytes());
+    ws.write(
+        "analyze.json",
+        json!({"format": "native-analyze/1", "request": {
+            "models": [
+                {"format": "semantic-ir/2.0.0", "source": {"file": "tank-spec.semantic-ir.json",
+                    "authority": "example", "identity": "example:engines/tank-spec",
+                    "document": "model", "formal_revision": 1}},
+                {"format": "semantic-ir/2.0.0", "source": {"file": "tank.semantic-ir.json",
+                    "authority": "example", "identity": "example:engines/tank",
+                    "document": "model", "formal_revision": 1}}
+            ],
+            "program": {"source": {"file": "refine-strong.fsl", "authority": "example",
+                "identity": "example:engines/refine-strong", "document": "refinestrong",
+                "formal_revision": 1}},
+            "documents": [{"file": "tank-0.json"}],
+            "items": [{"claim": "TankRefinesSpec", "kind": "refinement",
+                "temporal": {"item_kind": "refinement"}}],
+            "deadline_ms": 20000
+        }}).to_string().as_bytes(),
+    )
+}
+
+const STRONG_FAIRNESS_RULE: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile inf = "filament.temporal.infinite-trace/v1";
+model Spec = "example/tank-spec";
+model K = "example/tank";
+pre SpecFillBelowTop using v on Spec::Tank::fill { self.level < 3 }
+post SpecFillAddsOne using v on Spec::Tank::fill { self.level = pre(self.level) + 1 }
+pre SpecDrainAboveZero using v on Spec::Tank::drain { self.level > 0 }
+post SpecDrainSubtractsOne using v on Spec::Tank::drain { self.level = pre(self.level) - 1 }
+pre FillBelowTop using v on K::Tank::fill { self.level < 3 }
+post FillAddsOne using v on K::Tank::fill { self.level = pre(self.level) + 1 }
+pre DrainAlways using v on K::Tank::drain { true }
+post DrainFlips using v on K::Tank::drain { self.level = 3 - pre(self.level) }
+refinement TankRefinesSpec using inf abstract Spec concrete K {
+  population Spec::tanks from K::tanks;
+  object Spec::Tank from K::Tank { level = self.level; }
+  step K::Tank::fill -> Spec::Tank::fill(self);
+  step K::Tank::drain -> Spec::Tank::drain(self);
+  assume fair weak each K::Tank::fill;
+  ensure fair strong each Spec::Tank::fill;
+}
+"#;
+
+#[trace("TC-1590", "FR-630-AC-1")]
+#[test]
+fn the_published_strong_fairness_refinement_settles_a_safety_counterexample() {
+    let ws = Workspace::new("family-refinement-strong-fairness-published");
+    let run = analyze(&strong_fairness_request(&ws, STRONG_FAIRNESS_RULE));
+    let document = run.document();
+    assert_eq!(run.exit, 10, "{document}");
+    let item = &document["items"][0];
+    assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(
+        item["counterexample"]["refinement_failure"]["kind"],
+        "AbstractStepRejected",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["refinement_failure"]["cause"]["clause"],
+        "SpecDrainAboveZero",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["prefix"].as_array().map(Vec::len),
+        Some(1),
+        "{item}"
+    );
+    let post = crate::analyze_cli_support::decoded_state(
+        &item["counterexample"]["prefix"][0]["post_state"],
+    );
+    assert_eq!(
+        post["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][0]
+            ["value"]["value"],
+        "3",
+        "the concrete drain jumps 0 -> 3, so the abstract drain is rejected: {item}"
+    );
+}
+
+#[trace("TC-1590", "FR-630-AC-1")]
+#[test]
+fn strong_fairness_refinement_controls_separate_fairness_from_drain_mapping() {
+    let no_fairness = STRONG_FAIRNESS_RULE
+        .replace("  assume fair weak each K::Tank::fill;\n", "")
+        .replace("  ensure fair strong each Spec::Tank::fill;\n", "");
+    let bad_drain_without_fairness = Workspace::new("family-refinement-no-fairness-bad-drain");
+    let run = analyze(&strong_fairness_request(
+        &bad_drain_without_fairness,
+        &no_fairness,
+    ));
+    let item = &run.document()["items"][0];
+    assert_eq!(run.exit, 10, "{}", run.document());
+    assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(
+        item["counterexample"]["refinement_failure"]["cause"]["clause"],
+        "SpecDrainAboveZero",
+        "{item}"
+    );
+
+    let matched_drain = STRONG_FAIRNESS_RULE
+        .replace(
+            "pre DrainAlways using v on K::Tank::drain { true }",
+            "pre DrainAboveZero using v on K::Tank::drain { self.level > 0 }",
+        )
+        .replace(
+            "post DrainFlips using v on K::Tank::drain { self.level = 3 - pre(self.level) }",
+            "post DrainSubtractsOne using v on K::Tank::drain { self.level = pre(self.level) - 1 }",
+        );
+    let matched_with_fairness = Workspace::new("family-refinement-matched-drain-fairness");
+    let run = analyze(&strong_fairness_request(
+        &matched_with_fairness,
+        &matched_drain,
+    ));
+    assert_eq!(run.exit, 0, "{}", run.document());
+    assert_eq!(label(&run.document()["items"][0]), "proved");
+
+    let matched_without_fairness = Workspace::new("family-refinement-matched-drain-no-fairness");
+    let run = analyze(&strong_fairness_request(
+        &matched_without_fairness,
+        &matched_drain
+            .replace("  assume fair weak each K::Tank::fill;\n", "")
+            .replace("  ensure fair strong each Spec::Tank::fill;\n", ""),
+    ));
+    assert_eq!(run.exit, 0, "{}", run.document());
+    assert_eq!(label(&run.document()["items"][0]), "proved");
+}
+
 /// FSpec FR-368: an `abstract_subject` whose `identity` is not the
 /// refinement's abstract model package settles `invalid-request`.
 #[trace("TC-1590")]
