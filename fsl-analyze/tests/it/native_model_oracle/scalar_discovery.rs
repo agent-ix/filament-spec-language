@@ -318,11 +318,13 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
         (3, 5, 24, None), // True precondition, but neither saturation arm fits.
     ] {
         let mut source = conserved_jug(left, right);
+        // The left-empty arm must stop at total 4 so the two arms agree wherever they overlap.
         source.body = format!(
             concat!(
                 "pre CanPour using v on M::Cell::step {{ self.right != 1 }}\n",
                 "post Pour using v on M::Cell::step {{\n",
-                "  (self.v = 0 and self.v + self.right = pre(self.v) + pre(self.right))\n",
+                "  (self.v = 0 and self.v + self.right = pre(self.v) + pre(self.right)\n",
+                "   and pre(self.v) + pre(self.right) <= 4)\n",
                 "  or (self.right = 4 and self.v + self.right = pre(self.v) + pre(self.right))\n",
                 "}}\n",
                 "invariant Moved using v on M::Cell at current {{ self.v != {} }}\n",
