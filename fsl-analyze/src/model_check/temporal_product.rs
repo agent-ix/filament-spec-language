@@ -205,7 +205,9 @@ mod tests {
         CheckedStepDiscovery, ProductEdgeSink, ProductPositionSink, ProductScratch, ProductStutter,
         RowProduct,
     };
-    use fsl_eval::simulation::model::{BorrowedRelation, ClauseSource, ModelSystem};
+    use fsl_eval::simulation::model::{
+        BorrowedPredicateError, BorrowedRelation, ClauseSource, ModelSystem,
+    };
     use fsl_eval::simulation::runtime_contract::{
         ActionKernel, ActionOccurrence, ExpansionEvent, ExpansionScratch, ExpansionSummary,
         StepRef, SuccessorSink,
@@ -605,7 +607,10 @@ mod tests {
             assert!(matches!(
                 error,
                 Err(ProgressFailure::Product(TemporalProductError::Read(
-                    TemporalRowError::Read { .. }
+                    TemporalRowError::Read {
+                        source: BorrowedPredicateError::Expansion(_),
+                        ..
+                    }
                 )))
             ));
             assert!(cells.is_empty());
@@ -630,7 +635,13 @@ mod tests {
                 self.cancel,
                 &mut |_, edge: TemporalProductEdge| -> Result<(), ProgressFailure> {
                     assert!(edge.loop_target.is_none());
-                    assert!(edge.marks.is_empty());
+                    assert_eq!(
+                        edge.marks,
+                        [TemporalMark::Acceptance {
+                            obligation: 0,
+                            accepting: true,
+                        }]
+                    );
                     self.published += 1;
                     Ok(())
                 },
