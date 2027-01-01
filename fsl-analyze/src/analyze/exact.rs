@@ -3154,6 +3154,7 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 #[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-2")]
 #[implements("FR-203-AC-8", "FR-203-AC-24", "FR-203-AC-42")]
 fn run_timed_mean<'a>(
     request: ProductRequest<'a>,
@@ -3476,6 +3477,19 @@ fn run_timed_mean<'a>(
             Err(report) => *report,
         };
     }
+    let partial_inconclusive =
+        lower_product.is_some() && (!holds || !matches!(bound, Bound::AtLeast(_)));
+    if partial_inconclusive
+        && !exec.evidence_mode().is_checked()
+        && !fair
+        && !workload
+        && !region
+    {
+        if let Err(stop) = exec.poll() {
+            return stopped(&stop);
+        }
+        return max_states_limit(&limits, subject, exec);
+    }
     let checker = match check_subject(&simulation, exec) {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => {
@@ -3484,7 +3498,7 @@ fn run_timed_mean<'a>(
         None => return broken(),
     };
     if lower_product.is_some() {
-        if !holds || !matches!(bound, Bound::AtLeast(_)) || fair || workload {
+        if partial_inconclusive || fair || workload {
             return max_states_limit(&limits, subject, exec);
         }
         let checked = (|| {

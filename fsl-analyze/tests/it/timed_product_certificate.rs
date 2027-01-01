@@ -1368,6 +1368,45 @@ fn ordinary_partial_mean_time_retains_the_elapsed_edge_cost() {
     assert!(terminal.exact_certificate_document().is_none());
 }
 
+#[trace("TC-639", "FR-203-AC-2", "FR-203-AC-42", "FR-1042-AC-11")]
+#[test]
+fn ordinary_partial_mean_elapsed_misses_preserve_the_state_limit() {
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}probabilistic MeanMin using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) >= 2 ms }}\n\
+             probabilistic MeanMax using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) <= 3 ms }}\n",
+            timed_world::DENSE
+        ),
+    );
+    for claim in ["MeanMin", "MeanMax"] {
+        for mode in [EvidenceMode::Off, EvidenceMode::Checked] {
+            let mut analysis = request(&world, claim);
+            analysis.limits.max_clock_cap = 2;
+            analysis.limits.model.limits = analysis.limits.model.limits.with_max_states(1);
+            analysis.limits.document.bytes = 1;
+            let record = settle_in_mode(analysis, mode);
+            let terminal = record
+                .terminal()
+                .unwrap_or_else(|| panic!("{claim}, {mode:?}: {record:#?}"));
+            assert!(
+                matches!(
+                    terminal.value().native_value(),
+                    TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                            && stop.bound == Some(1)
+                ),
+                "{claim}, {mode:?}: {terminal:?}"
+            );
+            assert!(terminal.exact_certificate_document().is_none());
+            assert!(record.probabilistic_counterexample.is_none());
+        }
+    }
+}
+
 /// FR-204-AC-22 / FR-201-AC-81: a finite maximum-side Lower policy is
 /// replayed as the counterexample to the cap-2 no-operation oracle.
 #[trace("TC-639", "FR-201-AC-81", "FR-204-AC-22")]
