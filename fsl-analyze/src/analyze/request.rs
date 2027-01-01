@@ -835,7 +835,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         checkpoint,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
-    check_invocation_requirements(&analysis, binding, requested, invocation_facts)
+    check_invocation_requirements(&analysis, binding, requested, invocation_facts.as_ref())
         .map_err(StageFailure::Refused)?;
     let root = limits.route_root(cancel);
     let mut exec = root.exec();
@@ -855,8 +855,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     analysis.model = analysis
         .model
         .with_reference_budget(reference_budget.clone(), reference_identity)
-        .with_cache_owner(cache.clone())
-        .with_claim_expansions(binding.packages, binding.snapshots);
+        .with_cache_owner(cache.clone());
     let package = analysis.package;
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
@@ -911,6 +910,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map_err(binding_stage)?;
     // Continuation users share the original prepared owners and route bounds.
     let source_input = analysis.model.clone();
+    let mut analysis: super::RunInput<'_> = analysis;
+    analysis.model = analysis
+        .model
+        .with_claim_expansions(binding.packages, binding.snapshots);
     let input = &analysis.model;
     let simulation = simulation(input, binding, limits);
     let probability_only = !requested.is_empty()
@@ -1338,7 +1341,7 @@ pub(crate) struct AnalyzeExecution<'a> {
     )>,
     /// The original source request's definition catalog, when supplied.
     pub(crate) source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
-    pub(crate) invocation_facts: Option<&'a InvocationFacts>,
+    pub(crate) invocation_facts: Option<InvocationFacts>,
 }
 
 struct SourceHandoffSidecars<'a> {

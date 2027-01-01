@@ -6560,7 +6560,7 @@ fn with_settlement<'a, R>(
             evidence_mode,
             source_read: Some(source_read),
             source_catalog,
-            invocation_facts: Some(&invocation_facts),
+            invocation_facts: Some(invocation_facts),
             checkpoint,
         },
         |source_read, source_authored_induction_handoff, source_input, analyze| {
