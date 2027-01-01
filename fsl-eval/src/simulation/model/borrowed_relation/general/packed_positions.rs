@@ -69,6 +69,9 @@ impl<'s> PreparedActions<'s> {
         if total != u128::from(count) {
             return Ok(None);
         }
+        let Some(executor) = plan.position_executor() else {
+            return Ok(None);
+        };
         let mut positions = Vec::new();
         let mut direct_order = Vec::new();
         positions
@@ -99,15 +102,6 @@ impl<'s> PreparedActions<'s> {
             }) else {
                 return Ok(None);
             };
-            let effect = action.application.declaration.effect();
-            if !effect.creates.is_empty()
-                || !effect.deletes.is_empty()
-                || !effect.deletes_arguments.is_empty()
-                || effect.deletes_receiver
-                || action.application.declaration.result().is_some()
-            {
-                return Ok(None);
-            }
             let binding = action
                 .bindings
                 .start
@@ -125,6 +119,17 @@ impl<'s> PreparedActions<'s> {
                 if frames::text_of(value, system.typing())? != *text {
                     return Ok(None);
                 }
+            }
+            let effect = action.application.declaration.effect();
+            if !executor.supports_position(index)
+                || !effect.creates.is_empty()
+                || !effect.deletes.is_empty()
+                || !effect.deletes_arguments.is_empty()
+                || effect.deletes_receiver
+                || action.application.declaration.result().is_some()
+            {
+                direct_charge = None;
+                continue;
             }
             let mut write_mask = 0;
             let mut writes = Vec::new();
@@ -204,8 +209,8 @@ impl<'s> PreparedActions<'s> {
                 return Err(stop(BROKEN).into());
             }
         }
-        if positions.iter().any(Option::is_none) {
-            return Err(stop(BROKEN).into());
+        if positions.iter().all(Option::is_none) {
+            return Ok(None);
         }
         if !direct_charge
             .is_some_and(|charge| charge <= u128::from(system.native_candidate_meter().limit()))
