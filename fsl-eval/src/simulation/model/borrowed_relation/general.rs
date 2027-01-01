@@ -39,7 +39,7 @@ use super::{
     TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::{
-    ChoiceGroupEvent, PreparedAction, RowLayout, StepEffects,
+    ChoiceGroupEvent, ObservationPhase, PreparedAction, RowLayout, StepEffects,
 };
 use crate::simulation::{
     NativeExpansionOrdinal, NativeExpansionProviderStop, NativeKernelProviderFailure,
@@ -1232,7 +1232,8 @@ impl BorrowedRelation<'_, '_> {
         context: &ObservationContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let (binding, _, _, expected) = context.relation.ok_or_else(|| stop(BROKEN))?;
-        if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
+        if context.phase() != ObservationPhase::Parent
+            || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
             || !self
                 .layout

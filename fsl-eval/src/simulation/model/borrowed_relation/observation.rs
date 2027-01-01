@@ -238,6 +238,24 @@ mod materialized_tests {
         count: usize,
     }
 
+    struct RejectExpansion;
+
+    impl SuccessorSink for RejectExpansion {
+        type Error = ExpansionFailure;
+
+        fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            panic!("a successor context cannot open parent preflight")
+        }
+
+        fn observe(
+            &mut self,
+            _: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            panic!("a successor context cannot open parent delivery")
+        }
+    }
+
     impl SuccessorSink for ReadSuccessor<'_, '_, '_> {
         type Error = ExpansionFailure;
 
@@ -254,8 +272,16 @@ mod materialized_tests {
                 panic!("expected a changed successor: {event:?}");
             };
             let context = self.relation.step_observation_context(self.parent, step)?;
-            assert!(context.pre_state().is_some());
+            let pre = context.pre_state().unwrap();
             assert_eq!(context.binding().unwrap().occurrence(), step.occurrence());
+            let refused = self.relation.expand_all_results(
+                pre,
+                &context,
+                eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut RejectExpansion,
+            );
+            assert!(matches!(refused, Err(ExpansionFailure::Fault(code)) if code == BROKEN));
             self.relation
                 .with_materialized_observation(&context, eval, |state, _| {
                     assert_eq!(state.anchor(), Some(self.expected_anchor));
