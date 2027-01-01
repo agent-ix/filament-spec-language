@@ -6,7 +6,7 @@ use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
     build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
-    decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, ProductKind,
+    decide_long_run_workload, BudgetedProductError, ProductKind,
 };
 use fsl_engine_probabilistic::exact_probabilistic::{LongRunResult, ZeroWeightResult};
 use fsl_replay::{
@@ -19,13 +19,6 @@ use ix_trace_rs::implements;
 #[path = "long_run/general.rs"]
 mod general;
 pub(super) use general::run as run_delay_general;
-
-type LongRunSolution = (
-    Vec<ExtRational>,
-    Option<Vec<Option<usize>>>,
-    Option<LongRunResult>,
-    Option<FairRandomizedWitness>,
-);
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-203-AC-25")]
@@ -400,6 +393,7 @@ pub(super) fn run<'item: 'exec, 'exec>(
         &solution,
         None,
         None,
+        None,
         &mut candidate,
         exec,
     ) {
@@ -622,7 +616,7 @@ fn every_scheduler(
 ) -> EngineReport {
     use crate::exact_probabilistic::{
         decide_fair_long_run_mdp, decide_long_run_mdp, deterministic_policy_is_fair, induced_chain,
-        policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
+        policy_action, FairProductError, ProductAction,
     };
     let EveryScheduler {
         system,
@@ -657,35 +651,24 @@ fn every_scheduler(
         } => Some(name.as_str()),
         _ => None,
     };
-    let (values, policy, solution, fair_witness): LongRunSolution = if claim.fairness().is_empty() {
+    let (mut solution, fair_witness) = if claim.fairness().is_empty() {
         match decide_long_run_mdp(product, predicate, weight, objective, limits, exec) {
-            Ok(solution) => (
-                solution.values.clone(),
-                solution.policy.clone(),
-                Some(solution),
-                None,
-            ),
+            Ok(solution) => (solution, None),
             Err(error) => return stopped(error),
         }
     } else {
         match decide_fair_long_run_mdp(product, predicate, None, bound, limits, exec) {
-            Ok(solution) => {
-                let fair_witness = solution.witness.clone();
-                let component_solution = LongRunResult {
-                    components: solution.components.clone(),
-                    values: solution.values.clone(),
-                    policy: Some(solution.deterministic.clone()),
-                    component_policy: Some(solution.component_policy.clone()),
-                    gain_bias: solution.gain_bias.clone(),
+            Ok(solution) => (
+                LongRunResult {
+                    components: solution.components,
+                    values: solution.values,
+                    policy: Some(solution.deterministic),
+                    component_policy: Some(solution.component_policy),
+                    gain_bias: solution.gain_bias,
                     zero_weight: Vec::new(),
-                };
-                (
-                    solution.values,
-                    Some(solution.deterministic),
-                    Some(component_solution),
-                    fair_witness,
-                )
-            }
+                },
+                solution.witness,
+            ),
             Err(FairProductError::Product(error)) => return stopped(error),
             Err(_) => return super::broken(),
         }
@@ -696,7 +679,7 @@ fn every_scheduler(
     if product.initial.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     }
-    let (initial, value) = match worst_initial_value(product, &values, bound, exec) {
+    let (initial, value) = match worst_initial_value(product, &solution.values, bound, exec) {
         Ok(Some((initial, ExtRational::Finite(value)))) => (initial, value),
         Ok(_) => return broken(),
         Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
@@ -726,7 +709,7 @@ fn every_scheduler(
             };
             return match ordinary::product_value_basis(
                 product,
-                &values,
+                &solution.values,
                 claim_binding.as_ref(),
                 bound,
                 Some(extremum),
@@ -738,10 +721,7 @@ fn every_scheduler(
         };
         // FR-412-AC-26 and FR-1041: each fair end component carries its own
         // independently checked gain-bias pair and staying policy.
-        let Some(solution) = solution else {
-            return not_yet(NOT_YET);
-        };
-        let Some(policy) = solution.component_policy.clone() else {
+        let Some(policy) = solution.component_policy.as_deref() else {
             return broken();
         };
         let certificate = match super::candidate::values_for_reference(
@@ -758,7 +738,8 @@ fn every_scheduler(
             product,
             binding,
             &solution,
-            Some((system, ComponentPolicy::Deterministic(&policy))),
+            None,
+            Some((system, ComponentPolicy::Deterministic(policy))),
             weight,
             candidate,
             exec,
@@ -839,9 +820,10 @@ fn every_scheduler(
             exec,
         );
     }
-    let Some(policy) = policy else {
+    let Some(policy) = solution.policy.take() else {
         return broken();
     };
+    drop(solution);
     if !claim.fairness().is_empty() {
         if let Some(fair_witness) = fair_witness.as_ref() {
             return fair_randomized_refutation(
@@ -959,28 +941,24 @@ fn every_scheduler(
     if let Err(error) = sort(&mut rows, |row| &row.state, exec) {
         return document_failure(error, subject, exec);
     }
-    let mut evidence = solved.clone();
-    let keep = |first: Option<&ProbStateId>| first.is_some_and(|state| reached[state.index()]);
-    let (mut kept_components, mut kept_gain_bias) = (Vec::new(), Vec::new());
-    for (component, gain_bias) in evidence
-        .components
-        .drain(..)
-        .zip(evidence.gain_bias.drain(..))
-    {
+    let mut selected = Vec::new();
+    for (index, (component, _)) in solved.components.iter().zip(&solved.gain_bias).enumerate() {
         if let Err(error) = candidate.poll() {
             return document_failure(error, subject, exec);
         }
-        if keep(component.states.first()) {
-            kept_components.push(component);
-            kept_gain_bias.push(gain_bias);
+        if component
+            .states
+            .first()
+            .is_some_and(|state| reached[state.index()])
+        {
+            selected.push(index);
         }
     }
-    evidence.components = kept_components;
-    evidence.gain_bias = kept_gain_bias;
     let components = match components(
         product,
         binding,
-        &evidence,
+        &solved,
+        Some(&selected),
         Some((system, ComponentPolicy::Deterministic(&policy))),
         None,
         candidate,
@@ -1246,6 +1224,7 @@ fn fair_randomized_refutation(
         product,
         binding,
         &solution,
+        None,
         Some((system, ComponentPolicy::Randomized(&fair_witness.policy))),
         None,
         budget,
@@ -1592,6 +1571,7 @@ fn components(
     product: &ProbProduct,
     binding: Option<&ObjectReference>,
     solution: &LongRunResult,
+    selected: Option<&[usize]>,
     // Under every scheduler: the system and the policy each component's rows
     // name the actions of.
     policy: Option<(&ModelSystem<'_>, ComponentPolicy<'_>)>,
@@ -1600,18 +1580,17 @@ fn components(
     exec: &ItemExec<'_>,
 ) -> Result<Vec<LongRunProbabilityComponent>, ProbabilityDocumentError> {
     use crate::exact_probabilistic::{policy_action, ProductAction};
-    if solution.components.len() != solution.gain_bias.len() {
+    if selected.is_none() && solution.components.len() != solution.gain_bias.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    budget.reserve(
-        solution
-            .components
-            .len()
-            .saturating_mul(std::mem::size_of::<LongRunProbabilityComponent>()),
-    )?;
-    let mut components = Vec::with_capacity(solution.components.len());
-    for (component, evidence) in solution.components.iter().zip(&solution.gain_bias) {
+    let count = selected.map_or(solution.components.len(), <[usize]>::len);
+    budget.reserve(count.saturating_mul(std::mem::size_of::<LongRunProbabilityComponent>()))?;
+    let mut components = Vec::with_capacity(count);
+    for ordinal in 0..count {
         budget.poll()?;
+        let index = selected.map_or(ordinal, |indices| indices[ordinal]);
+        let component = &solution.components[index];
+        let evidence = &solution.gain_bias[index];
         if component.states.len() != evidence.bias.len() {
             return Err(ProbabilityDocumentError::Malformed);
         }
