@@ -1336,7 +1336,7 @@ fn checked_frame_pages_preserve_conditional_results_across_bindings() {
         initial: json!({"x": {"integer": bound.to_string()}, "ready": {"boolean": false}}),
     };
     let fixture = World::with_population(&model, &[], |document| {
-        let write = document["types"][0]["operations"]
+        let write = fixture_object(document, &model)["operations"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
@@ -1477,7 +1477,9 @@ fn checked_composite_pages_keep_equal_reference_write_origins() {
         }),
     };
     let fixture = World::with_population(&model, &[], |document| {
-        let fields = document["types"][0]["fields"].as_array_mut().unwrap();
+        let fields = fixture_object(document, &model)["fields"]
+            .as_array_mut()
+            .unwrap();
         let history = fields
             .iter_mut()
             .find(|field| field["name"] == "history")
@@ -1625,7 +1627,8 @@ fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
         initial: json!({"x": {"integer": "0"}}),
     };
     let fixture = World::with_population(&model, &[], |document| {
-        document["types"][0]["operations"][0]["frame"]["deletes"] = json!([model.ident("Cell")]);
+        fixture_object(document, &model)["operations"][0]["frame"]["deletes"] =
+            json!([model.ident("Cell")]);
     });
 
     struct Sink<'a, 's, 'm> {
@@ -1742,7 +1745,7 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
         initial: json!({"x": {"integer": "0"}}),
     };
     let fixture = World::with_population(&model, &[("b", model.initial.clone())], |document| {
-        document["types"][0]["operations"][0]["returns"] = json!({
+        fixture_object(document, &model)["operations"][0]["returns"] = json!({
             "typeRef": model.ident("Cell"), "nullable": false,
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
         });
@@ -1815,4 +1818,17 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
     assert_eq!(summary.candidates, 2 * (bound as u64 + 1));
     assert_eq!(sink.records.len(), 2 * (bound as usize + 1));
     assert!(sink.records.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+fn fixture_object<'a>(
+    document: &'a mut serde_json::Value,
+    model: &Model,
+) -> &'a mut serde_json::Value {
+    let identity = model.ident(model.object);
+    document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|declaration| declaration["identity"] == identity)
+        .expect("the fixture contains its checked object declaration")
 }
