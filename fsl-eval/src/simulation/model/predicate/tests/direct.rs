@@ -162,6 +162,7 @@ fn direct_checked_field_reads_only_the_bound_observation() {
             };
             let context = ObservationContext {
                 owner: &system.observation_owner,
+                initial: None,
                 relation: None,
                 step: None,
                 predicate: None,
@@ -366,6 +367,7 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                 };
                 let context = ObservationContext {
                     owner: &system.observation_owner,
+                    initial: None,
                     relation: None,
                     step: None,
                     predicate: None,

@@ -178,33 +178,6 @@ fn assert_all_actions_compiled(
     }
 }
 
-fn assert_commit_actions_compiled(
-    relation: &fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
-    model: &fsl_bench::world::Model,
-) {
-    let sites = relation.prepared_actions().collect::<Vec<_>>();
-    assert_eq!(sites.len(), model.operations.len());
-    for (operation, receiver, decline) in sites {
-        let name = operation.node.rsplit('/').next().unwrap();
-        let source = model
-            .operations
-            .iter()
-            .find(|source| source.name == name)
-            .unwrap();
-        if source.modifies.is_empty() {
-            let Some((NativeIrUnsupported::NoActionFrame, locus)) = decline else {
-                panic!("the frame-free operation {operation:?} must use exact evaluation");
-            };
-            assert_eq!(&locus.declaration, operation);
-        } else {
-            assert!(
-                decline.is_none(),
-                "{operation:?} on {receiver:?}: {decline:?}"
-            );
-        }
-    }
-}
-
 fn compare_with(
     model: fsl_bench::world::Model,
     states: usize,
@@ -327,13 +300,190 @@ fn compare_with(
 
 #[test]
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
-fn commit_compiles_every_write_operation_and_the_property() {
+fn commit_compiles_every_operation_and_the_property() {
     let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let coverage = compare_with(source, 18, false, |relation, _, model| {
-        assert_commit_actions_compiled(relation, model);
+        assert_all_actions_compiled(relation, model.operations.len());
         relation.compile(&mut Meter).unwrap().unwrap()
     });
     assert!(coverage.predicates > 0);
+}
+
+#[test]
+#[trace(
+    "FR-1070-AC-1",
+    "FR-1070-AC-7",
+    "FR-1070-AC-8",
+    "FR-1097-AC-9",
+    "FR-1097-AC-10",
+    "FR-127-AC-22"
+)]
+fn public_commit_settles_with_compiled_actions_and_predicates() {
+    use fsl_analyze::analyze::Engines;
+    use fsl_engine_explicit::model_check::{
+        check_model_retaining_system_with_accounting, check_model_with_native_preparation_limits,
+        ModelCheckRequest, NativePreparationLimits,
+    };
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_foundation::{
+        budget::Budget, evidence::EvidenceMode, stop_record::StopCause, RequestIndex,
+    };
+    use fsl_replay::{CallerLimits, InvariantClause, ModelCheckItem, ModelCheckOutcome};
+    use fsl_replay_base::model_check::outcome::RuntimeOutcome;
+    use fsl_replay_base::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let property = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "TypeSafety")
+        .unwrap();
+    let handoff = crate::model_settle_support::handoff_package(&world.package, &world.packages);
+    let bare = handoff.bare();
+    let package = PackageModelInput::of_bounded(
+        &bare,
+        &world.packages,
+        ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    let observed = Arc::new(Executed::default());
+    let engines = Engines::fsl()
+        .unwrap()
+        .with_native_model_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let request = |engines: &Engines| {
+        let mut subject = world.subject();
+        subject.simulation.input = package
+            .input()
+            .with_independent_evidence(false)
+            .with_native_probe(observed.clone());
+        let mut request = ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::Invariant {
+                clause: InvariantClause::of(property),
+            },
+            max_depth: None,
+            limits: Default::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        };
+        engines.bind_model_request(&mut request);
+        request
+    };
+    let limited = check_model_with_native_preparation_limits(
+        request(&engines),
+        NativePreparationLimits { code_bytes: 0 },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the public run settles the generated-code ceiling");
+    let ModelCheckOutcome::Stopped { stop, stats } = limited else {
+        panic!("expected a preparation stop");
+    };
+    assert_eq!(stop.cause, StopCause::StorageLimit);
+    assert_eq!(stop.setting, Some("model_check.native_prepare_code_bytes"));
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!((stats.product_states, stats.product_edges), (0, 0));
+    assert_eq!(observed.compiled.load(Ordering::Relaxed), 0);
+    assert_eq!(observed.compiled_test.load(Ordering::Relaxed), 0);
+
+    #[derive(Debug)]
+    struct CancellingCompiler {
+        cancel: filament_exact::Cancel,
+        retain: bool,
+    }
+
+    impl NativeKernelCompiler for CancellingCompiler {
+        fn compile(
+            &self,
+            _: Arc<NativeModelIr>,
+            _: &mut dyn NativeKernelPreparationMeter,
+        ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
+            panic!("ordinary discovery does not compile a whole-model provider")
+        }
+
+        fn compile_predicates(
+            &self,
+            _: Arc<NativePredicateBatch>,
+            meter: &mut dyn NativeKernelPreparationMeter,
+        ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
+            self.cancel.cancel(filament_exact::CancelCause::Requested);
+            if self.retain {
+                meter
+                    .retain_code(1)
+                    .map_err(|_| NativeKernelCompileError::PreparationStopped)?;
+            }
+            Ok(None)
+        }
+    }
+
+    for retain in [false, true] {
+        let cancel = filament_exact::Cancel::new();
+        let cancelling =
+            Engines::fsl()
+                .unwrap()
+                .with_native_model_compiler(Arc::new(CancellingCompiler {
+                    cancel: cancel.clone(),
+                    retain,
+                }));
+        let stopped = check_model_with_native_preparation_limits(
+            request(&cancelling),
+            NativePreparationLimits { code_bytes: 0 },
+            &mut TestRoot::with_cancel(&cancel).exec(),
+        )
+        .unwrap();
+        assert!(
+            matches!(&stopped, ModelCheckOutcome::Stopped { stop, stats }
+                if stop.cause == StopCause::Cancelled
+                    && stats.product_states == 0
+                    && stats.product_edges == 0),
+            "cancellation during predicate compilation must precede discovery and code retention"
+        );
+    }
+
+    let cancel = filament_exact::Cancel::new();
+    let budget = Budget::from_settings(&CallerLimits::default(), &cancel);
+    let mut accounting = ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result);
+    let run = check_model_retaining_system_with_accounting(
+        request(&engines),
+        false,
+        EvidenceMode::Off,
+        &budget,
+        None,
+        &mut accounting,
+        &mut TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the public compiled Commit run completes");
+    assert_eq!(
+        run.execution_class,
+        Some(fsl_analyze::analyze::ExecutedRouteClass::Compiled)
+    );
+    let bound = match run.into_bound_outcome() {
+        Ok(bound) => bound,
+        Err(_) => panic!("the public explorer must issue an owner-bound outcome"),
+    };
+    let (_, claim, _, outcome) = bound.into_parts();
+    assert!(claim.is_some());
+    let RuntimeOutcome::Exploration(ModelCheckOutcome::HoldsUnchecked { stats }) = outcome else {
+        panic!("expected exact ordinary closure: {outcome:?}");
+    };
+    assert_eq!(stats.product_states, 18);
+    assert_eq!(stats.product_edges, 44);
+    assert!(observed.compiled.load(Ordering::Relaxed) > 0);
+    assert_eq!(observed.general.load(Ordering::Relaxed), 0);
+    assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
 }
 
 #[cfg(feature = "engine-probe")]
@@ -347,7 +497,7 @@ fn engine_preparation_preserves_code_limit_and_executes_compiled_commit() {
 
     let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let coverage = compare_with(source, 18, false, |relation, ctx, model| {
-        assert_commit_actions_compiled(relation, model);
+        assert_all_actions_compiled(relation, model.operations.len());
         let failure = prepare_borrowed_relation_for_test(
             relation,
             NativePreparationLimits { code_bytes: 0 },
@@ -601,7 +751,7 @@ fn commit_twelve_exports_layout_and_prepares_checked_conversions() {
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
-    assert_commit_actions_compiled(&relation, &source);
+    assert_all_actions_compiled(&relation, source.operations.len());
     let coverage = relation.compile(&mut Meter).unwrap().unwrap();
     assert!(coverage.predicates > 0);
 }

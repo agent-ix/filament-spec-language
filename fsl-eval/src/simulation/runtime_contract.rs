@@ -221,6 +221,8 @@ pub enum RowUpdate<'a> {
 /// The semantic point at which a row is observed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObservationPhase {
+    /// At an admitted initial position before discovery assigns an ordinal.
+    Initial,
     /// Before an operation is selected.
     Parent,
     /// At a candidate post-state.
@@ -256,6 +258,7 @@ pub struct Observation<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct ObservationContext<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
+    pub(super) initial: Option<(BorrowedRelationKey, RowRef<'a>)>,
     pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
@@ -341,6 +344,7 @@ impl<'a> ObservationContext<'a> {
         }
         Some(Self {
             owner,
+            initial: None,
             relation: Some((issued_relation, parent, visit, step.parent)),
             step: Some(step),
             predicate: None,
@@ -380,6 +384,32 @@ impl<'a> ObservationContext<'a> {
         self.relation.map(|(_, _, _, row)| row)
     }
 
+    /// Current row of an admitted initial position, retained parent, or successor.
+    pub fn current_state(&self) -> Option<RowRef<'a>> {
+        self.step
+            .map(StepRef::post_state)
+            .or_else(|| self.initial.map(|(_, row)| row))
+            .or_else(|| self.pre_state())
+    }
+
+    /// Semantic phase of this producer-issued position.
+    pub fn phase(&self) -> ObservationPhase {
+        if self.step.is_some() {
+            ObservationPhase::Successor
+        } else if self.initial.is_some() {
+            ObservationPhase::Initial
+        } else {
+            ObservationPhase::Parent
+        }
+    }
+
+    pub(super) fn relation_key(&self) -> Option<BorrowedRelationKey> {
+        self.initial.map(|(relation, _)| relation).or_else(|| {
+            self.relation
+                .map(|(relation, ..)| BorrowedRelationKey(relation))
+        })
+    }
+
     /// The exact bound operation, receiver, arguments, result and choice of
     /// the issued successor, when this is a successor observation.
     pub fn binding(&self) -> Option<StepRef<'a>> {
@@ -394,7 +424,9 @@ impl<'a> ObservationContext<'a> {
         }
         let observations = match observation.phase {
             ObservationPhase::Historical => self.history,
-            ObservationPhase::Parent | ObservationPhase::Successor => self.observations,
+            ObservationPhase::Initial | ObservationPhase::Parent | ObservationPhase::Successor => {
+                self.observations
+            }
         };
         observations
             .iter()
@@ -415,10 +447,7 @@ impl<'a> ObservationContext<'a> {
     fn owns_history(&self, observation: &Observation<'_>) -> bool {
         observation.phase == ObservationPhase::Historical
             && std::sync::Arc::ptr_eq(observation.owner, self.owner)
-            && observation.relation
-                == self
-                    .relation
-                    .map(|(relation, ..)| BorrowedRelationKey(relation))
+            && observation.relation == self.relation_key()
     }
 
     /// Select one clause's earlier occurrence, counting from the latest.

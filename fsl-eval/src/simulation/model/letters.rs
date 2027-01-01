@@ -29,8 +29,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Outcome, Stop, Value, ValueType};
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::{catalog::InternalFault, declaration::EnvironmentError};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::footprint::{
     FootprintDerivationError, FootprintRefusal, SymbolicLocation,
@@ -218,6 +218,230 @@ impl<'s, 'a> std::ops::Deref for Preparation<'s, 'a> {
 }
 
 impl<'a> PreparedClauseLetters<'_, 'a> {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The evaluator uses the original checked binding and row loan"
+    )]
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn read_borrowed_atom(
+        &self,
+        system: &ModelSystem<'_>,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        captures: &[Value],
+        members: &[(&DeclarationKey, &ObjectReference)],
+        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        field: &crate::value::RowFieldRead<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<super::PredicateReading, super::BorrowedPredicateError> {
+        if !std::ptr::eq(self.system, system)
+            || !matches!(
+                self.clause().formula().nodes().get(atom.index()),
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
+            )
+            || !self.overlapping.contains(&&instance.population)
+            || !system
+                .universes
+                .get(&instance.population)
+                .is_some_and(|keys| keys.contains(&instance.key))
+        {
+            return Err(stop(BROKEN).into());
+        }
+        if matches!(
+            self.node,
+            ClauseSource::Package {
+                use_claim: None,
+                ..
+            }
+        ) {
+            return Err(super::BorrowedPredicateError::MissingClaim);
+        }
+        if self.step_reads.reads_any() {
+            return Err(super::BorrowedPredicateError::ProtocolStepRequired);
+        }
+        let count_for = |model: &str, population: &str| {
+            system.populations().iter().find_map(|candidate| {
+                (candidate.key.package == model && candidate.key.node == population).then(|| {
+                    let key = PopulationKey::from_declaration(&candidate.key);
+                    let count = objects.population_members(&key).map_or(0, <[_]>::len);
+                    u64::try_from(count).unwrap_or(u64::MAX)
+                })
+            })
+        };
+        if let Some(refusal) = self.population_refusal(&count_for, ctx)? {
+            return Ok(super::PredicateReading::Refused(Arc::new(
+                ClauseOutcome::KernelRefused(refusal),
+            )));
+        }
+        let declared = self.clause().captures();
+        if captures.len() != declared.len() {
+            return Err(super::BorrowedPredicateError::CaptureCount {
+                expected: declared.len(),
+                actual: captures.len(),
+            });
+        }
+        for (index, ((_, value_type), value)) in declared.iter().zip(captures).enumerate() {
+            if !system
+                .types
+                .admits(value_type, value, ctx.bounds(), ctx.builder())
+                .map_err(|error| match error {
+                    EnvironmentError::Stopped(stop) => super::BorrowedPredicateError::Expansion(
+                        crate::simulation::ExpansionFailure::from_stop(stop),
+                    ),
+                    EnvironmentError::Failure(failure) => {
+                        crate::value::TemporalUseFailure::from(filament_eval::CallFailure::Body(
+                            Box::new(filament_eval::BodyFailure::FsvEnvironment { failure }),
+                        ))
+                        .into()
+                    }
+                })?
+            {
+                return Err(super::BorrowedPredicateError::CaptureType { index });
+            }
+        }
+        let bound = self.bound(members.iter().copied(), instance, ctx)?;
+        let absent = bound
+            .is_none()
+            .then(|| PopulationKey::from_declaration(&instance.population));
+        let over = Value::Reference(match bound {
+            Some(reference) => reference,
+            None => self.key_reference(instance, ctx)?,
+        });
+        let evaluation = match self.node {
+            ClauseSource::Source(node) => {
+                let package = system.source_package().ok_or_else(|| stop(BROKEN))?;
+                let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+                    node.identity().clone(),
+                    node.claim().clone(),
+                );
+                crate::value::evaluate_model_holds_at_claim_with_rows(
+                    package,
+                    &crate::value::HoldsAtom {
+                        clause: node.identity().clone(),
+                        position: atom.index(),
+                    },
+                    over,
+                    absent.as_ref(),
+                    captures,
+                    objects,
+                    &self.reference_bindings,
+                    ctx,
+                    &claim,
+                    Some(field),
+                )
+                .map_err(crate::value::TemporalUseFailure::from)?
+            }
+            ClauseSource::Package {
+                key,
+                use_claim: Some(claim),
+                ..
+            } => {
+                let package = system
+                    .input()
+                    .package_owner()
+                    .ok_or_else(|| stop(BROKEN))?
+                    .package();
+                crate::value::evaluate_model_holds_for_use_with_rows(
+                    package,
+                    &crate::value::HoldsAtom {
+                        clause: key.clone(),
+                        position: atom.index(),
+                    },
+                    over,
+                    absent.as_ref(),
+                    captures,
+                    objects,
+                    &self.reference_bindings,
+                    system.types,
+                    ctx,
+                    claim,
+                    Some(field),
+                )?
+            }
+            ClauseSource::Package {
+                use_claim: None, ..
+            } => return Err(super::BorrowedPredicateError::MissingClaim),
+        };
+        system.check_replay_evaluation(&evaluation.outcome)?;
+        let location = evaluation.location;
+        super::state_predicate::reading_from_verdict(
+            verdict(evaluation.outcome, location.as_ref()),
+            location,
+        )
+        .map_err(Into::into)
+    }
+
+    /// Bind the first overlapping object's actual reference at this key.
+    fn bound<'r>(
+        &self,
+        members: impl Iterator<Item = (&'r DeclarationKey, &'r ObjectReference)>,
+        instance: &ModelInstance,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ObjectReference>, crate::simulation::ExpansionFailure> {
+        for (population, reference) in members {
+            if reference.object().as_str() == instance.key
+                && self.overlapping.contains(&population)
+                && self
+                    .system
+                    .types
+                    .conforms(
+                        reference.object_type(),
+                        self.parameter,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(crate::simulation::ExpansionFailure::from_stop)?
+            {
+                return Ok(Some(reference.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    fn key_reference(
+        &self,
+        instance: &ModelInstance,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ObjectReference, AdmissionFailure> {
+        self.system.model.object_reference(
+            self.type_key,
+            &instance.key,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    }
+
+    fn population_refusal(
+        &self,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<filament_exact::Refusal>, AdmissionFailure> {
+        let (clause, key, claim) = match self.node {
+            ClauseSource::Source(node) => (
+                node.clause(),
+                node.identity(),
+                Some(filament_semantic_value::provenance::OccurrenceKey::new(
+                    node.identity().clone(),
+                    node.claim().clone(),
+                )),
+            ),
+            ClauseSource::Package {
+                clause,
+                key,
+                use_claim,
+                ..
+            } => (clause, key, use_claim.cloned()),
+        };
+        self.system.evaluator().temporal_population_refusal(
+            clause,
+            key,
+            claim.as_ref(),
+            count_for,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    }
+
     /// The original clause whose selected policy terms this reader borrows.
     pub fn clause(&self) -> &CheckedTemporalClause {
         self.node.clause()
@@ -1168,29 +1392,11 @@ impl ClauseLetters<'_, '_> {
         instance: &ModelInstance,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<ObjectReference>, crate::simulation::ExpansionFailure> {
-        for row in rows {
-            if row.key == instance.key
-                && self
-                    .preparation
-                    .overlapping
-                    .iter()
-                    .any(|population| **population == row.population)
-                && self
-                    .preparation
-                    .system
-                    .types
-                    .conforms(
-                        row.reference.object_type(),
-                        self.preparation.parameter,
-                        ctx.bounds(),
-                        ctx.builder(),
-                    )
-                    .map_err(crate::simulation::ExpansionFailure::from_stop)?
-            {
-                return Ok(Some(row.reference.clone()));
-            }
-        }
-        Ok(None)
+        self.preparation.bound(
+            rows.iter().map(|row| (&row.population, &row.reference)),
+            instance,
+            ctx,
+        )
     }
 
     /// Add the subject-dependent membership reads of CreatedObject literals
@@ -1294,14 +1500,7 @@ impl ClauseLetters<'_, '_> {
         ctx: &EvalContext<'_>,
     ) -> Result<ObjectReference, AtomStop> {
         self.preparation
-            .system
-            .model
-            .object_reference(
-                self.preparation.type_key,
-                &instance.key,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+            .key_reference(instance, ctx)
             .map_err(|failure| match failure {
                 AdmissionFailure::Stopped(stop) => AtomStop::from(stop),
                 AdmissionFailure::Recorded(record) => AtomStop::Stopped(record),
@@ -1459,38 +1658,15 @@ fn reading(
 impl ModelLetters for ClauseLetters<'_, '_> {
     #[implements("FSpec-FR-370-AC-23")]
     fn begin_position(&self, state: &ModelSimState, ctx: &EvalContext<'_>) -> Result<(), AtomStop> {
-        let evaluator = self.preparation.system.evaluator();
-        let (clause, key, claim) = match self.preparation.node {
-            ClauseSource::Source(node) => (
-                node.clause(),
-                node.identity(),
-                Some(filament_semantic_value::provenance::OccurrenceKey::new(
-                    node.identity().clone(),
-                    node.claim().clone(),
-                )),
-            ),
-            ClauseSource::Package {
-                clause,
-                key,
-                use_claim,
-                ..
-            } => (clause, key, use_claim.cloned()),
-        };
         let count_for = |model: &str, population: &str| {
             state.state().populations.iter().find_map(|(key, objects)| {
                 (key.package == model && key.node == population)
                     .then(|| u64::try_from(objects.len()).unwrap_or(u64::MAX))
             })
         };
-        let refusal = evaluator
-            .temporal_population_refusal(
-                clause,
-                key,
-                claim.as_ref(),
-                &count_for,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+        let refusal = self
+            .preparation
+            .population_refusal(&count_for, ctx)
             .map_err(|failure| match failure {
                 AdmissionFailure::Stopped(original) => AtomStop::from(original),
                 AdmissionFailure::Recorded(record) => AtomStop::Stopped(record),

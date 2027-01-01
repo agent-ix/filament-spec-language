@@ -7,18 +7,14 @@ use super::native_ir::{
     NativeParentOrdinal, NativeParentRange, NativeRowOrdinal, NativeStateLayout, NativeValueDomain,
 };
 use super::{
-    contracts, encode, frames, handler_anchor, integer_arithmetic, ModelFinding, ModelSimState,
-    ModelSystem, NativeSuccessorKernel, BROKEN,
+    encode, frames, integer_arithmetic, ModelSimState, ModelSystem, NativeSuccessorKernel, BROKEN,
 };
 use crate::context::EvalContext;
-use crate::simulation::{Expansion, ExpansionFailure};
+use crate::simulation::ExpansionFailure;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, IntegerArithmetic, Value, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::model::{
-    object_environment::{ReferenceOriginIndices, ReferenceOrigins},
-    state::{ModelState, StateObject},
-};
+use fsl_semantics::model::object_environment::{ReferenceOriginIndices, ReferenceOrigins};
 use ix_trace_rs::implements;
 
 /// Position in one parent's canonical candidate and charging stream.
@@ -870,7 +866,7 @@ impl<'a> NativeExpansionCursor<'a> {
     }
 
     // Never publish a post-state finding as a finding of this parent. Both
-    // traversal modes use the same rule as materialize_native_expansion.
+    // Both cursor traversal modes retain the same candidate ordinal rule.
     fn bind_candidate(
         &mut self,
         candidate: &mut NativeExpansionCandidate,
@@ -1167,21 +1163,19 @@ pub enum NativeExpansionError {
 pub type NativeExpansionVisitor<'a> =
     dyn FnMut(NativeExpansionCandidate, &mut EvalContext<'_>) -> Result<(), ExpansionFailure> + 'a;
 
-type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
-
 #[derive(Debug)]
-enum MaterializeError {
+enum NativeProjectionError {
     Semantic(ExpansionFailure),
     Provider(NativeKernelProviderFailure),
 }
 
-impl From<ExpansionFailure> for MaterializeError {
+impl From<ExpansionFailure> for NativeProjectionError {
     fn from(failure: ExpansionFailure) -> Self {
         Self::Semantic(failure)
     }
 }
 
-impl MaterializeError {
+impl NativeProjectionError {
     fn at(self, ordinal: NativeExpansionOrdinal) -> NativeExpansionError {
         match self {
             Self::Semantic(failure) => semantic(ordinal, failure),
@@ -1201,12 +1195,8 @@ fn provider(
     NativeExpansionError::Provider(NativeExpansionProviderStop { ordinal, failure })
 }
 
-fn malformed() -> MaterializeError {
-    MaterializeError::Provider(NativeKernelProviderFailure::MalformedOutput)
-}
-
-fn allocation() -> MaterializeError {
-    MaterializeError::Provider(NativeKernelProviderFailure::Allocation)
+fn malformed() -> NativeProjectionError {
+    NativeProjectionError::Provider(NativeKernelProviderFailure::MalformedOutput)
 }
 
 impl ModelSystem<'_> {
@@ -1644,217 +1634,6 @@ impl ModelSystem<'_> {
         Some(Ok(summary))
     }
 
-    /// Stage the compiled parent's complete expansion in the compatibility
-    /// representation used by EN-1's current FIFO. The caller retains charge
-    /// arbitration, graph admission, and replay.
-    ///
-    /// # Errors
-    /// Original expansion stops and operational provider failures are
-    /// returned separately. An installed provider must supply both phases.
-    #[implements("FR-1070-AC-1", "FR-120-AC-11")]
-    pub fn materialize_native_expansion(
-        &self,
-        predecessor: &ModelSimState,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<ModelExpansion, NativeExpansionError> {
-        let root = NativeExpansionOrdinal(0);
-        let layout = self
-            .native_packed_layout(ctx)
-            .map_err(|stop| semantic(root, stop))?
-            .ok_or_else(|| malformed().at(root))?;
-        let packed = layout
-            .pack_strict(predecessor.state(), ctx.bounds(), ctx.builder())
-            .map_err(|stop| semantic(root, ExpansionFailure::from_stop(stop)))?
-            .ok_or_else(|| malformed().at(root))?;
-        let logical_len = layout.logical_byte_len();
-        let packed_bytes = packed
-            .with_row_bytes(|bytes| bytes.get(..logical_len).map(<[u8]>::to_vec))
-            .map_err(|_| malformed().at(root))?
-            .ok_or_else(|| malformed().at(root))?;
-        let parent = self
-            .native_invariant_outcomes(NativeExpansionParent::Packed(&packed_bytes), ctx)
-            .ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))??;
-        let model = parent.model;
-        let mut expansion = ModelExpansion {
-            successors: Vec::new(),
-            findings: self
-                .materialize_native_findings(predecessor, parent, ctx)
-                .map_err(|error| error.at(root))?,
-        };
-        expansion.findings.extend(
-            contracts::member_bounds_alone(self, predecessor, ctx)
-                .map_err(|stop| semantic(root, stop))?,
-        );
-        let mut operational = None;
-        let mut last_ordinal = None;
-        let result = self
-            .native_successors
-            .get()
-            .ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))?
-            .expand_successors(
-                self,
-                NativeExpansionParent::Packed(&packed_bytes),
-                ctx,
-                &mut |candidate, ctx| {
-                    let ordinal = candidate.ordinal;
-                    if !std::ptr::eq(candidate.model.as_ref(), model)
-                        || candidate.predecessor.as_ref() != packed_bytes.as_slice()
-                        || last_ordinal.is_some_and(|last| last >= ordinal)
-                    {
-                        operational
-                            .get_or_insert((ordinal, NativeKernelProviderFailure::MalformedOutput));
-                        return Err(ExpansionFailure::fault(BROKEN));
-                    }
-                    last_ordinal = Some(ordinal);
-                    if candidate.disposition != NativeExpansionCandidateDisposition::Successor {
-                        return Ok(());
-                    }
-                    let staged = self.materialize_native_candidate(predecessor, candidate, ctx);
-                    match staged {
-                        Ok(successor) => {
-                            if expansion.successors.try_reserve(1).is_err() {
-                                operational.get_or_insert((
-                                    ordinal,
-                                    NativeKernelProviderFailure::Allocation,
-                                ));
-                                return Err(ExpansionFailure::fault(BROKEN));
-                            }
-                            expansion.successors.push(successor);
-                            Ok(())
-                        }
-                        Err(MaterializeError::Semantic(stop)) => Err(stop),
-                        Err(MaterializeError::Provider(failure)) => {
-                            operational.get_or_insert((ordinal, failure));
-                            Err(ExpansionFailure::fault(BROKEN))
-                        }
-                    }
-                },
-            );
-        // The visitor's failure value stops enumeration synchronously. The
-        // actual operational cause remains with this adapter.
-        if let Some((ordinal, failure)) = operational {
-            return Err(provider(ordinal, failure));
-        }
-        let steps =
-            result.ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))??;
-        if let Some(last) = last_ordinal.filter(|last| last.0 >= u128::from(steps)) {
-            return Err(malformed().at(last));
-        }
-        if let Some(probe) = self.input().native_probe() {
-            probe.expanded(steps, expansion.successors.len());
-        }
-        Ok(expansion)
-    }
-
-    fn materialize_native_candidate(
-        &self,
-        predecessor: &ModelSimState,
-        candidate: NativeExpansionCandidate,
-        ctx: &EvalContext<'_>,
-    ) -> Result<(ModelTransition, ModelSimState), MaterializeError> {
-        let layout = &candidate.model.layout;
-        let tail = layout.bit_len % 8;
-        if !candidate.invariants.is_empty()
-            || candidate
-                .post_state
-                .as_ref()
-                .is_none_or(|state| state.len() != layout.bit_len.div_ceil(8))
-            || (tail != 0
-                && candidate
-                    .post_state
-                    .as_ref()
-                    .and_then(|state| state.last())
-                    .is_some_and(|last| last >> tail != 0))
-        {
-            return Err(malformed());
-        }
-        let operation = candidate
-            .model
-            .operations
-            .get(candidate.operation as usize)
-            .ok_or_else(malformed)?;
-        let receiver = object(layout, candidate.receiver)?;
-        let receiver_key = object_key(receiver)?;
-        let before = predecessor.state();
-        let receiver_state = state_object(before, receiver, receiver_key).ok_or_else(malformed)?;
-        let reference = self
-            .model
-            .object_reference(
-                &receiver_state.type_identity,
-                receiver_key,
-                ctx.bounds(),
-                ctx.builder(),
-            )
-            .map_err(frames::admission_stop)?;
-        if !self.native_operation_applies(reference.object_type(), &operation.declaration) {
-            return Err(malformed());
-        }
-        let application = self
-            .applications
-            .get(reference.object_type())
-            .into_iter()
-            .flatten()
-            .find(|application| application.key == operation.declaration)
-            .ok_or_else(malformed)?;
-        let parameters = application.declaration.parameters();
-        if parameters.len() != candidate.argument_ranks.len()
-            || parameters.len() != operation.parameters.len()
-        {
-            return Err(malformed());
-        }
-        let mut arguments = Vec::new();
-        arguments
-            .try_reserve_exact(parameters.len())
-            .map_err(|_| allocation())?;
-        for (((_, value_type), parameter), &rank) in parameters
-            .iter()
-            .zip(&operation.parameters)
-            .zip(&candidate.argument_ranks)
-        {
-            let value = native_value_from_ordinal(value_type, &parameter.domain, rank, ctx)?;
-            arguments.push(frames::text_of(&value, self.typing())?);
-        }
-        let receiver_text = encode::reference_enc(&reference)
-            .canonical_text(frames::text_limits())
-            .map_err(|_| malformed())?;
-        let transition = ModelTransition::new(
-            application.text.clone(),
-            Some(receiver_text),
-            arguments,
-            frames::text_limits(),
-        )
-        .map_err(|_| malformed())?;
-
-        let packed_layout = self.packed_layout(ctx)?.ok_or_else(malformed)?;
-        let bytes = candidate.post_state.as_ref().ok_or_else(malformed)?;
-        let packed = packed_layout
-            .admit_native_bytes(bytes, ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)?
-            .ok_or_else(malformed)?;
-        let post = packed_layout
-            .unpack(&packed, ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)?
-            .ok_or_else(malformed)?;
-        let (created, deleted) = membership_effects(layout, before, &post)?;
-        let effect = self.native_effect_for_candidate(before, &post, &created, &deleted, ctx)?;
-        let anchor = handler_anchor(&application.text);
-        let Some((indices, _)) = predecessor.origin_custody() else {
-            return Ok((
-                transition,
-                predecessor.reached(&self.observation_owner, post, anchor, effect),
-            ));
-        };
-        let indices = if candidate.writes.is_empty() {
-            indices.clone()
-        } else {
-            self.native_candidate_origin_indices(indices, &candidate, ctx)?
-        };
-        Ok((
-            transition,
-            predecessor.reached_native(&self.observation_owner, post, anchor, effect, indices),
-        ))
-    }
-
     /// Produce the exact native origin index delta for one already emitted
     /// candidate. Both stored-page export and settlement use this same path.
     pub(super) fn native_candidate_origin_delta(
@@ -1967,43 +1746,6 @@ impl ModelSystem<'_> {
             });
         }
         Ok(writes)
-    }
-
-    fn materialize_native_findings(
-        &self,
-        state: &ModelSimState,
-        findings: NativeParentFindings<'_>,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Vec<ModelFinding>, MaterializeError> {
-        let mut materialized = Vec::new();
-        for outcome in findings
-            .outcomes
-            .into_iter()
-            .filter(|outcome| outcome.violated)
-        {
-            let claim = findings
-                .model
-                .invariants
-                .get(outcome.invariant as usize)
-                .ok_or_else(malformed)?;
-            let layout = object(
-                &findings.model.layout,
-                outcome.object.ok_or_else(malformed)?,
-            )?;
-            let key = object_key(layout)?;
-            let instance = state_object(state.state(), layout, key).ok_or_else(malformed)?;
-            let self_object = self
-                .model
-                .object_reference(&instance.type_identity, key, ctx.bounds(), ctx.builder())
-                .map_err(frames::admission_stop)?;
-            materialized.try_reserve(1).map_err(|_| allocation())?;
-            materialized.push(ModelFinding::InvariantViolated {
-                clause: claim.name.clone(),
-                self_object,
-                anchor: state.required_anchor()?.clone(),
-            });
-        }
-        Ok(materialized)
     }
 }
 
@@ -2119,7 +1861,10 @@ fn global_candidate_ordinal(
     parent_base.checked_add(local.0).map(NativeRowOrdinal)
 }
 
-fn object(layout: &NativeStateLayout, index: u32) -> Result<&NativeObjectLayout, MaterializeError> {
+fn object(
+    layout: &NativeStateLayout,
+    index: u32,
+) -> Result<&NativeObjectLayout, NativeProjectionError> {
     layout.objects.get(index as usize).ok_or_else(malformed)
 }
 
@@ -2144,47 +1889,8 @@ fn checked_write_variant<'a>(
         .ok_or_else(|| ExpansionFailure::fault(BROKEN))
 }
 
-fn object_key(object: &NativeObjectLayout) -> Result<&str, MaterializeError> {
+fn object_key(object: &NativeObjectLayout) -> Result<&str, NativeProjectionError> {
     std::str::from_utf8(&object.identity.key).map_err(|_| malformed())
-}
-
-fn state_object<'a>(
-    state: &'a ModelState,
-    object: &NativeObjectLayout,
-    key: &str,
-) -> Option<&'a StateObject> {
-    state
-        .populations
-        .get(&object.identity.population)?
-        .get(key)
-        .map(AsRef::as_ref)
-}
-
-type Membership = Vec<(DeclarationKey, String)>;
-
-fn membership_effects(
-    layout: &NativeStateLayout,
-    pre: &ModelState,
-    post: &ModelState,
-) -> Result<(Membership, Membership), MaterializeError> {
-    let mut created = Vec::new();
-    let mut deleted = Vec::new();
-    for object in &layout.objects {
-        let key = object_key(object)?;
-        let from = state_object(pre, object, key);
-        let to = state_object(post, object, key);
-        let effects = match (from, to) {
-            (None, Some(_)) => &mut created,
-            (Some(_), None) => &mut deleted,
-            (Some(from), Some(to)) if from.type_identity != to.type_identity => {
-                return Err(malformed());
-            }
-            _ => continue,
-        };
-        effects.try_reserve(1).map_err(|_| allocation())?;
-        effects.push((object.identity.population.clone(), key.to_owned()));
-    }
-    Ok((created, deleted))
 }
 
 fn native_value_from_ordinal(
@@ -2192,7 +1898,7 @@ fn native_value_from_ordinal(
     domain: &NativeValueDomain,
     ordinal: u128,
     ctx: &EvalContext<'_>,
-) -> Result<Value, MaterializeError> {
+) -> Result<Value, NativeProjectionError> {
     use NativeValueDomain as Domain;
     let value = match (value_type, domain) {
         (ValueType::Boolean, Domain::Boolean) if ordinal <= 1 => Value::Boolean(ordinal != 0),

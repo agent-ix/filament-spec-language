@@ -227,7 +227,15 @@ pub(super) fn checked_entries(
     compiler: &dyn NativeKernelCompiler,
     meter: &mut dyn NativeKernelPreparationMeter,
 ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
-    let Some(rows) = compiler.compile_predicates(Arc::clone(batch), meter)? else {
+    let check = |meter: &mut dyn NativeKernelPreparationMeter| {
+        meter
+            .check_reuse()
+            .map_err(|_| NativeKernelCompileError::PreparationStopped)
+    };
+    check(meter)?;
+    let compiled = compiler.compile_predicates(Arc::clone(batch), meter);
+    check(meter)?;
+    let Some(rows) = compiled? else {
         return Ok(None);
     };
     if !Arc::ptr_eq(batch, &rows.batch)

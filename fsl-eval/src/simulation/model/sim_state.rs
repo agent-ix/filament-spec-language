@@ -326,6 +326,7 @@ impl ModelSimState {
 
     /// Native assignments only add empty-origin overrides. Preserve the
     /// independent mask from generated roots even after unrelated writes.
+    #[cfg(test)]
     pub(super) fn reached_native(
         &self,
         owner: &Arc<()>,

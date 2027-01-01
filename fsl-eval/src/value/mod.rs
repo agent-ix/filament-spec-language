@@ -206,6 +206,7 @@ pub(crate) use expression::{
 };
 pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
 pub(crate) use expression::{
+    evaluate_model_holds_at_claim_with_rows, evaluate_model_holds_for_use_with_rows,
     evaluate_model_holds_for_use_with_types as evaluate_bare_model_holds_for_use_with_types,
     evaluate_model_holds_with_types as evaluate_bare_model_holds_with_types,
 };

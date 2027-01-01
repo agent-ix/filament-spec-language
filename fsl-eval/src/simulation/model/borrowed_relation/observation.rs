@@ -18,7 +18,8 @@ use super::super::{
 };
 use super::{scratch::Scratch, stop, EvalContext, ExpansionFailure, PackedLayout, RowRef, BROKEN};
 use crate::simulation::runtime_contract::{
-    Observation as PredicateObservation, RowLayout, RowLayoutError, RowLayoutErrorCode,
+    Observation as PredicateObservation, ObservationContext, RowLayout, RowLayoutError,
+    RowLayoutErrorCode,
 };
 
 type RowWithOrigins<'a> = (RowRef<'a>, Option<&'a ReferenceOriginIndices>);
@@ -203,6 +204,45 @@ fn metadata(
 }
 
 impl<'a> RowObservations<'a> {
+    pub(super) fn for_context(
+        system: &ModelSystem<'_>,
+        layout: &'a PackedLayout,
+        row: RowRef<'a>,
+        context: &ObservationContext<'a>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let (parent, post) = match context.binding() {
+            Some(step) => (
+                (step.parent, step.parent_origins),
+                Some((row, step.origins)),
+            ),
+            None => ((row, context.parent_origins), None),
+        };
+        Self::new(system, layout, parent, post, ctx)
+    }
+
+    pub(super) fn current_environment(
+        &self,
+    ) -> &fsl_semantics::model::object_environment::ObjectEnvironment {
+        &self.post_metadata().environment
+    }
+
+    pub(super) fn read_observed_field(
+        &self,
+        system: &ModelSystem<'_>,
+        pre: bool,
+        reference: &ObjectReference,
+        field: &FieldRef,
+        ctx: &EvalContext<'_>,
+    ) -> Result<filament_exact::FieldValue, RowLayoutError> {
+        let row = if pre {
+            self.parent
+        } else {
+            self.post.unwrap_or(self.parent)
+        };
+        self.field(system, row, reference, field, ctx)
+    }
+
     pub(super) fn predicate_rows(&self) -> (RowRef<'a>, RowRef<'a>) {
         (self.parent, self.post.unwrap_or(self.parent))
     }

@@ -4,7 +4,8 @@
 use super::super::{ModelFinding, ModelKeyError, RowKeyExpansionError};
 use super::{BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState, RowRef};
 use crate::simulation::runtime_contract::{
-    BorrowedRelationKey, RetainedObservation, RetainedRowOrigins, RowLayout, RowLayoutError,
+    BorrowedRelationKey, ObservationContext, RetainedObservation, RetainedRowOrigins, RowLayout,
+    RowLayoutError,
 };
 use fsl_eval_kernel::row_view::RowBuffer;
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
@@ -23,6 +24,7 @@ pub struct AdmittedRoot<'loan> {
     origins: Option<&'loan ReferenceOriginIndices>,
     findings: &'loan mut RootFindings<'loan>,
     context: *const (),
+    observation: ObservationContext<'loan>,
 }
 
 impl<'loan> AdmittedRoot<'loan> {
@@ -34,6 +36,12 @@ impl<'loan> AdmittedRoot<'loan> {
     /// Borrow the complete canonical row, including its payload directory.
     pub fn row(&self) -> RowRef<'loan> {
         self.row
+    }
+
+    /// Lend the original root observation before discovery assigns its ordinal.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn observation_context(&self) -> ObservationContext<'loan> {
+        self.observation
     }
 
     /// Retain the original root row, including its exact reference origin custody.
@@ -140,8 +148,20 @@ impl BorrowedRelation<'_, '_> {
         } else {
             None
         };
+        let observation = ObservationContext {
+            owner: &self.system.observation_owner,
+            initial: Some((self.discovery_key(), row)),
+            relation: None,
+            step: None,
+            predicate: None,
+            parent_origins: origins.as_ref(),
+            observations: &[],
+            history: &[],
+            clocks: &[],
+            candidate_limit: self.system.native_candidate_meter().limit(),
+        };
         let mut findings = |ctx: &mut EvalContext<'_>, emit: &mut FindingSink<'_>| {
-            self.visit_findings_with_origins(row, anchor, origins.as_ref(), ctx, emit)
+            self.visit_observed_findings(row, &observation, anchor, ctx, emit)
         };
         let context = std::ptr::from_ref(ctx).cast();
         Ok(publish(
@@ -151,6 +171,7 @@ impl BorrowedRelation<'_, '_> {
                 origins: origins.as_ref(),
                 findings: &mut findings,
                 context,
+                observation,
             },
             ctx,
         )?)

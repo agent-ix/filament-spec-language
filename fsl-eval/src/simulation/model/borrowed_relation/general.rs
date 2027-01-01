@@ -8,6 +8,7 @@ use std::{
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -406,6 +407,7 @@ impl<'s> PreparedApplication<'s> {
     > {
         let decline = if application.declaration.effect().is_empty()
             && application.declaration.result().is_none()
+            && !Self::unconditional_identity(system, application, ctx)?
         {
             (
                 NativeIrUnsupported::NoActionFrame,
@@ -433,6 +435,73 @@ impl<'s> PreparedApplication<'s> {
             kernel: InterpretedFrame::bind(application),
             decline: Some(decline),
         })
+    }
+
+    /// A frame-free application can still supply a compiled identity frame
+    /// when its complete checked contract imposes no observations.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn unconditional_identity(
+        system: &ModelSystem<'_>,
+        application: &Application<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        let clauses = &application.clauses;
+        if !clauses.requires.is_empty() || !clauses.ensures.is_empty() {
+            return Ok(false);
+        }
+        let clauses = clauses
+            .pre
+            .iter()
+            .map(|&index| &system.clauses.preconditions[index])
+            .chain(
+                clauses
+                    .post
+                    .iter()
+                    .map(|&index| &system.clauses.postconditions[index]),
+            );
+        for entry in clauses {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let unconditional = if let Some(owner) = system.original_package_owner {
+                let projected = owner.package().project_state_clause_with_types(
+                    &entry.identity,
+                    &entry.name,
+                    system.types,
+                    ctx.bounds(),
+                    ctx.builder(),
+                );
+                match projected {
+                    Ok(clause) => {
+                        let projection = clause.projection();
+                        matches!(
+                            projection.kind(projection.root()),
+                            Some(NodeKind::Literal(CheckedLiteral(Value::Boolean(true))))
+                        )
+                    }
+                    Err(error) => {
+                        if let Some(stop) = crate::value::selection_stop(&error) {
+                            return Err(ExpansionFailure::from_stop(stop));
+                        }
+                        false
+                    }
+                }
+            } else {
+                system
+                    .input
+                    .evaluator
+                    .state_clause(&entry.name)
+                    .is_some_and(|clause| {
+                        clause.identity() == &entry.identity
+                            && matches!(
+                                clause.body().root().kind(),
+                                NodeKind::Literal(CheckedLiteral(Value::Boolean(true)))
+                            )
+                    })
+            };
+            if !unconditional {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn frame(&self, original_limits: bool) -> InvocationFrame<'_> {
@@ -1112,6 +1181,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 return self.reject(occurrence, rejected, eval);
             }
         }
+        self.relation.observe_action_execution(compiled);
         if let Some(probe) = system.input().native_probe() {
             probe.borrowed_operation(compiled);
         }
