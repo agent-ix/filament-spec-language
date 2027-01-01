@@ -1415,10 +1415,7 @@ fn read_with_capture<'d>(
     let engine_set = read_engine_set(request.engine_set.take())?;
     let evidence_mode = read_evidence_mode(request.evidence.take())?;
     if family == super::request_shape::Family::Generate && evidence_mode.is_checked() {
-        return Err(invalid(
-            "evidence",
-            "evidence is an execution-only request member",
-        ));
+        return Err(invalid("evidence", "evidence is an execution-only request member"));
     }
     let certification = read_certification_override(request.require_certified.take())?;
     if capture.is_some() {
@@ -1841,10 +1838,7 @@ pub(super) fn read_evidence_mode(
     match member {
         None => Ok(EvidenceMode::Off),
         Some(serde_json::Value::String(choice)) if choice == "checked" => Ok(EvidenceMode::Checked),
-        Some(_) => Err(invalid(
-            "evidence",
-            "evidence must be `checked` when supplied",
-        )),
+        Some(_) => Err(invalid("evidence", "evidence must be `checked` when supplied")),
     }
 }
 
