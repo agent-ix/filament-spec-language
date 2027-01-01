@@ -113,6 +113,14 @@ impl ExactKeyBackend<Key> for FailingInsert {
         self.keys.lookup(query)
     }
 
+    fn lookup_by<E>(
+        &self,
+        fingerprint: u64,
+        equals_retained: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Option<usize>, fsl_eval_kernel::exact_key_index::ExactKeyProbeError<E>> {
+        self.keys.lookup_by(fingerprint, equals_retained)
+    }
+
     fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError> {
         self.keys.reserve_insert(additional)
     }
@@ -122,6 +130,23 @@ impl ExactKeyBackend<Key> for FailingInsert {
             return Err(ExactKeyAccessError::Write);
         }
         self.keys.insert(key, id)
+    }
+
+    fn insert_by_fingerprint(
+        &mut self,
+        key: Key,
+        fingerprint: u64,
+        handle: usize,
+    ) -> Result<(), ExactKeyAccessError>
+    where
+        Key: ExactKeyFingerprint,
+    {
+        if self.refuse.get() {
+            return Err(ExactKeyAccessError::Write);
+        }
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.keys, fingerprint, handle)?;
+        drop(key);
+        Ok(())
     }
 
     fn visit_key<V>(&self, id: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
