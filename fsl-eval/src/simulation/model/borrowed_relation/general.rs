@@ -1090,10 +1090,13 @@ impl BorrowedRelation<'_, '_> {
                     .filter(|_| self.root_limits == *eval.bounds().limits())
                     .filter(|_| matches!(traversal.distribution, Distribution::Stage { .. }))
                     .and_then(|plan| plan.position(rank).map(|position| (plan, position)));
-                let arguments = if let Some((_, position)) = packed {
-                    std::borrow::Cow::Borrowed(position.arguments.as_slice())
-                } else {
-                    std::borrow::Cow::Owned(action.arguments_at(rank, eval)?)
+                let ordinary_arguments = packed
+                    .is_none()
+                    .then(|| action.arguments_at(rank, eval))
+                    .transpose()?;
+                let arguments = match packed {
+                    Some((_, position)) => position.arguments.as_slice(),
+                    None => ordinary_arguments.as_deref().ok_or_else(|| stop(BROKEN))?,
                 };
                 let mut live_arguments = true;
                 for (_, value) in arguments.iter() {
@@ -1120,7 +1123,7 @@ impl BorrowedRelation<'_, '_> {
                     action,
                     frame: action.frame(self.root_limits == *eval.bounds().limits()),
                     rank,
-                    arguments: &arguments,
+                    arguments,
                     observations: &observations,
                 };
                 traversal.invocation(invocation, packed, &members, out, frame_arms, eval)?;
@@ -1128,7 +1131,7 @@ impl BorrowedRelation<'_, '_> {
                     preflight.event(
                         preflight::Event::CompleteGroup {
                             binding: rank,
-                            arguments: arguments.into_owned(),
+                            arguments: ordinary_arguments.ok_or_else(|| stop(BROKEN))?,
                         },
                         eval,
                     )?;
