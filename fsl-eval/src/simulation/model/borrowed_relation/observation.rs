@@ -12,13 +12,97 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::implements;
 
-use super::super::{contracts, state_document, walk, ClauseInfo, ModelSystem};
+use super::super::{
+    contracts, reference_bindings::ReferenceLiteralContext, state_document, walk, ClauseInfo,
+    ModelSystem, ReferenceBindings,
+};
 use super::{scratch::Scratch, stop, EvalContext, ExpansionFailure, PackedLayout, RowRef, BROKEN};
 use crate::simulation::runtime_contract::{
     Observation as PredicateObservation, RowLayout, RowLayoutError, RowLayoutErrorCode,
 };
 
 type RowWithOrigins<'a> = (RowRef<'a>, Option<&'a ReferenceOriginIndices>);
+
+impl ModelSystem<'_> {
+    // Source intake already resolved clause literals. Read the original checked
+    // package projection only when an exact row evaluator needs this clause.
+    #[implements("FR-1097-AC-10")]
+    fn exact_row_reference_bindings<'a>(
+        &'a self,
+        entry: &'a ClauseInfo,
+        ctx: &EvalContext<'_>,
+    ) -> Result<&'a ReferenceBindings, ExpansionFailure> {
+        if self.source_package().is_some() {
+            return Ok(&self.reference_bindings);
+        }
+        if let Some(bindings) = entry.row_reference_bindings.get() {
+            return Ok(bindings);
+        }
+        let owner = self.input().package_owner().ok_or_else(|| stop(BROKEN))?;
+        let mut literals = Vec::new();
+        let clause = owner
+            .package()
+            .project_state_clause_with_types(
+                &entry.identity,
+                &entry.name,
+                self.types,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|error| {
+                crate::value::selection_stop(&error)
+                    .map(ExpansionFailure::from_stop)
+                    .unwrap_or_else(|| stop(BROKEN))
+            })?;
+        crate::value::action_frame::package_literals_live(
+            &clause,
+            ctx.bounds(),
+            |object_type, identity| {
+                let mut bytes = Vec::new();
+                bytes
+                    .try_reserve_exact(identity.len())
+                    .map_err(|_| ExpansionFailure::allocation(identity.len()))?;
+                bytes.extend_from_slice(identity);
+                literals.try_reserve(1).map_err(|_| {
+                    ExpansionFailure::allocation(std::mem::size_of::<(
+                        filament_exact::EffectiveId,
+                        Vec<u8>,
+                    )>())
+                })?;
+                literals.push((object_type.clone(), bytes));
+                Ok(true)
+            },
+        )?;
+        let bindings = self
+            .reference_bindings
+            .with_literals(
+                literals,
+                Default::default(),
+                ReferenceLiteralContext {
+                    model: &self.model,
+                    types: self.types,
+                    populations: &self.populations,
+                    universes: &self.universes,
+                    initial: &self.initial_base,
+                },
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|failure| {
+                failure
+                    .stop_record()
+                    .map(walk::stopped)
+                    .unwrap_or_else(|| stop(BROKEN))
+            })?;
+        // Concurrent readers derive the same identities from this immutable
+        // admitted model. Only a successful derivation is retained.
+        let _ = entry.row_reference_bindings.set(bindings);
+        entry
+            .row_reference_bindings
+            .get()
+            .ok_or_else(|| stop(BROKEN))
+    }
+}
 
 pub(super) struct RowObservations<'a> {
     layout: &'a PackedLayout,
@@ -119,6 +203,10 @@ fn metadata(
 }
 
 impl<'a> RowObservations<'a> {
+    pub(super) fn predicate_rows(&self) -> (RowRef<'a>, RowRef<'a>) {
+        (self.parent, self.post.unwrap_or(self.parent))
+    }
+
     #[implements("FR-1097-AC-10")]
     pub(super) fn new(
         system: &ModelSystem<'_>,
@@ -340,6 +428,7 @@ impl<'a> RowObservations<'a> {
         let instant = system.input.state_clauses[entry.source_index].observation;
         let observations =
             self.clause_observations(system, entry, receiver, args, result, instant, ctx)?;
+        let reference_bindings = system.exact_row_reference_bindings(entry, ctx)?;
         let row_field =
             |pre, reference: &ObjectReference, field: &FieldRef, ctx: &EvalContext<'_>| {
                 let row = if pre || instant == Instant::Pre {
@@ -356,6 +445,7 @@ impl<'a> RowObservations<'a> {
                 &observations,
                 system.types,
                 &row_field,
+                reference_bindings,
                 ctx,
             ),
             None => crate::value::evaluate_package_clause_on_rows(
@@ -368,6 +458,7 @@ impl<'a> RowObservations<'a> {
                 &observations,
                 system.types,
                 &row_field,
+                reference_bindings,
                 ctx,
             ),
         }

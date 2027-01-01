@@ -122,7 +122,10 @@ impl From<Stop> for LettersRefusal {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
+            failure @ (crate::simulation::ExpansionFailure::Fault(_)
+            | crate::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Fault(failure.catalog_code())
+            }
         }
     }
 }

@@ -2079,7 +2079,7 @@ fn evaluate_state_clause_observed(
 ) -> Result<ClauseEvaluation, CallFailure> {
     let clause = state_clause(package, name, observations, types, ctx)?;
     run_state_clause(package, &clause, observations, ctx, limits, |frame, ctx| {
-        interpret_state_clause(frame, types, session, None, ctx)
+        interpret_state_clause(frame, types, session, None, None, ctx)
     })
 }
 
@@ -2089,12 +2089,20 @@ pub(crate) fn evaluate_package_clause_on_rows(
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     row_field: &super::RowFieldRead<'_>,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let clause = state_clause(package, name, observations, types, ctx)?;
     let session = ctx.session_limits();
     run_state_clause(package, &clause, observations, ctx, None, |frame, ctx| {
-        interpret_state_clause(frame, types, session, Some(row_field), ctx)
+        interpret_state_clause(
+            frame,
+            types,
+            session,
+            Some(row_field),
+            Some(reference_bindings),
+            ctx,
+        )
     })
 }
 
@@ -2212,6 +2220,7 @@ fn interpret_state_clause(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     session: SessionLimits,
     row_field: Option<&super::RowFieldRead<'_>>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(Evaluation, super::s6a::separation::Trail), CallFailure> {
     let BoundStateClause {
@@ -2226,7 +2235,7 @@ fn interpret_state_clause(
         reads,
         declarations,
     } = frame;
-    Machine::with_world(
+    let machine = Machine::with_world(
         World::BytesWithTypes { world, types },
         current,
         pre,
@@ -2239,13 +2248,18 @@ fn interpret_state_clause(
     .with_clock_declarations(declarations)
     .with_checked_population_bounds(Some(population_bounds))
     .with_reference_origins(reference_origins)
-    .with_trail(trail)
-    .run_traced(
-        ReaderNode::root(clause.projection()),
-        clause.projection().frame_slots(),
-        bindings,
-    )
-    .map_err(CallFailure::Fault)
+    .with_trail(trail);
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
+    machine
+        .run_traced(
+            ReaderNode::root(clause.projection()),
+            clause.projection().frame_slots(),
+            bindings,
+        )
+        .map_err(CallFailure::Fault)
 }
 
 /// FR-940: the state-graph predicate of `role` of the claim at `claim` on

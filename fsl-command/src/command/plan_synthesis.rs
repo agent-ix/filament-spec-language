@@ -1016,6 +1016,9 @@ fn source_failure(
             fsl_eval::simulation::ExpansionFailure::Fault(_) => {
                 return method_failure("ordinary native reservation unexpectedly denied");
             }
+            fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(failure) => {
+                return method_failure(&format!("native predicate provider failure {failure:?}"));
+            }
         },
         error => error,
     };

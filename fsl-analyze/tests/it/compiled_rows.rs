@@ -2,19 +2,23 @@
 //! Differential checks for independently specialized borrowed operations.
 
 use crate::route::TestRoot;
+use filament_checked::key::DeclarationKey;
+use filament_exact::ObjectReference;
 use fsl_bench::field_fixture::{fixture, Family, Variant};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     model::{
-        compiled_rows::{NativeCompiledRows, RowCoverage},
+        compiled_rows::RowCoverage,
+        predicate_kernel::{NativeCompiledPredicates, NativePredicateBatch},
         ModelSystem, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
     },
     runtime_contract::{ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink},
-    ExpansionFailure, NativeKernelCompileError, NativeKernelCompiler, NativeModelIr,
-    NativeParentOrdinal, NativeSuccessorKernel, TransitionSystem,
+    ExpansionFailure, NativeIrNodeIdentity, NativeIrUnsupported, NativeKernelCompileError,
+    NativeKernelCompiler, NativeModelIr, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
+    NativeSuccessorKernel, TransitionSystem,
 };
 use ix_trace_rs::trace;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -23,7 +27,6 @@ struct Executed {
     compiled: AtomicUsize,
     general: AtomicUsize,
     compiled_test: AtomicUsize,
-    general_test: AtomicUsize,
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for Executed {
@@ -44,12 +47,9 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for Executed {
         }
     }
     fn borrowed_predicate(&self, compiled: bool) {
-        let count = if compiled {
-            &self.compiled_test
-        } else {
-            &self.general_test
-        };
-        count.fetch_add(1, Ordering::Relaxed);
+        if compiled {
+            self.compiled_test.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -65,26 +65,48 @@ impl NativeKernelPreparationMeter for Meter {
 
 #[derive(PartialEq, Eq, Debug)]
 struct Write {
-    population: filament_checked::key::DeclarationKey,
-    object: filament_exact::ObjectReference,
-    field: filament_checked::key::DeclarationKey,
+    population: DeclarationKey,
+    object: ObjectReference,
+    field: DeclarationKey,
     value: u64,
 }
 
-struct Output<'a, 'b> {
-    ctx: &'a EvalContext<'b>,
-    edges: Vec<(Vec<u8>, Vec<u8>)>,
-    writes: Vec<Vec<Write>>,
-    positions: u128,
+#[derive(Debug, PartialEq, Eq)]
+struct RecordedStep {
+    operation: DeclarationKey,
+    receiver: Option<ObjectReference>,
+    argument_ranks: Vec<NativeRank>,
+    choice: NativeRank,
+    self_loop: bool,
+    transition: Vec<u8>,
+    post: Vec<u8>,
+    writes: Vec<Write>,
 }
-impl SuccessorSink for Output<'_, '_> {
+
+#[derive(Default)]
+struct Output {
+    steps: BTreeMap<NativeRowOrdinal, RecordedStep>,
+    attempts: BTreeSet<NativeRowOrdinal>,
+}
+
+impl Output {
+    fn into_edges(self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        self.steps
+            .into_values()
+            .map(|step| (step.transition, step.post))
+            .collect()
+    }
+}
+
+impl SuccessorSink for Output {
     type Error = ExpansionFailure;
 
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
+        eval: &mut EvalContext<'_>,
     ) -> Result<(), Self::Error> {
+        let self_loop = matches!(event, ExpansionEvent::EnabledSelfLoop(_));
         let occurrence = match event {
             ExpansionEvent::Disabled { occurrence } => occurrence,
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
@@ -111,28 +133,76 @@ impl SuccessorSink for Output<'_, '_> {
                     });
                     Ok(())
                 })?;
-                self.writes.push(writes);
-                self.edges.push((
-                    step.encode_transition(self.ctx).unwrap().to_vec(),
-                    step.post_state().bytes().to_vec(),
-                ));
+                self.steps.insert(
+                    step.occurrence().ordinal(),
+                    RecordedStep {
+                        operation: step.operation().clone(),
+                        receiver: step.receiver().cloned(),
+                        argument_ranks: step.argument_ranks().to_vec(),
+                        choice: step.choice(),
+                        self_loop,
+                        transition: step.encode_transition(eval).unwrap().to_vec(),
+                        post: step.post_state().bytes().to_vec(),
+                        writes,
+                    },
+                );
                 step.occurrence()
             }
             other => panic!("unexpected transition {other:?}"),
         };
-        assert_eq!(occurrence.ordinal().0, self.positions);
-        self.positions += 1;
+        assert!(self.attempts.insert(occurrence.ordinal()));
         Ok(())
     }
 }
 
-fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCoverage {
-    compare_with(model, states, mixed, |relation, _| {
+fn compare(model: fsl_bench::world::Model, states: usize) {
+    compare_with(model, states, false, |relation, _, _| {
         relation
             .compile(&mut Meter)
             .unwrap()
             .expect("compiled plan")
-    })
+    });
+}
+
+fn assert_all_actions_compiled(
+    relation: &fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
+    count: usize,
+) {
+    let sites = relation.prepared_actions().collect::<Vec<_>>();
+    assert_eq!(sites.len(), count);
+    for (operation, receiver, decline) in sites {
+        assert!(
+            decline.is_none(),
+            "{operation:?} on {receiver:?}: {decline:?}"
+        );
+    }
+}
+
+fn assert_commit_actions_compiled(
+    relation: &fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
+    model: &fsl_bench::world::Model,
+) {
+    let sites = relation.prepared_actions().collect::<Vec<_>>();
+    assert_eq!(sites.len(), model.operations.len());
+    for (operation, receiver, decline) in sites {
+        let name = operation.node.rsplit('/').next().unwrap();
+        let source = model
+            .operations
+            .iter()
+            .find(|source| source.name == name)
+            .unwrap();
+        if source.modifies.is_empty() {
+            let Some((NativeIrUnsupported::NoActionFrame, locus)) = decline else {
+                panic!("the frame-free operation {operation:?} must use exact evaluation");
+            };
+            assert_eq!(&locus.declaration, operation);
+        } else {
+            assert!(
+                decline.is_none(),
+                "{operation:?} on {receiver:?}: {decline:?}"
+            );
+        }
+    }
 }
 
 fn compare_with(
@@ -142,13 +212,13 @@ fn compare_with(
     prepare: impl FnOnce(
         &mut fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
         &EvalContext<'_>,
+        &fsl_bench::world::Model,
     ) -> RowCoverage,
 ) -> RowCoverage {
     let world = fsl_bench::world::World::build_with_context(&model, &fsl_cst::ParserContext::new())
         .unwrap();
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let keys = root.exec();
     let observed = Arc::new(Executed::default());
     let mut request = world.simulation();
     request.input = request
@@ -161,9 +231,9 @@ fn compare_with(
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
-    let coverage = prepare(&mut relation, &ctx);
+    let coverage = prepare(&mut relation, &ctx, &model);
     let general = system
-        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .interpreted_borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
     assert_eq!(observed.compiled.load(Ordering::Relaxed), 0);
@@ -177,12 +247,7 @@ fn compare_with(
             continue;
         }
         let oracle = system.successors(&parent, &mut ctx).unwrap();
-        let mut output = Output {
-            ctx: &keys,
-            edges: vec![],
-            writes: vec![],
-            positions: 0,
-        };
+        let mut output = Output::default();
         packed
             .with_row_view(|row| {
                 let context = relation
@@ -195,49 +260,45 @@ fn compare_with(
                         Ok(())
                     })
                     .unwrap();
-                relation
+                let summary = relation
                     .expand(row, &context, &mut ctx, &mut scratch, &mut output)
                     .unwrap();
                 assert_eq!(
                     relation.holds(row, &mut ctx).unwrap(),
                     oracle.findings.is_empty()
                 );
-                assert_eq!(choices.len(), output.edges.len());
-                for (choice, edge) in choices.into_iter().zip(&output.edges) {
-                    let mut selected = Output {
-                        ctx: &keys,
-                        edges: vec![],
-                        writes: vec![],
-                        positions: choice.occurrence().ordinal().0,
-                    };
+                assert_eq!(choices.len(), output.steps.len());
+                for choice in choices {
+                    let ordinal = choice.occurrence().ordinal();
+                    let mut selected = Output::default();
                     relation
                         .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut selected)
                         .unwrap();
-                    assert_eq!(selected.edges.as_slice(), std::slice::from_ref(edge));
+                    assert_eq!(selected.attempts, BTreeSet::from([ordinal]));
+                    assert_eq!(selected.steps.len(), 1);
+                    assert_eq!(selected.steps[&ordinal], output.steps[&ordinal]);
                 }
                 if mixed && seen.len() == 1 {
                     assert!(observed.general.load(Ordering::Relaxed) > 0);
-                    assert!(observed.general_test.load(Ordering::Relaxed) > 0);
+                    assert!(observed.compiled.load(Ordering::Relaxed) > 0);
                 }
-                let mut reference = Output {
-                    ctx: &keys,
-                    edges: vec![],
-                    writes: vec![],
-                    positions: 0,
-                };
+                let mut reference = Output::default();
                 let context = general
                     .context(NativeParentOrdinal(seen.len() as u128), row)
                     .unwrap();
-                general
-                    .expand(row, &context, &mut ctx, &mut scratch, &mut reference)
-                    .unwrap();
-                assert_eq!(output.edges, reference.edges);
-                assert_eq!(output.writes, reference.writes);
+                assert_eq!(
+                    general
+                        .expand(row, &context, &mut ctx, &mut scratch, &mut reference)
+                        .unwrap(),
+                    summary
+                );
+                assert_eq!(output.attempts, reference.attempts);
+                assert_eq!(output.steps, reference.steps);
                 if model.operations.len() == 1 {
-                    for writes in &output.writes {
+                    for step in output.steps.values() {
                         let fields = &model.operations[0].modifies;
-                        assert_eq!(writes.len(), fields.len());
-                        for (write, name) in writes.iter().zip(fields) {
+                        assert_eq!(step.writes.len(), fields.len());
+                        for (write, name) in step.writes.iter().zip(fields) {
                             assert_eq!(write.field, world.key(&format!("{}/{name}", model.object)));
                         }
                     }
@@ -254,8 +315,9 @@ fn compare_with(
             pending.push_back(state);
         }
         expected.sort();
-        output.edges.sort();
-        assert_eq!(output.edges, expected);
+        let mut actual = output.into_edges();
+        actual.sort();
+        assert_eq!(actual, expected);
     }
     assert_eq!(seen.len(), states);
     assert!(observed.compiled.load(Ordering::Relaxed) > 0);
@@ -265,11 +327,12 @@ fn compare_with(
 
 #[test]
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
-fn commit_compiles_every_operation_and_the_property() {
+fn commit_compiles_every_write_operation_and_the_property() {
     let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
-    let operations = source.operations.len();
-    let coverage = compare(source, 18, false);
-    assert_eq!(coverage.writes, operations);
+    let coverage = compare_with(source, 18, false, |relation, _, model| {
+        assert_commit_actions_compiled(relation, model);
+        relation.compile(&mut Meter).unwrap().unwrap()
+    });
     assert!(coverage.predicates > 0);
 }
 
@@ -283,8 +346,8 @@ fn engine_preparation_preserves_code_limit_and_executes_compiled_commit() {
     use fsl_foundation::stop_record::{StopCause, StopUnit};
 
     let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
-    let operations = source.operations.len();
-    let coverage = compare_with(source, 18, false, |relation, ctx| {
+    let coverage = compare_with(source, 18, false, |relation, ctx, model| {
+        assert_commit_actions_compiled(relation, model);
         let failure = prepare_borrowed_relation_for_test(
             relation,
             NativePreparationLimits { code_bytes: 0 },
@@ -307,7 +370,6 @@ fn engine_preparation_preserves_code_limit_and_executes_compiled_commit() {
             .unwrap()
             .expect("injected compiler must specialize Commit")
     });
-    assert_eq!(coverage.writes, operations);
     assert!(coverage.predicates > 0);
 }
 
@@ -317,23 +379,36 @@ fn a_residual_operation_does_not_displace_the_compiled_assignment() {
     let mut source = fsl_bench::mc::ring(1, 3, false, "");
     source.operations.push(fsl_bench::world::Operation {
         name: "choose".into(),
-        modifies: vec!["v".into()],
+        modifies: vec![],
         parameters: vec![],
     });
     source.body = concat!(
         "pre Closed using v on M::Cell::step { self.v = 0 }\n",
         "post Advance using v on M::Cell::step { self.v = 1 }\n",
-        "post Change using v on M::Cell::choose { self.v != pre(self.v) }\n",
+        "post Change using v on M::Cell::choose {\n",
+        "  if pre(self.v) = 0 then true else false\n",
+        "}\n",
         "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
     )
     .into();
-    assert_eq!(
-        compare(source, 3, false),
-        RowCoverage {
-            writes: 1,
-            predicates: 3
-        }
-    );
+    compare_with(source, 2, true, |relation, _, _| {
+        let mut sites = relation.prepared_actions().collect::<Vec<_>>();
+        sites.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        let [(choose, receiver, Some((NativeIrUnsupported::NoActionFrame, locus))), (step, same, None)] =
+            sites.as_slice()
+        else {
+            panic!("expected one frame-free operation and one compiled sibling: {sites:?}");
+        };
+        assert!(choose.node.ends_with("/choose"));
+        assert!(step.node.ends_with("/step"));
+        assert_eq!(receiver, same);
+        assert_eq!(&locus.declaration, *choose);
+        assert_eq!(
+            locus.node,
+            NativeIrNodeIdentity::Declaration((*choose).clone())
+        );
+        relation.compile(&mut Meter).unwrap().unwrap()
+    });
 }
 
 #[derive(Debug)]
@@ -349,23 +424,35 @@ impl NativeKernelCompiler for Rebound {
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
         panic!("borrowed preparation must not compile the whole-model provider")
     }
-    fn compile_borrowed(
+    fn compile_predicates(
         &self,
-        model: Arc<NativeModelIr>,
+        batch: Arc<NativePredicateBatch>,
         meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Option<NativeCompiledRows>, NativeKernelCompileError> {
+    ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
         match self {
-            Self::Foreign => {
-                fsl_jit::NativeModelCompiler.compile_borrowed(Arc::new((*model).clone()), meter)
-            }
+            Self::Foreign => fsl_jit::NativeModelCompiler.compile_predicates(
+                Arc::new(NativePredicateBatch {
+                    model: batch.model.clone(),
+                    sites: batch.sites.clone(),
+                }),
+                meter,
+            ),
             Self::Swapped => {
                 let mut rows = fsl_jit::NativeModelCompiler
-                    .compile_borrowed(model, meter)?
+                    .compile_predicates(batch, meter)?
                     .unwrap();
-                std::mem::swap(
-                    &mut rows.invariants[0][0],
-                    &mut rows.actions[0][0].guards[0],
+                let mut compiled = rows
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, entry)| entry.map(|_| position));
+                let invariant = compiled.next().expect("compiled invariant site");
+                let guard = compiled.next().expect("compiled guard site");
+                assert_ne!(
+                    rows.batch.sites[invariant].phase,
+                    rows.batch.sites[guard].phase
                 );
+                rows.entries.swap(invariant, guard);
                 Ok(Some(rows))
             }
         }
@@ -373,7 +460,7 @@ impl NativeKernelCompiler for Rebound {
 }
 
 #[test]
-#[trace("FR-1097-AC-9")]
+#[trace("FR-1097-AC-10")]
 fn a_structurally_equal_allocation_cannot_replace_the_checked_owner() {
     rejected_binding(
         fixture(Family::TwoPhaseCommit, 2, Variant::Split),
@@ -420,13 +507,7 @@ fn compiled_ring_filters_each_frame_against_its_own_receiver() {
         false,
         "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
     );
-    assert_eq!(
-        compare(source, 9, false),
-        RowCoverage {
-            writes: 0,
-            predicates: 4
-        }
-    );
+    compare(source, 9);
 }
 
 #[test]
@@ -447,30 +528,22 @@ fn one_interpreted_guard_does_not_displace_the_other_or_the_write() {
         "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
     )
     .into();
-    assert_eq!(
-        compare(source, 3, true),
-        RowCoverage {
-            writes: 1,
-            predicates: 2
-        }
-    );
+    compare(source, 3);
 }
 
 #[test]
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
 fn mutex_and_hanoi_specialize_multiwrite_and_residual_guards() {
     let mutex = fixture(Family::Mutex, 2, Variant::Split);
-    let count = mutex.operations.len();
-    assert_eq!(compare(mutex, 8, false).writes, count);
+    compare(mutex, 8);
     let hanoi = fixture(Family::Hanoi, 2, Variant::Split);
-    let coverage = compare(hanoi, 9, false);
-    assert!(coverage.writes > 0 && coverage.predicates > 1);
+    compare(hanoi, 9);
 }
 
 #[test]
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
-fn commit_twelve_has_layout_and_conversions_not_an_absent_ir() {
-    use fsl_eval::simulation::NativeExpression;
+fn commit_twelve_exports_layout_and_prepares_checked_conversions() {
+    use fsl_eval::simulation::{NativeExpression, NativeObservation};
     let source = fixture(Family::TwoPhaseCommit, 12, Variant::Split);
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
@@ -488,35 +561,48 @@ fn commit_twelve_has_layout_and_conversions_not_an_absent_ir() {
         .expect("checked Commit layout");
     assert_eq!(ir.layout.objects.len(), 1);
     assert!(ir.layout.bit_len <= 64);
-    let coercions = ir
+    let invariant_coercion = ir
         .invariants
         .iter()
         .flat_map(|c| &c.nodes)
-        .filter(|n| matches!(n.expression, NativeExpression::Coerce { .. }))
-        .count();
-    let wrapped = ir
-        .operations
-        .iter()
-        .flat_map(|op| &op.postconditions)
-        .flat_map(|c| &c.nodes)
-        .filter(|n| {
-            matches!(
-                n.expression,
-                NativeExpression::Coerce { .. } | NativeExpression::IntegerIdentity(_)
-            )
-        })
-        .count();
+        .any(|n| matches!(n.expression, NativeExpression::Coerce { .. }));
+    let converted_post_assignment =
+        ir.operations
+            .iter()
+            .flat_map(|op| &op.postconditions)
+            .any(|clause| {
+                clause.nodes.iter().any(|node| {
+                    let NativeExpression::Equal(left, right) = node.expression else {
+                        return false;
+                    };
+                    [(left, right), (right, left)]
+                        .iter()
+                        .any(|&(target, source)| {
+                            matches!(
+                                clause.nodes[target].expression,
+                                NativeExpression::Field {
+                                    observation: NativeObservation::Post,
+                                    ..
+                                }
+                            ) && matches!(
+                                clause.nodes[source].expression,
+                                NativeExpression::Coerce { .. }
+                                    | NativeExpression::IntegerIdentity(_)
+                            )
+                        })
+                })
+            });
     assert!(
-        coercions + wrapped > 0,
-        "the historical profile rejected conversions"
+        invariant_coercion || converted_post_assignment,
+        "checked Commit must exercise an invariant coercion or converted post assignment"
     );
     let initial = system.initial_states(&ctx).unwrap()[0].clone();
     let mut relation = system
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
+    assert_commit_actions_compiled(&relation, &source);
     let coverage = relation.compile(&mut Meter).unwrap().unwrap();
-    assert_eq!(coverage.writes, source.operations.len());
     assert!(coverage.predicates > 0);
 }
 
@@ -556,11 +642,7 @@ fn a_declined_table_allocation_leaves_the_interpreter_installed() {
         relation.compile(&mut refusal),
         Err(NativeKernelCompileError::PreparationStopped)
     );
-    assert!(
-        refusal.bytes
-            >= (std::mem::size_of::<fsl_eval::simulation::model::compiled_rows::RowAction>()
-                * source.operations.len()) as u64
-    );
+    assert!(refusal.bytes > 0);
     assert!(relation
         .root()
         .with_row_view(|row| relation.holds(row, &mut ctx))
@@ -587,7 +669,10 @@ fn ordered_effects_include_unchanged_fields_in_small_and_spilled_frames() {
             updates.join(" and ")
         );
         // First step changes only v. At the second state every write is a no-op.
-        assert_eq!(compare(source, 2, false).writes, 1);
+        compare_with(source, 2, false, |relation, _, _| {
+            assert_all_actions_compiled(relation, 1);
+            relation.compile(&mut Meter).unwrap().unwrap()
+        });
     }
 }
 
@@ -617,19 +702,19 @@ fn singleton_effect_at_word_end_is_an_unchanged_write() {
         .unwrap();
     let field = ir.layout.objects[0].variants[0].fields.last().unwrap();
     assert_eq!((field.bit_offset, field.bit_width), (64, 0));
-    let coverage = compare(source, 1, false);
-    assert_eq!(coverage.writes, 0);
-    assert!(coverage.predicates >= 2);
+    compare(source, 1);
 }
 
 #[test]
 #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
-fn rejected_residual_never_publishes_an_oversized_value() {
-    // All three candidate ranks fail at zero. Rank two exceeds the tight
-    // limit, so any attempt to publish it before testing is observable.
+fn prepared_assignment_never_publishes_a_value_outside_ordinary_limits() {
+    use fsl_foundation::stop_record::StopCause;
+
     let mut source = fsl_bench::mc::ring(1, 3, false, "");
     source.body = concat!(
-        "post Step using v on M::Cell::step { self.v < pre(self.v) }\n",
+        "post Step using v on M::Cell::step {\n",
+        "  (pre(self.v) = 0 and self.v = 2) or (pre(self.v) = 1 and self.v = 2)\n",
+        "}\n",
         "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
     )
     .into();
@@ -651,16 +736,11 @@ fn rejected_residual_never_publishes_an_oversized_value() {
         .unwrap()
         .unwrap();
     let general = system
-        .borrowed_relation(initial, "TypeSafety", &mut ctx)
+        .interpreted_borrowed_relation(initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
-    assert_eq!(
-        compiled.compile(&mut Meter).unwrap().unwrap(),
-        RowCoverage {
-            writes: 0,
-            predicates: 2
-        }
-    );
+    compiled.compile(&mut Meter).unwrap().unwrap();
+    assert_all_actions_compiled(&compiled, 1);
     let tight = TestRoot::with_limits(
         filament_exact::ValueLimits {
             integer_bits: 1,
@@ -674,36 +754,32 @@ fn rejected_residual_never_publishes_an_oversized_value() {
             .root()
             .with_row_view(|row| {
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
-                let mut choices = 0;
-                relation
-                    .visit_choices(&context, &mut eval, |_, _| {
-                        choices += 1;
-                        Ok(())
-                    })
-                    .unwrap();
-                let mut output = Output {
-                    ctx: &ctx,
-                    edges: vec![],
-                    writes: vec![],
-                    positions: 0,
-                };
-                relation
-                    .expand(
-                        row,
-                        &context,
-                        &mut eval,
-                        &mut ExpansionScratch::new(&mut []),
-                        &mut output,
-                    )
-                    .unwrap();
-                assert_eq!((choices, output.edges.len(), output.positions), (0, 0, 3));
-                output.edges
+                let mut output = Output::default();
+                let result = relation.expand(
+                    row,
+                    &context,
+                    &mut eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut output,
+                );
+                (result, output)
             })
             .unwrap()
     };
-    let expected = exercise(&general, tight.exec());
-    assert_eq!(exercise(&compiled, tight.exec()), expected);
-    assert_eq!(observed.compiled_test.load(Ordering::Relaxed), 0);
-    assert_eq!(exercise(&compiled, root.exec()), expected);
-    assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
+    for relation in [&compiled, &general] {
+        let (result, output) = exercise(relation, tight.exec());
+        assert!(
+            matches!(result, Err(ExpansionFailure::Stopped(stop)) if stop.cause == StopCause::ValueLimit)
+        );
+        assert!(output.steps.is_empty());
+    }
+    let (_, expected) = exercise(&general, root.exec());
+    let (result, actual) = exercise(&compiled, root.exec());
+    assert!(result.unwrap().enabled);
+    assert_eq!(actual.steps, expected.steps);
+    assert_eq!(actual.steps.len(), 1);
+    let step = actual.steps.values().next().unwrap();
+    assert_eq!(step.writes.len(), 1);
+    assert_eq!(step.writes[0].value, 2);
+    assert!(observed.compiled.load(Ordering::Relaxed) > 0);
 }

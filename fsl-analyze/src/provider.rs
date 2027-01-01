@@ -4227,8 +4227,9 @@ pub(crate) fn settle_items(
                                 location: None,
                             }
                         }
-                        fsl_eval::simulation::ExpansionFailure::Fault(code) => {
-                            Refusal::Failed(*code)
+                        fsl_eval::simulation::ExpansionFailure::Fault(_)
+                        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+                            Refusal::Failed(failure.catalog_code())
                         }
                         fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
                             Refusal::Incomplete(crate::analyze::stop_cause(record))

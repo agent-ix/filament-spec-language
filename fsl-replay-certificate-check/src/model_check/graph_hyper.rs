@@ -1411,7 +1411,8 @@ fn graph_halt_result(
             fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
                 unreachable!("handled above")
             }
-            fsl_eval::simulation::ExpansionFailure::Fault(_) => None,
+            fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => None,
         },
         HyperProductHalt::Stopped(stop) => return Err(ReplayRefusal::Stopped(Box::new(stop))),
         HyperProductHalt::Cancelled(cause) => {

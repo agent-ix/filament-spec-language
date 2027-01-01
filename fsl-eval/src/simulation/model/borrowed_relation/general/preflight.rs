@@ -23,7 +23,6 @@ struct StagedFinding {
 }
 
 pub(super) enum Event {
-    Rejected(ActionOccurrence, Option<Arc<ClauseOutcome>>),
     Enabled(TicketArc<StagedStep>),
     CompleteGroup {
         binding: u128,
@@ -135,7 +134,6 @@ impl Preflight {
                         prepared: Some(step),
                     });
                 }
-                Event::Rejected(..) => {}
                 Event::CompleteGroup { binding, arguments } => {
                     let action = prepared.action_at(binding)?;
                     visit(
@@ -152,29 +150,6 @@ impl Preflight {
             }
         }
         Ok(())
-    }
-
-    pub(super) fn publish<S: SuccessorSink>(
-        mut self,
-        relation: &BorrowedRelation<'_, '_>,
-        parent: RowRef<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        sink: &mut S,
-    ) -> Result<bool, S::Error> {
-        let finding = self.publish_findings(eval, sink)?;
-        for (event, _lease) in self.events {
-            match event {
-                Event::Rejected(occurrence, reason) => {
-                    observe_rejection(occurrence, reason.as_deref(), eval, sink)?
-                }
-                Event::Enabled(step) => {
-                    StagedStep::publish(&step, relation, parent, context, eval, sink)?
-                }
-                Event::CompleteGroup { .. } => {}
-            }
-        }
-        Ok(finding)
     }
 
     pub(super) fn publish_findings<S: SuccessorSink>(
@@ -335,11 +310,7 @@ impl StagedStep {
         sink: &mut S,
     ) -> Result<(), S::Error> {
         let step = &**staged;
-        let action = relation
-            .general
-            .as_ref()
-            .ok_or_else(|| stop(BROKEN))?
-            .action_at(step.binding)?;
+        let action = relation.general.action_at(step.binding)?;
         let post_state = step
             .post
             .as_ref()
@@ -517,12 +488,10 @@ mod tests {
         let check = |system: ModelSystem<'_>| {
             let root = initial(&system);
             crate::simulation::test_route::with_ctx(|ctx| {
-                let mut relation = system
-                    .borrowed_relation(&root, "Live", ctx)
+                let relation = system
+                    .interpreted_borrowed_relation(&root, "Live", ctx)
                     .unwrap()
                     .unwrap();
-                relation.prepare_general_for_test("Live", ctx).unwrap();
-                assert!(relation.uses_general_for_test());
                 let row = relation.root().row_view().unwrap();
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let at = StepAt {
@@ -750,19 +719,13 @@ mod tests {
                 }
 
                 for lower in [false, true] {
-                    let mut relation = if lower {
-                        system.borrowed_relation_with_lowered_actions(&root, "Live", ctx)
-                    } else {
+                    let relation = if lower {
                         system.borrowed_relation(&root, "Live", ctx)
+                    } else {
+                        system.interpreted_borrowed_relation(&root, "Live", ctx)
                     }
                     .expect("relation")
                     .expect("admitted row");
-                    if !lower {
-                        relation
-                            .prepare_general_for_test("Live", ctx)
-                            .expect("general producer");
-                    }
-                    assert!(relation.uses_general_for_test());
                     let row = relation.root().row_view().expect("root view");
                     let context = relation
                         .context(NativeParentOrdinal(0), row)

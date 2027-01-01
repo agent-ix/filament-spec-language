@@ -23,7 +23,6 @@ mod analyze_state_graph_cli;
 mod analyze_tp3_package;
 mod analyze_wire;
 mod clause_item;
-mod compiled_rows;
 mod closure_certificate;
 #[allow(
     dead_code,

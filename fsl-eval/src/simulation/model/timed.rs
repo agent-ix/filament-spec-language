@@ -4901,7 +4901,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 }
                 .into()
             }
-            ExpansionFailure::Fault(_) => fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+            ExpansionFailure::Fault(_)
+            | ExpansionFailure::NativePredicateProvider(_) => fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
                 "nested clock layout".to_owned(),
             )
             .into(),

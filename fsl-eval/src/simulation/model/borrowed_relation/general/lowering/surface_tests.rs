@@ -157,7 +157,7 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let admitted = relation
@@ -401,7 +401,7 @@ fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();
@@ -451,6 +451,31 @@ fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
                 assert!(sink.copies.is_empty());
             }
             assert_eq!(sink.results, [0x8000_0000_0000_0000]);
+            if !expect_copy {
+                use crate::simulation::test_route;
+                use filament_exact::{Bounds, Cancel, ValueLimits};
+
+                let bounds = Bounds::new(
+                    ValueLimits {
+                        integer_bits: 128,
+                        ..test_route::limits()
+                    },
+                    Cancel::new(),
+                );
+                let mut tighter = test_route::root(&bounds);
+                let mut sink = FloatSink::default();
+                let summary = relation
+                    .expand(
+                        row,
+                        &context,
+                        &mut tighter,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                assert!(summary.enabled && !summary.finding);
+                assert_eq!(sink.results, [0x8000_0000_0000_0000]);
+            }
         });
     };
     check(build_fixture(&model).system(), true);
@@ -494,7 +519,7 @@ fn lowered_action_refuses_an_unbounded_write_at_its_checked_declaration() {
     let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
-            let refused = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            let refused = system.borrowed_relation(&root, "Live", eval);
             let Err(NativeIrExportError::Unsupported {
                 kind: NativeIrUnsupported::RequiresExplicitBound,
                 locus,
@@ -605,7 +630,7 @@ fn lowered_action_enumerates_bounded_map_fields_in_the_same_packed_sink() {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();
@@ -714,7 +739,7 @@ fn lowered_action_windows_preserve_adjacent_fanout_and_route_local_cancellation(
         let root = initial(&system);
         let relation = crate::simulation::test_route::with_ctx(|eval| {
             system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap()
         });
@@ -854,7 +879,7 @@ fn lowered_action_executes_a_compiled_simultaneous_assignment_across_post_clause
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();
@@ -1051,7 +1076,7 @@ fn lowered_action_keeps_leading_undefined_and_overflow_before_frame_guards() {
                 expected_edges.sort();
 
                 let relation = system
-                    .borrowed_relation_with_lowered_actions(&initial, "Live", eval)
+                    .borrowed_relation(&initial, "Live", eval)
                     .unwrap()
                     .unwrap();
                 let row = relation.root().row_view().unwrap();
@@ -1337,7 +1362,7 @@ fn compare_recorded_graph(system: ModelSystem<'_>) -> RecordedGraph {
     let initial = initial(&system);
     crate::simulation::test_route::with_ctx(|eval| {
         let relation = system
-            .borrowed_relation_with_lowered_actions(&initial, "Live", eval)
+            .borrowed_relation(&initial, "Live", eval)
             .unwrap()
             .unwrap();
         let admitted = relation
@@ -1504,7 +1529,7 @@ fn lowered_action_keeps_a_producer_generated_map_reference_live_on_a_retained_pa
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();
@@ -1644,7 +1669,7 @@ fn lowered_action_executes_a_compiled_enum_rank_in_source_and_package() {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();
@@ -1698,7 +1723,7 @@ fn lowered_action_refuses_an_unsolved_binary32_write_before_expansion() {
     let check = |system: ModelSystem<'_>| {
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
-            let result = system.borrowed_relation_with_lowered_actions(&root, "Live", eval);
+            let result = system.borrowed_relation(&root, "Live", eval);
             let Err(NativeIrExportError::Unsupported {
                 kind: NativeIrUnsupported::Binary32,
                 locus,
@@ -1818,7 +1843,7 @@ fn lowered_action_replays_a_live_choice_beyond_usize_after_an_inactive_wide_rece
         let root = initial(&system);
         crate::simulation::test_route::with_ctx(|eval| {
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();
@@ -1909,13 +1934,13 @@ fn lowered_action_admits_only_live_nested_reference_arguments() {
         crate::simulation::test_route::with_ctx(|eval| {
             assert!(
                 system
-                    .borrowed_relation(&root, "Live", eval)
+                    .interpreted_borrowed_relation(&root, "Live", eval)
                     .unwrap()
                     .is_none(),
-                "ordinary C3 must keep declining the unsupported composite argument shape"
+                "interpreted C3 must decline the unsupported composite argument shape"
             );
             let relation = system
-                .borrowed_relation_with_lowered_actions(&root, "Live", eval)
+                .borrowed_relation(&root, "Live", eval)
                 .unwrap()
                 .unwrap();
             let row = relation.root().row_view().unwrap();

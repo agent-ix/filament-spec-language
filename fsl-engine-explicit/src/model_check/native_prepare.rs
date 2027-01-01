@@ -162,21 +162,17 @@ pub(super) fn prepare(
     meter: &mut PreparationMeter<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
-    let Some(probe) = system.input().native_probe() else {
-        return select(request, system, meter, ctx);
-    };
+    let probe = system.input().native_probe();
     let before = (meter.visits, meter.bytes);
-    probe.preparing();
-    let result = select(request, system, meter, ctx);
+    if let Some(probe) = probe {
+        probe.preparing();
+    }
+    let mut reason = ReferenceReason::NoLayout;
+    let result = select(request, system, meter, ctx, &mut reason);
+    let Some(probe) = probe else { return result };
     let reason = match &result {
         Ok(NativePreparationRoute::Native) => "native",
-        Ok(NativePreparationRoute::Reference) if !eligible(request, system) => "excluded-request",
-        Ok(NativePreparationRoute::Reference)
-            if system.input().native_kernel_compiler().is_none() =>
-        {
-            "no-compiler"
-        }
-        Ok(NativePreparationRoute::Reference) => "no-layout",
+        Ok(NativePreparationRoute::Reference) => reason.as_str(),
         Ok(NativePreparationRoute::Unsupported { kind, locus }) => {
             probe.prepared(
                 &format!("unsupported {kind:?} at {locus:?}"),
@@ -191,16 +187,42 @@ pub(super) fn prepare(
     result
 }
 
+#[derive(Clone, Copy)]
+enum ReferenceReason {
+    ExcludedRequest,
+    NoCompiler,
+    NoLayout,
+    RelationProfile,
+}
+
+impl ReferenceReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::ExcludedRequest => "excluded-request",
+            Self::NoCompiler => "no-compiler",
+            Self::NoLayout => "no-layout",
+            Self::RelationProfile => "relation-profile",
+        }
+    }
+}
+
 fn select(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
     ctx: &EvalContext<'_>,
+    reason: &mut ReferenceReason,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
-    if !eligible(request, system) || system.input().native_kernel_compiler().is_none() {
+    if !eligible(request, system) {
+        *reason = ReferenceReason::ExcludedRequest;
+        return Ok(NativePreparationRoute::Reference);
+    }
+    if system.input().native_kernel_compiler().is_none() {
+        *reason = ReferenceReason::NoCompiler;
         return Ok(NativePreparationRoute::Reference);
     }
     match system.prepare_native_successors_with_profile(ctx, meter, |ir| {
+        *reason = ReferenceReason::RelationProfile;
         supports_narrow_safety_profile(ir, request, system)
     }) {
         Ok(true) => Ok(NativePreparationRoute::Native),

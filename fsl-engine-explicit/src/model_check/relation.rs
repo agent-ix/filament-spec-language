@@ -123,7 +123,9 @@ impl From<Stop> for Fail {
     fn from(stop: Stop) -> Self {
         match ExpansionFailure::from_stop(stop) {
             ExpansionFailure::Stopped(record) => Self::Stop(record),
-            ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+            ExpansionFailure::Allocation { .. }
+            | ExpansionFailure::Fault(_)
+            | ExpansionFailure::NativePredicateProvider(_) => {
                 Self::Fault(InternalFault::new("S6a", "relation-stop-is-a-stop"))
             }
         }
@@ -147,7 +149,9 @@ impl Fail {
     fn expansion(stop: ExpansionFailure, invariant: &'static str) -> Self {
         match stop {
             ExpansionFailure::Stopped(record) => Self::Stop(record),
-            ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+            ExpansionFailure::Allocation { .. }
+            | ExpansionFailure::Fault(_)
+            | ExpansionFailure::NativePredicateProvider(_) => {
                 Self::Fault(InternalFault::new("S6a", invariant))
             }
         }

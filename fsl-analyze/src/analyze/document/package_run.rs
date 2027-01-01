@@ -2450,7 +2450,10 @@ fn expansion_failure(failure: fsl_eval::simulation::ExpansionFailure) -> Analyze
                 },
             ))
         }
-        fsl_eval::simulation::ExpansionFailure::Fault(_) => AnalyzeDocumentError::Fault,
+        fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+            AnalyzeDocumentError::Fault
+        }
     }
 }
 

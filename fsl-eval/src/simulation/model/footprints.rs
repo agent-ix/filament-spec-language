@@ -92,7 +92,9 @@ impl From<Stop> for FootprintError {
             ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            ExpansionFailure::Fault(code) => Self::Fault(code),
+            failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Fault(failure.catalog_code())
+            }
         }
     }
 }

@@ -1729,7 +1729,7 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> 
         ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. } => {
             StepVerdict::NativeConstruction(stop)
         }
-        ExpansionFailure::Fault(_) => refinement_step("system-invariant"),
+        ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => refinement_step("system-invariant"),
     }
 }
 
@@ -1756,7 +1756,7 @@ fn evaluation_verdict(
         ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. } => {
             stop_verdict(system, stop)
         }
-        ExpansionFailure::Fault(_) => refinement_step(invariant),
+        ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => refinement_step(invariant),
     }
 }
 

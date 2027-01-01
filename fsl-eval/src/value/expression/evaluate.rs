@@ -5272,7 +5272,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 } else {
                     reference
                 };
-                let objects = self.objects_for(node)?;
+                let (objects, anchor) = self.object_observation_for(node)?;
                 // A replay's references are unresolved: there is no object to
                 // read, so the read completes no value.
                 if objects.references_are_unresolved() && !objects.objects().contains(&reference) {
@@ -5307,10 +5307,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         self.ctx,
                     )
                     .map(|(value, witnessed)| (AttributeValue::Borrowed(value), witnessed))?,
-                    None => self.admitted_slot(objects, &reference, field)?,
+                    None => self.admitted_slot(objects, anchor, &reference, field)?,
                 };
                 #[cfg(not(feature = "test-support"))]
-                let (slot, witnessed) = self.admitted_slot(objects, &reference, field)?;
+                let (slot, witnessed) = self.admitted_slot(objects, anchor, &reference, field)?;
                 self.log_field_read(node, objects, &reference, field)?;
                 // A model read is an application, located by its own row
                 // on the reader path (FR-390).
@@ -6227,6 +6227,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// `select_anchor` above already documents for the population-read
     /// case (SR-750 FND-013).
     fn objects_for(&self, node: N) -> Result<&'a ObjectEnvironment, Halt> {
+        self.object_observation_for(node).map(|(objects, _)| objects)
+    }
+
+    // Borrowed pre- and post-rows may share the same membership metadata.
+    // Carry the checked observation phase independently of that allocation.
+    #[implements("FR-1097-AC-10")]
+    fn object_observation_for(&self, node: N) -> Result<(&'a ObjectEnvironment, Anchor), Halt> {
         if let Some(components) = &self.components {
             if let Some((location, component)) = node.location().and_then(|location| {
                 components
@@ -6243,6 +6250,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         return pre_environments
                             .get(*component)
                             .cloned()
+                            .map(|objects| (objects, Anchor::Pre))
                             .ok_or_else(|| invariant("component-pre-environment-resolved"));
                     }
                 }
@@ -6250,6 +6258,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     .environments
                     .get(*component)
                     .cloned()
+                    .map(|objects| (objects, Anchor::Post))
                     .ok_or_else(|| invariant("component-environment-resolved"));
             }
         }
@@ -6258,19 +6267,21 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         // dispatched query that `pre(...)` calls, whose locations the clause's
         // `reads` does not list.
         if let (Some(_), Anchor::Pre, Some(pre)) = (self.reads, self.anchor, self.pre_objects) {
-            return Ok(pre);
+            return Ok((pre, Anchor::Pre));
         }
         if self.read_is_pre(node)? {
-            self.pre_objects.ok_or_else(|| {
-                Halt::Family(FamilyResult::Refused(Box::new(
-                    ProtocolClauseSnapshot::WrongAnchor {
-                        required: "pre",
-                        supplied: "post",
-                    },
-                )))
-            })
+            self.pre_objects
+                .map(|objects| (objects, Anchor::Pre))
+                .ok_or_else(|| {
+                    Halt::Family(FamilyResult::Refused(Box::new(
+                        ProtocolClauseSnapshot::WrongAnchor {
+                            required: "pre",
+                            supplied: "post",
+                        },
+                    )))
+                })
         } else {
-            Ok(self.objects)
+            Ok((self.objects, Anchor::Post))
         }
     }
 
@@ -6903,11 +6914,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             .find(|attribute| attribute.stands_for(edge))
             .ok_or_else(|| invariant("edge-attribute-unresolved"))?;
         let field = attribute.field();
-        let objects = self.objects_for(node)?;
+        let (objects, anchor) = self.object_observation_for(node)?;
         if self.row_field.is_none() && !objects.objects().contains(current) {
             return Err(invariant("edge-slot-unresolved"));
         }
-        let (slot, _) = self.admitted_slot(objects, current, edge)?;
+        let (slot, _) = self.admitted_slot(objects, anchor, current, edge)?;
         Self::slot_edge_targets(field, slot.as_ref())
     }
 
@@ -6961,15 +6972,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     fn admitted_slot<'o>(
         &self,
         objects: &'o ObjectEnvironment,
+        anchor: Anchor,
         reference: &ObjectReference,
         field: &FieldRef,
     ) -> Result<(AttributeValue<'o>, bool), Halt> {
         if let Some(read) = self.row_field {
             let reference = admitted_reference(objects, reference)
                 .ok_or_else(|| attribute_slot::missing_object(objects, reference))?;
-            let pre = self
-                .pre_objects
-                .is_some_and(|pre| std::ptr::eq(pre, objects));
+            let pre = matches!(anchor, Anchor::Pre);
             let value = read(pre, reference, field, self.ctx).map_err(|error| {
                 error.stop.map(Halt::Stop).unwrap_or_else(|| {
                     if error.code

@@ -167,7 +167,8 @@ impl<'a, 'c> ProbabilityKeyAdmission<'a, 'c> {
                     self.meter.stop_record_error(record)
                 }
                 stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-                | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+                | fsl_eval::simulation::ExpansionFailure::Fault(_)
+                | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
                     ProbabilityDocumentError::Build(Box::new(
                         crate::ExactProbBuildIssue::Expansion(stop),
                     ))

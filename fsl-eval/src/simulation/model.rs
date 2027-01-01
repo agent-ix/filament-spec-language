@@ -66,6 +66,7 @@ pub use borrowed_relation::{
 };
 mod native_expansion;
 mod native_scalar;
+pub mod predicate_kernel;
 pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
 mod native_export;
 pub mod native_ir;
@@ -817,7 +818,9 @@ impl ClauseOutcome {
                 requested: requested_bytes,
                 location,
             },
-            ExpansionFailure::Fault(code) => Self::Stopped(code),
+            failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+                Self::Stopped(failure.catalog_code())
+            }
         }
     }
 
@@ -1594,6 +1597,7 @@ struct ClauseInfo {
     identity: NodeKey,
     context: EffectiveId,
     operation: Option<(EffectiveId, String)>,
+    row_reference_bindings: std::sync::OnceLock<ReferenceBindings>,
 }
 
 /// The package's state clauses by kind, each in ascending name order.
@@ -1886,13 +1890,12 @@ pub trait NativeCandidateCursor {
 
 /// Safe compiler boundary for the complete checked native-model profile.
 pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
-    /// Specialize checked borrowed operations independently. A missing compiler
-    /// leaves the general relation installed.
-    fn compile_borrowed(
+    /// Compile individual checked predicates over the existing C1 row layout.
+    fn compile_predicates(
         &self,
-        _ir: Arc<native_ir::NativeModelIr>,
+        _batch: Arc<predicate_kernel::NativePredicateBatch>,
         _meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Option<compiled_rows::NativeCompiledRows>, NativeKernelCompileError> {
+    ) -> Result<Option<predicate_kernel::NativeCompiledPredicates>, NativeKernelCompileError> {
         Ok(None)
     }
 
@@ -1959,6 +1962,8 @@ pub struct NativeKernelPreparationStopped;
 /// Native provider compilation failure, distinct from a preparation stop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeKernelCompileError {
+    /// Predicate code is already installed for this relation and its original limits.
+    AlreadyPrepared,
     /// The host execution target could not be initialized.
     Target,
     /// The complete admitted IR could not be represented consistently.
@@ -4572,64 +4577,6 @@ impl<'a> ModelSystem<'a> {
             artifact_id: None,
             coordinates: None,
         };
-        fn clone_domain_metered<E>(
-            domain: &native_ir::NativeValueDomain,
-            meter: &mut impl FnMut() -> Result<(), E>,
-        ) -> Result<native_ir::NativeValueDomain, native_ir::NativeIrExportError<E>> {
-            use native_ir::NativeValueDomain as Domain;
-            Ok(match domain {
-                Domain::Boolean => Domain::Boolean,
-                Domain::Binary64 => Domain::Binary64,
-                Domain::Integer {
-                    lower,
-                    upper,
-                    lower_value,
-                    upper_value,
-                } => {
-                    meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                    Domain::Integer {
-                        lower: lower.clone(),
-                        upper: upper.clone(),
-                        lower_value: lower_value.clone(),
-                        upper_value: upper_value.clone(),
-                    }
-                }
-                Domain::Enumeration {
-                    declaration,
-                    variants,
-                    ordered,
-                } => {
-                    let mut copied = Vec::with_capacity(variants.len());
-                    for variant in variants {
-                        meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                        copied.push(variant.clone());
-                    }
-                    Domain::Enumeration {
-                        declaration: declaration.clone(),
-                        variants: copied,
-                        ordered: *ordered,
-                    }
-                }
-                Domain::Reference { target, identities } => {
-                    let mut copied = Vec::with_capacity(identities.len());
-                    for identity in identities {
-                        meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                        copied.push(identity.clone());
-                    }
-                    Domain::Reference {
-                        target: target.clone(),
-                        identities: copied,
-                    }
-                }
-                Domain::Optional { inner, depth } => {
-                    meter().map_err(native_ir::NativeIrExportError::Meter)?;
-                    Domain::Optional {
-                        inner: Box::new(clone_domain_metered(inner, meter)?),
-                        depth: *depth,
-                    }
-                }
-            })
-        }
         let mut references = Vec::<NativeReferenceIdentity>::new();
         for population in &self.populations {
             meter().map_err(Error::Meter)?;
@@ -4753,6 +4700,49 @@ impl<'a> ModelSystem<'a> {
                 locus: locus(declaration),
             });
         };
+        self.project_native_state_layout(&layout, references, false, ctx, meter)
+    }
+
+    /// Project only predicate-addressable fields of the existing C1 row.
+    /// Indirect fields still occupy their original bits and are available to
+    /// the ordinary evaluator. They do not prevent adjacent native reads.
+    #[implements("FR-1097-AC-10")]
+    fn native_predicate_layout<E>(
+        &self,
+        layout: &PackedLayout,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        let mut references = Vec::new();
+        for reference in layout.population_references().values().flatten() {
+            meter().map_err(native_ir::NativeIrExportError::Meter)?;
+            references.push(native_ir::NativeReferenceIdentity {
+                reference: reference.clone(),
+            });
+        }
+        references.sort();
+        references.dedup();
+        self.project_native_state_layout(layout, references, true, ctx, meter)
+    }
+
+    fn project_native_state_layout<E>(
+        &self,
+        layout: &PackedLayout,
+        references: Vec<native_ir::NativeReferenceIdentity>,
+        predicates_only: bool,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        use native_ir::{
+            NativeIrExportError as Error, NativeIrNodeIdentity, NativeIrUnsupported,
+            NativeSourceLocus,
+        };
+        let locus = |declaration: DeclarationKey| NativeSourceLocus {
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            declaration,
+            artifact_id: None,
+            coordinates: None,
+        };
         let project_error = |error| match error {
             packed::PackedLayoutProjectionError::Meter(error) => Error::Meter(error),
             packed::PackedLayoutProjectionError::Model(stop) => {
@@ -4767,9 +4757,11 @@ impl<'a> ModelSystem<'a> {
             }
         };
         let field_domains = layout
-            .native_domains(ctx.bounds(), ctx.builder(), meter)
+            .native_selected_domains(ctx.bounds(), ctx.builder(), predicates_only, meter)
             .map_err(project_error)?;
-        let packed_view = layout.view_metered(meter).map_err(project_error)?;
+        let packed_view = layout
+            .view_selected_fields(predicates_only, meter)
+            .map_err(project_error)?;
         let mut field_slots = BTreeMap::<(EffectiveId, String), u32>::new();
         let mut objects = Vec::with_capacity(packed_view.objects.len());
         for packed_object in &packed_view.objects {
@@ -4828,10 +4820,11 @@ impl<'a> ModelSystem<'a> {
                     let index = *field_slots
                         .entry((owner.clone(), source.name.clone()))
                         .or_insert(next);
-                    let domain = field_domains
-                        .get(&source.key)
-                        .ok_or(Error::UnrepresentableLayout)
-                        .and_then(|domain| clone_domain_metered(domain, meter))?;
+                    let domain = match field_domains.get(&source.key) {
+                        Some(domain) => native_ir::clone_value_domain_metered(domain, meter)?,
+                        None if predicates_only => continue,
+                        None => return Err(Error::UnrepresentableLayout),
+                    };
                     fields.push(native_ir::NativeFieldLayout {
                         index,
                         owner: Some(owner),
@@ -4873,12 +4866,14 @@ impl<'a> ModelSystem<'a> {
         // FR-120 grants may name a supertype outside the population's
         // declared members. Check the same targets as the ordinary frame
         // before projecting creation and deletion choices onto fixed slots.
-        for application in self.applications.values().flatten() {
-            meter().map_err(Error::Meter)?;
-            let effect = application.declaration.effect();
-            for target in effect.creates.iter().chain(&effect.deletes) {
+        if !predicates_only {
+            for application in self.applications.values().flatten() {
                 meter().map_err(Error::Meter)?;
-                declarations.insert(target.clone());
+                let effect = application.declaration.effect();
+                for target in effect.creates.iter().chain(&effect.deletes) {
+                    meter().map_err(Error::Meter)?;
+                    declarations.insert(target.clone());
+                }
             }
         }
         for object in &mut objects {
@@ -6056,6 +6051,7 @@ impl<'a> ModelSystem<'a> {
                 identity: clause.identity.clone(),
                 context: clause.context.clone(),
                 operation: clause.operation.clone(),
+                row_reference_bindings: std::sync::OnceLock::new(),
             };
             match clause.observation {
                 Observation::Current => clauses.invariants.push(info),
@@ -7622,18 +7618,19 @@ fn expansion_failure(error: ModelKeyExpansionError) -> AdmissionFailure {
                 kernel: None,
             }))
         }
-        ExpansionFailure::Fault(code)
-            if fsl_foundation::diagnostic::category_of(&code)
-                == Some(filament_semantic_value::catalog::Category::InternalFailure) =>
+        failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_))
+            if failure.is_internal_failure() =>
         {
             fault("model-domain-expansion")
         }
-        ExpansionFailure::Fault(code) => AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
-            catalog: code,
-            fields: std::collections::BTreeMap::new().into(),
-            path: Vec::new(),
-            kernel: None,
-        })),
+        failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+                catalog: failure.catalog_code(),
+                fields: std::collections::BTreeMap::new().into(),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        }
     }
 }
 

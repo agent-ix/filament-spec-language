@@ -54,23 +54,16 @@ impl ModelSystem<'_> {
             return Ok(None);
         };
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
-        let mut domains = super::super::native_export::ResultDomains::new();
-        let model = match self.export_relation(
-            ctx,
-            &mut || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
-            Some(&mut domains),
-        ) {
-            Ok(Some(model)) => model,
-            Ok(None) => return Ok(None),
-            Err(super::super::native_ir::NativeIrExportError::Model(error)) => {
-                return Err(error.into())
-            }
-            Err(super::super::native_ir::NativeIrExportError::Meter(error)) => {
-                return Err(error.into())
-            }
-            Err(_) => return Ok(None),
-        };
-        let Some(mut bound) = bind::Plan::bind(&model, &layout, &domains, ctx.bounds())? else {
+        // Bind row effects against the exact IR already owned by the installed
+        // provider. That export admits no operation results.
+        let model = self
+            .native_successors
+            .get()
+            .ok_or_else(|| stop(BROKEN))?
+            .model
+            .as_ref();
+        let domains = super::super::native_export::ResultDomains::new();
+        let Some(mut bound) = bind::Plan::bind(model, &layout, &domains, ctx.bounds())? else {
             return Ok(None);
         };
         if bound
@@ -98,7 +91,7 @@ impl ModelSystem<'_> {
         })?;
         for action in bound.actions.drain(..) {
             ctx.bounds().poll()?;
-            let label = self.native_scalar_action(&model, action.operation, action.object, ctx)?;
+            let label = self.native_scalar_action(model, action.operation, action.object, ctx)?;
             ordered.push((label.key, action));
         }
         ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -115,23 +108,15 @@ impl ModelSystem<'_> {
             bound.actions.push(action);
         }
         let schema = layout.row_schema();
-        if layout.scalar_root(root.state(), ctx.bounds(), ctx.builder())? != Some(plan.root()) {
-            return Err(stop(BROKEN).into());
-        }
         let word = plan.root().to_le_bytes();
         let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
-        if !bound.admits_all_live(&model, row) {
+        if !bound.admits_all_live(model, row) {
             return Err(stop(BROKEN).into());
         }
         Ok(Some(NativeScalarRelation {
             binding: next_binding().ok_or_else(|| stop(BROKEN))?,
             owner: &self.observation_owner,
-            model: self
-                .native_successors
-                .get()
-                .ok_or_else(|| stop(BROKEN))?
-                .model
-                .as_ref(),
+            model,
             plan,
             layout,
             bound,

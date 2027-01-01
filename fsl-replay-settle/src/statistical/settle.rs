@@ -172,7 +172,9 @@ fn expansion_stop(
                 IncompleteCause::Stopped { stop },
             )))
         }
-        ExpansionFailure::Allocation { .. } => Err(UnsettledRefusal::NativeConstruction(stop)),
+        ExpansionFailure::Allocation { .. } | ExpansionFailure::NativePredicateProvider(_) => {
+            Err(UnsettledRefusal::NativeConstruction(stop))
+        }
         ExpansionFailure::Fault(code) if stop.is_internal_failure() => {
             Ok(statistical_record_failed(BROKEN))
         }
@@ -205,7 +207,9 @@ fn native_construction(
                 stop: exec.adopt_record(record.clone()),
             },
         ))),
-        ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+        ExpansionFailure::Allocation { .. }
+        | ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_) => {
             Err(UnsettledRefusal::NativeConstruction(stop))
         }
     }

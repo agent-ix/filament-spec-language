@@ -55,7 +55,8 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 pub(super) fn kernel_cause(stop: filament_exact::Stop) -> PlanStopCause {
     match ExpansionFailure::from_stop(stop) {
         ExpansionFailure::Stopped(record) => record_cause(Box::new(record)),
-        failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+        failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_)) => {
             native_failure(PlanSearchError::Expansion(failure))
         }
     }
@@ -148,7 +149,8 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
 pub(super) fn expansion_stop(stop: ExpansionFailure) -> Stop {
     match stop {
         ExpansionFailure::Stopped(record) => Stop::Cause(record_cause(Box::new(record))),
-        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_)) => {
             Stop::Error(PlanSearchError::Expansion(stop))
         }
     }

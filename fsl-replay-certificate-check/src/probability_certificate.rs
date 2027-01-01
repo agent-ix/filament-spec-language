@@ -1423,7 +1423,8 @@ pub(crate) fn timed_subject<'s, 'a>(
                 Err(ProbabilityDocumentError::Stopped(Box::new(record)))
             }
             fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-            | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(Err(SubjectClock::Refused)),
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => Ok(Err(SubjectClock::Refused)),
         },
         Err(TimedSubjectRefusal::Cancelled(cause)) => {
             Err(ProbabilityDocumentError::Cancelled(cause))

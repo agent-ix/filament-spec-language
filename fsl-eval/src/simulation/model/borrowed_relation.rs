@@ -29,12 +29,11 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
-    ActionKernel, ActionOccurrence, BoundChoice, BoundChoiceGroup, ChoiceGroupEvent,
-    ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, RetainedObservation,
+    ActionKernel, ActionOccurrence, BoundChoice, ChoiceGroupEvent, ExpansionEvent,
+    ExpansionScratch, ExpansionSummary, ObservationContext, RetainedObservation,
     RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
-use bind::Evaluation;
-use fsl_eval_kernel::row_view::{RowRef, ValueRef};
+use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -75,8 +74,7 @@ pub struct BorrowedRelation<'s, 'm> {
     system: &'s ModelSystem<'m>,
     layout: triomphe::Arc<PackedLayout>,
     canonical_key: super::packed::PreparedRowKey,
-    optimized: Option<OptimizedRelation<'s, 'm>>,
-    general: Option<general::PreparedActions<'s>>,
+    general: general::PreparedActions<'s>,
     predicates: conditions::CurrentPredicates,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
@@ -86,56 +84,11 @@ pub struct BorrowedRelation<'s, 'm> {
     binding: u64,
 }
 
-struct OptimizedRelation<'s, 'm> {
-    system: &'s ModelSystem<'m>,
-    layout: triomphe::Arc<PackedLayout>,
-    model: Arc<NativeModelIr>,
-    compiled: Option<compiled_rows::NativeCompiledRows>,
-    plan: bind::Plan,
-    /// Only a proven common membership may be reused across the stream.
-    fixed_receivers: Option<u64>,
-    binding: u64,
-}
-
 impl<'m> ModelSystem<'m> {
-    /// Bind the selected invariant and every operation. Decline the entire
-    /// route before search if even one legal assignment cannot be represented.
+    /// Bind the selected invariant and every operation over the admitted row
+    /// schema, choosing an implementation independently at each checked site.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
     pub fn borrowed_relation<'s>(
-        &'s self,
-        root: &ModelSimState,
-        invariant: &str,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, invariant, ctx, false)
-    }
-
-    /// Prepare the same C3 relation with compiled frame programs and the
-    /// checked predicate evaluator. This entry does not select a search route.
-    ///
-    /// The producer binds finite typed invocation arguments, receiver and
-    /// membership effects, and the writable C1 field domains. Finite domains
-    /// include Boolean, bounded integer, enum, reference, optional, record,
-    /// tuple, union, bounded collection and bounded map values, and all
-    /// Binary64 bit patterns. Results use the ordinary typed order over a
-    /// finite domain or checked finite result constants.
-    ///
-    /// The guarded frame program resolves total assignments over supported
-    /// checked atoms. The checked evaluator handles other expressions,
-    /// including partial guards and postconditions, against the borrowed
-    /// predecessor and candidate rows. Candidate positions and origin
-    /// custody are retained through canonical C3 emission.
-    ///
-    /// `RequiresExplicitBound` identifies an unrepresentable invocation or a
-    /// write without a finite domain. Binary32 and Decimal writes without a
-    /// finite domain refuse with `Binary32` and `ValueShape`, respectively.
-    /// Write refusals identify the checked field in its operation. A result
-    /// without a supported finite domain or checked constants refuses with
-    /// `OperationResult` at the operation. `ProbabilisticEffect` identifies
-    /// the operation and `RelationshipExtent` identifies the relationship.
-    /// The same C1 layout eligibility and original evaluation stops apply.
-    #[implements("FR-1070-AC-1", "FR-1070-AC-5", "FR-1097-AC-9")]
-    pub fn borrowed_relation_with_lowered_actions<'s>(
         &'s self,
         root: &ModelSimState,
         invariant: &str,
@@ -144,12 +97,23 @@ impl<'m> ModelSystem<'m> {
         self.prepare_borrowed_relation(root, invariant, ctx, true)
     }
 
+    /// Prepare an exact interpreted action relation for differential controls.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn interpreted_borrowed_relation<'s>(
+        &'s self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
+        self.prepare_borrowed_relation(root, invariant, ctx, false)
+    }
+
     fn prepare_borrowed_relation<'s>(
         &'s self,
         root: &ModelSimState,
         invariant: &str,
         ctx: &mut EvalContext<'_>,
-        lower_actions: bool,
+        compile_actions: bool,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
         if self.has_constraint(invariant)
             || !root.admitted_by(&self.observation_owner)
@@ -176,7 +140,7 @@ impl<'m> ModelSystem<'m> {
         if root_anchor.kind != super::AnchorKind::Initialization {
             return Ok(None);
         }
-        if lower_actions {
+        if compile_actions {
             if let Some(extent) = root.state().extents.first() {
                 let declaration = extent.relationship.clone();
                 return Err(NativeIrExportError::Unsupported {
@@ -230,45 +194,17 @@ impl<'m> ModelSystem<'m> {
         }
 
         let binding = next_binding().ok_or(NativeIrExportError::UnrepresentableLayout)?;
-        let optimized = if lower_actions {
-            None
-        } else {
-            self.optimized_borrowed_relation(&layout, &root, binding, ctx)?
+        let Some(general) = general::PreparedActions::prepare(self, &layout, ctx, compile_actions)?
+        else {
+            return Ok(None);
         };
-        let general = if optimized.is_some() {
-            None
-        } else {
-            let Some(mut actions) = general::PreparedActions::prepare(
-                self,
-                &layout,
-                &root,
-                invariant,
-                ctx,
-                lower_actions,
-            )?
-            else {
-                return Ok(None);
-            };
-            if lower_actions {
-                actions.lower_frames(self, &layout, ctx)?;
-            }
-            Some(actions)
-        };
-        let predicates = conditions::CurrentPredicates::prepare(
-            self,
-            &layout,
-            optimized.as_ref().map(|relation| relation.model.as_ref()),
-            optimized.as_ref().map(|relation| &relation.plan),
-            invariant,
-            ctx,
-        )
-        .map_err(NativeIrExportError::Model)?;
+        let predicates =
+            conditions::CurrentPredicates::prepare(self, &layout, &root, invariant, ctx)?;
         Ok(Some(BorrowedRelation {
             system: self,
             canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
                 .map_err(NativeIrExportError::Model)?,
             layout,
-            optimized,
             general,
             predicates,
             root_anchor,
@@ -278,94 +214,6 @@ impl<'m> ModelSystem<'m> {
             root,
             binding,
         }))
-    }
-
-    fn optimized_borrowed_relation<'s>(
-        &'s self,
-        layout: &triomphe::Arc<PackedLayout>,
-        root: &PackedModelState,
-        binding: u64,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Option<OptimizedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        if self.universes.len() != 1 {
-            return Ok(None);
-        }
-        let mut domains = super::native_export::ResultDomains::new();
-        let model = match self.export_relation(
-            ctx,
-            &mut || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
-            Some(&mut domains),
-        ) {
-            Ok(Some(model)) => model,
-            Ok(None) | Err(NativeIrExportError::Unsupported { .. }) => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let Some(mut plan) = bind::Plan::bind(&model, layout, &domains, ctx.bounds())
-            .map_err(NativeIrExportError::Model)?
-        else {
-            return Ok(None);
-        };
-        if !self
-            .prepare_membership(&model, &mut plan, ctx)
-            .map_err(NativeIrExportError::Model)?
-        {
-            return Ok(None);
-        };
-        if !self.native_actions_match(&model, Some(&domains)) {
-            return Ok(None);
-        }
-        // Never specialize subsequent roots to the first root's occupied
-        // slots. C1 checks each original state as the explorer supplies it.
-        let fixed_receivers = if !self.single_initial_membership()
-            || plan
-                .actions
-                .iter()
-                .any(|action| action.membership.is_some())
-        {
-            None
-        } else {
-            let mask = root
-                .with_row_view(|row| plan.live_mask(row))
-                .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?
-                .map_err(NativeIrExportError::Model)?;
-            // A predicate specialized over every initial member cannot bind
-            // against a different sparse root supplied by the caller.
-            if mask.count_ones() as usize != model.layout.objects.len()
-                && self.native_fixed_population_preflight()
-            {
-                return Ok(None);
-            }
-            Some(mask)
-        };
-        // A universe slot gives a reference its rank, not its existence.
-        // Reading a vacant literal is undefined in the ordinary evaluator.
-        // Only substitute identities guaranteed live for this whole relation.
-        if !fixed_receivers
-            .is_some_and(|mask| mask.count_ones() as usize == model.layout.objects.len())
-            && !membership::literal_targets_are_live(&model, fixed_receivers)
-        {
-            return Ok(None);
-        }
-        Ok(Some(OptimizedRelation {
-            system: self,
-            layout: layout.clone(),
-            model: Arc::new(model),
-            compiled: None,
-            plan,
-            fixed_receivers,
-            binding,
-        }))
-    }
-}
-
-struct Label<'a, 's, 'm> {
-    relation: &'a OptimizedRelation<'s, 'm>,
-    index: usize,
-}
-
-impl TransitionLabel for Label<'_, '_, '_> {
-    fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
-        Ok(self.relation.label(self.index, ctx)?.key)
     }
 }
 
@@ -464,7 +312,7 @@ impl ActionKernel for BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
-        self.visit(parent, context, eval, scratch, sink, None)
+        self.visit_general(parent, context, eval, scratch, sink)
     }
 }
 
@@ -504,9 +352,6 @@ impl BorrowedRelation<'_, '_> {
             &mut EvalContext<'_>,
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        if let Some(optimized) = &self.optimized {
-            return optimized.visit_choice_groups(context, eval, offer);
-        }
         self.visit_general_choice_groups(context, eval, offer)
     }
 
@@ -545,26 +390,7 @@ impl BorrowedRelation<'_, '_> {
                 finding: false,
             });
         }
-        if self.has_lowered_actions() {
-            return self.execute_lowered_choice(
-                row,
-                context,
-                eval,
-                &mut scratch.successor,
-                sink,
-                index,
-            );
-        }
-        let optimized = self.optimized.as_ref().ok_or_else(|| stop(BROKEN))?;
-        optimized.visit(
-            self,
-            row,
-            context,
-            eval,
-            scratch,
-            sink,
-            Some(choice.occurrence),
-        )
+        self.execute_streamed_choice(row, context, eval, &mut scratch.successor, sink, index)
     }
 
     /// Resolve one retained transition without enumerating the source parent again.
@@ -577,381 +403,7 @@ impl BorrowedRelation<'_, '_> {
         let index = occurrence
             .position_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
-        if let Some(optimized) = &self.optimized {
-            return optimized.label(usize::try_from(index).map_err(|_| stop(BROKEN))?, ctx);
-        }
-        self.general
-            .as_ref()
-            .ok_or_else(|| stop(BROKEN))?
-            .label(self.system, index, ctx)
-    }
-
-    fn visit<S: SuccessorSink>(
-        &self,
-        parent: RowRef<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        scratch: &mut ExpansionScratch<'_>,
-        sink: &mut S,
-        selection: Option<ActionOccurrence>,
-    ) -> Result<ExpansionSummary, S::Error> {
-        if let Some(optimized) = &self.optimized {
-            return optimized.visit(self, parent, context, eval, scratch, sink, selection);
-        }
-        self.visit_general(parent, context, eval, scratch, sink)
-    }
-}
-
-impl OptimizedRelation<'_, '_> {
-    fn visit_choice_groups<'a>(
-        &self,
-        context: &ObservationContext<'a>,
-        eval: &mut EvalContext<'_>,
-        mut offer: impl FnMut(
-            ChoiceGroupEvent<'_, 'a>,
-            &mut EvalContext<'_>,
-        ) -> Result<(), ExpansionFailure>,
-    ) -> Result<(), ExpansionFailure> {
-        let Some((binding, parent_id, visit, parent)) = context.relation else {
-            return Err(stop(BROKEN));
-        };
-        if binding != self.binding || !Arc::ptr_eq(context.owner, &self.system.observation_owner) {
-            return Err(stop(BROKEN));
-        }
-        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        let mut stack = Vec::new();
-        let mut results = Vec::new();
-        let mut values = Vec::new();
-        let mut out = fsl_eval_kernel::row_view::RowBuffer::new();
-        let mut candidates = self.system.native_candidate_meter();
-        let live = self.live_receivers(parent)?;
-        offer(ChoiceGroupEvent::PreflightComplete, eval)?;
-        let mut choices = Vec::new();
-        for (action, positions) in self.plan.runs(None, live)? {
-            let positions = self.live_positions(action, positions, live)?;
-            if positions.is_empty() {
-                continue;
-            }
-            // Argument groups may be separated by arbitrarily wide skipped frames.
-            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            let enabled = self.guard_holds(action, positions.start, parent, &mut stack)?;
-            // A failed guard emits one disabled invocation. The unentered frame
-            // ranks remain reserved for stable identity, not search bounds.
-            let count = if enabled { positions.len() } else { 1 };
-            let argument_binding = action.binding(positions.start);
-            let operation = &self.model.operations[action.operation];
-            let mut arguments = Vec::new();
-            arguments
-                .try_reserve_exact(operation.parameters.len())
-                .map_err(|_| {
-                    ExpansionFailure::allocation(
-                        operation
-                            .parameters
-                            .len()
-                            .saturating_mul(std::mem::size_of::<(String, filament_exact::Value)>()),
-                    )
-                })?;
-            for (argument, parameter) in action.arguments.iter().zip(&operation.parameters) {
-                let filament_exact::FieldValue::Present(value) = argument
-                    .domain
-                    .field_value(argument.value(argument_binding)?, &parameter.domain)?
-                else {
-                    return Err(stop(BROKEN));
-                };
-                let name = parameter.name.as_ref().ok_or_else(|| stop(BROKEN))?.clone();
-                arguments.push((name, value));
-            }
-            for index in positions.take(count) {
-                candidates.advance(eval)?;
-
-                if enabled
-                    && !matches!(
-                        self.evaluate_action(
-                            action,
-                            index,
-                            parent,
-                            &mut stack,
-                            &mut results,
-                            &mut values,
-                            &mut out,
-                            &mut candidates,
-                            eval
-                        )?,
-                        Evaluation::Disabled
-                    )
-                {
-                    let occurrence = ActionOccurrence::general(
-                        binding,
-                        parent_id,
-                        visit,
-                        NativeRowOrdinal(index as u128),
-                    );
-                    choices.try_reserve(1).map_err(|_| {
-                        ExpansionFailure::allocation(std::mem::size_of::<BoundChoice<'_>>())
-                    })?;
-                    choices.push(BoundChoice {
-                        parent,
-                        occurrence,
-                        prepared: None,
-                    });
-                }
-            }
-            offer(
-                ChoiceGroupEvent::Complete(BoundChoiceGroup {
-                    operation: &operation.declaration,
-                    receiver: &self.model.layout.references[action.reference].reference,
-                    arguments: &arguments,
-                    choices: &choices,
-                }),
-                eval,
-            )?;
-            choices.clear();
-        }
-        Ok(())
-    }
-
-    fn label(
-        &self,
-        index: usize,
-        ctx: &EvalContext<'_>,
-    ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
-        let action = self.plan.action(index).ok_or_else(|| stop(BROKEN))?;
-        let binding = action.binding(index);
-        let mut arguments = Vec::new();
-        arguments.try_reserve(action.arguments.len()).map_err(|_| {
-            ExpansionFailure::allocation(
-                action
-                    .arguments
-                    .len()
-                    .saturating_mul(std::mem::size_of::<String>()),
-            )
-        })?;
-        for (slot, argument) in action.arguments.iter().enumerate() {
-            let filament_exact::FieldValue::Present(value) = argument.domain.field_value(
-                argument.value(binding)?,
-                &self.model.operations[action.operation].parameters[slot].domain,
-            )?
-            else {
-                return Err(stop(BROKEN).into());
-            };
-            arguments.push(super::frames::text_of(&value, self.system.typing())?);
-        }
-        self.system
-            .bound_action_label(&self.model, action.operation, action.object, arguments, ctx)
-    }
-
-    // Resolve live receivers once before expanding the parameter product.
-    // An absent object has no invocations, even for a very wide parameter.
-    fn live_receivers(&self, parent: RowRef<'_>) -> Result<u64, ExpansionFailure> {
-        match self.fixed_receivers {
-            Some(mask) => Ok(mask),
-            None => self.plan.live_mask(parent),
-        }
-    }
-
-    // C1 compares the full row, including any owner-local payloads. A
-    // malformed directory cannot be treated as a different valid state.
-    fn same_row(&self, left: RowRef<'_>, right: RowRef<'_>) -> Result<bool, ExpansionFailure> {
-        self.layout
-            .equivalent_rows(left, &self.layout, right)
-            .map_err(|_| stop(BROKEN))
-    }
-
-    fn visit<S: SuccessorSink>(
-        &self,
-        relation: &BorrowedRelation<'_, '_>,
-        parent: RowRef<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        scratch: &mut ExpansionScratch<'_>,
-        sink: &mut S,
-        selection: Option<ActionOccurrence>,
-    ) -> Result<ExpansionSummary, S::Error> {
-        let Some((binding, parent_id, visit, expected)) = context.relation else {
-            return Err(stop(BROKEN).into());
-        };
-        if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
-            || binding != self.binding
-            || !self.same_row(expected, parent)?
-        {
-            return Err(stop(BROKEN).into());
-        }
-        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        let mut summary = ExpansionSummary::default();
-        let mut candidates = self.system.native_candidate_meter();
-        let mut stack = Vec::new();
-        let mut results = Vec::new();
-        let mut values = Vec::new();
-        let mut arguments = Vec::new();
-        let mut ranks = Vec::new();
-        let out = &mut scratch.successor;
-        let selected = match selection {
-            Some(occurrence) => {
-                if !occurrence.issued_for(visit) {
-                    return Err(stop(BROKEN).into());
-                }
-                let index = occurrence
-                    .index_in(binding, parent_id)
-                    .ok_or_else(|| stop(BROKEN))?;
-                Some(index)
-            }
-            None => None,
-        };
-        let live = self.live_receivers(parent)?;
-        sink.preflight_complete(eval)?;
-        for (action, positions) in self.plan.runs(selected, live)? {
-            let positions = self.live_positions(action, positions, live)?;
-            if positions.is_empty() {
-                continue;
-            }
-            // Argument groups may be separated by arbitrarily wide skipped frames.
-            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            let enabled = self.guard_holds(action, positions.start, parent, &mut stack)?;
-            // A failed guard emits one disabled invocation. The unentered frame
-            // ranks remain reserved for stable identity, not search bounds.
-            let count = if enabled { positions.len() } else { 1 };
-            for index in positions.take(count) {
-                candidates.advance(eval)?;
-                let occurrence = ActionOccurrence::general(
-                    binding,
-                    parent_id,
-                    visit,
-                    NativeRowOrdinal(index as u128),
-                );
-                summary.candidates = summary
-                    .candidates
-                    .checked_add(1)
-                    .ok_or_else(|| stop(BROKEN))?;
-                let evaluation = if enabled {
-                    self.evaluate_action(
-                        action,
-                        index,
-                        parent,
-                        &mut stack,
-                        &mut results,
-                        &mut values,
-                        out,
-                        &mut candidates,
-                        eval,
-                    )?
-                } else {
-                    Evaluation::Disabled
-                };
-                let result = match &evaluation {
-                    Evaluation::Enabled(result) => *result,
-                    Evaluation::Packed(_) | Evaluation::Filtered => None,
-                    Evaluation::Disabled => {
-                        sink.observe(
-                            ExpansionEvent::Disabled {
-                                occurrence: occurrence.disabled(),
-                            },
-                            eval,
-                        )?;
-                        continue;
-                    }
-                };
-                let receiver = &self.model.layout.references[action.reference].reference;
-                // Both the writer and the sink borrow this same ordered slice.
-                // Keep small frames inline, including writes that left a field unchanged.
-                let writes;
-                let owned;
-                let effects: &[RowUpdate<'_>] = if let Some(frame) = &action.membership {
-                    let rank = (index - action.positions.start) % action.width;
-                    let choice = frame.select(live, rank)?;
-                    owned = frame.updates(&self.model, &choice, &mut values)?;
-                    &owned
-                } else if matches!(evaluation, Evaluation::Filtered) {
-                    writes = action.prepared_updates(&self.model, &values)?;
-                    writes.as_slice()
-                } else {
-                    writes = action.field_updates(&self.model, &results, &mut values)?;
-                    writes.as_slice()
-                };
-                // Every rank and origin in this specialization fits i128.
-                // A tighter ordinary value limit still uses the checked C1 writer.
-                let post_state = match &evaluation {
-                    Evaluation::Filtered => {
-                        out.try_row(parent.schema()).map_err(|_| stop(BROKEN))?
-                    }
-                    Evaluation::Packed(word) if eval.bounds().limits().integer_bits >= 128 => {
-                        RowRef::try_from_bytes(&word[..parent.bytes().len()], parent.schema())
-                            .map_err(|_| stop(BROKEN))?
-                    }
-                    _ => {
-                        checked_write(&self.layout, parent, effects, out, eval)?;
-                        out.try_row(parent.schema()).map_err(|_| stop(BROKEN))?
-                    }
-                };
-                let origin_indices = origins::successor_origins(
-                    self.system,
-                    context.parent_origins,
-                    effects.iter().copied(),
-                    eval,
-                )?;
-                let label = Label {
-                    relation: self,
-                    index,
-                };
-                let binding = action.binding(index);
-                arguments.clear();
-                ranks.clear();
-                let requested = action.arguments.len();
-                arguments.try_reserve(requested).map_err(|_| {
-                    ExpansionFailure::allocation(
-                        requested.saturating_mul(std::mem::size_of::<ValueRef<'_>>()),
-                    )
-                })?;
-                ranks.try_reserve(requested).map_err(|_| {
-                    ExpansionFailure::allocation(
-                        requested.saturating_mul(std::mem::size_of::<NativeRank>()),
-                    )
-                })?;
-                for (slot, argument) in action.arguments.iter().enumerate() {
-                    let value = argument.value(binding)?;
-                    arguments.push(action.signature.parameters[slot].select(value)?);
-                    ranks.push(NativeRank::Present(argument.rank(binding)));
-                }
-                let step = StepRef {
-                    parent,
-                    post_state,
-                    operation: &self.model.operations[action.operation].declaration,
-                    receiver: Some(receiver),
-                    arguments: &arguments,
-                    exact_arguments: &[],
-                    argument_ranks: &ranks,
-                    occurrence,
-                    choice: if action.width == 1 {
-                        NativeRank::Absent
-                    } else {
-                        NativeRank::Present(
-                            ((index - action.positions.start) % action.width) as u128,
-                        )
-                    },
-                    result,
-                    exact_result: None,
-                    effects,
-                    prepared: None,
-                    parent_origins: context.parent_origins,
-                    origins: origin_indices.as_ref(),
-                    history: context.history,
-                    clocks: context.clocks,
-                    label: &label,
-                };
-                relation
-                    .validate_canonical_key(post_state, eval)
-                    .map_err(canonical::expansion_failure)?;
-                summary.enabled = true;
-                sink.observe(
-                    if self.same_row(post_state, parent)? {
-                        ExpansionEvent::EnabledSelfLoop(step)
-                    } else {
-                        ExpansionEvent::Enabled(step)
-                    },
-                    eval,
-                )?;
-            }
-        }
-        Ok(summary)
+        self.general.label(self.system, index, ctx)
     }
 }
 

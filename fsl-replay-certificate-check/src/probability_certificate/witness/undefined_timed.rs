@@ -668,7 +668,8 @@ fn carried(
             Err(meter.stop_record_error(record).into())
         }
         fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-        | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(()),
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => Ok(()),
     }
 }
 
@@ -1167,7 +1168,8 @@ fn read_predicate(
                 ProbabilityWitnessError::from(meter.stop_record_error(record))
             }
             stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => ProbabilityWitnessError::Build(
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => ProbabilityWitnessError::Build(
                 Box::new(crate::ExactProbBuildIssue::Expansion(stop)),
             ),
         })?;

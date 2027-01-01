@@ -731,9 +731,12 @@ pub(super) fn expansion_stop(stop: ExpansionFailure) -> ClauseDisposition {
                 },
             ))
         }
-        ExpansionFailure::Fault(code) => ClauseDisposition::EvaluateFault(
-            filament_semantic_value::catalog::InternalFault::new(code.code(), code.cause()),
-        ),
+        failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+            let code = failure.catalog_code();
+            ClauseDisposition::EvaluateFault(
+                filament_semantic_value::catalog::InternalFault::new(code.code(), code.cause()),
+            )
+        }
     }
 }
 

@@ -655,7 +655,8 @@ fn classification_stop(stop: ExpansionFailure) -> ProtocolRefusal {
         ExpansionFailure::Allocation { requested_bytes } => {
             ProtocolRefusal::Allocation { requested_bytes }
         }
-        ExpansionFailure::Fault(_) => ProtocolRefusal::fault("attempt-identities-list"),
+        ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_) => ProtocolRefusal::fault("attempt-identities-list"),
     }
 }
 

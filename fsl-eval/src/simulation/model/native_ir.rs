@@ -116,6 +116,8 @@ pub enum NativeIrUnsupported {
     ConstraintClause,
     /// An operation frame exceeds the fixed identity universe.
     Frame,
+    /// The operation has no writes, creations or deletions to lower.
+    NoActionFrame,
 }
 
 /// A finite-domain refusal or an owner-bounded export stop.

@@ -79,7 +79,7 @@ fn wire_expansion_stop(stop: ExpansionFailure, pointer: impl Into<String>) -> Re
     match stop {
         ExpansionFailure::Stopped(record) => ReplayRefusal::Stopped(Box::new(record)),
         stop @ ExpansionFailure::Allocation { .. } => native_construction(stop),
-        ExpansionFailure::Fault(_) => native(pointer),
+        ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => native(pointer),
     }
 }
 

@@ -525,7 +525,10 @@ impl KernelStopRefusal for fsl_eval::simulation::ExpansionFailure {
                     location: None,
                 }
             }
-            fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
+            failure @ (fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                Refusal::Failed(failure.catalog_code())
+            }
         }
     }
 }
@@ -2662,7 +2665,10 @@ pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, Analyze
                     location: None,
                 }
             }
-            fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
+            fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+                Refusal::Failed(stop.catalog_code())
+            }
         },
         // A cancel keeps its own catalog code; it is not an engine defect.
         ZoneCheckRefusal::Stopped(crate::zone_check::ZoneStop::Cancelled) => Refusal::Failed(
@@ -3408,7 +3414,10 @@ fn unsettled_statistical_refusal(original: fsl_replay::settle::UnsettledRefusal)
             fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
                 Refusal::Incomplete(crate::analyze::stop_cause(&record))
             }
-            fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
+            fsl_eval::simulation::ExpansionFailure::Fault(_)
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+                Refusal::Failed(stop.catalog_code())
+            }
             fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Refusal::Allocation {
                     requested: requested_bytes,
@@ -3452,7 +3461,10 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionFailure) 
         fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
             Refusal::Incomplete(crate::analyze::stop_cause(&record))
         }
-        fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
+        fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_) => {
+            Refusal::Failed(stop.catalog_code())
+        }
     }
 }
 

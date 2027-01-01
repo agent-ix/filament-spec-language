@@ -575,7 +575,8 @@ fn encode_query<'a>(
                         requested: requested_bytes,
                     }
                 }
-                ExpansionFailure::Fault(_) => SmtEncodingRefusal::fault("model-construction"),
+                ExpansionFailure::Fault(_)
+                | ExpansionFailure::NativePredicateProvider(_) => SmtEncodingRefusal::fault("model-construction"),
             })?;
         if initial
             .iter()

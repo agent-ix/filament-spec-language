@@ -838,8 +838,9 @@ fn settle_closed(
                 },
                 None,
             ),
-            allocation @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
-                return Err(allocation.into());
+            failure @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
+                return Err(failure.into());
             }
             fsl_eval::simulation::ExpansionFailure::Fault(_) => {
                 row_inconclusive(InconclusiveCause::UndecidedSuccessor)

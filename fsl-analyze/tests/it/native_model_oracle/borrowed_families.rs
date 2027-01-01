@@ -32,6 +32,7 @@ use crate::shared_world::{declarations, OperationClauses, UnitSource};
 struct Probe {
     labels: AtomicUsize,
     unpacks: AtomicUsize,
+    compiled_predicates: AtomicUsize,
 }
 
 impl NativeExecutionProbe for Probe {
@@ -54,6 +55,12 @@ impl NativeExecutionProbe for Probe {
     fn row_unpacked(&self) {
         self.unpacks.fetch_add(1, Ordering::Relaxed);
     }
+
+    fn borrowed_predicate(&self, compiled: bool) {
+        if compiled {
+            self.compiled_predicates.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Probe {
@@ -67,6 +74,7 @@ impl Probe {
 
 struct Edge {
     occurrence: ActionOccurrence,
+    transition_key: Arc<[u8]>,
     post_key: Vec<u8>,
     findings: Vec<ModelFinding>,
 }
@@ -104,6 +112,7 @@ impl SuccessorSink for Capture<'_, '_, '_> {
                     })?;
                 self.edges.push(Edge {
                     occurrence: step.occurrence(),
+                    transition_key: step.encode_transition(eval).unwrap(),
                     post_key: self
                         .relation
                         .canonical_key_bytes(step.post_state(), eval)
@@ -141,6 +150,7 @@ fn compare(
             panic!("{property} declined the borrowed relation, native export {export:?}")
         });
     let mut seen = BTreeSet::new();
+    let mut seen_labels = BTreeSet::new();
     let mut queue = VecDeque::from([start.clone()]);
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut total = 0;
@@ -177,16 +187,49 @@ fn compare(
                     .expand(row, &context, &mut ctx, &mut scratch, &mut capture)
                     .unwrap();
                 assert_eq!(summary.enabled, !choices.is_empty());
-                assert!(choices
-                    .iter()
-                    .copied()
-                    .eq(capture.edges.iter().map(|edge| edge.occurrence)));
+                let mut emitted: Vec<_> =
+                    capture.edges.iter().map(|edge| edge.occurrence).collect();
+                choices.sort_unstable_by_key(|occurrence| occurrence.ordinal());
+                emitted.sort_unstable_by_key(|occurrence| occurrence.ordinal());
+                assert_eq!(emitted, choices);
                 relation.holds(row, &mut ctx).unwrap()
             })
             .unwrap();
-        // The reference search and deliberate projection of retained labels
-        // below are outside the ordinary expansion window.
-        assert_eq!(probe.counts(), before);
+        assert!(capture.edges.windows(2).all(|pair| {
+            let left = &pair[0];
+            let right = &pair[1];
+            (
+                &left.transition_key,
+                &left.post_key,
+                left.occurrence.ordinal(),
+            ) < (
+                &right.transition_key,
+                &right.post_key,
+                right.occurrence.ordinal(),
+            )
+        }));
+        let (encoded, unpacks) = probe.counts();
+        let mut new_labels = capture
+            .edges
+            .iter()
+            .filter(|edge| seen_labels.insert(edge.transition_key.clone()))
+            .count();
+        for finding in &capture.parent_findings {
+            if let ModelFinding::ContractUndetermined { transition, .. } = finding {
+                let key = system.shared_transition_key(transition).unwrap();
+                new_labels += usize::from(seen_labels.insert(key));
+            }
+        }
+        assert_eq!(
+            probe.counts().0,
+            encoded,
+            "finding labels must already be cached"
+        );
+        assert!(
+            encoded - before.0 <= new_labels,
+            "only new successor and finding labels need serialization"
+        );
+        assert_eq!(unpacks, before.1, "expansion stays on borrowed rows");
         let oracle = system.successors(&state, &mut ctx).unwrap();
         let contract_findings: Vec<_> = oracle
             .findings
@@ -217,23 +260,28 @@ fn compare(
         );
         assert_eq!(capture.edges.len(), oracle.successors.len());
         total += capture.edges.len();
-        for (edge, (transition, child)) in capture.edges.into_iter().zip(oracle.successors) {
-            let label = relation
-                .retained_label(edge.occurrence, parent, &ctx)
-                .unwrap();
+        let mut successors: Vec<_> = oracle
+            .successors
+            .into_iter()
+            .map(|(transition, child)| {
+                let label = system.shared_transition_key(&transition).unwrap();
+                let post = system
+                    .state_key_bytes_with_budget(&child, system.identity_limits(), &ctx)
+                    .unwrap();
+                (label, post, child)
+            })
+            .collect();
+        successors.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+        for (edge, (transition_key, post_key, child)) in capture.edges.into_iter().zip(successors) {
             assert_eq!(
-                system.shared_transition_key(&transition).unwrap(),
-                label.key,
+                edge.transition_key, transition_key,
                 "borrowed transition order must match the ordinary relation"
             );
             assert!(child
                 .reached_by()
                 .is_some_and(|effect| effect.result.is_none()));
             assert_eq!(
-                edge.post_key,
-                system
-                    .state_key_bytes_with_budget(&child, system.identity_limits(), &ctx)
-                    .unwrap(),
+                edge.post_key, post_key,
                 "borrowed successor keys must match in order",
             );
             let reference = system.successors(&child, &mut ctx).unwrap();
@@ -251,7 +299,10 @@ fn compare(
     assert_eq!((seen.len(), total, violations), expected);
     // Positive controls for the two probes used around expansion.
     let (serializations, unpacks) = probe.counts();
-    assert!(serializations > 0, "no retained labels were encoded");
+    assert!(
+        serializations > 0,
+        "the transition serialization probe never fired"
+    );
     let layout = system.packed_layout(&ctx).unwrap().unwrap();
     layout
         .unpack(relation.root(), ctx.bounds(), ctx.builder())

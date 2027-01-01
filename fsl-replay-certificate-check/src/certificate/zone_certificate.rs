@@ -958,7 +958,8 @@ fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
                     stopped(Box::new(record))
                 }
                 stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-                | stop @ fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                | stop @ (fsl_eval::simulation::ExpansionFailure::Fault(_)
+                | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
                     Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
                 }
             },
@@ -987,7 +988,8 @@ fn undecided_expansion<O>(stop: fsl_eval::simulation::ExpansionFailure) -> Halt<
             }))
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
             Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
         }
     }
@@ -1072,7 +1074,8 @@ fn construction_settled<O>(
             ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(Box::new(record))),
         ),
         failure @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)
+        | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
             Err(ZoneCertificateRefusal::NativeConstruction(failure))
         }
     }
@@ -4427,7 +4430,8 @@ impl<O> Checker<'_, '_, '_, '_, O> {
                     }))
                 }
                 stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-                | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+                | fsl_eval::simulation::ExpansionFailure::Fault(_)
+                | fsl_eval::simulation::ExpansionFailure::NativePredicateProvider(_)) => {
                     Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
                 }
             }),

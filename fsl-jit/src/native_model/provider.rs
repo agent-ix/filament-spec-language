@@ -92,15 +92,15 @@ impl PreparedNativeModel {
 }
 
 impl NativeKernelCompiler for super::NativeModelCompiler {
-    fn compile_borrowed(
+    fn compile_predicates(
         &self,
-        ir: Arc<NativeModelIr>,
+        batch: Arc<fsl_eval::simulation::model::predicate_kernel::NativePredicateBatch>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<
-        Option<fsl_eval::simulation::model::compiled_rows::NativeCompiledRows>,
+        Option<fsl_eval::simulation::model::predicate_kernel::NativeCompiledPredicates>,
         NativeKernelCompileError,
     > {
-        super::scalar::compile_rows(ir, meter)
+        super::scalar::compile_predicates(batch, meter)
     }
 
     fn compile(

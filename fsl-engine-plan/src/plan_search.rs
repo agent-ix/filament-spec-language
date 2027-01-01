@@ -3124,7 +3124,9 @@ fn expansion_stop<E: std::fmt::Debug, T>(
                 setting: record.setting.unwrap_or_default().to_owned(),
             }),
         },
-        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+        stop @ (ExpansionFailure::Allocation { .. }
+        | ExpansionFailure::Fault(_)
+        | ExpansionFailure::NativePredicateProvider(_)) => {
             Stop::Error(PlanSearchError::expansion(stop))
         }
     }
