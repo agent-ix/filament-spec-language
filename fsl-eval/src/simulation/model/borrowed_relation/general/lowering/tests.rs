@@ -1335,18 +1335,7 @@ fn checked_frame_pages_preserve_conditional_results_across_bindings() {
         .to_owned(),
         initial: json!({"x": {"integer": bound.to_string()}, "ready": {"boolean": false}}),
     };
-    let fixture = World::with_population(&model, &[], |document| {
-        let write = fixture_object(document, &model)["operations"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|operation| operation["name"] == "write")
-            .unwrap();
-        write["returns"] = json!({
-            "typeRef": BOOLEAN, "nullable": false,
-            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
-        });
-    });
+    let fixture = World::with_queries(&model, &[("write", BOOLEAN)]);
 
     struct Sink<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
