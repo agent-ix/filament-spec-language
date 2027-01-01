@@ -131,6 +131,7 @@ pub(super) struct CheckedFrame {
     dimensions: Scratch<CheckedDimension>,
     unconditional: Range<u64>,
     choices: Scratch<ChoiceBits>,
+    boolean_results: Option<Scratch<u64>>,
     result_changes: Scratch<ResultChange>,
     accepted_count: usize,
 }
@@ -138,6 +139,7 @@ pub(super) struct CheckedFrame {
 impl CheckedFrame {
     pub(super) fn bind(
         frame: &Frame<'_>,
+        boolean_result: bool,
         eval: &EvalContext<'_>,
     ) -> Result<Option<Self>, ExpansionFailure> {
         let mut dimensions = Scratch::default();
@@ -171,6 +173,7 @@ impl CheckedFrame {
             dimensions,
             unconditional: 0..0,
             choices: Scratch::default(),
+            boolean_results: boolean_result.then(Scratch::default),
             result_changes: Scratch::default(),
             accepted_count: 0,
         }))
@@ -213,7 +216,7 @@ impl CheckedFrame {
     ) -> Result<(), ExpansionFailure> {
         let block = rank / 64;
         let bit = 1_u64 << (rank % 64);
-        if let Some(previous) = self
+        let new_block = if let Some(previous) = self
             .choices
             .as_mut_slice()
             .last_mut()
@@ -221,8 +224,25 @@ impl CheckedFrame {
         {
             debug_assert!(previous.bits < bit);
             previous.bits |= bit;
+            false
         } else {
             self.choices.push(ChoiceBits { block, bits: bit }, eval)?;
+            true
+        };
+        if let Some(masks) = &mut self.boolean_results {
+            let ResultChoice::Scalar(ScalarResult::Boolean(value)) = result else {
+                return Err(stop(BROKEN));
+            };
+            let truth = if value { bit } else { 0 };
+            if new_block {
+                masks.push(truth, eval)?;
+            } else {
+                *masks
+                    .as_mut_slice()
+                    .last_mut()
+                    .ok_or_else(|| stop(BROKEN))? |= truth;
+            }
+            return Ok(());
         }
         let previous = self
             .result_changes
@@ -247,19 +267,27 @@ impl CheckedFrame {
         let checked = self
             .choices
             .iter()
-            .flat_map(|block| {
+            .enumerate()
+            .flat_map(|(index, block)| {
                 let mut bits = block.bits;
+                let truth = self.boolean_results.as_ref().map(|masks| masks[index]);
                 std::iter::from_fn(move || {
                     if bits == 0 {
                         return None;
                     }
                     let digit = u64::from(bits.trailing_zeros());
                     bits &= bits - 1;
-                    Some(block.block * 64 + digit)
+                    Some((
+                        block.block * 64 + digit,
+                        truth.map(|mask| mask & (1_u64 << digit) != 0),
+                    ))
                 })
             })
             .enumerate()
-            .map(move |(index, rank)| {
+            .map(move |(index, (rank, boolean))| {
+                if let Some(value) = boolean {
+                    return (rank, ResultChoice::Scalar(ScalarResult::Boolean(value)));
+                }
                 if let Some(change) = results.next_if(|change| change.accepted_index == index) {
                     result = change.result;
                 }
@@ -334,5 +362,39 @@ impl CheckedFrame {
             .checked_add(projection.fields.len())
             .ok_or_else(|| stop(BROKEN))?;
         checked_write_sequence(&relation.layout, parent, updates, count, out, eval)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ix_trace_rs::trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn alternating_boolean_choices_fit_two_kibibytes_of_descriptor_storage() {
+        let bounds = crate::simulation::test_route::bounds();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 2 * 1024);
+        let eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let frame = Frame {
+            dimensions: Scratch::default(),
+            radices: Scratch::default(),
+            references: Scratch::default(),
+        };
+        let mut checked = CheckedFrame::bind(&frame, true, &eval).unwrap().unwrap();
+        // Holes make the original candidate rank differ from the accepted
+        // index. Both false and true must survive across the block boundaries.
+        let expected = (0..2049).map(|index| {
+            let rank = index + index / 3;
+            (
+                rank,
+                ResultChoice::Scalar(ScalarResult::Boolean(index % 2 != 0)),
+            )
+        });
+        for (rank, result) in expected.clone() {
+            checked.accept(rank, result, &eval).unwrap();
+        }
+        assert!(checked.result_changes.is_empty());
+        assert!(checked.accepted().eq(expected));
     }
 }

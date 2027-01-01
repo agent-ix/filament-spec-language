@@ -227,7 +227,7 @@ impl CheckedOrder {
         if width == 0 {
             return Ok(None);
         }
-        let Some(mut checked) = CheckedFrame::bind(frame, eval)? else {
+        let Some(mut checked) = CheckedFrame::bind(frame, false, eval)? else {
             return Ok(None);
         };
         let transition = action_label(relation.system, invocation)
@@ -312,7 +312,11 @@ impl CheckedOrder {
             let group = &mut self.groups.as_mut_slice()[group as usize];
             if group.checked_base != Some(base) {
                 group.checked_base = Some(base);
-                if let Some(checked) = CheckedFrame::bind(frame, eval)? {
+                let boolean_result = matches!(
+                    invocation.action.application.declaration.result(),
+                    Some(ValueType::Boolean)
+                );
+                if let Some(checked) = CheckedFrame::bind(frame, boolean_result, eval)? {
                     let fields = bind_fields(layout, frame, eval)?;
                     let mut membership = Scratch::default();
                     for ((population, object), create) in effects
