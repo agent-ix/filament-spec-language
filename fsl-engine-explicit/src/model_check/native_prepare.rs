@@ -115,6 +115,7 @@ impl NativeKernelPreparationMeter for PreparationMeter<'_> {
 
     #[implements("FR-1070-AC-7", "FR-1070-AC-8")]
     fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        self.check_reuse()?;
         self.check_code_size(bytes)
     }
 

@@ -4297,7 +4297,11 @@ fn linked_invariant_preparation_preserves_optional_checked_evidence() {
         .expect("settled analysis");
         let (records, witnesses) = split_records(records, &world.package, &root.exec());
         assert!(witnesses.is_empty());
-        assert!(probe.compiled_actions() > 0);
+        if independent_evidence {
+            assert_eq!(probe.compiled_actions(), 0);
+        } else {
+            assert!(probe.compiled_actions() > 0);
+        }
         let expected_certification = if independent_evidence {
             fsl_replay::Certification::Certified
         } else {
