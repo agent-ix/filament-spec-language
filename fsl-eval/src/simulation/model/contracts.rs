@@ -168,20 +168,6 @@ fn reference_order(rows: &[Row]) -> Vec<usize> {
     order
 }
 
-/// Evaluate the member bounds in the same order as the reference expansion,
-/// independently of the named invariant clauses.
-pub(super) fn member_bounds_alone(
-    system: &ModelSystem<'_>,
-    state: &ModelSimState,
-    ctx: &EvalContext<'_>,
-) -> Result<Vec<ModelFinding>, ExpansionFailure> {
-    if system.member_bounds.is_empty() {
-        return Ok(Vec::new());
-    }
-    let rows = rows_of(system, state.state(), ctx)?;
-    bound_findings(system, state, &rows, &reference_order(&rows), ctx)
-}
-
 #[implements("FR-120-AC-5", "FR-120-AC-6")]
 fn evaluate_invariants(
     walk: &Walk<'_, '_, '_>,

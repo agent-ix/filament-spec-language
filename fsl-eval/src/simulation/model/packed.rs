@@ -4104,44 +4104,6 @@ impl PackedLayout {
         same_packed_row_contents(left, right)
     }
 
-    /// Restore the padded native fixed-width representation into transient
-    /// snapshot bytes. Shared row identity is owned by the request row store.
-    pub(crate) fn admit_native_bytes(
-        &self,
-        bytes: &[u8],
-        bounds: &Bounds,
-        _storage: &StorageBudget,
-    ) -> Result<Option<PackedModelState>, Stop> {
-        let logical_bytes = self.schema.bit_len.div_ceil(8);
-        let tail_bits = self.schema.bit_len % 8;
-        if bytes.len() != logical_bytes
-            || (tail_bits != 0 && bytes.last().is_some_and(|last| last >> tail_bits != 0))
-        {
-            return Ok(None);
-        }
-        let Some(row_bytes) =
-            packed_word_count(self.schema.bit_len).and_then(|words| words.checked_mul(8))
-        else {
-            return Ok(None);
-        };
-        bounds.poll()?;
-        let mut row = Vec::new();
-        row.try_reserve_exact(row_bytes).map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: row_bytes,
-            })
-        })?;
-        row.extend_from_slice(bytes);
-        row.resize(row_bytes, 0);
-        if self.checked_fixed_row(&row).is_err() {
-            return Ok(None);
-        }
-        Ok(Some(PackedModelState {
-            data: PackedStateData::Fixed(row),
-            schema: SharedArc::clone(&self.schema),
-        }))
-    }
-
     /// Estimate retained schema descriptor bytes from actual vector
     /// capacities. Shared `StorageBox` payloads are counted as handles; their
     /// backing values belong to the checked model and are not double charged.
