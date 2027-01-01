@@ -3,7 +3,7 @@
 //! as every other C3 expansion. Only the provider enumerates the actions.
 
 use super::super::{
-    frames, native_scalar::covers_all_scalar_positions, NativeCandidateMeter, NativeScalarAction,
+    frames, native_scalar::supports_complete_scalar_plan, NativeCandidateMeter, NativeScalarAction,
     NativeScalarPlan, SelectedAnchor, StateClauseEntry,
 };
 use super::conditions::RegisterRange;
@@ -79,7 +79,7 @@ impl ModelSystem<'_> {
         let Some(plan) = self.prepare_scalar_plan(root, invariant, ctx, require_ordered)? else {
             return Ok(None);
         };
-        if !covers_all_scalar_positions(plan.as_ref(), ctx)? {
+        if !supports_complete_scalar_plan(plan.as_ref(), ctx)? {
             return Ok(None);
         }
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;

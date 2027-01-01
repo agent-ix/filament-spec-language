@@ -90,7 +90,11 @@ pub trait NativeScalarPlan: Send + Sync {
         parent: u64,
         emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
     ) -> Result<u32, super::NativeKernelProviderFailure>;
-    /// Evaluate once on discovery. None indicates a provider failure.
+    /// Report cold eligibility of the selected scalar invariant.
+    fn supports_invariant(&self) -> bool {
+        true
+    }
+    /// Evaluate a supported invariant once on discovery. None indicates a provider failure.
     fn holds(&self, state: u64) -> Option<bool>;
     /// Recover an emitted action for the selected witness.
     fn action(&self, index: u32) -> Option<&NativeScalarAction>;
@@ -113,10 +117,13 @@ pub trait NativeScalarPlan: Send + Sync {
     }
 }
 
-pub(super) fn covers_all_scalar_positions(
+pub(super) fn supports_complete_scalar_plan(
     plan: &dyn NativeScalarPlan,
     ctx: &EvalContext<'_>,
 ) -> Result<bool, ModelKeyExpansionError> {
+    if !plan.supports_invariant() {
+        return Ok(false);
+    }
     if let Some(executor) = plan.position_executor() {
         for index in 0..plan.action_count() {
             ctx.bounds().poll()?;
@@ -164,6 +171,10 @@ impl NativeScalarPlan for Observed<'_> {
         self.probe.scalar_expanded(successors);
         self.probe.scalar_attempts(positions);
         Ok(positions)
+    }
+
+    fn supports_invariant(&self) -> bool {
+        self.inner.supports_invariant()
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -373,7 +384,7 @@ impl ModelSystem<'_> {
         let Some(plan) = self.prepare_scalar_plan(root, invariant, ctx, false)? else {
             return Ok(None);
         };
-        if !covers_all_scalar_positions(plan.as_ref(), ctx)? {
+        if !supports_complete_scalar_plan(plan.as_ref(), ctx)? {
             return Ok(None);
         }
         Ok(Some(plan))
