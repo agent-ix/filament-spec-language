@@ -18,12 +18,14 @@ use super::super::super::{
 pub(in crate::simulation::model::borrowed_relation) struct PackedPositions<'s> {
     pub(in crate::simulation::model::borrowed_relation) plan: Box<dyn NativeScalarPlan + 's>,
     positions: Vec<Option<Position<'s>>>,
+    supported: usize,
     direct_order: Vec<u128>,
     variable_bits: u64,
 }
 
 pub(super) struct Position<'s> {
     index: u32,
+    pub(super) custody_index: usize,
     pub(super) arguments: Vec<(String, Value)>,
     pub(super) writes: Vec<Write<'s>>,
     pub(super) ranks: Vec<NativeRank>,
@@ -193,11 +195,13 @@ impl<'s> PreparedActions<'s> {
             direct_charge = direct_charge
                 .zip(direct_frame)
                 .and_then(|(charge, frame)| charge.checked_add(1)?.checked_add(frame.width));
+            let custody_index = direct_order.len();
             direct_order.push(binding);
             let slot = &mut positions[usize::try_from(binding).map_err(|_| stop(BROKEN))?];
             if slot
                 .replace(Position {
                     index,
+                    custody_index,
                     ranks: action.ranks(binding),
                     arguments,
                     writes,
@@ -212,6 +216,7 @@ impl<'s> PreparedActions<'s> {
         if positions.iter().all(Option::is_none) {
             return Ok(None);
         }
+        let supported = direct_order.len();
         if !direct_charge
             .is_some_and(|charge| charge <= u128::from(system.native_candidate_meter().limit()))
         {
@@ -220,6 +225,7 @@ impl<'s> PreparedActions<'s> {
         Ok(Some(PackedPositions {
             plan,
             positions,
+            supported,
             direct_order,
             variable_bits,
         }))
@@ -286,8 +292,8 @@ impl PackedPositions<'_> {
         self.positions.get(usize::try_from(binding).ok()?)?.as_ref()
     }
 
-    pub(super) fn binding_count(&self) -> usize {
-        self.positions.len()
+    pub(super) fn supported_count(&self) -> usize {
+        self.supported
     }
 
     pub(super) fn label(&self, position: &Position<'_>) -> Option<&NativeScalarAction> {

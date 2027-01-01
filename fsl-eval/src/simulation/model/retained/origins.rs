@@ -47,6 +47,25 @@ pub(in crate::simulation::model) fn origin_custody(
     }
 }
 
+/// Measure the exact retained delta while leaving the original shared roots
+/// charged to their admitted parent.
+pub(in crate::simulation::model) fn origin_delta_custody(
+    indices: &ReferenceOriginIndices,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<usize>, Stop> {
+    let mut measured = Storage {
+        bytes: 0,
+        bounds,
+        storage,
+    };
+    match indices.visit_delta_storage(&mut measured) {
+        Ok(()) => Ok(Some(measured.bytes)),
+        Err(Declined::Unmeasurable) => Ok(None),
+        Err(Declined::Stopped(stop)) => Err(stop),
+    }
+}
+
 /// Why a custody was not measured.
 enum Declined {
     Unmeasurable,

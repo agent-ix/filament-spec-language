@@ -238,6 +238,17 @@ pub(super) enum Effect {
     Remove(DeclarationKey, ObjectReference),
 }
 
+fn value_payload(value: &Value, eval: &EvalContext<'_>) -> Result<usize, ExpansionFailure> {
+    let bytes = value
+        .checked_retained_bytes(eval.bounds())
+        .map_err(ExpansionFailure::from_stop)?;
+    Ok(bytes.saturating_sub(std::mem::size_of::<Value>()))
+}
+
+fn declaration_payload(key: &DeclarationKey) -> usize {
+    key.package.len().saturating_add(key.node.len())
+}
+
 impl Effect {
     fn copy(update: RowUpdate<'_>, ctx: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
         Ok(match update {
@@ -343,6 +354,9 @@ impl StagedStep {
         parent: RowRef<'_>,
         post: RowRef<'_>,
         effects: &FrameEffects<'_>,
+        result: Option<&Value>,
+        origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        eval: &EvalContext<'_>,
     ) -> Result<usize, ExpansionFailure> {
         let row_bytes = if std::ptr::eq(parent.bytes(), post.bytes()) {
             0
@@ -350,14 +364,61 @@ impl StagedStep {
             post.retention_bytes()
                 .ok_or_else(|| allocation::<RetainedRow>())?
         };
-        Ok(row_bytes
+        // TicketArc has a single strong-count word preceding the aligned payload.
+        let ticket = std::alloc::Layout::new::<std::sync::atomic::AtomicUsize>()
+            .extend(std::alloc::Layout::new::<Self>())
+            .map_err(|_| allocation::<Self>())?
+            .0
+            .pad_to_align()
+            .size();
+        let mut bytes = ticket
+            .saturating_add(row_bytes)
             .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
-            .saturating_add(
-                invocation
-                    .arguments
-                    .len()
-                    .saturating_mul(std::mem::size_of::<(String, Value)>()),
-            ))
+            .saturating_add(std::mem::size_of_val(invocation.arguments));
+        if let Some(result) = result {
+            bytes = bytes.saturating_add(value_payload(result, eval)?);
+        }
+        for (name, value) in invocation.arguments {
+            bytes = bytes
+                .saturating_add(name.len())
+                .saturating_add(value_payload(value, eval)?);
+        }
+        for effect in effects.updates() {
+            let (population, object) = match effect {
+                RowUpdate::Field {
+                    population,
+                    object,
+                    field,
+                    value,
+                } => {
+                    bytes = bytes.saturating_add(declaration_payload(field));
+                    if let FieldValue::Present(value) = value {
+                        bytes = bytes.saturating_add(value_payload(value, eval)?);
+                    }
+                    (population, object)
+                }
+                RowUpdate::Create { population, object }
+                | RowUpdate::Remove { population, object } => (population, object),
+            };
+            let identity = retained::reference(object, eval.bounds(), eval.builder())
+                .map_err(ExpansionFailure::from_stop)?;
+            bytes = bytes
+                .saturating_add(declaration_payload(population))
+                .saturating_add(identity.saturating_sub(std::mem::size_of::<Value>()));
+        }
+        if let Some(origins) = origins.filter(|origins| {
+            invocation
+                .observations
+                .origins
+                .as_ref()
+                .is_none_or(|parent| !origins.shares_storage_with(parent))
+        }) {
+            let delta = retained::origin_delta_custody(origins, eval.bounds(), eval.builder())
+                .map_err(ExpansionFailure::from_stop)?
+                .ok_or_else(|| allocation::<StagedStep>())?;
+            bytes = bytes.saturating_add(delta);
+        }
+        Ok(bytes)
     }
 
     pub(super) fn capture(
@@ -370,10 +431,22 @@ impl StagedStep {
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        measured: Option<usize>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let retain = !std::ptr::eq(parent.bytes(), post.bytes());
-        let bytes = Self::capture_bytes(invocation, parent, post, &effects)?;
+        let bytes = match measured {
+            Some(bytes) => bytes,
+            None => Self::capture_bytes(
+                invocation,
+                parent,
+                post,
+                &effects,
+                result.as_ref(),
+                origins,
+                eval,
+            )?,
+        };
         let _lease = reserve(bytes, eval)?;
         let post = retain
             .then(|| {

@@ -395,7 +395,7 @@ impl CheckedOrder {
                 .map_err(read_failure)?;
             let step = StagedStep::capture(
                 invocation, occurrence, choice, parent, post, unchanged, result, effects, origins,
-                eval,
+                None, eval,
             )?;
             let saved = saved_index(self.retained.len())?;
             self.retained.push(

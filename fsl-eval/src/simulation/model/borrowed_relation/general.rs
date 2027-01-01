@@ -932,7 +932,7 @@ impl BorrowedRelation<'_, '_> {
             eval,
         )?;
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
-        let stage_limit = eval.builder().bound() - free / 2;
+        let stage_limit = free / 2;
         if !finding_bearing {
             sink.preflight_complete(eval)?;
         }
@@ -954,6 +954,7 @@ impl BorrowedRelation<'_, '_> {
                 packed: &mut packed,
                 overflowed: &mut overflowed,
                 stage_limit,
+                stage_retained: 0,
             },
             &mut owner,
         )?;
@@ -967,7 +968,7 @@ impl BorrowedRelation<'_, '_> {
             for phase in phases.into_iter().flatten() {
                 let mut projection = reselection::Reselection::new(phase);
                 loop {
-                    projection.start_page(eval)?;
+                    projection.start_page(eval);
                     self.traverse_general(
                         parent,
                         context,
@@ -1361,6 +1362,7 @@ enum Distribution<'a, S> {
         packed: &'a mut reselection::PackedCustody,
         overflowed: &'a mut bool,
         stage_limit: u64,
+        stage_retained: u64,
     },
     Reselect {
         packed: &'a reselection::PackedCustody,
@@ -1439,10 +1441,24 @@ impl<S> Distribution<'_, S> {
         Ok(())
     }
 
-    fn check_stage_headroom(&mut self, eval: &EvalContext<'_>) {
-        if matches!(self, Self::Stage { stage_limit, overflowed, .. }
-            if !**overflowed && eval.builder().live() > *stage_limit)
-        {
+    fn record_stage_growth(&mut self, before: u64, eval: &EvalContext<'_>) {
+        let Self::Stage {
+            stage_limit,
+            stage_retained,
+            overflowed,
+            ..
+        } = self
+        else {
+            return;
+        };
+        if **overflowed {
+            return;
+        }
+        let after = eval.builder().live();
+        *stage_retained = stage_retained
+            .saturating_add(after.saturating_sub(before))
+            .saturating_sub(before.saturating_sub(after));
+        if *stage_retained > *stage_limit {
             self.discard_bulk();
         }
     }
@@ -1741,9 +1757,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 Distribution::Reselect {
                     packed: custody, ..
                 },
-                Some(_),
+                Some((_, position)),
             ) => {
-                let saved = custody.read(invocation.rank).ok_or_else(|| stop(BROKEN))?;
+                let saved = custody
+                    .read(position.custody_index)
+                    .ok_or_else(|| stop(BROKEN))?;
                 packed_post = saved.post;
                 Some(saved.phase)
             }
@@ -1755,7 +1773,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 } = &mut self.distribution
                 {
                     custody.save(
-                        invocation.rank,
+                        position.custody_index,
                         reselection::PackedOutcome {
                             phase,
                             post: packed_post,
@@ -2199,6 +2217,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         selected_result,
                         effects,
                         observations.origins.as_ref(),
+                        None,
                         eval,
                     )?;
                     let step =
@@ -2219,6 +2238,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         self.summary.enabled = true;
                         return Ok(());
                     }
+                    let before = eval.builder().live();
                     let staged = order.stage(
                         self.relation,
                         invocation,
@@ -2242,7 +2262,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             .validate_canonical_key(post, eval)
                             .map_err(super::canonical::expansion_failure)?;
                     }
-                    self.distribution.check_stage_headroom(eval);
+                    self.distribution.record_stage_growth(before, eval);
                 }
                 Distribution::Reselect { projection, .. } => {
                     if projection.phase == reselection::Phase::Successors {
@@ -2328,10 +2348,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 ..
             } => {
                 if !overflowed {
+                    let before = eval.builder().live();
                     if let Err(failure) = window.stage(occurrence, reason, eval) {
                         self.distribution.absorb_bulk_pressure(failure)?;
                     }
-                    self.distribution.check_stage_headroom(eval);
+                    self.distribution.record_stage_growth(before, eval);
                 }
                 Ok(())
             }
@@ -2458,6 +2479,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     findings: Some(preflight),
                     ..
                 } if !overflowed => {
+                    let before = eval.builder().live();
                     if let Err(failure) = preflight.finding_shared(
                         occurrence.disabled(),
                         &label,
@@ -2468,6 +2490,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     ) {
                         self.distribution.absorb_bulk_pressure(failure)?;
                     }
+                    self.distribution.record_stage_growth(before, eval);
                 }
                 Distribution::Reselect { projection, .. } => {
                     projection.finding(
@@ -2482,7 +2505,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 _ => {}
             }
             rejected.get_or_insert(outcome);
-            self.distribution.check_stage_headroom(eval);
         }
         Ok(rejected)
     }

@@ -109,33 +109,87 @@ impl Reselection {
         }
     }
 
-    pub(super) fn start_page(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+    pub(super) fn start_page(&mut self, eval: &EvalContext<'_>) {
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
-        let slot = std::mem::size_of::<Selected>() as u64;
         self.capacity = free / 2;
-        let count = usize::try_from((self.capacity / slot).clamp(1, order::WINDOW_EDGES as u64))
-            .map_err(|_| stop(BROKEN))?;
-        let backing = eval
-            .builder()
-            .reserve(slot * count as u64)
-            .map_err(ExpansionFailure::from_stop)?;
-        self.selected
-            .try_reserve_exact(count)
-            .map_err(|_| allocation::<Selected>())?;
-        self.weight = slot * self.selected.capacity() as u64;
-        self.backing = if self.selected.capacity() == count {
-            Some(backing)
-        } else {
-            drop(backing);
-            Some(
-                eval.builder()
-                    .reserve(self.weight)
-                    .map_err(ExpansionFailure::from_stop)?,
-            )
-        };
+        self.weight = 0;
         self.more = false;
         self.source_finding = 0;
-        Ok(())
+    }
+
+    fn reserve_slots(
+        &mut self,
+        slots: usize,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let previous = self.backing.as_ref().map_or(0, StorageLease::bytes);
+        let peak = previous.saturating_add(selected_slots_bytes(slots));
+        let backing = match &mut self.backing {
+            Some(backing) => {
+                backing.resize(peak).map_err(ExpansionFailure::from_stop)?;
+                backing
+            }
+            slot @ None => slot.insert(
+                eval.builder()
+                    .reserve(peak)
+                    .map_err(ExpansionFailure::from_stop)?,
+            ),
+        };
+        if self
+            .selected
+            .try_reserve_exact(slots - self.selected.len())
+            .is_err()
+        {
+            backing
+                .resize(previous)
+                .map_err(ExpansionFailure::from_stop)?;
+            return Err(allocation::<Selected>());
+        }
+        backing
+            .resize(selected_slots_bytes(self.selected.capacity()))
+            .map_err(ExpansionFailure::from_stop)
+    }
+
+    fn fit(
+        &mut self,
+        key: &Key,
+        bytes: u64,
+        eval: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        loop {
+            if self.selected.is_empty() {
+                // The first remaining event may use a lone slot and more
+                // than the usual page allowance.
+                self.selected = BinaryHeap::new();
+                self.backing = None;
+                self.reserve_slots(1, eval)?;
+                return Ok(true);
+            }
+            let len = self.selected.len();
+            let slots = self.selected.capacity();
+            let payload = self.weight.saturating_add(bytes);
+            let free = || eval.builder().bound().saturating_sub(eval.builder().live());
+            if len < order::WINDOW_EDGES
+                && payload.saturating_add(selected_slots_bytes(slots.max(len + 1))) <= self.capacity
+                && bytes <= free()
+            {
+                if len < slots {
+                    return Ok(true);
+                }
+                match self.reserve_slots(len + 1, eval) {
+                    Ok(()) if bytes <= free() => return Ok(true),
+                    Ok(()) => {}
+                    Err(failure) if builder_pressure(&failure) => {}
+                    Err(failure) => return Err(failure),
+                }
+            }
+            self.more = true;
+            if self.selected.peek().is_some_and(|last| *key >= last.key) {
+                return Ok(false);
+            }
+            let removed = self.selected.pop().ok_or_else(|| stop(BROKEN))?;
+            self.weight -= removed.weight;
+        }
     }
 
     fn offer(
@@ -155,16 +209,8 @@ impl Reselection {
         let key_bytes = key.bytes();
         let event_bytes = filament_exact::length_amount(event_bytes);
         let weight = key_bytes.saturating_add(event_bytes);
-        while !self.selected.is_empty()
-            && (self.selected.len() == self.selected.capacity()
-                || self.weight.saturating_add(weight) > self.capacity)
-        {
-            self.more = true;
-            if self.selected.peek().is_some_and(|item| key >= item.key) {
-                return Ok(());
-            }
-            let removed = self.selected.pop().ok_or_else(|| stop(BROKEN))?;
-            self.weight -= removed.weight;
+        if !self.fit(&key, weight, eval)? {
+            return Ok(());
         }
         let key_lease = eval
             .builder()
@@ -210,14 +256,31 @@ impl Reselection {
             clause: None,
             source: occurrence.ordinal().0,
         };
-        let bytes = StagedStep::capture_bytes(invocation, parent, post, &effects)?;
+        let bytes = StagedStep::capture_bytes(
+            invocation,
+            parent,
+            post,
+            &effects,
+            result.as_ref(),
+            origins,
+            eval,
+        )?;
         self.offer(key, bytes, false, eval, || {
             let unchanged = relation
                 .layout
                 .equivalent_rows(parent, &relation.layout, post)
                 .map_err(read_failure)?;
             let step = StagedStep::capture(
-                invocation, occurrence, choice, parent, post, unchanged, result, effects, origins,
+                invocation,
+                occurrence,
+                choice,
+                parent,
+                post,
+                unchanged,
+                result,
+                effects,
+                origins,
+                Some(bytes),
                 eval,
             )?;
             Ok(Event::Successor(
@@ -243,8 +306,9 @@ impl Reselection {
             clause: Some(clause.clone()),
             source,
         };
-        let bytes = std::mem::size_of::<ModelFinding>()
-            .saturating_add(super::super::super::retained::transition(&label.transition))
+        let bytes = label
+            .transition
+            .retained_bytes()
             .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
             .saturating_add(super::super::super::retained::arc_allocation(
                 reason.as_ref(),
@@ -323,6 +387,10 @@ impl Reselection {
     }
 }
 
+fn selected_slots_bytes(slots: usize) -> u64 {
+    filament_exact::length_amount(slots.saturating_mul(std::mem::size_of::<Selected>()))
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct PackedOutcome {
     pub(super) phase: NativeScalarPositionOutcome,
@@ -350,9 +418,9 @@ impl PackedCustody {
     ) -> Result<Self, ExpansionFailure> {
         let mut custody = Self::default();
         if let Some(plan) =
-            plan.filter(|plan| custody_fits::<Option<PackedOutcome>>(plan.binding_count(), eval))
+            plan.filter(|plan| custody_fits::<Option<PackedOutcome>>(plan.supported_count(), eval))
         {
-            if let Err(failure) = custody.outcomes.resize(plan.binding_count(), None, eval) {
+            if let Err(failure) = custody.outcomes.resize(plan.supported_count(), None, eval) {
                 if !builder_pressure(&failure) {
                     return Err(failure);
                 }
@@ -394,14 +462,13 @@ impl PackedCustody {
 
     pub(super) fn save(
         &mut self,
-        rank: u128,
+        index: usize,
         outcome: PackedOutcome,
     ) -> Result<(), ExpansionFailure> {
-        let rank = usize::try_from(rank).map_err(|_| stop(BROKEN))?;
         let slot = self
             .outcomes
             .as_mut_slice()
-            .get_mut(rank)
+            .get_mut(index)
             .ok_or_else(|| stop(BROKEN))?;
         if slot.replace(outcome).is_some() {
             return Err(stop(BROKEN));
@@ -409,11 +476,8 @@ impl PackedCustody {
         Ok(())
     }
 
-    pub(super) fn read(&self, rank: u128) -> Option<PackedOutcome> {
-        self.outcomes
-            .get(usize::try_from(rank).ok()?)
-            .copied()
-            .flatten()
+    pub(super) fn read(&self, index: usize) -> Option<PackedOutcome> {
+        self.outcomes.get(index).copied().flatten()
     }
 
     pub(super) fn pre(&self, binding: u128, clause: usize) -> Option<Option<bool>> {
@@ -439,4 +503,60 @@ fn custody_fits<T>(count: usize, eval: &EvalContext<'_>) -> bool {
     let free = eval.builder().bound().saturating_sub(eval.builder().live());
     let bytes = count.max(4).saturating_mul(std::mem::size_of::<T>());
     filament_exact::length_amount(bytes) <= free / 2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::StorageBudget;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    fn bounded_page_reclaims_slots_only_for_an_earlier_wide_event() {
+        let slot = selected_slots_bytes(1);
+        let bounds = crate::simulation::test_route::bounds();
+        let storage = StorageBudget::new(StorageClass::Builder, 16 * slot);
+        let eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let _scratch = eval.builder().reserve(2 * slot).unwrap();
+        let mut projection = Reselection::new(Phase::Rejections);
+        projection.start_page(&eval);
+        let offer = |projection: &mut Reselection, source, bytes| {
+            projection
+                .offer(
+                    Key {
+                        transition: None,
+                        post: None,
+                        clause: None,
+                        source,
+                    },
+                    bytes,
+                    true,
+                    &eval,
+                    || {
+                        Ok(Event::Rejection {
+                            occurrence: ActionOccurrence::general(
+                                0,
+                                NativeParentOrdinal(0),
+                                0,
+                                NativeRowOrdinal(source),
+                            ),
+                            reason: None,
+                        })
+                    },
+                )
+                .unwrap();
+        };
+        for source in 2..7 {
+            offer(&mut projection, source, 0);
+        }
+        let wide = usize::try_from(12 * slot).unwrap();
+        offer(&mut projection, 7, wide);
+        assert_eq!(projection.selected.len(), 5);
+        assert!(projection.more);
+        offer(&mut projection, 1, wide);
+        assert_eq!(projection.selected.len(), 1);
+        assert_eq!(projection.selected.peek().unwrap().key.source, 1);
+        assert_eq!(eval.builder().live(), 15 * slot);
+    }
 }
