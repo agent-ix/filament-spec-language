@@ -632,20 +632,8 @@ mod compile_controls {
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
-    struct CandidateOccurrence {
-        concrete_operation: &'static str,
-        abstract_operation: &'static str,
-    }
-
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    struct RefinementCandidate {
-        abstract_row: u8,
-        occurrence: CandidateOccurrence,
-    }
-
-    #[derive(Clone, Debug, Eq, PartialEq)]
     struct RefinementRemainder {
-        candidates: Vec<RefinementCandidate>,
+        candidates: Vec<u8>,
         history: Vec<u8>,
         mapping_identity: u8,
         protocol_configuration: Option<u8>,
@@ -653,26 +641,11 @@ mod compile_controls {
 
     #[test]
     #[trace("FR-1097-AC-16", "FR-142-AC-10")]
-    fn refinement_position_identity_keeps_history_and_ordered_candidate_occurrences() {
+    fn refinement_position_identity_keeps_history_and_canonical_candidate_set() {
         let base = Position {
             model: vec![1],
             property: RefinementRemainder {
-                candidates: vec![
-                    RefinementCandidate {
-                        abstract_row: 4,
-                        occurrence: CandidateOccurrence {
-                            concrete_operation: "commitA",
-                            abstract_operation: "inc",
-                        },
-                    },
-                    RefinementCandidate {
-                        abstract_row: 4,
-                        occurrence: CandidateOccurrence {
-                            concrete_operation: "commitB",
-                            abstract_operation: "inc",
-                        },
-                    },
-                ],
+                candidates: vec![4, 7],
                 history: vec![2],
                 mapping_identity: 3,
                 protocol_configuration: Some(5),
@@ -690,12 +663,13 @@ mod compile_controls {
         assert_ne!(base, changed, "mapping identity is part of the product");
 
         let mut changed = base.clone();
-        changed.property.candidates.swap(0, 1);
-        assert_ne!(base, changed, "hidden candidate order is retained");
+        changed.property.candidates[1] = 8;
+        assert_ne!(base, changed, "hidden candidate keys are identity");
 
-        let mut changed = base.clone();
-        changed.property.candidates[1].occurrence.concrete_operation = "retryB";
-        assert_ne!(base, changed, "candidate occurrence identity is retained");
+        let mut permuted = base.clone();
+        permuted.property.candidates.reverse();
+        permuted.property.candidates.sort_unstable();
+        assert_eq!(base, permuted, "canonical candidate set order is stable");
 
         let mut changed = base.clone();
         changed.property.protocol_configuration = None;

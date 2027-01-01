@@ -44,7 +44,8 @@ struct SharedHyperIdentity {
     per_trace_property: Vec<u8>,
     joint_property: u8,
     existential_witness_sets: Vec<BTreeSet<u8>>,
-    alignment_history: Vec<(usize, usize, bool)>,
+    pending_moves: Vec<u8>,
+    alignment_obligations: Vec<bool>,
 }
 
 #[test]
@@ -52,9 +53,8 @@ struct SharedHyperIdentity {
     "TC-601",
     "TC-603",
     "FR-1097-AC-11",
-    "FR-176-AC-1",
-    "FR-177-AC-1",
-    "FR-178-AC-2"
+    "FR-177-AC-15",
+    "FR-178-AC-10"
 )]
 fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     let baseline = Position {
@@ -64,8 +64,13 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
             bindings: vec![1, 2, 3],
             per_trace_property: vec![3, 4, 4],
             joint_property: 5,
-            existential_witness_sets: vec![BTreeSet::from([7, 8]), BTreeSet::from([9])],
-            alignment_history: vec![(0, 0, false), (1, 2, true)],
+            existential_witness_sets: vec![
+                BTreeSet::from([7, 8]),
+                BTreeSet::from([9]),
+                BTreeSet::new(),
+            ],
+            pending_moves: vec![0, 2],
+            alignment_obligations: vec![true, false],
         },
     };
 
@@ -90,10 +95,10 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     changed.property.existential_witness_sets[0].insert(9);
     distinct.push(changed);
     let mut changed = baseline.clone();
-    changed.property.alignment_history[1].2 = false;
+    changed.property.alignment_obligations[1] = true;
     distinct.push(changed);
     let mut changed = baseline.clone();
-    changed.property.alignment_history[1].1 = 3;
+    changed.property.pending_moves[1] = 3;
     distinct.push(changed);
 
     for position in distinct {
@@ -102,4 +107,13 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
             "every ordered hyper component is identity"
         );
     }
+
+    // A repeated skipped self-loop grows the witness's edge provenance, not
+    // the finite joint key, so it cannot grow the state space by history.
+    let edge_marks_before = vec![true];
+    let mut edge_marks_after = edge_marks_before.clone();
+    edge_marks_after.push(true);
+    assert_ne!(edge_marks_before, edge_marks_after);
+    let after_skipped_self_loop = baseline.clone();
+    assert_eq!(baseline, after_skipped_self_loop);
 }

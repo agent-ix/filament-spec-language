@@ -555,17 +555,19 @@ SHALL preserve duplicate edges and the complete context owner.
 
 For a refinement position, the complete typed remainder SHALL retain every
 future-relevant component alongside its ordered concrete-row tuple: the
-abstract row or ordered hidden abstract candidate set, each candidate's
-occurrence identity, refinement history values, mapping/alignment identity,
-and enabled protocol configuration when the concrete subject is a protocol.
-Candidate visitation SHALL preserve the refinement's canonical order. Equal
-visible concrete and abstract rows with different history, mapping context,
-candidate multiplicity or candidate occurrence SHALL remain different
-positions. Product identity SHALL NOT sort away candidate occurrences or
-substitute an abstract row's local ordinal for its owner-issued identity.
+abstract row or canonically state-key-sorted hidden abstract candidate set,
+refinement history values, mapping/alignment identity, and enabled protocol
+configuration when the concrete subject is a protocol. Candidate visitation
+SHALL preserve the refinement's canonical order. Equal visible concrete and
+abstract rows with different history, mapping context, candidate keys, or
+protocol configuration SHALL remain different positions. Candidate step
+occurrences are ordered edge payloads, not additional identity for an equal
+candidate set. Product identity SHALL NOT substitute an abstract row's local
+ordinal for its owner-issued identity.
 FR-142's first bad mapped step, initial coverage, stutter rule and FR-143's
 fairness obligations remain authoritative; complete raw model enabledness
-precedes product filtering and synthetic fair stutter follows parent close.
+precedes product filtering, terminal stutter is emitted before parent close,
+and SCC/lasso readers see only the closed ordered edge range.
 
 When a checked protocol product supplies a bounded-profile lasso, its C5
 producer SHALL provide an opaque `CompleteLoopObservation<'a, Request, Edge>`
