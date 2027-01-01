@@ -48,14 +48,7 @@ pub(super) fn read_terminal_routes(
     stderr: &str,
     item_count: usize,
 ) -> Option<BTreeMap<u64, DriverObservation>> {
-    let mut sidecars = stderr.lines().filter_map(|line| {
-        let value: Value = serde_json::from_str(line).ok()?;
-        (value["format"] == FORMAT).then_some(value)
-    });
-    let sidecar: Sidecar = serde_json::from_value(sidecars.next()?).ok()?;
-    if sidecars.next().is_some() {
-        return None;
-    }
+    let sidecar: Sidecar = serde_json::from_value(read_sidecar(stderr)?).ok()?;
     let mut routes = BTreeMap::new();
     let item_count = u64::try_from(item_count).ok()?;
     for observation in sidecar.observations {
@@ -75,4 +68,13 @@ pub(super) fn read_terminal_routes(
         }
     }
     Some(routes)
+}
+
+pub(super) fn read_sidecar(stderr: &str) -> Option<Value> {
+    let mut sidecars = stderr.lines().filter_map(|line| {
+        let value: Value = serde_json::from_str(line).ok()?;
+        (value["format"] == FORMAT).then_some(value)
+    });
+    let receipt = sidecars.next()?;
+    sidecars.next().is_none().then_some(receipt)
 }

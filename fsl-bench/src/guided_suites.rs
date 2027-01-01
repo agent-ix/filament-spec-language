@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
@@ -330,23 +330,11 @@ pub struct CompetitorMeasure {
     pub artifact_path: String,
 }
 
-/// Run the ordinary public `fsl run` route, then validate its selected paths
-/// outside the timed request for benchmark accounting.
-pub fn run_native(
-    system: &ModelSystem<'_>,
-    model: &Model,
-    sampler: &DefinitionRef,
-    seed: u64,
-    candidates: usize,
-    window: usize,
-    artifact_dir: &Path,
-) -> Result<NativeMeasure, String> {
-    let window_cases = std::num::NonZeroUsize::new(window)
-        .ok_or_else(|| "guided window must be positive".to_owned())?;
+fn mutex_coverage_limits(candidates: usize) -> Result<BoundedCoverageLimits, String> {
     let max_suite_steps = candidates
         .checked_mul(WALK_HORIZON)
         .ok_or_else(|| "suite step bound overflow".to_owned())?;
-    let coverage_limits = BoundedCoverageLimits {
+    Ok(BoundedCoverageLimits {
         horizon: COVERAGE_HORIZON,
         max_path_steps: WALK_HORIZON,
         position_limit: 10_000,
@@ -355,14 +343,48 @@ pub fn run_native(
         max_suite_paths: candidates,
         max_suite_steps,
         max_report_bytes: 16 << 20,
-    };
-    let request_dir =
-        tempfile::tempdir().map_err(|error| format!("create run directory: {error}"))?;
-    fs::write(request_dir.path().join("model.json"), model.document())
+    })
+}
+
+/// Materialize the guided mutex request for an external Driver process.
+///
+/// # Errors
+/// The destination already exists, the bounds are invalid, or a file cannot be written.
+#[implements("NFR-141-AC-35")]
+pub fn write_guided_mutex_case(
+    directory: &Path,
+    seed: u64,
+    candidates: usize,
+    window: usize,
+    planted_fault: bool,
+) -> Result<PathBuf, String> {
+    let limits = mutex_coverage_limits(candidates)?;
+    fs::create_dir(directory).map_err(|error| format!("create case directory: {error}"))?;
+    write_guided_request(
+        directory,
+        &mutex_model_variant(planted_fault),
+        seed,
+        window,
+        limits,
+        if planted_fault { 2 } else { 1 },
+    )
+}
+
+fn write_guided_request(
+    directory: &Path,
+    model: &Model,
+    seed: u64,
+    window: usize,
+    limits: BoundedCoverageLimits,
+    revision: u32,
+) -> Result<PathBuf, String> {
+    let window = std::num::NonZeroUsize::new(window)
+        .ok_or_else(|| "guided window must be positive".to_owned())?;
+    fs::write(directory.join("model.json"), model.document())
         .map_err(|error| format!("write model document: {error}"))?;
-    fs::write(request_dir.path().join("program.native"), model.unit())
+    fs::write(directory.join("program.native"), model.unit())
         .map_err(|error| format!("write native program: {error}"))?;
-    fs::write(request_dir.path().join("initial.json"), model.snapshot())
+    fs::write(directory.join("initial.json"), model.snapshot())
         .map_err(|error| format!("write initial snapshot: {error}"))?;
     let source = |file: &str| {
         json!({
@@ -370,10 +392,10 @@ pub fn run_native(
             "authority": "qsl-5090",
             "identity": format!("qsl-5090:{MODEL_VERSION}:{file}"),
             "document": MODEL_VERSION,
-            "formal_revision": 1
+            "formal_revision": revision
         })
     };
-    let request_path = request_dir.path().join("run.json");
+    let request_path = directory.join("run.json");
     let request_json = json!({
         "format": "native-run/1",
         "request": {
@@ -382,21 +404,21 @@ pub fn run_native(
             "model_based_test": {
                 "clause": "MutualExclusion",
                 "seed": seed,
-                "max_cases": candidates,
-                "max_trace_length": WALK_HORIZON,
+                "max_cases": limits.max_suite_paths,
+                "max_trace_length": limits.max_path_steps,
                 "initial": "initial.json",
                 "guided": {
                     "window_cases": window,
-                    "walk_horizon": WALK_HORIZON,
+                    "walk_horizon": limits.max_path_steps,
                     "coverage": {
-                        "horizon": COVERAGE_HORIZON,
-                        "max_path_steps": WALK_HORIZON,
-                        "position_limit": 10_000,
-                        "max_contexts": 4_096,
-                        "max_transition_visits": 100_000,
-                        "max_suite_paths": candidates,
-                        "max_suite_steps": max_suite_steps,
-                        "max_report_bytes": 16 << 20
+                        "horizon": limits.horizon,
+                        "max_path_steps": limits.max_path_steps,
+                        "position_limit": limits.position_limit,
+                        "max_contexts": limits.max_contexts,
+                        "max_transition_visits": limits.max_transition_visits,
+                        "max_suite_paths": limits.max_suite_paths,
+                        "max_suite_steps": limits.max_suite_steps,
+                        "max_report_bytes": limits.max_report_bytes
                     }
                 }
             }
@@ -408,6 +430,25 @@ pub fn run_native(
             .map_err(|error| format!("encode run request: {error}"))?,
     )
     .map_err(|error| format!("write run request: {error}"))?;
+    Ok(request_path)
+}
+
+/// Write the mutex request, run it in-process, then validate its selected paths
+/// outside the timed interval for benchmark accounting.
+pub fn run_native(
+    system: &ModelSystem<'_>,
+    model: &Model,
+    sampler: &DefinitionRef,
+    seed: u64,
+    candidates: usize,
+    window: usize,
+    artifact_dir: &Path,
+) -> Result<NativeMeasure, String> {
+    let coverage_limits = mutex_coverage_limits(candidates)?;
+    let request_dir =
+        tempfile::tempdir().map_err(|error| format!("create run directory: {error}"))?;
+    let request_path =
+        write_guided_request(request_dir.path(), model, seed, window, coverage_limits, 1)?;
 
     let mut negotiation = NoNegotiation;
     let mut request = fsl_command::command::RunRequest::new(&request_path, &mut negotiation);

@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Digest;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod early;
 mod route_receipt;
 pub mod scorecard;
 
@@ -578,14 +580,23 @@ fn outcomes_differ(observations: &[ProductObservation]) -> bool {
     expected.is_none()
 }
 
-fn run_product(
-    side: &str,
-    round: usize,
-    product: &ProductCommand,
-    request: &Path,
-    item_count: Option<usize>,
+struct ProductCapture {
+    load_before: Option<String>,
+    load_after: Option<String>,
+    wall_ns: u128,
+    sampled_peak_rss_lower_bound_bytes: Option<u64>,
+    linux_os_reported_peak_rss_bytes: Option<u64>,
+    exit_code: Option<i32>,
+    timed_out: bool,
+    stdout_bytes: Vec<u8>,
+    stderr_bytes: Vec<u8>,
+}
+
+fn capture_product(
+    executable: &Path,
+    arguments: &[&OsStr],
     timeout: Duration,
-) -> io::Result<ProductObservation> {
+) -> io::Result<ProductCapture> {
     let output_dir = tempfile::tempdir()?;
     let stdout_path = output_dir.path().join("stdout");
     let stderr_path = output_dir.path().join("stderr");
@@ -605,27 +616,28 @@ fn run_product(
             .arg("-f")
             .arg("%M")
             .arg("--")
-            .arg(&product.executable);
+            .arg(executable);
         command.process_group(0);
         command
     };
     #[cfg(not(target_os = "linux"))]
-    let mut command = Command::new(&product.executable);
+    let mut command = Command::new(executable);
     command
-        .arg("analyze")
-        .arg(request)
-        .args(["--format", "json", "--observe-routes"])
+        .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file))
         .stderr(Stdio::from(stderr_file));
 
     let load_before = load_average();
-    let product_version = product_version(&product.executable);
-    let executable_sha256 = executable_sha256(&product.executable).ok();
     let start = Instant::now();
+    let deadline = start.checked_add(timeout).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "product timeout exceeds clock range",
+        )
+    })?;
     let mut child = command.spawn()?;
     let child_id = child.id();
-    let deadline = start + timeout;
     let initial_rss_bytes = product_process_id(child_id)
         .and_then(process_memory)
         .map(|(rss_bytes, _)| rss_bytes)
@@ -662,12 +674,49 @@ fn run_product(
         .and_then(|text| parse_linux_time_peak_rss(&text));
     #[cfg(not(target_os = "linux"))]
     let linux_os_reported_peak_rss_bytes = None;
-    let load_after = load_average();
-    let stdout_bytes = fs::read(&stdout_path)?;
-    let stderr_bytes = fs::read(&stderr_path)?;
+    Ok(ProductCapture {
+        load_before,
+        load_after: load_average(),
+        wall_ns,
+        sampled_peak_rss_lower_bound_bytes,
+        linux_os_reported_peak_rss_bytes,
+        exit_code: status.code(),
+        timed_out,
+        stdout_bytes: fs::read(&stdout_path)?,
+        stderr_bytes: fs::read(&stderr_path)?,
+    })
+}
+
+fn run_product(
+    side: &str,
+    round: usize,
+    product: &ProductCommand,
+    request: &Path,
+    item_count: Option<usize>,
+    timeout: Duration,
+) -> io::Result<ProductObservation> {
+    let arguments = [
+        OsStr::new("analyze"),
+        request.as_os_str(),
+        OsStr::new("--format"),
+        OsStr::new("json"),
+        OsStr::new("--observe-routes"),
+    ];
+    let product_version = product_version(&product.executable);
+    let executable_sha256 = executable_sha256(&product.executable).ok();
+    let ProductCapture {
+        load_before,
+        load_after,
+        wall_ns,
+        sampled_peak_rss_lower_bound_bytes,
+        linux_os_reported_peak_rss_bytes,
+        exit_code,
+        timed_out,
+        stdout_bytes,
+        stderr_bytes,
+    } = capture_product(&product.executable, &arguments, timeout)?;
     let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
     let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
-    let exit_code = status.code();
     let expected_exit = exit_code == Some(product.expected_exit_code);
 
     let mut refusal = if timed_out {
