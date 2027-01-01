@@ -2,7 +2,9 @@
 //! Lend scalar emissions through the same checked occurrence and field views
 //! as every other C3 expansion. Only the provider enumerates the actions.
 
-use super::super::{NativeCandidateMeter, NativeScalarAction, NativeScalarPlan};
+use super::super::{
+    NativeCandidateMeter, NativeScalarAction, NativeScalarPlan, SelectedAnchor, StateClauseEntry,
+};
 use super::{
     bind, issue_context, next_binding, stop, ActionKernel, ActionOccurrence, Arc, BorrowedRelation,
     EvalContext, ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary,
@@ -23,6 +25,8 @@ pub struct NativeScalarRelation<'a> {
     owner: &'a Arc<()>,
     binding: u64,
     layout: triomphe::Arc<super::PackedLayout>,
+    root_anchor: Option<SelectedAnchor>,
+    claim: &'a StateClauseEntry,
     limit: u64,
     bound: bind::Plan,
 }
@@ -48,6 +52,25 @@ impl ModelSystem<'_> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<NativeScalarRelation<'_>>, ModelKeyExpansionError> {
+        self.bind_scalar_relation(root, invariant, ctx, false)
+    }
+
+    pub(in crate::simulation::model) fn native_scalar_relation_ordered(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<NativeScalarRelation<'_>>, ModelKeyExpansionError> {
+        self.bind_scalar_relation(root, invariant, ctx, true)
+    }
+
+    fn bind_scalar_relation(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+        require_ordered: bool,
+    ) -> Result<Option<NativeScalarRelation<'_>>, ModelKeyExpansionError> {
         if !root.admitted_by(&self.observation_owner) {
             return Ok(None);
         }
@@ -63,6 +86,13 @@ impl ModelSystem<'_> {
             .ok_or_else(|| stop(BROKEN))?
             .model
             .as_ref();
+        let [clause] = self.clauses.invariants.as_slice() else {
+            return Err(stop(BROKEN).into());
+        };
+        let claim = &self.input.state_clauses[clause.source_index];
+        if model.invariants.len() != 1 || model.invariants[0].identity != claim.identity {
+            return Err(stop(BROKEN).into());
+        }
         let domains = super::super::native_export::ResultDomains::new();
         let Some(mut bound) = bind::Plan::bind(model, &layout, &domains, ctx.bounds())? else {
             return Ok(None);
@@ -78,19 +108,54 @@ impl ModelSystem<'_> {
         {
             return Ok(None);
         }
-        // The physical receiver order need not match canonical transition order.
-        // Match once at preparation, retaining no second set of serialized keys.
         let count = bound.actions.len();
         if count != plan.action_count() as usize {
             return Err(stop(BROKEN).into());
         }
+        if count > 0 {
+            if plan.action_binding(0).is_some() {
+                bind_action_order(plan.as_ref(), &mut bound.actions, ctx)?;
+            } else if require_ordered {
+                return Ok(None);
+            } else {
+                self.bind_legacy_scalar_order(model, plan.as_ref(), &mut bound.actions, ctx)?;
+            }
+        }
+        let schema = layout.row_schema();
+        let word = plan.root().to_le_bytes();
+        let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
+        if !bound.admits_all_live(model, row) {
+            return Err(stop(BROKEN).into());
+        }
+        Ok(Some(NativeScalarRelation {
+            binding: next_binding().ok_or_else(|| stop(BROKEN))?,
+            owner: &self.observation_owner,
+            model,
+            plan,
+            layout,
+            root_anchor: root.anchor().cloned(),
+            claim,
+            bound,
+            limit: self.native_candidate_meter().limit(),
+        }))
+    }
+
+    // Existing general C3 providers can supply only their original label keys.
+    fn bind_legacy_scalar_order(
+        &self,
+        model: &NativeModelIr,
+        plan: &dyn NativeScalarPlan,
+        actions: &mut Vec<bind::Action>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ModelKeyExpansionError> {
+        let count = actions.len();
         let mut ordered = Vec::new();
         ordered.try_reserve_exact(count).map_err(|_| {
             ExpansionFailure::allocation(
                 count.saturating_mul(std::mem::size_of::<(Arc<[u8]>, bind::Action)>()),
             )
         })?;
-        for action in bound.actions.drain(..) {
+        for action in actions.drain(..) {
             ctx.bounds().poll()?;
             let label = self.native_scalar_action(model, action.operation, action.object, ctx)?;
             ordered.push((label.key, action));
@@ -106,24 +171,35 @@ impl ModelSystem<'_> {
             {
                 return Err(stop(BROKEN).into());
             }
-            bound.actions.push(action);
+            actions.push(action);
         }
-        let schema = layout.row_schema();
-        let word = plan.root().to_le_bytes();
-        let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
-        if !bound.admits_all_live(model, row) {
+        Ok(())
+    }
+}
+
+fn bind_action_order(
+    plan: &dyn NativeScalarPlan,
+    actions: &mut [bind::Action],
+    ctx: &EvalContext<'_>,
+) -> Result<(), ModelKeyExpansionError> {
+    let mut prior = None;
+    for index in 0..actions.len() {
+        ctx.bounds().poll()?;
+        let key = &plan.action(index as u32).ok_or_else(|| stop(BROKEN))?.key;
+        if prior.is_some_and(|previous| previous >= key) {
             return Err(stop(BROKEN).into());
         }
-        Ok(Some(NativeScalarRelation {
-            binding: next_binding().ok_or_else(|| stop(BROKEN))?,
-            owner: &self.observation_owner,
-            model,
-            plan,
-            layout,
-            bound,
-            limit: self.native_candidate_meter().limit(),
-        }))
+        prior = Some(key);
+        let binding = plan
+            .action_binding(index as u32)
+            .ok_or_else(|| stop(BROKEN))?;
+        let offset = actions[index..]
+            .iter()
+            .position(|action| (action.operation, action.object) == binding)
+            .ok_or_else(|| stop(BROKEN))?;
+        actions.swap(index, index + offset);
     }
+    Ok(())
 }
 
 impl TransitionLabel for NativeScalarAction {
@@ -157,6 +233,16 @@ impl<'s> BorrowedRelation<'s, '_> {
 }
 
 impl NativeScalarRelation<'_> {
+    /// Original admitted initialization anchor carried by the prepared root.
+    pub fn root_anchor(&self) -> Option<&SelectedAnchor> {
+        self.root_anchor.as_ref()
+    }
+
+    /// Original checked declaration and consuming claim selected by this plan.
+    pub fn invariant_claim(&self) -> (&filament_exact::NodeKey, &filament_exact::Origin) {
+        (&self.claim.identity, &self.claim.claim)
+    }
+
     /// Authority for a store created for this exact relation.
     pub fn discovery_key(&self) -> BorrowedRelationKey {
         BorrowedRelationKey(self.binding)
@@ -182,7 +268,11 @@ impl NativeScalarRelation<'_> {
         if !step.is_successor_of(self.discovery_key(), step.parent, parent) {
             return Err(stop(BROKEN));
         }
-        let bytes = step.post_state().bytes().try_into().map_err(|_| stop(BROKEN))?;
+        let bytes = step
+            .post_state()
+            .bytes()
+            .try_into()
+            .map_err(|_| stop(BROKEN))?;
         let word = u64::from_le_bytes(bytes);
         self.plan.holds(word).ok_or_else(|| stop(BROKEN))
     }

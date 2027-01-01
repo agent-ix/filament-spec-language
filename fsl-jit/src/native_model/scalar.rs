@@ -7,6 +7,7 @@
 //! No contract here can become undefined between discovery and FIFO dequeue.
 
 mod borrowed;
+mod emit;
 pub(super) use borrowed::compile_predicates;
 
 use super::provider::{bind_clause_locals, PreparedNativeModel, RunError};
@@ -51,6 +52,7 @@ impl Bits {
 
 #[derive(Default)]
 struct Action {
+    binding: (usize, usize),
     guard: Bits,
     predicates: Vec<BoundGuard>,
     write: Bits,
@@ -116,43 +118,7 @@ impl NativeScalarPlan for Plan<'_> {
         parent: u64,
         emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
     ) -> Result<u32, NativeKernelProviderFailure> {
-        let bytes = parent.to_le_bytes();
-        'actions: for (index, action) in self.actions.iter().enumerate() {
-            for predicate in &action.predicates {
-                if !self
-                    .model
-                    .clauses
-                    .evaluate(
-                        predicate.entry,
-                        &bytes,
-                        &bytes,
-                        &predicate.locals,
-                        predicate.receiver,
-                    )
-                    .map_err(|_| NativeKernelProviderFailure::Backend)?
-                {
-                    if !emit(index as u32, None) {
-                        return Ok(index as u32 + 1);
-                    }
-                    continue 'actions;
-                }
-            }
-            if parent & action.guard.mask != action.guard.value {
-                if !emit(index as u32, None) {
-                    return Ok(index as u32 + 1);
-                }
-                continue;
-            }
-            let mut successor = (parent & !action.write.mask) | action.write.value;
-            for copy in &action.copies {
-                let rank = (parent & copy.source_mask) >> copy.source_shift;
-                successor |= (rank + copy.bias) << copy.destination_shift;
-            }
-            if !emit(index as u32, Some(successor)) {
-                return Ok(index as u32 + 1);
-            }
-        }
-        Ok(self.action_count())
+        emit::visit(self, parent, emit)
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -172,6 +138,12 @@ impl NativeScalarPlan for Plan<'_> {
 
     fn action(&self, index: u32) -> Option<&NativeScalarAction> {
         self.labels.get(index as usize)
+    }
+
+    fn action_binding(&self, index: u32) -> Option<(usize, usize)> {
+        self.actions
+            .get(index as usize)
+            .map(|action| action.binding)
     }
 }
 
@@ -631,6 +603,7 @@ pub(super) fn prepare<'a>(
                 return Ok(None);
             }
             let action = Action {
+                binding: (operation, receiver),
                 copies: reserved(fields.len())?,
                 ..Action::default()
             };
@@ -668,15 +641,11 @@ pub(super) fn prepare<'a>(
         .native_scalar_state_key(shape.largest, ctx)?
         .ok_or_else(invalid)?;
     let mut pairs = reserved(actions.len())?;
-    for (index, action) in actions.drain(..).enumerate() {
+    for action in actions.drain(..) {
         ctx.bounds().poll()?;
+        let (operation, receiver) = action.binding;
         pairs.push((
-            system.native_scalar_action(
-                ir,
-                index % ir.operations.len(),
-                index / ir.operations.len(),
-                ctx,
-            )?,
+            system.native_scalar_action(ir, operation, receiver, ctx)?,
             action,
         ));
     }

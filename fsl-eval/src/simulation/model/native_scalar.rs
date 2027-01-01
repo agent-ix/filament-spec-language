@@ -2,7 +2,10 @@
 //! One-word state specialization for a pure invariant search.
 
 use super::{
-    encode, frames, native_ir::NativeModelIr, ModelSimState, ModelSystem, ModelTransition,
+    encode, frames,
+    native_ir::{NativeIrExportError, NativeModelIr},
+    ModelKeyExpansionError, ModelSimState, ModelSystem, ModelTransition,
+    NativeKernelPreparationMeter, NativeModelPreparationError, NativeScalarRelation,
 };
 use crate::context::EvalContext;
 use ix_trace_rs::implements;
@@ -14,6 +17,15 @@ pub struct NativeScalarAction {
     pub key: Arc<[u8]>,
     /// Original label for witness lifting.
     pub transition: ModelTransition,
+}
+
+/// Preparation stopped after entering the checked fused capability.
+#[derive(Debug)]
+pub enum FusedPrepareError {
+    /// The exact provider export or compilation failure.
+    Preparation(NativeModelPreparationError),
+    /// The original root, action or invariant binding failure.
+    Binding(ModelKeyExpansionError),
 }
 
 /// Only feed back the root and successors from this same prepared plan.
@@ -52,6 +64,11 @@ pub trait NativeScalarPlan: Send + Sync {
     fn holds(&self, state: u64) -> Option<bool>;
     /// Recover an emitted action for the selected witness.
     fn action(&self, index: u32) -> Option<&NativeScalarAction>;
+    /// Checked operation and physical receiver indices for this canonical action.
+    /// Plans without these bindings cannot issue fused packed successors.
+    fn action_binding(&self, _index: u32) -> Option<(usize, usize)> {
+        None
+    }
 }
 
 // Optional measurement is outside the production action loop.
@@ -101,6 +118,10 @@ impl NativeScalarPlan for Observed<'_> {
     fn action(&self, index: u32) -> Option<&NativeScalarAction> {
         self.inner.action(index)
     }
+
+    fn action_binding(&self, index: u32) -> Option<(usize, usize)> {
+        self.inner.action_binding(index)
+    }
 }
 
 impl NativeModelIr {
@@ -137,6 +158,79 @@ impl NativeModelIr {
 }
 
 impl ModelSystem<'_> {
+    /// Prepare one immutable packed invariant relation before search publishes its root.
+    /// An unsupported capability keeps the original root stream available.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn prepare_fused(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+        preparation: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Option<NativeScalarRelation<'_>>, FusedPrepareError> {
+        let [clause] = self.clauses.invariants.as_slice() else {
+            return Ok(None);
+        };
+        let entry = &self.input.state_clauses[clause.source_index];
+        if !root.admitted_by(&self.observation_owner)
+            || !self.input().permits_untimed_native_invariant()
+            || !self
+                .input()
+                .matches_native_invariant(invariant, &entry.identity, &entry.claim)
+            || self.initial_domain
+            || self.initial_base.len() != 1
+            || !self.initial_stages.is_empty()
+            || !self.member_bounds.is_empty()
+            || !self.native_fixed_population_preflight()
+            || *ctx.bounds().limits() != fsl_foundation::setting::default_value_limits()
+        {
+            return Ok(None);
+        }
+        let anchor = root
+            .required_anchor()
+            .map_err(|error| FusedPrepareError::Binding(error.into()))?;
+        if anchor.kind != super::AnchorKind::Initialization {
+            return Ok(None);
+        }
+        let Some(layout) = self
+            .packed_layout(ctx)
+            .map_err(|error| FusedPrepareError::Binding(error.into()))?
+        else {
+            return Ok(None);
+        };
+        if layout.packed_row_bytes() != 8 {
+            return Ok(None);
+        }
+        let check = |meter: &mut dyn NativeKernelPreparationMeter| {
+            meter.check_reuse().map_err(|_| {
+                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                    super::NativeKernelCompileError::PreparationStopped,
+                ))
+            })
+        };
+        if self.native_successors.get().is_none() {
+            if self.input().native_kernel_compiler().is_none() {
+                return Ok(None);
+            }
+            check(preparation)?;
+            let prepared = self.prepare_native_successors(ctx, preparation);
+            check(preparation)?;
+            match prepared {
+                Ok(true) => {}
+                Ok(false)
+                | Err(NativeModelPreparationError::Export(
+                    NativeIrExportError::Unsupported { .. }
+                    | NativeIrExportError::UnrepresentableLayout,
+                )) => return Ok(None),
+                Err(error) => return Err(FusedPrepareError::Preparation(error)),
+            }
+        }
+        check(preparation)?;
+        let relation = self.native_scalar_relation_ordered(root, invariant, ctx);
+        check(preparation)?;
+        relation.map_err(FusedPrepareError::Binding)
+    }
+
     /// Prepare before starting search. None retains ordinary expansion.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_plan(
