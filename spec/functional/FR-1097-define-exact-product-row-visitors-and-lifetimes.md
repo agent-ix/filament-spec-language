@@ -408,6 +408,18 @@ postcondition after an enabled precondition, and an enabled occurrence with its
 complete checked post row. C3 uses this distinction to charge the original
 invocation and candidate positions. The provider supplies the result once.
 
+During preparation, `NativeScalarPositionExecutor::supports_position(&self,
+canonical_index: u32) -> bool` SHALL report whether the packed executor can
+implement that canonical position. Executors with complete coverage default to
+`true`. Every position in the plan retains its owner-verified transition key and
+checked operation, receiver and argument binding. The cursor SHALL bind the
+exact instructions for an unsupported position and step them in the same
+cursor and order as supported positions. The cursor SHALL call the packed
+executor only for positions it admitted during preparation. A whole-plan
+caller SHALL decline sparse coverage before visiting a position. A plan with
+its own complete whole-plan visitor can supply that visitor without exposing a
+position executor.
+
 By default the sink observes individual disabled positions. A sink MAY
 decline these observations. The cursor SHALL still charge any proved range
 of disabled positions against the original candidate limit before advancing,
