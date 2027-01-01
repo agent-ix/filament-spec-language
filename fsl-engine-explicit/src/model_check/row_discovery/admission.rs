@@ -114,6 +114,7 @@ where
             allowance,
             relation,
             producer,
+            ..
         } = self;
         let mut publisher = PreparedRootBatch {
             root: &root,

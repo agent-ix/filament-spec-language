@@ -15,7 +15,7 @@ use fsl_eval::simulation::model::{
     AdmittedRoot, BorrowedRelation, PackedLayout, RowKeyExpansionError,
 };
 use fsl_eval::simulation::runtime_contract::{
-    BorrowedRelationKey, ObservationContext, RetainedRowOrigins, StepRef,
+    BorrowedRelationKey, ObservationContext, RetainedOriginPublisher, RetainedRowOrigins, StepRef,
 };
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, ModelRowReservation, ModelRowSlot,
@@ -332,6 +332,7 @@ pub struct ProductDiscoveryStore<
     allowance: Option<RetainedAllowance>,
     relation: BorrowedRelationKey,
     producer: &'relation BorrowedRelation<'system, 'model>,
+    origin_publisher: Option<RetainedOriginPublisher>,
 }
 
 impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'model> {
@@ -352,6 +353,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
         spill_memory_ceiling_bytes: Option<u64>,
     ) -> Self {
         let relation = producer.discovery_key();
+        let origin_publisher = producer.graph_origin_publisher();
         let mut store = ExactStateStore::for_relation_with_backend(max_states, backend, relation);
         store.start_queue(spill_memory_ceiling_bytes);
         Self {
@@ -362,6 +364,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             allowance: None,
             relation,
             producer,
+            origin_publisher,
         }
     }
 
@@ -542,16 +545,23 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             allowance,
             relation: relation_key,
             producer: relation,
+            origin_publisher,
         } = self;
         let result = rows
-            .with_pinned_row(row_id, |_, parent_row| {
-                let context = relation
-                    .context_with_origins(
-                        fsl_eval::simulation::NativeParentOrdinal(ordinal as u128),
-                        parent_row,
+            .with_pinned_row(row_id, |arena, parent_row| {
+                let parent_ordinal = fsl_eval::simulation::NativeParentOrdinal(ordinal as u128);
+                let context = if let Some(origin_publisher) = origin_publisher.as_ref() {
+                    relation.context_with_bound_origins(
+                        parent_ordinal,
+                        arena,
+                        row_id,
                         &origins,
+                        origin_publisher,
                     )
-                    .map_err(DiscoveryError::Projection)?;
+                } else {
+                    relation.context_with_origins(parent_ordinal, parent_row, &origins)
+                }
+                .map_err(DiscoveryError::Projection)?;
                 let mut publisher = ParentPublisher {
                     store,
                     rows,
@@ -619,7 +629,12 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
         let row_id = retained.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-        let origins = origins.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+        let mut origins = origins.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+        if let Some(publisher) = &mut self.origin_publisher {
+            origins = publisher
+                .publish_new(row_id, origins)
+                .map_err(|_| StoreError::new(StoreErrorCode::UnknownId))?;
+        }
         self.row_ids.push(row_id);
         self.origins.push(origins);
         Ok(())
@@ -1058,6 +1073,7 @@ mod tests {
                 allowance: None,
                 relation: relation.discovery_key(),
                 producer: &relation,
+                origin_publisher: relation.graph_origin_publisher(),
             };
             let mut root_misses = 0;
             let root_id = relation
