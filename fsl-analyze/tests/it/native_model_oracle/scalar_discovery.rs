@@ -10,11 +10,11 @@ use fsl_engine_kernel::model_check::{
 use fsl_eval::simulation::{
     model::{
         native_ir::{NativeRank, NativeRowOrdinal},
-        BorrowedRelation, ModelFinding, ModelSystem,
+        BorrowedRelation, ModelFinding, ModelSimState, ModelSystem,
     },
     runtime_contract::{
-        ActionKernel, ExpansionEvent, ExpansionScratch, ObservationContext, RowRef, RowUpdate,
-        SuccessorSink,
+        ActionKernel, ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext,
+        RowRef, RowUpdate, SuccessorSink,
     },
     ExpansionFailure,
 };
@@ -186,6 +186,7 @@ struct OrdinaryEdge {
     row: Vec<u8>,
     ordinal: NativeRowOrdinal,
     choice: NativeRank,
+    operation: DeclarationKey,
     transition: Arc<[u8]>,
     writes: Vec<(DeclarationKey, u64)>,
     self_loop: bool,
@@ -233,7 +234,7 @@ impl SuccessorSink for OrdinaryEdges<'_, '_, '_> {
                 ..
             } = update
             else {
-                panic!("expected a jug field write");
+                panic!("expected a field write");
             };
             assert_eq!(Some(object), step.receiver());
             let filament_exact::FieldValue::Present(filament_exact::Value::Integer(value)) = value
@@ -263,6 +264,7 @@ impl SuccessorSink for OrdinaryEdges<'_, '_, '_> {
             row: step.post_state().bytes().to_vec(),
             ordinal: step.occurrence().ordinal(),
             choice: step.choice(),
+            operation: step.operation().clone(),
             transition,
             writes,
             self_loop,
@@ -270,6 +272,40 @@ impl SuccessorSink for OrdinaryEdges<'_, '_, '_> {
         });
         Ok(())
     }
+}
+
+fn capture_ordinary_edges(
+    relation: &BorrowedRelation<'_, '_>,
+    initial: &ModelSimState,
+    eval: &mut fsl_eval::context::EvalContext<'_>,
+    observes_disabled: bool,
+) -> (ExpansionSummary, Vec<OrdinaryEdge>) {
+    relation
+        .with_admitted_root(initial, eval, |root, eval| {
+            let row = root.row();
+            let finding = root.selected_invariant_finding(eval)?.unwrap();
+            assert!(matches!(finding.finding, ModelFinding::InvariantViolated { clause, .. }
+                if clause == "Moved"));
+            let parent = NativeParentOrdinal(7);
+            let context = relation.context(parent, row)?;
+            let mut sink = OrdinaryEdges {
+                relation,
+                parent,
+                context,
+                other_visit: relation.context(parent, row)?,
+                observes_disabled,
+                edges: Vec::new(),
+            };
+            let summary = relation.expand(
+                row,
+                &context,
+                eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )?;
+            Ok((summary, sink.edges))
+        })
+        .unwrap()
 }
 
 #[test]
@@ -326,34 +362,8 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
             if observes_disabled && (left, right) != (2, 2) {
                 continue;
             }
-            let (summary, edges) = relation
-                .with_admitted_root(initial, &mut eval, |root, eval| {
-                    let row = root.row();
-                    let finding = root.selected_invariant_finding(eval)?.unwrap();
-                    assert!(
-                        matches!(finding.finding, ModelFinding::InvariantViolated { clause, .. }
-                    if clause == "Moved")
-                    );
-                    let parent = NativeParentOrdinal(7);
-                    let context = relation.context(parent, row)?;
-                    let mut sink = OrdinaryEdges {
-                        relation,
-                        parent,
-                        context,
-                        other_visit: relation.context(parent, row)?,
-                        observes_disabled,
-                        edges: Vec::new(),
-                    };
-                    let summary = relation.expand(
-                        row,
-                        &context,
-                        eval,
-                        &mut ExpansionScratch::new(&mut []),
-                        &mut sink,
-                    )?;
-                    Ok((summary, sink.edges))
-                })
-                .unwrap();
+            let (summary, edges) =
+                capture_ordinary_edges(relation, initial, &mut eval, observes_disabled);
             assert_eq!(
                 relation.packed_action_execution(),
                 execution,
@@ -382,6 +392,72 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
             assert_eq!(&captures[0], edges, "initial jug ({left}, {right})");
         }
     }
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn ordinary_mixed_packed_and_exact_positions_share_the_cursor() {
+    let mut source = fsl_bench::mc::ring(1, 5, false, "");
+    source.objects[0].1[0].1 = 1;
+    source.operations.push(fsl_bench::world::Operation {
+        name: "double".into(),
+        parameters: Vec::new(),
+        modifies: vec!["v".into()],
+    });
+    source.body = concat!(
+        "post Step using v on M::Cell::step { self.v = 3 }\n",
+        "post Double using v on M::Cell::double { self.v = 2 * pre(self.v) }\n",
+        "invariant Moved using v on M::Cell at current { self.v != 1 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let cancel = filament_exact::Cancel::new();
+    let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
+    let mut eval = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(simulation, &mut eval).unwrap();
+    let initial = &system.initial_states(&eval).unwrap()[0];
+    let exact = system
+        .interpreted_borrowed_relation(initial, "Moved", &mut eval)
+        .unwrap()
+        .unwrap();
+    let mut prepared = system
+        .borrowed_relation(initial, "Moved", &mut eval)
+        .unwrap()
+        .unwrap();
+    prepared
+        .prepare_invariant(initial, &mut eval, &mut PreparationMeter)
+        .unwrap();
+    assert!(system
+        .prepare_fused(initial, "Moved", &mut eval, &mut PreparationMeter)
+        .unwrap()
+        .is_none());
+
+    let (summary, edges) = capture_ordinary_edges(&prepared, initial, &mut eval, false);
+    assert_eq!(prepared.packed_action_execution(), (true, false));
+    assert!(summary.enabled && !summary.finding);
+    assert_eq!(edges.len(), 2);
+    assert_ne!(edges[0].ordinal, edges[1].ordinal);
+    assert_ne!(edges[0].transition, edges[1].transition);
+    for (operation, value) in [("Cell/step", 3), ("Cell/double", 2)] {
+        let operation = world.key(operation);
+        let edge = edges
+            .iter()
+            .find(|edge| edge.operation == operation)
+            .unwrap();
+        assert_eq!(edge.writes, [(world.key("Cell/v"), value)]);
+        assert!(!edge.self_loop && !edge.violated);
+    }
+    assert_eq!(
+        (summary, edges),
+        capture_ordinary_edges(&exact, initial, &mut eval, false),
+    );
+    assert_eq!(exact.packed_action_execution(), (false, false));
 }
 
 #[test]
