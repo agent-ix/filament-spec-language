@@ -21,13 +21,15 @@ relationships:
 
 ## Description
 
-This requirement specifies an optional EN-1 implementation for finite checked
-state models. It adds no semantic rule to [FR-101](./FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md),
+This requirement specifies optional packed CPU implementations of checked
+EN-1 actions and predicates. It adds no semantic rule to [FR-101](./FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md),
 [FR-120](./FR-120-simulate-a-checked-package-s-state-family.md), or
 [ADR-018](../decisions/ADR-018-temporal-properties-over-every-behaviour.md).
-The implementation compiles an explicitly admitted finite model shape into a
-packed CPU transition kernel. The EN-1 router binds each supported action or predicate to its
-prepared implementation. Other admitted operations use exact interpretation.
+The shared prepared kernel selects a direct, compiled or exact evaluated
+implementation at each checked action and predicate site. Finite layout
+specializations preserve the semantics of the same owner-issued occurrences.
+The published native profile describes the support for native sites. It
+does not replace the exact coverage of a migrated caller.
 
 ## Inputs
 
@@ -63,10 +65,10 @@ They do not affect reference-engine requests or protocol subjects.
 
 ## Outputs
 
-- The same EN-1 values, errors, verdicts, findings, and canonical result order as FR-101
-  for a request admitted by the native profile.
-- The existing exact reference-engine result for a request outside that
-  profile.
+- The same EN-1 values, errors, verdicts, findings and canonical result order as
+  FR-101 for checked requests, including mixed native and exact evaluated sites.
+- Exact evaluation for any typed decline at a native site. Unmoved callers
+  retain their existing exact implementation and result contract.
 - A typed, source-located refusal if native preparation is invoked for a
   construct outside the qualified finite-layout profile.
 - A typed pre-search limit or cancellation outcome with the common FR-286
@@ -133,8 +135,9 @@ resident resources are sufficient; this does not replace FSL FR-126-AC-34's
 caller-selected frontier and seen-set spill route. Bounded backpressure may
 suspend a producer while the consumer drains or merges retained output;
 suspension is not a semantic stop. FR-390 owns canonical parent admission.
-This consumer contract does not add or
-change a provider method or candidate enumerator.
+Resident backpressure uses the occurrence cursor in
+[FR-1097](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+This consumer contract adds no alternative candidate enumerator.
 
 Each resource limit SHALL bound the actual retained or scratch storage it
 names. Zero capacity SHALL NOT stop a request that needs no resource; an
@@ -187,15 +190,21 @@ and a plan's own fields cannot act as the trust root for that binding.
 
 ## Behavior
 
-- When a checked model falls within the qualified finite-layout profile, the
-  native transition kernel SHALL encode every admitted state injectively and
-  emit successors in FR-101 canonical order.
-- When the EN-1 router selects the native kernel, it SHALL apply a
-  published admission profile that enumerates supported constructs, finite
-  value domains and excluded constructs with their typed refusal causes.
-- Before execution the router SHALL select the implementation independently
-  for each checked operation and predicate. A typed capability decline selects
-  exact interpretation. A failure after selection cannot change that binding.
+- The prepared kernel SHALL preserve injective identity over all admitted
+  concrete states and emit successors in FR-101 canonical order. A finite
+  layout specialization SHALL preserve the same identity, key-size limits
+  and borrowed occurrence custody as exact evaluated sites.
+- Before execution, apply the published capability profile independently to
+  each checked action and expression. The profile lists supported
+  constructs, finite value domains and excluded constructs with their typed
+  refusal causes. Bind the original checked occurrence and relevant
+  environment in each selected implementation.
+- A typed capability decline at a site SHALL select exact interpretation
+  for that site. If a demanded expression may be partial under the actual
+  guard, phase, arguments or value limits, retain its guarded exact read
+  unless preparation proves equivalence. A preparation stop or failure
+  propagates with its existing type. After admission, a stop, failure or
+  partial result SHALL NOT start another execution path.
 - While native-kernel preparation is active, the EN-1 router SHALL charge
   `code_bytes` for the
   exact output bytes before retaining generated executable code or immutable
@@ -210,12 +219,13 @@ and a plan's own fields cannot act as the trust root for that binding.
   Cancellation SHALL surface as the
   corresponding typed cancellation stop. In either case, search SHALL not
   start and the router SHALL not fall back to the reference engine.
-- When a state value cannot be represented without loss, the native
-  transition kernel SHALL stop with the existing typed resource outcome or
-  refuse the model before search; it SHALL NOT truncate values or merge keys.
-- When the model contains a construct outside the qualified profile, the
-  native provider SHALL return a stable typed refusal naming that construct
-  and its source locus before search begins if it is invoked.
+- When a native representation cannot preserve a state value, select an
+  exact supported representation before execution or deliver the existing
+  typed refusal. A reached resource failure SHALL preserve its original
+  typed stop. Representations SHALL preserve distinct values and keys.
+- Direct native preparation of a site outside the qualified profile SHALL
+  return a stable typed refusal naming its construct and checked source
+  locus. The shared relation can bind the declined site to exact evaluation.
 - When the native engine completes an EN-1 request, it SHALL preserve FR-101's
   values, errors, verdicts, findings, canonical result order, value-size
   refusals and search-bound stops, and
@@ -227,22 +237,37 @@ and a plan's own fields cannot act as the trust root for that binding.
 - If the native engine cannot preserve an exact FR-101 result, then the engine SHALL return a typed refusal or failure.
 - The native explorer SHALL verify exact state equality before using a
   fingerprint match to suppress a state.
-- When a request requires liveness, fairness, symmetry or product exploration,
-  the EN-1 router SHALL dispatch it to its current exact implementation until
-  that capability is separately admitted.
+- Each caller retains its current exact implementation and contract until its
+  complete cutover under FR-1097. Public ordinary invariant checking moves
+  first, followed by remaining ordinary safety. Specialist callers retain
+  their own policy for product semantics, fairness, reductions and work
+  selection.
 
 ## Shared runtime
 
-The evaluator and injected compiler SHALL share prepared action and predicate interfaces. Native admission cannot introduce a second membership store, frontier or settlement map. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+Direct, compiled and evaluated sites SHALL share FR-1097's prepared
+`ActionKernel` and C4 observation contracts. The same occurrence cursor
+supplies exhaustive expansion, grouped delivery and selected-choice execution.
+Keep the parent finding barrier and original semantic charge points across
+these projections. Native capability selection SHALL introduce no additional
+membership store, frontier, scheduler or settlement map. C2 owns publication
+and storage, and engines own their respective search and product policies.
+
+Qualification SHALL compare the ordered semantic outputs of native, mixed
+and exact evaluated fixtures against independent exact fixtures. Observe the
+route that actually executes, including runs that stop after execution begins.
+Preparation alone proves no executed route. Physical work and allocation
+diagnostics may be measured in explicit controls. Ordinary production
+execution requires no operation meter or operational stop parity.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-1070-AC-1 | For every supported finite-layout fixture, packed state encoding is injective over the declared domain and native results preserve FR-101 values, errors, verdicts, findings, canonical result order and semantic search-bound stops. Native resident-capacity stops are route-local controls and need not match another route's capacity outcome. | Test |
-| FR-1070-AC-2 | For each construct outside the native profile, the router selects exact interpretation for the affected operation or predicate. Direct native preparation returns a stable typed refusal with source locus and starts no search. | Test |
+| FR-1070-AC-1 | For every qualified finite-layout fixture, packed state encoding is injective over the declared domain. Independent exact fixtures agree with direct, compiled and mixed execution on FR-101 values, errors, verdicts, findings, canonical occurrence order and semantic search-bound stops. Native resident-capacity stops remain route-local. | Test |
+| FR-1070-AC-2 | Before execution, a typed native capability decline selects exact evaluation for the affected operation or expression, with its checked identity and guarded definedness intact. Direct native preparation returns a stable typed refusal with source locus and starts no search for a declined site. Preparation or runtime failure preserves its typed result without a restart. | Test |
 | FR-1070-AC-3 | Independent replay checking is opt-in and disabled by default. When explicitly enabled, native counterexample fixtures replay through the existing runtime and check semantic verdict and ordered trace; ordinary execution does not invoke the checker or write replay evidence. | Test, Inspection |
-| FR-1070-AC-4 | Requests that require liveness, fairness, symmetry, or product exploration reach their current exact EN-1 implementations until that capability is separately admitted. | Inspection |
+| FR-1070-AC-4 | Each unmoved caller reaches its existing exact implementation. At cutover, the complete caller uses the shared stepping and admission interfaces and its displaced execution path is removed. | Inspection |
 | FR-1070-AC-5 | The published admission profile lists each supported construct and finite value domain, and each excluded construct's typed refusal cause and source-locus rule. | Inspection |
 | FR-1070-AC-7 | A native preparation whose generated executable and immutable-table bytes exceed `model_check.native_prepare_code_bytes` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full byte count is known, `AtLeast(n)` when only a byte lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a byte count. A request at the exact needed bound prepares successfully, and one below it stops before retaining the denied output bytes. | Test |
 | FR-1070-AC-8 | Cancellation during native preparation returns the typed cancellation outcome before search begins; neither a preparation limit nor cancellation starts a search or falls back to the reference engine. | Test |

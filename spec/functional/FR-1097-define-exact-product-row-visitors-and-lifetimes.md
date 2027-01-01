@@ -15,13 +15,21 @@ relationships:
 
 ## Description
 
-This requirement defines the shared borrowed visitor contract for EN-1
-model and product data. It permits consumers to visit exact rows without
-materializing a second owned copy of each model state or product. It does not
-change FR-101 exploration semantics, FR-1070 native admission, or the
-existing safety, liveness, refinement, protocol, and hyperproperty routes.
-An implementation SHALL keep every request outside its separately qualified
-profile on the exact generic route.
+This requirement defines shared concrete stepping and borrowed observation
+for EN-1 model and product data. One prepared relation lends exact rows and
+occurrences to state admission. FR-101 and the consumer's checked semantics
+continue to determine ordering, search and settlement. Ordinary breadth-first
+consumers share FIFO discovery. Specialist consumers retain their own position
+semantics, work selection and result construction.
+
+Migrate public ordinary invariant checking first, then the remaining ordinary
+safety requests. Each complete caller cutover SHALL replace its live
+execution path and remove the code it displaces in the same change.
+Unmoved safety, liveness, refinement, protocol, hyperproperty and other callers
+continue on their existing implementations. A migrated caller SHALL cover
+its exact semantics within the shared interface, with any unsupported native
+site using prepared exact evaluation. The cutover SHALL introduce no
+transitional adapter, dual execution or additional search route.
 
 The contract has four distinct objects:
 
@@ -297,7 +305,10 @@ request stop even if the sink has already observed unequal bytes.
 
 ### C2. Discovery
 
-The engine kernel SHALL look up a borrowed full key before any retained copy.
+C2 SHALL look up a borrowed full key before any retained copy. Its generic
+admission transaction and ordinary FIFO share the exact-index layer in
+`fsl-eval-kernel`. Checked C3 loans stay in the evaluator. Engine-specific
+work selection, spill implementations and settlement stay above that layer.
 One owner publishes only the contiguous ready prefix in original root and
 canonical parent and edge order. New insertion atomically publishes key,
 stable product ID and immutable predecessor. A repeated key returns the same
@@ -352,19 +363,30 @@ successor batch for ordered publication.
 
 ### C3. Actions
 
-A prepared action SHALL select an interpreter or an injected compiler using
-checked operation identity and typed capability assessment before execution.
+A prepared relation SHALL bind each checked subject, layout and relevant
+semantic environment once. It SHALL prepare the receiver, argument domains and
+ranks, guards, simultaneous writes, residual choices, labels and provenance.
+Bind each selected claim independently and keep its stopping obligations.
+Each operation and expression SHALL select direct, compiled or exact
+evaluated instructions using its checked identity and typed capability
+assessment. A missing proof of totality, applicability or representation
+SHALL retain the guarded exact read at that site. Preserve short-circuit
+order and demanded reads. Read all pre-state operands from the immutable
+parent. Solve anchored writes and enumerate only the residual domains.
+
 The prepared relation SHALL issue an opaque candidate identity bound to its
-model, session, operation, receiver universe, and argument domain. `StepRef`
+model, session, parent visit, operation, receiver universe, and argument
+domain. `StepRef`
 and its origin custody SHALL be created by that relation as one occurrence;
 public fields SHALL not permit a caller to combine a post-state from one
 candidate with the operation or origin of another. Interpreted occurrences
 SHALL use the same prepared-relation owner as compiled occurrences.
-Expand once from a borrowed parent and full observation context. Preserve
-candidate ordinal independently of committed edge order, including equal
-occurrences. Each step lends canonical post-state bytes, operation, receiver,
-ordered arguments and ranks, selected result, frame choice, effects and
-origin delta. A sink can probe those bytes before copying or decoding.
+Step each demanded occurrence once from the borrowed parent and complete
+observation context. Preserve its candidate rank and original occurrence
+independently of emitted and committed edge ordinals, including equal
+occurrences. Each step lends the complete canonical post-state row, operation,
+receiver, ordered arguments and ranks, selected result, frame choice, effects
+and origin delta. A sink can probe the row before copying or decoding.
 The producer SHALL lend the original mutable `EvalContext` to the sink for
 the duration of each event callback. The callback SHALL observe the
 producer-issued `StepRef` and this context together. `SuccessorSink` SHALL
@@ -377,6 +399,8 @@ original stop, alongside ordinary key and expansion failures.
 ```rust
 trait SuccessorSink {
     type Error: From<ExpansionFailure>;
+    fn preflight_complete(&mut self, eval: &mut EvalContext<'_>)
+        -> Result<(), Self::Error>;
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
@@ -396,12 +420,94 @@ trait ActionKernel {
 }
 ```
 
-Complete parent findings precede admission of any successor of that parent.
-Bound oversized parents with ordered continuations or spill, retaining
-ordinal continuity. A disabled action emits no edge. An enabled self-loop
-does. Preserve undefined, refusal, findings and provider failure separately.
-Enforce actual candidate and search limits. Never invent a semantic finding
-from a provider fault.
+#### Occurrence cursor and consumer projections
+
+`ActionKernel` is the prepared stepping boundary. Its exhaustive operation
+`expand`, grouped visitation and `execute_choice` SHALL use one resumable
+occurrence cursor implementation. A protocol or external subject may supply
+its own primitive operations through these events. Ordinary model frames use
+the prepared relation's shared execution.
+
+A cursor is opened for one authenticated parent visit and its complete
+observation context. Its owned continuation records the next unfinished
+invocation or residual choice, original ranks, and the findings and ordering
+progress required to resume. It SHALL be scoped to the issuing relation,
+parent visit and request. Each advance receives fresh loans of the original
+parent and observation, its mutable evaluation context and caller-owned
+scratch. A mismatched loan SHALL be refused before delivery. No row, scratch
+or mutable evaluation context borrow crosses a suspension. Retained data uses
+the checked owner APIs and remains charged to its live owner.
+
+The cursor's lending operation has this shape. The cursor and its projection
+are issued by the prepared relation. The projection determines which events
+are demanded without giving ownership of semantic enumeration to the caller.
+
+```rust
+fn advance<E: From<ExpansionFailure>>(
+    &mut self,
+    parent: RowRef<'_>,
+    context: &ObservationContext<'_>,
+    eval: &mut EvalContext<'_>,
+    scratch: &mut ExpansionScratch<'_>,
+    visit: impl for<'step> FnMut(
+        OccurrenceEvent<'step>,
+        &mut EvalContext<'_>,
+    ) -> Result<VisitControl, E>,
+) -> Result<CursorProgress, E>;
+```
+
+`OccurrenceEvent` lends the original occurrence, its typed disposition and
+the checked step, evidence or group information applicable to that event.
+The grouped projection can open an invocation, lend its alternatives in
+order and close it without retaining them all at once. `VisitControl` permits
+bounded suspension at a resumable position. `CursorProgress` distinguishes
+suspension from completion and carries the enabledness and completion
+information established by the cursor. The exhaustive and selected operations
+deliver their existing `ExpansionEvent` and `ExpansionSummary` through
+`SuccessorSink`. The grouped operation preserves the checked group and
+draw contract. A stop or visitor failure travels through the error channel.
+
+The projections of that cursor have the following obligations.
+
+| Projection | Delivery |
+| --- | --- |
+| Exhaustive | Visit every demanded invocation and residual candidate in the original semantic attempt order. Lend disabled positions and typed findings as applicable. Deliver every enabled occurrence, including an explicit self-loop, in canonical edge order. Preserve duplicate source occurrences. |
+| Grouped | Lend each checked invocation with its ordered legal alternatives, including a group with no legal alternative. Preserve original argument and choice ranks, exact weights and draw identity where applicable. Apply the same parent finding barrier. |
+| Selected | Authenticate the selected occurrence against its issuing visit and binding. Consume its checked result or resume the prepared occurrence directly. Preserve its original rank, label, effects and origin. Do not independently enumerate its siblings or make another draw. |
+
+Suspension for bounded delivery is distinct from completion or failure.
+Resume the unfinished cursor when output drains. Preserve already established
+findings, choices, draws and original ranks. Exceptional bounded reselection
+needed to resolve an unordered group SHALL operate through that cursor
+without counting a semantic attempt again, reissuing a finding or drawing
+again. Preparation SHALL use canonical generation, bounded ordered staging
+or resumable runs where applicable. A migrated caller SHALL eliminate
+unconditional scan and replay.
+
+#### Parent findings, order and charge points
+
+Resolve all applicable parent findings before admitting any child of that
+parent. Preserve their original transition, candidate, clause and occurrence
+order, with undefined ahead of refusal for the parent's disposition.
+Distinguish false preconditions, rejected postconditions, undefined,
+refusal and provider failure. A provider fault remains an execution failure.
+The producer SHALL call `preflight_complete` once for a parent after its
+findings are resolved. Direct delivery requires proof that findings are
+settled and that emission order is canonical. Otherwise retain bounded
+owner-checked deltas and diagnostics or resume ordered delivery through the
+same cursor.
+
+Canonical delivery compares unsigned canonical transition bytes, canonical
+post-key bytes on ties, and the original occurrence on remaining ties. Check
+original key-size limits with a safe bound or checked length computation when
+serialization is omitted. Candidate rank and semantic charge points remain
+those required by the model and request, independent of this delivery order.
+An ordinary safety consumer applies the horizon before charging an enabled
+transition and counts duplicates and self-loops. C2 owns storage admission and
+publication. The engine owns its semantic search charges and scheduler.
+Private execution or staging SHALL neither consume committed search charges
+nor publish speculative findings. Only a complete parent can close its edge
+range.
 
 #### Original admitted roots
 
@@ -479,13 +585,20 @@ parents.
 
 ### C4. Predicates
 
-Bind every applicable clause occurrence and conforming receiver in semantic
-order. A direct, compiled or interpreted predicate SHALL receive the same
+Bind only the readings demanded by the consumer. Bind each applicable checked
+clause occurrence and conforming receiver in semantic order. A direct,
+compiled or interpreted predicate SHALL receive the same
 binding, phase, predecessor, candidate, result, choice, observation history,
 clock selection and constraint context where applicable. Preserve exact
 arithmetic, comparison domains, definedness and short-circuit precedence.
-True, false, undefined and refusal are distinct readings. Execution failure
-escapes separately. Cache a reading only under the complete observation key.
+Read the selected predicate once at its actual position. Return true, false,
+undefined or refusal with the original checked occurrence, receiver and
+source locus when present. Preserve the existing typed details needed to
+report the finding or select its witness without rereading the clause.
+Execution failure escapes separately. A product-dependent or step-dependent
+reading SHALL run at its own observation, including repeated rows. Reuse by
+row requires a proven state-local read under the same complete relevant
+owner-bound context.
 
 An `ObservationContext` SHALL be created by one prepared model and carry an
 opaque owner shared by its current rows, pre-state, checked operation binding,
@@ -504,11 +617,22 @@ fn visit_predicates(
     phase: ObservationPhase,
     visit: impl FnMut(BoundPredicate<'_>) -> Result<(), ExpansionFailure>,
 ) -> Result<(), ExpansionFailure>;
+
+fn read_predicate(
+    &self,
+    predicate: BoundPredicate<'_>,
+    context: &ObservationContext<'_>,
+    eval: &mut EvalContext<'_>,
+) -> Result<PredicateReading, PredicateReadFailure>;
 ```
 
 Historical and clock selectors SHALL reject foreign occurrences and owners.
 Predicate visitation SHALL select every applicable clause and receiver over
-actual model membership in semantic order. Reuse of a reading SHALL require
+actual model membership in semantic order. The prepared reader authenticates
+the bound predicate and its context together. Its result carries the
+available original observation and locus with the reading. Its error
+channel preserves the original typed admission or execution failure.
+Reuse of a reading SHALL require
 the same complete owner-bound context; equal row bytes alone are insufficient.
 When an untimed borrowed relation reads a selected historical occurrence, it
 SHALL use that occurrence's row, predecessor and original binding. The
@@ -573,34 +697,35 @@ code SHALL NOT depend on FSL.
 ## Compatibility and fallback
 
 Implementations SHALL agree on values, errors, verdicts, findings, canonical
-order, value-size refusals and search-bound stops. They need not reproduce
-dispatch counts, resource accounting, poll locations or operational stop
-points. Before admission a typed capability decline selects the exact
-interpreter for the affected action or predicate. Unsupported request
-semantics retain their named disposition.
-After visitor admission or visitor preparation begins, the route is fixed:
-the provider SHALL return the existing typed result for any semantic stop,
-finding, cancellation, deadline, physical allocation failure, or operational
-failure. It SHALL NOT retry or switch to generic execution after any such
-failure, nor after returning a partial result. A fallback selected before
-admission SHALL preserve the generic route's first witness, search-bound stops,
-and proof strength. FR-1070's exclusions remain in force until the relevant
-profile has separate parity evidence and explicit admission.
+order, value-size refusals and semantic search-bound stops. Dispatch counts,
+resource accounting, poll locations and operational stop points are
+route-local. Before execution a typed capability decline selects exact
+interpretation for the affected action or predicate. Unsupported request
+semantics retain their named disposition. Per-site interpretation SHALL
+preserve the exact first witness, semantic search stops and proof strength.
+
+Preparation failures and execution failures SHALL return the existing typed
+result for any semantic stop, finding, cancellation, deadline, physical
+allocation failure or operational failure. The provider SHALL NOT restart or
+switch to another execution path after such a failure or a partial result.
+FR-1070's native exclusions remain in force until the relevant profile has
+independent parity evidence and explicit admission. Unmoved callers retain
+their existing exact paths and result contracts until their own cutover.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, alignments, joint property-machine states, or quantified witness-set configurations, the visitor and materialized adapters preserve distinct ProductRow identities and produce the same canonical result as the exact generic route. | Test (TC-3319) |
+| FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, alignments, joint property-machine states, or quantified witness-set configurations, preserve distinct ProductRow identities and match the canonical result of independent exact fixtures. | Test (TC-3319) |
 | FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed precondition outcomes, model-transition set, and retained product edges as independent generic expansion. False and undecided preconditions are not precondition-enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection preserves a true-precondition outcome but contributes no model transition; product-predicate rejection preserves a model transition but contributes no product edge. Fairness/deadlock consumers receive the FR-120 model-transition set before product filtering, including existing protocol-cut rules. | Test (TC-3319) |
 | FR-1097-AC-3 | EdgeRange preserves canonical order, checked occurrence and label identities independently where present, typed synthetic terminal-stutter and stutter-closure identities, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
 | FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result equal to its isolated run. | Test (TC-3319) |
-| FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests known to be outside the visitor profile before admission take the exact generic fallback and preserve its result, first witness, search-bound stops, and proof strength. Cancellation, physical allocation failure, and other failures after visitor admission return their typed outcome without retrying generic execution. | Test (TC-3319) |
-| FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, value-size refusals and search-bound stops for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
+| FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. A typed native capability decline selects exact interpretation for that site before execution. Preserve the exact result, first witness, semantic search-bound stops and proof strength. Preparation or execution failures return their typed outcome without restart. Unmoved callers retain their existing execution and result contracts. | Test (TC-3319) |
+| FR-1097-AC-6 | For each qualified consumer, independently checked fixtures agree on the canonical ordered stream, diagnostics, findings, value-size refusals and semantic search-bound stops. A visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
 | FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-8 | Forced collisions keep distinct keys. IDs and predecessor parents from another store are rejected. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order; key and predecessor visitors are fallible and borrowed. A failed insertion publishes nothing and does not materialize an existing candidate. | Interface inspection, owner-mismatch tests, and Rust compile controls |
-| FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Interpreter and compiler emit the same ordered borrowed duplicate occurrences and parent findings from a common prepared-relation owner. Every successor callback receives its producer-issued `StepRef` and the original mutable `EvalContext` together. `SuccessorSink` errors, including `RowKeyExpansionError` with the exact `RowLayoutError` code and optional stop, propagate through expansion without erasure. A step assembled from another candidate, disabled action, self-loop, undefined/refused result, or provider fault has a distinct typed disposition. Choice execution uses the existing draw source and does not draw for exhaustive or single-choice execution. | Interface inspection, owner-mismatch tests, and Rust compile controls |
-| FR-1097-AC-10 | Each predicate route accepts an owner-validated complete observation with current rows, pre-state, binding, history, clocks, result and choice, and distinguishes all four readings from execution failure. Changing an owner, relevant binding, occurrence, or phase prevents reuse. | Interface inspection, owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Direct, compiled and exact evaluated sites use one cursor for exhaustive, grouped and selected delivery. Resumption preserves duplicate occurrences, empty groups, ranks and draws without adding semantic charges. Every successor callback pairs a producer-issued `StepRef` with the original mutable `EvalContext`. Parent preflight establishes findings before child admission, with undefined ahead of refusal. `SuccessorSink` errors, including the exact `RowLayoutError` and optional stop inside `RowKeyExpansionError`, propagate without erasure. Foreign steps, disabled actions, self-loops, undefined/refused results and provider faults have distinct dispositions. Independent exact fixtures preserve the same occurrence order, draws and enabledness. | Interface inspection, owner-mismatch and cursor parity tests, and Rust compile controls |
+| FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 
 ## Dependencies
