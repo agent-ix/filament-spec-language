@@ -165,7 +165,7 @@ impl CheckedOrder {
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
-        eval: &EvalContext<'_>,
+        eval: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let group = self.group(invocation.rank, transition, eval)?;
         let layout = &*relation.layout;
