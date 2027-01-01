@@ -3645,7 +3645,7 @@ impl<'a> Lowering<'a> {
     /// Start `value_type`'s node: a type with no type inside it
     /// is built now; an `option`, a collection or a composite not yet built
     /// pushes its frame and descends into its first inner type.
-    #[implements("FSpec-FR-322-AC-480")]
+    #[implements("FSpec-FR-322-AC-34", "FSpec-FR-322-AC-480")]
     fn descend<'v>(
         &mut self,
         value_type: &'v ValueType,
@@ -3763,6 +3763,11 @@ impl<'a> Lowering<'a> {
                     filament_exact::IeeeWidth::Binary64 => "float64",
                 };
                 let base = self.scalar(form, location)?;
+                // Exact is the implicit rounding mode of an IEEE scalar
+                // node, shared by native model slots and authored types.
+                if float.rounding() == filament_exact::RoundingMode::Exact {
+                    return Ok(TypeStep::Built(base.into()));
+                }
                 let rounding = self.text_literal(float.rounding().as_str(), location)?;
                 self.bounded(
                     "float_rounding",
@@ -5071,63 +5076,15 @@ impl<'a> Lowering<'a> {
         self.type_ref(self.scope.facts.lowered_value_type(node), node.location())
     }
 
-    /// The model package names an unparameterized floating field by its
-    /// scalar type. Preserve that identity for its projection and for IEEE
-    /// negation, whose checked result has the operand's type node.
+    /// Build the effective type node of an expression, including a read
+    /// through `pre` and the operand of an IEEE negation.
+    #[implements("FSpec-FR-322-AC-34")]
     fn lowering_type_ref(
         &mut self,
         node: CheckedNode<'_>,
     ) -> Result<NodeRef, SemanticCheckRefusal> {
         let node = under_pre(node);
-        let source_type =
-            self.type_ref(self.scope.facts.lowered_value_type(node), node.location())?;
-        let Some(scalar) = float_member_scalar(self.scope, node) else {
-            return Ok(source_type);
-        };
-        // Equality provenance retains the checked exact-mode source type even
-        // though the model member's wire type is scalar.
-        if let Some(key) = source_type.admitted() {
-            if !self.occurrences.has(key.clone()) {
-                self.record(
-                    key.clone(),
-                    OccurrenceRole::Generated,
-                    node.location().clone(),
-                )?;
-            }
-        }
-        self.scalar(scalar, node.location()).map(NodeRef::from)
-    }
-
-    /// The literal term of `operand` where the floating equality `node` is
-    /// authored, `operand` is a float constant and `other`, the operand it is
-    /// compared with, is typed at a bare float scalar node: a float model
-    /// member read, through `pre` and one negation. The constant is typed at
-    /// that same node, since FSpec FR-322's `float` schedule joins two
-    /// operands of one type node. `None` for any other operand, which lowers
-    /// at its own checked type; so does an operand of the `numericEqual`
-    /// intrinsic, which records no equality decision.
-    fn member_compared_literal(
-        &mut self,
-        node: CheckedNode<'_>,
-        operand: CheckedNode<'_>,
-        other: CheckedNode<'_>,
-    ) -> Result<Option<LeafTerm>, SemanticCheckRefusal> {
-        if self.scope.facts.equality_producer(node).is_none() {
-            return Ok(None);
-        }
-        let NodeKind::Literal(CheckedLiteral(value @ Value::Float(_))) = operand.kind() else {
-            return Ok(None);
-        };
-        // A negation takes its operand's type node (`Self::application`).
-        let other = match other.kind() {
-            NodeKind::Negate(negated) => other.at(*negated),
-            _ => other,
-        };
-        let Some(scalar) = float_member_scalar(self.scope, under_pre(other)) else {
-            return Ok(None);
-        };
-        self.literal_as(operand, value, operand.value_type(), Some(scalar))
-            .map(Some)
+        self.type_ref(self.scope.facts.lowered_value_type(node), node.location())
     }
 
     /// Key an application node for checked `node` and return a reference to
@@ -7373,15 +7330,6 @@ impl<'a> Lowering<'a> {
                     }
                 }
             }
-            let node = frame.node;
-            if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
-                let other = if frame.next == 1 { right } else { left };
-                if let Some(term) = self.member_compared_literal(node, operand, node.at(*other))? {
-                    self.retain_checked_node(operand, &term);
-                    frame.terms.push(CapturedLeaf::atomic(term));
-                    continue;
-                }
-            }
             frames.push(LowerFrame::Operands(frame));
             return Ok(LowerStep::Descend(operand));
         }
@@ -8456,7 +8404,7 @@ impl<'a> Lowering<'a> {
         node: CheckedNode<'_>,
         value: &Value,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
-        self.literal_as(node, value, node.value_type(), None)
+        self.literal_as(node, value, node.value_type())
     }
 
     /// A `seq` bound (FSpec FR-322 `seq`): an integer literal is a literal
@@ -8474,7 +8422,7 @@ impl<'a> Lowering<'a> {
                 .and_then(|lower| Ok((lower, exact.copy(integer)?)))
                 .and_then(|(lower, upper)| exact.interval(lower, upper))
                 .map_err(stopped(bound.location()))?;
-            let term = self.literal_as(bound, value, &ValueType::Int(interval), None)?;
+            let term = self.literal_as(bound, value, &ValueType::Int(interval))?;
             self.retain_checked_node(bound, &term);
             return Ok(LowerStep::Lowered(CapturedLeaf::atomic(term)));
         }
@@ -8511,8 +8459,7 @@ impl<'a> Lowering<'a> {
         )
     }
 
-    /// [`Self::literal`] typed at the bare `scalar` type node when one is
-    /// given, else at the node of `declared`, which a literal
+    /// [`Self::literal`] typed at the node of `declared`, which a literal
     /// admitted into a declared type (an extension clause's `Int[1, 3650]`)
     /// carries instead of the narrower type of the value alone.
     fn literal_as(
@@ -8520,9 +8467,8 @@ impl<'a> Lowering<'a> {
         node: CheckedNode<'_>,
         value: &Value,
         declared: &ValueType,
-        scalar: Option<&'static str>,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
-        self.literal_at(node.location(), value, declared, scalar)
+        self.literal_at(node.location(), value, declared, None)
     }
 
     /// The literal term of `value` typed at `declared`, located at
@@ -10328,21 +10274,6 @@ fn under_pre(mut node: CheckedNode<'_>) -> CheckedNode<'_> {
 #[cfg(test)]
 include!("lowering/scc_allocation_tests.rs");
 
-/// The bare scalar form the model package types `node` at, where `node` reads
-/// a floating model member.
-fn float_member_scalar(scope: &Scope, node: CheckedNode<'_>) -> Option<&'static str> {
-    if !matches!(node.kind(), NodeKind::Attribute { .. }) {
-        return None;
-    }
-    match scope.facts.lowered_value_type(node) {
-        ValueType::Float(float) => Some(match float.width() {
-            filament_exact::IeeeWidth::Binary32 => "float32",
-            filament_exact::IeeeWidth::Binary64 => "float64",
-        }),
-        _ => None,
-    }
-}
-
 /// Whether `identity` is an integer operator whose integer literal operands
 /// are inline literal terms: the FR-357 operators `add`, `sub`, `mul` and
 /// `negate`, and the integer `eq` and `ne` of FR-358 step 6.
@@ -10413,17 +10344,6 @@ mod stack_safe {
                             frame.terms.push(CapturedLeaf::atomic(term));
                             return self.next_operand_recursive(frame, frames);
                         }
-                    }
-                }
-                let node = frame.node;
-                if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
-                    let other = if frame.next == 1 { right } else { left };
-                    if let Some(term) =
-                        self.member_compared_literal(node, operand, node.at(*other))?
-                    {
-                        self.retain_checked_node(operand, &term);
-                        frame.terms.push(CapturedLeaf::atomic(term));
-                        return self.next_operand_recursive(frame, frames);
                     }
                 }
                 frames.push(LowerFrame::Operands(frame));
@@ -11368,6 +11288,9 @@ mod stack_safe {
                         filament_exact::IeeeWidth::Binary64 => "float64",
                     };
                     let base = self.scalar(form, location)?;
+                    if float.rounding() == filament_exact::RoundingMode::Exact {
+                        return Ok(TypeStep::Built(base.into()));
+                    }
                     let rounding = self.text_literal(float.rounding().as_str(), location)?;
                     self.bounded(
                         "float_rounding",

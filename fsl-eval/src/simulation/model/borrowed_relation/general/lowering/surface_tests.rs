@@ -270,13 +270,7 @@ fn lowered_action_deletion_checks_references_inside_record_sequences() {
 }
 
 #[test]
-#[trace(
-    "FR-056-AC-60",
-    "FR-1070-AC-1",
-    "FR-1070-AC-13",
-    "FR-1097-AC-9",
-    "FSpec-FR-804-AC-7"
-)]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9", "FSpec-FR-322-AC-112")]
 fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
     let float64 = "ix://filament/native/Float64";
     let mut model = Model {
@@ -474,15 +468,16 @@ fn lowered_action_preserves_binary64_bits_and_orders_satisfying_results() {
                     )
                     .unwrap();
                 assert!(summary.enabled && !summary.finding);
+                assert!(sink.copies.is_empty());
                 assert_eq!(sink.results, [0x8000_0000_0000_0000]);
             }
         });
     };
-    check(build_fixture(&model).system(), true);
-    // Strict package admission currently refuses the structural-equality
-    // leaf table for the Float64 sequence. Keep that source control above;
-    // exercise the same packed nested and inactive fields with an admitted
-    // scalar result predicate in the strict package.
+    let full = build_fixture(&model);
+    check(full.system(), true);
+    full.with_package_system(|system| check(system, true));
+
+    // The scalar-only operation can also expand with a tighter caller bound.
     model
         .operations
         .retain(|operation| operation.name != "refresh");

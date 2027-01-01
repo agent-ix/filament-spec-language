@@ -100,7 +100,7 @@ impl Lowering<'_> {
         self.record(expected_node, OccurrenceRole::Type, location.clone())?;
         let root = body.root();
         let term = match literal_of(root) {
-            Some((node, value)) => self.literal_as(node, value, expected, scalar)?,
+            Some((node, value)) => self.literal_at(node.location(), value, expected, scalar)?,
             None => {
                 let mut binders = Binders::new(slot_names, &[]);
                 self.expression(root, &mut binders)?

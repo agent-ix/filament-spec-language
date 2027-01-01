@@ -1049,7 +1049,7 @@ fn conversion_into_a_float_lowers_to_the_owned_ieee_operation() {
             "{text}"
         );
         assert_eq!(lowered["member"]["kind"], "type_argument", "{text}");
-        // The member names the target's own scalar type node.
+        // The member names the target's own type node.
         let declaration = &lowered["member"]["declaration"];
         let target_node = wire["semantic_graph"]["nodes"]
             .as_array()
@@ -1058,11 +1058,16 @@ fn conversion_into_a_float_lowers_to_the_owned_ieee_operation() {
             .find(|candidate| &candidate["node_id"] == declaration)
             .unwrap_or_else(|| panic!("no node {declaration} in {wire}"));
         let (width, target_mode) = target.trim_end_matches(']').split_once('[').unwrap();
-        assert_eq!(target_node["semantic_form"], "float_rounding", "{text}");
-        assert_eq!(
-            target_node["body"]["members"][0]["value"]["value"], target_mode,
-            "{text}"
-        );
+        if target_mode == "exact" {
+            assert_eq!(target_node["node_tag"], "scalar_type", "{text}");
+            assert_eq!(target_node["semantic_form"], width.to_lowercase(), "{text}");
+        } else {
+            assert_eq!(target_node["semantic_form"], "float_rounding", "{text}");
+            assert_eq!(
+                target_node["body"]["members"][0]["value"]["value"], target_mode,
+                "{text}"
+            );
+        }
         assert_eq!(
             target_node["semantic_type"]["path"][1],
             width.to_lowercase(),
