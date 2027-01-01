@@ -1150,6 +1150,67 @@ struct Invocation<'a> {
     observations: &'a RowObservations<'a>,
 }
 
+enum InvocationResults<'a> {
+    Unit,
+    Empty,
+    Constants(&'a frames::OrderedValues),
+    Ordered(frames::OrderedValues),
+    Enumerated(Domain),
+}
+
+impl<'a> InvocationResults<'a> {
+    fn prepare(
+        system: &ModelSystem<'_>,
+        action: &'a ActionBinding<'_>,
+        references: &[ObjectReference],
+        eval: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let Some(ty) = action.application.declaration.result() else {
+            return Ok(Self::Unit);
+        };
+        // The checked finite result space also belongs to a lowered action
+        // whose frame uses interpretation under a different value limit.
+        if let Some(prepared) = action.prepared_frame() {
+            if let Some(constants) = prepared.results.as_ref() {
+                return Ok(Self::Constants(constants));
+            }
+            let Some(domain) = system.lowered_value_domain(ty, references, eval)? else {
+                return Ok(Self::Empty);
+            };
+            let ordered = frames::ordered_domain_results(&domain, system.typing(), eval)?;
+            return Ok(Self::Ordered(ordered));
+        }
+        Ok(system
+            .value_domain(ty, references, eval)?
+            .map_or(Self::Empty, Self::Enumerated))
+    }
+
+    fn len(&self, eval: &EvalContext<'_>) -> Result<u128, ExpansionFailure> {
+        match self {
+            Self::Unit => Ok(1),
+            Self::Empty => Ok(0),
+            Self::Constants(values) => Ok(values.len() as u128),
+            Self::Ordered(values) => Ok(values.len() as u128),
+            Self::Enumerated(domain) => domain.len(eval).map_err(construction_stop),
+        }
+    }
+
+    fn value(&self, rank: u128, eval: &EvalContext<'_>) -> Result<Option<Value>, ExpansionFailure> {
+        let values = match self {
+            Self::Unit | Self::Empty => return Ok(None),
+            Self::Constants(values) => *values,
+            Self::Ordered(values) => values,
+            Self::Enumerated(domain) => return domain.nth(rank, eval).map_err(construction_stop),
+        };
+        let rank = usize::try_from(rank).map_err(|_| stop(BROKEN))?;
+        values
+            .get(rank)
+            .map(|value| value.checked_copy(eval.bounds()))
+            .transpose()
+            .map_err(ExpansionFailure::from_stop)
+    }
+}
+
 impl Invocation<'_> {
     #[implements("FR-120-AC-44")]
     fn narrowing(
@@ -1641,6 +1702,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 };
                 let mut packed_choice = None;
                 let mut packed_range = None;
+                let mut checked_results = None;
                 let selected_frame = if let Some(((_, position), outcome)) = packed
                     .zip(outcome)
                     .filter(|_| !self.distribution.observes_disabled())
@@ -1759,7 +1821,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         system,
                         layout,
                         post,
-                        &frame.references,
+                        &mut checked_results,
                         eval,
                     )? {
                         if selected.is_some() {
@@ -1819,22 +1881,27 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     }
                 }
                 if let Distribution::Stage { order, .. } = &mut self.distribution {
-                    order.finish_frame(invocation.rank, frame_base, &mut frame)?;
+                    order.finish_frame(
+                        invocation.rank,
+                        frame_base,
+                        &mut frame,
+                        &mut checked_results,
+                    )?;
                 }
             }
         }
         Ok(())
     }
 
-    fn complete(
+    fn complete<'a>(
         &mut self,
-        invocation: &Invocation<'_>,
+        invocation: &Invocation<'a>,
         frame: &Frame<'_>,
         frame_base: u128,
         observations: &RowObservations<'_>,
         post: RowRef<'_>,
         effects: FrameEffects<'_>,
-        references: &[ObjectReference],
+        checked_results: &mut Option<InvocationResults<'a>>,
         ordinal: u128,
         choice: u128,
         provider_accepted: bool,
@@ -1843,62 +1910,31 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let system = self.relation.system;
         let action = invocation.action;
-        let result = action.application.declaration.result();
-        // Frame execution may switch to interpretation under different value
-        // limits. The checked finite result space still belongs to this
-        // application, and each selected constant is copied under eval's bounds.
-        let prepared = action.prepared_frame();
-        let constants = prepared.and_then(|frame| frame.results.as_ref());
-        let results = match (result, constants, prepared) {
-            (Some(ty), None, Some(_)) => system.lowered_value_domain(ty, references, eval)?,
-            (Some(ty), None, None) => system.value_domain(ty, references, eval)?,
-            _ => None,
+        let results = match checked_results {
+            Some(results) => results,
+            slot @ None => slot.insert(InvocationResults::prepare(
+                system,
+                action,
+                &frame.references,
+                eval,
+            )?),
         };
-        let dynamic_order = if prepared.is_some() {
-            results
-                .as_ref()
-                .map(|domain| frames::ordered_domain_results(domain, system.typing(), eval))
-                .transpose()?
-        } else {
-            None
-        };
-        let ordered = constants.or(dynamic_order.as_ref());
-        let count = match ordered {
-            Some(values) => values.len() as u128,
-            None => results
-                .as_ref()
-                .map(|domain| domain.len(eval))
-                .transpose()
-                .map_err(construction_stop)?
-                .unwrap_or(u128::from(result.is_none())),
-        };
+        let count = results.len(eval)?;
         let occurrence = self.occurrence(ordinal);
         let mut rejected = None;
         for rank in 0..count {
-            if result.is_some() {
+            if !matches!(results, InvocationResults::Unit) {
                 self.charge_attempt(eval)?;
             }
-            let selected_result = match ordered {
-                Some(values) => values
-                    .get(rank as usize)
-                    .map(|value| value.checked_copy(eval.bounds()))
-                    .transpose()
-                    .map_err(ExpansionFailure::from_stop)?,
-                None => results
-                    .as_ref()
-                    .map(|domain| domain.nth(rank, eval))
-                    .transpose()
-                    .map_err(construction_stop)?
-                    .flatten(),
-            };
-            if constants.is_some() {
+            let selected_result = results.value(rank, eval)?;
+            if matches!(results, InvocationResults::Constants(_)) {
                 if let Some(result) = &selected_result {
                     if !super::origins::visit_references(
                         result,
                         system.types,
                         false,
                         eval,
-                        |reference, _| Ok(references.contains(reference)),
+                        |reference, _| Ok(frame.references.contains(reference)),
                     )? {
                         continue;
                     }
@@ -1967,6 +2003,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         self.parent,
                         post,
                         transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
+                        results,
+                        rank,
                         selected_result,
                         effects,
                         observations.origins.as_ref(),

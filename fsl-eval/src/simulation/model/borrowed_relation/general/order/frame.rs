@@ -119,7 +119,7 @@ struct CheckedDimension {
 
 struct ResultChange {
     accepted_index: usize,
-    result: ScalarResult,
+    result: ResultChoice,
 }
 
 struct ChoiceBits {
@@ -208,7 +208,7 @@ impl CheckedFrame {
     pub(super) fn accept(
         &mut self,
         rank: u64,
-        result: ScalarResult,
+        result: ResultChoice,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let block = rank / 64;
@@ -227,7 +227,7 @@ impl CheckedFrame {
         let previous = self
             .result_changes
             .last()
-            .map_or(ScalarResult::None, |change| change.result);
+            .map_or(ResultChoice::UNIT, |change| change.result);
         if previous != result {
             self.result_changes.push(
                 ResultChange {
@@ -241,9 +241,9 @@ impl CheckedFrame {
         Ok(())
     }
 
-    pub(super) fn accepted(&self) -> impl Iterator<Item = (u64, ScalarResult)> + '_ {
+    pub(super) fn accepted(&self) -> impl Iterator<Item = (u64, ResultChoice)> + '_ {
         let mut results = self.result_changes.iter().peekable();
-        let mut result = ScalarResult::None;
+        let mut result = ResultChoice::UNIT;
         let checked = self
             .choices
             .iter()
@@ -267,7 +267,7 @@ impl CheckedFrame {
             });
         self.unconditional
             .clone()
-            .map(|rank| (rank, ScalarResult::None))
+            .map(|rank| (rank, ResultChoice::UNIT))
             .chain(checked)
     }
 

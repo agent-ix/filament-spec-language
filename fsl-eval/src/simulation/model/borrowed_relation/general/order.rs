@@ -9,7 +9,9 @@ use std::collections::BinaryHeap;
 use triomphe::Arc as TicketArc;
 
 mod frame;
-use frame::{CheckedFrame, ScalarResult};
+mod results;
+use frame::CheckedFrame;
+use results::{CheckedResults, ResultChoice};
 
 // Exercise fanouts around the former rescan boundary.
 pub(super) const WINDOW_EDGES: usize = 256;
@@ -107,6 +109,7 @@ struct MembershipRun {
     membership: Scratch<MembershipEdit>,
     fields: Scratch<Field>,
     frame: CheckedFrame,
+    results: CheckedResults,
     origins: Option<ReferenceOriginIndices>,
 }
 
@@ -241,6 +244,7 @@ impl CheckedOrder {
                 membership: Scratch::default(),
                 fields,
                 frame: checked,
+                results: CheckedResults::default(),
                 origins: None,
             },
             eval,
@@ -254,6 +258,7 @@ impl CheckedOrder {
         binding: u128,
         base: u128,
         frame: &mut Frame<'_>,
+        results: &mut Option<InvocationResults<'_>>,
     ) -> Result<(), ExpansionFailure> {
         if let Some(group) = self
             .groups
@@ -268,6 +273,7 @@ impl CheckedOrder {
                 .filter(|run| run.base == base)
             {
                 run.frame.take_domains(frame)?;
+                run.results.finish(results)?;
             }
         }
         Ok(())
@@ -285,6 +291,8 @@ impl CheckedOrder {
         parent: RowRef<'_>,
         post: RowRef<'_>,
         transition: Arc<[u8]>,
+        result_space: &InvocationResults<'_>,
+        result_rank: u128,
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
@@ -297,12 +305,10 @@ impl CheckedOrder {
             && effect.deletes.is_empty()
             && effect.deletes_arguments.is_empty()
             && !effect.deletes_receiver;
-        if let (Some(choice), Some(result)) = (
-            choice
-                .checked_sub(base)
-                .and_then(|choice| u64::try_from(choice).ok()),
-            ScalarResult::bind(result.as_ref()),
-        ) {
+        if let Some(choice) = choice
+            .checked_sub(base)
+            .and_then(|choice| u64::try_from(choice).ok())
+        {
             let group = &mut self.groups.as_mut_slice()[group as usize];
             if group.checked_base != Some(base) {
                 group.checked_base = Some(base);
@@ -330,6 +336,7 @@ impl CheckedOrder {
                             membership,
                             fields,
                             frame: checked,
+                            results: CheckedResults::default(),
                             origins: origins.cloned(),
                         },
                         eval,
@@ -345,6 +352,9 @@ impl CheckedOrder {
                 relation
                     .validate_canonical_key(post, eval)
                     .map_err(super::super::canonical::expansion_failure)?;
+                let result = run
+                    .results
+                    .accept(result_space, result_rank, result, eval)?;
                 return run.frame.accept(choice, result, eval);
             }
         }
@@ -593,7 +603,6 @@ impl CompactStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
-        result: ScalarResult,
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let post = relation
@@ -608,7 +617,7 @@ impl CompactStep {
         };
         group.reopen(
             u128::from(self.choice),
-            result,
+            None,
             projection,
             relation,
             parent,
@@ -623,7 +632,7 @@ impl Group {
     fn reopen(
         &self,
         choice: u128,
-        result: ScalarResult,
+        result: Option<Value>,
         projection: Projection<'_>,
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
@@ -674,7 +683,7 @@ impl Group {
             arguments,
             post,
             unchanged,
-            result.value(),
+            result,
             projection.origins,
             effects,
             count,
@@ -729,7 +738,6 @@ impl Delivery<'_, '_, '_, '_> {
                 self.relation,
                 self.parent,
                 self.context,
-                ScalarResult::None,
                 eval,
             )?
         } else {
@@ -828,9 +836,11 @@ impl Delivery<'_, '_, '_, '_> {
                             .base
                             .checked_add(u128::from(*choice))
                             .ok_or_else(|| stop(BROKEN))?;
+                        let action = self.relation.general.action_at(group.binding)?;
+                        let result = run.results.value(*result, action, eval)?;
                         let step = group.reopen(
                             absolute,
-                            *result,
+                            result,
                             run.projection(),
                             self.relation,
                             self.parent,
@@ -863,7 +873,7 @@ enum PageStep {
         group: usize,
         run: usize,
         choice: u64,
-        result: ScalarResult,
+        result: ResultChoice,
     },
     Stored(usize),
 }
