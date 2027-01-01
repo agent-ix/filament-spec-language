@@ -29,6 +29,8 @@ When any required release scorecard row fails NFR-141-AC-33, the benchmark comma
 
 For early qualification, the product runner SHALL measure the complete public
 Analyze, Run or Monitor command and collect route diagnostics outside that timing.
+The guided Run and ordinary Monitor producers expose their executed method and
+storage as typed observations outside the result document.
 
 ## Scope
 

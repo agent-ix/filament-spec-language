@@ -13,6 +13,10 @@ const FORMAT: &str = "fsl-analyze-route-observation/1";
 struct Sidecar {
     #[serde(rename = "format")]
     _format: String,
+    #[serde(default, rename = "method")]
+    _method: Option<String>,
+    #[serde(default, rename = "storage")]
+    _storage: Option<String>,
     observations: Vec<DriverObservation>,
 }
 
@@ -71,9 +75,13 @@ pub(super) fn read_terminal_routes(
 }
 
 pub(super) fn read_sidecar(stderr: &str) -> Option<Value> {
+    read_unique_sidecar(stderr, FORMAT)
+}
+
+pub(super) fn read_unique_sidecar(stderr: &str, format: &str) -> Option<Value> {
     let mut sidecars = stderr.lines().filter_map(|line| {
         let value: Value = serde_json::from_str(line).ok()?;
-        (value["format"] == FORMAT).then_some(value)
+        (value["format"] == format).then_some(value)
     });
     let receipt = sidecars.next()?;
     sidecars.next().is_none().then_some(receipt)

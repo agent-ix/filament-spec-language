@@ -37,7 +37,7 @@ use super::settle::Settle;
 use super::{
     check_sources, intake_with_limit, request_integer_division, request_with_overrides,
     require_native_header, wire, DependentLimit, FileCounts, NativeResult, RequestOverrides,
-    Result, RunCause, RunError, RunLimits, RunResult,
+    RequestRouteEvidence, Result, RunCause, RunError, RunLimits, RunResult,
 };
 
 /// The format of one event.
@@ -131,11 +131,18 @@ pub fn validate_summary_context(
 pub struct MonitorSummary {
     value: Value,
     outcome: fsl_replay::OutcomeDocument,
+    route: Option<RequestRouteEvidence>,
     /// The exit code of the run.
     pub exit_code: u8,
 }
 
 impl MonitorSummary {
+    /// Executed monitor route available independently of the summary JSON.
+    #[implements("NFR-141-AC-35")]
+    pub fn route_evidence(&self) -> Option<RequestRouteEvidence> {
+        self.route
+    }
+
     /// FR-644: the summary of a request carrying `items`, with each item's
     /// FR-621 record and the FR-635 registry, and the exit code counting a
     /// settled item's category beside the clauses'.
@@ -413,6 +420,7 @@ mod schema_tests {
         });
         let summary = MonitorSummary {
             value,
+            route: None,
             outcome: fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Monitor,
                 Some(fsl_replay::OutcomeStage::S6a),
@@ -1518,6 +1526,11 @@ fn stream(
     Ok(MonitorSummary {
         value,
         outcome: lifecycle,
+        route: Some(if inputs.kind == MonitorTraceKind::Timestamped {
+            RequestRouteEvidence::TimestampedMonitorSession
+        } else {
+            RequestRouteEvidence::MonitorSession
+        }),
         exit_code: severity_exit(codes.into_iter().chain(nothing_admitted(refused, admitted))),
     })
 }
@@ -1841,11 +1854,14 @@ pub(super) fn run_bytes(
     )?;
     Ok(RunResult {
         exit_code: summary.exit_code,
-        value: NativeResult::monitor_document(json!({
-            "format": RUN_FORMAT,
-            "events": events,
-            "summary": summary.value,
-        })),
+        value: NativeResult::monitor_document(
+            json!({
+                "format": RUN_FORMAT,
+                "events": events,
+                "summary": summary.value,
+            }),
+            summary.route,
+        ),
         outcome: Some(summary.outcome),
         requirements: None,
         sources: crate::Sources::default(),

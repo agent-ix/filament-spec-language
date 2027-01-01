@@ -66,7 +66,7 @@ pub use monitor::{
     monitor, monitor_with_target_preparer, MonitorEvent, MonitorPreparation, MonitorProviders,
     MonitorSummary, TargetPreparer,
 };
-pub use output::NativeResult;
+pub use output::{NativeResult, RequestRouteEvidence};
 pub use overrides::{accepted_settings, RunRoute};
 pub use prove::{
     prove, prove_with_admission_observer, prove_with_limits, prove_with_providers,

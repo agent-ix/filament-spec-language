@@ -5,7 +5,7 @@ use super::{
     capture_product, executable_sha256, has_terminal_analysis_result, host_cpu, median,
     parse_product_outcome, product_version, project_outcome, route_receipt, ProductCapture,
 };
-use fsl_command::command::monitor::{EVENT_FORMAT, SUMMARY_FORMAT};
+use fsl_command::command::monitor::{EVENT_FORMAT, RUN_FORMAT, SUMMARY_FORMAT};
 use fsl_foundation::wire_format::WireFormat;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -55,14 +55,22 @@ pub enum PublicRequest {
 }
 
 impl PublicRequest {
+    fn verb(&self) -> &'static str {
+        match self {
+            Self::Analyze { .. } => "analyze",
+            Self::Run { .. } => "run",
+            Self::Monitor { .. } => "monitor",
+        }
+    }
+
     fn arguments(&self) -> Vec<&OsStr> {
-        let (verb, request) = match self {
-            Self::Analyze { request } => ("analyze", request),
-            Self::Run { request } => ("run", request),
-            Self::Monitor { request, .. } => ("monitor", request),
+        let request = match self {
+            Self::Analyze { request } | Self::Run { request } | Self::Monitor { request, .. } => {
+                request
+            }
         };
         let mut args = vec![
-            OsStr::new(verb),
+            OsStr::new(self.verb()),
             request.path.as_os_str(),
             OsStr::new("--format"),
             OsStr::new("json"),
@@ -89,6 +97,12 @@ impl PublicRequest {
             }
             Self::Run { .. } => {
                 let document: Value = serde_json::from_slice(stdout).ok()?;
+                if document["format"] == RUN_FORMAT {
+                    let events = document["events"].as_array()?;
+                    return (events.iter().all(|event| event["format"] == EVENT_FORMAT)
+                        && completed_summary(&document["summary"]))
+                    .then_some(document);
+                }
                 let record = document.get("model_based_test")?;
                 (document["format"] == WireFormat::ModelBasedTestResult.as_str()
                     && record["guided"]["status"] == "bounded"
@@ -100,18 +114,7 @@ impl PublicRequest {
                 while let Some(line) = lines.next() {
                     let document: Value = serde_json::from_str(line).ok()?;
                     if lines.peek().is_none() {
-                        let clauses = document["clauses"].as_array()?;
-                        return (document["format"] == SUMMARY_FORMAT
-                            && document["refused"] == 0
-                            && !clauses.is_empty()
-                            && clauses.iter().all(|clause| {
-                                clause["settled"] == true
-                                    && matches!(
-                                        clause["category"].as_str(),
-                                        Some("success" | "violation")
-                                    )
-                            }))
-                        .then_some(document);
+                        return completed_summary(&document).then_some(document);
                     }
                     if document["format"] != EVENT_FORMAT {
                         return None;
@@ -121,6 +124,26 @@ impl PublicRequest {
             }
         }
     }
+
+    fn route_receipt(&self, stderr: &str) -> Option<Value> {
+        if matches!(self, Self::Analyze { .. }) {
+            return route_receipt::read_sidecar(stderr);
+        }
+        route_receipt::read_unique_sidecar(stderr, "filament-command-route-observation/1")
+            .filter(|value| value["operation"] == self.verb())
+    }
+}
+
+fn completed_summary(document: &Value) -> bool {
+    document["format"] == SUMMARY_FORMAT
+        && document["refused"] == 0
+        && document["clauses"].as_array().is_some_and(|clauses| {
+            !clauses.is_empty()
+                && clauses.iter().all(|clause| {
+                    clause["settled"] == true
+                        && matches!(clause["category"].as_str(), Some("success" | "violation"))
+                })
+        })
 }
 
 /// One exact assertion against a published JSON document.
@@ -161,7 +184,7 @@ pub struct EarlyRequest {
     pub method: ExpectedField,
     /// Expected executed storage from that observation.
     pub storage: ExpectedField,
-    /// Optimized Driver being qualified.
+    /// Driver benchmark build being qualified.
     pub candidate: EarlyBuild,
     /// Optional comparison build. A comparison runs exactly three interleaved pairs.
     pub baseline: Option<EarlyBuild>,
@@ -196,7 +219,7 @@ pub struct EarlyBuild {
     pub executable: FrozenFile,
     /// Driver source revision recorded for the build.
     pub driver_revision: String,
-    /// The exact lockfile from the optimized Driver build.
+    /// The exact lockfile from the Driver benchmark build.
     pub lockfile: FrozenFile,
 }
 
@@ -257,8 +280,6 @@ pub struct EarlyDiagnostic {
 pub enum EarlyRouteRefusal {
     /// A timed run in this arm did not establish the expected result.
     IncompletePlainResult,
-    /// The Driver command does not publish a route observation.
-    RouteNotPublished,
     /// The diagnostic differed from the completed plain result.
     DifferentResult,
     /// The diagnostic did not publish one route receipt.
@@ -490,23 +511,19 @@ fn diagnose(
         diagnostic.refusal = Some(EarlyRouteRefusal::IncompletePlainResult);
         return Ok(diagnostic);
     }
-    if !matches!(request.command, PublicRequest::Analyze { .. }) {
-        diagnostic.refusal = Some(EarlyRouteRefusal::RouteNotPublished);
-        return Ok(diagnostic);
-    }
     let mut arguments = plain_args.to_vec();
     arguments.push(OsStr::new("--observe-routes"));
     let capture = capture_product(executable, &arguments, timeout)?;
     let receipt = std::str::from_utf8(&capture.stderr_bytes)
         .ok()
-        .and_then(route_receipt::read_sidecar);
-    diagnostic.refusal = if request.expected_result(&capture).as_ref() != expected_result {
-        Some(EarlyRouteRefusal::DifferentResult)
-    } else if let Some(value) = &receipt {
-        (!request.method.matches(value) || !request.storage.matches(value))
-            .then_some(EarlyRouteRefusal::WrongRoute)
-    } else {
-        Some(EarlyRouteRefusal::MissingReceipt)
+        .and_then(|stderr| request.command.route_receipt(stderr));
+    diagnostic.refusal = match &receipt {
+        None => Some(EarlyRouteRefusal::MissingReceipt),
+        Some(_) if request.expected_result(&capture).as_ref() != expected_result => {
+            Some(EarlyRouteRefusal::DifferentResult)
+        }
+        Some(value) => (!request.method.matches(value) || !request.storage.matches(value))
+            .then_some(EarlyRouteRefusal::WrongRoute),
     };
     diagnostic.route_matches = diagnostic.refusal.is_none();
     diagnostic.receipt = receipt;

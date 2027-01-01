@@ -2,7 +2,7 @@
 //! FR-100, FR-295: execution metadata beside the backend-neutral lifecycle result.
 
 use super::super::{RequirementResults, RunCause, RunResult};
-use super::{spine_location, spine_locus, types, NativeResult, NativeResultDocument, RunEcho};
+use super::{spine_location, spine_locus, types, NativeResult, RunEcho};
 use fsl_foundation::node_wire::OwnedJson;
 use fsl_replay::spine::NativeRunResultError;
 use ix_trace_rs::implements;
@@ -190,7 +190,7 @@ pub(super) fn spine_run_document(
     }
     Ok(RunResult {
         exit_code,
-        value: NativeResult(NativeResultDocument::Ordinary(document), None),
+        value: NativeResult::ordinary(document),
         outcome: Some(lifecycle),
         requirements: results,
         sources: crate::Sources::default(),
