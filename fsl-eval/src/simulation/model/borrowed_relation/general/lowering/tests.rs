@@ -1448,3 +1448,141 @@ fn checked_frame_pages_preserve_conditional_results_across_bindings() {
     sink.writes.sort_unstable();
     assert_eq!(sink.writes, (0..=i128::from(bound)).collect::<Vec<_>>());
 }
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_composite_pages_keep_equal_reference_write_origins() {
+    use crate::simulation::model::RowKeyExpansionError;
+
+    let model = Model {
+        package: "test/checked-composite-pages",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 64)],
+        fields: vec![
+            ("x", "ix://test/checked-composite-pages/Digit".to_owned()),
+            ("history", BOOLEAN.to_owned()),
+            ("peer", "ix://test/checked-composite-pages/Cell".to_owned()),
+        ],
+        operations: vec![Operation {
+            name: "assign",
+            parameters: Vec::new(),
+            modifies: vec!["x", "history", "peer"],
+        }],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({
+            "x": {"integer": "0"}, "history": {"absent": {}},
+            "peer": {"reference": {"population": "ix://test/checked-composite-pages/cells", "key": "a"}},
+        }),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let fields = document["types"][0]["fields"].as_array_mut().unwrap();
+        let history = fields
+            .iter_mut()
+            .find(|field| field["name"] == "history")
+            .unwrap();
+        history["presence"] = json!("optional");
+        history["multiplicity"] = json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+    });
+
+    struct Sink<F>(F);
+
+    impl<F> SuccessorSink for Sink<F>
+    where
+        F: FnMut(StepRef<'_>, &mut EvalContext<'_>) -> Result<(), RowKeyExpansionError>,
+    {
+        type Error = RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("the fixed frame has only enabled edges: {other:?}"),
+            };
+            (self.0)(step, eval)
+        }
+    }
+
+    let system = fixture.system();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let admitted = relation
+        .with_admitted_root(&root, &mut eval, |root, _| Ok(root.retain_observation()?))
+        .unwrap();
+    let row = admitted.row().unwrap();
+    let context = relation
+        .retained_context(NativeParentOrdinal(0), &admitted)
+        .unwrap();
+    let (population, objects) = root.state().populations.iter().next().unwrap();
+    let fields = system
+        .reference_model()
+        .fields_shared(&objects["a"].type_identity, eval.bounds(), eval.builder())
+        .unwrap()
+        .unwrap();
+    let peer = fields.iter().find(|field| field.name == "peer").unwrap();
+    let peer = system.reference_model().field_identity(peer).unwrap();
+    let before = context.parent_origins.unwrap();
+    let population_node = before
+        .population_node_with_work(population, &mut |_| Ok::<_, std::convert::Infallible>(()))
+        .unwrap()
+        .unwrap();
+    assert!(before
+        .field_reference_origins(population_node, "a", &peer)
+        .unwrap()
+        .population()
+        .is_some());
+    let mut keys = Vec::new();
+    let mut ordinals = Vec::new();
+    let mut sink = Sink(|step: StepRef<'_>, eval: &mut EvalContext<'_>| {
+        let after = step.origins.unwrap();
+        assert!(after.shares_storage_with(before));
+        assert!(after
+            .field_reference_origins(population_node, "a", &peer)
+            .is_none_or(|origin| origin.population().is_none()));
+        let mut writes = 0;
+        step.visit_effects(|effect| {
+            let RowUpdate::Field { field, value, .. } = effect else {
+                panic!("the frame has only field writes");
+            };
+            if field.node.ends_with("/peer") {
+                let FieldValue::Present(Value::Reference(reference)) = value else {
+                    panic!("the peer write retains its exact reference");
+                };
+                assert_eq!(reference.object().as_str(), "a");
+            }
+            writes += 1;
+            Ok(())
+        })?;
+        assert_eq!(writes, 3);
+        keys.push(relation.canonical_key_bytes(step.post_state(), eval)?);
+        ordinals.push(step.occurrence().ordinal().0);
+        Ok(())
+    });
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(summary.candidates, 520);
+    assert_eq!(keys.len(), 520);
+    assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+    ordinals.sort_unstable();
+    assert_eq!(ordinals, (0..520).collect::<Vec<_>>());
+}
