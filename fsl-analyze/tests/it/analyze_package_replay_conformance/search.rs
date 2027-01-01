@@ -212,7 +212,10 @@ fn pending_delivery_reconstructs_the_original_deep_prefix_without_a_finish_step(
     let path = crate::analyze_cli_support::litmus_request(
         &ws,
         &protocol,
-        json!({"items":[{"claim":"Flow","kind":"global-conformance"}]}),
+        json!({
+            "evidence": "checked",
+            "items": [{"claim": "Flow", "kind": "global-conformance"}],
+        }),
     );
     let source: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let (selected, _) = package_selection(&ws, &source["request"]);
@@ -224,6 +227,7 @@ fn pending_delivery_reconstructs_the_original_deep_prefix_without_a_finish_step(
     );
     let control = super::analyze(&path).item(0);
     assert_eq!(control["record"]["result"], "refuted", "{control}");
+    assert_eq!(control["replay"]["reproduced"], true, "{control}");
     assert_eq!(
         control["counterexample"]["prefix"]
             .as_array()
@@ -234,7 +238,7 @@ fn pending_delivery_reconstructs_the_original_deep_prefix_without_a_finish_step(
     let packaged = super::analyze(&package).item(0);
     assert_eq!(packaged["record"]["result"], control["record"]["result"]);
     assert_eq!(packaged["counterexample"], control["counterexample"]);
-    assert_eq!(packaged["replay"]["reproduced"], true);
+    assert_eq!(packaged["replay"]["reproduced"], true, "{packaged}");
     let spill_ceiling = 4096;
     for route in [path, package] {
         let run = analyze_under(
@@ -246,8 +250,14 @@ fn pending_delivery_reconstructs_the_original_deep_prefix_without_a_finish_step(
         );
         fsl_replay::read_outcome_document(&run.stdout).unwrap();
         let item = run.item(0);
-        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], spill_ceiling);
-        assert_eq!(item["record"]["result"], control["record"]["result"], "{item}");
+        assert_eq!(
+            item["accounting"]["spill_memory_ceiling_bytes"],
+            spill_ceiling
+        );
+        assert_eq!(
+            item["record"]["result"], control["record"]["result"],
+            "{item}"
+        );
         assert_eq!(item["counterexample"], control["counterexample"]);
         assert_eq!(item["replay"]["reproduced"], true);
 
