@@ -107,8 +107,10 @@ fn related_documents(model: &[u8]) -> (ModelDocuments, DocumentRef) {
 #[test]
 #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn graph_row_preserves_listed_relationship_extents() {
+    use fsl_engine_explicit::model_check::row_discovery::ProductDiscoveryStore;
+    use fsl_engine_kernel::model_check::runtime_contract::CheckedStepDiscovery;
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-    use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSystem};
+    use fsl_eval::simulation::{ExpansionFailure, TransitionSystem};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let model = related_document();
@@ -146,42 +148,44 @@ fn graph_row_preserves_listed_relationship_extents() {
             .state_key(initial, system.identity_limits(), &eval)
             .unwrap()
             .1;
-        let retained = relation
+        let mut store = ProductDiscoveryStore::new(&relation, 1);
+        let discovered = relation
             .with_admitted_root(initial, &mut eval, |root, eval| {
                 assert_eq!(
                     relation.canonical_key_bytes(root.row(), eval)?,
                     key.as_bytes()
                 );
-                Ok(root.retain_observation()?)
+                Ok(store.discover_root(root, eval, |_, _| Ok::<_, ExpansionFailure>(())))
             })
+            .unwrap()
             .unwrap();
-        // A retained parent no longer has the initial ModelSimState loan.
-        // Reading it must reconstruct the exact component from its issued row.
-        let context = relation
-            .retained_context(NativeParentOrdinal(0), &retained)
-            .unwrap();
-        relation
-            .with_materialized_observation(&context, &mut eval, |state, eval| {
-                let [extent] = state.state().extents.as_slice() else {
-                    panic!("expected the supplied relationship extent");
-                };
-                assert!(extent.complete);
-                assert_eq!(extent.relationship.node, id("relationship/Cell-owns-Cell"));
-                let [link] = extent.instances.as_slice() else {
-                    panic!("expected the supplied c to d relationship");
-                };
-                assert_eq!(link.source.object().as_str(), "c");
-                assert_eq!(link.target.object().as_str(), "d");
-                assert_eq!(state.state().extents, initial.state().extents);
-                assert!(state.state().populations.get(&idles).unwrap().is_empty());
-                assert_eq!(
-                    system
-                        .state_key(state, system.identity_limits(), eval)
-                        .unwrap()
-                        .1,
-                    key
-                );
-                Ok::<_, ExpansionFailure>(())
+        let CheckedStepDiscovery::New(parent, ()) = discovered else {
+            panic!("the first admitted root must be a new C2 position");
+        };
+        store
+            .with_parent(parent, |_, context, _| {
+                relation.with_materialized_observation(&context, &mut eval, |state, eval| {
+                    let [extent] = state.state().extents.as_slice() else {
+                        panic!("expected the supplied relationship extent");
+                    };
+                    assert!(extent.complete);
+                    assert_eq!(extent.relationship.node, id("relationship/Cell-owns-Cell"));
+                    let [link] = extent.instances.as_slice() else {
+                        panic!("expected the supplied c to d relationship");
+                    };
+                    assert_eq!(link.source.object().as_str(), "c");
+                    assert_eq!(link.target.object().as_str(), "d");
+                    assert_eq!(state.state().extents, initial.state().extents);
+                    assert!(state.state().populations.get(&idles).unwrap().is_empty());
+                    assert_eq!(
+                        system
+                            .state_key(state, system.identity_limits(), eval)
+                            .unwrap()
+                            .1,
+                        key
+                    );
+                    Ok::<_, ExpansionFailure>(())
+                })
             })
             .unwrap();
         key
