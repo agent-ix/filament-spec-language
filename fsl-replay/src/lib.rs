@@ -1371,6 +1371,8 @@ pub use model_check::settle::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use fsl_replay_engine::settlement_replay::with_failing_replay_emitter;
+#[doc(hidden)]
+pub use fsl_replay_engine::settlement_replay::{measure_replay_document, MeasuredReplayDocument};
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
     settle_model_check_with_source, settle_protocol_check_with_source, ModelCheckOutcomeView,
