@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Untimed on-each findings determined by the only instantiated initial read.
 
-use filament_checked::model::probabilistic::{CheckedPredicate, ProbForm, ReachTarget};
+use filament_checked::model::probabilistic::{
+    Bound, CheckedPredicate, ProbForm, ProbScheduler, ReachTarget,
+};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{ObjectReference, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -12,7 +14,7 @@ use fsl_eval::simulation::{ExpansionFailure, TransitionSystem};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ClaimPredicate, ClaimRef, ExactEntry, ExactOrBounds, ExactProbBuildIssue,
-    ExactProbabilityGraphError, ModelCheckLimit, ProbabilisticCounterexample,
+    ExactProbabilityGraphError, Extremum, ModelCheckLimit, ProbabilisticCounterexample,
     ProbabilityDocumentError, ProbabilityUndefinedWitness, ProbabilityWitnessPath, ProofBasis,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
@@ -22,6 +24,7 @@ use crate::engine_kernel::on_each_instancing::{
     not_simulated, on_each_has_instance, OnEachInstances,
 };
 use crate::exact_probabilistic::{ExactProbLimits, Fail, ItemExec};
+use std::collections::BTreeMap;
 
 use super::super::{
     broken, candidate, claim_subject, keys, max_states_limit, native_witness_output, ordinary,
@@ -83,20 +86,23 @@ pub(super) fn settle(
     let Some(instance_type) = activation.value_type() else {
         return Ok(None);
     };
-    let mut initials = system
+    let initials = system
         .try_initial(&mut exec.ctx_mut())
         .map_err(|error| document(expansion(error)))?;
-    if !initials.is_empty() {
-        if let Some(report) = settle_all_roots(
-            system, claim, instance_type, &initials, limits, subject, exec,
-        )? {
-            return Ok(Some(report));
-        }
+    let initials = if initials.len() > 1 {
+        canonical_initials(system, initials, exec).map_err(document)?
+    } else {
+        initials
+    };
+    if let Some(report) = settle_all_roots(
+        system, claim, instance_type, &initials, limits, subject, exec,
+    )? {
+        return Ok(Some(report));
     }
     if initials.len() != 1 {
         return Ok(None);
     }
-    let Some(initial) = initials.pop() else {
+    let Some(initial) = initials.into_iter().next() else {
         return stop(broken());
     };
     let Some(instance) = one_reference(system, instance_type, exec).map_err(document)? else {
@@ -243,6 +249,23 @@ pub(super) fn settle(
     )))
 }
 
+/// Match the checked on-each initial-state order: complete state keys sort
+/// roots and repeated snapshots contribute one root only.
+fn canonical_initials(
+    system: &ModelSystem<'_>,
+    initials: Vec<ModelSimState>,
+    exec: &ItemExec<'_>,
+) -> Result<Vec<ModelSimState>, ProbabilityDocumentError> {
+    let mut ordered = BTreeMap::new();
+    for initial in initials {
+        let (key, _) = system
+            .state_key(&initial, IdentityLimits::default(), &exec.ctx())
+            .map_err(|error| state_key_failure(&exec.ctx(), error))?;
+        ordered.entry(key).or_insert(initial);
+    }
+    Ok(ordered.into_values().collect())
+}
+
 /// Settle the fully decisive multi-root case without building a product graph.
 /// Every expected initial × binding × activation instance must be represented,
 /// within the state budget, and have both its guard and target true.
@@ -286,7 +309,8 @@ fn settle_all_roots(
     for instance in instances.as_slice() {
         let reference = system
             .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
-            .map_err(|error| ProbabilityDocumentError::Stopped(Box::new(error)))?
+            .map_err(expansion)
+            .map_err(document)?
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
             .map_err(document)?;
         references.push(reference);
@@ -319,7 +343,7 @@ fn settle_all_roots(
                     return Ok(None);
                 }
                 covered.push((
-                    u32::try_from(initial_index).map_err(|_| document(broken()))?,
+                    u32::try_from(initial_index).map_err(|_| Box::new(broken()))?,
                     binding.clone(),
                     instance.clone(),
                 ));
@@ -341,22 +365,32 @@ fn settle_all_roots(
     if !ordinary::holds(bound, &one, exec)? {
         return Ok(None);
     }
-    let one_rational = ordinary::rational(&one, exec)?;
+    let extremum = if matches!(claim.scheduler(), ProbScheduler::Every) {
+        Some(match bound {
+            Bound::AtLeast(_) => Extremum::Min,
+            Bound::AtMost(_) => Extremum::Max,
+        })
+    } else {
+        None
+    };
+    let value = ordinary::rational(&one, exec)?;
     let entries = covered
         .into_iter()
-        .map(|(initial, binding, instance)| ExactEntry {
-            initial,
-            binding,
-            instance: Some(instance),
-            value: ExactOrBounds::Exact {
-                value: one_rational.clone(),
-            },
-            extremum: None,
+        .map(|(initial, binding, instance)| {
+            Ok(ExactEntry {
+                initial,
+                binding,
+                instance: Some(instance),
+                value: ExactOrBounds::Exact {
+                    value: ordinary::rational(&one, exec)?,
+                },
+                extremum,
+            })
         })
-        .collect();
+        .collect::<Step<Vec<_>>>()?;
     Ok(Some(ordinary::proof(
         ProofBasis::ExactValue {
-            value: one_rational,
+            value,
             entries,
             reductions: Vec::new(),
         },

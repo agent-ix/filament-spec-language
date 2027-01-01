@@ -875,6 +875,18 @@ fn run_from(name: &str, claims: &str, start: Vec<u8>, items: Value) -> Value {
     run_link_document(name, claims, start, json!({"items": items}))
 }
 
+fn run_from_snapshots(name: &str, claims: &str, starts: &[Vec<u8>], items: Value) -> Value {
+    let ws = Workspace::new(name);
+    let request = request_over(
+        &ws,
+        &unit(claims),
+        LINK_MODEL,
+        starts,
+        json!({"items": items}),
+    );
+    analyze(&request).document()
+}
+
 /// The exact outcome item from a Kernel-checked fixture whose on-each guard
 /// or target reads division by zero at the initial state.
 fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> Value {
@@ -3058,26 +3070,46 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     }
 }
 
-/// When every activation root is already a true target, ordinary native
-/// settlement records the complete instance set at exact value one.
+/// Native settlement records every canonical root, and a later undecided
+/// root makes the fast path fall back to the ordinary exact route.
+#[trace("FR-875-AC-1", "FR-875-AC-9")]
 #[test]
-fn on_each_root_decisive_proof_covers_every_instance() {
-    let source = unit(
-        "probabilistic AllTrue using inf on M under Even \
-         on each (k: M::Msg) when (k.delivered) \
-         { probability >= rational(1, 1) [ eventually holds(k.delivered) ] }",
-    );
-    let item = &run_from(
+fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
+    let claim =
+        "probabilistic AllTrue using inf on M under every scheduler \
+         on each (k: M::Msg) \
+         { probability >= rational(1, 1) [ eventually holds(k.delivered) ] }";
+    let first = link_start(&[("m", true), ("n", true)]);
+    let mut second: Value = serde_json::from_slice(&first).expect("the Link snapshot");
+    second["populations"][0]["objects"][1]["fields"]["attempts"]["integer"] = json!("1");
+    let second = serde_json::to_vec(&second).expect("the second Link snapshot");
+    let all_true = &run_from_snapshots(
         "on-each-root-decisive",
-        &source,
-        link_start(&[("m", true), ("n", true)]),
+        claim,
+        &[first, second],
         json!([{"claim": "AllTrue"}]),
     )["items"][0];
-    assert_eq!(label(item), "proved", "{item}");
-    let entries = item["record"]["basis"]["entries"]
+    assert_eq!(label(all_true), "proved", "{all_true}");
+    assert!(
+        all_true.get("certificate").is_none(),
+        "native path: {all_true}"
+    );
+    let entries = all_true["record"]["basis"]["entries"]
         .as_array()
         .expect("complete root entries");
-    assert_eq!(entries.len(), 2, "{item}");
+    assert_eq!(
+        entries.len(),
+        4,
+        "one entry per root and activation key: {all_true}"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["initial"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 0, 1, 1],
+        "canonical root ordinals and all activation instances: {all_true}"
+    );
     for entry in entries {
         assert_eq!(entry["value"]["type"], "exact", "{entry}");
         assert_eq!(
@@ -3085,7 +3117,23 @@ fn on_each_root_decisive_proof_covers_every_instance() {
             json!({"numerator": "1", "denominator": "1"}),
             "{entry}"
         );
+        assert_eq!(entry["extremum"], "min", "every-scheduler entry: {entry}");
     }
+
+    let late_undecided = &run_from_snapshots(
+        "on-each-late-undecided-root",
+        claim,
+        &[
+            link_start(&[("a", true)]),
+            link_start(&[("z", false)]),
+        ],
+        json!([{"claim": "AllTrue"}]),
+    )["items"][0];
+    assert_eq!(label(late_undecided), "refuted", "{late_undecided}");
+    assert!(
+        late_undecided["counterexample"].is_object(),
+        "the later root must use the ordinary fallback: {late_undecided}"
+    );
 }
 
 /// The two-send Link model loses both sends with probability 1/25 under
