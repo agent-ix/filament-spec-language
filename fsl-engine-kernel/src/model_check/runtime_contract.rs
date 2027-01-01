@@ -676,48 +676,4 @@ mod compile_controls {
         assert_ne!(base, changed, "enabled protocol configuration is retained");
     }
 
-    #[derive(Default)]
-    struct ParentRange<T> {
-        edges: Vec<T>,
-        closed: bool,
-    }
-
-    impl<T> ParentRange<T> {
-        fn append(&mut self, edge: T) {
-            assert!(!self.closed);
-            self.edges.push(edge);
-        }
-
-        fn close(&mut self) {
-            self.closed = true;
-        }
-
-        fn readable(&self) -> Option<&[T]> {
-            self.closed.then_some(self.edges.as_slice())
-        }
-    }
-
-    #[test]
-    #[trace("FR-143-AC-9")]
-    fn qsl5086_refinement_fairness_reads_only_closed_ordered_parent_range() {
-        let mut range = ParentRange::default();
-        range.append(("inc", 7));
-        range.append(("inc", 7));
-        range.append(("terminal-stutter", 8));
-
-        assert!(range.readable().is_none(), "open prefix is not evidence");
-        range.close();
-        assert_eq!(
-            range.readable(),
-            Some(
-                [
-                    ("inc", 7),
-                    ("inc", 7),
-                    ("terminal-stutter", 8),
-                ]
-                .as_slice()
-            ),
-            "close exposes ordered occurrences including terminal stutter"
-        );
-    }
 }

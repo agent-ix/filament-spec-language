@@ -229,13 +229,13 @@ Findings are ranked within one instance only.
 
 ## Shared runtime
 
-The product identity SHALL include the ordered universal tuple and each
+The product identity SHALL include the ordered universal tuple, each
 existential witness candidate's ordered model-row tuple paired with its
 automaton state, alias partition, per-trace property state, complete joint
-property state, and witness-set configuration. An empty witness set SHALL
-remain represented alongside its universal tuple and automaton state; it
-cannot be dropped as though the universal position were absent. Reordering
-trace positions or changing a witness set or its automaton state changes
+property state, and witness-set configuration. When a witness set is empty,
+the product remains `(universal tuple, empty X)`; there is no witness-member
+automaton state to invent. Reordering trace positions or changing a witness
+set or a member automaton state changes
 identity unless an explicitly admitted symmetry proves equivalence.
 Witness-set updates SHALL remain attached to their canonical joint position
 and SHALL not be inferred from the model tuple alone. The shared C5 identity control
@@ -262,7 +262,7 @@ A quantified safety product SHALL preserve each universal position with the orde
 | FR-177-AC-12 | `Opaque` over the secure vault from the one initial state `(0, 0)`, where both variables share the secret so `X_0` is empty, with a `μ_U` conjunct that has no value on every joint step, is refused with `HyperRefusal::NoPartnerPath` and returns no outcome. With a second instance whose empty `X` is at the same position as the refusal: when the refusing instance is first in order, the refusal ends the item; when the other instance is first, the item returns its `Violated`. | Test (TC-602) |
 | FR-177-AC-13 | Over the closed event-position form `forall` `exists`, one existential partner of a universal tuple holds and another has an atom with no value at position 1: the tuple refutes with the undefined atom at position 1 whether the holding partner is listed before or after the undefined one, and no holding partner witnesses it. | Test (TC-2243) |
 | FR-177-AC-14 | Over the closed event-position form `forall` `exists`, one existential partner is refused at joint 1 and another has an atom with no value at position 2: the tuple settles `Undecided(MatchUndetermined)` at position 1 whether the refused partner is listed before or after the undefined one, and does not refute. A refused partner and an undefined partner at the same position settle on the undefined partner (refuted). With two stopped partners the one at the least position settles. A body atom with no value at position 0 and a `match` refused at joint 1 settle on the undefined atom at position 0. A body whose caller-bound stop has an unreported position ranks at position 0 and settles `Undecided` with the common `StopRecord` against an undefined partner at position 2. | Test (TC-2243) |
-| FR-177-AC-15 | The shared typed joint identity distinguishes changes to ordered universal/existential rows, alias partition, per-trace and joint property state, witness-set state (including an empty witness set), and current alignment state. Repeating a self-loop without changing those finite components reuses the same position; edge occurrences and lasso split stay in witness provenance. | Shared `Position` adversarial control (TC-602) |
+| FR-177-AC-15 | The shared typed joint identity distinguishes changes to ordered universal/existential rows, alias partition, per-trace and joint property state, witness-set state (including a represented empty set), member automaton state, and current alignment state. Repeated equal-target incoming occurrences reuse the same position key and remain distinct ordered edges; lasso split stays in witness provenance. | Shared `Position` adversarial control (TC-602) |
 
 ## Dependencies
 

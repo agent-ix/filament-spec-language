@@ -156,11 +156,13 @@ pub fn check_refinement(
 
 Safety refinement SHALL distinguish positions with different concrete or abstract rows, hidden alternatives or mapping histories even when their visible projections coincide. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
 On the shared typed product interface, a refinement position's complete
-remainder SHALL also retain ordered hidden-candidate occurrence identity,
-history, mapping/alignment identity, and the concrete protocol configuration
-that affects future moves. The first failing mapped step remains selected in
-canonical breadth-first order; no candidate-set normalization may erase an
-earlier failure or duplicate occurrence.
+remainder SHALL also retain the canonically state-key-sorted hidden candidate
+set, history, mapping/alignment identity, and concrete protocol configuration
+that affects future moves. Equal candidate states coalesce as positions even
+when distinct incoming occurrences reach them; those incoming edges remain
+ordered and distinct. The first failing mapped step remains selected in
+canonical breadth-first order, and set normalization SHALL NOT erase an
+earlier failure or duplicate edge occurrence.
 
 ## Acceptance Criteria
 

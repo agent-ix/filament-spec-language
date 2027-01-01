@@ -4,7 +4,6 @@ use fsl_engine_kernel::model_check::runtime_contract::Position;
 use fsl_eval::hyper::HyperFinding;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
-use std::collections::BTreeSet;
 
 use super::{finalize_refused_candidate, member_contract_candidates, Candidate, FirstHit};
 use crate::model_check::RetainedGraph;
@@ -43,10 +42,21 @@ struct SharedHyperIdentity {
     bindings: Vec<u8>,
     per_trace_property: Vec<u8>,
     joint_property: u8,
-    existential_witness_sets: Vec<BTreeSet<u8>>,
-    witness_automaton_states: Vec<u8>,
+    witness_sets: Vec<UniversalWitnessSet>,
     pending_moves: Vec<u8>,
     alignment_obligations: Vec<bool>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct WitnessMember {
+    tuple: Vec<u8>,
+    automaton_state: u8,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct UniversalWitnessSet {
+    universal_tuple: Vec<u8>,
+    members: Vec<WitnessMember>,
 }
 
 #[test]
@@ -65,12 +75,23 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
             bindings: vec![1, 2, 3],
             per_trace_property: vec![3, 4, 4],
             joint_property: 5,
-            existential_witness_sets: vec![
-                BTreeSet::from([7, 8]),
-                BTreeSet::from([9]),
-                BTreeSet::new(),
+            witness_sets: vec![
+                UniversalWitnessSet {
+                    universal_tuple: vec![10, 20, 30],
+                    members: vec![
+                        WitnessMember { tuple: vec![7], automaton_state: 1 },
+                        WitnessMember { tuple: vec![8], automaton_state: 2 },
+                    ],
+                },
+                UniversalWitnessSet {
+                    universal_tuple: vec![10, 20, 31],
+                    members: vec![WitnessMember { tuple: vec![9], automaton_state: 3 }],
+                },
+                UniversalWitnessSet {
+                    universal_tuple: vec![10, 20, 32],
+                    members: Vec::new(),
+                },
             ],
-            witness_automaton_states: vec![1, 2, 3],
             pending_moves: vec![0, 2],
             alignment_obligations: vec![true, false],
         },
@@ -94,10 +115,16 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     changed.property.joint_property = 6;
     distinct.push(changed);
     let mut changed = baseline.clone();
-    changed.property.existential_witness_sets[0].insert(9);
+    changed.property.witness_sets[0].members.push(WitnessMember {
+        tuple: vec![9],
+        automaton_state: 3,
+    });
     distinct.push(changed);
     let mut changed = baseline.clone();
-    changed.property.witness_automaton_states[2] = 4;
+    changed.property.witness_sets[0].members[0].automaton_state = 4;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets[2].universal_tuple[2] = 33;
     distinct.push(changed);
     let mut changed = baseline.clone();
     changed.property.alignment_obligations[1] = true;
@@ -113,25 +140,12 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
         );
     }
 
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum EdgeMark {
-        SkippedMix,
-    }
-
-    fn take_skipped_self_loop(
-        position: &Position<SharedHyperIdentity, Vec<u8>>,
-        provenance: &mut Vec<EdgeMark>,
-    ) -> Position<SharedHyperIdentity, Vec<u8>> {
-        provenance.push(EdgeMark::SkippedMix);
-        position.clone()
-    }
-
-    // Repeating the same skipped self-loop grows edge provenance while the
-    // typed finite product key remains equal on each transition.
-    let mut provenance = Vec::new();
-    let once = take_skipped_self_loop(&baseline, &mut provenance);
-    let twice = take_skipped_self_loop(&once, &mut provenance);
-    assert_eq!(once, baseline);
-    assert_eq!(once, twice);
-    assert_eq!(provenance, vec![EdgeMark::SkippedMix, EdgeMark::SkippedMix]);
+    // Equal successor identities deduplicate in the shared typed domain while
+    // the two incoming skipped edge occurrences remain separately ordered.
+    let first_post = baseline.clone();
+    let second_post = baseline.clone();
+    assert_eq!(first_post, second_post);
+    let skipped_edges = [("mix", first_post), ("mix", second_post)];
+    assert_eq!(skipped_edges.len(), 2);
+    assert_eq!(skipped_edges[0].1, skipped_edges[1].1);
 }

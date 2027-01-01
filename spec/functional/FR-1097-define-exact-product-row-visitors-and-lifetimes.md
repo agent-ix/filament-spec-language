@@ -55,7 +55,7 @@ consumer-specific identity below when applicable:
 | --- | --- |
 | Safety over a bounded horizon | Property/monitor state, ordered binding identity, horizon position, and any progress or terminal-completion state that affects the next observation. |
 | Property, binding, and fairness | Property-machine state, full ordered binding tuple, fairness obligations and their current satisfaction/acceptance state. |
-| Refinement | Concrete and abstract state references, refinement history, alignment/mapping identity, and the ordered hidden candidate set with occurrence identity. |
+| Refinement | Concrete and abstract state references, refinement history, alignment/mapping identity, and the canonically state-key-sorted hidden candidate set. Incoming candidate occurrences remain ordered edge provenance. |
 | Protocol | Full protocol configuration, participant and slot identities, and the protocol-step position, including steps that do not advance the counted model horizon. |
 | Hyperproperty | Ordered trace tuple, alias partition, each per-trace property state, the full joint property-machine state, quantified witness-set configuration, and the alignment/observation position. |
 
