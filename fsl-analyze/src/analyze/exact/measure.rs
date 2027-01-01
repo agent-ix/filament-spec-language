@@ -611,6 +611,7 @@ pub(super) fn run<'item>(
             Err(report) => return *report,
         }
     }
+    let mut threshold_missed = false;
     if ordinary_exact
         && steps_or_reward_quantile
         && kind == MeasurePayoffKind::Shifted
@@ -632,10 +633,12 @@ pub(super) fn run<'item>(
             Err(report) => return *report,
         };
         let holds = match threshold {
-            Bound::AtLeast(_) => ordering.is_lt() || tight_activation == Some(false),
-            Bound::AtMost(_) => !ordering.is_lt(),
+            Bound::AtLeast(_) if ordering.is_eq() => tight_activation.map(|activates| !activates),
+            Bound::AtLeast(_) => Some(ordering.is_lt()),
+            Bound::AtMost(_) => Some(!ordering.is_lt()),
         };
-        if holds {
+        threshold_missed = holds == Some(false);
+        if holds == Some(true) {
             if !claim.fairness().is_empty() {
                 if let Err(error) = super::fairness_records::admit_fair_profile(claim) {
                     return document_failure_at_claim(error, subject, claim, exec);
@@ -702,14 +705,30 @@ pub(super) fn run<'item>(
                         Err(report) => *report,
                     };
                 }
-                Ok(false) => {}
+                Ok(false) => {
+                    threshold_missed = matches!(
+                        claim.form(),
+                        ProbForm::Probability {
+                            event: Event::Compare {
+                                measure: BoundedMeasure::Steps { .. }
+                                    | BoundedMeasure::Accumulate {
+                                        timed_within: None, ..
+                                    },
+                                ..
+                            },
+                            ..
+                        }
+                    );
+                }
                 Err(report) => return *report,
             }
         }
     }
-    let native_tight_refutation =
-        ordinary_exact && tight_activation == Some(true) && tamper_witness.is_none();
-    let checker = if native_tight_refutation {
+    let native_refutation = threshold_missed
+        && claim.fairness().is_empty()
+        && tamper.is_none()
+        && tamper_witness.is_none();
+    let checker = if native_refutation {
         None
     } else {
         match check_subject(&simulation, exec) {
@@ -718,7 +737,7 @@ pub(super) fn run<'item>(
             None => return broken(),
         }
     };
-    let key_limits = if native_tight_refutation {
+    let key_limits = if native_refutation {
         ProbabilityDocumentLimits {
             bytes: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ..document_limits
@@ -776,7 +795,7 @@ pub(super) fn run<'item>(
                 limit: fsl_replay::ProbabilityDocumentLimit::Bytes,
                 bound,
                 ..
-            }) if native_tight_refutation => {
+            }) if native_refutation => {
                 return settled(
                     ExactProbBuildIssue::Limit {
                         limit: ModelCheckLimit::IdentityInputBytes,
@@ -1604,7 +1623,7 @@ struct RefutationContext<'a> {
     storage: u64,
 }
 
-#[implements("FR-621-AC-37", "FR-203-AC-42", "FR-1043-AC-3")]
+#[implements("FR-621-AC-37", "FR-203-AC-42", "FR-1043-AC-2", "FR-1043-AC-3")]
 fn refute<'item>(
     system: &ModelSystem<'_>,
     checker: Option<&ProbabilityCheckSubject<'_>>,
@@ -1827,6 +1846,7 @@ fn refute<'item>(
         Err(WitnessError::Limit { limit, value }) => {
             return settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec);
         }
+        Err(WitnessError::Stopped(record)) => return stopped(&record.0),
         Err(_) => return broken(),
     };
     let produced = match require_witness(produced) {

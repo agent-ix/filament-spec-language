@@ -412,6 +412,60 @@ fn comparison_event_and_fraction_mean_use_distinct_exact_payoffs() {
     );
 }
 
+#[trace("FR-203-AC-42", "FR-1043-AC-2", "FR-1043-AC-3")]
+#[test]
+fn ordinary_finite_measure_misses_refute_without_certificate_bytes() {
+    let mut model = retry(
+        &(claim(
+            "LowerEvent",
+            "every scheduler",
+            &format!("probability >= 0.4 [{} <= 1]", steps()),
+        ) + &claim(
+            "UpperEvent",
+            "Steady",
+            "probability <= 0.4 [accumulate cost from holds(true) until holds(m.delivered) within 4 <= 2]",
+        ) + &claim(
+            "ClosedQuantile",
+            "every scheduler",
+            &format!("quantile 0.5 of ({}) <= 2", steps()),
+        ) + &claim(
+            "StrictQuantile",
+            "every scheduler",
+            &format!("quantile 0.4 of ({}) >= 2", steps()),
+        )),
+    );
+    model.body.push_str("\nreward cost on Msg::fast = 2;\nreward cost on Msg::slow = 2;\n");
+    let world = World::new(&model);
+    let ordinary_request = |claim| {
+        let mut request = world.request(claim, ModelCheckLimits::default());
+        request.limits.document.bytes = 1;
+        request
+    };
+    for claim in ["LowerEvent", "UpperEvent", "ClosedQuantile", "StrictQuantile"] {
+        refuted(&world, claim);
+        let record = settle_request_with_evidence(ordinary_request(claim), EvidenceMode::Off);
+        let terminal = record.terminal().expect("an exact measure miss settles");
+        assert!(
+            matches!(terminal.value().native_value(), TerminalValue::Refuted),
+            "ordinary measure miss {claim}: {terminal:?}"
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+
+    let mut limited = ordinary_request("UpperEvent");
+    limited.limits.max_witness_paths = 0;
+    let record = settle_request_with_evidence(limited, EvidenceMode::Off);
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxWitnessPaths.setting())
+                    && stop.bound == Some(0)
+        ),
+        "an unfunded ordinary measure witness: {record:?}"
+    );
+}
+
 #[trace("FR-1042-AC-31", "FR-1043-AC-5", "FR-203-AC-24")]
 #[test]
 fn ordinary_measure_bounds_retain_the_checked_enclosures_without_document_bytes() {
