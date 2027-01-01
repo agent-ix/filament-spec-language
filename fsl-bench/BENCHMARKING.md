@@ -240,7 +240,8 @@ make bench-performance_cases \
 ```
 
 For a small fresh-process campaign, use a clean, pinned `filament-examples`
-checkout. The JSON report records `metadata.executable_profile` as `benchmark`.
+checkout available on the build host, and set `EXAMPLES_REVISION` to its full
+commit SHA. The JSON report records `metadata.executable_profile` as `benchmark`.
 
 ```sh
 ix-build run --require-central -- cargo run --locked --profile benchmark -j 4 \

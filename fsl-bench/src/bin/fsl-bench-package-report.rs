@@ -1380,6 +1380,29 @@ fn recorded_artifact(target: &Path, filename: &str) -> Result<PathBuf, String> {
             executable.display()
         ));
     }
+    let target = target
+        .canonicalize()
+        .map_err(|error| format!("resolve Cargo target directory {}: {error}", target.display()))?;
+    let executable = executable.canonicalize().map_err(|error| {
+        format!("resolve recorded Cargo artifact {}: {error}", executable.display())
+    })?;
+    let directory = executable
+        .parent()
+        .ok_or_else(|| format!("recorded Cargo artifact has no parent: {}", executable.display()))?;
+    let profile = if directory.ends_with("deps") {
+        directory.parent().unwrap_or(directory)
+    } else {
+        directory
+    };
+    let profile_matches = profile.strip_prefix(&target).is_ok_and(|relative| {
+        (1..=2).contains(&relative.components().count()) && relative.ends_with(BENCHMARK_PROFILE)
+    });
+    if !profile_matches {
+        return Err(format!(
+            "recorded Cargo artifact is outside the {BENCHMARK_PROFILE} profile directory: {}; rebuild it with the package report's build command",
+            executable.display()
+        ));
+    }
     Ok(executable)
 }
 
@@ -2382,14 +2405,33 @@ fn complete_probe_report(report: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_probe_report, exponent_summary_line, median, metric_summary_line, report_ab_files,
+        complete_probe_report, exponent_summary_line, median, metric_summary_line,
+        recorded_artifact, report_ab_files,
         scaling_exponent, session_noise, Axis, Cell, CriterionEstimate, LoadAverage, Measurement,
         ProbeEstimate, RoundResult, Side, SideResults, TargetKind, AXES, OVERLAP_AXES,
-        OVERLAP_SIZES, ROUNDS,
+        BENCHMARK_PROFILE, OVERLAP_SIZES, ROUNDS,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn package_report_rejects_a_marker_for_the_old_profile() {
+        let target = tempfile::tempdir().unwrap();
+        let marker = target.path().join("package-bench-executable");
+        for (profile, accepted) in [("release", false), (BENCHMARK_PROFILE, true)] {
+            let deps = target.path().join(profile).join("deps");
+            std::fs::create_dir_all(&deps).unwrap();
+            let executable = deps.join("package-bench");
+            std::fs::write(&executable, b"artifact").unwrap();
+            std::fs::write(&marker, executable.to_str().unwrap()).unwrap();
+            assert_eq!(
+                recorded_artifact(target.path(), "package-bench-executable").is_ok(),
+                accepted,
+            );
+        }
+    }
 
     #[test]
     fn overlap_axes_match_both_tc3321_endpoint_workloads() {
