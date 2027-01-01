@@ -1265,7 +1265,7 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
     );
 }
 
-#[trace("FR-101-AC-2")]
+#[trace("FR-101-AC-2", "FR-1097-AC-12")]
 #[test]
 fn ordered_walk_cache_keeps_equal_keys_with_distinct_provenance_separate() {
     use crate::simulation::model::{ModelStateProvenance, StepEffect, WalkMemo};
@@ -1303,6 +1303,12 @@ fn ordered_walk_cache_keeps_equal_keys_with_distinct_provenance_separate() {
                 written: Vec::new(),
             }),
         });
+    assert_eq!(
+        system
+            .canonical_state_key_ref(&distinct_payload, &ctx)
+            .expect("the alternate observation has a key"),
+        &key
+    );
     let different = memo
         .ordered_expansion(&system, &distinct_payload, &key, &mut ctx)
         .expect("the distinct payload expands independently");
@@ -1310,8 +1316,12 @@ fn ordered_walk_cache_keeps_equal_keys_with_distinct_provenance_separate() {
         !std::sync::Arc::ptr_eq(&first, &different),
         "canonical equality alone must not reuse another provenance payload"
     );
+    let after_alternate = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the original observation still expands");
+    assert!(std::sync::Arc::ptr_eq(&first, &after_alternate));
     let stats = memo.ordered_cache_stats();
-    assert_eq!(stats.hits, 1);
+    assert_eq!(stats.hits, 2);
     assert_eq!(stats.misses, 2);
 }
 

@@ -198,7 +198,7 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
     ));
 }
 
-#[trace("FR-1074-AC-2", "FR-1074-AC-5")]
+#[trace("FR-1074-AC-2", "FR-1074-AC-5", "FR-1074-AC-9")]
 #[test]
 fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
     let clauses = format!(
@@ -241,6 +241,52 @@ fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
     );
     assert_eq!(resets_then_inc[0].second, resets_then_inc[1].second);
 
+    let inc_then_reset = report
+        .feasible_pairs
+        .iter()
+        .find(|pair| {
+            pair.first.transition.operation().contains("/inc")
+                && pair.second.transition.operation().contains("/reset")
+                && pair.first.source == pair.second.target
+        })
+        .expect("incrementing from the root and resetting returns to that root");
+    let to_step = |edge: &fsl_eval::simulation::model::ConcreteModelEdge| {
+        fsl_eval::simulation::SimulationTraceStep {
+            transition: edge.transition.clone(),
+            ordinal: edge.ordinal,
+            key: edge.target.clone(),
+        }
+    };
+    let first = [
+        to_step(&inc_then_reset.first),
+        to_step(&inc_then_reset.second),
+    ];
+    let next = [to_step(&inc_then_reset.first)];
+    let first_walk = CoverageReplayPath {
+        initial: &inc_then_reset.first.source,
+        steps: &first,
+    };
+    let actual = assess_bounded_model_coverage(
+        &system,
+        &[
+            first_walk,
+            CoverageReplayPath {
+                initial: &inc_then_reset.first.source,
+                steps: &first,
+            },
+            CoverageReplayPath {
+                initial: &inc_then_reset.first.source,
+                steps: &next,
+            },
+        ],
+        limits,
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
+    assert_eq!(actual.observed_edges.len(), 2);
+    assert_eq!(actual.observed_pairs.len(), 1);
+    assert!(actual.observed_pairs.contains(inc_then_reset));
+
     assert_eq!(
         assess(BoundedCoverageLimits {
             max_contexts: 6,
@@ -259,7 +305,7 @@ fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
     );
 }
 
-#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+#[trace("FR-1074-AC-1", "FR-1074-AC-2", "FR-1074-AC-9")]
 #[test]
 fn guided_windows_keep_the_same_selected_native_pairs() {
     use std::num::NonZeroUsize;
@@ -340,6 +386,16 @@ fn guided_windows_keep_the_same_selected_native_pairs() {
     )
     .unwrap();
     assert_eq!(serial.coverage, independently_replayed);
+    let selected_pairs = serial
+        .selected
+        .iter()
+        .flat_map(|case| case.steps.windows(2))
+        .map(|pair| fsl_eval::simulation::model::ConcreteModelPair {
+            first: pair[0].clone(),
+            second: pair[1].clone(),
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(serial.coverage.observed_pairs, selected_pairs);
     assert_eq!(run().selected, serial.selected);
     assert_uncached_window_ranking(&system, &profile, &serial, window.get());
 }
