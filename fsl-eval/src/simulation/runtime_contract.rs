@@ -696,14 +696,6 @@ impl ActionOccurrence {
         matches!(self.0, OccurrenceSource::General { visit, .. } if visit == session)
     }
 
-    pub(super) fn index_in(
-        self,
-        binding: u64,
-        parent_id: super::NativeParentOrdinal,
-    ) -> Option<usize> {
-        usize::try_from(self.position_in(binding, parent_id)?).ok()
-    }
-
     pub(super) fn position_in(
         self,
         binding: u64,

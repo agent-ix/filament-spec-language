@@ -3,7 +3,6 @@
 //! the receiver, field bindings, and the meaning of each candidate index.
 
 mod atoms;
-mod bind;
 pub use atoms::{
     BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, BoundPredicateReader,
 };
@@ -14,14 +13,11 @@ mod conditions;
 mod general;
 pub use general::CompletedDelivery;
 pub(in crate::simulation) use general::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
-mod membership;
 pub(super) mod observation;
 mod origins;
-mod results;
 mod root_loan;
 pub use root_loan::{AdmittedRoot, SelectedInvariantFinding};
 mod scalar;
-pub use scalar::NativeScalarRelation;
 mod scratch;
 
 use super::{
@@ -96,6 +92,12 @@ pub struct BorrowedRelation<'s, 'm> {
 }
 
 impl<'m> ModelSystem<'m> {
+    // A single staged base can vary its fields. Separate roots and a
+    // domain generator can introduce other initial memberships.
+    pub(in crate::simulation::model) fn single_initial_membership(&self) -> bool {
+        !self.initial_domain && self.initial_base.len() == 1
+    }
+
     /// Bind the selected invariant and every operation over the admitted row
     /// schema, choosing an implementation independently at each checked site.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
@@ -310,8 +312,9 @@ impl<'s> BorrowedRelation<'s, '_> {
             self.system
                 .prepare_fixed_position_plan(first_root, root.bytes(), invariant, eval)
         } else {
+            let word = u64::from_le_bytes(root.bytes().try_into().map_err(|_| broken())?);
             self.system
-                .prepare_scalar_plan(first_root, invariant, eval, true)
+                .prepare_scalar_plan(first_root, word, invariant, eval)
         };
         check_fused_preparation(meter)?;
         let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
@@ -319,9 +322,6 @@ impl<'s> BorrowedRelation<'s, '_> {
         };
         if plan.position_executor().is_none() {
             return Ok(coverage);
-        }
-        if !fixed && root.bytes() != plan.root().to_le_bytes() {
-            return Err(broken());
         }
         let model = &self
             .system
@@ -650,103 +650,6 @@ impl BorrowedRelation<'_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
         self.general.label(self.system, index, ctx)
     }
-}
-
-impl bind::Action {
-    fn field_updates<'a>(
-        &'a self,
-        model: &'a NativeModelIr,
-        results: &[i128],
-        values: &'a mut Vec<filament_exact::FieldValue>,
-    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
-        let object = &model.layout.objects[self.object];
-        values.clear();
-        values.try_reserve(results.len()).map_err(|_| {
-            ExpansionFailure::allocation(
-                results
-                    .len()
-                    .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
-            )
-        })?;
-        for (assignment, &result) in self.writes.iter().zip(results) {
-            values.push(
-                assignment
-                    .domain
-                    .field_value(result, &object.variants[0].fields[assignment.field].domain)?,
-            );
-        }
-        self.prepared_updates(model, values)
-    }
-
-    fn prepared_updates<'a>(
-        &'a self,
-        model: &'a NativeModelIr,
-        values: &'a [filament_exact::FieldValue],
-    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
-        let object = &model.layout.objects[self.object];
-        let receiver = &model.layout.references[self.reference].reference;
-        let updates = self
-            .writes
-            .iter()
-            .zip(values.iter())
-            .map(move |(assignment, value)| RowUpdate::Field {
-                population: &object.identity.population,
-                object: receiver,
-                field: &object.variants[0].fields[assignment.field].declaration,
-                value,
-            });
-        FieldUpdates::collect(updates)
-    }
-}
-
-enum FieldUpdates<'a> {
-    Inline([RowUpdate<'a>; 4], usize),
-    Owned(Vec<RowUpdate<'a>>),
-}
-
-impl<'a> FieldUpdates<'a> {
-    fn collect(
-        mut updates: impl ExactSizeIterator<Item = RowUpdate<'a>>,
-    ) -> Result<Self, ExpansionFailure> {
-        let count = updates.len();
-        if (1..=4).contains(&count) {
-            let mut inline = [updates.next().ok_or_else(|| stop(BROKEN))?; 4];
-            for (slot, update) in inline[1..].iter_mut().zip(updates) {
-                *slot = update;
-            }
-            return Ok(Self::Inline(inline, count));
-        }
-        let mut owned = Vec::new();
-        owned.try_reserve_exact(count).map_err(|_| {
-            ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()))
-        })?;
-        owned.extend(updates);
-        Ok(Self::Owned(owned))
-    }
-
-    fn as_slice(&self) -> &[RowUpdate<'a>] {
-        match self {
-            Self::Inline(rows, count) => &rows[..*count],
-            Self::Owned(rows) => rows,
-        }
-    }
-}
-
-fn checked_write(
-    layout: &PackedLayout,
-    parent: RowRef<'_>,
-    effects: &[RowUpdate<'_>],
-    out: &mut CheckedRowBuffer,
-    eval: &EvalContext<'_>,
-) -> Result<(), ExpansionFailure> {
-    checked_write_sequence(
-        layout,
-        parent,
-        effects.iter().copied(),
-        effects.len(),
-        out,
-        eval,
-    )
 }
 
 fn checked_write_sequence<'a>(

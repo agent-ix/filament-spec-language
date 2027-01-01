@@ -5317,34 +5317,6 @@ impl PackedLayout {
         }))
     }
 
-    /// The scalar route needs only the root word. Do not intern a temporary
-    /// row or turn a failed reservation into an unsupported model.
-    #[implements("FR-1070-AC-1")]
-    pub(super) fn scalar_root(
-        &self,
-        state: &ModelState,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Option<u64>, Stop> {
-        if self.packed_row_bytes() != 8
-            || !state.extents.is_empty()
-            || state.populations.len() != self.schema.populations.len()
-        {
-            return Ok(None);
-        }
-        bounds.poll()?;
-        let _lease = storage.reserve(8)?;
-        let Some(writer) = self.encode_row(state, bounds, storage, true)? else {
-            return Ok(None);
-        };
-        Ok(writer
-            .bytes
-            .as_slice()
-            .try_into()
-            .ok()
-            .map(u64::from_le_bytes))
-    }
-
     #[implements("FR-101-AC-21", "FR-1070-AC-1")]
     fn encode_row(
         &self,

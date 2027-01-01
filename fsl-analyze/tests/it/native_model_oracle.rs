@@ -227,6 +227,103 @@ fn admitted_invariant_executes_compiled_actions_and_predicates() {
 }
 
 #[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn ordinary_invariant_with_no_initial_state_executes_no_prepared_sites() {
+    use fsl_eval::simulation::model::NativeExecutionProbe;
+    use fsl_replay::{ModelCheckOutcome, UndecidedCause};
+
+    #[derive(Debug)]
+    struct NoExecution;
+
+    impl NativeExecutionProbe for NoExecution {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+
+        fn expanded(&self, _: u64, _: usize) {
+            panic!("an empty root stream cannot expand a parent");
+        }
+
+        fn borrowed_operation(&self, _: bool) {
+            panic!("an empty root stream has no action to execute");
+        }
+
+        fn borrowed_predicate(&self, _: bool) {
+            panic!("an empty root stream has no predicate observation");
+        }
+    }
+
+    let world = World::new(
+        Model {
+            package: "test/ordinary-invariant-no-roots",
+            alias: "M",
+            object: "Cell",
+            population: "Cells",
+            symmetric: false,
+            fields: vec![Field {
+                name: "f0",
+                range: Some((0, 1)),
+            }],
+            operations: vec![Operation {
+                name: "step",
+                modifies: &["f0"],
+            }],
+        },
+        concat!(
+            "post Step using v on M::Cell::step { self.f0 = 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.f0 = 0 }\n",
+        ),
+        &[],
+    );
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .unwrap();
+    for compiler_available in [false, true] {
+        let mut subject = world.subject(&["x"]);
+        subject.simulation.input = subject
+            .simulation
+            .input
+            .with_independent_evidence(false)
+            .with_native_probe(std::sync::Arc::new(NoExecution));
+        if compiler_available {
+            subject.simulation.input = subject
+                .simulation
+                .input
+                .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+        }
+        let outcome = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                item: ModelCheckItem::Invariant {
+                    clause: fsl_replay::InvariantClause::of(invariant),
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &mut TestRoot::new().exec(),
+        )
+        .unwrap();
+        assert!(
+            matches!(&outcome, ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats,
+            } if *stats == Default::default()),
+            "compiler available: {compiler_available}, outcome: {outcome:?}"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-1070-AC-7", "FR-1070-AC-8")]
 fn multi_object_native_preparation_limit_stops_before_search() {
     let model = Model {
@@ -3592,9 +3689,136 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
     }
 }
 
+fn prepare_ordinary_invariant<'s, 'm>(
+    system: &'s fsl_eval::simulation::model::ModelSystem<'m>,
+    initial: &ModelSimState,
+    claim: &str,
+    eval: &mut EvalContext<'_>,
+) -> fsl_eval::simulation::model::BorrowedRelation<'s, 'm> {
+    let mut relation = system
+        .borrowed_relation(initial, claim, eval)
+        .unwrap()
+        .unwrap();
+    relation
+        .prepare_invariant(initial, eval, &mut PreparationMeter)
+        .unwrap();
+    relation
+}
+
+#[derive(Debug)]
+struct OrdinaryInvariantEdge {
+    label: std::sync::Arc<[u8]>,
+    key: Vec<u8>,
+    packed: Vec<u8>,
+    holds: bool,
+}
+
+fn compare_prepared_invariant_parent(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    relation: &fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
+    parent: &ModelSimState,
+    ordinal: NativeParentOrdinal,
+    eval: &mut EvalContext<'_>,
+) -> (Vec<OrdinaryInvariantEdge>, Vec<ModelSimState>) {
+    use fsl_eval::simulation::model::BorrowedRelation;
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, ObservationContext, SuccessorSink,
+    };
+
+    struct Record<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        parent: NativeParentOrdinal,
+        context: ObservationContext<'a>,
+        edges: Vec<OrdinaryInvariantEdge>,
+    }
+
+    impl SuccessorSink for Record<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
+            else {
+                panic!("unexpected ordinary event: {event:?}");
+            };
+            assert!(step.is_successor_of_context(&self.context));
+            let holds = self
+                .relation
+                .selected_step_invariant_finding(self.parent, step, eval)?
+                .is_none();
+            self.edges.push(OrdinaryInvariantEdge {
+                label: step.encode_transition(eval).unwrap(),
+                key: self
+                    .relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                packed: step.post_state().bytes().to_vec(),
+                holds,
+            });
+            Ok(())
+        }
+    }
+
+    let exact = system.successors(parent, eval).unwrap();
+    let mut expected: Vec<_> = exact
+        .successors
+        .into_iter()
+        .map(|(label, post)| {
+            let label = system.shared_transition_key(&label).unwrap();
+            let key = system
+                .state_key(&post, system.identity_limits(), eval)
+                .unwrap()
+                .1;
+            (label, key.as_bytes().to_vec(), post)
+        })
+        .collect();
+    expected.sort_by(|(label, key, _), (other_label, other_key, _)| {
+        (label, key).cmp(&(other_label, other_key))
+    });
+    let packed = system.pack_state(parent, eval).unwrap().unwrap();
+    let edges = packed
+        .with_row_view(|row| {
+            let context = relation.context(ordinal, row).unwrap();
+            let mut sink = Record {
+                relation,
+                parent: ordinal,
+                context,
+                edges: Vec::new(),
+            };
+            let summary = relation
+                .expand(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert_eq!(summary.enabled, !expected.is_empty());
+            assert!(summary.candidates > 0 && !summary.finding);
+            sink.edges
+        })
+        .unwrap();
+    assert!(edges
+        .iter()
+        .map(|edge| (&edge.label, &edge.key))
+        .eq(expected.iter().map(|(label, key, _)| (label, key))));
+    (
+        edges,
+        expected.into_iter().map(|(_, _, post)| post).collect(),
+    )
+}
+
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
-fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state() {
+fn ordinary_prepared_guard_reads_the_predecessor_before_writing() {
     let mut source = fsl_bench::mc::ring(1, 4, false, "");
     source
         .profiles
@@ -3606,7 +3830,8 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
             .unwrap();
-    let root = TestRoot::new();
+    let cancel = Cancel::new();
+    let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
     let mut ctx = root.exec();
     let mut simulation = world.simulation();
     simulation.input = simulation
@@ -3614,75 +3839,45 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
         .clone()
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
+    let initial = &system.initial_states(&ctx).unwrap()[0];
     assert!(system
-        .prepare_native_successors(&ctx, &mut PreparationMeter)
-        .unwrap());
-    let initial = system
-        .initial_states(&ctx)
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    assert!(system
-        .native_scalar_plan(&initial, "Unknown", &mut ctx)
+        .borrowed_relation(initial, "Unknown", &mut ctx)
         .unwrap()
         .is_none());
-    let plan = system
-        .native_scalar_plan(&initial, "Safe", &mut ctx)
+    let relation = prepare_ordinary_invariant(&system, initial, "Safe", &mut ctx);
+    assert!(relation
+        .root()
+        .with_row_view(|row| relation.holds(row, &mut ctx))
         .unwrap()
-        .unwrap_or_else(|| {
-            let ir = system
-                .native_model_ir(&ctx, &mut || Ok::<(), std::convert::Infallible>(()))
-                .unwrap()
-                .unwrap();
-            panic!(
-                "guarded assignment failed to specialize: {:?}",
-                ir.operations[0].postconditions[0]
-                    .nodes
-                    .iter()
-                    .map(|node| &node.expression)
-                    .collect::<Vec<_>>()
-            )
-        });
-    assert_eq!(plan.holds(plan.root()), Some(true));
-    assert_eq!(
-        system
-            .native_scalar_state_key(plan.root(), &ctx)
-            .unwrap()
-            .unwrap(),
-        system
-            .state_key(initial, system.identity_limits(), &ctx)
-            .unwrap()
-            .1,
+        .unwrap());
+    let (edges, posts) = compare_prepared_invariant_parent(
+        &system,
+        &relation,
+        initial,
+        NativeParentOrdinal(0),
+        &mut ctx,
     );
-    let mut successors = Vec::new();
-    plan.expand(plan.root(), &mut |action, row| {
-        successors.push((action, row));
-        true
-    })
-    .unwrap();
-    assert_eq!(successors.len(), 1);
-    let (action, row) = successors[0];
-    assert_eq!(plan.key_bits(), 2);
-    assert_eq!(plan.scalar_key(plan.root()), 0);
-    assert_eq!(plan.scalar_key(row), 3);
-    let label = plan.action(action).unwrap();
-    assert_eq!(
-        label.key,
-        system.shared_transition_key(&label.transition).unwrap()
+    let [edge] = edges.as_slice() else {
+        panic!("the original guard admits one row");
+    };
+    assert!(!edge.holds);
+    let [post] = posts.as_slice() else {
+        unreachable!()
+    };
+    let (edges, _) = compare_prepared_invariant_parent(
+        &system,
+        &relation,
+        post,
+        NativeParentOrdinal(1),
+        &mut ctx,
     );
-    assert_eq!(plan.holds(row), Some(false));
-    assert_eq!(plan.action_count(), 1);
-    assert_eq!(
-        plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing"))
-            .unwrap(),
-        1
-    );
+    assert!(edges.is_empty(), "the guard is false after the write");
+    assert!(relation.packed_action_execution().0 || relation.packed_action_execution().1);
 }
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
-fn scalar_plan_copies_both_fields_from_the_predecessor() {
+fn ordinary_prepared_swap_reads_both_predecessor_fields() {
     let mut source = fsl_bench::mc::ring(1, 4, false, "");
     source.fields.push(("w".into(), source.fields[0].1.clone()));
     source.objects[0].1.push(("w".into(), 3));
@@ -3698,7 +3893,8 @@ fn scalar_plan_copies_both_fields_from_the_predecessor() {
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
             .unwrap();
-    let root = TestRoot::new();
+    let cancel = Cancel::new();
+    let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
     let mut ctx = root.exec();
     let mut simulation = world.simulation();
     simulation.input = simulation
@@ -3706,37 +3902,47 @@ fn scalar_plan_copies_both_fields_from_the_predecessor() {
         .clone()
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
-    assert!(system
-        .prepare_native_successors(&ctx, &mut PreparationMeter)
-        .unwrap());
     let initial = &system.initial_states(&ctx).unwrap()[0];
-    let plan = system
-        .native_scalar_plan(initial, "Safe", &mut ctx)
-        .unwrap()
-        .unwrap();
-    assert_eq!(plan.key_bits(), 4);
-    let step = |parent| {
-        let mut next = None;
-        assert_eq!(
-            plan.expand(parent, &mut |_, row| {
-                assert!(next.replace(row).is_none());
-                true
-            })
-            .unwrap(),
-            1
-        );
-        next.unwrap()
+    let relation = prepare_ordinary_invariant(&system, initial, "Safe", &mut ctx);
+    let (edges, posts) = compare_prepared_invariant_parent(
+        &system,
+        &relation,
+        initial,
+        NativeParentOrdinal(0),
+        &mut ctx,
+    );
+    let [swapped] = edges.as_slice() else {
+        panic!("the swap must emit one row");
     };
-    let swapped = step(plan.root());
-    assert_ne!(plan.scalar_key(swapped), plan.scalar_key(plan.root()));
-    assert_eq!(plan.holds(plan.root()), Some(true));
-    assert_eq!(plan.holds(swapped), Some(false));
-    assert_eq!(step(swapped), plan.root());
+    assert!(!swapped.holds);
+    assert_ne!(
+        swapped.packed,
+        relation.root().with_row_bytes(<[u8]>::to_vec).unwrap()
+    );
+    let [post] = posts.as_slice() else {
+        unreachable!()
+    };
+    let (edges, _) = compare_prepared_invariant_parent(
+        &system,
+        &relation,
+        post,
+        NativeParentOrdinal(1),
+        &mut ctx,
+    );
+    let [restored] = edges.as_slice() else {
+        panic!("the second swap must restore the root");
+    };
+    assert!(restored.holds);
+    assert_eq!(
+        restored.packed,
+        relation.root().with_row_bytes(<[u8]>::to_vec).unwrap()
+    );
+    assert!(relation.packed_action_execution().0 || relation.packed_action_execution().1);
 }
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
-fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
+fn ordinary_prepared_cursor_preserves_a_successor_differing_above_bit_31() {
     let mut source = fsl_bench::mc::ring(1, 4, false, "");
     for i in 0..16 {
         let name = format!("a{i:02}");
@@ -3756,7 +3962,8 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
             .unwrap();
-    let root = TestRoot::new();
+    let cancel = Cancel::new();
+    let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
     let mut ctx = root.exec();
     let mut simulation = world.simulation();
     simulation.input = simulation
@@ -3764,33 +3971,35 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
         .clone()
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
-    assert!(system
-        .prepare_native_successors(&ctx, &mut PreparationMeter)
-        .unwrap());
     let initial = &system.initial_states(&ctx).unwrap()[0];
-    let plan = system
-        .native_scalar_plan(initial, "Safe", &mut ctx)
-        .unwrap()
-        .unwrap();
-    assert_eq!(plan.key_bits(), 34);
-    assert_eq!(plan.scalar_key(plan.root()), 0);
-    let mut next = None;
-    plan.expand(plan.root(), &mut |_, row| {
-        assert!(next.replace(row).is_none());
-        true
-    })
-    .unwrap();
-    let row = next.unwrap();
-    assert_eq!(plan.scalar_key(row), 1_u64 << 32);
-    assert_eq!(plan.holds(plan.root()), Some(true));
-    assert_eq!(plan.holds(row), Some(false));
-    assert_ne!(
-        system
-            .native_scalar_state_key(plan.root(), &ctx)
-            .unwrap()
-            .unwrap(),
-        system.native_scalar_state_key(row, &ctx).unwrap().unwrap()
+    let relation = prepare_ordinary_invariant(&system, initial, "Safe", &mut ctx);
+    let (edges, _) = compare_prepared_invariant_parent(
+        &system,
+        &relation,
+        initial,
+        NativeParentOrdinal(0),
+        &mut ctx,
     );
+    let [edge] = edges.as_slice() else {
+        panic!("the high-bit write must emit one row");
+    };
+    assert!(!edge.holds);
+    let root_key = system
+        .state_key(initial, system.identity_limits(), &ctx)
+        .unwrap()
+        .1;
+    assert_ne!(root_key.as_bytes(), edge.key.as_slice());
+    relation
+        .root()
+        .with_row_bytes(|parent| {
+            let before = u64::from_le_bytes(parent.try_into().unwrap());
+            let after = u64::from_le_bytes(edge.packed.as_slice().try_into().unwrap());
+            let changed = before ^ after;
+            assert_eq!(changed.count_ones(), 1);
+            assert!(changed.trailing_zeros() >= 32);
+        })
+        .unwrap();
+    assert!(relation.packed_action_execution().0 || relation.packed_action_execution().1);
     let invariant = world
         .package
         .checked()
@@ -3843,14 +4052,15 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
-fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() {
-    for (post, other) in [
-        ("true", ""),
-        ("self.v = 1 or self.v = 2", ""),
-        ("self.v = 1 and self.v = 1", ""),
+fn ordinary_prepared_cursor_keeps_residual_writes_and_independent_claims() {
+    for (post, other, count) in [
+        ("true", "", 4),
+        ("self.v = 1 or self.v = 2", "", 2),
+        ("self.v = 1 and self.v = 1", "", 1),
         (
             "self.v = 1",
             "invariant Other using v on M::Cell at current { self.v = 0 }\n",
+            1,
         ),
     ] {
         let mut source = fsl_bench::mc::ring(1, 4, false, "");
@@ -3862,7 +4072,8 @@ fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() 
         let world =
             fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
                 .unwrap();
-        let root = TestRoot::new();
+        let cancel = Cancel::new();
+        let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
         let mut ctx = root.exec();
         let mut simulation = world.simulation();
         simulation.input = simulation
@@ -3870,30 +4081,35 @@ fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() 
             .clone()
             .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
         let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
-        assert!(system
-            .prepare_native_successors(&ctx, &mut PreparationMeter)
-            .unwrap());
         let initial = &system.initial_states(&ctx).unwrap()[0];
-        let safe = system.native_scalar_plan(initial, "Safe", &mut ctx).unwrap();
-        if other.is_empty() {
-            assert!(safe.is_none(), "{post}");
-            continue;
+        let safe = prepare_ordinary_invariant(&system, initial, "Safe", &mut ctx);
+        let (edges, posts) = compare_prepared_invariant_parent(
+            &system,
+            &safe,
+            initial,
+            NativeParentOrdinal(0),
+            &mut ctx,
+        );
+        assert_eq!(edges.len(), count, "{post}");
+        if count > 1 {
+            assert_eq!(safe.packed_action_execution(), (false, false), "{post}");
         }
-        let safe = safe.expect("a separate claim does not invalidate a complete action");
-        let other = system
-            .native_scalar_plan(initial, "Other", &mut ctx)
-            .unwrap()
-            .expect("the other claim preserves its own checked predicate");
-        assert_eq!(safe.root(), other.root());
-        let mut successor = None;
-        assert_eq!(safe.visit_positions(safe.root(), &mut |_, row| {
-            assert!(successor.is_none());
-            successor = row;
-            true
-        }).unwrap(), 1);
-        let successor = successor.expect("the action writes 1");
-        assert_eq!(safe.holds(successor), Some(true));
-        assert_eq!(other.holds(successor), Some(false));
+        if !other.is_empty() {
+            let other = prepare_ordinary_invariant(&system, initial, "Other", &mut ctx);
+            assert_eq!(safe.root(), other.root());
+            let [edge] = edges.as_slice() else {
+                unreachable!()
+            };
+            assert!(edge.holds);
+            let [successor] = posts.as_slice() else {
+                unreachable!()
+            };
+            let successor = system.pack_state(successor, &ctx).unwrap().unwrap();
+            assert!(!successor
+                .with_row_view(|row| other.holds(row, &mut ctx))
+                .unwrap()
+                .unwrap());
+        }
     }
 }
 

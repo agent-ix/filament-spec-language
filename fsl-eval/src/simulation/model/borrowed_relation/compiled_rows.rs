@@ -3,7 +3,7 @@
 //! supplies plans only. Ordinals, effects, labels and fallback stay with C3.
 
 use super::super::{NativeKernelCompileError as Error, NativeKernelPreparationMeter};
-use super::{bind, Arc, BorrowedRelation, ExpansionFailure, RowRef};
+use super::{Arc, BorrowedRelation, RowRef};
 use ix_trace_rs::implements;
 use std::sync::atomic::Ordering;
 
@@ -63,33 +63,5 @@ impl BorrowedRelation<'_, '_> {
         let predicates = self.predicates.compile(compiler, meter)?;
         let writes = self.general.compiled_count();
         Ok((writes != 0 || predicates != 0).then_some(RowCoverage { writes, predicates }))
-    }
-}
-
-impl bind::Action {
-    pub(super) fn frame_mask(&self, plan: &bind::Plan) -> Option<u64> {
-        self.writes
-            .iter()
-            .try_fold(0, |mask, write| Some(mask | plan.field_mask(write.target)?))
-    }
-
-    pub(super) fn read_results(
-        &self,
-        plan: &bind::Plan,
-        post: RowRef<'_>,
-        results: &mut Vec<i128>,
-    ) -> Result<(), ExpansionFailure> {
-        results.clear();
-        results.try_reserve(self.writes.len()).map_err(|_| {
-            ExpansionFailure::allocation(
-                self.writes
-                    .len()
-                    .saturating_mul(std::mem::size_of::<i128>()),
-            )
-        })?;
-        for w in &self.writes {
-            results.push(plan.scalar(post, w.target)?);
-        }
-        Ok(())
     }
 }
