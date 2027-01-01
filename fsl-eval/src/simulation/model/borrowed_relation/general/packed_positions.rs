@@ -731,6 +731,188 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn fixed_provider_fault_precedes_preflight_and_publication() {
+        use crate::simulation::model::NativeScalarPositionExecutor;
+
+        struct FaultingPlan {
+            root: [u8; 8],
+            actions: Vec<(usize, NativeScalarAction)>,
+        }
+
+        impl NativeScalarPlan for FaultingPlan {
+            fn root(&self) -> u64 {
+                u64::from_le_bytes(self.root)
+            }
+            fn fixed_root(&self) -> Option<&[u8]> {
+                Some(&self.root)
+            }
+            fn key_bits(&self) -> u32 {
+                3
+            }
+            fn scalar_key(&self, row: u64) -> u64 {
+                row
+            }
+            fn action_count(&self) -> u32 {
+                2
+            }
+            fn visit_positions(
+                &self,
+                _: u64,
+                _: &mut dyn FnMut(u32, Option<u64>) -> bool,
+            ) -> Result<u32, NativeKernelProviderFailure> {
+                panic!("the fixed cursor must execute individual positions")
+            }
+            fn holds(&self, _: u64) -> Option<bool> {
+                Some(true)
+            }
+            fn action(&self, index: u32) -> Option<&NativeScalarAction> {
+                self.actions.get(index as usize).map(|(_, label)| label)
+            }
+            fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
+                self.actions
+                    .get(index as usize)
+                    .map(|(operation, _)| (*operation, 0, 0))
+            }
+            fn position_executor(&self) -> Option<&dyn NativeScalarPositionExecutor> {
+                Some(self)
+            }
+        }
+
+        impl NativeScalarPositionExecutor for FaultingPlan {
+            fn supports_reselection(&self) -> bool {
+                true
+            }
+            fn execute_position(
+                &self,
+                index: u32,
+                parent: &[u8],
+                post: &mut [u8],
+            ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
+                if index == 0 {
+                    post.copy_from_slice(parent);
+                    return Ok(NativeScalarPositionOutcome::Enabled);
+                }
+                Err(NativeKernelProviderFailure::Backend)
+            }
+        }
+
+        struct StopSink {
+            provider_failed: bool,
+        }
+        impl SuccessorSink for StopSink {
+            type Error = ExpansionFailure;
+            fn observes_disabled(&self) -> bool {
+                false
+            }
+            fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+                panic!("the private provider scan faulted")
+            }
+            fn observe(
+                &mut self,
+                _: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                panic!("the first row must stay private")
+            }
+            fn native_provider_failure(
+                &mut self,
+                provider: NativeExpansionProviderStop,
+            ) -> Self::Error {
+                assert_eq!(provider.failure, NativeKernelProviderFailure::Backend);
+                self.provider_failed = true;
+                stop(BROKEN)
+            }
+        }
+
+        let world = World::new(&Model {
+            package: "test/fixed-provider-fault",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Level", 0, 4)],
+            fields: vec![("v", "ix://test/fixed-provider-fault/Level".into())],
+            operations: ["keep", "advance"]
+                .into_iter()
+                .map(|name| Operation {
+                    name,
+                    parameters: vec![],
+                    modifies: vec!["v"],
+                })
+                .collect(),
+            body: "post Retain using v on M::Cell::keep { self.v = 0 }
+                   post Advance using v on M::Cell::advance { self.v = 0 }
+                   invariant TypeOK using v on M::Cell at current { self.v <= 4 }"
+                .into(),
+            initial: json!({"v": {"integer": "0"}}),
+        });
+        let system = &world.system();
+        with_ctx(|eval| {
+            let ir = system
+                .native_model_ir(eval, &mut || Ok::<(), ExpansionFailure>(()))
+                .unwrap()
+                .unwrap();
+            let initial = initial(system);
+            let mut relation = system
+                .borrowed_relation(&initial, "TypeOK", eval)
+                .unwrap()
+                .unwrap();
+            let root = relation
+                .root()
+                .with_row_bytes(|bytes| bytes.try_into().unwrap())
+                .unwrap();
+            let mut actions = relation
+                .general
+                .actions
+                .iter()
+                .map(|binding| {
+                    let operation = ir
+                        .operations
+                        .iter()
+                        .position(|operation| operation.declaration == binding.application.key)
+                        .unwrap();
+                    let label = relation
+                        .general
+                        .label(
+                            system,
+                            binding.bindings.start * relation.general.frame_stride,
+                            eval,
+                        )
+                        .unwrap();
+                    (operation, label)
+                })
+                .collect::<Vec<_>>();
+            actions.sort_unstable_by(|left, right| left.1.key.cmp(&right.1.key));
+            let plan = Box::new(FaultingPlan { root, actions });
+            let positions = relation
+                .general
+                .bind_packed_positions(plan, &ir, system, &relation.layout, eval)
+                .unwrap()
+                .expect("fixed positions");
+            relation.general.install_packed_positions(positions);
+            let mut sink = StopSink {
+                provider_failed: false,
+            };
+            let result = relation
+                .root()
+                .with_row_view(|row| {
+                    let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                    relation.expand(
+                        row,
+                        &context,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                })
+                .unwrap();
+            assert!(result.is_err());
+            assert!(sink.provider_failed);
+            assert!(relation.completed_delivery().is_none());
+        });
+    }
+
+    #[test]
     #[trace("FR-1070-AC-5", "FR-1097-AC-9")]
     fn classic_die_hard_exports_guarded_pours_for_both_claims() {
         let package = "example/qsl-5114/die-hard";
