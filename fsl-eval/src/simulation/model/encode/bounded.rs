@@ -53,9 +53,14 @@ impl<'a> Scope<'a> {
         self.admission.poll()
     }
 
-    /// Make room for `extra` more entries, reserving their bytes first.
+    /// Grow collection buffers amortized across the projection.
     #[implements("FR-226-AC-13")]
     fn reserve<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
+        if values.try_reserve(extra).is_ok() {
+            return Ok(());
+        }
+        // A larger capacity can fail even when the requested entries fit.
+        // Keep the same exact reservation and typed error in that case.
         self.admission.grow(values, extra)
     }
 
@@ -301,6 +306,7 @@ fn write_arena_using<S: Sink + ?Sized>(
     let refuse = |error| scope.refuse(error);
     let unsupported = |what| scope.refuse(ModelKeyError::Unsupported(what));
     let mut pending = Vec::new();
+    let mut ordered_members: Vec<&ArenaMember> = Vec::new();
     scope.reserve(&mut pending, 1).map_err(refuse)?;
     pending.push(Emit::Node(root));
     let mut work = 0_u64;
@@ -331,7 +337,7 @@ fn write_arena_using<S: Sink + ?Sized>(
                         scope.reserve(&mut pending, extra).map_err(refuse)?;
                         pending.push(Emit::EndObject);
                         if ordered {
-                            let mut ordered_members: Vec<&ArenaMember> = Vec::new();
+                            ordered_members.clear();
                             scope
                                 .reserve(&mut ordered_members, members.len())
                                 .map_err(refuse)?;
@@ -358,7 +364,7 @@ fn write_arena_using<S: Sink + ?Sized>(
                                     next -= 1;
                                 }
                             }
-                            for member in ordered_members.into_iter().rev() {
+                            for member in ordered_members.iter().rev() {
                                 pending.push(Emit::Node(member.node));
                                 pending.push(Emit::Name(
                                     member.name.ok_or_else(|| unsupported("object member"))?,
@@ -430,8 +436,9 @@ impl<'s, 'a> Bounded<'s, 'a> {
         }
     }
     fn encode_node(&self, node: usize) -> Result<Vec<u8>, ModelKeyError> {
-        self.scope
-            .canonical(|writer| write_arena(self.scope, &self.nodes, node, writer))
+        self.scope.canonical_using(true, |writer| {
+            write_arena_using(self.scope, &self.nodes, node, writer, true)
+        })
     }
     #[implements("FR-120-AC-42")]
     fn finish_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {
