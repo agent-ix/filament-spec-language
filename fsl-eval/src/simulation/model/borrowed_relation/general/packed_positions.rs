@@ -555,9 +555,10 @@ fn pre_only(clause: &NativeClause, index: usize, pre: bool, depth: usize) -> boo
             ..
         }) => receiver(clause, *object) && (pre || *observation == NativeObservation::Pre),
         Some(Expr::Pre(child)) => pre_only(clause, *child, true, depth + 1),
-        Some(Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. }) => {
-            pre_only(clause, *child, pre, depth + 1)
-        }
+        // IntegerIdentity can come from an explicit conversion. Checked
+        // post-target collection treats that form as opaque outside pre.
+        Some(Expr::IntegerIdentity(child)) if pre => pre_only(clause, *child, pre, depth + 1),
+        Some(Expr::Coerce { value: child, .. }) => pre_only(clause, *child, pre, depth + 1),
         _ => false,
     }
 }
@@ -654,22 +655,29 @@ mod tests {
             key: "a",
             integers: vec![("Small", 0, 3), ("Large", 0, 5), ("Fixed", 0, 0)],
             fields: vec![("x", small.clone()), ("y", large), ("fixed", fixed)],
-            operations: ["pour", "priorTarget", "otherClause", "move", "fixedOnly"]
-                .into_iter()
-                .map(|name| Operation {
-                    name,
-                    parameters: if name == "move" {
-                        vec![("destination", small.clone())]
-                    } else {
-                        Vec::new()
-                    },
-                    modifies: match name {
-                        "move" => vec!["x"],
-                        "fixedOnly" => vec!["fixed"],
-                        _ => vec!["x", "y"],
-                    },
-                })
-                .collect(),
+            operations: [
+                "pour",
+                "priorTarget",
+                "otherClause",
+                "move",
+                "convertMove",
+                "fixedOnly",
+            ]
+            .into_iter()
+            .map(|name| Operation {
+                name,
+                parameters: if matches!(name, "move" | "convertMove") {
+                    vec![("destination", small.clone())]
+                } else {
+                    Vec::new()
+                },
+                modifies: match name {
+                    "move" | "convertMove" => vec!["x"],
+                    "fixedOnly" => vec!["fixed"],
+                    _ => vec!["x", "y"],
+                },
+            })
+            .collect(),
             body: format!(
                 "invariant TypeOK using v on M::Jugs at current {{ self.x >= 0 }}
                  post Pour using v on M::Jugs::pour {{ {conservation} }}
@@ -677,7 +685,10 @@ mod tests {
                  post One using v on M::Jugs::otherClause {{ {conservation} }}
                  post Two using v on M::Jugs::otherClause {{ self.x = 0 }}
                  pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
-                 post Move using v on M::Jugs::move {{ self.x = destination }}"
+                 post Move using v on M::Jugs::move {{ self.x = destination }}
+                 post ConvertMove using v on M::Jugs::convertMove {{
+                    self.x = convert<Int[0, 3]>(convert<Integer>(destination))
+                 }}"
             ),
             initial: json!({"x": {"integer": "2"}, "y": {"integer": "4"}, "fixed": {"integer": "0"}}),
         });
@@ -764,6 +775,13 @@ mod tests {
                         );
                     }
                     "priorTarget" | "otherClause" => assert!(frame.is_none(), "{name}"),
+                    "convertMove" => {
+                        assert!(operation.postconditions.iter().any(|clause| clause
+                            .nodes
+                            .iter()
+                            .any(|node| matches!(node.expression, Expr::IntegerIdentity(_)))));
+                        assert!(frame.is_none(), "explicit conversion must stay staged");
+                    }
                     _ => panic!("unexpected operation {name}"),
                 }
             }
