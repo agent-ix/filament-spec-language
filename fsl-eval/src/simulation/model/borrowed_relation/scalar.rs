@@ -376,6 +376,11 @@ impl NativeScalarRelation<'_> {
         self.plan.as_ref()
     }
 
+    /// Original per-parent bound on attempted action positions, including disabled ones.
+    pub fn candidate_limit(&self) -> u64 {
+        self.limit
+    }
+
     /// Check the prepared invariant on a successor issued by this provider.
     #[implements("FR-1070-AC-1", "FR-1097-AC-10")]
     pub fn step_holds(
@@ -549,5 +554,108 @@ impl ActionKernel for NativeScalarRelation<'_> {
             enabled,
             finding: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::sampled::world::{Model, Operation, World};
+    use crate::simulation::NativeKernelProviderFailure;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    struct Actions(Vec<(usize, NativeScalarAction)>);
+
+    impl NativeScalarPlan for Actions {
+        fn root(&self) -> u64 {
+            unreachable!()
+        }
+
+        fn key_bits(&self) -> u32 {
+            unreachable!()
+        }
+
+        fn scalar_key(&self, _: u64) -> u64 {
+            unreachable!()
+        }
+
+        fn action_count(&self) -> u32 {
+            self.0.len() as u32
+        }
+
+        fn visit_positions(
+            &self,
+            _: u64,
+            _: &mut dyn FnMut(u32, Option<u64>) -> bool,
+        ) -> Result<u32, NativeKernelProviderFailure> {
+            unreachable!()
+        }
+
+        fn holds(&self, _: u64) -> Option<bool> {
+            unreachable!()
+        }
+
+        fn action(&self, index: u32) -> Option<&NativeScalarAction> {
+            self.0.get(index as usize).map(|(_, action)| action)
+        }
+
+        fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
+            self.0.get(index as usize).map(|(tuple, _)| (0, 0, *tuple))
+        }
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn fused_order_requires_every_typed_argument_tuple_once() {
+        let digit = "ix://test/scalar-arguments/Digit".to_owned();
+        let fixture = World::new(&Model {
+            package: "test/scalar-arguments",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Digit", 0, 2)],
+            fields: vec![("value", digit.clone())],
+            operations: vec![Operation {
+                name: "place",
+                parameters: vec![("destination", digit)],
+                modifies: vec!["value"],
+            }],
+            body: "post Place using v on M::Cell::place { self.value = destination }\n\
+                   invariant Live using v on M::Cell at current { true }"
+                .to_owned(),
+            initial: json!({"value": {"integer": "0"}}),
+        });
+        let system = fixture.system();
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let model = system
+                .native_model_ir(ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+                .unwrap()
+                .unwrap();
+            let mut actions = (0..3)
+                .map(|tuple| {
+                    let action = system
+                        .native_scalar_bound_action(&model, 0, 0, &[tuple as u128], ctx)
+                        .unwrap();
+                    let [argument] = action.transition.arguments() else {
+                        panic!("one checked parameter must contribute one argument");
+                    };
+                    let argument: serde_json::Value = serde_json::from_str(argument).unwrap();
+                    assert_eq!(argument["value"].as_str(), Some(tuple.to_string().as_str()));
+                    (tuple, action)
+                })
+                .collect::<Vec<_>>();
+            assert!(system
+                .native_scalar_bound_action(&model, 0, 0, &[3], ctx)
+                .is_err());
+            actions.sort_unstable_by(|(_, a), (_, b)| a.key.cmp(&b.key));
+            let mut plan = Actions(actions);
+            verify_fused_action_order(&model, &plan, ctx).unwrap();
+            plan.0.swap(0, 1);
+            assert!(verify_fused_action_order(&model, &plan, ctx).is_err());
+            plan.0.swap(0, 1);
+            plan.0[1].0 = plan.0[0].0;
+            assert!(verify_fused_action_order(&model, &plan, ctx).is_err());
+        });
     }
 }
