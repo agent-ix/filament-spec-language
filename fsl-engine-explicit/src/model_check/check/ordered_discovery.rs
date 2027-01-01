@@ -1021,29 +1021,24 @@ where
         parent: StoreProductStateId,
         ctx: &mut EvalContext<'_>,
     ) -> Step<bool> {
-        let prefetched = if self.run.native_expander.is_some() {
-            None
-        } else {
-            if self.prefetched.as_slice().is_empty() {
-                let positions = if self.run.spill_memory_ceiling_bytes.is_some() {
-                    vec![parent.index()]
-                } else {
-                    self.run
-                        .product_store
-                        .queued_front(self.run.workers.max(1))
-                        .map_err(product_store_error)?
-                        .into_iter()
-                        .map(StoreProductStateId::index)
-                        .collect()
-                };
-                self.prefetched = self.run.expand_batch(&positions, ctx)?.into_iter();
-            }
-            Some(
-                self.prefetched
-                    .next()
-                    .ok_or_else(|| fault("every-queued-expansion-has-a-result"))?,
-            )
-        };
+        if self.prefetched.as_slice().is_empty() {
+            let positions = if self.run.spill_memory_ceiling_bytes.is_some() {
+                vec![parent.index()]
+            } else {
+                self.run
+                    .product_store
+                    .queued_front(self.run.workers.max(1))
+                    .map_err(product_store_error)?
+                    .into_iter()
+                    .map(StoreProductStateId::index)
+                    .collect()
+            };
+            self.prefetched = self.run.expand_batch(&positions, ctx)?.into_iter();
+        }
+        let prefetched = self
+            .prefetched
+            .next()
+            .ok_or_else(|| fault("every-queued-expansion-has-a-result"))?;
         self.run.publish_parent(parent, prefetched, ctx)?;
         Ok(true)
     }

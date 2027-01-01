@@ -137,9 +137,9 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
-    InitialStateRefusal, Location, NativeExpansionError, NativeExpansionOrdinal,
-    NativeExpansionProviderStop, NativeKernelProviderFailure, NotSimulated, OfferedReductions,
-    Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    InitialStateRefusal, Location, NativeExpansionOrdinal, NativeExpansionProviderStop,
+    NativeKernelProviderFailure, NotSimulated, OfferedReductions, Permutation, SubjectSystem,
+    SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
@@ -1707,7 +1707,6 @@ fn check_safety<'a>(
                 accounting,
                 evidence,
                 system: &system,
-                native_expander: native.then_some(ModelSystem::materialize_native_expansion),
                 independent_evidence: system.input().independent_evidence_requested(),
                 #[cfg(feature = "test-support")]
                 initial_counts: None,
@@ -2020,7 +2019,6 @@ mod native_scalar_contract_tests {
             accounting: None,
             evidence: EvidenceMode::Off,
             system: &system,
-            native_expander: None,
             independent_evidence: false,
             #[cfg(feature = "test-support")]
             initial_counts: None,
@@ -3361,7 +3359,6 @@ impl ProtocolRun<'_> {
             accounting,
             evidence: self.evidence,
             system,
-            native_expander: None,
             independent_evidence: true,
             #[cfg(feature = "test-support")]
             initial_counts: None,
@@ -3754,7 +3751,6 @@ fn check_reduced<'a>(
                 accounting: accounting.as_deref_mut(),
                 evidence,
                 system: &system,
-                native_expander: None,
                 independent_evidence: system.input().independent_evidence_requested(),
                 #[cfg(feature = "test-support")]
                 initial_counts: None,
@@ -4874,20 +4870,10 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
     }
 }
 
-type NativeExpansion<S> =
-    Expansion<<S as TransitionSystem>::TransitionId, <S as TransitionSystem>::State, ModelFinding>;
-
-type NativeExpander<S> = fn(
-    &S,
-    &<S as TransitionSystem>::State,
-    &mut EvalContext<'_>,
-) -> Result<NativeExpansion<S>, NativeExpansionError>;
-
 struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     evidence: EvidenceMode,
     system: &'r S,
-    native_expander: Option<NativeExpander<S>>,
     /// Whether this request needs an independent closure/evidence artifact.
     independent_evidence: bool,
     /// Initial admission only. Physical reconstruction remains visible on the subject.
@@ -5990,15 +5976,14 @@ where
     fn publish_parent(
         &mut self,
         parent: StoreProductStateId,
-        prefetched: Option<IndexedExpansion<S::TransitionId, S::State>>,
+        prefetched: IndexedExpansion<S::TransitionId, S::State>,
         ctx: &mut EvalContext<'_>,
     ) -> Step<()> {
         let at = parent.index();
-        let (state, expanded) = match prefetched {
-            Some((position, state, expansion)) if position == at => (state, Some(expansion)),
-            Some(_) => return Err(fault("worker-results-preserve-breadth-first-order").into()),
-            None => (self.state_at(at, ctx)?, None),
-        };
+        let (position, state, expanded) = prefetched;
+        if position != at {
+            return Err(fault("worker-results-preserve-breadth-first-order").into());
+        }
         if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].step.is_some() {
             self.nodes[at].state = None;
         }
@@ -6064,19 +6049,9 @@ where
         if self.nodes[at].boundary {
             return Ok(());
         }
-        let (expansion, cut) = if let Some(expand) = self.native_expander {
-            let expansion = expand(self.system, &state, ctx).map_err(|error| match error {
-                NativeExpansionError::Semantic(stop) => self.expansion_stop(stop.failure, ctx),
-                NativeExpansionError::Provider(stop) => {
-                    ModelCheckRefusal::NativeProvider(stop).into()
-                }
-            })?;
-            (expansion, Cut::default())
-        } else {
-            match expanded.ok_or_else(|| fault("every-queued-expansion-has-a-result"))? {
-                Ok(expanded) => expanded,
-                Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
-            }
+        let (expansion, cut) = match expanded {
+            Ok(expanded) => expanded,
+            Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
         };
         self.record_weak_access_classification(&expansion.findings)?;
         self.contracts(at, &expansion.findings, ctx)?;
