@@ -9,6 +9,7 @@ use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::evidence::EvidenceMode;
+use fsl_replay::TerminalValue;
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_effective, fixture_object_reference, fixture_storage, fixture_universe,
     prelude::*,
@@ -253,7 +254,7 @@ fn settled_record(
     if word != "proved" && word != "refuted" {
         panic!("{context}: unexpected exact result {word}: {record:#?}");
     }
-    let value = if let fsl_replay::TerminalValue::Proved {
+    let value = if let TerminalValue::Proved {
         basis: fsl_replay::ProofBasis::ExactValue { value, .. },
         ..
     } = terminal.value().native_value()
@@ -437,6 +438,54 @@ fn exact_on_each_windows_reset_and_condition_on_activation() {
         proved(ratio(1, 1)),
         "the non-activating half is excluded from the conditional value"
     );
+}
+
+#[trace("FR-203-AC-42", "FR-204-AC-57", "FR-204-AC-59")]
+#[test]
+fn ordinary_on_each_delay_weighted_windows_settle_without_certificate_bytes() {
+    // The window starts at activation after send. It reads phase 1 for
+    // reply's 10 ms delay and phase 2 for the last 2 ms.
+    for (claim, expected) in [
+        (
+            "mean of (fraction holds(c.phase = 1) over [0, 12 ms] weighted by delay) >= 0.8",
+            ratio(5, 6),
+        ),
+        (
+            "probability >= 0.8 [fraction holds(c.phase = 1) over [0, 12 ms] \
+             weighted by delay <= rational(5, 6)]",
+            ratio(1, 1),
+        ),
+    ] {
+        let world = on_each_window_world(claim);
+        let (ordinary, _) = settle_with_evidence(&world, EvidenceMode::Off);
+        let (checked, _) = settle_with_evidence(&world, EvidenceMode::Checked);
+        let TerminalValue::Proved {
+            basis: basis @ fsl_replay::ProofBasis::ExactValue { value, .. },
+            certification: fsl_replay::Certification::Uncertified,
+        } = ordinary
+            .terminal()
+            .expect("ordinary terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: ordinary settlement {ordinary:?}");
+        };
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: fsl_replay::Certification::Certified,
+        } = checked
+            .terminal()
+            .expect("checked terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: checked settlement {checked:?}");
+        };
+        assert_eq!(value.value(), &expected, "{claim}");
+        assert_eq!(basis, checked_basis, "{claim}");
+        assert!(ordinary.exact_probabilistic.is_none());
+        assert!(checked.exact_probabilistic.is_some());
+    }
 }
 
 #[trace("TC-709", "FR-203-AC-42", "FR-204-AC-57")]

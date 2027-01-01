@@ -10,7 +10,7 @@ use crate::analyze::items::NOT_YET;
 use crate::exact_probabilistic::ItemExec;
 use filament_checked::model::probabilistic::{Bound, ProbForm, ProbScheduler};
 use filament_exact::Cancel;
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{en5_admission, Admission, DelayClass, ModelSystem};
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
     ExactEntry, ExactOrBounds, ExactProbBuildIssue, ExactProbabilityCertificate,
@@ -40,7 +40,7 @@ mod initial;
 )]
 #[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 #[implements("FR-204-AC-59")]
-#[implements("FR-203-AC-42", "FR-204-AC-57")]
+#[implements("FR-203-AC-42", "FR-204-AC-57", "FR-204-AC-59")]
 #[implements("FR-875-AC-1", "FR-875-AC-3", "FR-875-AC-4")]
 #[implements("FR-621-AC-37")]
 pub(super) fn run<'a>(
@@ -136,10 +136,6 @@ pub(super) fn run<'a>(
     };
     let claims = source_probabilistic.claims();
     if crate::exact_probabilistic::is_window_claim(claim) {
-        let ordinary = !exec.evidence_mode().is_checked()
-            && !delay_window
-            && matches!(claim.scheduler(), ProbScheduler::Workload(_))
-            && claim.fairness().is_empty();
         let window_failure = |error| {
             if delay_window && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
             {
@@ -157,7 +153,7 @@ pub(super) fn run<'a>(
             cancel,
             exec,
             accounting,
-            ordinary,
+            delay_window,
         ) {
             Ok(WindowOutcome::Document(document)) => document,
             Ok(WindowOutcome::Native(basis)) => return ordinary::proof(basis, &system, exec),
@@ -832,7 +828,7 @@ fn ordinary_window_basis(
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
-#[implements("FR-203-AC-42")]
+#[implements("FR-203-AC-42", "FR-204-AC-59")]
 fn on_each_window_outcome<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -842,7 +838,7 @@ fn on_each_window_outcome<'a>(
     cancel: &Cancel,
     exec: &'a ItemExec<'a>,
     accounting: &mut accounting::Capture,
-    ordinary: bool,
+    delay_window: bool,
 ) -> Result<WindowOutcome, WindowDocumentFailure> {
     let Some(value_type) = claim.activation().value_type() else {
         return Err(WindowDocumentFailure::Document(
@@ -886,6 +882,22 @@ fn on_each_window_outcome<'a>(
             .map_err(|_| {
                 WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
             })?;
+    let ordinary = !exec.evidence_mode().is_checked()
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
+        && claim.fairness().is_empty();
+    // The reset solver can use exact digital duration payoffs from an
+    // all-given subject. The producer's route reading rejects strict and
+    // non-digital shapes before those payoffs can settle an ordinary result.
+    let ordinary = if ordinary && delay_window {
+        crate::exact_probabilistic::route::conditions(system, &timed, claim, exec)
+            .map_err(|error| WindowDocumentFailure::Product(ProductRefusal::expansion(error)))?
+            .is_some_and(|conditions| {
+                conditions.delays == DelayClass::Given
+                    && matches!(en5_admission(conditions), Admission::Digital)
+            })
+    } else {
+        ordinary
+    };
     let mut roots = Vec::new();
     let mut document_roots = Vec::new();
     let mut witness_roots = Vec::new();
