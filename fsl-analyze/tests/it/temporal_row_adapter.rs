@@ -1,23 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::model_world::{still_counter, Clause, World, INFINITE};
+use crate::model_world::{counter, Clause, World, INFINITE};
 use crate::route::TestRoot;
 use fsl_analyze::tl_adapter::{TemporalRowAdapter, TemporalRowError};
-use fsl_eval::simulation::model::{BorrowedPredicateError, ClauseSource, ModelSystem};
-use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::context::EvalContext;
+use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::simulation::model::{
+    BorrowedPredicateError, BorrowedRelation, ClauseSource, ModelSystem,
+};
+use fsl_eval::simulation::runtime_contract::{
+    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+};
+use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSystem};
 use ix_trace_rs::trace;
 use tl_mltl::discrete::{
     AtomCell, DistanceMode, ExecutionRegistryIdentity, ExecutionStream, PreparationLimits,
     TemporalActivationMode, TemporalBindingContext, TemporalClosure, TemporalLimits,
-    TemporalObservation,
+    TemporalObservation, TemporalState,
 };
 use tl_syntax::formula::discrete::{DiscreteExtent, DiscreteGraphLimits, PreparedFormulaIdentity};
 
 #[test]
-#[trace("FR-1097-AC-10")]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
 fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
     let world = World::new(
-        still_counter(),
-        "",
+        counter(),
+        "pre AtOrigin using v on M::Counter::inc { self.value = 0 }\n\
+         post Increment using v on M::Counter::inc { self.value = 1 }",
         INFINITE,
         &[
             Clause {
@@ -98,33 +106,57 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 )
                 .unwrap();
             assert_eq!(cells, [AtomCell::Known(false), AtomCell::Known(true)]);
-            let initial = adapter.program().initial(
-                TemporalBindingContext {
-                    stream: ExecutionStream {
-                        extent,
-                        origin: 0,
-                        cutoff: None,
-                        active: true,
+            let execution_limits = TemporalLimits {
+                max_states: 8,
+                max_marks: 8,
+                max_work: 64,
+                max_past_positions: 0,
+            };
+            let initial = adapter
+                .program()
+                .initial(
+                    TemporalBindingContext {
+                        stream: ExecutionStream {
+                            extent,
+                            origin: 0,
+                            cutoff: None,
+                            active: true,
+                        },
+                        distance: DistanceMode::Position,
+                        activation: TemporalActivationMode::Origin,
                     },
-                    distance: DistanceMode::Position,
-                    activation: TemporalActivationMode::Origin,
-                },
-                TemporalObservation {
-                    position: 0,
-                    progressed: true,
-                    counted_edge: true,
-                    active: true,
-                    closure: TemporalClosure::Open,
-                    atoms: &cells,
-                },
-                TemporalLimits {
-                    max_states: 8,
-                    max_marks: 8,
-                    max_work: 64,
-                    max_past_positions: 0,
-                },
-            );
-            assert!(!initial.unwrap().is_empty());
+                    TemporalObservation {
+                        position: 0,
+                        progressed: true,
+                        counted_edge: true,
+                        active: true,
+                        closure: TemporalClosure::Open,
+                        atoms: &cells,
+                    },
+                    execution_limits,
+                )
+                .unwrap();
+            assert_eq!(initial.len(), 1);
+            let parent_id = NativeParentOrdinal(0);
+            let parent = relation.context(parent_id, loan.row())?;
+            let mut successor = TlSuccessor {
+                relation: &relation,
+                adapter: &adapter,
+                instance,
+                parent_id,
+                state: &initial[0].state,
+                limits: execution_limits,
+                cells: &mut cells,
+                advanced: false,
+            };
+            relation.expand(
+                loan.row(),
+                &parent,
+                eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut successor,
+            )?;
+            assert!(successor.advanced);
             assert!(matches!(
                 adapter.read_cells(
                     &mut foreign.predicate_reader(eval),
@@ -164,4 +196,67 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
             Ok(())
         })
         .unwrap();
+}
+
+struct TlSuccessor<'r, 'a, 's, 'm> {
+    relation: &'r BorrowedRelation<'s, 'm>,
+    adapter: &'r TemporalRowAdapter<'a, 's, 'm>,
+    instance: &'r ModelInstance,
+    parent_id: NativeParentOrdinal,
+    state: &'r TemporalState,
+    limits: TemporalLimits,
+    cells: &'r mut Vec<AtomCell>,
+    advanced: bool,
+}
+
+impl SuccessorSink for TlSuccessor<'_, '_, '_, '_> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        let step = match event {
+            ExpansionEvent::Disabled { .. } => return Ok(()),
+            ExpansionEvent::Enabled(step) => step,
+            other => panic!("the checked increment emits a changed successor: {other:?}"),
+        };
+        assert!(!self.advanced);
+        let context = self
+            .relation
+            .step_observation_context(self.parent_id, step)?;
+        self.adapter
+            .read_cells(
+                &mut self.relation.predicate_reader(eval),
+                self.instance,
+                &[],
+                &context,
+                self.cells,
+            )
+            .unwrap();
+        assert_eq!(
+            self.cells.as_slice(),
+            [AtomCell::Known(true), AtomCell::Known(false)]
+        );
+        let next = self
+            .adapter
+            .program()
+            .advance(
+                self.state,
+                TemporalObservation {
+                    position: 1,
+                    progressed: true,
+                    counted_edge: true,
+                    active: false,
+                    closure: TemporalClosure::Open,
+                    atoms: self.cells,
+                },
+                self.limits,
+            )
+            .unwrap();
+        assert_eq!(next.len(), 1);
+        self.advanced = true;
+        Ok(())
+    }
 }
